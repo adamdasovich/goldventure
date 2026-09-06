@@ -181,6 +181,16 @@ restarts**. A failed deploy costs a restart rather than an outage.
 >
 > **NOTE:** Zero-downtime reload works because `ExecStart` does NOT use `--preload`. If `--preload` is ever added, HUP no longer picks up code changes — a full `restart` would be required again.
 
+### nginx
+
+`nginx/` in the repo is the **canonical** configuration (reconciled from the
+live server 2026-09-06 — four divergent root-level copies were deleted then).
+Edit there, commit, then on the server: `cp` into `/etc/nginx/` per
+`nginx/README.md`, `nginx -t`, `systemctl reload nginx`. Never edit
+`/etc/nginx/` directly — that is how the repo and the server drifted apart in
+the first place. The `/admin/` location split (Django-admin URLs vs Next.js
+`/admin/*` pages) is load-bearing; see the README before touching it.
+
 ---
 
 ## Architecture
