@@ -82,7 +82,7 @@ export default function HomeClient({
       {/* Four stacked decorative layers came off here — a grid overlay, a
           pulsing radial wash and a particle field. Depth now comes from
           spacing and scale, which is what the 2026 reference work does. */}
-      <section className="relative py-10 md:py-16 px-4 sm:px-6 lg:px-8 overflow-hidden">
+      <section className="relative pt-10 md:pt-16 pb-4 md:pb-6 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
         <div className="relative max-w-3xl mx-auto text-center">
@@ -126,7 +126,7 @@ export default function HomeClient({
           phone than the tab strip plus rows it replaced. */}
       <section
         id="features"
-        className="py-10 md:py-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
+        className="pt-4 md:pt-6 pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
       >
         <div className="max-w-5xl mx-auto">
           <SectionHeading
