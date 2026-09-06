@@ -1,11 +1,9 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import ChatLauncher from "@/components/ChatLauncher";
 import AskEditorWidget from "@/components/AskEditorWidget";
-import { useAssistant } from "@/contexts/AssistantContext";
 import NewsArticles from "@/components/NewsArticles";
 import LogoMono from "@/components/LogoMono";
 import SiteHeader, { PRIMARY_NAV, TOOLS_MENU } from "@/components/SiteHeader";
@@ -28,30 +26,7 @@ export default function HomeClient({
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [isVibrating, setIsVibrating] = useState(false);
-  /* One assistant for the site, provided by ClientLayout — the header opens
-     the same instance from every page. */
-  const { open: openChat } = useAssistant();
   const newsSectionRef = useRef<HTMLElement>(null);
-
-  /* Platform stats. These render server-side and on first paint, so they are
-     seeded with true floors rather than zeros — /platform-stats/ currently
-     reports 396 / 1358 / 297 / 1920, and the live values replace these within
-     a second. Zeros here showed three em-dashes on the prerender. */
-  const [stats, setStats] = useState({
-    companies: 390,
-    projects: 1300,
-    financings: 300,
-    news_releases: 17000,
-  });
-
-  useEffect(() => {
-    fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/platform-stats/`,
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => data && setStats(data))
-      .catch(() => {});
-  }, []);
 
   // Socrates easter egg — click the mascot for a fart sound + shimmy
   const handleSocratesFart = useCallback(() => {
@@ -133,39 +108,6 @@ export default function HomeClient({
           <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
             Junior mining research, in minutes
           </h1>
-          <p className="text-base sm:text-lg md:text-xl text-slate-300 max-w-2xl mx-auto mb-6">
-            Profiles, financials and news on {stats.companies} juniors, with an
-            AI assistant that answers questions about any of them.
-          </p>
-
-          {/* The assistant is the primary action, so it sits in the hero
-              rather than a section of its own below the fold. */}
-          <ChatLauncher onOpen={openChat} className="mt-2" />
-
-          {/* One thin line of real figures. These were four bordered tiles,
-              which is more furniture than four numbers deserve. */}
-          <dl className="mt-8 flex flex-wrap items-baseline justify-center gap-x-6 gap-y-2 text-sm">
-            {[
-              { label: "companies", value: stats.companies },
-              { label: "projects", value: stats.projects },
-              { label: "financings", value: stats.financings },
-              // NewsRelease, not NewsArticle. This read 1,920 — the scraped
-              // industry feed — while the platform holds ~17.9k company press
-              // releases, so the headline figure understated the database
-              // tenfold.
-              { label: "news releases", value: stats.news_releases },
-            ].map((s) => (
-              <div key={s.label} className="flex items-baseline gap-1.5">
-                <dt className="sr-only">{s.label}</dt>
-                <dd className="font-mono tabular-nums tracking-tight text-gold-400">
-                  {s.value.toLocaleString()}
-                </dd>
-                <span aria-hidden="true" className="text-slate-500">
-                  {s.label}
-                </span>
-              </div>
-            ))}
-          </dl>
         </div>
       </section>
 
