@@ -30,6 +30,11 @@ export const PRIMARY_NAV: NavLink[] = [
 
 export const TOOLS_MENU: ToolsLink[] = [
   {
+    href: "/platform",
+    label: "Platform Map",
+    desc: "Everything on the platform, in one view",
+  },
+  {
     href: "/investor-tools",
     label: "Investor Tools",
     desc: "10 screeners & analyzers",

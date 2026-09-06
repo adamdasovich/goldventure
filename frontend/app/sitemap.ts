@@ -293,6 +293,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly",
       priority: 0.5,
     },
+    {
+      url: `${baseUrl}/platform`,
+      lastModified: lastModifiedFor("/platform"),
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
     // Redirected into /guides/how-junior-mining-companies-raise-money on
     // 2026-08-26 (three pages competed for the same query). A redirecting URL
     // must not stay in the sitemap.

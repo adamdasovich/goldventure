@@ -14,133 +14,7 @@ import SectionHeading from "@/components/SectionHeading";
 import { FreeAccountCTA } from "@/components/FreeAccountCTA";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import MetalsTicker from "@/components/MetalsTicker";
-import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
-
-/* ─── Platform directory ───
-   Was eight description cards with icons. The titles carry the meaning and
-   the detail lives on the destination pages, so only the title, the link and
-   the live marker survive. */
-// Counted from the tool catalogue, never by hand. This said "15" while 19 were
-// live — the same drift that put stale counts in the sitemap and the pricing
-// table, and that had /companies advertising 500+ companies against a database
-// of 396.
-type FeatureGroup = "Research" | "Financings" | "Live" | "Market";
-
-const FEATURE_GROUPS: FeatureGroup[] = [
-  "Research",
-  "Financings",
-  "Live",
-  "Market",
-];
-
-/* Every destination the original homepage's eight buttons reached, grouped so
-   the tab strip shows one set at a time. Descriptions are back — stripping
-   them was the lost information; the strip is what keeps the page quiet. */
-const FEATURES: {
-  group: FeatureGroup;
-  title: string;
-  href: string;
-  description: string;
-  badge?: string;
-}[] = [
-  {
-    group: "Research",
-    title: "Unlimited AI Company Research",
-    href: "/companies",
-    description:
-      "Ask about any company's projects, resources, financings or news and get a plain-English answer from its filings.",
-  },
-  {
-    group: "Research",
-    title: `${AVAILABLE_COUNT} Investor Tools`,
-    href: "/investor-tools",
-    description:
-      "Rank by ore grade, compare peers, scan drill results, and check whether you could actually sell.",
-  },
-  {
-    group: "Research",
-    title: "Company Database",
-    href: "/companies",
-    description:
-      "Profiles for 390+ junior miners — projects, resource estimates, financing history and news.",
-  },
-  {
-    group: "Research",
-    title: "Your Daily Briefing",
-    href: "/daily-briefing",
-    description:
-      "What moved overnight across the companies you follow, with the release that explains it.",
-  },
-  {
-    group: "Financings",
-    title: "Participate in Open Financings",
-    href: "/open-financings",
-    badge: "Live",
-    description:
-      "Placements and bought deals still accepting subscriptions. Register interest directly with the company.",
-  },
-  {
-    group: "Financings",
-    title: "Closed Financings Archive",
-    href: "/closed-financings",
-    description:
-      "Every deal that has closed across the sector, with terms, warrants and who participated.",
-  },
-  {
-    group: "Financings",
-    title: "Weekly Financial Snapshot",
-    href: "/reports/weekly",
-    badge: "New",
-    description:
-      "Every Friday after the close: top movers with catalysts, new NI 43-101 reports and financings closed.",
-  },
-  {
-    group: "Live",
-    title: "Happening Now",
-    href: "#happening-now",
-    description:
-      "Events running today, financings open right now and a featured listing — further down this page.",
-  },
-  {
-    group: "Live",
-    title: "Live Company Forums",
-    href: "/companies",
-    badge: "Live",
-    description:
-      "Every company has a real-time board. Investors and management talk directly, and posts appear instantly.",
-  },
-  {
-    group: "Live",
-    title: "Speaking Events",
-    href: "/companies",
-    badge: "Live",
-    description:
-      "Live presentations from company management. Watch by video, ask questions and upvote the best ones.",
-  },
-  {
-    // Unbadged: 0 listings on 2026-08-26, and a "Live" badge on an empty
-    // marketplace sends people to an empty room.
-    group: "Live",
-    title: "Prospector's Exchange",
-    href: "/properties",
-    description:
-      "A marketplace of mineral claims and exploration properties. Message owners directly to negotiate.",
-  },
-  {
-    group: "Market",
-    title: "Real-Time Metals",
-    href: "/metals",
-    description:
-      "Live prices for gold, silver, platinum and palladium, plus the base and critical minerals that drive exploration.",
-  },
-  {
-    group: "Market",
-    title: "Latest Mining News",
-    href: "#news-section",
-    description:
-      "Discoveries, market moves and industry developments, updated three times a day — further down this page.",
-  },
-];
+import PlatformMap from "@/components/PlatformMap";
 
 interface HomeClientProps {
   initialArticles?: any[];
@@ -154,7 +28,6 @@ export default function HomeClient({
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [isVibrating, setIsVibrating] = useState(false);
-  const [activeGroup, setActiveGroup] = useState<FeatureGroup>("Research");
   /* One assistant for the site, provided by ClientLayout — the header opens
      the same instance from every page. */
   const { open: openChat } = useAssistant();
@@ -296,91 +169,22 @@ export default function HomeClient({
         </div>
       </section>
 
-      {/* ════════ Features Showcase ════════ */}
-      {/* Eight description cards ran to 2,197px on a phone — 3.3 screens of
-          feature copy between the chat and the live data people actually come
-          back for. The titles carry the meaning on their own, so this is a
-          directory: tap through for the detail. */}
+      {/* ════════ The Platform Map ════════ */}
+      {/* Replaced the tabbed feature directory 2026-09-06. Same slot, same
+          job, one difference: the map leads with WHY the features exist — the
+          database at the centre — instead of listing them flat. Detail lives
+          in the click-to-reveal panel, so the section stays shorter on a
+          phone than the tab strip plus rows it replaced. */}
       <section
         id="features"
         className="py-10 md:py-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
       >
-        <div className="max-w-4xl mx-auto">
+        <div className="max-w-5xl mx-auto">
           <SectionHeading
-            title="What&rsquo;s on the platform"
-            description="Everything below is included — the research tools, the live rooms and the financings."
+            title="One engine. Everything you need."
+            description="Every feature below draws from one database that grows every day — tap any of them to see what it does."
           />
-
-          {/* The integrated tab strip from the company pages. One group
-              visible at a time, so every feature is reachable without the
-              page carrying eleven of anything at once. Rows, not cards. */}
-          <div
-            role="tablist"
-            aria-label="Platform sections"
-            /* sm:justify-center, not justify-center: the strip scrolls
-               horizontally below sm, and centring an overflowing flex row
-               puts its left end out of reach of the scroll. Four tabs fit
-               inside the bar from sm up, so there is nothing to overflow
-               there — and left-packed tabs under a centred heading are what
-               made this section look off-centre. */
-            className="-mx-4 sm:mx-0 mb-6 flex gap-1 overflow-x-auto scrollbar-none border-b border-slate-800 px-4 sm:px-0 sm:justify-center sm:rounded-xl sm:border sm:border-slate-800 sm:bg-slate-900/60 sm:p-1"
-          >
-            {FEATURE_GROUPS.map((group) => {
-              const isActive = group === activeGroup;
-              return (
-                <button
-                  key={group}
-                  role="tab"
-                  type="button"
-                  {...{ "aria-selected": isActive }}
-                  aria-controls="platform-panel"
-                  onClick={() => setActiveGroup(group)}
-                  className={`whitespace-nowrap px-4 py-2.5 min-h-11 text-sm font-medium rounded-lg transition-colors ${
-                    isActive
-                      ? "bg-gold-500/15 text-gold-300 border border-gold-500/40"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent"
-                  }`}
-                >
-                  {group}
-                </button>
-              );
-            })}
-          </div>
-
-          <ul
-            id="platform-panel"
-            role="tabpanel"
-            className="divide-y divide-slate-800"
-          >
-            {FEATURES.filter((x) => x.group === activeGroup).map((feature) => (
-              <li key={feature.href + feature.title}>
-                <Link
-                  href={feature.href}
-                  className="group flex items-baseline gap-3 py-4 transition-colors"
-                >
-                  <span className="flex-1 min-w-0">
-                    <span className="block font-medium text-slate-100 group-hover:text-gold-400 transition-colors">
-                      {feature.title}
-                      {feature.badge && (
-                        <span className="ml-2 align-middle text-[10px] font-semibold uppercase tracking-wide text-gold-400">
-                          {feature.badge}
-                        </span>
-                      )}
-                    </span>
-                    <span className="mt-1 block text-sm text-slate-400">
-                      {feature.description}
-                    </span>
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="shrink-0 text-slate-600 group-hover:text-gold-400"
-                  >
-                    &rarr;
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <PlatformMap />
         </div>
       </section>
 
