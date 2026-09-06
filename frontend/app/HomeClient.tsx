@@ -125,6 +125,14 @@ export default function HomeClient({
             description="Every feature below draws from one database that grows every day — tap any of them to see what it does."
           />
           <PlatformMap />
+          <div className="mt-6 text-center">
+            <Link
+              href="/platform"
+              className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
+            >
+              Explore the full platform map →
+            </Link>
+          </div>
         </div>
       </section>
 
