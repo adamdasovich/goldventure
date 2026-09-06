@@ -3516,8 +3516,9 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
                     )
                     flag.save()
                     logger.warning(f"[AUDIT] Flag {flag.id} reopened")
+            doc_id = doc.id  # captured first: delete() sets pk to None
             doc.delete()
-        reverted.append(doc.id)
+        reverted.append(doc_id)
 
     logger.info(f"[AUDIT] Checked {checked} overnight technical documents, "
                 f"reverted {len(reverted)}: {reverted or 'none'}")
