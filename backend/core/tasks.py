@@ -3402,6 +3402,18 @@ _ANNOUNCE_CORROBORATOR = _re.compile(
     r'|\b(?:british\s+columbia|ontario|alberta|quebec)\s*[-–—]',
     _re.IGNORECASE,
 )
+# A press-release dateline: "GRANDE PRAIRIE, ALBERTA (September 1, 2026):".
+# Nothing in a technical report is formatted this way — reports carry
+# "Effective Date: November 04, 2025" — so a dateline plus any corroborator is
+# an announcement regardless of the headline verb. Added after Angkor's
+# "REPORTS VISUAL COPPER MINERALIZATION" release slipped the verb list, whose
+# objects (results/positive/record) don't cover drill-observation headlines.
+_ANNOUNCE_DATELINE = _re.compile(
+    r'\(\s*(?:january|february|march|april|may|june|july|august|september|'
+    r'october|november|december)\s+\d{1,2},?\s+\d{4}\s*\)\s*:',
+    _re.IGNORECASE,
+)
+
 _REPORT_FURNITURE = _re.compile(
     r'prepared\s+(?:for|by)\s*:?|qualified\s+persons?|effective\s+date\s*:'
     r'|technical\s+report\s+on|report\s+date\s*:',
@@ -3420,7 +3432,12 @@ def _reads_as_announcement(first_chunk_text: str) -> bool:
     text = (first_chunk_text or '')[:3000]
     if _REPORT_FURNITURE.search(text):
         return False
-    return bool(_ANNOUNCE_VERB.search(text) and _ANNOUNCE_CORROBORATOR.search(text))
+    if _ANNOUNCE_VERB.search(text) and _ANNOUNCE_CORROBORATOR.search(text):
+        return True
+    # Dateline route: headline verbs vary endlessly ("REPORTS VISUAL COPPER
+    # MINERALIZATION"), but the "CITY, PROVINCE (Month DD, YYYY):" dateline
+    # plus a ticker or release marker does not.
+    return bool(_ANNOUNCE_DATELINE.search(text) and _ANNOUNCE_CORROBORATOR.search(text))
 
 
 @shared_task(bind=True, time_limit=300, soft_time_limit=280, on_failure=log_task_failure)
