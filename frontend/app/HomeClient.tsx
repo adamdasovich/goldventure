@@ -86,10 +86,14 @@ export default function HomeClient({
         <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
         <div className="relative max-w-3xl mx-auto text-center">
+          <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
+            Junior mining research, in minutes
+          </h1>
+
           {/* Socrates mascot */}
           <button
             onClick={handleSocratesFart}
-            className="relative inline-block cursor-pointer bg-transparent border-0 p-0 mb-4"
+            className="relative inline-block cursor-pointer bg-transparent border-0 p-0"
             aria-label="Click Socrates the mascot"
           >
             <div className="absolute inset-0 rounded-full bg-gold-500/10 blur-3xl scale-110"></div>
@@ -102,12 +106,6 @@ export default function HomeClient({
               priority
             />
           </button>
-
-          {/* Near-white, not gold gradient. The accent is spent on the
-              figures below and the primary CTA, where it means something. */}
-          <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
-            Junior mining research, in minutes
-          </h1>
         </div>
       </section>
 
