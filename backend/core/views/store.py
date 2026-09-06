@@ -269,15 +269,25 @@ class StoreCartViewSet(GuardedListParamsMixin, viewsets.ViewSet):
     permission_classes = [AllowAny]
 
     def get_or_create_cart(self, request):
-        """Get or create cart for user or guest session"""
+        """Get or create cart for user or guest session.
+
+        filter().first() instead of get_or_create: StoreCart.user has no
+        unique constraint, so two concurrent first-time requests could create
+        two carts, after which get_or_create raised MultipleObjectsReturned —
+        a permanent 500 on every cart request for that user.
+        """
         if request.user.is_authenticated:
-            cart, created = StoreCart.objects.get_or_create(user=request.user)
+            cart = StoreCart.objects.filter(user=request.user).order_by('id').first()
+            if cart is None:
+                cart = StoreCart.objects.create(user=request.user)
         else:
             # Guest cart using session
             if not request.session.session_key:
                 request.session.create()
             session_key = request.session.session_key
-            cart, created = StoreCart.objects.get_or_create(session_key=session_key, user=None)
+            cart = StoreCart.objects.filter(session_key=session_key, user=None).order_by('id').first()
+            if cart is None:
+                cart = StoreCart.objects.create(session_key=session_key, user=None)
         return cart
 
     def list(self, request):
@@ -335,7 +345,9 @@ class StoreCartViewSet(GuardedListParamsMixin, viewsets.ViewSet):
         cart = self.get_or_create_cart(request)
         try:
             item = cart.items.get(id=item_id)
-        except StoreCartItem.DoesNotExist:
+        except (StoreCartItem.DoesNotExist, ValueError):
+            # ValueError: the URL regex admits non-numeric ids ("items/abc/"),
+            # which used to escape as a 500 instead of this 404
             return Response(
                 {'error': 'Item not found in cart'},
                 status=status.HTTP_404_NOT_FOUND
@@ -525,18 +537,25 @@ def get_company_discussion(request, company_id):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    # Get or create the main discussion for this company
-    discussion, created = ForumDiscussion.objects.get_or_create(
-        company=company,
-        is_archived=False,
-        defaults={
-            'title': f'{company.name} Community Discussion',
-            'description': f'Main discussion thread for {company.name} investors and analysts.',
-            'created_by': request.user,
-            'is_active': True,
-            'is_pinned': True,
-        }
-    )
+    # Get or create the main discussion for this company. Not get_or_create:
+    # nothing makes (company, is_archived) unique, so a second open discussion
+    # (as forum-preview already anticipates) made get_or_create raise
+    # MultipleObjectsReturned -> 500 on every company-page load.
+    discussion = ForumDiscussion.objects.filter(
+        company=company, is_archived=False,
+    ).order_by('-is_pinned', '-updated_at').first()
+    created = False
+    if discussion is None:
+        discussion = ForumDiscussion.objects.create(
+            company=company,
+            is_archived=False,
+            title=f'{company.name} Community Discussion',
+            description=f'Main discussion thread for {company.name} investors and analysts.',
+            created_by=request.user,
+            is_active=True,
+            is_pinned=True,
+        )
+        created = True
 
     return Response({
         'discussion_id': discussion.id,
@@ -711,6 +730,14 @@ def store_webhook(request):
 
     try:
         result = StoreStripeService.process_webhook(event)
+        # process_webhook reports failure by RETURNING success:False rather
+        # than raising. Returning that with a 200 marked the event delivered,
+        # so Stripe never retried — a transient failure during
+        # checkout.session.completed meant a paid order that never existed.
+        # 500 makes Stripe redeliver.
+        if isinstance(result, dict) and result.get('success') is False:
+            logger.error(f"Store webhook handler failed: {result}")
+            return Response(result, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         return Response(result)
     except Exception as e:
         logger.error(f"Store webhook error: {str(e)}")

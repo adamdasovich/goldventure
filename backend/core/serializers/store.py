@@ -673,7 +673,9 @@ class StoreProductAdminCreateSerializer(serializers.ModelSerializer):
 class StoreOrderAdminSerializer(serializers.ModelSerializer):
     """Admin serializer for viewing orders"""
     user_email = serializers.CharField(source='user.email', read_only=True)
-    user_name = serializers.CharField(source='user.full_name', read_only=True)
+    # get_full_name: User has no 'full_name' attribute, so DRF silently
+    # dropped this field from every admin order response
+    user_name = serializers.CharField(source='user.get_full_name', read_only=True)
     items = serializers.SerializerMethodField()
     subtotal_dollars = serializers.SerializerMethodField()
     shipping_dollars = serializers.SerializerMethodField()

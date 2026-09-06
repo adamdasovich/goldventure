@@ -60,7 +60,10 @@ class CompanySerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score']
         extra_kwargs = {
-            'status': {'required': False},  # Make status optional for user submissions
+            # Optional for user submissions, but with an explicit default:
+            # the model field has none, so an omitted status stored '' — an
+            # invalid choice that rendered blank wherever the display is used
+            'status': {'required': False, 'default': 'private'},
         }
 
     def get_project_count(self, obj):
@@ -341,23 +344,26 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
             return obj._project_count
         return obj.projects.filter(is_active=True).count()
 
+    @staticmethod
+    def _latest_doc(obj, doc_type):
+        # nulls_last: Postgres puts NULL first on '-year', so an undated
+        # scraped document was outranking every dated one
+        from django.db.models import F
+        return obj.scraped_documents.filter(document_type=doc_type).order_by(
+            F('year').desc(nulls_last=True), '-created_at'
+        ).first()
+
     def get_presentation_url(self, obj):
         """Get the latest corporate presentation URL"""
-        doc = obj.scraped_documents.filter(
-            document_type='presentation'
-        ).order_by('-year', '-created_at').first()
+        doc = self._latest_doc(obj, 'presentation')
         return doc.source_url if doc else None
 
     def get_fact_sheet_url(self, obj):
         """Get the latest fact sheet URL"""
-        doc = obj.scraped_documents.filter(
-            document_type='fact_sheet'
-        ).order_by('-year', '-created_at').first()
+        doc = self._latest_doc(obj, 'fact_sheet')
         return doc.source_url if doc else None
 
     def get_technical_report_url(self, obj):
         """Get the latest NI 43-101 technical report URL"""
-        doc = obj.scraped_documents.filter(
-            document_type='ni43101'
-        ).order_by('-year', '-created_at').first()
+        doc = self._latest_doc(obj, 'ni43101')
         return doc.source_url if doc else None

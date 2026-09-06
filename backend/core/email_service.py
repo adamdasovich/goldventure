@@ -151,7 +151,11 @@ class EmailService:
             'has_digital': has_digital,
             'has_physical': has_physical,
             'tracking_number': order.tracking_number,
-            'customer_name': order.shipping_address.get('name', '') if order.shipping_address else '',
+            # Same isinstance guard as the block above — a non-dict value in
+            # the JSON field raised AttributeError here and the paid customer
+            # silently got no confirmation email
+            'customer_name': order.shipping_address.get('name', '')
+                             if isinstance(order.shipping_address, dict) else '',
             'site_url': 'https://juniorminingintelligence.com',
         }
 

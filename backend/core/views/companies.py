@@ -25,7 +25,11 @@ class FlexiblePagePagination(PageNumberPagination):
     """Custom pagination that allows page_size query parameter"""
     page_size = 50
     page_size_query_param = 'page_size'
-    max_page_size = 100
+    # 500, not 100: company pickers (peer comparison, portfolio X-Ray)
+    # request page_size=500 to load the full ~390-company roster; the old cap
+    # silently truncated them to 100 and three-quarters of companies could
+    # never be selected
+    max_page_size = 500
 
 from ..models import (
     Company, Project, ResourceEstimate, EconomicStudy,
@@ -194,11 +198,14 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
         # Optimize queries to avoid N+1 - prefetch commonly accessed relations
         # This prevents separate queries for each company's projects/news/documents
+        from django.db.models import Prefetch
         queryset = queryset.prefetch_related(
             'projects',
             'news_releases',
             'documents',
-            'financings',
+            # Exclude soft-deleted rounds from the nested serializer —
+            # a bare 'financings' prefetch served deleted rows publicly
+            Prefetch('financings', queryset=Financing.objects.filter(is_deleted=False)),
         )
 
         return queryset.order_by('name')
@@ -337,9 +344,12 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         if not website_url and (not presentation or len(presentation) < 200):
             errors['_conditional'] = ['Please provide either a website URL or a detailed company presentation (200+ characters).']
 
-        # Validate website URL format if provided
-        if website_url and len(website_url) > 255:
-            errors['website_url'] = ['Website URL must be 255 characters or less.']
+        # Validate website URL format if provided.
+        # 200 matches the model column (URLField default max_length) — the old
+        # 255 limit let 201-255 char URLs through to a DB error rendered as a
+        # generic 500 instead of a field error.
+        if website_url and len(website_url) > 200:
+            errors['website_url'] = ['Website URL must be 200 characters or less.']
 
         # Validate presentation length if provided
         if presentation and len(presentation) > 2000:
@@ -427,8 +437,10 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             )
 
         try:
-            page = int(request.query_params.get('page', 1))
-            limit = min(int(request.query_params.get('limit', 20)), 100)
+            # Clamp to >= 1: page=0 produced a negative slice start, which
+            # Django querysets reject with a 500
+            page = max(1, int(request.query_params.get('page', 1)))
+            limit = max(1, min(int(request.query_params.get('limit', 20)), 100))
         except (ValueError, TypeError):
             return Response({'error': 'Invalid pagination parameters'}, status=status.HTTP_400_BAD_REQUEST)
 

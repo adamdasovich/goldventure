@@ -1,9 +1,9 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { useParams, useRouter } from 'next/navigation';
-import Link from 'next/link';
-import { useAuth } from '@/contexts/AuthContext';
+import React, { useEffect, useState, useCallback, useRef } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useAuth } from "@/contexts/AuthContext";
 import {
   storeAdminAPI,
   type StoreProductAdmin,
@@ -11,22 +11,23 @@ import {
   type StoreProductImage,
   type StoreProductVariant,
   type StoreDigitalAsset,
-} from '@/lib/api';
-import { Button } from '@/components/ui/Button';
+} from "@/lib/api";
+import { Button } from "@/components/ui/Button";
 
 const BADGE_OPTIONS = [
-  { value: 'rare', label: 'Rare' },
-  { value: 'limited_edition', label: 'Limited Edition' },
-  { value: 'community_favorite', label: 'Community Favorite' },
-  { value: 'new_arrival', label: 'New Arrival' },
-  { value: 'instant_download', label: 'Instant Download' },
+  { value: "rare", label: "Rare" },
+  { value: "limited_edition", label: "Limited Edition" },
+  { value: "community_favorite", label: "Community Favorite" },
+  { value: "new_arrival", label: "New Arrival" },
+  { value: "instant_download", label: "Instant Download" },
 ];
 
 export default function ProductEditPage() {
   const params = useParams();
   const router = useRouter();
+  const formRef = useRef<HTMLFormElement>(null);
   const { accessToken } = useAuth();
-  const isNew = params.id === 'new';
+  const isNew = params.id === "new";
   const productId = isNew ? null : Number(params.id);
 
   const [isLoading, setIsLoading] = useState(!isNew);
@@ -35,21 +36,21 @@ export default function ProductEditPage() {
 
   // Form state
   const [formData, setFormData] = useState({
-    name: '',
-    slug: '',
-    description: '',
-    short_description: '',
-    category: '' as number | '',
+    name: "",
+    slug: "",
+    description: "",
+    short_description: "",
+    category: "" as number | "",
     price_cents: 0,
     compare_at_price_cents: null as number | null,
-    product_type: 'physical' as 'physical' | 'digital',
-    sku: '',
+    product_type: "physical" as "physical" | "digital",
+    sku: "",
     inventory_count: 0,
     weight_grams: 0,
     is_active: false,
     is_featured: false,
     badges: [] as string[],
-    provenance_info: '',
+    provenance_info: "",
     authentication_docs: [] as string[],
     min_price_for_inquiry: 500000,
   });
@@ -59,15 +60,16 @@ export default function ProductEditPage() {
   const [digitalAssets, setDigitalAssets] = useState<StoreDigitalAsset[]>([]);
 
   // New image/variant forms
-  const [newImageUrl, setNewImageUrl] = useState('');
-  const [newVariantName, setNewVariantName] = useState('');
-  const [newVariantPrice, setNewVariantPrice] = useState('');
+  const [newImageUrl, setNewImageUrl] = useState("");
+  const [newVariantName, setNewVariantName] = useState("");
+  const [newVariantPrice, setNewVariantPrice] = useState("");
 
   // Fetch categories
   useEffect(() => {
     if (!accessToken) return;
 
-    storeAdminAPI.categories.getAll(accessToken)
+    storeAdminAPI.categories
+      .getAll(accessToken)
       .then(setCategories)
       .catch(console.error);
   }, [accessToken]);
@@ -78,17 +80,20 @@ export default function ProductEditPage() {
 
     const fetchProduct = async () => {
       try {
-        const product = await storeAdminAPI.products.getById(accessToken, productId);
+        const product = await storeAdminAPI.products.getById(
+          accessToken,
+          productId,
+        );
         setFormData({
           name: product.name,
           slug: product.slug,
           description: product.description,
           short_description: product.short_description,
-          category: product.category || '',
+          category: product.category || "",
           price_cents: product.price_cents,
           compare_at_price_cents: product.compare_at_price_cents,
           product_type: product.product_type,
-          sku: product.sku || '',
+          sku: product.sku || "",
           inventory_count: product.inventory_count,
           weight_grams: product.weight_grams,
           is_active: product.is_active,
@@ -102,7 +107,7 @@ export default function ProductEditPage() {
         setVariants(product.variants || []);
         setDigitalAssets(product.digital_assets || []);
       } catch (err) {
-        console.error('Failed to fetch product:', err);
+        console.error("Failed to fetch product:", err);
       } finally {
         setIsLoading(false);
       }
@@ -115,12 +120,12 @@ export default function ProductEditPage() {
   const generateSlug = (name: string) => {
     return name
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
   };
 
   const handleNameChange = (name: string) => {
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
       name,
       slug: isNew ? generateSlug(name) : prev.slug,
@@ -146,8 +151,8 @@ export default function ProductEditPage() {
         await storeAdminAPI.products.update(accessToken, productId, data);
       }
     } catch (err) {
-      console.error('Failed to save product:', err);
-      alert('Failed to save product');
+      console.error("Failed to save product:", err);
+      alert("Failed to save product");
     } finally {
       setIsSaving(false);
     }
@@ -157,15 +162,19 @@ export default function ProductEditPage() {
     if (!accessToken || !productId || !newImageUrl) return;
 
     try {
-      const image = await storeAdminAPI.products.addImage(accessToken, productId, {
-        image_url: newImageUrl,
-        is_primary: images.length === 0,
-      });
+      const image = await storeAdminAPI.products.addImage(
+        accessToken,
+        productId,
+        {
+          image_url: newImageUrl,
+          is_primary: images.length === 0,
+        },
+      );
       setImages([...images, image]);
-      setNewImageUrl('');
+      setNewImageUrl("");
     } catch (err) {
-      console.error('Failed to add image:', err);
-      alert('Failed to add image');
+      console.error("Failed to add image:", err);
+      alert("Failed to add image");
     }
   };
 
@@ -174,10 +183,10 @@ export default function ProductEditPage() {
 
     try {
       await storeAdminAPI.images.delete(accessToken, imageId);
-      setImages(images.filter(i => i.id !== imageId));
+      setImages(images.filter((i) => i.id !== imageId));
     } catch (err) {
-      console.error('Failed to delete image:', err);
-      alert('Failed to delete image');
+      console.error("Failed to delete image:", err);
+      alert("Failed to delete image");
     }
   };
 
@@ -185,10 +194,12 @@ export default function ProductEditPage() {
     if (!accessToken) return;
 
     try {
-      await storeAdminAPI.images.update(accessToken, imageId, { is_primary: true });
-      setImages(images.map(i => ({ ...i, is_primary: i.id === imageId })));
+      await storeAdminAPI.images.update(accessToken, imageId, {
+        is_primary: true,
+      });
+      setImages(images.map((i) => ({ ...i, is_primary: i.id === imageId })));
     } catch (err) {
-      console.error('Failed to set primary image:', err);
+      console.error("Failed to set primary image:", err);
     }
   };
 
@@ -196,16 +207,22 @@ export default function ProductEditPage() {
     if (!accessToken || !productId || !newVariantName) return;
 
     try {
-      const variant = await storeAdminAPI.products.addVariant(accessToken, productId, {
-        name: newVariantName,
-        price_cents_override: newVariantPrice ? Number(newVariantPrice) * 100 : undefined,
-      });
+      const variant = await storeAdminAPI.products.addVariant(
+        accessToken,
+        productId,
+        {
+          name: newVariantName,
+          price_cents_override: newVariantPrice
+            ? Number(newVariantPrice) * 100
+            : undefined,
+        },
+      );
       setVariants([...variants, variant]);
-      setNewVariantName('');
-      setNewVariantPrice('');
+      setNewVariantName("");
+      setNewVariantPrice("");
     } catch (err) {
-      console.error('Failed to add variant:', err);
-      alert('Failed to add variant');
+      console.error("Failed to add variant:", err);
+      alert("Failed to add variant");
     }
   };
 
@@ -214,18 +231,18 @@ export default function ProductEditPage() {
 
     try {
       await storeAdminAPI.variants.delete(accessToken, variantId);
-      setVariants(variants.filter(v => v.id !== variantId));
+      setVariants(variants.filter((v) => v.id !== variantId));
     } catch (err) {
-      console.error('Failed to delete variant:', err);
-      alert('Failed to delete variant');
+      console.error("Failed to delete variant:", err);
+      alert("Failed to delete variant");
     }
   };
 
   const handleBadgeToggle = (badge: string) => {
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
       badges: prev.badges.includes(badge)
-        ? prev.badges.filter(b => b !== badge)
+        ? prev.badges.filter((b) => b !== badge)
         : [...prev.badges, badge],
     }));
   };
@@ -247,13 +264,23 @@ export default function ProductEditPage() {
             href="/admin/store/products"
             className="p-2 text-slate-400 hover:text-slate-200 transition-colors"
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+            <svg
+              className="w-5 h-5"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M10 19l-7-7m0 0l7-7m-7 7h18"
+              />
             </svg>
           </Link>
           <div>
             <h1 className="text-2xl font-bold text-slate-100">
-              {isNew ? 'Add Product' : 'Edit Product'}
+              {isNew ? "Add Product" : "Edit Product"}
             </h1>
             {!isNew && (
               <p className="text-slate-400 text-sm">ID: {productId}</p>
@@ -266,18 +293,23 @@ export default function ProductEditPage() {
           </Link>
           <Button
             variant="primary"
-            onClick={handleSubmit}
+            // requestSubmit runs the form's native validation (required
+            // fields); calling handleSubmit directly bypassed it and empty
+            // submits went straight to a 400 + generic alert
+            onClick={() => formRef.current?.requestSubmit()}
             disabled={isSaving}
           >
-            {isSaving ? 'Saving...' : 'Save Product'}
+            {isSaving ? "Saving..." : "Save Product"}
           </Button>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
         {/* Basic Info */}
         <div className="glass rounded-xl p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-slate-100">Basic Information</h2>
+          <h2 className="text-lg font-semibold text-slate-100">
+            Basic Information
+          </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -300,7 +332,9 @@ export default function ProductEditPage() {
                 type="text"
                 required
                 value={formData.slug}
-                onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
+                onChange={(e) =>
+                  setFormData({ ...formData, slug: e.target.value })
+                }
                 className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
               />
             </div>
@@ -314,7 +348,9 @@ export default function ProductEditPage() {
               type="text"
               maxLength={500}
               value={formData.short_description}
-              onChange={(e) => setFormData({ ...formData, short_description: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, short_description: e.target.value })
+              }
               className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
             />
           </div>
@@ -326,7 +362,9 @@ export default function ProductEditPage() {
             <textarea
               rows={6}
               value={formData.description}
-              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, description: e.target.value })
+              }
               className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500 font-mono text-sm"
             />
           </div>
@@ -338,12 +376,19 @@ export default function ProductEditPage() {
               </label>
               <select
                 value={formData.category}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value ? Number(e.target.value) : '' })}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    category: e.target.value ? Number(e.target.value) : "",
+                  })
+                }
                 className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
               >
                 <option value="">Select category</option>
                 {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
                 ))}
               </select>
             </div>
@@ -353,7 +398,12 @@ export default function ProductEditPage() {
               </label>
               <select
                 value={formData.product_type}
-                onChange={(e) => setFormData({ ...formData, product_type: e.target.value as 'physical' | 'digital' })}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    product_type: e.target.value as "physical" | "digital",
+                  })
+                }
                 className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
               >
                 <option value="physical">Physical</option>
@@ -365,7 +415,9 @@ export default function ProductEditPage() {
 
         {/* Pricing & Inventory */}
         <div className="glass rounded-xl p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-slate-100">Pricing & Inventory</h2>
+          <h2 className="text-lg font-semibold text-slate-100">
+            Pricing & Inventory
+          </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
@@ -378,7 +430,12 @@ export default function ProductEditPage() {
                 min="0"
                 step="0.01"
                 value={formData.price_cents / 100}
-                onChange={(e) => setFormData({ ...formData, price_cents: Math.round(Number(e.target.value) * 100) })}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    price_cents: Math.round(Number(e.target.value) * 100),
+                  })
+                }
                 className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
               />
             </div>
@@ -390,8 +447,19 @@ export default function ProductEditPage() {
                 type="number"
                 min="0"
                 step="0.01"
-                value={formData.compare_at_price_cents ? formData.compare_at_price_cents / 100 : ''}
-                onChange={(e) => setFormData({ ...formData, compare_at_price_cents: e.target.value ? Math.round(Number(e.target.value) * 100) : null })}
+                value={
+                  formData.compare_at_price_cents
+                    ? formData.compare_at_price_cents / 100
+                    : ""
+                }
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    compare_at_price_cents: e.target.value
+                      ? Math.round(Number(e.target.value) * 100)
+                      : null,
+                  })
+                }
                 className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
                 placeholder="Original price for sales"
               />
@@ -403,13 +471,15 @@ export default function ProductEditPage() {
               <input
                 type="text"
                 value={formData.sku}
-                onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
+                onChange={(e) =>
+                  setFormData({ ...formData, sku: e.target.value })
+                }
                 className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
               />
             </div>
           </div>
 
-          {formData.product_type === 'physical' && (
+          {formData.product_type === "physical" && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-slate-300 mb-1">
@@ -419,7 +489,12 @@ export default function ProductEditPage() {
                   type="number"
                   min="0"
                   value={formData.inventory_count}
-                  onChange={(e) => setFormData({ ...formData, inventory_count: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      inventory_count: Number(e.target.value),
+                    })
+                  }
                   className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
                 />
               </div>
@@ -431,7 +506,12 @@ export default function ProductEditPage() {
                   type="number"
                   min="0"
                   value={formData.weight_grams}
-                  onChange={(e) => setFormData({ ...formData, weight_grams: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      weight_grams: Number(e.target.value),
+                    })
+                  }
                   className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
                 />
               </div>
@@ -441,14 +521,18 @@ export default function ProductEditPage() {
 
         {/* Status & Badges */}
         <div className="glass rounded-xl p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-slate-100">Status & Badges</h2>
+          <h2 className="text-lg font-semibold text-slate-100">
+            Status & Badges
+          </h2>
 
           <div className="flex flex-wrap gap-4">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
                 checked={formData.is_active}
-                onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
+                onChange={(e) =>
+                  setFormData({ ...formData, is_active: e.target.checked })
+                }
                 className="w-4 h-4 rounded border-slate-600 bg-slate-800 text-gold-500 focus:ring-gold-500"
               />
               <span className="text-slate-300">Active (visible in store)</span>
@@ -457,7 +541,9 @@ export default function ProductEditPage() {
               <input
                 type="checkbox"
                 checked={formData.is_featured}
-                onChange={(e) => setFormData({ ...formData, is_featured: e.target.checked })}
+                onChange={(e) =>
+                  setFormData({ ...formData, is_featured: e.target.checked })
+                }
                 className="w-4 h-4 rounded border-slate-600 bg-slate-800 text-gold-500 focus:ring-gold-500"
               />
               <span className="text-slate-300">Featured</span>
@@ -465,7 +551,9 @@ export default function ProductEditPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">Badges</label>
+            <label className="block text-sm font-medium text-slate-300 mb-2">
+              Badges
+            </label>
             <div className="flex flex-wrap gap-2">
               {BADGE_OPTIONS.map((badge) => (
                 <button
@@ -474,8 +562,8 @@ export default function ProductEditPage() {
                   onClick={() => handleBadgeToggle(badge.value)}
                   className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
                     formData.badges.includes(badge.value)
-                      ? 'bg-gold-500/20 text-gold-400 border border-gold-500/40'
-                      : 'bg-slate-700 text-slate-400 hover:bg-slate-600'
+                      ? "bg-gold-500/20 text-gold-400 border border-gold-500/40"
+                      : "bg-slate-700 text-slate-400 hover:bg-slate-600"
                   }`}
                 >
                   {badge.label}
@@ -497,7 +585,7 @@ export default function ProductEditPage() {
                   <div className="aspect-square bg-slate-800 rounded-lg overflow-hidden">
                     <img
                       src={image.image_url}
-                      alt={image.alt_text || ''}
+                      alt={image.alt_text || ""}
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -514,8 +602,18 @@ export default function ProductEditPage() {
                         className="p-2 bg-slate-800 rounded-lg text-slate-200 hover:text-gold-400"
                         title="Set as primary"
                       >
-                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                        <svg
+                          className="w-5 h-5"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M5 13l4 4L19 7"
+                          />
                         </svg>
                       </button>
                     )}
@@ -525,8 +623,18 @@ export default function ProductEditPage() {
                       className="p-2 bg-slate-800 rounded-lg text-slate-200 hover:text-red-400"
                       title="Delete"
                     >
-                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                      <svg
+                        className="w-5 h-5"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                        />
                       </svg>
                     </button>
                   </div>
@@ -564,9 +672,14 @@ export default function ProductEditPage() {
             {variants.length > 0 && (
               <div className="space-y-2">
                 {variants.map((variant) => (
-                  <div key={variant.id} className="flex items-center justify-between bg-slate-800/50 rounded-lg px-4 py-3">
+                  <div
+                    key={variant.id}
+                    className="flex items-center justify-between bg-slate-800/50 rounded-lg px-4 py-3"
+                  >
                     <div>
-                      <span className="text-slate-100 font-medium">{variant.name}</span>
+                      <span className="text-slate-100 font-medium">
+                        {variant.name}
+                      </span>
                       {variant.price_cents_override && (
                         <span className="text-gold-400 ml-2">
                           ${(variant.price_cents_override / 100).toFixed(2)}
@@ -578,8 +691,18 @@ export default function ProductEditPage() {
                       onClick={() => handleDeleteVariant(variant.id)}
                       className="p-2 text-slate-400 hover:text-red-400 transition-colors"
                     >
-                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                      <svg
+                        className="w-5 h-5"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M6 18L18 6M6 6l12 12"
+                        />
                       </svg>
                     </button>
                   </div>
@@ -617,7 +740,9 @@ export default function ProductEditPage() {
 
         {/* Provenance (for vault items) */}
         <div className="glass rounded-xl p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-slate-100">Provenance & Authentication</h2>
+          <h2 className="text-lg font-semibold text-slate-100">
+            Provenance & Authentication
+          </h2>
           <p className="text-sm text-slate-400">For premium/vault items</p>
 
           <div>
@@ -627,7 +752,9 @@ export default function ProductEditPage() {
             <textarea
               rows={4}
               value={formData.provenance_info}
-              onChange={(e) => setFormData({ ...formData, provenance_info: e.target.value })}
+              onChange={(e) =>
+                setFormData({ ...formData, provenance_info: e.target.value })
+              }
               placeholder="History, origin, and authenticity details..."
               className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-gold-500"
             />

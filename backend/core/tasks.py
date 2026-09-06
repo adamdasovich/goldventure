@@ -207,7 +207,9 @@ def _maybe_flag_report(news_release_obj, company, title, url, release_date, is_n
 
     if cutoff_days is None:
         cutoff_days = REPORT_FLAG_DAYS_ONBOARDING if is_new_company else REPORT_FLAG_DAYS_DAILY
-    cutoff_date = datetime.now().date() - timedelta(days=cutoff_days)
+    # ET wall-clock date, not the server's (UTC) date: after 8 PM ET the UTC
+    # date is tomorrow, which shifted the cutoff a day and skipped valid flags
+    cutoff_date = timezone.localtime().date() - timedelta(days=cutoff_days)
     if release_date < cutoff_date:
         logger.info(f"  [SKIP report] Old news (not flagging): {title[:50]}... (date: {release_date})")
         return
@@ -360,7 +362,7 @@ def process_single_job(job: DocumentProcessingJob):
 
     # Mark as processing
     job.status = 'processing'
-    job.started_at = datetime.now()
+    job.started_at = timezone.now()
     job.progress_message = "Starting document processing..."
     job.save()
 
@@ -432,7 +434,7 @@ def process_single_job(job: DocumentProcessingJob):
             job.document_id = result.get('document_id')
             job.resources_created = result.get('processing_stats', {}).get('resources_stored', 0)
             job.chunks_created = result.get('processing_stats', {}).get('document_chunks_stored', 0)
-            job.completed_at = datetime.now()
+            job.completed_at = timezone.now()
 
             # Calculate processing time
             if job.started_at:
@@ -464,18 +466,25 @@ def process_single_job(job: DocumentProcessingJob):
                     # Find the associated news record
                     news_record = CompanyNews.objects.filter(processing_job=job).first()
                     if news_record:
-                        # Mark as processed and store extracted content
+                        # Persist the processed flag FIRST. The old code set it
+                        # in memory, then died reading Document.raw_text (a
+                        # field that does not exist) before ever saving — every
+                        # news_release job left its CompanyNews unprocessed.
                         news_record.is_processed = True
-                        # Get extracted content from the document if available
+                        news_record.save(update_fields=['is_processed'])
+                        # Get extracted content from the document's chunks
                         if job.document_id:
                             document = Document.objects.filter(id=job.document_id).first()
-                            if document and document.raw_text:
-                                # Store first 10000 chars of content
-                                news_record.content = document.raw_text[:10000]
-                                # Generate summary from extracted text (first 500 chars as basic summary)
-                                if not news_record.summary and document.raw_text:
-                                    news_record.summary = document.raw_text[:500].strip() + "..."
-                        news_record.save()
+                            if document:
+                                text = '\n'.join(
+                                    document.chunks.order_by('chunk_index')
+                                    .values_list('text', flat=True)[:50]
+                                )
+                                if text:
+                                    news_record.content = text[:10000]
+                                    if not news_record.summary:
+                                        news_record.summary = text[:500].strip() + "..."
+                                    news_record.save()
                         logger.info(f"   Updated CompanyNews record: {news_record.title[:50]}...")
                 except Exception as e:
                     logger.warning(f"Failed to update CompanyNews record: {str(e)}")
@@ -485,7 +494,7 @@ def process_single_job(job: DocumentProcessingJob):
             error_msg = result.get('error', 'Unknown error occurred')
             job.status = 'failed'
             job.error_message = error_msg
-            job.completed_at = datetime.now()
+            job.completed_at = timezone.now()
 
             if job.started_at:
                 duration = (job.completed_at - job.started_at).total_seconds()
@@ -499,7 +508,7 @@ def process_single_job(job: DocumentProcessingJob):
         # Handle unexpected errors
         job.status = 'failed'
         job.error_message = f"Unexpected error: {str(e)}"
-        job.completed_at = datetime.now()
+        job.completed_at = timezone.now()
 
         if job.started_at:
             duration = (job.completed_at - job.started_at).total_seconds()
@@ -682,7 +691,7 @@ def scrape_company_news_task(self, company_id):
 
                     # Use different cutoff based on whether this is a new company
                     cutoff_days = NEWS_FLAG_DAYS_ONBOARDING if is_new_company else NEWS_FLAG_DAYS_DAILY
-                    cutoff_date = datetime.now().date() - timedelta(days=cutoff_days)
+                    cutoff_date = timezone.localtime().date() - timedelta(days=cutoff_days)
                     if release_date < cutoff_date:
                         logger.info(f"  [SKIP] Old news (not flagging): {title[:50]}... (date: {release_date})")
                         continue
@@ -1272,7 +1281,7 @@ def scrape_single_company_news_task(self, company_id: int):
                     from datetime import timedelta
 
                     # Only flag news releases within the configured days
-                    cutoff_date = datetime.now().date() - timedelta(days=NEWS_FLAG_DAYS_DAILY)
+                    cutoff_date = timezone.localtime().date() - timedelta(days=NEWS_FLAG_DAYS_DAILY)
                     if release_date < cutoff_date:
                         logger.info(f"  [SKIP] Old news (not flagging): {title[:50]}...")
                     else:
@@ -1383,6 +1392,20 @@ def scrape_all_companies_news_task(self):
 
         logger.info(f"\nQueued {len(task_ids)} individual scraping tasks with staggered delays")
 
+        # Keep the lock for the window the batch actually RUNS, not just the
+        # under-a-minute it takes to queue. Deleting it here (the previous
+        # behavior) let any second trigger start a full duplicate batch while
+        # ~400 staggered tasks were still executing — doubled crawls of every
+        # company site. The 30-minute margin covers the tail tasks' runtime;
+        # the TTL means a crashed batch can never wedge the lock forever.
+        # Early forced re-runs: `manage.py release_scrape_lock` on the server.
+        estimated_seconds = total_companies * SCRAPE_DELAY_SECONDS
+        cache.set(LOCK_KEY, self.request.id, timeout=estimated_seconds + 1800)
+        logger.info(
+            f"Holding batch lock for ~{(estimated_seconds + 1800) / 60:.0f} minutes "
+            f"(key: {LOCK_KEY})"
+        )
+
         return {
             'status': 'success',
             'total_companies': total_companies,
@@ -1393,18 +1416,15 @@ def scrape_all_companies_news_task(self):
         }
 
     except Exception as e:
+        # Queuing itself failed — release immediately so a retry isn't blocked
+        cache.delete(LOCK_KEY)
+        logger.info(f"Released batch lock after queuing error (key: {LOCK_KEY})")
         logger.error(f"Error queuing company news scrape tasks: {str(e)}")
         return {
             'status': 'error',
             'error': str(e),
             'message': f'Failed to queue company news scrape tasks: {str(e)}'
         }
-    finally:
-        # Always release lock when batch task completes (success or error)
-        # Previously only released on error, relying on 2hr TTL for success —
-        # this blocked manual re-triggers for up to 2 hours after completion
-        cache.delete(LOCK_KEY)
-        logger.info(f"Released batch lock (key: {LOCK_KEY})")
 
 
 @shared_task(bind=True, max_retries=3, retry_backoff=True, retry_backoff_max=600, retry_jitter=True, time_limit=600, soft_time_limit=580, on_failure=log_task_failure)
@@ -1442,6 +1462,18 @@ def scrape_mining_news_task(self):
 
     except Exception as e:
         logger.error(f"Error in mining news scrape task: {str(e)}")
+        # Close out this run's job row before retrying: self.retry()
+        # re-executes the whole body and creates a NEW NewsScrapeJob, so
+        # without this the abandoned row sat in pending/running forever
+        # (nothing cleans up NewsScrapeJob rows).
+        try:
+            if 'job' in locals() and job.status not in ('completed', 'failed'):
+                job.status = 'failed'
+                job.errors = list(job.errors or []) + [str(e)[:500]]
+                job.completed_at = timezone.now()
+                job.save()
+        except Exception:
+            pass
         # Retry on failure
         try:
             self.retry(exc=e)
@@ -1490,6 +1522,18 @@ def scrape_company_website_task(self, job_id: int, sections: list = None):
                 'status': 'skipped',
                 'job_id': job_id,
                 'message': f'Job already completed with status: {job.status}'
+            }
+
+        # A duplicate delivery (cleanup requeue / acks_late redelivery) while
+        # the first run is still executing: skip unless the run looks dead
+        # (older than the 20-minute task hard limit).
+        if job.status == 'running' and job.started_at and \
+                (timezone.now() - job.started_at).total_seconds() < 1500:
+            logger.info(f"[ASYNC SCRAPE] Job {job_id} is already running (started {job.started_at}), skipping duplicate")
+            return {
+                'status': 'skipped',
+                'job_id': job_id,
+                'message': 'Job is already running in another worker'
             }
 
         job.status = 'running'
@@ -1619,6 +1663,19 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
                 'status': 'skipped',
                 'job_id': job_id,
                 'message': f'Job already completed with status: {job.status}'
+            }
+
+        # A duplicate delivery (cleanup requeue / acks_late redelivery) while
+        # the first run is still executing: skip unless the run looks dead
+        # (older than the 20-minute task hard limit). Two concurrent runs of
+        # this task double-save the same company data.
+        if job.status == 'running' and job.started_at and \
+                (timezone.now() - job.started_at).total_seconds() < 1500:
+            logger.info(f"[ASYNC SCRAPE+SAVE] Job {job_id} is already running (started {job.started_at}), skipping duplicate")
+            return {
+                'status': 'skipped',
+                'job_id': job_id,
+                'message': 'Job is already running in another worker'
             }
 
         job.status = 'running'
@@ -1960,7 +2017,9 @@ def cleanup_stuck_jobs_task(self):
     logger.info("[CLEANUP] Running stuck jobs cleanup task...")
 
     now = timezone.now()
-    stuck_running_threshold = now - timedelta(minutes=15)
+    # Must exceed the scrape tasks' own time_limit (1200s = 20 min): at 15
+    # minutes this was failing jobs whose task was still legitimately running
+    stuck_running_threshold = now - timedelta(minutes=25)
     stuck_pending_threshold = now - timedelta(minutes=30)
 
     # Cleanup stuck ScrapingJobs - running too long
@@ -1969,11 +2028,14 @@ def cleanup_stuck_jobs_task(self):
         started_at__lt=stuck_running_threshold
     )
 
-    # Find jobs stuck in pending (never started) for more than 5 minutes
+    # Find jobs stuck in pending (never started) for more than 5 minutes.
+    # requeued_at guards against re-dispatching the same job every 30 minutes
+    # while the queue is merely backed up — one rescue attempt per job.
     stuck_pending_threshold_short = now - timedelta(minutes=5)
     stuck_scraping_pending = ScrapingJob.objects.filter(
         status='pending',
         started_at__isnull=True,
+        requeued_at__isnull=True,
         created_at__lt=stuck_pending_threshold_short
     )
 
@@ -1990,15 +2052,21 @@ def cleanup_stuck_jobs_task(self):
         job.save()
         scraping_fixed += 1
 
-    # RETRY stuck pending jobs by re-queueing them
+    # RETRY stuck pending jobs by re-queueing them THROUGH THE TASK THEY WERE
+    # CREATED FOR. Every job used to go through scrape_and_save_company_task,
+    # which turned stuck preview jobs into unrequested company creations.
     for job in stuck_scraping_pending:
         age_minutes = (now - job.created_at).total_seconds() / 60
         logger.warning(f"[CLEANUP] ScrapingJob {job.id} stuck in pending for {age_minutes:.1f} minutes - retrying...")
         try:
-            # Re-queue the task
-            from core.tasks import scrape_and_save_company_task
-            task = scrape_and_save_company_task.delay(job_id=job.id, update_existing=False)
-            logger.info(f"[CLEANUP] Re-queued task {task.id} for ScrapingJob {job.id}")
+            job.requeued_at = now
+            job.save(update_fields=['requeued_at'])
+            from core.tasks import scrape_and_save_company_task, scrape_company_website_task
+            if job.job_type == 'preview':
+                task = scrape_company_website_task.delay(job.id, sections=job.sections_to_process or None)
+            else:
+                task = scrape_and_save_company_task.delay(job_id=job.id, update_existing=False)
+            logger.info(f"[CLEANUP] Re-queued task {task.id} for ScrapingJob {job.id} ({job.job_type})")
             scraping_retried += 1
         except Exception as e:
             # If retry fails, mark as failed
@@ -2132,6 +2200,10 @@ def cleanup_browser_processes_task(self):
         # Clean up old playwright temp directories
         import glob
         import shutil
+        # time must be imported HERE, not only inside the kill branch above —
+        # on runs that killed nothing, line dir_age below raised NameError and
+        # temp dirs were never cleaned
+        import time
         playwright_dirs = glob.glob('/tmp/playwright_*')
         cleaned_dirs = 0
         for pdir in playwright_dirs:

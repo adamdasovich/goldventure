@@ -252,12 +252,18 @@ class SubscriptionAgreementViewSet(viewsets.ModelViewSet):
             'investor', 'financing', 'company'
         )
 
-        # If user is investor, show their agreements
-        if user.user_type == 'investor':
-            queryset = queryset.filter(investor=user)
-        # If user is company, show their company's agreements
-        elif user.user_type == 'company' and user.company:
+        # Staff see everything; company reps see their company's agreements;
+        # everyone else sees only agreements where THEY are the investor.
+        # The old fall-through returned the UNFILTERED queryset for any other
+        # user_type (admin/analyst/mining_company/prospector/student) — a
+        # full-database leak of investor names, amounts and KYC state, with
+        # write access via the ModelViewSet.
+        if user.is_staff or user.is_superuser:
+            pass
+        elif user.user_type in ('company', 'mining_company') and user.company:
             queryset = queryset.filter(company=user.company)
+        else:
+            queryset = queryset.filter(investor=user)
 
         return queryset.order_by('-created_at')
 

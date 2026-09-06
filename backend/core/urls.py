@@ -1,5 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from rest_framework_simplejwt.views import TokenRefreshView
 from . import views
 
 # Create router for ViewSets
@@ -68,6 +69,10 @@ urlpatterns = [
     path('auth/register/', views.register_user, name='register_user'),
     path('auth/login/', views.login_user, name='login_user'),
     path('auth/me/', views.get_current_user, name='current_user'),
+    # Alias for the canonical /api/token/refresh/ (config/urls.py). The
+    # frontend called this path for months while it 404'd — kept as an alias
+    # so cached bundles keep refreshing across the fix's deploy.
+    path('auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh_alias'),
 
     # Metals Pricing endpoints
     path('metals/prices/', views.metals_prices, name='metals_prices'),

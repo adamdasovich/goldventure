@@ -706,6 +706,30 @@ class EventQuestion(models.Model):
 
 
 
+class EventQuestionUpvote(models.Model):
+    """Track which users upvoted which EVENT questions.
+
+    QuestionUpvote serves SessionQuestion only — passing an EventQuestion to
+    it raises ValueError, which is exactly what the upvote endpoint did until
+    this model existed.
+    """
+    question = models.ForeignKey(EventQuestion, on_delete=models.CASCADE, related_name='upvote_records')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='event_question_upvotes')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'event_question_upvotes'
+        unique_together = [['question', 'user']]
+        indexes = [
+            models.Index(fields=['question', 'user']),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} upvoted event question {self.question.id}"
+
+
+
+
 class EventReaction(models.Model):
     """Participant engagement reactions"""
     REACTION_TYPE = [
@@ -862,18 +886,31 @@ class GlossaryTermSubmission(models.Model):
         return f"{self.term} - {self.get_status_display()}"
 
     def approve(self, reviewer):
-        """Approve submission and create GlossaryTerm"""
+        """Approve submission and create GlossaryTerm.
+
+        Guards: re-approving an already-processed submission, and duplicate
+        submissions of the same term, both used to die on GlossaryTerm's
+        unique constraint (IntegrityError -> 500) with the second submission
+        stuck in pending forever.
+        """
         from django.utils import timezone
 
-        # Create the approved glossary term
-        approved_term = GlossaryTerm.objects.create(
-            term=self.term,
-            definition=self.definition,
-            category=self.category,
-            related_links=self.related_links,
-            keywords=self.keywords,
-            created_by=self.submitted_by
-        )
+        if self.status != 'pending':
+            return self.approved_term
+
+        existing = GlossaryTerm.objects.filter(term__iexact=self.term).first()
+        if existing is not None:
+            approved_term = existing
+        else:
+            # Create the approved glossary term
+            approved_term = GlossaryTerm.objects.create(
+                term=self.term,
+                definition=self.definition,
+                category=self.category,
+                related_links=self.related_links,
+                keywords=self.keywords,
+                created_by=self.submitted_by
+            )
 
         # Update submission status
         self.status = 'approved'

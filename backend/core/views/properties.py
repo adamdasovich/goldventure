@@ -83,11 +83,14 @@ logger = logging.getLogger(__name__)
 
 from ..constants import CacheTTL, Timeouts
 
+from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes, action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
+from django.utils import timezone
 from ..query_guard import GuardedListParamsMixin
 
 
@@ -145,8 +148,17 @@ class ProspectorProfileViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     def perform_update(self, serializer):
         # Only allow owners to update their profile
         if serializer.instance.user != self.request.user:
-            raise PermissionError("You can only update your own profile")
+            raise PermissionDenied("You can only update your own profile")
         serializer.save()
+
+    def perform_destroy(self, instance):
+        # Only owners (or staff) may delete a profile. Without this, ANY
+        # authenticated user could delete any prospector profile — and the
+        # CASCADE took all of that prospector's listings, media, inquiries
+        # and signed agreements with it.
+        if instance.user != self.request.user and not self.request.user.is_staff:
+            raise PermissionDenied("You can only delete your own profile")
+        instance.delete()
 
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
     def me(self, request):
@@ -252,7 +264,7 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     """
     # Warn-only: unknown params are logged, not rejected. Flip to True
     # once a week of logs shows nothing real is missing from this list.
-    ALLOWED_LIST_PARAMS = frozenset({'country', 'has_43_101', 'max_price', 'max_size', 'min_price', 'min_size', 'mineral', 'my_listings', 'open_to_offers', 'property_type', 'prospector', 'province', 'sort', 'stage'})
+    ALLOWED_LIST_PARAMS = frozenset({'country', 'has_43_101', 'listing_type', 'max_price', 'max_size', 'min_price', 'min_size', 'mineral', 'my_listings', 'open_to_offers', 'property_type', 'prospector', 'province', 'sort', 'stage', 'status'})
     STRICT_LIST_PARAMS = False
     lookup_field = 'slug'
 
@@ -271,14 +283,17 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = PropertyListing.objects.select_related('prospector', 'prospector__user').prefetch_related('media')
 
-        # For list view, only show active listings to non-owners
-        if self.action == 'list':
-            if not self.request.user.is_authenticated:
-                queryset = queryset.filter(status='active')
-            elif not self.request.user.is_staff:
-                queryset = queryset.filter(
-                    Q(status='active') | Q(prospector__user=self.request.user)
-                )
+        # Only active listings are visible to non-owners — for EVERY action,
+        # not just list: retrieve used the unfiltered queryset, so anyone who
+        # guessed a slug could read other people's drafts, rejected and sold
+        # listings (and record views against them). Owners still see their
+        # own rows, so edit/withdraw flows are unaffected; staff see all.
+        if not self.request.user.is_authenticated:
+            queryset = queryset.filter(status='active')
+        elif not self.request.user.is_staff:
+            queryset = queryset.filter(
+                Q(status='active') | Q(prospector__user=self.request.user)
+            )
 
         # Apply filters
         filters = {}
@@ -304,6 +319,24 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         property_type = self.request.query_params.get('property_type')
         if property_type:
             filters['property_type'] = property_type
+
+        # Listing type filter (sale / option-JV) — the browse page always
+        # sent this, but nothing read it, so the dropdown did nothing
+        listing_type = self.request.query_params.get('listing_type')
+        if listing_type:
+            filters['listing_type'] = listing_type
+
+        # Status filter — restricted to the requester's OWN listings so it
+        # cannot be used to browse other people's drafts. My Listings sends
+        # this; it used to be silently ignored.
+        status_param = self.request.query_params.get('status')
+        if status_param and self.request.user.is_authenticated:
+            if self.request.user.is_staff:
+                queryset = queryset.filter(status=status_param)
+            else:
+                queryset = queryset.filter(
+                    status=status_param, prospector__user=self.request.user
+                )
 
         # Exploration stage filter
         stage = self.request.query_params.get('stage')
@@ -393,13 +426,13 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     def perform_update(self, serializer):
         # Only allow owners to update their listings
         if serializer.instance.prospector.user != self.request.user:
-            raise PermissionError("You can only update your own listings")
+            raise PermissionDenied("You can only update your own listings")
         serializer.save()
 
     def perform_destroy(self, instance):
         # Allow superusers to delete any listing, owners can only delete their own
         if not self.request.user.is_superuser and instance.prospector.user != self.request.user:
-            raise PermissionError("You can only delete your own listings")
+            raise PermissionDenied("You can only delete your own listings")
         instance.delete()
 
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
@@ -523,7 +556,7 @@ class PropertyMediaViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         listing = serializer.validated_data.get('listing')
         if listing.prospector.user != self.request.user:
-            raise PermissionError("You can only add media to your own listings")
+            raise PermissionDenied("You can only add media to your own listings")
         serializer.save(uploaded_by=self.request.user)
 
     @action(detail=False, methods=['post'])
@@ -599,7 +632,7 @@ class PropertyMediaViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         # Only allow owner to delete
         if instance.listing.prospector.user != self.request.user:
-            raise PermissionError("You can only delete media from your own listings")
+            raise PermissionDenied("You can only delete media from your own listings")
 
         # Delete the file from storage
         from django.core.files.storage import default_storage
@@ -677,16 +710,21 @@ class PropertyInquiryViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
+            # Save the inquiry FIRST — incrementing the counter before a save
+            # that then failed left inquiries_count permanently inflated
+            inquiry = serializer.save(inquirer=request.user)
+
             # Update listing inquiry count
             listing.inquiries_count += 1
             listing.save(update_fields=['inquiries_count'])
 
-            # Save the inquiry
-            inquiry = serializer.save(inquirer=request.user)
-
             # Return the full inquiry data
             response_serializer = PropertyInquirySerializer(inquiry)
             return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+        except serializers.ValidationError:
+            # Let DRF turn this into a 400 with field errors — the blanket
+            # handler below was converting every invalid form into a 500
+            raise
         except Exception as e:
             logger.error(f"Error creating inquiry: {str(e)}", exc_info=True)
             return Response(
@@ -698,7 +736,7 @@ class PropertyInquiryViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         instance = serializer.instance
         # Only listing owner can update inquiry status
         if instance.listing.prospector.user != self.request.user:
-            raise PermissionError("Only the listing owner can update inquiry status")
+            raise PermissionDenied("Only the listing owner can update inquiry status")
         serializer.save()
 
     @action(detail=True, methods=['post'])
@@ -911,11 +949,12 @@ class PropertyWatchlistViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         if PropertyWatchlist.objects.filter(user=self.request.user, listing=listing).exists():
             raise serializers.ValidationError("This property is already in your watchlist")
 
+        # Save first: incrementing before a failed save inflated the counter
+        serializer.save(user=self.request.user)
+
         # Update listing watchlist count
         listing.watchlist_count += 1
         listing.save(update_fields=['watchlist_count'])
-
-        serializer.save(user=self.request.user)
 
     def perform_destroy(self, instance):
         # Update listing watchlist count

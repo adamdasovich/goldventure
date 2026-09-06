@@ -136,6 +136,38 @@ def summarize_resources(resources, commodity):
     }
 
 
+def company_resource_totals(company):
+    """Category- and vintage-aware resource totals for one company.
+
+    Sums the newest report vintage of each active project through
+    summarize_resources(). A raw Sum() over every ResourceEstimate row counted
+    combined-M&I rows on top of their Measured/Indicated components, reserves
+    on top of the resources they are carved from, and every historical vintage
+    on top of the current one — overstating restated companies severalfold.
+    """
+    totals = {'gold_oz': 0.0, 'silver_oz': 0.0, 'tonnes': 0.0}
+    grade_num = grade_den = 0.0
+    for project in Project.objects.filter(company=company, is_active=True):
+        resources = list(ResourceEstimate.objects.filter(project=project))
+        if not resources:
+            continue
+        dated = [r for r in resources if r.report_date]
+        if dated:
+            newest = max(r.report_date for r in dated)
+            resources = [r for r in dated if r.report_date == newest]
+        summary = summarize_resources(resources, 'gold')
+        if summary is None:
+            continue
+        totals['gold_oz'] += summary['gold_oz']
+        totals['silver_oz'] += summary['silver_oz']
+        totals['tonnes'] += summary['tonnes']
+        if summary['grade'] and summary['tonnes']:
+            grade_num += summary['grade'] * summary['tonnes']
+            grade_den += summary['tonnes']
+    totals['avg_grade'] = (grade_num / grade_den) if grade_den else None
+    return totals
+
+
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -151,7 +183,10 @@ def grade_ranker(request):
 
     commodity = request.GET.get('commodity', 'gold')
     sort_by = request.GET.get('sort', 'grade')
-    min_ounces = float(request.GET.get('min_ounces', 0))
+    try:
+        min_ounces = float(request.GET.get('min_ounces', 0))
+    except (ValueError, TypeError):
+        return Response({'error': 'min_ounces must be a number'}, status=400)
     stage_filter = request.GET.get('stage', '')
 
     projects_qs = Project.objects.filter(
@@ -317,15 +352,15 @@ def peer_comparison(request):
     results = []
 
     for company in companies:
-        # Resources
-        resources = ResourceEstimate.objects.filter(
-            project__company=company, project__is_active=True
-        ).aggregate(
-            total_gold_oz=Sum('gold_ounces'),
-            total_silver_oz=Sum('silver_ounces'),
-            avg_grade=Avg('gold_grade_gpt'),
-            total_tonnes=Sum('tonnes'),
-        )
+        # Resources — newest vintage per project, category-aware (see
+        # company_resource_totals; the raw Sum() double- and triple-counted)
+        totals = company_resource_totals(company)
+        resources = {
+            'total_gold_oz': totals['gold_oz'],
+            'total_silver_oz': totals['silver_oz'],
+            'avg_grade': totals['avg_grade'],
+            'total_tonnes': totals['tonnes'],
+        }
 
         # Best economic study
         econ = EconomicStudy.objects.filter(
@@ -338,7 +373,7 @@ def peer_comparison(request):
 
         # Financing totals
         financing_total = Financing.objects.filter(
-            company=company, status='closed'
+            company=company, status='closed', is_deleted=False
         ).aggregate(total=Sum('amount_raised_usd'))['total'] or 0
 
         # Project count and stage
@@ -396,7 +431,10 @@ def financing_flow(request):
     if cached:
         return Response(cached)
 
-    months = int(request.GET.get('months', 6))
+    try:
+        months = int(request.GET.get('months', 6))
+    except (ValueError, TypeError):
+        return Response({'error': 'months must be an integer'}, status=400)
     commodity_filter = request.GET.get('commodity', '')
     type_filter = request.GET.get('type', '')
 
@@ -404,6 +442,7 @@ def financing_flow(request):
 
     financings = Financing.objects.filter(
         announced_date__gte=start_date,
+        is_deleted=False,
     ).select_related('company')
 
     if commodity_filter:
@@ -585,7 +624,7 @@ def sector_pulse(request):
 
     # 4. Financing activity summary (last 30 days)
     thirty_days_ago = today - timedelta(days=30)
-    recent_financings = Financing.objects.filter(announced_date__gte=thirty_days_ago)
+    recent_financings = Financing.objects.filter(announced_date__gte=thirty_days_ago, is_deleted=False)
     financing_summary = {
         'count_30d': recent_financings.count(),
         'total_usd_30d': float(recent_financings.aggregate(t=Sum('amount_raised_usd'))['t'] or 0),
@@ -628,7 +667,10 @@ def drill_scanner(request):
     Search news releases for drill results. Returns recent drill-related news.
     GET /api/tools/drill-scanner/?commodity=gold&days=30&company=
     """
-    days = min(int(request.GET.get('days', 30)), 90)
+    try:
+        days = min(int(request.GET.get('days', 30)), 90)
+    except (ValueError, TypeError):
+        return Response({'error': 'days must be an integer'}, status=400)
     commodity = request.GET.get('commodity', '')
     company_search = request.GET.get('company', '').strip()
 
@@ -636,7 +678,7 @@ def drill_scanner(request):
 
     DRILL_KEYWORDS = [
         'drill', 'assay', 'intercept', 'metres', 'meters', 'g/t', 'gpt',
-        'mineralization', 'mineralized', 'hole', 'core', 'exploration results',
+        'mineralization', 'mineralized', 'hole', 'exploration results',
         'sampling', 'trench', 'channel sample',
     ]
 
@@ -644,6 +686,9 @@ def drill_scanner(request):
     keyword_q = Q()
     for kw in DRILL_KEYWORDS:
         keyword_q |= Q(title__icontains=kw)
+    # 'core' as a whole word only (\y = Postgres word boundary): the substring
+    # matched "Encore" and "Score", pulling non-drill releases into the scanner
+    keyword_q |= Q(title__iregex=r'\ycore\y')
     q_filter &= keyword_q
 
     if company_search:
@@ -811,16 +856,15 @@ def portfolio_xray(request):
         projects = Project.objects.filter(company=company, is_active=True)
         latest_price = StockPrice.objects.filter(company=company).order_by('-date').first()
         market = MarketData.objects.filter(company=company).order_by('-date').first()
-        resources = ResourceEstimate.objects.filter(
-            project__company=company
-        ).aggregate(gold_oz=Sum('gold_ounces'), silver_oz=Sum('silver_ounces'))
+        # Newest vintage per project, category-aware (raw Sum double-counted)
+        resources = company_resource_totals(company)
 
         mcap = float(market.market_cap_usd) if market and market.market_cap_usd else 0
         total_market_cap += mcap
 
         # Upcoming financing risk
         open_financings = Financing.objects.filter(
-            company=company, status__in=['announced', 'closing']
+            company=company, status__in=['announced', 'closing'], is_deleted=False
         ).count()
 
         flagship = projects.filter(is_flagship=True).first() or projects.first()
@@ -938,7 +982,9 @@ def property_valuation(request):
             'avg_price_per_ha': round(sum(prices) / len(prices), 2),
             'min_price_per_ha': min(prices),
             'max_price_per_ha': max(prices),
-            'median_price_per_ha': round(sorted(prices)[len(prices) // 2], 2),
+            # statistics.median averages the middle pair for even-sized
+            # samples; indexing [n // 2] took the upper-middle element only
+            'median_price_per_ha': round(statistics.median(prices), 2),
             'sample_size': len(priced),
         }
 

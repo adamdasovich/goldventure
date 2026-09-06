@@ -87,8 +87,32 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         return SpeakerEventDetailSerializer
 
     def perform_create(self, serializer):
-        """Set the created_by field to current user"""
-        serializer.save(created_by=self.request.user)
+        """Set the created_by field to current user.
+
+        The docstring promises "company admins only", but nothing enforced it:
+        any account could create an event under any company.
+        """
+        user = self.request.user
+        company = serializer.validated_data.get('company')
+        if not user.is_staff and (company is None or user.company_id != company.id):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied('You can only create events for your own company')
+        serializer.save(created_by=user)
+
+    def _require_event_owner(self, event):
+        # Same bar as the start/end actions. Stock ModelViewSet behavior let
+        # ANY authenticated user edit or delete any company's event.
+        if event.created_by != self.request.user and not self.request.user.is_staff:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied('Not authorized to modify this event')
+
+    def perform_update(self, serializer):
+        self._require_event_owner(serializer.instance)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._require_event_owner(instance)
+        instance.delete()
 
     @action(detail=True, methods=['post'])
     def register(self, request, pk=None):
@@ -102,8 +126,11 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Check if already registered
-        if event.registrations.filter(user=request.user, status='registered').exists():
+        # Any non-cancelled registration (registered/attended/no_show) already
+        # counts toward registered_count. The old check only looked at
+        # status='registered', so someone who had ATTENDED could re-register,
+        # flipping their row back and incrementing the count a second time.
+        if event.registrations.filter(user=request.user).exclude(status='cancelled').exists():
             return Response(
                 {'error': 'Already registered for this event'},
                 status=status.HTTP_400_BAD_REQUEST
@@ -116,7 +143,7 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Check if user has a cancelled registration and reactivate it
+        # Reactivate a cancelled registration, or create a fresh one
         existing_registration = event.registrations.filter(user=request.user).first()
         if existing_registration:
             existing_registration.status = 'registered'
@@ -130,9 +157,9 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
                 status='registered'
             )
 
-        # Update event registered count
-        event.registered_count += 1
-        event.save(update_fields=['registered_count'])
+        # Update event registered count (F() avoids the read-modify-write race)
+        from django.db.models import F
+        SpeakerEvent.objects.filter(pk=event.pk).update(registered_count=F('registered_count') + 1)
 
         return Response(
             {'message': 'Successfully registered for event'},
@@ -179,7 +206,9 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             )
 
         event.status = 'live'
-        event.actual_start = datetime.now()
+        # timezone.now(): naive datetime.now() was stored shifted under USE_TZ
+        from django.utils import timezone
+        event.actual_start = timezone.now()
         event.save(update_fields=['status', 'actual_start'])
 
         return Response({'message': 'Event started successfully'})
@@ -203,7 +232,8 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             )
 
         event.status = 'ended'
-        event.actual_end = datetime.now()
+        from django.utils import timezone
+        event.actual_end = timezone.now()
         event.save(update_fields=['status', 'actual_end'])
 
         return Response({'message': 'Event ended successfully'})
@@ -304,25 +334,59 @@ class EventQuestionViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
         return queryset.order_by('-upvotes', '-created_at')
 
+    def _is_moderator(self, question):
+        user = self.request.user
+        return user.is_staff or question.event.created_by == user
+
     def perform_create(self, serializer):
-        """Set the user field to current user"""
-        serializer.save(user=self.request.user)
+        """Set the user field to current user.
+
+        Moderation fields are forced to their defaults — the serializer left
+        status/is_featured writable, so a user could submit a question
+        pre-approved or pre-featured.
+        """
+        serializer.save(user=self.request.user, status='pending',
+                        is_featured=False, answer='', answered_by=None)
+
+    def perform_update(self, serializer):
+        # Moderators (event creator or staff) may set anything; the question's
+        # author may edit only their own content. Anyone else is denied —
+        # stock ModelViewSet behavior let any authenticated user "answer"
+        # someone else's question on another company's live Q&A.
+        from rest_framework.exceptions import PermissionDenied
+        question = serializer.instance
+        if self._is_moderator(question):
+            serializer.save()
+        elif question.user == self.request.user:
+            serializer.save(status=question.status, answer=question.answer,
+                            is_featured=question.is_featured, event=question.event)
+        else:
+            raise PermissionDenied('Not authorized to modify this question')
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import PermissionDenied
+        if not self._is_moderator(instance) and instance.user != self.request.user:
+            raise PermissionDenied('Not authorized to delete this question')
+        instance.delete()
 
     @action(detail=True, methods=['post'])
     def upvote(self, request, pk=None):
         """Upvote a question - prevents duplicate votes from same user"""
         question = self.get_object()
 
-        # SECURITY: Use QuestionUpvote model to prevent duplicate votes
-        from core.models import QuestionUpvote
-        upvote, created = QuestionUpvote.objects.get_or_create(
+        # SECURITY: one row per (question, user) prevents duplicate votes.
+        # This must be EventQuestionUpvote — the old code used QuestionUpvote,
+        # whose FK targets SessionQuestion, so every call raised ValueError
+        # and no event-question upvote was ever recorded.
+        from core.models import EventQuestionUpvote
+        upvote, created = EventQuestionUpvote.objects.get_or_create(
             question=question,
             user=request.user
         )
 
         if created:
             # Recalculate upvote count from the model (more accurate than incrementing)
-            question.upvotes = question.upvotes_set.count() if hasattr(question, 'upvotes_set') else QuestionUpvote.objects.filter(question=question).count()
+            question.upvotes = question.upvote_records.count()
             question.save(update_fields=['upvotes'])
 
             # Update event questions count
@@ -373,6 +437,19 @@ class EventReactionViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         """Set the user field to current user"""
         serializer.save(user=self.request.user)
+
+    def perform_update(self, serializer):
+        # Only the reaction's owner may change it
+        if serializer.instance.user != self.request.user and not self.request.user.is_staff:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied('Not authorized to modify this reaction')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.user != self.request.user and not self.request.user.is_staff:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied('Not authorized to delete this reaction')
+        instance.delete()
 
 
 # ============================================================================

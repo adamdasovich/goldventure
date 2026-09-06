@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -72,6 +72,13 @@ export default function DashboardPage() {
   const [scrapeJob, setScrapeJob] = useState<NewsScrapeJob | null>(null);
   const [scrapeLoading, setScrapeLoading] = useState(false);
   const [scrapeError, setScrapeError] = useState<string | null>(null);
+  const pollActiveRef = useRef(true);
+  useEffect(() => {
+    pollActiveRef.current = true;
+    return () => {
+      pollActiveRef.current = false;
+    };
+  }, []);
 
   // Company access requests state (for superusers)
   const [pendingAccessRequests, setPendingAccessRequests] = useState<
@@ -326,12 +333,16 @@ export default function DashboardPage() {
     }
   };
 
-  // Poll scrape job status
+  // Poll scrape job status. pollActiveRef stops the loop on unmount — the
+  // self-rescheduling setTimeout used to keep hitting the API (and calling
+  // setState on an unmounted component) for up to 5 minutes after the admin
+  // navigated away.
   const pollScrapeStatus = async (jobId: number) => {
     const maxPolls = 60; // Max 5 minutes (60 * 5 seconds)
     let polls = 0;
 
     const poll = async () => {
+      if (!pollActiveRef.current) return;
       if (polls >= maxPolls) {
         setScrapeError("Scrape job timed out. Check server logs.");
         return;
@@ -344,6 +355,7 @@ export default function DashboardPage() {
             headers: { Authorization: `Bearer ${accessToken}` },
           },
         );
+        if (!pollActiveRef.current) return;
 
         if (response.ok) {
           const data = await response.json();
@@ -361,7 +373,7 @@ export default function DashboardPage() {
       } catch (err) {
         console.error("Error polling scrape status:", err);
         polls++;
-        setTimeout(poll, 5000);
+        if (pollActiveRef.current) setTimeout(poll, 5000);
       }
     };
 

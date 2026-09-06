@@ -18,6 +18,14 @@ from bs4 import BeautifulSoup
 from core.security_utils import check_url_safety as is_safe_url
 from core.api_utils import extract_url_slug
 
+# Query-param name tokens that identify article content (PHP sites use
+# ?content_id=123, ?id=456, ?news_id=789). Keys are split on non-alphanumerics
+# and matched as whole tokens, so tracking params (fbclid, gclid) never match.
+ID_PARAM_WORDS = {
+    'id', 'article', 'news', 'post', 'content', 'release',
+    'articleid', 'newsid', 'postid', 'contentid', 'releaseid',
+}
+
 logger = logging.getLogger(__name__)
 
 # Fix Windows console encoding for Unicode characters
@@ -125,6 +133,19 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
         # Try MM.DD.YYYY first (US format)
         if 1 <= first_int <= 12 and 1 <= second_int <= 31:
             date_str = f"{year}-{first}-{second}"
+            # Ambiguous (both <= 12): prefer MM.DD unless that reading lands in
+            # the future and the DD.MM reading doesn't — otherwise the wrapper's
+            # reject_if_future nulls the date instead of flipping it
+            # (mirrors parse_date_standalone's dot-date handling).
+            if second_int <= 12:
+                ddmm = f"{year}-{second}-{first}"
+                today = datetime.now().date()
+                try:
+                    if (datetime.strptime(date_str, '%Y-%m-%d').date() > today
+                            and datetime.strptime(ddmm, '%Y-%m-%d').date() <= today):
+                        date_str = ddmm
+                except ValueError:
+                    pass
             text = match.group(4).strip() if match.group(4) else ''
             return date_str, text
         # If first > 12, it must be DD.MM.YYYY (European format)
@@ -1503,7 +1524,10 @@ async def crawl_technical_documents(url: str) -> List[Dict]:
                     if any(kw in href.lower() or kw in text for kw in ['project', 'technical', 'reports', '43-101']):
                         full_url = urljoin(url, href)
                         if full_url not in seen_urls and url.split('/')[2] in full_url:
-                            path = href if href.startswith('/') else '/' + href.split('/', 3)[-1] if '/' in href else ''
+                            # Take the resolved path: the old split('/', 3)[-1] hack
+                            # kept only the last segment of multi-segment relative
+                            # hrefs and dropped slash-free ones entirely
+                            path = urlparse(full_url).path
                             if path:
                                 tech_doc_patterns.append(path)
                                 # If it's a project page, also add sub-paths for technical documents
@@ -1693,7 +1717,10 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
                     key, value = param.split('=', 1)
                     key_lower = key.lower()
                     # Keep params that look like content identifiers
-                    if any(id_key in key_lower for id_key in ['id', 'article', 'news', 'post', 'content', 'release']):
+                    # Whole-token match only: a substring test also kept tracking
+                    # params (fbclid, gclid, width, slide) in the dedup key,
+                    # storing the same release once per tracking variant
+                    if any(part in ID_PARAM_WORDS for part in re.split(r'[^a-z0-9]+', key_lower)):
                         id_params.append(f"{key}={value}")
             # Rebuild URL with only ID params
             if id_params:
@@ -1794,7 +1821,7 @@ async def _extract_date_from_article_page(crawler, article_url: str, crawler_con
             area_text = area.get_text()
 
             # Look for date patterns like "December 7, 2025" or "Dec 7, 2025"
-            date_pattern = r'(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[\\s,]+(\d{1,2})[\\s,]+(\d{4})'
+            date_pattern = r'(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[\s,]+(\d{1,2})[\s,]+(\d{4})'
             date_match = re.search(date_pattern, area_text, re.IGNORECASE)
 
             if date_match:
@@ -2040,7 +2067,10 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
                 key, value = param.split('=', 1)
                 key_lower = key.lower()
                 # Keep params that look like content identifiers
-                if any(id_key in key_lower for id_key in ['id', 'article', 'news', 'post', 'content', 'release']):
+                # Whole-token match only: a substring test also kept tracking
+                # params (fbclid, gclid, width, slide) in the dedup key,
+                # storing the same release once per tracking variant
+                if any(part in ID_PARAM_WORDS for part in re.split(r'[^a-z0-9]+', key_lower)):
                     id_params.append(f"{key}={value}")
         # Rebuild URL with only ID params
         if id_params:
@@ -2058,7 +2088,9 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
             if datetime.strptime(news['date'], '%Y-%m-%d') < cutoff_date:
                 return False
         except (ValueError, TypeError):
-            pass
+            # Not a real YYYY-MM-DD string — drop the date rather than store garbage
+            news['date'] = None
+            news['year'] = None
 
     # SLUG DEDUPLICATION: Check if we've seen this slug before with a different URL
     # This catches cases like:
@@ -2650,11 +2682,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             date_str = f"{year}-{month_map.get(month_abbr[:3], '01')}-{int(day):02d}"
                             dates_found.append(date_str)
 
-                    # Remove duplicate dates (they often appear twice)
-                    unique_dates = list(dict.fromkeys(dates_found))
-
-                    # Match news links with dates (assuming same order)
-                    # Filter to unique URLs
+                    # Filter to unique URLs first (needed to pair dates below)
                     seen_urls = set()
                     unique_links = []
                     for link in news_links:
@@ -2663,10 +2691,26 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             seen_urls.add(url_clean)
                             unique_links.append(link)
 
+                    # Wix renders each date twice. Deduplicating by VALUE was
+                    # wrong: two same-day releases collapsed to one date and
+                    # shifted every later article's date up by one. Detect the
+                    # duplication structure instead.
+                    n = len(unique_links)
+                    if len(dates_found) == 2 * n and dates_found[::2] == dates_found[1::2]:
+                        # Adjacent pairs: [A, A, B, B, ...]
+                        matched_dates = dates_found[::2]
+                    elif len(dates_found) == 2 * n and dates_found[:n] == dates_found[n:]:
+                        # Whole list repeated: [A, B, ..., A, B, ...]
+                        matched_dates = dates_found[:n]
+                    else:
+                        # Fall back to collapsing only ADJACENT duplicates
+                        matched_dates = [d for i, d in enumerate(dates_found)
+                                         if i == 0 or d != dates_found[i - 1]]
+
                     items_found = 0
                     for i, link in enumerate(unique_links):
                         try:
-                            date_str = unique_dates[i] if i < len(unique_dates) else None
+                            date_str = matched_dates[i] if i < len(matched_dates) else None
 
                             news = {
                                 'title': clean_news_title(link['title'], link['url']),
@@ -2794,12 +2838,19 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         if not title_text or not date_text:
                             continue
 
-                        # Parse MM/DD/YYYY date directly (North American Wix sites)
+                        # Parse MM/DD/YYYY (North American Wix sites), validating the
+                        # result — a DD/MM site like "25/12/2026" would otherwise
+                        # produce the invalid string "2026-25-12" without raising
+                        parts = date_text.split('/')
+                        date_str = f"{parts[2]}-{parts[0]}-{parts[1]}"
                         try:
-                            parts = date_text.split('/')
-                            date_str = f"{parts[2]}-{parts[0]}-{parts[1]}"
-                        except (IndexError, ValueError):
-                            date_str = parse_date_standalone(date_text)
+                            datetime.strptime(date_str, '%Y-%m-%d')
+                        except ValueError:
+                            date_str = f"{parts[2]}-{parts[1]}-{parts[0]}"
+                            try:
+                                datetime.strptime(date_str, '%Y-%m-%d')
+                            except ValueError:
+                                date_str = parse_date_standalone(date_text)
 
                         news = {
                             'title': clean_news_title(title_text, href),
@@ -2929,14 +2980,17 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 if year_pattern_match:
                     # URL ends with a year pattern - create variants for other years
                     url_year = int(year_pattern_match.group(1))
-                    base_url = custom_news_url[:year_pattern_match.start()]
+                    # Fresh name: assigning to base_url here clobbered the
+                    # scheme://netloc base used by later strategies (DUDA-CMS),
+                    # resolving their links against the custom URL's host/path
+                    custom_base = custom_news_url[:year_pattern_match.start()]
                     separator = year_pattern_match.group(0)[0]  # '-' or '/'
 
                     # Add current year and previous years (skip if already in URL)
                     for year in [current_year, current_year - 1, current_year - 2]:
                         if year != url_year:
-                            news_page_patterns.append(f'{base_url}{separator}{year}')
-                    logger.info(f"[CUSTOM-URL] Using custom news URL with year variants: {custom_news_url} (base: {base_url})")
+                            news_page_patterns.append(f'{custom_base}{separator}{year}')
+                    logger.info(f"[CUSTOM-URL] Using custom news URL with year variants: {custom_news_url} (base: {custom_base})")
                 else:
                     # No year pattern detected - add standard year path variants
                     news_page_patterns.append(f'{custom_news_url}/{current_year}/')
@@ -3629,7 +3683,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                         # Build full URL
                         if href and not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -3885,7 +3939,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                         # Build full URL
                         if href and not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -3939,7 +3993,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                         # Build full URL
                         if not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -3986,7 +4040,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                         # Build full URL
                         if not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -4035,7 +4089,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             continue
 
                         if not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -4811,7 +4865,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                 parent = parent.find_parent(['div', 'article', 'li'])
 
                         if not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -4849,7 +4903,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             continue
 
                         if not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -4894,7 +4948,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                 date_str = parse_date_standalone(date_match.group(0))
 
                         if not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -4959,7 +5013,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
 
                         # Build full URL
                         if not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -5011,7 +5065,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             continue
 
                         if not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -5337,7 +5391,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         href = link.get('href', '') if link else news_url
 
                         if href and not href.startswith('http'):
-                            href = urljoin(url, href)
+                            href = urljoin(news_url, href)
 
                         news = {
                             'title': clean_news_title(title, href),
@@ -5885,7 +5939,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     if href.startswith('http'):
                         full_url = href
                     else:
-                        full_url = urljoin(url, href)
+                        # Resolve against the page the link was found on, not the
+                        # homepage — path-relative links on /news/YYYY/ archives
+                        # otherwise resolve to the wrong URL
+                        full_url = urljoin(news_url, href)
 
                     # Check if it's a news article URL (internal or external)
                     if not is_news_article_url(full_url):
@@ -5945,7 +6002,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     if any(p in title.lower() for p in ['skip to content', 'menu', 'contact', 'home', 'about', 'subscribe']):
                         continue
 
-                    full_url = urljoin(url, href) if not href.startswith('http') else href
+                    full_url = urljoin(news_url, href) if not href.startswith('http') else href
 
                     # Extract date using comprehensive parser
                     date_str, cleaned_title = parse_date_comprehensive(title)

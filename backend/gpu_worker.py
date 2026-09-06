@@ -578,8 +578,14 @@ class GPUWorker:
     RETRY_DELAY = 30  # seconds
     IDLE_SHUTDOWN_AFTER = 300  # seconds of empty queue before shutdown
 
-    # Job types this worker handles
-    SUPPORTED_JOB_TYPES = ['ni43101', 'pea', 'presentation', 'fact_sheet', 'news_release', 'company_scrape']
+    # Job types this worker handles.
+    # 'company_scrape' removed: the orchestrator no longer creates these
+    # (HTTP/BeautifulSoup needs no GPU), and the worker-side handler was
+    # broken end-to-end — it iterated crawl_news_releases()'s 2-tuple return,
+    # imported a `core` package that does not exist on the droplet, and used
+    # ON CONFLICT targets with no matching unique constraints. A stray legacy
+    # job would burn a full billed crawl and fail 100% of the time.
+    SUPPORTED_JOB_TYPES = ['ni43101', 'pea', 'presentation', 'fact_sheet', 'news_release']
 
     def __init__(self):
         self.db = DatabaseConnection()
@@ -599,23 +605,36 @@ class GPUWorker:
         self.running = False
 
     def get_pending_job(self) -> Optional[ProcessingJob]:
-        """Fetch next pending job from queue"""
+        """Fetch next pending job from queue.
+
+        The claim (status -> 'processing') happens in the SAME statement as
+        the SKIP LOCKED selection. Selecting first and updating in a later
+        transaction released the row lock while the job was still 'pending',
+        so any second consumer could claim the same job in the gap.
+        """
         with self.db.cursor() as cur:
             cur.execute("""
-                SELECT
-                    dpj.id,
-                    dpj.document_id,
-                    dpj.document_type,
-                    dpj.status,
-                    dpj.created_at,
-                    dpj.url as file_url,
-                    dpj.company_name
-                FROM document_processing_jobs dpj
-                WHERE dpj.status = 'pending'
-                AND dpj.document_type = ANY(%s)
-                ORDER BY dpj.created_at ASC
-                LIMIT 1
-                FOR UPDATE SKIP LOCKED
+                UPDATE document_processing_jobs
+                SET status = 'processing',
+                    started_at = NOW(),
+                    progress_message = 'Processing with GPU worker'
+                WHERE id = (
+                    SELECT dpj.id
+                    FROM document_processing_jobs dpj
+                    WHERE dpj.status = 'pending'
+                    AND dpj.document_type = ANY(%s)
+                    ORDER BY dpj.created_at ASC
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                )
+                RETURNING
+                    id,
+                    document_id,
+                    document_type,
+                    status,
+                    created_at,
+                    url as file_url,
+                    company_name
             """, (self.SUPPORTED_JOB_TYPES,))
 
             row = cur.fetchone()
@@ -837,8 +856,12 @@ class GPUWorker:
 
         with self.db.cursor() as cur:
             for i, chunk in enumerate(chunks):
+                # Key on (document, index) only. Including chunk text in the
+                # id meant any reprocessing whose extraction differed even
+                # slightly generated all-new chroma_ids — ON CONFLICT never
+                # fired and stale duplicate chunks accumulated.
                 chunk_id = hashlib.md5(
-                    f"{document_id}:{i}:{chunk['text'][:100]}".encode()
+                    f"{document_id}:{i}".encode()
                 ).hexdigest()
 
                 # Store in PostgreSQL

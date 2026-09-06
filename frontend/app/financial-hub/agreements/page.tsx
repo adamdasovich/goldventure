@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   FileText,
   CheckCircle,
@@ -12,11 +12,11 @@ import {
   DollarSign,
   Calendar,
   Building2,
-  TrendingUp
-} from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+  TrendingUp,
+} from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
-import { LoginModal, RegisterModal } from '@/components/auth';
+import { LoginModal, RegisterModal } from "@/components/auth";
 
 interface SubscriptionAgreement {
   id: number;
@@ -55,39 +55,47 @@ export default function SubscriptionAgreements() {
 
   const checkQualification = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/qualifications/status/`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
+      const token = localStorage.getItem("accessToken");
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/qualifications/status/`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         },
-      });
+      );
 
       if (response.ok) {
         const data = await response.json();
-        setQualified(data.status === 'qualified');
+        setQualified(data.status === "qualified");
       }
     } catch (error) {
-      console.error('Error checking qualification:', error);
+      console.error("Error checking qualification:", error);
     }
   };
 
   const fetchAgreements = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/agreements/`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
+      const token = localStorage.getItem("accessToken");
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/agreements/`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         },
-      });
+      );
 
       if (response.ok) {
         const data = await response.json();
-        setAgreements(Array.isArray(data) ? data : []);
+        // Paginated endpoint ({count, results}) — the bare-array parse left
+        // this page permanently empty
+        setAgreements(Array.isArray(data) ? data : data.results || []);
       } else {
         setAgreements([]);
       }
     } catch (error) {
-      console.error('Error fetching agreements:', error);
+      console.error("Error fetching agreements:", error);
       setAgreements([]);
     } finally {
       setLoading(false);
@@ -95,22 +103,67 @@ export default function SubscriptionAgreements() {
   };
 
   const getStatusBadge = (status: string) => {
-    const statusConfig: Record<string, { color: string; icon: any; label: string }> = {
-      draft: { color: 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300', icon: Clock, label: 'Draft' },
-      pending_signature: { color: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300', icon: Clock, label: 'Pending Signature' },
-      signed: { color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300', icon: CheckCircle, label: 'Signed' },
-      payment_pending: { color: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300', icon: DollarSign, label: 'Payment Pending' },
-      payment_received: { color: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300', icon: CheckCircle, label: 'Payment Received' },
-      shares_allocated: { color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300', icon: TrendingUp, label: 'Shares Allocated' },
-      drs_issued: { color: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300', icon: CheckCircle, label: 'DRS Issued' },
-      completed: { color: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300', icon: CheckCircle, label: 'Completed' },
+    const statusConfig: Record<
+      string,
+      { color: string; icon: any; label: string }
+    > = {
+      draft: {
+        color:
+          "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300",
+        icon: Clock,
+        label: "Draft",
+      },
+      pending_signature: {
+        color:
+          "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300",
+        icon: Clock,
+        label: "Pending Signature",
+      },
+      signed: {
+        color:
+          "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
+        icon: CheckCircle,
+        label: "Signed",
+      },
+      payment_pending: {
+        color:
+          "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300",
+        icon: DollarSign,
+        label: "Payment Pending",
+      },
+      payment_received: {
+        color:
+          "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
+        icon: CheckCircle,
+        label: "Payment Received",
+      },
+      shares_allocated: {
+        color:
+          "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300",
+        icon: TrendingUp,
+        label: "Shares Allocated",
+      },
+      drs_issued: {
+        color:
+          "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300",
+        icon: CheckCircle,
+        label: "DRS Issued",
+      },
+      completed: {
+        color:
+          "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
+        icon: CheckCircle,
+        label: "Completed",
+      },
     };
 
     const config = statusConfig[status] || statusConfig.draft;
     const Icon = config.icon;
 
     return (
-      <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium ${config.color}`}>
+      <span
+        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium ${config.color}`}
+      >
         <Icon className="w-4 h-4" />
         {config.label}
       </span>
@@ -160,13 +213,17 @@ export default function SubscriptionAgreements() {
 
         <section className="relative py-20 px-4 sm:px-6 lg:px-8 overflow-hidden">
           <div className="absolute inset-0 bg-linear-to-b from-slate-900 via-slate-900 to-slate-800 opacity-50"></div>
-          <div className="absolute inset-0" style={{
-            backgroundImage: 'radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)'
-          }}></div>
+          <div
+            className="absolute inset-0"
+            style={{
+              backgroundImage:
+                "radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)",
+            }}
+          ></div>
 
           <div className="relative max-w-4xl mx-auto">
             <button
-              onClick={() => router.push('/financial-hub')}
+              onClick={() => router.push("/financial-hub")}
               className="flex items-center gap-2 text-slate-300 hover:text-white mb-8 transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -179,10 +236,11 @@ export default function SubscriptionAgreements() {
                 Accreditation Required
               </h2>
               <p className="text-slate-300 mb-6">
-                You must complete the Accredited Investor Qualification to access subscription agreements.
+                You must complete the Accredited Investor Qualification to
+                access subscription agreements.
               </p>
               <button
-                onClick={() => router.push('/financial-hub/qualification')}
+                onClick={() => router.push("/financial-hub/qualification")}
                 className="px-6 py-3 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-500 transition-colors inline-flex items-center gap-2"
               >
                 Complete Qualification
@@ -227,13 +285,17 @@ export default function SubscriptionAgreements() {
       {/* Hero Section */}
       <section className="relative py-20 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-slate-900 via-slate-900 to-slate-800 opacity-50"></div>
-        <div className="absolute inset-0" style={{
-          backgroundImage: 'radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)'
-        }}></div>
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)",
+          }}
+        ></div>
 
         <div className="relative max-w-7xl mx-auto">
           <button
-            onClick={() => router.push('/financial-hub')}
+            onClick={() => router.push("/financial-hub")}
             className="flex items-center gap-2 text-slate-300 hover:text-white mb-8 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -245,13 +307,15 @@ export default function SubscriptionAgreements() {
               Subscription Agreements
             </h1>
             <p className="text-xl text-slate-300 max-w-3xl mx-auto">
-              Review and manage your subscription agreements for mining company financing rounds.
+              Review and manage your subscription agreements for mining company
+              financing rounds.
             </p>
           </div>
         </div>
       </section>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8">{/* Overlap section */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8">
+        {/* Overlap section */}
 
         {/* Summary Stats */}
         {agreements.length > 0 && (
@@ -261,16 +325,23 @@ export default function SubscriptionAgreements() {
                 <span className="text-slate-300 text-sm">Total Agreements</span>
                 <FileText className="w-5 h-5 text-gold-400" />
               </div>
-              <p className="text-3xl font-bold text-white">{agreements.length}</p>
+              <p className="text-3xl font-bold text-white">
+                {agreements.length}
+              </p>
             </div>
 
             <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl p-6">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-slate-300 text-sm">Pending Signature</span>
+                <span className="text-slate-300 text-sm">
+                  Pending Signature
+                </span>
                 <Clock className="w-5 h-5 text-yellow-400" />
               </div>
               <p className="text-3xl font-bold text-white">
-                {agreements.filter(a => a.status === 'pending_signature').length}
+                {
+                  agreements.filter((a) => a.status === "pending_signature")
+                    .length
+                }
               </p>
             </div>
 
@@ -280,7 +351,13 @@ export default function SubscriptionAgreements() {
                 <DollarSign className="w-5 h-5 text-green-400" />
               </div>
               <p className="text-3xl font-bold text-white">
-                ${agreements.reduce((sum, a) => sum + parseFloat(a.total_investment_amount), 0).toLocaleString()}
+                $
+                {agreements
+                  .reduce(
+                    (sum, a) => sum + parseFloat(a.total_investment_amount),
+                    0,
+                  )
+                  .toLocaleString()}
               </p>
             </div>
 
@@ -290,7 +367,7 @@ export default function SubscriptionAgreements() {
                 <CheckCircle className="w-5 h-5 text-green-400" />
               </div>
               <p className="text-3xl font-bold text-white">
-                {agreements.filter(a => a.status === 'completed').length}
+                {agreements.filter((a) => a.status === "completed").length}
               </p>
             </div>
           </div>
@@ -304,10 +381,11 @@ export default function SubscriptionAgreements() {
               No Subscription Agreements Yet
             </h3>
             <p className="text-slate-300 mb-6">
-              You haven't signed any subscription agreements. Browse available financing opportunities to get started.
+              You haven't signed any subscription agreements. Browse available
+              financing opportunities to get started.
             </p>
             <button
-              onClick={() => router.push('/companies')}
+              onClick={() => router.push("/companies")}
               className="px-6 py-3 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-500 transition-colors inline-flex items-center gap-2"
             >
               Browse Companies
@@ -319,7 +397,9 @@ export default function SubscriptionAgreements() {
             {agreements.map((agreement) => (
               <button
                 key={agreement.id}
-                onClick={() => router.push(`/financial-hub/agreements/${agreement.id}`)}
+                onClick={() =>
+                  router.push(`/financial-hub/agreements/${agreement.id}`)
+                }
                 className="w-full backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl hover:bg-slate-800/80 hover:border-gold-400/30 hover:-translate-y-1 transition-all duration-300 p-6 text-left"
               >
                 <div className="flex items-start justify-between mb-4">
@@ -339,44 +419,61 @@ export default function SubscriptionAgreements() {
 
                 <div className="grid md:grid-cols-4 gap-4">
                   <div>
-                    <p className="text-sm text-slate-400 mb-1">Investment Amount</p>
+                    <p className="text-sm text-slate-400 mb-1">
+                      Investment Amount
+                    </p>
                     <p className="text-lg font-semibold text-white">
-                      ${parseFloat(agreement.total_investment_amount).toLocaleString()}
+                      $
+                      {parseFloat(
+                        agreement.total_investment_amount,
+                      ).toLocaleString()}
                     </p>
                   </div>
 
                   <div>
-                    <p className="text-sm text-slate-400 mb-1">Price Per Share</p>
+                    <p className="text-sm text-slate-400 mb-1">
+                      Price Per Share
+                    </p>
                     <p className="text-lg font-semibold text-white">
-                      ${parseFloat(agreement.financing_detail.price_per_share).toFixed(2)}
+                      $
+                      {parseFloat(
+                        agreement.financing_detail.price_per_share,
+                      ).toFixed(2)}
                     </p>
                   </div>
 
                   {agreement.num_shares !== null && (
                     <div>
-                      <p className="text-sm text-slate-400 mb-1">Shares Allocated</p>
+                      <p className="text-sm text-slate-400 mb-1">
+                        Shares Allocated
+                      </p>
                       <p className="text-lg font-semibold text-white">
                         {agreement.num_shares.toLocaleString()}
                       </p>
                     </div>
                   )}
 
-                  {agreement.warrant_shares !== null && agreement.warrant_shares > 0 && (
-                    <div>
-                      <p className="text-sm text-slate-400 mb-1">Warrants</p>
-                      <p className="text-lg font-semibold text-white">
-                        {agreement.warrant_shares.toLocaleString()}
-                      </p>
-                    </div>
-                  )}
+                  {agreement.warrant_shares !== null &&
+                    agreement.warrant_shares > 0 && (
+                      <div>
+                        <p className="text-sm text-slate-400 mb-1">Warrants</p>
+                        <p className="text-lg font-semibold text-white">
+                          {agreement.warrant_shares.toLocaleString()}
+                        </p>
+                      </div>
+                    )}
 
                   <div>
                     <p className="text-sm text-slate-400 mb-1">
-                      {agreement.investor_signed_at ? 'Signed On' : 'Created On'}
+                      {agreement.investor_signed_at
+                        ? "Signed On"
+                        : "Created On"}
                     </p>
                     <p className="text-lg font-semibold text-white flex items-center gap-1">
                       <Calendar className="w-4 h-4" />
-                      {new Date(agreement.investor_signed_at || agreement.created_at).toLocaleDateString()}
+                      {new Date(
+                        agreement.investor_signed_at || agreement.created_at,
+                      ).toLocaleDateString()}
                     </p>
                   </div>
                 </div>
@@ -396,7 +493,9 @@ export default function SubscriptionAgreements() {
             About Subscription Agreements
           </h3>
           <p className="text-slate-300 mb-4">
-            A subscription agreement is a legal contract between you and the mining company outlining the terms of your investment in their financing round.
+            A subscription agreement is a legal contract between you and the
+            mining company outlining the terms of your investment in their
+            financing round.
           </p>
           <ul className="space-y-2 text-slate-300 text-sm">
             <li className="flex items-start gap-2">
@@ -405,11 +504,15 @@ export default function SubscriptionAgreements() {
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle className="w-5 h-5 text-gold-400 mt-0.5 flex-shrink-0" />
-              <span>Your shares will be allocated after payment is confirmed</span>
+              <span>
+                Your shares will be allocated after payment is confirmed
+              </span>
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle className="w-5 h-5 text-gold-400 mt-0.5 flex-shrink-0" />
-              <span>DRS certificates will be issued once the financing round closes</span>
+              <span>
+                DRS certificates will be issued once the financing round closes
+              </span>
             </li>
           </ul>
         </div>

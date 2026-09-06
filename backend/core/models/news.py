@@ -952,9 +952,11 @@ class DismissedNewsURL(models.Model):
 
         base_qs = cls.objects.filter(reason=reason)
 
-        # Check exact URL match first
+        # Check exact URL match first — scoped to the company like every other
+        # match path here. Unscoped, a URL dismissed for company A suppressed
+        # flagging of the identical URL for company B (shared newswire hosts).
         if url:
-            exact = base_qs.filter(url=url).first()
+            exact = base_qs.filter(company=company, url=url).first()
             if exact:
                 return True, exact
 
@@ -1240,8 +1242,25 @@ class ScrapingJob(models.Model):
     company_name_input = models.CharField(max_length=300, help_text="Original company name or URL input")
     website_url = models.URLField(blank=True, help_text="Target website URL")
 
+    # Which task this job belongs to. The stuck-job cleanup re-queues pending
+    # jobs, and without this it could only guess — preview jobs were being
+    # re-dispatched through the scrape-AND-SAVE task, silently creating
+    # companies nobody asked for.
+    JOB_TYPE_CHOICES = [
+        ('preview', 'Preview (scrape only)'),
+        ('scrape_and_save', 'Scrape and Save'),
+    ]
+    job_type = models.CharField(
+        max_length=20, choices=JOB_TYPE_CHOICES, default='scrape_and_save',
+        help_text="Which Celery task should run this job"
+    )
+
     # Status
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+
+    # Set when the stuck-job cleanup re-queues this job, so it is re-queued at
+    # most once instead of every 30 minutes while the queue is backed up.
+    requeued_at = models.DateTimeField(null=True, blank=True)
 
     # Progress tracking
     sections_to_process = models.JSONField(default=list, help_text="List of sections to scrape")

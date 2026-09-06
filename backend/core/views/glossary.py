@@ -159,6 +159,18 @@ class GlossaryTermViewSet(GuardedListParamsMixin, viewsets.ReadOnlyModelViewSet)
 
 
 
+class IsSuperUser(permissions.BasePermission):
+    """Superusers only — the documented bar for glossary moderation.
+
+    IsAdminUser checks is_staff, which quietly let staff-but-not-superuser
+    accounts approve/reject glossary content while every docstring (and the
+    sibling news-source admin endpoints) said superuser.
+    """
+
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.is_superuser)
+
+
 class GlossaryTermSubmissionViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     """
     ViewSet for user-submitted glossary terms
@@ -189,7 +201,7 @@ class GlossaryTermSubmissionViewSet(GuardedListParamsMixin, viewsets.ModelViewSe
         """
         if self.action == 'create':
             return [permissions.IsAuthenticated()]
-        return [permissions.IsAdminUser()]
+        return [IsSuperUser()]
 
     def get_queryset(self):
         """Filter queryset based on user permissions"""
@@ -198,14 +210,14 @@ class GlossaryTermSubmissionViewSet(GuardedListParamsMixin, viewsets.ModelViewSe
         # Regular users can only see their own submissions
         return self.queryset.filter(submitted_by=self.request.user)
 
-    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAdminUser])
+    @action(detail=False, methods=['get'], permission_classes=[IsSuperUser])
     def pending(self, request):
         """Get all pending submissions (superuser only)"""
         pending_submissions = self.queryset.filter(status='pending')
         serializer = self.get_serializer(pending_submissions, many=True)
         return Response(serializer.data)
 
-    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAdminUser])
+    @action(detail=True, methods=['post'], permission_classes=[IsSuperUser])
     def approve(self, request, pk=None):
         """Approve a submission and create GlossaryTerm (superuser only)"""
         submission = self.get_object()
@@ -230,7 +242,7 @@ class GlossaryTermSubmissionViewSet(GuardedListParamsMixin, viewsets.ModelViewSe
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAdminUser])
+    @action(detail=True, methods=['post'], permission_classes=[IsSuperUser])
     def reject(self, request, pk=None):
         """Reject a submission (superuser only)"""
         submission = self.get_object()

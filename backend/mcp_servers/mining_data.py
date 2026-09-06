@@ -304,14 +304,13 @@ class MiningDataServer(BaseMCPServer):
                 'description': project.description[:200] + '...' if len(project.description) > 200 else project.description
             })
 
-        # Get total resources across all projects
-        all_resources = ResourceEstimate.objects.filter(
-            project__company=company,
-            project__is_active=True
-        )
-
-        total_gold = all_resources.aggregate(gold=Sum('gold_ounces'))['gold'] or 0
-        total_silver = all_resources.aggregate(silver=Sum('silver_ounces'))['silver'] or 0
+        # Get total resources across all projects — newest vintage per
+        # project, category-aware (raw Sum over every row double-counted
+        # combined M&I, reserves, and historical vintages)
+        from core.views.investor_tools import company_resource_totals
+        _totals = company_resource_totals(company)
+        total_gold = _totals['gold_oz']
+        total_silver = _totals['silver_oz']
 
         return {
             'company_name': company.name,
@@ -505,6 +504,32 @@ class MiningDataServer(BaseMCPServer):
 
         # Only active projects
         resources_qs = resources_qs.filter(project__is_active=True)
+
+        # Reduce to the newest report vintage of each project, and for the
+        # "all" category to non-overlapping rows: prefer the combined M&I row
+        # over its Measured/Indicated components, carry Inferred separately,
+        # and exclude reserves (a subset of M&I, never an addition — see
+        # insights_tools). The old table-wide Sum() counted the same ounces
+        # two to four times for any company with restatements or an M&I row.
+        selected_ids = []
+        for pid in resources_qs.values_list('project_id', flat=True).distinct():
+            prows = list(resources_qs.filter(project_id=pid))
+            dated = [r for r in prows if r.report_date]
+            if dated:
+                newest = max(r.report_date for r in dated)
+                prows = [r for r in dated if r.report_date == newest]
+            if category == "all":
+                by_cat = {}
+                for r in prows:
+                    by_cat.setdefault((r.category or '').lower(), []).append(r)
+                if by_cat.get('mni'):
+                    prows = by_cat['mni'] + by_cat.get('inferred', [])
+                else:
+                    prows = (by_cat.get('measured', []) + by_cat.get('indicated', [])
+                             + by_cat.get('inferred', []))
+            selected_ids.extend(r.id for r in prows)
+
+        resources_qs = ResourceEstimate.objects.filter(id__in=selected_ids)
 
         # Aggregate by commodity
         aggregates = {}

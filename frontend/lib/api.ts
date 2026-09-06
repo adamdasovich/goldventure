@@ -60,6 +60,58 @@ export class ApiError extends Error {
   }
 }
 
+// Single-flight token refresh shared by all apiFetch callers. AuthContext
+// owns the scheduled refresh and React state; this one exists so a data
+// fetch that races hourly token expiry can recover instead of silently
+// downgrading to the anonymous response. It writes localStorage, which is
+// also what AuthContext reads.
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function tryRefreshAccessToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const refreshToken = window.localStorage.getItem("refreshToken");
+  if (!refreshToken) return null;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/token/refresh/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh: refreshToken }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data.access) {
+        window.localStorage.setItem("accessToken", data.access);
+        if (data.refresh) {
+          window.localStorage.setItem("refreshToken", data.refresh);
+        }
+        return data.access as string;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+// Build a query string, skipping undefined/null values. Passing a partial
+// params object straight into URLSearchParams serialized missing keys as the
+// literal string "undefined", which DRF then filtered on.
+function toQuery(params?: Record<string, unknown>): string {
+  if (!params) return "";
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null)
+      search.append(key, String(value));
+  });
+  return search.toString();
+}
+
 // Generic fetch wrapper with error handling
 async function apiFetch<T>(
   endpoint: string,
@@ -102,10 +154,19 @@ async function apiFetch<T>(
 
   // DRF authenticates before it checks permissions, so a stale token in
   // localStorage 401s even on endpoints that allow anonymous access. When the
-  // token was one we attached automatically, fall back to an anonymous retry so
-  // public pages keep working; AuthContext refreshes the token separately.
+  // token was one we attached automatically, FIRST try to refresh it and
+  // retry authenticated — the old code went straight to an anonymous retry,
+  // so a paying subscriber whose hourly token had merely expired was served
+  // the free-tier teaser as if it were their data. Anonymous retry remains
+  // the last resort so public pages keep working.
   if (response.status === 401 && Object.keys(authHeader).length > 0) {
-    response = await send({});
+    const newToken = await tryRefreshAccessToken();
+    if (newToken) {
+      response = await send({ Authorization: `Bearer ${newToken}` });
+    }
+    if (response.status === 401) {
+      response = await send({});
+    }
   }
 
   if (!response.ok) {
@@ -204,9 +265,7 @@ export interface CompanyEditAccess {
 // Project API
 export const projectAPI = {
   getAll: (params?: { company?: number; commodity?: string }) => {
-    const query = new URLSearchParams(
-      params as Record<string, string>,
-    ).toString();
+    const query = toQuery(params);
     return apiFetch<{ results: Project[] }>(
       `/projects/${query ? `?${query}` : ""}`,
     );
@@ -696,9 +755,7 @@ export const companyResourceAPI = {
     accessToken: string,
     params?: { company?: number; category?: string; is_public?: boolean },
   ) => {
-    const query = params
-      ? new URLSearchParams(params as Record<string, string>).toString()
-      : "";
+    const query = toQuery(params);
     return apiFetch<{ results: CompanyResource[] }>(
       `/company-portal/resources/${query ? `?${query}` : ""}`,
       {
@@ -750,13 +807,9 @@ export const companyResourceAPI = {
       },
     ),
 
-  getByCategory: (accessToken: string, category: string) =>
-    apiFetch<{ results: CompanyResource[] }>(
-      `/company-portal/resources/by_category/?category=${category}`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      },
-    ),
+  // NOTE: a getByCategory helper targeting /resources/by_category/ was
+  // removed — no such action exists on the backend ViewSet (it 404'd);
+  // use getAll with the `category` query param instead.
 };
 
 // Company Portal - Speaking Events API
@@ -766,9 +819,7 @@ export const speakingEventAPI = {
     event_type?: string;
     is_published?: boolean;
   }) => {
-    const query = params
-      ? new URLSearchParams(params as Record<string, string>).toString()
-      : "";
+    const query = toQuery(params);
     return apiFetch<{ results: SpeakingEvent[] }>(
       `/company-portal/events/${query ? `?${query}` : ""}`,
     );
@@ -808,16 +859,13 @@ export const speakingEventAPI = {
   getUpcoming: () =>
     apiFetch<{ results: SpeakingEvent[] }>(`/company-portal/events/upcoming/`),
 
-  publish: (accessToken: string, id: number) =>
-    apiFetch<SpeakingEvent>(`/company-portal/events/${id}/publish/`, {
-      method: "POST",
+  // Publish/unpublish: no publish/unpublish actions exist on the backend
+  // ViewSet (the old helpers 404'd on first use) — PATCH is_published instead.
+  setPublished: (accessToken: string, id: number, isPublished: boolean) =>
+    apiFetch<SpeakingEvent>(`/company-portal/events/${id}/`, {
+      method: "PATCH",
       headers: { Authorization: `Bearer ${accessToken}` },
-    }),
-
-  unpublish: (accessToken: string, id: number) =>
-    apiFetch<SpeakingEvent>(`/company-portal/events/${id}/unpublish/`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ is_published: isPublished }),
     }),
 };
 
@@ -923,8 +971,25 @@ export const storeAPI = {
     getAll: (filters?: StoreProductFilters) => {
       const params = new URLSearchParams();
       if (filters) {
+        // The backend reads `sort` (price_asc|price_desc|popular|newest) and
+        // `type`, NOT DRF-style `ordering`/`product_type` — those were sent
+        // before, silently ignored, and the store's sort dropdown and
+        // physical/digital filter did nothing.
+        const orderingToSort: Record<string, string> = {
+          price_cents: "price_asc",
+          "-price_cents": "price_desc",
+          "-total_sold": "popular",
+          "-created_at": "newest",
+        };
         Object.entries(filters).forEach(([key, value]) => {
-          if (value !== undefined) params.append(key, String(value));
+          if (value === undefined) return;
+          if (key === "ordering") {
+            params.append("sort", orderingToSort[String(value)] ?? "newest");
+          } else if (key === "product_type") {
+            params.append("type", String(value));
+          } else {
+            params.append(key, String(value));
+          }
         });
       }
       const query = params.toString();
@@ -936,22 +1001,25 @@ export const storeAPI = {
     getBySlug: (slug: string) =>
       apiFetch<StoreProductDetail>(`/store/products/${slug}/`),
 
+    // Backend `featured` action returns a BARE array, not {results: ...}
     getFeatured: () =>
-      apiFetch<{ results: StoreProductList[] }>("/store/products/featured/"),
+      apiFetch<StoreProductList[]>("/store/products/featured/"),
 
     getByCategory: (categorySlug: string) =>
       apiFetch<{ results: StoreProductList[] }>(
         `/store/products/?category=${categorySlug}`,
       ),
 
+    // Detail routes are keyed by SLUG (StoreProductViewSet.lookup_field):
+    // passing the numeric id 404'd on every share/inquiry
     share: (
       accessToken: string,
-      productId: number,
+      productSlug: string,
       sharedTo: "forum" | "inquiry" | "direct_message",
       destinationId: string,
     ) =>
       apiFetch<{ id: number; message: string }>(
-        `/store/products/${productId}/share/`,
+        `/store/products/${productSlug}/share/`,
         {
           method: "POST",
           headers: { Authorization: `Bearer ${accessToken}` },
@@ -964,12 +1032,12 @@ export const storeAPI = {
 
     inquire: (
       accessToken: string,
-      productId: number,
+      productSlug: string,
       message: string,
       phone?: string,
       preferredContact?: "email" | "phone",
     ) =>
-      apiFetch<StoreProductInquiry>(`/store/products/${productId}/inquire/`, {
+      apiFetch<StoreProductInquiry>(`/store/products/${productSlug}/inquire/`, {
         method: "POST",
         headers: { Authorization: `Bearer ${accessToken}` },
         body: JSON.stringify({
@@ -1066,10 +1134,14 @@ export const storeAPI = {
     calculate: (accessToken: string | undefined, country: string) => {
       const headers: Record<string, string> = {};
       if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      // POST with a body: the backend action is methods=['post'] and reads
+      // request.data — the old GET-with-query-param form was a guaranteed 405
       return apiFetch<CalculateShippingResponse>(
-        `/store/shipping-rates/calculate/?country=${country}`,
+        `/store/shipping-rates/calculate/`,
         {
+          method: "POST",
           headers,
+          body: JSON.stringify({ country }),
         },
       );
     },
@@ -1093,10 +1165,10 @@ export const storeAPI = {
     },
   },
 
-  // User badges
+  // User badges (backend returns a bare array, not a paginated envelope)
   badges: {
     getMy: (accessToken: string) =>
-      apiFetch<{ results: UserStoreBadge[] }>("/store/badges/", {
+      apiFetch<UserStoreBadge[]>("/store/badges/", {
         headers: { Authorization: `Bearer ${accessToken}` },
       }),
   },

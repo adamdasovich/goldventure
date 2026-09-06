@@ -852,7 +852,10 @@ def _discover_tech_pages(home_html: str, base_url: str, project: str) -> List[st
     except Exception:
         return []
 
-    host = urlparse(base_url).netloc
+    # Compare hosts with the www. prefix stripped: a company stored as
+    # example.com whose links are absolute www.example.com URLs (very common)
+    # otherwise discovers ZERO tech pages
+    host = urlparse(base_url).netloc.lower().removeprefix('www.')
     for link in soup.find_all('a', href=True):
         href = (link.get('href') or '').strip()
         text = (link.get_text(strip=True) or '').lower()
@@ -864,7 +867,7 @@ def _discover_tech_pages(home_html: str, base_url: str, project: str) -> List[st
             full = urljoin(base_url, href)
         except Exception:
             continue
-        if urlparse(full).netloc != host:
+        if urlparse(full).netloc.lower().removeprefix('www.') != host:
             continue
         # Compare with separators collapsed: the project is stored normalized
         # ("loki flake") while hrefs write it "loki-flake", so a literal

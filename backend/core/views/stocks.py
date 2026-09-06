@@ -398,8 +398,11 @@ def top_movers(request):
     from django.utils import timezone
     from ..models import MarketData, StockPrice
 
-    limit = min(int(request.query_params.get('limit', 5)), 20)
-    days = min(int(request.query_params.get('days', 7)), 30)
+    try:
+        limit = min(int(request.query_params.get('limit', 5)), 20)
+        days = min(int(request.query_params.get('days', 7)), 30)
+    except (ValueError, TypeError):
+        return Response({'error': 'limit and days must be integers'}, status=400)
 
     cached = cache.get(f'top_movers_{limit}_{days}')
     if cached:

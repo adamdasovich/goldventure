@@ -62,6 +62,7 @@ from .community import (  # noqa: F401
     EventSpeaker,
     EventRegistration,
     EventQuestion,
+    EventQuestionUpvote,
     EventReaction,
     GlossaryTerm,
     GlossaryTermSubmission,

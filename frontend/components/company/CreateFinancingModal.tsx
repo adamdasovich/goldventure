@@ -86,16 +86,19 @@ export function CreateFinancingModal({
   // Form state
   const [financingType, setFinancingType] = useState("private_placement");
   const [unitType, setUnitType] = useState("shares");
+  const [warrantRatio, setWarrantRatio] = useState("1"); // e.g., 1 warrant per unit
   const [amountRaised, setAmountRaised] = useState("");
   const [pricePerShare, setPricePerShare] = useState("");
   const [sharesIssued, setSharesIssued] = useState("");
   const [hasWarrants, setHasWarrants] = useState(false);
   const [warrantStrikePrice, setWarrantStrikePrice] = useState("");
   const [warrantExpiryDate, setWarrantExpiryDate] = useState("");
-  const [warrantRatio, setWarrantRatio] = useState("1"); // e.g., 1 warrant per unit
-  const [announcedDate, setAnnouncedDate] = useState(
-    new Date().toISOString().split("T")[0],
-  );
+  // Local calendar date — toISOString() is UTC, so after ~8 PM ET the
+  // default announced date was TOMORROW, and announced terms are fixed
+  const [announcedDate, setAnnouncedDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  });
   const [closingDate, setClosingDate] = useState("");
   const [useOfProceeds, setUseOfProceeds] = useState("");
   const [leadAgent, setLeadAgent] = useState("");
@@ -143,7 +146,14 @@ export function CreateFinancingModal({
         use_of_proceeds: useOfProceeds || "",
         lead_agent: leadAgent || "",
         press_release_url: pressReleaseUrl || "",
-        notes: notes || "",
+        // The model has no warrants-per-unit column, so record the selected
+        // ratio in notes — it used to be collected and silently discarded
+        notes:
+          unitType === "units" && warrantRatio !== "1"
+            ? [notes, `Warrants per unit: ${warrantRatio}`]
+                .filter(Boolean)
+                .join("\n")
+            : notes || "",
       };
 
       // Get fresh token from localStorage in case the prop is stale

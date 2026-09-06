@@ -90,9 +90,14 @@ export default function CheckoutPage() {
         // Fetch rates filtered by country from the backend
         const rates = await storeAPI.shipping.getRates(shippingAddress.country);
         setShippingRates(rates);
-        if (rates.length > 0 && !selectedRateId) {
-          setSelectedRateId(rates[0].id);
-        }
+        // Drop a selection that isn't in the new country's rate list —
+        // switching country used to keep the OLD country's rate id, so the
+        // order posted a US rate with a Canadian address (and the total
+        // silently excluded shipping)
+        setSelectedRateId((current) => {
+          if (current && rates.some((r) => r.id === current)) return current;
+          return rates.length > 0 ? rates[0].id : null;
+        });
       } catch (err) {
         console.error("Failed to fetch shipping rates:", err);
       } finally {

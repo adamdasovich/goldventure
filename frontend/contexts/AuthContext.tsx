@@ -52,7 +52,7 @@ interface AuthContextType {
     fullName: string,
     userType: string,
   ) => Promise<void>;
-  logout: () => void;
+  logout: (options?: { redirect?: boolean }) => void;
   refreshAccessToken: () => Promise<string | null>;
 }
 
@@ -86,8 +86,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const doRefresh = async (): Promise<string | null> => {
       try {
+        // NOTE: the backend route is /api/token/refresh/ (config/urls.py) —
+        // the old /auth/token/refresh/ path does not exist, so every refresh
+        // 404ed and the catch below logged every user out ~50 minutes in.
         const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/auth/token/refresh/`,
+          `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/token/refresh/`,
           {
             method: "POST",
             headers: {
@@ -115,8 +118,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         return newAccessToken;
       } catch {
-        // Refresh failed, log out the user
-        logout();
+        // Refresh failed, clear the session — but WITHOUT the hard redirect:
+        // this path fires from background refreshes and page-mount checks,
+        // and yanking the user to the homepage discarded whatever deep link
+        // they had actually opened.
+        logout({ redirect: false });
         return null;
       }
     };
@@ -175,17 +181,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // Verify token is still valid, or try to refresh it
+      // Verify token is still valid, or try to refresh it.
+      // Failures here clear state without redirecting — the user opened a
+      // specific page; don't hijack them to the homepage over stale tokens.
       fetchCurrentUser(storedToken).catch(async () => {
         // Token might be expired, try to refresh
         const newToken = await refreshAccessToken();
         if (newToken) {
           // Refresh succeeded, fetch user with new token
           fetchCurrentUser(newToken).catch(() => {
-            logout();
+            logout({ redirect: false });
           });
         } else {
-          logout();
+          logout({ redirect: false });
         }
       });
 
@@ -323,7 +331,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.reload();
   };
 
-  const logout = () => {
+  const logout = (options?: { redirect?: boolean }) => {
     // Clear the token refresh interval
     if (refreshIntervalRef.current) {
       clearInterval(refreshIntervalRef.current);
@@ -335,8 +343,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem("accessToken");
     localStorage.removeItem("refreshToken");
     localStorage.removeItem("user");
-    // Force reload to clear all state
-    window.location.href = "/";
+    // Force reload to clear all state (skipped for background/session-expiry
+    // cleanup so deep links are not hijacked to the homepage)
+    if (options?.redirect !== false) {
+      window.location.href = "/";
+    }
   };
 
   const DEFAULT_SUB: SubscriptionInfo = {

@@ -259,11 +259,19 @@ class PropertyListingCreateSerializer(serializers.ModelSerializer):
     description = serializers.CharField(required=False, allow_blank=True)
     # Allow empty summary
     summary = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    # Owners may save a draft or submit for review — nothing else. The model
+    # field was fully writable, letting a prospector POST {"status": "active",
+    # "is_featured": true} and skip the admin review workflow entirely.
+    status = serializers.ChoiceField(
+        choices=['draft', 'pending_review'], required=False
+    )
 
     class Meta:
         model = PropertyListing
+        # Featured state is admin-managed (see the status note above)
         exclude = ['prospector', 'slug', 'views_count', 'inquiries_count',
-                  'watchlist_count', 'published_at']
+                  'watchlist_count', 'published_at',
+                  'is_featured', 'featured_until']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def create(self, validated_data):

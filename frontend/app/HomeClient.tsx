@@ -144,9 +144,13 @@ const FEATURES: {
 
 interface HomeClientProps {
   initialArticles?: any[];
+  initialArticlesTotal?: number;
 }
 
-export default function HomeClient({ initialArticles }: HomeClientProps) {
+export default function HomeClient({
+  initialArticles,
+  initialArticlesTotal,
+}: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [isVibrating, setIsVibrating] = useState(false);
@@ -408,6 +412,7 @@ export default function HomeClient({ initialArticles }: HomeClientProps) {
             initialLimit={5}
             showLoadMore={true}
             initialArticles={initialArticles?.slice(0, 5)}
+            initialTotal={initialArticlesTotal}
           />
         </div>
       </section>

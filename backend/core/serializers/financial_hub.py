@@ -104,7 +104,14 @@ class AccreditedInvestorQualificationSerializer(serializers.ModelSerializer):
             'reviewed_by_name', 'reviewed_at', 'review_notes',
             'qualified_at', 'expires_at', 'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'user', 'user_name', 'created_at', 'updated_at']
+        # Review and verification state is set ONLY by admin flows. These were
+        # writable, letting a user POST {"status": "approved",
+        # "documents_verified": true} and self-certify as accredited.
+        read_only_fields = [
+            'id', 'user', 'user_name', 'created_at', 'updated_at',
+            'status', 'documents_verified', 'reviewed_by', 'reviewed_at',
+            'review_notes', 'qualified_at', 'expires_at',
+        ]
 
 
 
@@ -130,7 +137,17 @@ class SubscriptionAgreementSerializer(serializers.ModelSerializer):
             'accreditation_verified', 'kyc_completed', 'aml_check_completed',
             'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        # Workflow and compliance state moves only through explicit actions
+        # (sign, admin review) — these fields were writable, so an investor
+        # could PATCH their own agreement to "completed" with payment and
+        # KYC/AML flags that never happened.
+        read_only_fields = [
+            'id', 'created_at', 'updated_at',
+            'investor', 'status', 'docusign_envelope_id',
+            'investor_signed_at', 'company_accepted_at', 'payment_received_at',
+            'shares_issued', 'shares_issued_at', 'drs_statement_sent_at',
+            'accreditation_verified', 'kyc_completed', 'aml_check_completed',
+        ]
 
     def get_financing_detail(self, obj):
         """Return financing details for frontend"""
@@ -196,6 +213,7 @@ class SubscriptionAgreementDetailSerializer(serializers.ModelSerializer):
 class InvestmentTransactionSerializer(serializers.ModelSerializer):
     """Serializer for Investment Transactions"""
     user_name = serializers.CharField(source='user.username', read_only=True)
+    company_id = serializers.IntegerField(source='financing.company.id', read_only=True)
     company_name = serializers.CharField(source='financing.company.name', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
 
@@ -203,7 +221,7 @@ class InvestmentTransactionSerializer(serializers.ModelSerializer):
         model = InvestmentTransaction
         fields = [
             'id', 'subscription_agreement', 'user', 'user_name', 'financing',
-            'company_name', 'amount', 'currency', 'status', 'status_display',
+            'company_id', 'company_name', 'amount', 'currency', 'status', 'status_display',
             'payment_method', 'payment_reference', 'payment_date',
             'shares_allocated', 'price_per_share', 'created_at',
             'updated_at', 'completed_at'
@@ -257,6 +275,12 @@ class DRSDocumentSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     document_type_display = serializers.CharField(source='get_document_type_display', read_only=True)
     delivery_status_display = serializers.CharField(source='get_delivery_status_display', read_only=True)
+    # Flat convenience fields for the DRS pages, which need the agreement's
+    # totals without a second round-trip (subscription_agreement is a PK)
+    agreement_total = serializers.CharField(
+        source='subscription_agreement.total_investment_amount', read_only=True)
+    price_per_share = serializers.CharField(
+        source='subscription_agreement.price_per_share', read_only=True)
 
     class Meta:
         model = DRSDocument
@@ -265,7 +289,8 @@ class DRSDocumentSerializer(serializers.ModelSerializer):
             'company_name', 'document_type', 'document_type_display',
             'document_url', 'document_hash', 'num_shares', 'certificate_number',
             'issue_date', 'delivery_status', 'delivery_status_display',
-            'delivery_method', 'sent_at', 'delivered_at', 'created_at', 'updated_at'
+            'delivery_method', 'sent_at', 'delivered_at', 'created_at', 'updated_at',
+            'agreement_total', 'price_per_share',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 

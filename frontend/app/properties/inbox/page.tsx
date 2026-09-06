@@ -1,15 +1,18 @@
-'use client';
+"use client";
 
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { Card } from '@/components/ui/Card';
-import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
+import { useState, useEffect, useRef, useCallback } from "react";
+import { Card } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
-import { LoginModal, RegisterModal } from '@/components/auth';
-import { useAuth } from '@/contexts/AuthContext';
-import { useInquiryWebSocket, InquiryMessage as WSInquiryMessage } from '@/hooks/useInquiryWebSocket';
+import { LoginModal, RegisterModal } from "@/components/auth";
+import { useAuth } from "@/contexts/AuthContext";
+import {
+  useInquiryWebSocket,
+  InquiryMessage as WSInquiryMessage,
+} from "@/hooks/useInquiryWebSocket";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 interface InquiryMessage {
   id: number;
@@ -36,7 +39,7 @@ interface Inquiry {
   inquiry_type_display: string;
   subject?: string;
   message: string;
-  status: 'new' | 'read' | 'responded' | 'closed';
+  status: "new" | "read" | "responded" | "closed";
   status_display: string;
   response: string | null;
   responded_at: string | null;
@@ -56,76 +59,108 @@ export default function InboxPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedInquiry, setSelectedInquiry] = useState<Inquiry | null>(null);
-  const [conversationMessages, setConversationMessages] = useState<InquiryMessage[]>([]);
+  const [conversationMessages, setConversationMessages] = useState<
+    InquiryMessage[]
+  >([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
-  const [newMessage, setNewMessage] = useState('');
+  const [newMessage, setNewMessage] = useState("");
   const [sending, setSending] = useState(false);
-  const [filter, setFilter] = useState<'all' | 'received' | 'sent'>('all');
+  const [filter, setFilter] = useState<"all" | "received" | "sent">("all");
   const [typingInquiryId, setTypingInquiryId] = useState<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // WebSocket handlers
-  const handleNewMessage = useCallback((wsMessage: WSInquiryMessage) => {
-    // Add message to conversation if it's the currently selected inquiry
-    if (selectedInquiry && wsMessage.inquiry_id === selectedInquiry.id) {
-      setConversationMessages(prev => [...prev, {
-        id: wsMessage.id,
-        inquiry: wsMessage.inquiry_id,
-        sender: wsMessage.sender,
-        sender_name: wsMessage.sender_name,
-        sender_email: wsMessage.sender_email,
-        message: wsMessage.message,
-        is_read: wsMessage.is_read,
-        is_from_prospector: wsMessage.is_from_prospector,
-        created_at: wsMessage.created_at,
-      }]);
-      // Clear typing indicator when message received
-      setTypingInquiryId(null);
-    }
+  const handleNewMessage = useCallback(
+    (wsMessage: WSInquiryMessage) => {
+      // Add message to conversation if it's the currently selected inquiry
+      if (selectedInquiry && wsMessage.inquiry_id === selectedInquiry.id) {
+        setConversationMessages((prev) => [
+          ...prev,
+          {
+            id: wsMessage.id,
+            inquiry: wsMessage.inquiry_id,
+            sender: wsMessage.sender,
+            sender_name: wsMessage.sender_name,
+            sender_email: wsMessage.sender_email,
+            message: wsMessage.message,
+            is_read: wsMessage.is_read,
+            is_from_prospector: wsMessage.is_from_prospector,
+            created_at: wsMessage.created_at,
+          },
+        ]);
+        // Clear typing indicator when message received
+        setTypingInquiryId(null);
+      }
 
-    // Update inquiry list to show new message indicator
-    setInquiries(prev => prev.map(inq =>
-      inq.id === wsMessage.inquiry_id
-        ? { ...inq, status: 'responded' as const, updated_at: wsMessage.created_at }
-        : inq
-    ));
-  }, [selectedInquiry]);
+      // Update inquiry list to show new message indicator
+      setInquiries((prev) =>
+        prev.map((inq) =>
+          inq.id === wsMessage.inquiry_id
+            ? {
+                ...inq,
+                status: "responded" as const,
+                updated_at: wsMessage.created_at,
+              }
+            : inq,
+        ),
+      );
+    },
+    [selectedInquiry],
+  );
 
-  const handleMessageSent = useCallback((wsMessage: WSInquiryMessage) => {
-    // Message sent confirmation - add to conversation
-    if (selectedInquiry && wsMessage.inquiry_id === selectedInquiry.id) {
-      setConversationMessages(prev => {
-        // Check if message already exists (avoid duplicates)
-        if (prev.some(m => m.id === wsMessage.id)) return prev;
-        return [...prev, {
-          id: wsMessage.id,
-          inquiry: wsMessage.inquiry_id,
-          sender: wsMessage.sender,
-          sender_name: wsMessage.sender_name,
-          sender_email: wsMessage.sender_email,
-          message: wsMessage.message,
-          is_read: wsMessage.is_read,
-          is_from_prospector: wsMessage.is_from_prospector,
-          created_at: wsMessage.created_at,
-        }];
-      });
-    }
-  }, [selectedInquiry]);
+  const handleMessageSent = useCallback(
+    (wsMessage: WSInquiryMessage) => {
+      // Message sent confirmation - add to conversation
+      if (selectedInquiry && wsMessage.inquiry_id === selectedInquiry.id) {
+        setConversationMessages((prev) => {
+          // Check if message already exists (avoid duplicates)
+          if (prev.some((m) => m.id === wsMessage.id)) return prev;
+          return [
+            ...prev,
+            {
+              id: wsMessage.id,
+              inquiry: wsMessage.inquiry_id,
+              sender: wsMessage.sender,
+              sender_name: wsMessage.sender_name,
+              sender_email: wsMessage.sender_email,
+              message: wsMessage.message,
+              is_read: wsMessage.is_read,
+              is_from_prospector: wsMessage.is_from_prospector,
+              created_at: wsMessage.created_at,
+            },
+          ];
+        });
+      }
+    },
+    [selectedInquiry],
+  );
 
-  const handleMessagesRead = useCallback((inquiryId: number, messageIds: number[]) => {
-    if (selectedInquiry && inquiryId === selectedInquiry.id) {
-      setConversationMessages(prev => prev.map(msg =>
-        messageIds.includes(msg.id) ? { ...msg, is_read: true } : msg
-      ));
-    }
-  }, [selectedInquiry]);
+  const handleMessagesRead = useCallback(
+    (inquiryId: number, messageIds: number[]) => {
+      if (selectedInquiry && inquiryId === selectedInquiry.id) {
+        setConversationMessages((prev) =>
+          prev.map((msg) =>
+            messageIds.includes(msg.id) ? { ...msg, is_read: true } : msg,
+          ),
+        );
+      }
+    },
+    [selectedInquiry],
+  );
 
-  const handleTypingIndicator = useCallback((inquiryId: number, userId: number, isTyping: boolean) => {
-    if (selectedInquiry && inquiryId === selectedInquiry.id && userId !== user?.id) {
-      setTypingInquiryId(isTyping ? inquiryId : null);
-    }
-  }, [selectedInquiry, user?.id]);
+  const handleTypingIndicator = useCallback(
+    (inquiryId: number, userId: number, isTyping: boolean) => {
+      if (
+        selectedInquiry &&
+        inquiryId === selectedInquiry.id &&
+        userId !== user?.id
+      ) {
+        setTypingInquiryId(isTyping ? inquiryId : null);
+      }
+    },
+    [selectedInquiry, user?.id],
+  );
 
   // Initialize WebSocket connection
   const {
@@ -133,14 +168,14 @@ export default function InboxPage() {
     sendMessage: wsSendMessage,
     markMessagesRead,
     startTyping,
-    stopTyping
+    stopTyping,
   } = useInquiryWebSocket({
-    token: accessToken || '',
+    token: accessToken || "",
     onNewMessage: handleNewMessage,
     onMessageSent: handleMessageSent,
     onMessagesRead: handleMessagesRead,
     onTypingIndicator: handleTypingIndicator,
-    onError: (error) => console.error('WebSocket error:', error),
+    onError: (error) => console.error("WebSocket error:", error),
   });
 
   // Check if inquiry was received (user is prospector) or sent (user is inquirer)
@@ -150,7 +185,7 @@ export default function InboxPage() {
 
   // Scroll to bottom of messages
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
   // Fetch inquiries
@@ -162,7 +197,7 @@ export default function InboxPage() {
       try {
         const response = await fetch(`${API_URL}/properties/inquiries/`, {
           headers: {
-            'Authorization': `Bearer ${accessToken}`,
+            Authorization: `Bearer ${accessToken}`,
           },
         });
 
@@ -171,12 +206,16 @@ export default function InboxPage() {
           const inquiriesList = Array.isArray(data) ? data : data.results || [];
           setInquiries(inquiriesList);
         } else {
-          console.error('Failed to load inquiries:', response.status, response.statusText);
-          setError('Failed to load inquiries');
+          console.error(
+            "Failed to load inquiries:",
+            response.status,
+            response.statusText,
+          );
+          setError("Failed to load inquiries");
         }
       } catch (err) {
-        console.error('Failed to fetch inquiries:', err);
-        setError('Failed to load inquiries');
+        console.error("Failed to fetch inquiries:", err);
+        setError("Failed to load inquiries");
       } finally {
         setLoading(false);
       }
@@ -194,11 +233,14 @@ export default function InboxPage() {
   const fetchConversation = async (inquiry: Inquiry) => {
     setLoadingMessages(true);
     try {
-      const response = await fetch(`${API_URL}/properties/inquiries/${inquiry.id}/conversation/`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
+      const response = await fetch(
+        `${API_URL}/properties/inquiries/${inquiry.id}/conversation/`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
         },
-      });
+      );
 
       if (response.ok) {
         const data = await response.json();
@@ -207,17 +249,19 @@ export default function InboxPage() {
 
         // Mark unread messages as read via WebSocket
         const unreadMessageIds = (data.messages || [])
-          .filter((msg: InquiryMessage) => !msg.is_read && msg.sender !== user?.id)
+          .filter(
+            (msg: InquiryMessage) => !msg.is_read && msg.sender !== user?.id,
+          )
           .map((msg: InquiryMessage) => msg.id);
 
         if (unreadMessageIds.length > 0 && isConnected) {
           markMessagesRead(inquiry.id, unreadMessageIds);
         }
       } else {
-        console.error('Failed to load conversation:', response.status);
+        console.error("Failed to load conversation:", response.status);
       }
     } catch (err) {
-      console.error('Failed to fetch conversation:', err);
+      console.error("Failed to fetch conversation:", err);
     } finally {
       setLoadingMessages(false);
     }
@@ -226,26 +270,33 @@ export default function InboxPage() {
   // Handle selecting an inquiry
   const handleSelectInquiry = async (inquiry: Inquiry) => {
     setSelectedInquiry(inquiry);
-    setNewMessage('');
+    setNewMessage("");
 
     // Fetch full conversation
     await fetchConversation(inquiry);
 
     // Mark as read if new and user is the prospector (received inquiry)
-    if (inquiry.status === 'new' && isReceivedInquiry(inquiry)) {
+    if (inquiry.status === "new" && isReceivedInquiry(inquiry)) {
       try {
-        await fetch(`${API_URL}/properties/inquiries/${inquiry.id}/mark_read/`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${accessToken}`,
+        await fetch(
+          `${API_URL}/properties/inquiries/${inquiry.id}/mark_read/`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
           },
-        });
+        );
         // Update local state
-        setInquiries(prev => prev.map(i =>
-          i.id === inquiry.id ? { ...i, status: 'read', status_display: 'Read' } : i
-        ));
+        setInquiries((prev) =>
+          prev.map((i) =>
+            i.id === inquiry.id
+              ? { ...i, status: "read", status_display: "Read" }
+              : i,
+          ),
+        );
       } catch (err) {
-        console.error('Failed to mark as read:', err);
+        console.error("Failed to mark as read:", err);
       }
     }
   };
@@ -264,43 +315,54 @@ export default function InboxPage() {
     if (isConnected) {
       const sent = wsSendMessage(selectedInquiry.id, messageText);
       if (sent) {
-        setNewMessage('');
+        setNewMessage("");
         setSending(false);
         // Update inquiry status in the list
-        setInquiries(prev => prev.map(i =>
-          i.id === selectedInquiry.id ? { ...i, status: 'responded', status_display: 'Responded' } : i
-        ));
+        setInquiries((prev) =>
+          prev.map((i) =>
+            i.id === selectedInquiry.id
+              ? { ...i, status: "responded", status_display: "Responded" }
+              : i,
+          ),
+        );
         return;
       }
     }
 
     // Fallback to HTTP if WebSocket not available
     try {
-      const response = await fetch(`${API_URL}/properties/inquiries/${selectedInquiry.id}/send_message/`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
+      const response = await fetch(
+        `${API_URL}/properties/inquiries/${selectedInquiry.id}/send_message/`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ message: messageText }),
         },
-        body: JSON.stringify({ message: messageText }),
-      });
+      );
 
       if (response.ok) {
         const newMsg = await response.json();
-        setConversationMessages(prev => [...prev, newMsg]);
-        setNewMessage('');
+        setConversationMessages((prev) => [...prev, newMsg]);
+        setNewMessage("");
 
         // Update inquiry status in the list if needed
-        setInquiries(prev => prev.map(i =>
-          i.id === selectedInquiry.id ? { ...i, status: 'responded', status_display: 'Responded' } : i
-        ));
+        setInquiries((prev) =>
+          prev.map((i) =>
+            i.id === selectedInquiry.id
+              ? { ...i, status: "responded", status_display: "Responded" }
+              : i,
+          ),
+        );
       } else {
         const errorData = await response.json();
-        alert(errorData.error || 'Failed to send message');
+        alert(errorData.error || "Failed to send message");
       }
     } catch (err) {
-      console.error('Failed to send message:', err);
-      alert('Failed to send message');
+      console.error("Failed to send message:", err);
+      alert("Failed to send message");
     } finally {
       setSending(false);
     }
@@ -324,14 +386,16 @@ export default function InboxPage() {
   }, [selectedInquiry, startTyping, stopTyping]);
 
   // Filter inquiries
-  const filteredInquiries = inquiries.filter(inquiry => {
-    if (filter === 'received') return isReceivedInquiry(inquiry);
-    if (filter === 'sent') return !isReceivedInquiry(inquiry);
+  const filteredInquiries = inquiries.filter((inquiry) => {
+    if (filter === "received") return isReceivedInquiry(inquiry);
+    if (filter === "sent") return !isReceivedInquiry(inquiry);
     return true;
   });
 
   // Count new inquiries
-  const newCount = inquiries.filter(i => i.status === 'new' && isReceivedInquiry(i)).length;
+  const newCount = inquiries.filter(
+    (i) => i.status === "new" && isReceivedInquiry(i),
+  ).length;
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
@@ -340,7 +404,7 @@ export default function InboxPage() {
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
     const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
-    if (diffHours < 1) return 'Just now';
+    if (diffHours < 1) return "Just now";
     if (diffHours < 24) return `${diffHours}h ago`;
     if (diffDays < 7) return `${diffDays}d ago`;
     return date.toLocaleDateString();
@@ -348,23 +412,27 @@ export default function InboxPage() {
 
   const formatMessageTime = (dateString: string) => {
     const date = new Date(dateString);
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   };
 
   const formatMessageDate = (dateString: string) => {
     const date = new Date(dateString);
-    return date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    return date.toLocaleDateString([], {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
   };
 
   const getStatusBadge = (status: string) => {
     switch (status) {
-      case 'new':
+      case "new":
         return <Badge variant="gold">New</Badge>;
-      case 'read':
+      case "read":
         return <Badge variant="slate">Read</Badge>;
-      case 'responded':
+      case "responded":
         return <Badge variant="success">Responded</Badge>;
-      case 'closed':
+      case "closed":
         return <Badge variant="info">Closed</Badge>;
       default:
         return <Badge variant="slate">{status}</Badge>;
@@ -374,7 +442,7 @@ export default function InboxPage() {
   // Group messages by date
   const groupMessagesByDate = (messages: InquiryMessage[]) => {
     const groups: { [date: string]: InquiryMessage[] } = {};
-    messages.forEach(msg => {
+    messages.forEach((msg) => {
       const date = new Date(msg.created_at).toLocaleDateString();
       if (!groups[date]) {
         groups[date] = [];
@@ -407,20 +475,32 @@ export default function InboxPage() {
         {showLogin && (
           <LoginModal
             onClose={() => setShowLogin(false)}
-            onSwitchToRegister={() => { setShowLogin(false); setShowRegister(true); }}
+            onSwitchToRegister={() => {
+              setShowLogin(false);
+              setShowRegister(true);
+            }}
           />
         )}
         {showRegister && (
           <RegisterModal
             onClose={() => setShowRegister(false)}
-            onSwitchToLogin={() => { setShowRegister(false); setShowLogin(true); }}
+            onSwitchToLogin={() => {
+              setShowRegister(false);
+              setShowLogin(true);
+            }}
           />
         )}
 
         <div className="max-w-4xl mx-auto py-16 px-4 text-center">
-          <h1 className="text-3xl font-bold text-white mb-4">Sign In Required</h1>
-          <p className="text-slate-400 mb-8">Please sign in to view your inbox.</p>
-          <Button variant="primary" onClick={() => setShowLogin(true)}>Sign In</Button>
+          <h1 className="text-3xl font-bold text-white mb-4">
+            Sign In Required
+          </h1>
+          <p className="text-slate-400 mb-8">
+            Please sign in to view your inbox.
+          </p>
+          <Button variant="primary" onClick={() => setShowLogin(true)}>
+            Sign In
+          </Button>
         </div>
       </div>
     );
@@ -440,13 +520,19 @@ export default function InboxPage() {
       {showLogin && (
         <LoginModal
           onClose={() => setShowLogin(false)}
-          onSwitchToRegister={() => { setShowLogin(false); setShowRegister(true); }}
+          onSwitchToRegister={() => {
+            setShowLogin(false);
+            setShowRegister(true);
+          }}
         />
       )}
       {showRegister && (
         <RegisterModal
           onClose={() => setShowRegister(false)}
-          onSwitchToLogin={() => { setShowRegister(false); setShowLogin(true); }}
+          onSwitchToLogin={() => {
+            setShowRegister(false);
+            setShowLogin(true);
+          }}
         />
       )}
 
@@ -462,30 +548,32 @@ export default function InboxPage() {
                 </span>
               )}
             </h1>
-            <p className="text-slate-400 mt-1">Manage inquiries about your properties</p>
+            <p className="text-slate-400 mt-1">
+              Manage inquiries about your properties
+            </p>
           </div>
         </div>
 
         {/* Filter Tabs */}
         <div className="flex gap-2 mb-6">
           <Button
-            variant={filter === 'received' ? 'primary' : 'ghost'}
+            variant={filter === "received" ? "primary" : "ghost"}
             size="sm"
-            onClick={() => setFilter('received')}
+            onClick={() => setFilter("received")}
           >
-            Received ({inquiries.filter(i => isReceivedInquiry(i)).length})
+            Received ({inquiries.filter((i) => isReceivedInquiry(i)).length})
           </Button>
           <Button
-            variant={filter === 'sent' ? 'primary' : 'ghost'}
+            variant={filter === "sent" ? "primary" : "ghost"}
             size="sm"
-            onClick={() => setFilter('sent')}
+            onClick={() => setFilter("sent")}
           >
-            Sent ({inquiries.filter(i => !isReceivedInquiry(i)).length})
+            Sent ({inquiries.filter((i) => !isReceivedInquiry(i)).length})
           </Button>
           <Button
-            variant={filter === 'all' ? 'primary' : 'ghost'}
+            variant={filter === "all" ? "primary" : "ghost"}
             size="sm"
-            onClick={() => setFilter('all')}
+            onClick={() => setFilter("all")}
           >
             All ({inquiries.length})
           </Button>
@@ -508,16 +596,28 @@ export default function InboxPage() {
               </Card>
             ) : filteredInquiries.length === 0 ? (
               <Card className="p-8 text-center">
-                <svg className="mx-auto h-12 w-12 text-slate-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+                <svg
+                  className="mx-auto h-12 w-12 text-slate-400 mb-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"
+                  />
                 </svg>
-                <h3 className="text-lg font-medium text-white mb-2">No inquiries yet</h3>
+                <h3 className="text-lg font-medium text-white mb-2">
+                  No inquiries yet
+                </h3>
                 <p className="text-slate-400 text-sm">
-                  {filter === 'received'
-                    ? 'You haven\'t received any inquiries on your listings yet.'
-                    : filter === 'sent'
-                    ? 'You haven\'t sent any inquiries yet.'
-                    : 'No inquiries to display.'}
+                  {filter === "received"
+                    ? "You haven't received any inquiries on your listings yet."
+                    : filter === "sent"
+                      ? "You haven't sent any inquiries yet."
+                      : "No inquiries to display."}
                 </p>
               </Card>
             ) : (
@@ -527,25 +627,33 @@ export default function InboxPage() {
                     <Card
                       key={inquiry.id}
                       className={`p-4 cursor-pointer transition-all hover:border-gold-500/50 ${
-                        selectedInquiry?.id === inquiry.id ? 'border-gold-500 bg-slate-800/50' : ''
-                      } ${inquiry.status === 'new' && isReceivedInquiry(inquiry) ? 'border-l-4 border-l-gold-500' : ''}`}
+                        selectedInquiry?.id === inquiry.id
+                          ? "border-gold-500 bg-slate-800/50"
+                          : ""
+                      } ${inquiry.status === "new" && isReceivedInquiry(inquiry) ? "border-l-4 border-l-gold-500" : ""}`}
                       onClick={() => handleSelectInquiry(inquiry)}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 mb-1">
                             {getStatusBadge(inquiry.status)}
-                            <Badge variant="copper" className="text-xs">{inquiry.inquiry_type_display}</Badge>
+                            <Badge variant="copper" className="text-xs">
+                              {inquiry.inquiry_type_display}
+                            </Badge>
                           </div>
                           <h4 className="font-medium text-white truncate">
-                            {isReceivedInquiry(inquiry) ? inquiry.inquirer_name : inquiry.listing_title}
+                            {isReceivedInquiry(inquiry)
+                              ? inquiry.inquirer_name
+                              : inquiry.listing_title}
                           </h4>
                           <p className="text-sm text-slate-400 truncate">
                             {isReceivedInquiry(inquiry)
                               ? `Re: ${inquiry.subject || inquiry.listing_title}`
-                              : `To: ${inquiry.prospector_name || 'Property Owner'}`}
+                              : `To: ${inquiry.prospector_name || "Property Owner"}`}
                           </p>
-                          <p className="text-xs text-slate-500 mt-1">{formatDate(inquiry.created_at)}</p>
+                          <p className="text-xs text-slate-500 mt-1">
+                            {formatDate(inquiry.created_at)}
+                          </p>
                         </div>
                       </div>
                     </Card>
@@ -553,7 +661,8 @@ export default function InboxPage() {
                 </div>
                 {filteredInquiries.length > 5 && (
                   <p className="text-xs text-slate-500 text-center mt-3 pb-1">
-                    Scroll to see {filteredInquiries.length - 5} more conversations
+                    Scroll to see {filteredInquiries.length - 5} more
+                    conversations
                   </p>
                 )}
               </div>
@@ -570,18 +679,28 @@ export default function InboxPage() {
                     <div>
                       <div className="flex items-center gap-2 mb-2">
                         {getStatusBadge(selectedInquiry.status)}
-                        <Badge variant="copper">{selectedInquiry.inquiry_type_display}</Badge>
+                        <Badge variant="copper">
+                          {selectedInquiry.inquiry_type_display}
+                        </Badge>
                       </div>
                       <h2 className="text-lg font-semibold text-white">
                         {isReceivedInquiry(selectedInquiry)
                           ? `Conversation with ${selectedInquiry.inquirer_full_name || selectedInquiry.inquirer_name}`
-                          : `Conversation with ${selectedInquiry.prospector_name || 'Property Owner'}`}
+                          : `Conversation with ${selectedInquiry.prospector_name || "Property Owner"}`}
                       </h2>
                       <p className="text-sm text-slate-400">
-                        Regarding: <a href={`/properties/${selectedInquiry.listing_slug}`} className="text-gold-500 hover:underline">{selectedInquiry.listing_title}</a>
+                        Regarding:{" "}
+                        <a
+                          href={`/properties/${selectedInquiry.listing_slug}`}
+                          className="text-gold-500 hover:underline"
+                        >
+                          {selectedInquiry.listing_title}
+                        </a>
                       </p>
                     </div>
-                    <span className="text-xs text-slate-500">{formatDate(selectedInquiry.created_at)}</span>
+                    <span className="text-xs text-slate-500">
+                      {formatDate(selectedInquiry.created_at)}
+                    </span>
                   </div>
                 </div>
 
@@ -597,65 +716,100 @@ export default function InboxPage() {
                       <div className="flex flex-col items-start">
                         <div className="max-w-[80%]">
                           <div className="text-xs text-slate-500 mb-1">
-                            {selectedInquiry.inquirer_full_name || selectedInquiry.inquirer_name} • {formatMessageDate(selectedInquiry.created_at)}
+                            {selectedInquiry.inquirer_full_name ||
+                              selectedInquiry.inquirer_name}{" "}
+                            • {formatMessageDate(selectedInquiry.created_at)}
                           </div>
                           <div className="bg-slate-700 rounded-lg rounded-tl-none p-3">
-                            <p className="text-white whitespace-pre-wrap text-sm">{selectedInquiry.message}</p>
+                            <p className="text-white whitespace-pre-wrap text-sm">
+                              {selectedInquiry.message}
+                            </p>
                           </div>
-                          <div className="text-xs text-slate-500 mt-1">{formatMessageTime(selectedInquiry.created_at)}</div>
+                          <div className="text-xs text-slate-500 mt-1">
+                            {formatMessageTime(selectedInquiry.created_at)}
+                          </div>
                         </div>
                       </div>
 
                       {/* Legacy Response (if exists and no messages yet) */}
-                      {selectedInquiry.response && conversationMessages.length === 0 && (
-                        <div className="flex flex-col items-end">
-                          <div className="max-w-[80%]">
-                            <div className="text-xs text-slate-500 mb-1 text-right">
-                              {selectedInquiry.prospector_name || 'Property Owner'} • {selectedInquiry.responded_at ? formatMessageDate(selectedInquiry.responded_at) : ''}
-                            </div>
-                            <div className="bg-gold-500/20 border border-gold-500/30 rounded-lg rounded-tr-none p-3">
-                              <p className="text-white whitespace-pre-wrap text-sm">{selectedInquiry.response}</p>
-                            </div>
-                            <div className="text-xs text-slate-500 mt-1 text-right">
-                              {selectedInquiry.responded_at ? formatMessageTime(selectedInquiry.responded_at) : ''}
+                      {selectedInquiry.response &&
+                        conversationMessages.length === 0 && (
+                          <div className="flex flex-col items-end">
+                            <div className="max-w-[80%]">
+                              <div className="text-xs text-slate-500 mb-1 text-right">
+                                {selectedInquiry.prospector_name ||
+                                  "Property Owner"}{" "}
+                                •{" "}
+                                {selectedInquiry.responded_at
+                                  ? formatMessageDate(
+                                      selectedInquiry.responded_at,
+                                    )
+                                  : ""}
+                              </div>
+                              <div className="bg-gold-500/20 border border-gold-500/30 rounded-lg rounded-tr-none p-3">
+                                <p className="text-white whitespace-pre-wrap text-sm">
+                                  {selectedInquiry.response}
+                                </p>
+                              </div>
+                              <div className="text-xs text-slate-500 mt-1 text-right">
+                                {selectedInquiry.responded_at
+                                  ? formatMessageTime(
+                                      selectedInquiry.responded_at,
+                                    )
+                                  : ""}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      )}
+                        )}
 
                       {/* Conversation Messages */}
-                      {Object.entries(groupMessagesByDate(conversationMessages)).map(([date, msgs]) => (
+                      {Object.entries(
+                        groupMessagesByDate(conversationMessages),
+                      ).map(([date, msgs]) => (
                         <div key={date}>
                           <div className="flex items-center justify-center my-4">
                             <div className="bg-slate-700 px-3 py-1 rounded-full text-xs text-slate-400">
-                              {date === new Date().toLocaleDateString() ? 'Today' : formatMessageDate(msgs[0].created_at)}
+                              {date === new Date().toLocaleDateString()
+                                ? "Today"
+                                : formatMessageDate(msgs[0].created_at)}
                             </div>
                           </div>
                           {msgs.map((msg) => {
-                            const isOwnMessage = msg.sender_name === user?.username ||
-                              msg.sender_name === (user?.full_name || user?.username);
+                            // Compare by sender ID — name-string comparison
+                            // flipped your own bubbles to the other side
+                            // whenever stored full_name differed from
+                            // Django's get_full_name()
+                            const isOwnMessage = msg.sender === user?.id;
                             return (
                               <div
                                 key={msg.id}
-                                className={`flex flex-col mb-3 ${isOwnMessage ? 'items-end' : 'items-start'}`}
+                                className={`flex flex-col mb-3 ${isOwnMessage ? "items-end" : "items-start"}`}
                               >
                                 <div className="max-w-[80%]">
-                                  <div className={`text-xs text-slate-500 mb-1 ${isOwnMessage ? 'text-right' : ''}`}>
+                                  <div
+                                    className={`text-xs text-slate-500 mb-1 ${isOwnMessage ? "text-right" : ""}`}
+                                  >
                                     {msg.sender_name}
                                   </div>
                                   <div
                                     className={`rounded-lg p-3 ${
                                       isOwnMessage
-                                        ? 'bg-gold-500/20 border border-gold-500/30 rounded-tr-none'
-                                        : 'bg-slate-700 rounded-tl-none'
+                                        ? "bg-gold-500/20 border border-gold-500/30 rounded-tr-none"
+                                        : "bg-slate-700 rounded-tl-none"
                                     }`}
                                   >
-                                    <p className="text-white whitespace-pre-wrap text-sm">{msg.message}</p>
+                                    <p className="text-white whitespace-pre-wrap text-sm">
+                                      {msg.message}
+                                    </p>
                                   </div>
-                                  <div className={`text-xs text-slate-500 mt-1 ${isOwnMessage ? 'text-right' : ''}`}>
+                                  <div
+                                    className={`text-xs text-slate-500 mt-1 ${isOwnMessage ? "text-right" : ""}`}
+                                  >
                                     {formatMessageTime(msg.created_at)}
                                     {isOwnMessage && msg.is_read && (
-                                      <span className="ml-2 text-green-500">✓ Read</span>
+                                      <span className="ml-2 text-green-500">
+                                        ✓ Read
+                                      </span>
                                     )}
                                   </div>
                                 </div>
@@ -674,14 +828,25 @@ export default function InboxPage() {
                   <div className="px-4 py-2 border-t border-slate-700/50">
                     <div className="flex items-center gap-2 text-slate-400 text-sm">
                       <div className="flex gap-1">
-                        <span className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-                        <span className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-                        <span className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
+                        <span
+                          className="w-2 h-2 bg-slate-400 rounded-full animate-bounce"
+                          style={{ animationDelay: "0ms" }}
+                        ></span>
+                        <span
+                          className="w-2 h-2 bg-slate-400 rounded-full animate-bounce"
+                          style={{ animationDelay: "150ms" }}
+                        ></span>
+                        <span
+                          className="w-2 h-2 bg-slate-400 rounded-full animate-bounce"
+                          style={{ animationDelay: "300ms" }}
+                        ></span>
                       </div>
                       <span>
                         {isReceivedInquiry(selectedInquiry)
                           ? selectedInquiry.inquirer_name
-                          : selectedInquiry.prospector_name || 'Property Owner'} is typing...
+                          : selectedInquiry.prospector_name ||
+                            "Property Owner"}{" "}
+                        is typing...
                       </span>
                     </div>
                   </div>
@@ -691,9 +856,13 @@ export default function InboxPage() {
                 <div className="p-4 border-t border-slate-700">
                   {/* Connection Status */}
                   <div className="flex items-center gap-2 mb-2">
-                    <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500' : 'bg-slate-500'}`}></span>
+                    <span
+                      className={`w-2 h-2 rounded-full ${isConnected ? "bg-green-500" : "bg-slate-500"}`}
+                    ></span>
                     <span className="text-xs text-slate-500">
-                      {isConnected ? 'Connected - Real-time updates enabled' : 'Connecting...'}
+                      {isConnected
+                        ? "Connected - Real-time updates enabled"
+                        : "Connecting..."}
                     </span>
                   </div>
                   <div className="flex gap-3">
@@ -704,7 +873,7 @@ export default function InboxPage() {
                         handleTyping();
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
+                        if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
                           handleSendMessage();
                         }
@@ -722,8 +891,18 @@ export default function InboxPage() {
                       {sending ? (
                         <div className="animate-spin rounded-full h-4 w-4 border-t-2 border-b-2 border-black"></div>
                       ) : (
-                        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                        <svg
+                          className="w-5 h-5"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"
+                          />
                         </svg>
                       )}
                     </Button>
@@ -737,11 +916,26 @@ export default function InboxPage() {
               </Card>
             ) : (
               <Card className="p-12 text-center h-[calc(100vh-280px)] min-h-[500px] flex flex-col items-center justify-center">
-                <svg className="h-16 w-16 text-slate-600 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                <svg
+                  className="h-16 w-16 text-slate-600 mb-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
+                  />
                 </svg>
-                <h3 className="text-lg font-medium text-white mb-2">Select a conversation</h3>
-                <p className="text-slate-400">Choose an inquiry from the list to view and continue the conversation.</p>
+                <h3 className="text-lg font-medium text-white mb-2">
+                  Select a conversation
+                </h3>
+                <p className="text-slate-400">
+                  Choose an inquiry from the list to view and continue the
+                  conversation.
+                </p>
               </Card>
             )}
           </div>
@@ -751,7 +945,9 @@ export default function InboxPage() {
       {/* Footer */}
       <footer className="py-8 px-4 border-t border-slate-800 mt-12">
         <div className="max-w-7xl mx-auto text-center text-slate-400 text-sm">
-          <p>&copy; {new Date().getFullYear()} GoldVenture. All rights reserved.</p>
+          <p>
+            &copy; {new Date().getFullYear()} GoldVenture. All rights reserved.
+          </p>
         </div>
       </footer>
     </div>

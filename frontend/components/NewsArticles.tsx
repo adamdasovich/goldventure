@@ -26,12 +26,14 @@ interface NewsArticlesProps {
   initialLimit?: number;
   showLoadMore?: boolean;
   initialArticles?: NewsArticle[];
+  initialTotal?: number;
 }
 
 export default function NewsArticles({
   initialLimit = 10,
   showLoadMore = true,
   initialArticles,
+  initialTotal,
 }: NewsArticlesProps) {
   const [articles, setArticles] = useState<NewsArticle[]>(
     initialArticles || [],
@@ -42,8 +44,15 @@ export default function NewsArticles({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
-  const [total, setTotal] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  // Seed total/hasMore from the server-provided count: when initialArticles
+  // are supplied the fetch that would set them is skipped, so the header
+  // read "0 articles" and Load More never appeared
+  const [total, setTotal] = useState(
+    initialTotal ?? initialArticles?.length ?? 0,
+  );
+  const [hasMore, setHasMore] = useState(
+    initialTotal !== undefined && (initialArticles?.length ?? 0) < initialTotal,
+  );
   const containerRef = useRef<HTMLDivElement>(null);
 
   const API_URL =

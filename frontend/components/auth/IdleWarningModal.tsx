@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useIdleTimeout } from '@/contexts/IdleTimeoutContext';
-import { useAuth } from '@/contexts/AuthContext';
+import { useIdleTimeout } from "@/contexts/IdleTimeoutContext";
+import { useAuth } from "@/contexts/AuthContext";
 
 export default function IdleWarningModal() {
   const { showWarning, remainingTime, resetTimer } = useIdleTimeout();
@@ -11,9 +11,10 @@ export default function IdleWarningModal() {
 
   const minutes = Math.floor(remainingTime / 60000);
   const seconds = Math.floor((remainingTime % 60000) / 1000);
-  const timeDisplay = minutes > 0
-    ? `${minutes}:${seconds.toString().padStart(2, '0')}`
-    : `${seconds} seconds`;
+  const timeDisplay =
+    minutes > 0
+      ? `${minutes}:${seconds.toString().padStart(2, "0")}`
+      : `${seconds} seconds`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
@@ -58,7 +59,7 @@ export default function IdleWarningModal() {
         {/* Buttons */}
         <div className="flex gap-3">
           <button
-            onClick={logout}
+            onClick={() => logout()}
             className="flex-1 px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg transition-colors"
           >
             Log Out Now
@@ -73,7 +74,8 @@ export default function IdleWarningModal() {
 
         {/* Help text */}
         <p className="text-xs text-zinc-500 text-center mt-4">
-          Click &quot;Stay Logged In&quot; or interact with the page to continue your session.
+          Click &quot;Stay Logged In&quot; or interact with the page to continue
+          your session.
         </p>
       </div>
     </div>

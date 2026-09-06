@@ -456,8 +456,12 @@ def get_emerging_themes(week_ending: date, top_n: int = 10) -> list[dict[str, An
     prior_start = end - timedelta(days=WEEK_DAYS + 28)
     prior_end = start  # exclusive of current window start
 
+    # Start AFTER the end of the `start` day, matching the date__gt=start
+    # convention every other collector uses. Starting at midnight made this
+    # an 8-day window and double-counted the start day (it is also the last
+    # day of the prior baseline window below).
     this_week = NewsArticle.objects.filter(
-        published_at__gt=_aware_dt(start),
+        published_at__gt=_aware_dt(start, end_of_day=True),
         published_at__lte=_aware_dt(end, end_of_day=True),
     ).values_list('title', 'summary')
 

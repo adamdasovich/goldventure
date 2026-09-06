@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteNav from "@/components/SiteNav";
-import { RelatedResources, OPEN_FINANCINGS, CLOSED_FINANCINGS } from "@/components/guides/RelatedResources";
+import {
+  RelatedResources,
+  OPEN_FINANCINGS,
+  CLOSED_FINANCINGS,
+} from "@/components/guides/RelatedResources";
 import { FinancingCTA } from "@/components/guides/FinancingCTA";
 
 const CANONICAL =
@@ -155,7 +159,7 @@ const faqSchema = {
       name: "What is dilution and how do I calculate it?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Dilution is the reduction in your percentage ownership when a company issues new shares. The math is straightforward: if a company has 100 million shares outstanding and issues 20 million new shares, the share count rises 20% — your stake is now 20% diluted. The same dilution math applies to the warrant overhang: if the company has 100 million shares plus 30 million in-the-money warrants, your real ownership exposure is 100/130 = 77% of basic. The deeper question is value dilution: a financing that raises $5M for a $50M-market-cap company at the current share price doesn't destroy value per share — it raises the same value the dilution removes. A financing priced at a 30% discount, however, transfers value from existing shareholders to the new investors. Always check pricing vs. the share price the day before the announcement.",
+        text: "Dilution is the reduction in your percentage ownership when a company issues new shares. The math is straightforward: if a company has 100 million shares outstanding and issues 20 million new shares, the share count rises 20% and your stake is diluted by about 17% (your 100M-share base is now 100/120 of the total). The same dilution math applies to the warrant overhang: if the company has 100 million shares plus 30 million in-the-money warrants, your real ownership exposure is 100/130 = 77% of basic. The deeper question is value dilution: a financing that raises $5M for a $50M-market-cap company at the current share price doesn't destroy value per share — it raises the same value the dilution removes. A financing priced at a 30% discount, however, transfers value from existing shareholders to the new investors. Always check pricing vs. the share price the day before the announcement.",
       },
     },
     {
@@ -271,9 +275,9 @@ export default function FinancingPillarGuide() {
           and this tells them where to find one. Putting it first means the
           reader does not have to earn it by scrolling.
         */}
-        <FinancingCTA />
+          <FinancingCTA />
 
-        {/* 30-second answer */}
+          {/* 30-second answer */}
           <div className="bg-gradient-to-br from-gold-500/10 to-gold-500/5 border border-gold-500/30 rounded-lg p-6 mb-12">
             <h2 className="text-lg font-bold text-gold-400 mb-3">
               The 30-second answer
@@ -314,7 +318,6 @@ export default function FinancingPillarGuide() {
               raise size does.
             </p>
           </div>
-
 
           {/* TOC */}
           <div className="bg-slate-800 border border-slate-700 rounded-lg p-6 mb-12">
@@ -536,8 +539,8 @@ export default function FinancingPillarGuide() {
               </ul>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 For how a unit is put together — the share, the warrant, the
-                strike and the expiry — and how to read a placement
-                announcement line by line, see{" "}
+                strike and the expiry — and how to read a placement announcement
+                line by line, see{" "}
                 <Link
                   href="/guides/private-placements-and-warrants"
                   className="text-gold-400 hover:underline"
@@ -1440,9 +1443,10 @@ export default function FinancingPillarGuide() {
                 </li>
               </ul>
             </section>
-          
+
             <RelatedResources
-              slugs={["financing-flow","dilution-tracker","warrant-radar"]} extra={[OPEN_FINANCINGS, CLOSED_FINANCINGS]}
+              slugs={["financing-flow", "dilution-tracker", "warrant-radar"]}
+              extra={[OPEN_FINANCINGS, CLOSED_FINANCINGS]}
               intro="Financings are only useful information while they are still open. These track the raises and what they cost existing holders:"
             />
           </article>

@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteNav from "@/components/SiteNav";
-import { RelatedResources, OPEN_FINANCINGS, COMPANY_DATABASE } from "@/components/guides/RelatedResources";
+import {
+  RelatedResources,
+  OPEN_FINANCINGS,
+  COMPANY_DATABASE,
+} from "@/components/guides/RelatedResources";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/gold-grade-explained";
@@ -102,7 +106,7 @@ const faqSchema = {
       name: "What is a good gold grade?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "What counts as 'good' depends on the mining method. For modern open-pit mines, 1.0-1.5 g/t Au is considered good economic grade — anything below 0.5 g/t is generally sub-economic except in very large bulk-tonnage operations. For underground mines, 5-8 g/t is good and 10+ g/t is excellent. Historical mines often worked grades 10-50x higher than modern operations because they exploited only the richest veins.",
+        text: "What counts as 'good' depends on the mining method. For modern open-pit mines, 1.5-3 g/t Au is considered good economic grade — anything below 0.5 g/t is generally sub-economic except in very large bulk-tonnage operations. For underground mines, 5-8 g/t is good and 10+ g/t is excellent. Historical mines often worked grades 10-50x higher than modern operations because they exploited only the richest veins.",
       },
     },
     {
@@ -749,9 +753,10 @@ export default function GoldGradeExplainedGuide() {
                 </li>
               </ul>
             </section>
-          
+
             <RelatedResources
-              slugs={["grade-ranker","peer-comparison","ni43-101-analyzer"]} extra={[OPEN_FINANCINGS, COMPANY_DATABASE]}
+              slugs={["grade-ranker", "peer-comparison", "ni43-101-analyzer"]}
+              extra={[OPEN_FINANCINGS, COMPANY_DATABASE]}
               intro="Grade only means something next to its peers and its costs. These use the same 390+ company dataset this guide draws on:"
             />
           </article>

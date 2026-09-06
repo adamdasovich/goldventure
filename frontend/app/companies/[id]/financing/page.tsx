@@ -232,9 +232,13 @@ export default function CompanyFinancingPage() {
     }
   };
 
-  // Fetch interest data when financing is selected
+  // Fetch interest data when financing is selected. Clear the previous
+  // round's values first — on a slow or failed fetch, round A's interest
+  // totals stayed on screen attributed to round B.
   useEffect(() => {
     if (selectedFinancing) {
+      setInterestAggregate(null);
+      setInterestStatus(null);
       fetchInterestAggregate(selectedFinancing.id);
       if (user && accessToken) {
         fetchMyInterestStatus(selectedFinancing.id);
@@ -381,7 +385,12 @@ export default function CompanyFinancingPage() {
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
+    // "YYYY-MM-DD" parses as UTC midnight and displayed the PREVIOUS day in
+    // EST — materially wrong for closing dates; parse as local instead
+    const local = /^\d{4}-\d{2}-\d{2}$/.test(dateString)
+      ? `${dateString}T00:00:00`
+      : dateString;
+    return new Date(local).toLocaleDateString("en-US", {
       month: "long",
       day: "numeric",
       year: "numeric",
@@ -584,7 +593,10 @@ export default function CompanyFinancingPage() {
                   </div>
                   {selectedFinancing && (
                     <CardDescription>
-                      {selectedFinancing.financing_type_display}
+                      {/* FinancingSerializer has no *_display field — fall
+                          back to the raw type so this line isn't blank */}
+                      {selectedFinancing.financing_type_display ||
+                        selectedFinancing.financing_type}
                     </CardDescription>
                   )}
                 </CardHeader>
@@ -626,7 +638,9 @@ export default function CompanyFinancingPage() {
                             </p>
                           </div>
                         )}
-                        {selectedFinancing.shares_issued && (
+                        {/* Ternary, not && — shares_issued can be 0 and
+                            React renders a numeric 0 into the grid */}
+                        {selectedFinancing.shares_issued ? (
                           <div className="bg-slate-800/50 rounded-lg p-4">
                             <p className="text-sm text-slate-400 mb-1">
                               Shares Offered
@@ -635,7 +649,7 @@ export default function CompanyFinancingPage() {
                               {selectedFinancing.shares_issued.toLocaleString()}
                             </p>
                           </div>
-                        )}
+                        ) : null}
                       </div>
 
                       {/* Warrants Info */}
@@ -1129,7 +1143,8 @@ export default function CompanyFinancingPage() {
                           >
                             <div className="flex items-center justify-between">
                               <span className="text-sm text-white">
-                                {financing.financing_type_display}
+                                {financing.financing_type_display ||
+                                  financing.financing_type}
                               </span>
                               <Badge variant="slate" className="text-xs">
                                 {financing.status}

@@ -106,7 +106,7 @@ def open_financings_list(request):
     tier = resolve_effective_tier(request.user)
     is_paid = tier in PAID_TIERS
 
-    queryset = Financing.objects.filter(is_closed=False).select_related('company')
+    queryset = Financing.objects.filter(is_closed=False, is_deleted=False).select_related('company')
 
     # Filters are paid-only. For free users we want a stable, predictable
     # preview ordered by recency so the teaser composition doesn't shift.

@@ -84,12 +84,17 @@ class ClaudeClient:
         return tools
 
     def _route_tool_call(self, tool_name: str, parameters: Dict) -> Any:
-        """Route tool call to appropriate MCP server"""
+        """Route tool call to appropriate MCP server.
 
-        # Find which server handles this tool
-        for prefix, server in self.server_map.items():
+        Most-specific (longest) prefix wins. Insertion-order matching sent
+        search_news_releases / search_news_all / search_news_content to the
+        'search_' entry (DocumentSearchServer), which answers them all with
+        "Unknown tool" — the exact drift bug client_optimized fixed, but this
+        legacy client still serves the non-optimized path.
+        """
+        for prefix in sorted(self.server_map, key=len, reverse=True):
             if tool_name.startswith(prefix):
-                return server.execute_tool(tool_name, parameters)
+                return self.server_map[prefix].execute_tool(tool_name, parameters)
 
         return {'error': f'No server found for tool: {tool_name}'}
 
@@ -209,8 +214,14 @@ If you don't have access to specific information, say so clearly and suggest whe
         # Track all tool calls made
         all_tool_calls = []
 
-        # Handle tool calling loop
-        while response.stop_reason == "tool_use":
+        # Handle tool calling loop. Bounded: an uncapped loop with a tool
+        # that keeps erroring pinned a gunicorn worker indefinitely (the
+        # optimized client added the same cap for the same reason).
+        MAX_TOOL_ROUNDS = 15
+        tool_rounds = 0
+
+        while response.stop_reason == "tool_use" and tool_rounds < MAX_TOOL_ROUNDS:
+            tool_rounds += 1
 
             # Extract tool calls from response
             tool_results = []

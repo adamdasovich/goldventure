@@ -129,6 +129,13 @@ class StoreProduct(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        # '' -> None: sku is unique, and only NULL skips uniqueness — the
+        # second product saved with a blank sku was rejected as a duplicate
+        if self.sku == '':
+            self.sku = None
+        super().save(*args, **kwargs)
+
     @property
     def price_dollars(self):
         return self.price_cents / 100

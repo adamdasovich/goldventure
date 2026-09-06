@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   Shield,
   ArrowLeft,
@@ -16,11 +16,11 @@ import {
   Info,
   TrendingUp,
   AlertCircle,
-  Mail
-} from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+  Mail,
+} from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
-import { LoginModal, RegisterModal } from '@/components/auth';
+import { LoginModal, RegisterModal } from "@/components/auth";
 
 interface Company {
   id: number;
@@ -28,21 +28,14 @@ interface Company {
   ticker_symbol: string;
 }
 
-interface Financing {
-  id: number;
-  company: Company;
-}
-
-interface SubscriptionAgreement {
-  id: number;
-  financing: Financing;
-  total_investment_amount: string;
-  num_shares: number | null;
-}
-
+// Matches DRSDocumentSerializer: subscription_agreement and company are PK
+// ints; company_name / agreement_total are flat convenience fields
 interface DRSDocument {
   id: number;
-  subscription_agreement: SubscriptionAgreement;
+  subscription_agreement: number;
+  company: number;
+  company_name: string;
+  agreement_total: string | null;
   document_type: string;
   certificate_number: string;
   num_shares: number;
@@ -72,7 +65,7 @@ export default function DRSDocuments() {
     unique_companies: 0,
   });
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<'all' | 'delivered' | 'pending'>('all');
+  const [filter, setFilter] = useState<"all" | "delivered" | "pending">("all");
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
@@ -82,16 +75,21 @@ export default function DRSDocuments() {
 
   const fetchDocuments = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/drs/documents/`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
+      const token = localStorage.getItem("accessToken");
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/drs/documents/`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         },
-      });
+      );
 
       if (response.ok) {
         const data = await response.json();
-        const docsArray = Array.isArray(data) ? data : [];
+        // The endpoint is paginated ({count, results}) — treating it as a
+        // bare array left this page permanently empty
+        const docsArray = Array.isArray(data) ? data : data.results || [];
         setDocuments(docsArray);
         calculateSummary(docsArray);
       } else {
@@ -99,7 +97,7 @@ export default function DRSDocuments() {
         calculateSummary([]);
       }
     } catch (error) {
-      console.error('Error fetching DRS documents:', error);
+      console.error("Error fetching DRS documents:", error);
       setDocuments([]);
       calculateSummary([]);
     } finally {
@@ -108,41 +106,49 @@ export default function DRSDocuments() {
   };
 
   const calculateSummary = (docs: DRSDocument[]) => {
-    const uniqueCompanies = new Set(docs.map(d => d.subscription_agreement.financing.company.id));
+    // company is a flat PK on the document (the old nested path crashed)
+    const uniqueCompanies = new Set(docs.map((d) => d.company));
 
     setSummary({
       total_documents: docs.length,
       total_shares: docs.reduce((sum, d) => sum + d.num_shares, 0),
-      delivered_documents: docs.filter(d => d.delivered_at !== null).length,
-      pending_documents: docs.filter(d => d.delivered_at === null).length,
+      delivered_documents: docs.filter((d) => d.delivered_at !== null).length,
+      pending_documents: docs.filter((d) => d.delivered_at === null).length,
       unique_companies: uniqueCompanies.size,
     });
   };
 
   const getDocumentTypeLabel = (type: string) => {
     const labels: Record<string, string> = {
-      certificate: 'Share Certificate',
-      statement: 'Account Statement',
-      confirmation: 'Confirmation of Ownership',
-      transfer: 'Transfer Document',
+      certificate: "Share Certificate",
+      statement: "Account Statement",
+      confirmation: "Confirmation of Ownership",
+      transfer: "Transfer Document",
     };
     return labels[type] || type.toUpperCase();
   };
 
   const getDocumentTypeColor = (type: string) => {
     const colors: Record<string, string> = {
-      certificate: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
-      statement: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300',
-      confirmation: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300',
-      transfer: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300',
+      certificate:
+        "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
+      statement:
+        "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
+      confirmation:
+        "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300",
+      transfer:
+        "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300",
     };
-    return colors[type] || 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300';
+    return (
+      colors[type] ||
+      "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300"
+    );
   };
 
-  const filteredDocuments = documents.filter(doc => {
-    if (filter === 'all') return true;
-    if (filter === 'delivered') return doc.delivered_at !== null;
-    if (filter === 'pending') return doc.delivered_at === null;
+  const filteredDocuments = documents.filter((doc) => {
+    if (filter === "all") return true;
+    if (filter === "delivered") return doc.delivered_at !== null;
+    if (filter === "pending") return doc.delivered_at === null;
     return true;
   });
 
@@ -189,13 +195,17 @@ export default function DRSDocuments() {
       {/* Hero Section */}
       <section className="relative py-20 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-slate-900 via-slate-900 to-slate-800 opacity-50"></div>
-        <div className="absolute inset-0" style={{
-          backgroundImage: 'radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)'
-        }}></div>
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)",
+          }}
+        ></div>
 
         <div className="relative max-w-7xl mx-auto">
           <button
-            onClick={() => router.push('/financial-hub')}
+            onClick={() => router.push("/financial-hub")}
             className="flex items-center gap-2 text-slate-300 hover:text-white mb-8 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -207,13 +217,15 @@ export default function DRSDocuments() {
               DRS Documents
             </h1>
             <p className="text-xl text-slate-300 max-w-3xl mx-auto">
-              View and manage your Direct Registration System (DRS) documents and share certificates.
+              View and manage your Direct Registration System (DRS) documents
+              and share certificates.
             </p>
           </div>
         </div>
       </section>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8">{/* Overlap section */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8">
+        {/* Overlap section */}
 
         {/* Educational Banner */}
         <div className="mb-8 backdrop-blur-sm bg-slate-800/30 border border-gold-400/20 rounded-xl p-6">
@@ -224,29 +236,44 @@ export default function DRSDocuments() {
                 What is DRS?
               </h3>
               <p className="text-slate-300 mb-4">
-                The Direct Registration System (DRS) allows investors to hold securities in book-entry form directly with the issuer or transfer agent,
-                rather than through a broker. This provides direct proof of ownership and eliminates the risk of broker insolvency.
+                The Direct Registration System (DRS) allows investors to hold
+                securities in book-entry form directly with the issuer or
+                transfer agent, rather than through a broker. This provides
+                direct proof of ownership and eliminates the risk of broker
+                insolvency.
               </p>
               <div className="grid md:grid-cols-3 gap-4">
                 <div className="flex items-start gap-2">
                   <CheckCircle className="w-5 h-5 text-gold-400 mt-0.5 flex-shrink-0" />
                   <div>
-                    <p className="font-semibold text-white text-sm">Direct Ownership</p>
-                    <p className="text-slate-300 text-sm">Shares registered in your name</p>
+                    <p className="font-semibold text-white text-sm">
+                      Direct Ownership
+                    </p>
+                    <p className="text-slate-300 text-sm">
+                      Shares registered in your name
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-start gap-2">
                   <CheckCircle className="w-5 h-5 text-gold-400 mt-0.5 flex-shrink-0" />
                   <div>
-                    <p className="font-semibold text-white text-sm">No Broker Required</p>
-                    <p className="text-slate-300 text-sm">Hold shares independently</p>
+                    <p className="font-semibold text-white text-sm">
+                      No Broker Required
+                    </p>
+                    <p className="text-slate-300 text-sm">
+                      Hold shares independently
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-start gap-2">
                   <CheckCircle className="w-5 h-5 text-gold-400 mt-0.5 flex-shrink-0" />
                   <div>
-                    <p className="font-semibold text-white text-sm">Electronic Records</p>
-                    <p className="text-slate-300 text-sm">Digital certificates & statements</p>
+                    <p className="font-semibold text-white text-sm">
+                      Electronic Records
+                    </p>
+                    <p className="text-slate-300 text-sm">
+                      Digital certificates & statements
+                    </p>
                   </div>
                 </div>
               </div>
@@ -312,16 +339,18 @@ export default function DRSDocuments() {
         {/* Document Filters */}
         <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl p-4 mb-6">
           <div className="flex items-center gap-4">
-            <span className="text-sm font-semibold text-slate-300">Filter:</span>
+            <span className="text-sm font-semibold text-slate-300">
+              Filter:
+            </span>
             <div className="flex gap-2">
-              {(['all', 'delivered', 'pending'] as const).map((f) => (
+              {(["all", "delivered", "pending"] as const).map((f) => (
                 <button
                   key={f}
                   onClick={() => setFilter(f)}
                   className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                     filter === f
-                      ? 'bg-gold-400 text-slate-900'
-                      : 'bg-slate-700/50 text-slate-300 hover:bg-slate-700'
+                      ? "bg-gold-400 text-slate-900"
+                      : "bg-slate-700/50 text-slate-300 hover:bg-slate-700"
                   }`}
                 >
                   {f.charAt(0).toUpperCase() + f.slice(1)}
@@ -336,17 +365,18 @@ export default function DRSDocuments() {
           <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl p-12 text-center">
             <Shield className="w-16 h-16 text-slate-600 mx-auto mb-4" />
             <h3 className="text-xl font-semibold text-white mb-2">
-              {filter === 'all' ? 'No DRS Documents Yet' : `No ${filter} Documents`}
+              {filter === "all"
+                ? "No DRS Documents Yet"
+                : `No ${filter} Documents`}
             </h3>
             <p className="text-slate-300 mb-6">
-              {filter === 'all'
+              {filter === "all"
                 ? "You don't have any DRS documents yet. DRS certificates will be issued after your investments are completed and shares are allocated."
-                : `You don't have any ${filter} DRS documents at the moment.`
-              }
+                : `You don't have any ${filter} DRS documents at the moment.`}
             </p>
-            {filter === 'all' && (
+            {filter === "all" && (
               <button
-                onClick={() => router.push('/financial-hub/investments')}
+                onClick={() => router.push("/financial-hub/investments")}
                 className="px-6 py-3 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-500 transition-colors inline-flex items-center gap-2"
               >
                 View Investments
@@ -367,11 +397,13 @@ export default function DRSDocuments() {
                     <div className="flex items-center gap-3 mb-2">
                       <Building2 className="w-5 h-5 text-gold-400" />
                       <h3 className="text-xl font-semibold text-white">
-                        {doc.subscription_agreement.financing.company.name}
+                        {doc.company_name}
                       </h3>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className={`px-3 py-1 rounded-full text-xs font-medium ${getDocumentTypeColor(doc.document_type)}`}>
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-medium ${getDocumentTypeColor(doc.document_type)}`}
+                      >
                         {getDocumentTypeLabel(doc.document_type)}
                       </span>
                       {doc.delivered_at ? (
@@ -392,7 +424,9 @@ export default function DRSDocuments() {
 
                 <div className="grid md:grid-cols-4 gap-4">
                   <div>
-                    <p className="text-sm text-slate-400 mb-1">Certificate Number</p>
+                    <p className="text-sm text-slate-400 mb-1">
+                      Certificate Number
+                    </p>
                     <p className="text-lg font-mono font-semibold text-white">
                       {doc.certificate_number}
                     </p>
@@ -409,13 +443,19 @@ export default function DRSDocuments() {
                     <p className="text-sm text-slate-400 mb-1">Issued Date</p>
                     <p className="text-lg font-semibold text-white flex items-center gap-1">
                       <Calendar className="w-4 h-4" />
-                      {new Date(doc.issue_date).toLocaleDateString()}
+                      {/* T00:00:00: date-only strings otherwise show the
+                          previous day in EST */}
+                      {new Date(
+                        `${doc.issue_date}T00:00:00`,
+                      ).toLocaleDateString()}
                     </p>
                   </div>
 
                   {doc.delivered_at && (
                     <div>
-                      <p className="text-sm text-slate-400 mb-1">Delivered On</p>
+                      <p className="text-sm text-slate-400 mb-1">
+                        Delivered On
+                      </p>
                       <p className="text-lg font-semibold text-green-400 flex items-center gap-1">
                         <Mail className="w-4 h-4" />
                         {new Date(doc.delivered_at).toLocaleDateString()}
@@ -426,7 +466,9 @@ export default function DRSDocuments() {
 
                 <div className="mt-4 flex items-center justify-between">
                   <p className="text-sm text-slate-300">
-                    Agreement #{doc.subscription_agreement.id} - ${parseFloat(doc.subscription_agreement.total_investment_amount).toLocaleString()} investment
+                    Agreement #{doc.subscription_agreement} - $
+                    {parseFloat(doc.agreement_total || "0").toLocaleString()}{" "}
+                    investment
                   </p>
                   <div className="flex items-center text-gold-400 font-medium">
                     <span>View Details</span>
@@ -448,11 +490,15 @@ export default function DRSDocuments() {
             <ul className="space-y-2 text-sm text-slate-300">
               <li className="flex items-start gap-2">
                 <CheckCircle className="w-4 h-4 text-gold-400 mt-0.5 flex-shrink-0" />
-                <span>DRS certificates are issued after shares are allocated</span>
+                <span>
+                  DRS certificates are issued after shares are allocated
+                </span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle className="w-4 h-4 text-gold-400 mt-0.5 flex-shrink-0" />
-                <span>Documents are delivered electronically to your account</span>
+                <span>
+                  Documents are delivered electronically to your account
+                </span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle className="w-4 h-4 text-gold-400 mt-0.5 flex-shrink-0" />
@@ -460,7 +506,9 @@ export default function DRSDocuments() {
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle className="w-4 h-4 text-gold-400 mt-0.5 flex-shrink-0" />
-                <span>Keep your certificates in a safe place as proof of ownership</span>
+                <span>
+                  Keep your certificates in a safe place as proof of ownership
+                </span>
               </li>
             </ul>
           </div>
@@ -494,7 +542,7 @@ export default function DRSDocuments() {
         {/* Quick Actions */}
         <div className="mt-6 grid md:grid-cols-3 gap-6 mb-16">
           <button
-            onClick={() => router.push('/financial-hub/agreements')}
+            onClick={() => router.push("/financial-hub/agreements")}
             className="p-6 backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl hover:bg-slate-800/80 hover:border-gold-400/30 hover:-translate-y-1 transition-all duration-300 text-left"
           >
             <FileText className="w-8 h-8 text-purple-400 mb-3" />
@@ -507,29 +555,25 @@ export default function DRSDocuments() {
           </button>
 
           <button
-            onClick={() => router.push('/financial-hub/investments')}
+            onClick={() => router.push("/financial-hub/investments")}
             className="p-6 backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl hover:bg-slate-800/80 hover:border-gold-400/30 hover:-translate-y-1 transition-all duration-300 text-left"
           >
             <TrendingUp className="w-8 h-8 text-green-400 mb-3" />
             <h3 className="text-lg font-semibold text-white mb-2">
               Investment Tracking
             </h3>
-            <p className="text-sm text-slate-300">
-              Monitor your portfolio
-            </p>
+            <p className="text-sm text-slate-300">Monitor your portfolio</p>
           </button>
 
           <button
-            onClick={() => router.push('/companies')}
+            onClick={() => router.push("/companies")}
             className="p-6 backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl hover:bg-slate-800/80 hover:border-gold-400/30 hover:-translate-y-1 transition-all duration-300 text-left"
           >
             <Building2 className="w-8 h-8 text-gold-400 mb-3" />
             <h3 className="text-lg font-semibold text-white mb-2">
               Browse Companies
             </h3>
-            <p className="text-sm text-slate-300">
-              Find new opportunities
-            </p>
+            <p className="text-sm text-slate-300">Find new opportunities</p>
           </button>
         </div>
       </div>

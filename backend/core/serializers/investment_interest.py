@@ -137,6 +137,14 @@ class InvestmentInterestCreateSerializer(serializers.ModelSerializer):
                 "This financing round is not currently accepting new interests."
             )
 
+        # An unpriced round cannot compute an investment amount — without this
+        # check, create() crashed with a TypeError (None * shares) as a 500
+        if financing.price_per_share is None:
+            raise serializers.ValidationError(
+                "This financing round does not have a share price set yet, so "
+                "interest cannot be registered. Please check back later."
+            )
+
         return data
 
     def create(self, validated_data):

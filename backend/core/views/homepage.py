@@ -115,8 +115,8 @@ def platform_stats(request):
     # this figure is printed on the homepage.
     company_count = Company.objects.filter(is_deleted=False).count()
     project_count = Project.objects.count()
-    financing_count = Financing.objects.count()
-    open_financing_count = Financing.objects.filter(is_closed=False).count()
+    financing_count = Financing.objects.filter(is_deleted=False).count()
+    open_financing_count = Financing.objects.filter(is_closed=False, is_deleted=False).count()
 
     # Two different things, and the homepage was showing the smaller one.
     # NewsArticle is the industry feed scraped from outside publishers (~1.9k).
@@ -194,7 +194,7 @@ def hero_section_data(request):
     # been explicitly closed. The status enum (announced/closing/closed/cancelled)
     # is independent of the is_closed flag — a curator may flip is_closed without
     # touching status, so is_closed is the source of truth for "still open".
-    open_financings_qs = Financing.objects.filter(is_closed=False)
+    open_financings_qs = Financing.objects.filter(is_closed=False, is_deleted=False)
     total_open_count = open_financings_qs.count()
     active_financings = open_financings_qs.select_related('company').order_by('-announced_date')[:5]
 

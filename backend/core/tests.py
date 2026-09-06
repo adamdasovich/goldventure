@@ -685,60 +685,10 @@ class CompanyNewsReleasesViewTests(TestCase):
         self.assertEqual(response.data['financial'], [])
 
 
-# ============================================================================
-# DAILY SCRAPER TASK LOGIC TESTS
-# ============================================================================
-
-class ScraperTaskDateParsingTests(TestCase):
-    """Tests for date parsing logic in scrape_single_company_news_task."""
-
-    def test_valid_date_parses(self):
-        """Standard YYYY-MM-DD dates should parse correctly."""
-        date_str = "2026-02-10"
-        release_date = datetime.strptime(date_str, '%Y-%m-%d').date()
-        self.assertEqual(str(release_date), "2026-02-10")
-
-    def test_invalid_date_raises(self):
-        """Malformed date strings should raise ValueError."""
-        with self.assertRaises(ValueError):
-            datetime.strptime("Feb 10, 2026", '%Y-%m-%d')
-
-    def test_none_date_skipped(self):
-        """None date should not crash strptime."""
-        date_str = None
-        self.assertIsNone(date_str)
-
-
-class BatchLockTests(TestCase):
-    """Tests for distributed lock logic in scrape_all_companies_news_task."""
-
-    def setUp(self):
-        cache.clear()
-
-    def tearDown(self):
-        cache.clear()
-
-    def test_lock_acquired(self):
-        """First call should acquire the lock."""
-        LOCK_KEY = 'test_scrape_lock'
-        result = cache.add(LOCK_KEY, 'task-1', timeout=60)
-        self.assertTrue(result)
-
-    def test_lock_prevents_duplicate(self):
-        """Second call should fail to acquire."""
-        LOCK_KEY = 'test_scrape_lock'
-        cache.add(LOCK_KEY, 'task-1', timeout=60)
-        result = cache.add(LOCK_KEY, 'task-2', timeout=60)
-        self.assertFalse(result)
-
-    def test_lock_released_after_delete(self):
-        """After deletion, lock should be re-acquirable."""
-        LOCK_KEY = 'test_scrape_lock'
-        cache.add(LOCK_KEY, 'task-1', timeout=60)
-        cache.delete(LOCK_KEY)
-        result = cache.add(LOCK_KEY, 'task-2', timeout=60)
-        self.assertTrue(result)
-
+# NOTE: two former test classes (ScraperTaskDateParsingTests, BatchLockTests)
+# were removed in the 2026-09-06 audit — they exercised only stdlib/cache
+# primitives on made-up keys, never the app code they were named after, so
+# they could not catch any regression while reporting green.
 
 # ============================================================================
 # SECURITY UTILITIES TESTS
@@ -1599,21 +1549,22 @@ class SaveProjectsTests(TestCase):
 class WebSocketRateLimitTests(TestCase):
     """Tests for the cache-based rate limiter."""
 
+    # asyncio.run, not get_event_loop().run_until_complete: the latter is
+    # deprecated with no running loop and raises on newer Python.
+
     def test_allows_under_limit(self):
         import asyncio
         from core.consumers import _cache_rate_limit
-        result = asyncio.get_event_loop().run_until_complete(
-            _cache_rate_limit(user_id=999, scope='test', limit=5)
-        )
+        result = asyncio.run(_cache_rate_limit(user_id=999, scope='test', limit=5))
         self.assertTrue(result)
 
     def test_blocks_over_limit(self):
         import asyncio
         from core.consumers import _cache_rate_limit
-        loop = asyncio.get_event_loop()
-        for _ in range(10):
-            loop.run_until_complete(_cache_rate_limit(user_id=998, scope='test_block', limit=10))
-        result = loop.run_until_complete(
-            _cache_rate_limit(user_id=998, scope='test_block', limit=10)
-        )
-        self.assertFalse(result)
+
+        async def exercise():
+            for _ in range(10):
+                await _cache_rate_limit(user_id=998, scope='test_block', limit=10)
+            return await _cache_rate_limit(user_id=998, scope='test_block', limit=10)
+
+        self.assertFalse(asyncio.run(exercise()))

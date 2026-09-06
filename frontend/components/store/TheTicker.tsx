@@ -1,18 +1,18 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { storeAPI } from '@/lib/api';
-import type { StoreRecentPurchase } from '@/types/api';
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { storeAPI } from "@/lib/api";
+import type { StoreRecentPurchase } from "@/types/api";
 
 interface TheTickerProps {
-  variant?: 'sidebar' | 'banner';
+  variant?: "sidebar" | "banner";
   limit?: number;
   refreshInterval?: number; // in milliseconds
 }
 
 export function TheTicker({
-  variant = 'sidebar',
+  variant = "sidebar",
   limit = 5,
   refreshInterval = 30000,
 }: TheTickerProps) {
@@ -25,20 +25,25 @@ export function TheTicker({
       try {
         const response = await storeAPI.ticker.getRecent(limit);
         // Handle both array response and paginated response with results
-        const newPurchases = Array.isArray(response) ? response : (response.results || []);
+        const newPurchases = Array.isArray(response)
+          ? response
+          : response.results || [];
 
-        // Check if there's a new purchase
-        if (purchases.length > 0 && newPurchases.length > 0) {
-          const latestId = newPurchases[0].id;
-          if (latestId !== purchases[0]?.id) {
-            setNewPurchaseId(latestId);
-            setTimeout(() => setNewPurchaseId(null), 3000);
+        // Compare against the CURRENT list via the functional updater — the
+        // interval closure captured the mount render's empty `purchases`
+        // forever, so the new-purchase pulse never fired
+        setPurchases((prev) => {
+          if (prev.length > 0 && newPurchases.length > 0) {
+            const latestId = newPurchases[0].id;
+            if (latestId !== prev[0]?.id) {
+              setNewPurchaseId(latestId);
+              setTimeout(() => setNewPurchaseId(null), 3000);
+            }
           }
-        }
-
-        setPurchases(newPurchases);
+          return newPurchases;
+        });
       } catch (error) {
-        console.error('Failed to fetch ticker:', error);
+        console.error("Failed to fetch ticker:", error);
       } finally {
         setIsLoading(false);
       }
@@ -58,7 +63,7 @@ export function TheTicker({
     const diffHours = Math.floor(diffMins / 60);
     const diffDays = Math.floor(diffHours / 24);
 
-    if (diffMins < 1) return 'Just now';
+    if (diffMins < 1) return "Just now";
     if (diffMins < 60) return `${diffMins}m ago`;
     if (diffHours < 24) return `${diffHours}h ago`;
     return `${diffDays}d ago`;
@@ -66,7 +71,7 @@ export function TheTicker({
 
   if (isLoading) {
     return (
-      <div className={variant === 'sidebar' ? 'p-4' : 'py-2 px-4'}>
+      <div className={variant === "sidebar" ? "p-4" : "py-2 px-4"}>
         <div className="animate-pulse space-y-2">
           {[...Array(3)].map((_, i) => (
             <div key={i} className="h-12 bg-slate-800/50 rounded" />
@@ -80,14 +85,17 @@ export function TheTicker({
     return null;
   }
 
-  if (variant === 'banner') {
+  if (variant === "banner") {
     const latestPurchase = purchases[0];
     return (
       <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-gold-500/20 py-2 px-4">
         <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 text-sm">
           <span className="animate-pulse text-gold-400">●</span>
           <span className="text-slate-400">
-            {latestPurchase.is_anonymous ? 'A collector' : latestPurchase.location} just acquired
+            {latestPurchase.is_anonymous
+              ? "A collector"
+              : latestPurchase.location}{" "}
+            just acquired
           </span>
           <Link
             href={`/store/product/${latestPurchase.product_slug}`}
@@ -96,7 +104,9 @@ export function TheTicker({
             {latestPurchase.product_name}
           </Link>
           <span className="text-slate-500">•</span>
-          <span className="text-slate-500">{formatTimeAgo(latestPurchase.created_at)}</span>
+          <span className="text-slate-500">
+            {formatTimeAgo(latestPurchase.created_at)}
+          </span>
         </div>
       </div>
     );
@@ -116,8 +126,8 @@ export function TheTicker({
             key={purchase.id}
             className={`p-3 rounded-lg transition-all duration-500 ${
               purchase.id === newPurchaseId
-                ? 'bg-gold-500/20 border border-gold-500/30 animate-pulse'
-                : 'bg-slate-800/30'
+                ? "bg-gold-500/20 border border-gold-500/30 animate-pulse"
+                : "bg-slate-800/30"
             }`}
           >
             <div className="flex items-start gap-3">
@@ -134,7 +144,9 @@ export function TheTicker({
 
               <div className="flex-1 min-w-0">
                 <p className="text-xs text-slate-400">
-                  {purchase.is_anonymous ? 'A collector' : `Collector in ${purchase.location}`}
+                  {purchase.is_anonymous
+                    ? "A collector"
+                    : `Collector in ${purchase.location}`}
                 </p>
                 <Link
                   href={`/store/product/${purchase.product_slug}`}

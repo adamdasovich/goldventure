@@ -218,8 +218,11 @@ class SpeakerEventCreateSerializer(serializers.ModelSerializer):
             bio = speaker_data.get('bio', '')
             is_primary = speaker_data.get('is_primary', False)
 
-            # Generate username from name (lowercase, replace spaces with underscores)
-            username = name.lower().replace(' ', '_').replace('.', '')
+            # Namespace generated speaker accounts: a bare name-derived
+            # username ("john_smith") could collide with — and attach — a REAL
+            # registered user's account, exposing their email via the event's
+            # speaker list.
+            username = 'speaker_' + name.lower().replace(' ', '_').replace('.', '')
             email = f"{username}@speakers.goldventure.com"
 
             # Try to get or create user

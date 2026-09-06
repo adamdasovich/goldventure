@@ -494,6 +494,12 @@ class Command(BaseCommand):
                 )
             job = await create_job()
 
+        # Initialized before the try: if the scrape itself raises (timeout,
+        # DNS — the common failures), the except block's record_failure()
+        # referenced a never-bound `data`, and the NameError replaced the real
+        # error while FailedCompanyDiscovery was never written.
+        data = {}
+
         try:
             self.stdout.write(f"\nScraping: {url}")
             self.stdout.write("-" * 60)

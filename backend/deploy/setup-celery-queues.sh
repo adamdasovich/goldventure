@@ -101,7 +101,11 @@ ExecStart=${VENV} -A config worker \\
 
 # Graceful shutdown - let running tasks finish. CELERY_TASK_ACKS_LATE=True, so
 # anything killed mid-flight is redelivered rather than lost.
-ExecStop=/bin/bash -c '${VENV} -A config control shutdown 2>/dev/null || true'
+# -d targets THIS unit's node only: a bare 'control shutdown' is a broker-wide
+# broadcast, so stopping one unit was gracefully killing all three workers.
+# %H is systemd's hostname specifier, matching the node name celery builds
+# from -n ${node} (celery %h = hostname).
+ExecStop=/bin/bash -c '${VENV} -A config control shutdown -d "${node%%@*}@%H" 2>/dev/null || true'
 TimeoutStopSec=35
 
 ExecStopPost=/usr/local/sbin/celery-reap.sh ${unit}
@@ -161,7 +165,10 @@ echo "==> daemon-reload"
 systemctl daemon-reload
 
 echo "==> Enabling + starting"
-systemctl enable celery-scrape celery-interactive >/dev/null 2>&1
+# celery-worker was missing from this enable line: on a box where it was never
+# enabled, a reboot left the default queue with NO consumer — health checks,
+# prices, emails and reports silently swallowed (see the header warning).
+systemctl enable celery-worker celery-scrape celery-interactive >/dev/null
 # restart, NOT start: `start` on an already-running unit is a no-op, so on a
 # re-provision the new unit files would be written and daemon-reloaded but never
 # actually picked up -- the script would report success while the old config

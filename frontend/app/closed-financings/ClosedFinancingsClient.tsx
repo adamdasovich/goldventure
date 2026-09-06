@@ -43,8 +43,10 @@ interface ClosedFinancing {
   closing_date: string | null;
   closed_at: string;
   press_release_url: string;
+  source_news_url: string | null;
   use_of_proceeds: string;
   lead_agent: string;
+  notes: string;
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -141,11 +143,18 @@ export default function ClosedFinancingsClient() {
   const fetchCompanies = async () => {
     try {
       setCompaniesLoading(true);
-      const response = await fetch(`${API_URL}/companies/`);
-      if (response.ok) {
+      // Follow pagination: a single unpaged fetch returned only the first 50
+      // of ~390 companies, so most were simply absent from the dropdown
+      const all: any[] = [];
+      let url: string | null = `${API_URL}/companies/?page_size=100`;
+      while (url) {
+        const response: Response = await fetch(url);
+        if (!response.ok) break;
         const data = await response.json();
-        setCompanies(data.results || data);
+        all.push(...(data.results || data));
+        url = data.next || null;
       }
+      setCompanies(all);
     } catch (err) {
       console.error("Failed to fetch companies:", err);
     } finally {
@@ -203,7 +212,9 @@ export default function ClosedFinancingsClient() {
       lead_agent: financing.lead_agent || "",
       use_of_proceeds: financing.use_of_proceeds || "",
       press_release_url: financing.press_release_url || "",
-      notes: "",
+      // Prefill from the record — the hardcoded "" here (plus a payload that
+      // always sends notes) silently ERASED the stored notes on every edit
+      notes: financing.notes || "",
     });
     setShowAddModal(true);
   };
@@ -309,7 +320,12 @@ export default function ClosedFinancingsClient() {
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
+    // "YYYY-MM-DD" parses as UTC midnight and displayed the PREVIOUS day in
+    // EST — materially wrong for closing dates; parse as local instead
+    const local = /^\d{4}-\d{2}-\d{2}$/.test(dateString)
+      ? `${dateString}T00:00:00`
+      : dateString;
+    return new Date(local).toLocaleDateString("en-US", {
       month: "short",
       day: "numeric",
       year: "numeric",
@@ -326,14 +342,17 @@ export default function ClosedFinancingsClient() {
     );
   });
 
+  // Aligned to Financing.FINANCING_TYPES — the old best_efforts/ipo values
+  // exist on no record, so those filter options always returned nothing
   const financingTypes = [
     { value: "", label: "All Types" },
     { value: "private_placement", label: "Private Placement" },
     { value: "bought_deal", label: "Bought Deal" },
-    { value: "best_efforts", label: "Best Efforts" },
     { value: "flow_through", label: "Flow-Through" },
-    { value: "ipo", label: "IPO" },
     { value: "rights_offering", label: "Rights Offering" },
+    { value: "warrant_exercise", label: "Warrant Exercise" },
+    { value: "debt", label: "Debt Financing" },
+    { value: "royalty_stream", label: "Royalty/Stream" },
     { value: "other", label: "Other" },
   ];
 
@@ -442,8 +461,11 @@ export default function ClosedFinancingsClient() {
                 className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-gold-400"
               >
                 <option value="closed_at">Date Closed</option>
-                <option value="amount_raised_usd">Amount Raised</option>
-                <option value="company_name">Company Name</option>
+                {/* Values the backend sort map actually knows — the old
+                    amount_raised_usd / company_name values silently fell
+                    back to date ordering */}
+                <option value="amount">Amount Raised</option>
+                <option value="company">Company Name</option>
               </select>
 
               {/* Sort Order */}
@@ -659,9 +681,16 @@ export default function ClosedFinancingsClient() {
                             View Company
                           </Button>
                         </Link>
-                        {financing.press_release_url && (
+                        {/* source_news_url covers flag-created rounds whose
+                            press link lives on the news release */}
+                        {(financing.press_release_url ||
+                          financing.source_news_url) && (
                           <a
-                            href={financing.press_release_url}
+                            href={
+                              financing.press_release_url ||
+                              financing.source_news_url ||
+                              undefined
+                            }
                             target="_blank"
                             rel="noopener noreferrer"
                           >

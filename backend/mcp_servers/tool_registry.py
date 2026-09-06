@@ -340,6 +340,9 @@ class ToolRegistry:
         "search_news_all_companies": "news_release",
         "search_news_content": "news_content",
         "get_news_context": "news_content",
+        # Lives on NewsContentProcessor; the '"news" in name' rule routed it
+        # to news_release, which answers "Unknown tool"
+        "process_company_news": "news_content",
         "search_documents": "document_search",
         "get_document_context": "document_search",
     }

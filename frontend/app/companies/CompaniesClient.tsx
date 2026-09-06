@@ -90,7 +90,13 @@ export default function CompaniesClient({
   const [currentPage, setCurrentPage] = useState(1);
   const [totalCount, setTotalCount] = useState(initialTotalCount || 0);
 
+  // Monotonic request counter: every keystroke fires a fetch and, without
+  // this, whichever response resolved LAST won — typing fast could leave a
+  // stale (often empty) result set on screen under a fresh filter.
+  const fetchSeq = useRef(0);
+
   const fetchCompanies = useCallback(async () => {
+    const seq = ++fetchSeq.current;
     try {
       setLoading(true);
       const response = await companyAPI.getAll({
@@ -102,15 +108,17 @@ export default function CompaniesClient({
         page: currentPage,
         page_size: PAGE_SIZE,
       });
+      if (seq !== fetchSeq.current) return; // stale response
       setCompanies(response.results || []);
       setTotalCount(response.count || 0);
       setError(null);
     } catch (err) {
+      if (seq !== fetchSeq.current) return;
       setError(
         err instanceof Error ? err.message : "Failed to fetch companies",
       );
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, [searchQuery, selectedCommodities, currentPage]);
 

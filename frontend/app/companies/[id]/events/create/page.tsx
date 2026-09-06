@@ -38,7 +38,7 @@ export default function CreateEventPage() {
   const params = useParams();
   // params.id may be `{numericId}-{slug}` — strip to numeric for API lookups.
   const companyId = ((params.id as string) || "").split("-")[0];
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const [company, setCompany] = useState<Company | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -70,12 +70,15 @@ export default function CreateEventPage() {
   });
 
   useEffect(() => {
+    // Wait for auth hydration: user is null on the first effect run after a
+    // hard load, so staff refreshing this page were bounced to the profile
+    if (authLoading) return;
     if (!user || !user.is_staff) {
       router.push(`/companies/${params.id}`);
       return;
     }
     fetchCompany();
-  }, [params.id, user]);
+  }, [params.id, user, authLoading]);
 
   const fetchCompany = async () => {
     try {
@@ -133,6 +136,42 @@ export default function CreateEventPage() {
     setSpeakers(speakers.filter((_, i) => i !== index));
   };
 
+  // Convert a naive datetime-local value, interpreted in the SELECTED zone,
+  // to a UTC ISO instant. Without this the raw naive string was sent and
+  // Django (TIME_ZONE=America/Toronto) interpreted it as Toronto time no
+  // matter which timezone was picked — a 2 PM Vancouver event stored (and
+  // displayed to everyone) as 2 PM Toronto.
+  const wallTimeToInstant = (naive: string, timeZone: string): string => {
+    if (!naive) return naive;
+    const desired = new Date(`${naive}:00Z`).getTime(); // wall time read as UTC
+    let t = desired;
+    // Fixed-point iteration handles DST boundaries in two passes
+    for (let i = 0; i < 2; i++) {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        hour12: false,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).formatToParts(new Date(t));
+      const get = (type: string) =>
+        parts.find((p) => p.type === type)?.value ?? "00";
+      const asUtc = Date.UTC(
+        Number(get("year")),
+        Number(get("month")) - 1,
+        Number(get("day")),
+        Number(get("hour")) % 24,
+        Number(get("minute")),
+        Number(get("second")),
+      );
+      t += desired - asUtc;
+    }
+    return new Date(t).toISOString();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
@@ -151,6 +190,14 @@ export default function CreateEventPage() {
           },
           body: JSON.stringify({
             ...formData,
+            scheduled_start: wallTimeToInstant(
+              formData.scheduled_start,
+              formData.timezone,
+            ),
+            scheduled_end: wallTimeToInstant(
+              formData.scheduled_end,
+              formData.timezone,
+            ),
             company: companyId,
             status: "scheduled",
             speakers: speakers, // Include speakers in the event creation payload

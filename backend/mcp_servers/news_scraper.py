@@ -455,11 +455,20 @@ class MiningNewsScraper:
         # Try numeric formats MM/DD/YYYY or DD/MM/YYYY
         numeric_match = re.search(r'(\d{1,2})[/-](\d{1,2})[/-](\d{4})', date_str)
         if numeric_match:
-            # Assume MM/DD/YYYY for US-based sites
-            month = numeric_match.group(1).zfill(2)
-            day = numeric_match.group(2).zfill(2)
+            first = int(numeric_match.group(1))
+            second = int(numeric_match.group(2))
             year = numeric_match.group(3)
-            return f"{year}-{month}-{day}"
+            # Prefer MM/DD for US-based sites, but a first component > 12 can
+            # only be DD/MM — the blind MM/DD assumption emitted impossible
+            # strings like "2026-25-12" that strptime downstream rejected,
+            # leaving those articles dateless
+            if first > 12 and second <= 12:
+                month, day = second, first
+            else:
+                month, day = first, second
+            if not (1 <= month <= 12 and 1 <= day <= 31):
+                return None
+            return f"{year}-{month:02d}-{day:02d}"
 
         return None
 
@@ -589,11 +598,11 @@ async def run_scrape_job(job_id: int = None):
         )
 
     @sync_to_async
-    def update_source_stats(source_name, articles_count):
+    def update_source_stats(source_name, articles_count, status='success'):
         source = NewsSource.objects.filter(name=source_name).first()
         if source:
             source.last_scraped_at = timezone.now()
-            source.last_scrape_status = 'success'
+            source.last_scrape_status = status
             source.articles_found_last_scrape = articles_count
             source.save()
 
@@ -670,14 +679,22 @@ async def run_scrape_job(job_id: int = None):
             )
             articles_new += 1
 
-        # Update source statistics
+        # Update source statistics. Sources whose scrape threw are stamped
+        # 'failed' — the unconditional 'success' used to show admins
+        # "success, 0 articles" for a broken source.
+        failed_sources = {
+            err.split('Failed to scrape ', 1)[1].split(':', 1)[0]
+            for err in results.get('errors', [])
+            if err.startswith('Failed to scrape ')
+        }
         source_names = await get_all_active_source_names()
         for source_name in source_names:
             articles_count = len([
                 a for a in results['articles']
                 if a['source_name'] == source_name
             ])
-            await update_source_stats(source_name, articles_count)
+            status = 'failed' if source_name in failed_sources else 'success'
+            await update_source_stats(source_name, articles_count, status)
 
         # Update job
         await update_job_completed(job, results['sources_processed'], results['articles_found'], articles_new, results['errors'])

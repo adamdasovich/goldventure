@@ -341,12 +341,28 @@ class HybridDocumentProcessor(BaseMCPServer):
 
                 # Handle redirects manually to validate each destination
                 redirect_count = 0
+                current_url = url
                 while response.is_redirect and redirect_count < 5:
-                    redirect_url = response.headers.get('Location')
-                    if redirect_url and not is_safe_url(redirect_url):
+                    location = response.headers.get('Location')
+                    if not location:
+                        # Malformed redirect — requests.get(None) raised
+                        # MissingSchema here and burned all three retries
+                        raise Exception(f"Redirect with no Location header from {current_url}")
+                    # Location may be RELATIVE (very common for http->https and
+                    # trailing-slash rewrites): resolve before validating, and
+                    # fetch the resolved URL — is_safe_url rejects bare paths
+                    from urllib.parse import urljoin
+                    redirect_url = urljoin(current_url, location)
+                    if not is_safe_url(redirect_url):
                         raise Exception(f"Redirect to unsafe URL blocked: {redirect_url}")
+                    current_url = redirect_url
                     response = requests.get(redirect_url, headers=headers, timeout=60, allow_redirects=False)
                     redirect_count += 1
+
+                if response.is_redirect:
+                    # Still redirecting after 5 hops: a 3xx body is not a PDF,
+                    # and raise_for_status() does not raise on 3xx
+                    raise Exception(f"Too many redirects downloading {url}")
 
                 response.raise_for_status()
 
@@ -913,7 +929,13 @@ Structure:
             if document_type:
                 queryset = queryset.filter(document_type=document_type)
 
-            documents = queryset.select_related('company', 'project').order_by('-document_date')
+            # nulls_last: Postgres puts NULL dates FIRST on DESC, so undated
+            # GPU-ingested documents dominated the list — and the unguarded
+            # .isoformat() below then crashed the whole tool on the first one
+            from django.db.models import F
+            documents = queryset.select_related('company', 'project').order_by(
+                F('document_date').desc(nulls_last=True)
+            )
 
             return {
                 "total_count": documents.count(),
@@ -924,7 +946,7 @@ Structure:
                         "company": doc.company.name,
                         "project": doc.project.name if doc.project else None,
                         "type": doc.document_type,
-                        "date": doc.document_date.isoformat(),
+                        "date": doc.document_date.isoformat() if doc.document_date else None,
                         "url": doc.file_url,
                         "description": doc.description
                     }

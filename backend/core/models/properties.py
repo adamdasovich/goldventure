@@ -394,9 +394,12 @@ class PropertyListing(models.Model):
         return f"{self.title} ({self.get_primary_mineral_display()})"
 
     def save(self, *args, **kwargs):
-        # Auto-calculate acres from hectares
+        # Auto-calculate acres from hectares. Clearing hectares must clear
+        # acres too — the old code left a stale acreage behind forever.
         if self.total_hectares:
             self.total_acres = self.total_hectares * Decimal('2.47105')
+        else:
+            self.total_acres = None
         super().save(*args, **kwargs)
 
 

@@ -1,7 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteNav from "@/components/SiteNav";
-import { RelatedResources, COMPANY_DATABASE, OPEN_FINANCINGS, ALL_TOOLS, CLOSED_FINANCINGS } from "@/components/guides/RelatedResources";
+import {
+  RelatedResources,
+  COMPANY_DATABASE,
+  OPEN_FINANCINGS,
+  ALL_TOOLS,
+  CLOSED_FINANCINGS,
+} from "@/components/guides/RelatedResources";
 
 export const metadata: Metadata = {
   title:
@@ -1320,14 +1326,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 Step 1: Choose the Right Brokerage
               </h3>
               <p className="text-slate-300 mb-4 leading-relaxed">
-                Not all brokerages offer access to{" "}
-                <Link
-                  href="/guides/tsxv-mining-stocks-guide"
-                  className="text-gold-400 hover:underline"
-                >
-                  TSXV stocks
-                </Link>{" "}
-                or international junior miners. Ensure your broker provides:
+                Not all brokerages offer access to TSXV stocks or international
+                junior miners. Ensure your broker provides:
               </p>
               <ul className="list-disc pl-6 text-slate-300 space-y-1 mb-6">
                 <li>
@@ -1426,10 +1426,11 @@ export default function JuniorGoldMiningCompaniesGuide() {
                   liquid, includes developers
                 </li>
                 <li>
-                  <strong>VGDX</strong> (Global X Junior Gold Miners ETF)
+                  <strong>GOEX</strong> (Global X Gold Explorers ETF, formerly
+                  GLDX)
                 </li>
                 <li>
-                  <strong>GLDX</strong> (Global X Gold Explorers ETF)
+                  <strong>SGDJ</strong> (Sprott Junior Gold Miners ETF)
                 </li>
               </ul>
               <p className="text-slate-300 mb-6 italic">
@@ -1776,22 +1777,28 @@ export default function JuniorGoldMiningCompaniesGuide() {
                   </p>
                 </Link>
                 <Link
-                  href="/guides/tsxv-mining-stocks-guide"
+                  href="/guides/how-junior-mining-companies-raise-money"
                   className="bg-slate-800 border border-slate-700 rounded-lg p-6 hover:border-gold-500 transition-colors"
                 >
                   <h3 className="text-xl font-semibold text-gold-400 mb-2">
-                    TSXV Mining Stocks Guide
+                    How Juniors Raise Money
                   </h3>
                   <p className="text-slate-300 text-sm">
-                    Complete guide to investing in TSX Venture Exchange mining
-                    companies and understanding TSXV listings.
+                    Private placements, flow-through shares, warrants and
+                    dilution — how junior mining financings actually work.
                   </p>
                 </Link>
               </div>
             </section>
-          
+
             <RelatedResources
-              slugs={["grade-ranker","peer-comparison","dilution-tracker"]} extra={[COMPANY_DATABASE, OPEN_FINANCINGS, ALL_TOOLS, CLOSED_FINANCINGS]}
+              slugs={["grade-ranker", "peer-comparison", "dilution-tracker"]}
+              extra={[
+                COMPANY_DATABASE,
+                OPEN_FINANCINGS,
+                ALL_TOOLS,
+                CLOSED_FINANCINGS,
+              ]}
               intro="Everything described above is already assembled for 390+ juniors — you do not have to compile it yourself:"
             />
           </article>

@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteNav from "@/components/SiteNav";
-import { RelatedResources, OPEN_FINANCINGS, WEEKLY_REPORT } from "@/components/guides/RelatedResources";
+import {
+  RelatedResources,
+  OPEN_FINANCINGS,
+  WEEKLY_REPORT,
+} from "@/components/guides/RelatedResources";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-to-interpret-mining-drill-results";
@@ -98,7 +102,7 @@ const faqSchema = {
       name: "What does g/t mean in mining?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "g/t means grams per tonne. It is the standard concentration unit for precious metals in mining (gold, silver, platinum group metals). One g/t means one gram of metal in one tonne of rock — equivalent to one part per million. For gold, anything above 1 g/t is considered economic for open-pit mining at current prices, 3-5 g/t is good for underground, and 10+ g/t is high grade. Bonanza grade is loosely anything above 30 g/t. Base metals like copper and zinc are reported in percent (%) instead, since their concentrations are typically 100-1,000 times higher than precious metals.",
+        text: "g/t means grams per tonne. It is the standard concentration unit for precious metals in mining (gold, silver, platinum group metals). One g/t means one gram of metal in one tonne of rock — equivalent to one part per million. For gold, anything above 1 g/t is considered economic for open-pit mining at current prices, 3-5 g/t is economic and 5-10 g/t good for underground, and 10+ g/t is high grade. Bonanza grade is loosely anything above 30 g/t. Base metals like copper and zinc are reported in percent (%) instead, since their concentrations are typically 100-1,000 times higher than precious metals.",
       },
     },
     {
@@ -737,10 +741,11 @@ export default function DrillResultsGuide() {
               <p className="text-slate-300 mb-4 leading-relaxed">
                 The geometry: if a mineralised vein is vertical and a hole hits
                 it at 60 degrees from horizontal, an intercept measured 30m
-                along the core represents only about 26m of true (vertical)
-                width. As the angle gets steeper or the body more tilted, the
-                gap widens. For typical drill angles and steeply-dipping bodies,
-                true width is often 60-85% of down-hole width.
+                along the core represents only about 15m of true (horizontal)
+                width — cos(60°) of the down-hole length. As the hole angle and
+                the body's dip converge, the gap widens. For typical drill
+                angles and steeply-dipping bodies, true width is often 60-85% of
+                down-hole width.
               </p>
               <p className="text-slate-300 mb-4 leading-relaxed">
                 Why this matters for press releases:
@@ -1490,9 +1495,11 @@ export default function DrillResultsGuide() {
                 </li>
               </ul>
             </section>
-          
-            <RelatedResources heading="Where drill news leads"
-              slugs={["catalyst-calendar"]} extra={[OPEN_FINANCINGS, WEEKLY_REPORT]}
+
+            <RelatedResources
+              heading="Where drill news leads"
+              slugs={["catalyst-calendar"]}
+              extra={[OPEN_FINANCINGS, WEEKLY_REPORT]}
               intro="Drill results move stocks, and the companies behind them are usually raising into that news. Where that plays out:"
             />
           </article>

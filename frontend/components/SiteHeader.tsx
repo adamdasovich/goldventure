@@ -243,7 +243,7 @@ export default function SiteHeader({
                   <span className="text-sm text-slate-300">
                     {user.full_name || user.username}
                   </span>
-                  <Button variant="ghost" size="sm" onClick={logout}>
+                  <Button variant="ghost" size="sm" onClick={() => logout()}>
                     Logout
                   </Button>
                 </div>
@@ -309,8 +309,19 @@ export default function SiteHeader({
                 }}
                 className="mb-2 flex w-full items-center gap-2 rounded-lg border border-gold-500/50 bg-gold-500/10 px-4 py-3 min-h-11 text-gold-300 transition-colors hover:bg-gold-500/20"
               >
-                <svg className="h-5 w-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                <svg
+                  className="h-5 w-5 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"
+                  />
                 </svg>
                 Ask the AI Assistant
               </button>

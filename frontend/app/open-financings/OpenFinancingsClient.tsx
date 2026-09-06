@@ -349,7 +349,12 @@ export default function OpenFinancingsClient({
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
+    // "YYYY-MM-DD" parses as UTC midnight and displayed the PREVIOUS day in
+    // EST — materially wrong for closing dates; parse as local instead
+    const local = /^\d{4}-\d{2}-\d{2}$/.test(dateString)
+      ? `${dateString}T00:00:00`
+      : dateString;
+    return new Date(local).toLocaleDateString("en-US", {
       month: "short",
       day: "numeric",
       year: "numeric",

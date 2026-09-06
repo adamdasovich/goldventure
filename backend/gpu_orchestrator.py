@@ -919,9 +919,24 @@ DB_PASSWORD={db_password}
                 processing = self.get_processing_jobs()
 
                 if self.gpu_droplet_id:
-                    # Only try to restart worker if there's work pending
-                    if pending > 0 and not self.check_gpu_worker_health():
+                    # Restart the worker when there's work pending OR claimed:
+                    # if the worker died mid-job the job stays 'processing',
+                    # pending is 0, and neither the restart path nor the idle
+                    # timer fired — the droplet billed idle for up to ~90 min
+                    # until cleanup_stuck_jobs failed the job.
+                    if (pending > 0 or processing > 0) and not self.check_gpu_worker_health():
                         logger.warning("GPU worker not healthy and work pending, attempting restart...")
+                        # No worker process exists (pgrep found none), so any
+                        # 'processing' job is orphaned — release it back to
+                        # pending so the restarted worker re-claims it instead
+                        # of leaving it wedged until cleanup_stuck_jobs' 90-min
+                        # threshold while the droplet bills idle.
+                        if processing > 0:
+                            released = DocumentProcessingJob.objects.filter(
+                                status='processing',
+                                document_type__in=self.HEAVY_JOB_TYPES
+                            ).update(status='pending', progress_message='Released after worker crash')
+                            logger.warning(f"Released {released} orphaned processing job(s) back to pending")
                         if self.start_gpu_worker():
                             self.worker_start_failures = 0  # Reset on success
                         else:

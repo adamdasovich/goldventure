@@ -222,6 +222,14 @@ class PlatformStripeService:
                 }
             )
             customer_id = customer.id
+            # Persist the customer id (as the branch above does): without
+            # this, every abandoned checkout attempt minted a fresh orphan
+            # Stripe customer, and has_used_trial was evaluated against the
+            # always-new one. Defaults keep the row a free Explorer.
+            PlatformSubscription.objects.create(
+                user=user,
+                stripe_customer_id=customer_id,
+            )
 
         # One trial per customer. Returning subscribers pay from day one.
         grant_trial = not PlatformStripeService.has_used_trial(user, customer_id)
@@ -509,10 +517,12 @@ def _dispatch_platform_event(event):
     if event_type == 'checkout.session.completed':
         if data.metadata.get('subscription_type') != 'platform':
             return {'success': True, 'skipped': True}
-        try:
-            sync_checkout_session(data)
-        except ValueError as e:
-            return {'success': False, 'error': str(e)}
+        # Let a failure PROPAGATE so the surrounding transaction rolls back
+        # the ProcessedStripeEvent claim. Returning success:False committed
+        # the claim, so every Stripe retry was skipped as a duplicate — a
+        # transiently-failing completed checkout was permanently consumed and
+        # the customer charged without ever being upgraded.
+        sync_checkout_session(data)
 
     elif event_type == 'customer.subscription.updated':
         sub_id = data.id

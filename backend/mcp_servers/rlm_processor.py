@@ -183,7 +183,12 @@ class RLMProcessor:
         text_lower = document_text.lower()
 
         for pattern, section_name in self.NI43101_SECTIONS:
-            for match in re.finditer(pattern, text_lower, re.IGNORECASE):
+            # Anchor to line starts: unanchored, these patterns matched words
+            # like "history"/"drilling"/"exploration" ANYWHERE in the body
+            # text, producing hundreds of phantom "sections" — and one Claude
+            # API call per resulting chunk downstream.
+            line_pattern = r"^[ \t]*(?:#{1,6}\s*)?" + pattern
+            for match in re.finditer(line_pattern, text_lower, re.IGNORECASE | re.MULTILINE):
                 section_positions.append({
                     "start": match.start(),
                     "name": section_name,
@@ -192,6 +197,16 @@ class RLMProcessor:
 
         # Sort by position
         section_positions.sort(key=lambda x: x["start"])
+
+        # Drop boundaries implausibly close to the previous one — table-of-
+        # contents lines and inline cross-references, not real section starts
+        MIN_SECTION_CHARS = 2000
+        filtered = []
+        for section in section_positions:
+            if filtered and section["start"] - filtered[-1]["start"] < MIN_SECTION_CHARS:
+                continue
+            filtered.append(section)
+        section_positions = filtered
 
         # Extract content for each section
         for i, section in enumerate(section_positions):

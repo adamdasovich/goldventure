@@ -403,12 +403,17 @@ class StoreAdminOrderViewSet(viewsets.ModelViewSet):
 
         return queryset
 
-    def partial_update(self, request, *args, **kwargs):
-        """Handle order status updates with email notifications"""
+    def update(self, request, *args, **kwargs):
+        """Handle order status updates with email notifications.
+
+        Hooked at update() so BOTH allowed verbs fire the shipped email —
+        it used to live only in partial_update, so a PUT that set
+        status='shipped' sent no notification.
+        """
         order = self.get_object()
         old_status = order.status
 
-        response = super().partial_update(request, *args, **kwargs)
+        response = super().update(request, *args, **kwargs)
 
         # Send shipping notification if status changed to shipped
         order.refresh_from_db()

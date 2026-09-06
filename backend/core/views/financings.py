@@ -141,8 +141,9 @@ class FinancingViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         """Financings, optionally narrowed by company and open/closed state."""
-        # Note: is_deleted field requires migration 0041 to be applied
-        queryset = Financing.objects.select_related('company').all()
+        # Soft-deleted rounds must never surface: Financing has no default
+        # manager filtering them, so every queryset filters explicitly
+        queryset = Financing.objects.select_related('company').filter(is_deleted=False)
         params = self.request.query_params
 
         # `company` is an id. A non-numeric one used to reach the ORM and die
@@ -219,6 +220,47 @@ class FinancingViewSet(viewsets.ModelViewSet):
             return [IsAuthenticated()]
         return [AllowAny()]
 
+    def _check_company_subscription(self, user, company_id):
+        """Company reps also need an active company subscription to edit.
+
+        Mirrors ProjectViewSet._check_company: the paywall covered projects
+        but not financings, so a rep whose subscription lapsed could still
+        create/update/delete rounds. Staff bypass. Returns a Response on
+        denial, None when allowed.
+        """
+        from ..company_access import access_state
+        from ..models import Company
+
+        if user.is_superuser or user.is_staff:
+            return None
+        if not hasattr(user, 'company_id') or user.company_id != company_id:
+            return Response(
+                {'error': 'You do not have permission to manage financings for this company'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        company = Company.objects.filter(id=company_id).first()
+        if company is None:
+            return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+        state = access_state(user, company)
+        if state['can_edit']:
+            return None
+        if state['requires_subscription']:
+            return Response(
+                {
+                    'error': 'subscription_required',
+                    'detail': (
+                        f'{company.name} needs an active company subscription '
+                        f'before its financings can be edited.'
+                    ),
+                    'requires_subscription': True,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(
+            {'error': 'You can only edit financings for your own company.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     def create(self, request, *args, **kwargs):
         """Create a new financing - only superuser or company rep can create"""
         user = request.user
@@ -233,13 +275,9 @@ class FinancingViewSet(viewsets.ModelViewSet):
         except (ValueError, TypeError):
             return Response({'error': 'Invalid company ID format'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Check if user has permission (superuser, staff, or company rep)
-        if not user.is_superuser and not user.is_staff:
-            if not hasattr(user, 'company_id') or user.company_id != company_id_int:
-                return Response(
-                    {'error': 'You do not have permission to create financings for this company'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
+        denied = self._check_company_subscription(user, company_id_int)
+        if denied is not None:
+            return denied
 
         return super().create(request, *args, **kwargs)
 
@@ -248,12 +286,9 @@ class FinancingViewSet(viewsets.ModelViewSet):
         user = request.user
         financing = self.get_object()
 
-        if not user.is_superuser and not user.is_staff:
-            if not hasattr(user, 'company_id') or user.company_id != financing.company_id:
-                return Response(
-                    {'error': 'You do not have permission to update this financing'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
+        denied = self._check_company_subscription(user, financing.company_id)
+        if denied is not None:
+            return denied
 
         return super().update(request, *args, **kwargs)
 
@@ -262,18 +297,10 @@ class FinancingViewSet(viewsets.ModelViewSet):
         user = request.user
         financing = self.get_object()
 
-        # Check permissions first
-        has_permission = False
-        if user.is_superuser or user.is_staff:
-            has_permission = True
-        elif hasattr(user, 'company_id') and user.company_id == financing.company_id:
-            has_permission = True
-
-        if not has_permission:
-            return Response(
-                {'error': 'You do not have permission to delete this financing'},
-                status=status.HTTP_403_FORBIDDEN
-            )
+        # Same ownership + subscription bar as create/update
+        denied = self._check_company_subscription(user, financing.company_id)
+        if denied is not None:
+            return denied
 
         # Check for actual investment records that should NOT be auto-deleted
         if financing.investment_interests.exists():
@@ -300,5 +327,8 @@ class FinancingViewSet(viewsets.ModelViewSet):
         if hasattr(financing, 'aggregate_data'):
             financing.aggregate_data.delete()
 
-        return super().destroy(request, *args, **kwargs)
+        # Soft delete — financial records are never hard deleted (model
+        # docstring); super().destroy() was permanently destroying the row
+        financing.soft_delete(user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 

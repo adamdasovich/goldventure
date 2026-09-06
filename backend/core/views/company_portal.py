@@ -175,14 +175,19 @@ class CompanyResourceViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         if resource_type:
             queryset = queryset.filter(resource_type=resource_type)
 
-        # Non-public resources only visible to company reps
+        # Non-public resources only visible to company reps (staff see all).
+        # is_staff is checked FIRST: a staff account that also carries a
+        # company_id used to fall into the company branch and lose staff-wide
+        # visibility.
         if not self.request.user.is_authenticated:
             queryset = queryset.filter(is_public=True)
+        elif self.request.user.is_staff:
+            pass  # staff see everything
         elif self.request.user.company_id:
             queryset = queryset.filter(
                 Q(is_public=True) | Q(company=self.request.user.company)
             )
-        elif not self.request.user.is_staff:
+        else:
             queryset = queryset.filter(is_public=True)
 
         return queryset.order_by('sort_order', '-uploaded_at')
@@ -492,10 +497,13 @@ class CompanyAccessRequestViewSet(GuardedListParamsMixin, viewsets.ModelViewSet)
 
     def perform_destroy(self, instance):
         """Users can only cancel their own pending requests"""
+        # DRF exceptions, not the builtin PermissionError (an OSError subclass
+        # that surfaced as a 500) — these map to 403/400 properly
+        from rest_framework.exceptions import PermissionDenied, ValidationError
         if instance.user != self.request.user:
-            raise PermissionError("You can only cancel your own requests")
+            raise PermissionDenied("You can only cancel your own requests")
         if instance.status != 'pending':
-            raise PermissionError("You can only cancel pending requests")
+            raise ValidationError("You can only cancel pending requests")
 
         instance.status = 'cancelled'
         instance.save()

@@ -132,7 +132,7 @@ def closed_financings_list(request):
     # ====================================
 
     # Base queryset - only closed financings
-    queryset = Financing.objects.filter(is_closed=True).select_related(
+    queryset = Financing.objects.filter(is_closed=True, is_deleted=False).select_related(
         'company',
         'closed_by',
         'source_news_flag__news_release'
@@ -214,6 +214,10 @@ def closed_financings_list(request):
             'source_news_title': source_news_title,
             'source_news_date': source_news_date.isoformat() if source_news_date else None,
             'notes': financing.notes,
+            # The edit modal prefills from these; without press_release_url in
+            # the payload it prefilled "" and every save wiped the stored URL
+            'press_release_url': financing.press_release_url,
+            'company_logo_url': financing.company.logo_url or None,
         })
 
     # Get available financing types for filter dropdown
@@ -328,67 +332,75 @@ def create_closed_financing(request):
                 # Log warning but don't fail - the flag might have been deleted
                 logger.warning(f"NewsReleaseFlag {source_news_flag_id} not found")
 
-        # Detect and remove duplicate financing rounds if this came from a news flag
-        # Look for 'announced' status financings for the same company within a date range
-        if source_news_flag:
-            # Define date range for duplicate detection (±30 days from closing date)
-            date_range_start = closing_date - timedelta(days=30)
-            date_range_end = closing_date + timedelta(days=30)
+        # Parse the amount once — it arrives as a string, and formatting a raw
+        # string with :,.2f (as the flag note below does) raises ValueError
+        # AFTER the financing was already created
+        amount_decimal = Decimal(str(amount_raised))
 
-            # Find potential duplicate financings (announced but not closed, same company, similar timeframe)
-            duplicate_financings = Financing.objects.filter(
+        from django.db import transaction
+        with transaction.atomic():
+            # Detect and remove duplicate financing rounds if this came from a news flag
+            # Look for 'announced' status financings for the same company within a date range
+            if source_news_flag:
+                # Define date range for duplicate detection (±30 days from closing date)
+                date_range_start = closing_date - timedelta(days=30)
+                date_range_end = closing_date + timedelta(days=30)
+
+                # Find potential duplicate financings (announced but not closed, same company, similar timeframe)
+                duplicate_financings = Financing.objects.filter(
+                    company=company,
+                    status='announced',  # Only look at announced (not yet closed) financings
+                    is_closed=False,
+                    is_deleted=False,
+                ).filter(
+                    # Match by announced_date OR closing_date within range
+                    announced_date__gte=date_range_start,
+                    announced_date__lte=date_range_end,
+                )
+
+                # Soft-delete duplicates: financial records are never hard
+                # deleted (model docstring), and hard deletes raised
+                # ProtectedError whenever an InvestmentInterest, agreement or
+                # transaction referenced the round (all PROTECT FKs)
+                duplicates_removed = duplicate_financings.count()
+                if duplicates_removed > 0:
+                    logger.info(f"Removing {duplicates_removed} duplicate announced financing(s) for {company.name}")
+                    for dup in duplicate_financings:
+                        dup.soft_delete(request.user)
+
+            # Create the financing
+            financing = Financing.objects.create(
                 company=company,
-                status='announced',  # Only look at announced (not yet closed) financings
-                is_closed=False,
-            ).filter(
-                # Match by announced_date OR closing_date within range
-                announced_date__gte=date_range_start,
-                announced_date__lte=date_range_end,
+                financing_type=financing_type,
+                status='closed',
+                amount_raised_usd=amount_decimal,
+                price_per_share=Decimal(str(request.data.get('price_per_share', 0))) if request.data.get('price_per_share') else None,
+                shares_issued=request.data.get('shares_issued'),
+                has_warrants=request.data.get('has_warrants', False),
+                warrant_strike_price=Decimal(str(request.data.get('warrant_strike_price', 0))) if request.data.get('warrant_strike_price') else None,
+                warrant_expiry_date=warrant_expiry_date,
+                announced_date=announced_date,
+                closing_date=closing_date,
+                lead_agent=request.data.get('lead_agent', ''),
+                use_of_proceeds=request.data.get('use_of_proceeds', ''),
+                press_release_url=request.data.get('press_release_url', ''),
+                notes=request.data.get('notes', ''),
+                # Mark as closed
+                is_closed=True,
+                closed_at=timezone.now(),
+                closed_by=request.user,
+                # Link to source news flag if provided
+                source_news_flag=source_news_flag,
             )
 
-            # Delete duplicates (must remove protected InvestmentInterestAggregate first)
-            duplicates_removed = duplicate_financings.count()
-            if duplicates_removed > 0:
-                logger.info(f"Removing {duplicates_removed} duplicate announced financing(s) for {company.name}")
-                for dup in duplicate_financings:
-                    # Remove the aggregate record that references this financing via PROTECT FK
-                    if hasattr(dup, 'interest_aggregate'):
-                        dup.interest_aggregate.delete()
-                    dup.delete()
-
-        # Create the financing
-        financing = Financing.objects.create(
-            company=company,
-            financing_type=financing_type,
-            status='closed',
-            amount_raised_usd=Decimal(str(amount_raised)),
-            price_per_share=Decimal(str(request.data.get('price_per_share', 0))) if request.data.get('price_per_share') else None,
-            shares_issued=request.data.get('shares_issued'),
-            has_warrants=request.data.get('has_warrants', False),
-            warrant_strike_price=Decimal(str(request.data.get('warrant_strike_price', 0))) if request.data.get('warrant_strike_price') else None,
-            warrant_expiry_date=warrant_expiry_date,
-            announced_date=announced_date,
-            closing_date=closing_date,
-            lead_agent=request.data.get('lead_agent', ''),
-            use_of_proceeds=request.data.get('use_of_proceeds', ''),
-            press_release_url=request.data.get('press_release_url', ''),
-            notes=request.data.get('notes', ''),
-            # Mark as closed
-            is_closed=True,
-            closed_at=timezone.now(),
-            closed_by=request.user,
-            # Link to source news flag if provided
-            source_news_flag=source_news_flag,
-        )
-
-        # Update the news flag status if it was provided
-        if source_news_flag:
-            source_news_flag.status = 'reviewed_financing'
-            source_news_flag.reviewed_by = request.user
-            source_news_flag.reviewed_at = timezone.now()
-            source_news_flag.created_financing = financing
-            source_news_flag.review_notes = f'Closed financing created directly from flag (Amount: ${amount_raised:,.2f})'
-            source_news_flag.save()
+            # Update the news flag status if it was provided
+            if source_news_flag:
+                source_news_flag.status = 'reviewed_financing'
+                source_news_flag.reviewed_by = request.user
+                source_news_flag.reviewed_at = timezone.now()
+                source_news_flag.created_financing = financing
+                source_news_flag.review_notes = f'Closed financing created directly from flag (Amount: ${amount_decimal:,.2f})'
+                source_news_flag.save()
 
         # Duplicate 'announced' financings may have been removed, and the new
         # record is created as already-closed — either way, the homepage open

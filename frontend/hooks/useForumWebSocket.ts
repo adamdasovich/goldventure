@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from "react";
 
 export interface ForumUser {
   id: number;
@@ -44,26 +44,38 @@ interface UseForumWebSocketOptions {
   discussionId: number;
   token: string;
   onError?: (error: string) => void;
+  /** Gate the connection: without it, callers that don't yet know the
+   *  discussion id opened a socket to /ws/forum/0/, which the server
+   *  rejected and the hook retried on a 3s loop until the real id loaded. */
+  enabled?: boolean;
 }
 
-export function useForumWebSocket({ discussionId, token, onError }: UseForumWebSocketOptions) {
+export function useForumWebSocket({
+  discussionId,
+  token,
+  onError,
+  enabled = true,
+}: UseForumWebSocketOptions) {
   const [isConnected, setIsConnected] = useState(false);
   const [messages, setMessages] = useState<ForumMessage[]>([]);
   const [onlineUsers, setOnlineUsers] = useState<ForumUser[]>([]);
-  const [typingUsers, setTypingUsers] = useState<Map<number, ForumUser>>(new Map());
+  const [typingUsers, setTypingUsers] = useState<Map<number, ForumUser>>(
+    new Map(),
+  );
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const heartbeatIntervalRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
   const connect = useCallback(() => {
+    if (!enabled || !discussionId) return;
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
-    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000'}/ws/forum/${discussionId}/?token=${token}`;
+    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000"}/ws/forum/${discussionId}/?token=${token}`;
     const ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
-      console.log('WebSocket connected');
+      console.log("WebSocket connected");
       setIsConnected(true);
 
       // Start heartbeat to maintain presence
@@ -72,7 +84,7 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
       }
       heartbeatIntervalRef.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'presence.update' }));
+          ws.send(JSON.stringify({ type: "presence.update" }));
         }
       }, 30000); // Every 30 seconds
     };
@@ -82,37 +94,37 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
         const data: WebSocketMessage = JSON.parse(event.data);
 
         switch (data.type) {
-          case 'initial.state':
+          case "initial.state":
             if (data.data) {
               setMessages(data.data.messages);
               setOnlineUsers(data.data.online_users);
             }
             break;
 
-          case 'message.new':
+          case "message.new":
             if (data.message) {
               setMessages((prev) => [...prev, data.message!]);
             }
             break;
 
-          case 'message.edited':
+          case "message.edited":
             if (data.message) {
               setMessages((prev) =>
                 prev.map((msg) =>
-                  msg.id === data.message!.id ? data.message! : msg
-                )
+                  msg.id === data.message!.id ? data.message! : msg,
+                ),
               );
             }
             break;
 
-          case 'message.deleted':
+          case "message.deleted":
             // Remove the message from the UI (backend sends message_id, not message object)
             setMessages((prev) =>
-              prev.filter((msg) => msg.id !== data.message_id)
+              prev.filter((msg) => msg.id !== data.message_id),
             );
             break;
 
-          case 'user.joined':
+          case "user.joined":
             if (data.user) {
               setOnlineUsers((prev) => {
                 // Prevent duplicates
@@ -124,10 +136,10 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
             }
             break;
 
-          case 'user.left':
+          case "user.left":
             if (data.user_id) {
               setOnlineUsers((prev) =>
-                prev.filter((user) => user.id !== data.user_id)
+                prev.filter((user) => user.id !== data.user_id),
               );
               setTypingUsers((prev) => {
                 const updated = new Map(prev);
@@ -137,7 +149,7 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
             }
             break;
 
-          case 'typing.indicator':
+          case "typing.indicator":
             if (data.user) {
               setTypingUsers((prev) => {
                 const updated = new Map(prev);
@@ -151,16 +163,16 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
             }
             break;
 
-          case 'error':
-            console.error('WebSocket error:', data);
-            onError?.(data.error || 'An error occurred');
+          case "error":
+            console.error("WebSocket error:", data);
+            onError?.(data.error || "An error occurred");
             break;
 
           default:
-            console.log('Unknown message type:', data.type);
+            console.log("Unknown message type:", data.type);
         }
       } catch (err) {
-        console.error('Failed to parse WebSocket message:', err);
+        console.error("Failed to parse WebSocket message:", err);
       }
     };
 
@@ -170,7 +182,7 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
     };
 
     ws.onclose = (event) => {
-      console.log('WebSocket closed:', event.code, event.reason);
+      console.log("WebSocket closed:", event.code, event.reason);
       setIsConnected(false);
 
       // Clear heartbeat
@@ -179,16 +191,17 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
       }
 
       // Attempt to reconnect after 3 seconds
-      if (event.code !== 1000) { // Not a normal closure
+      if (event.code !== 1000) {
+        // Not a normal closure
         reconnectTimeoutRef.current = setTimeout(() => {
-          console.log('Attempting to reconnect...');
+          console.log("Attempting to reconnect...");
           connect();
         }, 3000);
       }
     };
 
     wsRef.current = ws;
-  }, [discussionId, token, onError]);
+  }, [discussionId, token, onError, enabled]);
 
   const disconnect = useCallback(() => {
     if (heartbeatIntervalRef.current) {
@@ -198,62 +211,71 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
       clearTimeout(reconnectTimeoutRef.current);
     }
     if (wsRef.current) {
-      wsRef.current.close(1000, 'User disconnected');
+      wsRef.current.close(1000, "User disconnected");
       wsRef.current = null;
     }
   }, []);
 
-  const sendMessage = useCallback((content: string, replyTo?: number) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      onError?.('Not connected to server');
-      return;
-    }
+  const sendMessage = useCallback(
+    (content: string, replyTo?: number) => {
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        onError?.("Not connected to server");
+        return;
+      }
 
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'message.send',
-        content,
-        reply_to: replyTo,
-      })
-    );
-  }, [onError]);
+      wsRef.current.send(
+        JSON.stringify({
+          type: "message.send",
+          content,
+          reply_to: replyTo,
+        }),
+      );
+    },
+    [onError],
+  );
 
-  const editMessage = useCallback((messageId: number, content: string) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      onError?.('Not connected to server');
-      return;
-    }
+  const editMessage = useCallback(
+    (messageId: number, content: string) => {
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        onError?.("Not connected to server");
+        return;
+      }
 
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'message.edit',
-        message_id: messageId,
-        content,
-      })
-    );
-  }, [onError]);
+      wsRef.current.send(
+        JSON.stringify({
+          type: "message.edit",
+          message_id: messageId,
+          content,
+        }),
+      );
+    },
+    [onError],
+  );
 
-  const deleteMessage = useCallback((messageId: number) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      onError?.('Not connected to server');
-      return;
-    }
+  const deleteMessage = useCallback(
+    (messageId: number) => {
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        onError?.("Not connected to server");
+        return;
+      }
 
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'message.delete',
-        message_id: messageId,
-      })
-    );
-  }, [onError]);
+      wsRef.current.send(
+        JSON.stringify({
+          type: "message.delete",
+          message_id: messageId,
+        }),
+      );
+    },
+    [onError],
+  );
 
   const startTyping = useCallback(() => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
 
     wsRef.current.send(
       JSON.stringify({
-        type: 'typing.start',
-      })
+        type: "typing.start",
+      }),
     );
   }, []);
 
@@ -262,8 +284,8 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
 
     wsRef.current.send(
       JSON.stringify({
-        type: 'typing.stop',
-      })
+        type: "typing.stop",
+      }),
     );
   }, []);
 
@@ -272,13 +294,13 @@ export function useForumWebSocket({ discussionId, token, onError }: UseForumWebS
     if (wsRef.current) {
       disconnect();
     }
-    if (token) {
+    if (token && enabled && discussionId) {
       connect();
     }
     return () => {
       disconnect();
     };
-  }, [token, connect, disconnect]);
+  }, [token, enabled, discussionId, connect, disconnect]);
 
   return {
     isConnected,

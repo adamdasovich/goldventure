@@ -2934,11 +2934,14 @@ export default function CompanyDetailClient({
                                     {f.financing_type_display ||
                                       f.financing_type}
                                   </span>
+                                  {/* T00:00:00 keeps date-only strings in
+                                      local time — bare parsing showed the
+                                      previous day for EST users */}
                                   {f.announced_date && (
                                     <span className="text-xs text-slate-500">
                                       Announced{" "}
                                       {new Date(
-                                        f.announced_date,
+                                        `${f.announced_date}T00:00:00`,
                                       ).toLocaleDateString("en-US", {
                                         month: "short",
                                         day: "numeric",
@@ -2950,7 +2953,7 @@ export default function CompanyDetailClient({
                                     <span className="text-xs text-slate-500">
                                       · {isOpen ? "Closes" : "Closed"}{" "}
                                       {new Date(
-                                        f.closing_date,
+                                        `${f.closing_date}T00:00:00`,
                                       ).toLocaleDateString("en-US", {
                                         month: "short",
                                         day: "numeric",

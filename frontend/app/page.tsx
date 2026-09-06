@@ -54,6 +54,7 @@ const faqPageJsonLd = {
 
 export default async function Home() {
   let initialArticles: any[] = [];
+  let initialArticlesTotal = 0;
 
   try {
     const res = await fetch(
@@ -65,6 +66,7 @@ export default async function Home() {
     if (res.ok) {
       const data = await res.json();
       initialArticles = data.articles || [];
+      initialArticlesTotal = data.total || initialArticles.length;
     }
   } catch {
     // Fall back to client-side fetch
@@ -76,7 +78,10 @@ export default async function Home() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqPageJsonLd) }}
       />
-      <HomeClient initialArticles={initialArticles} />
+      <HomeClient
+        initialArticles={initialArticles}
+        initialArticlesTotal={initialArticlesTotal}
+      />
     </>
   );
 }

@@ -106,7 +106,10 @@ export default async function PropertyDetailPage({ params }: Props) {
       offers: {
         "@type": "Offer",
         price: property.asking_price,
-        priceCurrency: property.currency || "USD",
+        // The field is price_currency (property.currency doesn't exist), and
+        // the platform default is CAD — every listing was published to
+        // search engines as a USD offer
+        priceCurrency: property.price_currency || "CAD",
         availability:
           property.status === "active"
             ? "https://schema.org/InStock"

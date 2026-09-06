@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import { metalsAPI, type HistoricalDataPoint } from '@/lib/api';
+import { useEffect, useState } from "react";
+import { metalsAPI, type HistoricalDataPoint } from "@/lib/api";
 
 interface MetalChartProps {
   symbol: string;
@@ -14,21 +14,33 @@ export default function MetalChart({ symbol, days }: MetalChartProps) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Ignore stale resolutions: switching Gold->Silver quickly could let the
+    // slower gold response land last and paint gold prices under the Silver
+    // label
+    let cancelled = false;
+    const fetchHistoricalData = async () => {
+      try {
+        setLoading(true);
+        const response = await metalsAPI.getHistorical(symbol, days);
+        if (cancelled) return;
+        setData(response.data);
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to fetch historical data",
+        );
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
     fetchHistoricalData();
+    return () => {
+      cancelled = true;
+    };
   }, [symbol, days]);
-
-  const fetchHistoricalData = async () => {
-    try {
-      setLoading(true);
-      const response = await metalsAPI.getHistorical(symbol, days);
-      setData(response.data);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch historical data');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   if (loading) {
     return (
@@ -55,10 +67,12 @@ export default function MetalChart({ symbol, days }: MetalChartProps) {
   }
 
   // Calculate chart dimensions and scaling
-  const prices = data.map(d => d.close);
+  const prices = data.map((d) => d.close);
   const minPrice = Math.min(...prices);
   const maxPrice = Math.max(...prices);
-  const priceRange = maxPrice - minPrice;
+  // Floor the range: a perfectly flat series made every y-coordinate 0/0 =
+  // NaN and broke the SVG path
+  const priceRange = Math.max(maxPrice - minPrice, minPrice * 0.001 || 1);
   const padding = priceRange * 0.1; // 10% padding
 
   const chartHeight = 300;
@@ -68,20 +82,23 @@ export default function MetalChart({ symbol, days }: MetalChartProps) {
   // Generate SVG path for the price line
   const points = data.map((point, index) => {
     const x = (index / (pointCount - 1)) * chartWidth;
-    const y = chartHeight - ((point.close - minPrice + padding) / (priceRange + 2 * padding)) * chartHeight;
+    const y =
+      chartHeight -
+      ((point.close - minPrice + padding) / (priceRange + 2 * padding)) *
+        chartHeight;
     return `${x},${y}`;
   });
 
-  const pathData = `M ${points.join(' L ')}`;
+  const pathData = `M ${points.join(" L ")}`;
 
   // Generate area fill path
   const areaPoints = [
     `M 0,${chartHeight}`,
     `L ${points[0]}`,
-    ...points.slice(1).map(p => `L ${p}`),
+    ...points.slice(1).map((p) => `L ${p}`),
     `L ${chartWidth},${chartHeight}`,
-    'Z'
-  ].join(' ');
+    "Z",
+  ].join(" ");
 
   // Calculate price change
   const firstPrice = data[0].close;
@@ -98,8 +115,12 @@ export default function MetalChart({ symbol, days }: MetalChartProps) {
           <div className="text-2xl font-bold text-white">
             ${lastPrice.toFixed(2)}
           </div>
-          <div className={`text-sm ${isPositive ? 'text-green-400' : 'text-red-400'}`}>
-            {isPositive ? '+' : ''}{priceChange.toFixed(2)} ({isPositive ? '+' : ''}{percentChange.toFixed(2)}%)
+          <div
+            className={`text-sm ${isPositive ? "text-green-400" : "text-red-400"}`}
+          >
+            {isPositive ? "+" : ""}
+            {priceChange.toFixed(2)} ({isPositive ? "+" : ""}
+            {percentChange.toFixed(2)}%)
           </div>
         </div>
         <div className="text-right text-sm text-slate-400">
@@ -117,9 +138,23 @@ export default function MetalChart({ symbol, days }: MetalChartProps) {
         >
           {/* Grid lines */}
           <defs>
-            <linearGradient id={`gradient-${symbol}`} x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor={isPositive ? "#10b981" : "#ef4444"} stopOpacity="0.3" />
-              <stop offset="100%" stopColor={isPositive ? "#10b981" : "#ef4444"} stopOpacity="0.05" />
+            <linearGradient
+              id={`gradient-${symbol}`}
+              x1="0%"
+              y1="0%"
+              x2="0%"
+              y2="100%"
+            >
+              <stop
+                offset="0%"
+                stopColor={isPositive ? "#10b981" : "#ef4444"}
+                stopOpacity="0.3"
+              />
+              <stop
+                offset="100%"
+                stopColor={isPositive ? "#10b981" : "#ef4444"}
+                stopOpacity="0.05"
+              />
             </linearGradient>
           </defs>
 
@@ -138,10 +173,7 @@ export default function MetalChart({ symbol, days }: MetalChartProps) {
           ))}
 
           {/* Area fill */}
-          <path
-            d={areaPoints}
-            fill={`url(#gradient-${symbol})`}
-          />
+          <path d={areaPoints} fill={`url(#gradient-${symbol})`} />
 
           {/* Price line */}
           <path
@@ -155,8 +187,12 @@ export default function MetalChart({ symbol, days }: MetalChartProps) {
 
           {/* Data points */}
           {points.map((point, index) => {
-            if (index % Math.ceil(pointCount / 20) !== 0 && index !== pointCount - 1) return null;
-            const [x, y] = point.split(',').map(Number);
+            if (
+              index % Math.ceil(pointCount / 20) !== 0 &&
+              index !== pointCount - 1
+            )
+              return null;
+            const [x, y] = point.split(",").map(Number);
             return (
               <circle
                 key={index}
@@ -171,11 +207,23 @@ export default function MetalChart({ symbol, days }: MetalChartProps) {
           })}
         </svg>
 
-        {/* Date labels */}
+        {/* Date labels. "YYYY-MM-DD" parses as UTC midnight, so plain
+            toLocaleDateString showed the PREVIOUS day for EST users —
+            appending T00:00:00 parses it as a local date instead */}
         <div className="flex justify-between text-xs text-slate-400 mt-2">
-          <span>{new Date(data[0].date).toLocaleDateString()}</span>
-          <span>{new Date(data[Math.floor(data.length / 2)].date).toLocaleDateString()}</span>
-          <span>{new Date(data[data.length - 1].date).toLocaleDateString()}</span>
+          <span>
+            {new Date(`${data[0].date}T00:00:00`).toLocaleDateString()}
+          </span>
+          <span>
+            {new Date(
+              `${data[Math.floor(data.length / 2)].date}T00:00:00`,
+            ).toLocaleDateString()}
+          </span>
+          <span>
+            {new Date(
+              `${data[data.length - 1].date}T00:00:00`,
+            ).toLocaleDateString()}
+          </span>
         </div>
       </div>
     </div>

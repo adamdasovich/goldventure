@@ -151,12 +151,13 @@ class RAGManager:
         # Delete existing chunks for this document
         DocumentChunk.objects.filter(document=document).delete()
 
-        # Also remove from ChromaDB
-        existing_ids = [f"doc_{document.id}_chunk_{i}" for i in range(1000)]  # Assume max 1000 chunks
+        # Also remove from ChromaDB — by metadata filter, not a fixed id list:
+        # a 300+ page report can exceed 1000 chunks, and the old range(1000)
+        # left the tail of the previous run mixed in with the new text
         try:
-            self.collection.delete(ids=existing_ids)
+            self.collection.delete(where={"document_id": document.id})
         except Exception:
-            pass  # Ignore if IDs don't exist in ChromaDB
+            pass  # Ignore if nothing matches in ChromaDB
 
         # Create chunks
         chunks = self.chunk_text(text)
@@ -298,6 +299,11 @@ class RAGManager:
                 'company': company_name,
                 'company_id': chunk.company_id,
                 'content_type': chunk.content_type,
+                # source_id mirrors the vector leg's metadata so RRF can
+                # deduplicate the SAME chunk found by both legs — without it
+                # the two legs never shared a key and duplicates survived
+                'source_id': (chunk.news_release_id or chunk.news_article_id
+                              or chunk.company_news_id),
                 'title': (chunk.source_title or '')[:100],
                 'url': chunk.source_url or '',
                 'date': str(chunk.source_date) if chunk.source_date else '',
@@ -544,21 +550,34 @@ class RAGManager:
                 query, n_results=n_results, filter_company=filter_company
             )
 
-        # Combine and sort by relevance
+        # Combine and sort by relevance. Results have been through RRF and
+        # (when available) cross-encoder reranking — those scores ARE the
+        # final ordering. The old distance-based score defaulted BM25 hits
+        # (distance=None) to 0.5 and scored perfect matches (distance 0.0,
+        # falsy) 0.5 too, making the interleaved ordering near-arbitrary.
+        def _relevance(item):
+            if item.get('rerank_score') is not None:
+                return item['rerank_score']
+            if item.get('rrf_score') is not None:
+                return item['rrf_score']
+            if item.get('distance') is not None:
+                return 1 - item['distance']
+            return 0.5
+
         combined = []
 
         for doc in results['documents']:
             combined.append({
                 **doc,
                 'source_type': 'document',
-                'relevance': 1 - doc['distance'] if doc.get('distance') else 0.5
+                'relevance': _relevance(doc)
             })
 
         for news in results['news']:
             combined.append({
                 **news,
                 'source_type': 'news',
-                'relevance': 1 - news['distance'] if news.get('distance') else 0.5
+                'relevance': _relevance(news)
             })
 
         # Sort by relevance (highest first)

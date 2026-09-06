@@ -40,14 +40,25 @@ logger = logging.getLogger(__name__)
 
 
 async def _cache_rate_limit(user_id: int, scope: str, limit: int = 10, window: int = 60) -> bool:
-    """Generic cache-based rate limiter. Returns True if within limits."""
+    """Generic cache-based rate limiter. Returns True if within limits.
+
+    The Redis calls run through sync_to_async: they are synchronous network
+    I/O (SOCKET_TIMEOUT 5s), and calling them directly on the event loop
+    froze EVERY websocket served by the daphne process for the duration of
+    any Redis stall, once per inbound message.
+    """
+    from asgiref.sync import sync_to_async
     from django.core.cache import cache
-    key = f'ws_rate:{scope}:{user_id}'
-    count = cache.get(key, 0)
-    if count >= limit:
-        return False
-    cache.set(key, count + 1, window)
-    return True
+
+    def _check():
+        key = f'ws_rate:{scope}:{user_id}'
+        count = cache.get(key, 0)
+        if count >= limit:
+            return False
+        cache.set(key, count + 1, window)
+        return True
+
+    return await sync_to_async(_check)()
 
 
 class ForumConsumer(AsyncWebsocketConsumer):
@@ -672,6 +683,17 @@ class SessionConsumer(AsyncWebsocketConsumer):
             self.channel_name
         )
 
+        # Moderators also join the moderators group. Nothing joined it before,
+        # so pending-question notifications were broadcast to a memberless
+        # group and silently dropped — moderators never saw new questions
+        # until a page reload.
+        self.is_session_moderator = await self.check_is_moderator()
+        if self.is_session_moderator:
+            await self.channel_layer.group_add(
+                f'{self.session_group_name}_moderators',
+                self.channel_name
+            )
+
         # Track participant
         await self.add_participant()
 
@@ -689,6 +711,11 @@ class SessionConsumer(AsyncWebsocketConsumer):
                 self.session_group_name,
                 self.channel_name
             )
+            if getattr(self, 'is_session_moderator', False):
+                await self.channel_layer.group_discard(
+                    f'{self.session_group_name}_moderators',
+                    self.channel_name
+                )
 
             logger.info(f"User {self.user.id} left session {self.session_id}")
 
@@ -1681,7 +1708,11 @@ class InquiryConsumer(AsyncWebsocketConsumer):
     async def receive(self, text_data):
         """Handle incoming WebSocket messages."""
         try:
-            if not await _cache_rate_limit(self.user.id, f'inquiry:{self.inquiry_id}'):
+            # Per-user scope: this consumer has no self.inquiry_id (the
+            # inquiry arrives per-message), and referencing it raised
+            # AttributeError on EVERY message — the blanket handler turned the
+            # whole inquiry-messaging feature into "Internal server error"
+            if not await _cache_rate_limit(self.user.id, 'inquiry'):
                 await self.send_error("Rate limit exceeded. Please slow down.")
                 return
 

@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteNav from "@/components/SiteNav";
-import { RelatedResources, COMPANY_DATABASE, OPEN_FINANCINGS } from "@/components/guides/RelatedResources";
+import {
+  RelatedResources,
+  COMPANY_DATABASE,
+  OPEN_FINANCINGS,
+} from "@/components/guides/RelatedResources";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-to-read-ni-43-101-report";
@@ -144,7 +148,7 @@ const faqSchema = {
       name: "Where can I find a company's NI 43-101 reports?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "All NI 43-101 reports for Canadian-listed companies must be filed on SEDAR+ (sedarplus.ca), the Canadian regulator's filing system. Search for the company, then look under 'Reports — Technical' or 'Mineral Project Disclosure.' Many companies also link to their reports directly from their investor-relations pages. Junior Mining Intelligence aggregates NI 43-101 reports for the 500+ companies in its database — they appear on each company's detail page under Documents.",
+        text: "All NI 43-101 reports for Canadian-listed companies must be filed on SEDAR+ (sedarplus.ca), the Canadian regulator's filing system. Search for the company, then look under 'Reports — Technical' or 'Mineral Project Disclosure.' Many companies also link to their reports directly from their investor-relations pages. Junior Mining Intelligence aggregates NI 43-101 reports for the 390+ companies in its database — they appear on each company's detail page under Documents.",
       },
     },
     {
@@ -1398,7 +1402,7 @@ export default function HowToReadNI43101Guide() {
                         38.4
                       </td>
                       <td className="border border-slate-700 px-3 py-2">
-                        1.41
+                        1.33
                       </td>
                     </tr>
                     <tr className="bg-slate-800/50">
@@ -1418,7 +1422,7 @@ export default function HowToReadNI43101Guide() {
                         29.7
                       </td>
                       <td className="border border-slate-700 px-3 py-2">
-                        1.19
+                        1.13
                       </td>
                     </tr>
                   </tbody>
@@ -1443,7 +1447,7 @@ export default function HowToReadNI43101Guide() {
                 <li>
                   <strong>Grade is modest.</strong> Sub-1 g/t gold is on the low
                   end for underground mining and middle-of-pack for open-pit.
-                  AuEq of 1.4 g/t Indicated is workable for open-pit if strip
+                  AuEq of 1.3 g/t Indicated is workable for open-pit if strip
                   ratio is reasonable.
                 </li>
                 <li>
@@ -1458,9 +1462,10 @@ export default function HowToReadNI43101Guide() {
                 </li>
                 <li>
                   <strong>Silver is a non-trivial contributor.</strong> The AuEq
-                  is roughly 50% higher than the Au grade alone, meaning silver
-                  adds about half the headline grade. If you assumed this was a
-                  pure gold deposit, you would be over-pricing it.
+                  is roughly 40-45% higher than the Au grade alone, meaning
+                  silver adds a large share of the headline grade. If you
+                  assumed this was a pure gold deposit, you would be
+                  over-pricing it.
                 </li>
                 <li>
                   <strong>Recovery assumptions need backing.</strong> 92% Au
@@ -1658,9 +1663,10 @@ export default function HowToReadNI43101Guide() {
                 </li>
               </ul>
             </section>
-          
+
             <RelatedResources
-              slugs={["ni43-101-analyzer","resource-growth","grade-ranker"]} extra={[COMPANY_DATABASE, OPEN_FINANCINGS]}
+              slugs={["ni43-101-analyzer", "resource-growth", "grade-ranker"]}
+              extra={[COMPANY_DATABASE, OPEN_FINANCINGS]}
               intro="Reading one report is slow. These read across all of them:"
             />
           </article>

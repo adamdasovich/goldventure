@@ -261,8 +261,12 @@ export default function NewsFlagsReportsPage() {
                   <div className="flex items-center gap-4 text-sm text-slate-400 flex-wrap">
                     <span>
                       Release date:{" "}
+                      {/* T00:00:00: date-only strings otherwise show the
+                          previous day in EST */}
                       {flag.news_date
-                        ? new Date(flag.news_date).toLocaleDateString()
+                        ? new Date(
+                            `${flag.news_date}T00:00:00`,
+                          ).toLocaleDateString()
                         : "—"}
                     </span>
                     <span>

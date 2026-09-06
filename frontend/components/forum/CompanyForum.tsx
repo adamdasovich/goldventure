@@ -80,6 +80,9 @@ export function CompanyForum({ companyId, companyName }: CompanyForumProps) {
     discussionId: discussionId || 0,
     token: accessToken || "",
     onError: setError,
+    // Don't open the socket until the discussion id has loaded — the hook
+    // used to connect to /ws/forum/0/ and error-retry every 3 seconds
+    enabled: !!discussionId && !!accessToken,
   });
 
   // Auto-scroll to bottom when new messages arrive — scroll the forum's own

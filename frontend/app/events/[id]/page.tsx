@@ -1,13 +1,13 @@
-'use client';
+"use client";
 
-import { use, useState, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
-import { useEventWebSocket } from '@/hooks/useEventWebSocket';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
-import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { useAuth } from '@/contexts/AuthContext';
-import { LoginModal, RegisterModal } from '@/components/auth';
+import { use, useState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
+import { useEventWebSocket } from "@/hooks/useEventWebSocket";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { useAuth } from "@/contexts/AuthContext";
+import { LoginModal, RegisterModal } from "@/components/auth";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -19,18 +19,24 @@ export default function EventPage({ params }: PageProps) {
   const router = useRouter();
 
   const [error, setError] = useState<string | null>(null);
-  const [questionInput, setQuestionInput] = useState('');
+  const [questionInput, setQuestionInput] = useState("");
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const questionsEndRef = useRef<HTMLDivElement>(null);
-  const { user, accessToken } = useAuth();
+  const { user, accessToken, isLoading: authLoading } = useAuth();
 
-  // Redirect if not authenticated
+  // Prompt to sign in once auth has hydrated. The old check ran before
+  // hydration (user is always null on the first effect run), so every
+  // SIGNED-IN visit opened the login modal — and dismissing it navigated
+  // away from the event. Also close the modal when the user appears.
   useEffect(() => {
+    if (authLoading) return;
     if (!user || !accessToken) {
       setShowLogin(true);
+    } else {
+      setShowLogin(false);
     }
-  }, [user, accessToken]);
+  }, [authLoading, user, accessToken]);
 
   const {
     isConnected,
@@ -43,16 +49,16 @@ export default function EventPage({ params }: PageProps) {
     sendReaction,
   } = useEventWebSocket({
     eventId,
-    token: accessToken || '',
+    token: accessToken || "",
     onError: setError,
   });
 
   // Auto-scroll to bottom when new questions arrive
   useEffect(() => {
     questionsEndRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'nearest',
-      inline: 'nearest',
+      behavior: "smooth",
+      block: "nearest",
+      inline: "nearest",
     });
   }, [questions]);
 
@@ -67,15 +73,15 @@ export default function EventPage({ params }: PageProps) {
     e.preventDefault();
     if (questionInput.trim()) {
       submitQuestion(questionInput.trim());
-      setQuestionInput('');
+      setQuestionInput("");
     }
   };
 
   const reactionEmojis = {
-    applause: '👏',
-    thumbs_up: '👍',
-    fire: '🔥',
-    heart: '❤️',
+    applause: "👏",
+    thumbs_up: "👍",
+    fire: "🔥",
+    heart: "❤️",
   };
 
   if (!event) {
@@ -93,7 +99,9 @@ export default function EventPage({ params }: PageProps) {
         <div className="mb-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h1 className="text-3xl font-bold text-white mb-2">{event.title}</h1>
+              <h1 className="text-3xl font-bold text-white mb-2">
+                {event.title}
+              </h1>
               <p className="text-slate-400">{event.description}</p>
             </div>
             <div className="flex items-center gap-3">
@@ -116,7 +124,12 @@ export default function EventPage({ params }: PageProps) {
             <Card variant="glass-card" className="border-red-500/50 mb-4">
               <CardContent className="py-3">
                 <div className="flex items-center gap-3 text-red-400">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg
+                    className="w-5 h-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
                     <path
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -137,7 +150,7 @@ export default function EventPage({ params }: PageProps) {
             {/* Video/Content Area */}
             <Card variant="glass-card">
               <CardContent className="p-0">
-                {event.format === 'video' && event.video_url ? (
+                {event.format === "video" && event.video_url ? (
                   <div className="aspect-video bg-slate-950 rounded-lg overflow-hidden">
                     <iframe
                       src={event.video_url}
@@ -163,7 +176,9 @@ export default function EventPage({ params }: PageProps) {
                         />
                       </svg>
                       <p className="text-slate-400 text-lg">Text-based Event</p>
-                      <p className="text-slate-500 text-sm mt-2">Ask questions below</p>
+                      <p className="text-slate-500 text-sm mt-2">
+                        Ask questions below
+                      </p>
                     </div>
                   </div>
                 )}
@@ -177,7 +192,11 @@ export default function EventPage({ params }: PageProps) {
                   <div className="flex items-center gap-2">
                     <span className="text-slate-400 text-sm">React:</span>
                     <div className="flex gap-2">
-                      {(Object.keys(reactionEmojis) as Array<keyof typeof reactionEmojis>).map((type) => (
+                      {(
+                        Object.keys(reactionEmojis) as Array<
+                          keyof typeof reactionEmojis
+                        >
+                      ).map((type) => (
                         <button
                           key={type}
                           onClick={() => sendReaction(type)}
@@ -209,7 +228,9 @@ export default function EventPage({ params }: PageProps) {
             {/* Questions & Answers */}
             <Card variant="glass-card">
               <CardHeader>
-                <CardTitle className="text-xl text-gold-400">Questions & Answers</CardTitle>
+                <CardTitle className="text-xl text-gold-400">
+                  Questions & Answers
+                </CardTitle>
               </CardHeader>
               <CardContent>
                 {/* Submit Question */}
@@ -253,7 +274,9 @@ export default function EventPage({ params }: PageProps) {
                           d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
                         />
                       </svg>
-                      <p className="text-slate-400 text-sm">No questions yet. Be the first to ask!</p>
+                      <p className="text-slate-400 text-sm">
+                        No questions yet. Be the first to ask!
+                      </p>
                     </div>
                   ) : (
                     <>
@@ -261,14 +284,18 @@ export default function EventPage({ params }: PageProps) {
                         <Card
                           key={question.id}
                           variant="glass-card"
-                          className={question.is_featured ? 'border-gold-500/50' : ''}
+                          className={
+                            question.is_featured ? "border-gold-500/50" : ""
+                          }
                         >
                           <CardContent className="p-4">
                             <div className="flex items-start gap-3">
                               {/* User Avatar */}
                               <div className="flex-shrink-0">
                                 <div className="w-10 h-10 rounded-full bg-gradient-to-br from-gold-400 to-copper-400 flex items-center justify-center text-white font-bold">
-                                  {question.user.full_name.charAt(0).toUpperCase()}
+                                  {question.user.full_name
+                                    .charAt(0)
+                                    .toUpperCase()}
                                 </div>
                               </div>
 
@@ -285,18 +312,20 @@ export default function EventPage({ params }: PageProps) {
                                   )}
                                   <Badge
                                     variant={
-                                      question.status === 'answered'
-                                        ? 'gold'
-                                        : question.status === 'approved'
-                                        ? 'copper'
-                                        : 'slate'
+                                      question.status === "answered"
+                                        ? "gold"
+                                        : question.status === "approved"
+                                          ? "copper"
+                                          : "slate"
                                     }
                                     className="text-xs"
                                   >
                                     {question.status}
                                   </Badge>
                                 </div>
-                                <p className="text-slate-300 text-sm mb-2">{question.content}</p>
+                                <p className="text-slate-300 text-sm mb-2">
+                                  {question.content}
+                                </p>
                                 <div className="flex items-center gap-4">
                                   <button
                                     onClick={() => upvoteQuestion(question.id)}
@@ -318,7 +347,9 @@ export default function EventPage({ params }: PageProps) {
                                     {question.upvotes}
                                   </button>
                                   <span className="text-xs text-slate-500">
-                                    {new Date(question.created_at).toLocaleTimeString()}
+                                    {new Date(
+                                      question.created_at,
+                                    ).toLocaleTimeString()}
                                   </span>
                                 </div>
                               </div>
@@ -359,7 +390,9 @@ export default function EventPage({ params }: PageProps) {
                         <div className="font-semibold text-white text-sm truncate">
                           {participant.full_name}
                         </div>
-                        <div className="text-xs text-slate-400 truncate">@{participant.username}</div>
+                        <div className="text-xs text-slate-400 truncate">
+                          @{participant.username}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -393,7 +426,7 @@ export default function EventPage({ params }: PageProps) {
         <LoginModal
           onClose={() => {
             setShowLogin(false);
-            router.push('/');
+            router.push("/");
           }}
           onSwitchToRegister={() => {
             setShowLogin(false);
@@ -405,7 +438,7 @@ export default function EventPage({ params }: PageProps) {
         <RegisterModal
           onClose={() => {
             setShowRegister(false);
-            router.push('/');
+            router.push("/");
           }}
           onSwitchToLogin={() => {
             setShowRegister(false);

@@ -136,13 +136,24 @@ def get_or_create_ai_usage(user):
     from ..models import UserAIUsage, PlatformSubscription
     usage, created = UserAIUsage.objects.get_or_create(user=user)
 
-    # Sync daily limit with subscription tier
+    # Sync daily limits with subscription tier
     try:
         sub = PlatformSubscription.objects.get(user=user)
         tier_limit = sub.daily_chat_limit  # 0 = unlimited for paid tiers
+        # Token limit must be synced here too: only the Stripe checkout path
+        # ever zeroed it, so comp grants and the 30-day signup Prospector
+        # trial kept the 100k default and hit "Daily token limit reached"
+        # mid-trial despite the unlimited-messages promise.
+        token_limit = 0 if sub.effective_tier in ('prospector', 'miner') else 100000
+        update_fields = []
         if usage.daily_message_limit != tier_limit:
             usage.daily_message_limit = tier_limit
-            usage.save(update_fields=['daily_message_limit'])
+            update_fields.append('daily_message_limit')
+        if usage.daily_token_limit != token_limit:
+            usage.daily_token_limit = token_limit
+            update_fields.append('daily_token_limit')
+        if update_fields:
+            usage.save(update_fields=update_fields)
     except PlatformSubscription.DoesNotExist:
         # No subscription = explorer = 5 messages/day
         if usage.daily_message_limit != 5 and not user.is_superuser:

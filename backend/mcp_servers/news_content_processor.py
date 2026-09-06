@@ -428,15 +428,24 @@ class NewsContentProcessor(BaseMCPServer):
             # Handle redirects manually with validation
             redirect_count = 0
             max_redirects = 5
+            current_url = url
             while response.is_redirect and redirect_count < max_redirects:
                 redirect_url = response.headers.get('Location')
                 if not redirect_url:
                     break
 
                 # SECURITY: Validate redirect destination
-                is_safe, reason = validate_redirect_url(url, redirect_url)
+                is_safe, reason = validate_redirect_url(current_url, redirect_url)
                 if not is_safe:
                     return None  # Block unsafe redirects
+
+                # Resolve BEFORE fetching: Location is often relative
+                # (http->https, trailing-slash rewrites), and fetching the raw
+                # value raised MissingSchema — swallowed upstream, so those
+                # sites silently yielded no content at all
+                from urllib.parse import urljoin
+                redirect_url = urljoin(current_url, redirect_url)
+                current_url = redirect_url
 
                 # Release the superseded response's socket before replacing it.
                 response.close()
@@ -576,7 +585,18 @@ class NewsContentProcessor(BaseMCPServer):
         # Generate unique prefix for chroma IDs
         prefix = f"{content_type}_{source_id}"
 
-        # Delete existing chunks
+        # Resolve the content FIRST. The old order deleted the existing chunks
+        # before fetching — a reprocess of an item with no stored content and
+        # a rotted URL destroyed its chunks and then returned 0, permanently
+        # removing it from semantic search with no error recorded.
+        text = existing_text
+        if not text and url:
+            text = self._fetch_content_from_url(url)
+
+        if not text or len(text) < 50:
+            return 0
+
+        # Delete existing chunks (a replacement is in hand)
         NewsChunk.objects.filter(
             content_type=content_type,
             **{f"{content_type}_id": source_id}
@@ -588,14 +608,6 @@ class NewsContentProcessor(BaseMCPServer):
             self.collection.delete(ids=existing_ids)
         except Exception:
             pass  # ChromaDB may not have these IDs
-
-        # Get content - use existing or fetch from URL
-        text = existing_text
-        if not text and url:
-            text = self._fetch_content_from_url(url)
-
-        if not text or len(text) < 50:
-            return 0
 
         # Sanitize text and title
         text = self._sanitize_text(text)
@@ -667,11 +679,19 @@ class NewsContentProcessor(BaseMCPServer):
 
         # Batch insert into ChromaDB
         if chroma_ids:
-            self.collection.add(
-                ids=chroma_ids,
-                documents=chroma_texts,
-                metadatas=chroma_metadatas
-            )
+            try:
+                self.collection.add(
+                    ids=chroma_ids,
+                    documents=chroma_texts,
+                    metadatas=chroma_metadatas
+                )
+            except Exception:
+                # The NewsChunk rows above are already committed; if the
+                # vector add fails, roll them back too — otherwise the next
+                # run's "already has chunks" skip-check sees the rows and the
+                # item is never embedded (a permanent, unretried search gap).
+                NewsChunk.objects.filter(chroma_id__in=chroma_ids).delete()
+                raise
 
         return len(chunks)
 
@@ -790,7 +810,9 @@ class NewsContentProcessor(BaseMCPServer):
 
                 formatted_results.append({
                     "rank": idx + 1,
-                    "relevance_score": round(1 - distance, 3) if distance else None,
+                    # `is not None`: a 0.0 distance is an exact match and must
+                    # score 1.0, but bare truthiness treated it as missing
+                    "relevance_score": round(1 - distance, 3) if distance is not None else None,
                     "text": results['documents'][0][idx],
                     "source": {
                         "type": meta.get('content_type', 'unknown'),

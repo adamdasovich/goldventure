@@ -202,8 +202,14 @@ Respond with ONLY the JSON array:"""
         # Build set of valid indices
         valid_indices = {v['index'] for v in validations if v.get('valid', False)}
 
-        # Filter news items
-        return [item for i, item in enumerate(news_items[:50]) if i in valid_indices]
+        # Filter the validated first 50, then pass items 51+ through
+        # UNVALIDATED — the old slice silently discarded them entirely, so a
+        # site yielding 120 releases stored at most 50 with no log. The basic
+        # filter at least strips the known-garbage titles from the tail.
+        validated = [item for i, item in enumerate(news_items[:50]) if i in valid_indices]
+        if len(news_items) > 50:
+            validated += _basic_news_filter(news_items[50:])
+        return validated
 
     except Exception as e:
         logger.info(f"[CLAUDE VALIDATOR] Error validating news: {e}")
@@ -983,13 +989,22 @@ def _basic_verification(current_data: Dict) -> Dict:
             score -= 25
         else:
             score -= 10
+    score = max(0, score)
 
-    status = 'complete' if not issues else ('needs_review' if any(i['severity'] == 'critical' for i in issues) else 'incomplete')
+    # Status derives FROM the score, matching the documented bands
+    # (complete 90-100, incomplete 50-89, needs_review <50). Computing them
+    # independently stored contradictory pairs like (needs_review, 75).
+    if score >= 90:
+        status = 'complete'
+    elif score >= 50:
+        status = 'incomplete'
+    else:
+        status = 'needs_review'
 
     return {
         'status': status,
         'issues': issues,
-        'overall_score': max(0, score),
+        'overall_score': score,
         'missing_projects': [],
         'fixes_applied': []
     }

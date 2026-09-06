@@ -768,8 +768,13 @@ class CompanyDataScraper:
             if match:
                 try:
                     ticker, exchange = extractor(match)
-                    # Validate
-                    if ticker and len(ticker) >= 2 and len(ticker) <= 5 and ticker.upper() not in invalid_tickers:
+                    # Validate. The `ticker in match.group(0)` test requires the
+                    # ticker to appear UPPERCASE in the source text — the search
+                    # runs with IGNORECASE, so lowercase prose ("listed on the
+                    # TSX" -> "THE") would otherwise pass as a ticker.
+                    if ticker and len(ticker) >= 2 and len(ticker) <= 5 \
+                            and ticker in match.group(0) \
+                            and ticker.upper() not in invalid_tickers:
                         self.extracted_data['company']['ticker_symbol'] = ticker
                         self.extracted_data['company']['exchange'] = exchange
                         logger.info(f"[TICKER] Found on {page_name}: {exchange}:{ticker}")
@@ -1444,34 +1449,41 @@ class CompanyDataScraper:
             # Helper function to extract ticker from match
             def extract_ticker_from_match(match, pattern_idx):
                 groups = match.groups()
+
+                # Searches run with IGNORECASE (for "Tsx"-style markup), so the
+                # [A-Z]{2,5} ticker group can match lowercase prose ("listed on
+                # the TSX" -> ticker "the"). Require the source text itself to
+                # be uppercase before accepting it as a ticker.
+                def _ticker_ok(raw):
+                    return raw.isupper() and is_valid_ticker(raw.upper())
+
                 # Handle OTCQB/OTCQX/US pattern (only has ticker, no exchange group)
                 if len(groups) == 1:
-                    ticker = groups[0].upper()
-                    if not is_valid_ticker(ticker):
+                    if not _ticker_ok(groups[0]):
                         return None, None
-                    return ticker, 'OTC'
+                    return groups[0].upper(), 'OTC'
 
-                # Determine which group is exchange vs ticker
-                exchange_keywords = ['TSX', 'TSXV', 'CSE', 'NEO', 'ASX', 'AIM', 'V']
+                # Determine which group is exchange vs ticker.
+                # Compare by EQUALITY after separator stripping: the old
+                # substring test ('V' in g0) misrouted any ticker containing
+                # the letter V (VZLA, SVE, GVR) as if it were the exchange.
+                exchange_keywords = {'TSX', 'TSXV', 'CSE', 'NEO', 'ASX', 'AIM', 'V'}
                 g0_upper = groups[0].upper().replace(' ', '').replace('-', '').replace('.', '')
                 g1_upper = groups[1].upper().replace(' ', '').replace('-', '').replace('.', '')
 
                 # Check for .V format (ticker.V means TSXV)
                 if g1_upper == 'V':
-                    ticker = groups[0].upper()
-                    if not is_valid_ticker(ticker):
+                    if not _ticker_ok(groups[0]):
                         return None, None
-                    return ticker, 'TSXV'
-                elif any(kw in g0_upper for kw in exchange_keywords):
-                    ticker = groups[1].upper()
-                    if not is_valid_ticker(ticker):
+                    return groups[0].upper(), 'TSXV'
+                elif g0_upper in exchange_keywords:
+                    if not _ticker_ok(groups[1]):
                         return None, None
-                    return ticker, normalize_exchange(groups[0])
+                    return groups[1].upper(), normalize_exchange(groups[0])
                 else:
-                    ticker = groups[0].upper()
-                    if not is_valid_ticker(ticker):
+                    if not _ticker_ok(groups[0]):
                         return None, None
-                    return ticker, normalize_exchange(groups[1])
+                    return groups[0].upper(), normalize_exchange(groups[1])
 
             # Canadian exchange patterns (prioritized - these are primary listings)
             canadian_patterns = ticker_patterns[:6]  # TSX, TSXV, CSE, NEO patterns
@@ -2410,6 +2422,10 @@ class CompanyDataScraper:
                         viewer_url = urljoin(url, viewer_path)  # Full viewer URL
                         pdf_url = urljoin(viewer_url, pdf_path)  # Resolve relative path from viewer
                     else:
+                        # pdf_path must be set here too: the filename below reads
+                        # it, and without this a plain PDF iframe raised NameError
+                        # (or reused the previous iframe's title)
+                        pdf_path = src
                         pdf_url = urljoin(url, src)
 
                     # Skip duplicates
@@ -2421,7 +2437,7 @@ class CompanyDataScraper:
                     title = filename.title()
 
                     # Classify - iframes on investor pages are usually presentations
-                    doc_type = 'presentation' if 'presentation' in pdf_url.lower() or 'corporate' in pdf_url.lower() else 'presentation'
+                    doc_type = 'presentation' if 'presentation' in pdf_url.lower() or 'corporate' in pdf_url.lower() else 'other'
 
                     self.extracted_data['documents'].append({
                         'source_url': pdf_url,
@@ -2598,6 +2614,10 @@ class CompanyDataScraper:
                         viewer_url = urljoin(url, viewer_path)  # Full viewer URL
                         pdf_url = urljoin(viewer_url, pdf_path)  # Resolve relative path from viewer
                     else:
+                        # pdf_path must be set here too: the filename below reads
+                        # it, and without this a plain PDF iframe raised NameError
+                        # (or reused the previous iframe's title)
+                        pdf_path = src
                         pdf_url = urljoin(url, src)
 
                     # Skip duplicates
@@ -2857,7 +2877,9 @@ class CompanyDataScraper:
 
                 if not description:
                     # Find first substantial paragraph after headers
-                    main_content = soup.find(['article', 'main', '.content', '.main-content', '[class*="content"]'])
+                    # select_one, not find(): find() treats these as TAG names,
+                    # so the class-based selectors could never match
+                    main_content = soup.select_one('article, main, .content, .main-content, [class*="content"]')
                     search_area = main_content if main_content else soup
                     for para in search_area.find_all('p'):
                         para_text = para.get_text(strip=True)
@@ -3478,7 +3500,9 @@ class CompanyDataScraper:
                         continue
 
                     # Look for MM/DD/YY date format at the start (like "01/06/26")
-                    date_match_slash = re.match(r'^(\d{1,2})/(\d{1,2})/(\d{2})\s*', li_text)
+                    # (?!\d) stops a 4-digit year from being split: without it
+                    # "01/06/2026" captured year "20" and stored 2020-01-06
+                    date_match_slash = re.match(r'^(\d{1,2})/(\d{1,2})/(\d{2})(?!\d)\s*', li_text)
 
                     pub_date = None
                     title = None
@@ -3528,8 +3552,13 @@ class CompanyDataScraper:
                     if title and pub_date:
                         # Clean up title - remove common suffixes
                         title = title.strip()
-                        if title.lower().endswith(('pdf', '.pdf', 'view', 'read more')):
-                            title = title[:-4].strip() if title.lower().endswith('.pdf') else title[:-3].strip()
+                        # Strip the actual matched suffix length — the old
+                        # fixed -3/-4 slices cut "…View" to "…V" and
+                        # "…Read More" to "…Read M"
+                        for _sfx in ('.pdf', 'read more', 'view', 'pdf'):
+                            if title.lower().endswith(_sfx):
+                                title = title[:-len(_sfx)].strip()
+                                break
 
                         news = {
                             'title': title[:500],
@@ -4393,6 +4422,14 @@ class CompanyDataScraper:
             'sep': '09', 'oct': '10', 'nov': '11', 'dec': '12'
         }
 
+        # Items scraped from list layouts without per-item links all carry the
+        # LISTING page as source_url; deduping those by URL alone kept only the
+        # first and silently discarded the rest. Qualify shared URLs by title.
+        url_counts = {}
+        for news in self.extracted_data['news']:
+            u = news.get('source_url', '').replace('www.', '').rstrip('/').lower()
+            url_counts[u] = url_counts.get(u, 0) + 1
+
         for news in self.extracted_data['news']:
             url = news.get('source_url', '')
 
@@ -4403,9 +4440,14 @@ class CompanyDataScraper:
             # Normalize URL for deduplication (remove www., trailing slash, lowercase)
             normalized_url = url.replace('www.', '').rstrip('/').lower()
 
-            if normalized_url in seen_urls:
+            if url_counts.get(normalized_url, 0) > 1:
+                dedup_key = (normalized_url, news.get('title', '').strip().lower())
+            else:
+                dedup_key = normalized_url
+
+            if dedup_key in seen_urls:
                 continue
-            seen_urls.add(normalized_url)
+            seen_urls.add(dedup_key)
 
             # Clean date prefix from title (e.g., "26Nov" -> "")
             title = news.get('title', '')
@@ -4512,6 +4554,15 @@ class CompanyDataScraper:
             'home', 'welcome', 'introduction',
         ]
 
+        # Match patterns as whole words, not substrings: 'view' used to delete
+        # "Lakeview Project", 'may' deleted "Mayo District", 'august' deleted
+        # "Augusta Gold". Boundaries are alphanumeric-aware so 'g/t' still hits.
+        invalid_patterns_re = re.compile(
+            r'(?<![a-z0-9])(?:'
+            + '|'.join(re.escape(p.strip()) for p in invalid_patterns)
+            + r')(?![a-z0-9])'
+        )
+
         # Exact match invalid names (location-only names, generic terms)
         invalid_exact_names = [
             # Locations without project context
@@ -4540,7 +4591,7 @@ class CompanyDataScraper:
                 continue
 
             # Skip if name matches invalid patterns (questions, CTAs, news titles, taglines)
-            if any(pattern in name_lower for pattern in invalid_patterns):
+            if invalid_patterns_re.search(name_lower):
                 continue
 
             # Skip if name exactly matches invalid names (locations, generic terms)

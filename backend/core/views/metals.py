@@ -322,7 +322,9 @@ def metal_historical(request, symbol):
         return Response({'error': 'Invalid days parameter'}, status=status.HTTP_400_BAD_REQUEST)
     days = min(days, 365)  # Max 1 year
 
-    valid_symbols = ['XAU', 'XAG', 'XPT', 'XPD', 'CU', 'U', 'CO', 'LI']
+    # Keep in sync with metal_info in metals_prices — NI and REE were missing
+    # here, so their charts 400'd while /metals/prices/ served them fine
+    valid_symbols = ['XAU', 'XAG', 'XPT', 'XPD', 'CU', 'NI', 'U', 'CO', 'LI', 'REE']
     if symbol not in valid_symbols:
         return Response(
             {'error': f'Invalid symbol. Must be one of: {", ".join(valid_symbols)}'},

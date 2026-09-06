@@ -219,10 +219,18 @@ def reciprocal_rank_fusion(
     fused = {}
 
     def _result_key(result: Dict) -> str:
-        """Generate unique key for de-duplication."""
+        """Generate unique key for de-duplication.
+
+        News chunks carry (content_type, source_id); document chunks carry
+        document_id. The old document_id-only key collapsed to "_<idx>" for
+        every news vector hit, so chunk 0 of twenty different releases
+        collided into one key — one survivor, the rest silently dropped.
+        """
         meta = result.get('metadata', {})
-        doc_id = meta.get('document_id', result.get('id', ''))
         chunk_idx = meta.get('chunk_index', result.get('chunk_index', ''))
+        if meta.get('source_id') is not None or meta.get('content_type'):
+            return f"{meta.get('content_type', '')}_{meta.get('source_id', '')}_{chunk_idx}"
+        doc_id = meta.get('document_id', result.get('id', ''))
         return f"{doc_id}_{chunk_idx}"
 
     # Score vector results by rank
@@ -241,11 +249,13 @@ def reciprocal_rank_fusion(
         if key in fused:
             fused[key]['rrf_score'] += rrf_score
         else:
-            # BM25-only result — need to build a full result dict
+            # BM25-only result — carry the WHOLE dict forward. Rebuilding it
+            # field-by-field stripped the top-level title/date/company that
+            # _hydrate_bm25_news_metadata just attached, so keyword-only news
+            # hits rendered as "[News: Unknown ()] Company: Unknown".
             fused[key] = {
-                'text': result.get('text', ''),
-                'metadata': result.get('metadata', {}),
-                'distance': None,
+                **result,
+                'distance': result.get('distance'),
                 'bm25_score': result.get('bm25_score', 0.0),
                 'rrf_score': rrf_score,
             }

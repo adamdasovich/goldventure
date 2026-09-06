@@ -428,6 +428,13 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True  # Retry Redis connection on st
 CELERY_BROKER_CONNECTION_RETRY = True  # Keep retrying broker connection
 CELERY_BROKER_CONNECTION_MAX_RETRIES = 10  # Max retries before giving up
 
+# Redis redelivers a reserved-but-unacked message after visibility_timeout
+# (default 3600s). The 7 AM batch staggers ~400 tasks at 10s intervals, so the
+# tail carries countdowns past 3600s — those tasks were being redelivered and
+# run twice while the originals still waited. Keep this comfortably above the
+# longest countdown/ETA any dispatcher uses.
+CELERY_BROKER_TRANSPORT_OPTIONS = {'visibility_timeout': 7200}  # 2 hours
+
 # ----------------------------------------------------------------------------
 # Task routing — three queues, one dedicated worker each.
 #

@@ -283,6 +283,11 @@ class DocumentProcessingJobAdmin(admin.ModelAdmin):
         context = {
             'title': 'Process Document Queue',
             'pending_jobs': pending_jobs,
+            # Computed here: the template previously used a `mul` filter that
+            # doesn't exist in Django (TemplateSyntaxError -> 500 on every
+            # page load, even with zero pending jobs)
+            'est_minutes_min': max(0, (pending_jobs - 1)) * 40 + 30 if pending_jobs else 0,
+            'est_minutes_max': pending_jobs * 90,
             'opts': self.model._meta,
             'has_permission': self.has_change_permission(request),
         }
@@ -792,12 +797,13 @@ class CompanyAccessRequestAdmin(admin.ModelAdmin):
 
     @admin.action(description='Reject selected requests')
     def reject_requests(self, request, queryset):
+        # Route through the model's reject() like approve_requests does —
+        # the bulk .update() skipped reviewed_at and any reject() side effects
         pending = queryset.filter(status='pending')
-        count = pending.update(
-            status='rejected',
-            reviewer=request.user,
-            review_notes='Bulk rejected via admin'
-        )
+        count = 0
+        for access_request in pending:
+            access_request.reject(reviewer=request.user, notes='Bulk rejected via admin')
+            count += 1
         self.message_user(request, f'{count} request(s) rejected.')
 
 
@@ -1058,7 +1064,24 @@ class PlatformSubscriptionAdmin(admin.ModelAdmin):
 
     @admin.action(description='Revoke to free (Explorer) tier')
     def revoke_to_explorer(self, request, queryset):
-        n = queryset.update(tier='explorer', status='active')
+        # Refuse rows with a live Stripe subscription: revoking them locally
+        # keeps the customer BILLED, and the next customer.subscription.updated
+        # webhook rewrites the tier right back — the revoke silently undoes
+        # itself. Cancel in Stripe first (billing portal or cancel endpoint).
+        with_stripe = queryset.exclude(stripe_subscription_id='').exclude(
+            stripe_subscription_id__isnull=True
+        ).count()
+        if with_stripe:
+            self.message_user(
+                request,
+                f'{with_stripe} selected subscription(s) have a live Stripe '
+                'subscription — cancel those in Stripe first; they were skipped.',
+                level='warning',
+            )
+        from django.db.models import Q
+        n = queryset.filter(
+            Q(stripe_subscription_id='') | Q(stripe_subscription_id__isnull=True)
+        ).update(tier='explorer', status='active')
         self.message_user(request, f'{n} subscription(s) reverted to Explorer.')
 
 

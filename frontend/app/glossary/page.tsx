@@ -517,7 +517,15 @@ export default function GlossaryPage() {
           const response: Response = await fetch(nextUrl);
           if (response.ok) {
             const data: any = await response.json();
-            const pageTerms: GlossaryTerm[] = data.results || [];
+            // The API sends related_links (snake_case); map it onto the
+            // camelCase field the render uses — without this the "→ guide"
+            // cross-links never appeared for API-loaded terms
+            const pageTerms: GlossaryTerm[] = (data.results || []).map(
+              (t: any) => ({
+                ...t,
+                relatedLinks: t.relatedLinks ?? t.related_links ?? [],
+              }),
+            );
             allTerms = [...allTerms, ...pageTerms];
             nextUrl = data.next;
           } else {

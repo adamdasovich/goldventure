@@ -139,6 +139,7 @@ def scrape_company_preview(request):
             company_name_input=url,
             website_url=url,
             status='pending',
+            job_type='preview',
             sections_to_process=sections or ['all'],
             initiated_by=request.user
         )
@@ -365,38 +366,47 @@ def _infer_project_stage_from_name(name: str) -> str:
     Stages: grassroots, early_exploration, advanced_exploration, resource,
             pea, pfs, fs, permitting, development, production
     """
+    import re
+
     name_lower = name.lower()
 
+    # Whole-word matching throughout: bare substrings misclassified common
+    # names — 'mine' in "Mineral Creek" read as production, 'pea' in "Peak
+    # Gold" read as PEA, 'mill' in "Miller Creek" read as production.
+    # (Same fix _infer_commodity_from_name got after the "ree in Creek" bug.)
+    def _has_word(*words):
+        return any(re.search(r'\b' + re.escape(w) + r'\b', name_lower) for w in words)
+
     # Production/Operating indicators
-    if any(kw in name_lower for kw in ['mine', 'operation', 'operating', 'producer', 'producing', 'mill']):
+    if _has_word('mine', 'operation', 'operating', 'producer', 'producing', 'mill'):
         return 'production'
 
     # Development indicators
-    if any(kw in name_lower for kw in ['development', 'construction', 'building']):
+    if _has_word('development', 'construction', 'building'):
         return 'development'
 
     # Permitting indicators
-    if any(kw in name_lower for kw in ['permitting', 'permitted']):
+    if _has_word('permitting', 'permitted'):
         return 'permitting'
 
     # PFS indicators (must check before FS — 'pre-feasibility' contains 'feasibility')
-    if 'pfs' in name_lower or 'pre-feasibility' in name_lower or 'prefeasibility' in name_lower:
+    if _has_word('pfs', 'pre-feasibility', 'prefeasibility'):
         return 'pfs'
 
     # Feasibility indicators
-    if any(kw in name_lower for kw in ['feasibility', 'fs ']):
+    if _has_word('feasibility', 'fs'):
         return 'fs'
 
     # PEA indicators
-    if 'pea' in name_lower or 'preliminary economic' in name_lower:
+    if _has_word('pea', 'preliminary economic'):
         return 'pea'
 
     # Resource stage indicators
-    if any(kw in name_lower for kw in ['resource', 'deposit']):
+    if _has_word('resource', 'deposit'):
         return 'resource'
 
     # Advanced exploration indicators
-    if any(kw in name_lower for kw in ['advanced', 'drill', 'drilling']):
+    if _has_word('advanced', 'drill', 'drilling'):
         return 'advanced_exploration'
 
     # Grassroots indicators
@@ -1182,6 +1192,17 @@ def retry_failed_discovery(request, discovery_id):
                 'company_name': company.name,
                 'job_id': job.id,
             })
+
+        # _save_company_data returned nothing: without this branch the view
+        # fell off the end (no HttpResponse -> 500) and left the job 'running'
+        job.status = 'failed'
+        job.completed_at = timezone.now()
+        job.error_messages = ['Scrape succeeded but no company could be saved']
+        job.save()
+        return Response(
+            {'error': 'Scrape succeeded but no company could be saved.'},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
 
     except Exception as e:
         logger.error(f"retry_failed_discovery error for discovery {discovery_id}: {str(e)}")

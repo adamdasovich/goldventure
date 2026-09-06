@@ -992,7 +992,10 @@ class InsightsToolsServer(BaseMCPServer):
                     {
                         "type": f.get_financing_type_display(),
                         "status": f.get_status_display(),
-                        "amount_usd": _f(f.amount_raised_usd),
+                        # Native currency, usually CAD (see Financing model) —
+                        # the old "amount_usd" key misrepresented CAD as USD
+                        "amount": _f(f.amount_raised_usd),
+                        "currency": "native (usually CAD)",
                         "announced_date": f.announced_date.isoformat(),
                     }
                     for f in financings
@@ -1151,7 +1154,8 @@ class InsightsToolsServer(BaseMCPServer):
                 "announced_date": f.announced_date.isoformat(),
                 "financing_type": f.get_financing_type_display(),
                 "status": f.get_status_display(),
-                "amount_raised_usd": _f(f.amount_raised_usd),
+                "amount_raised": _f(f.amount_raised_usd),
+                "currency": "native (usually CAD)",
                 "shares_issued": f.shares_issued,
                 "price_per_share": _f(f.price_per_share),
                 "has_warrants": f.has_warrants,
@@ -1175,7 +1179,9 @@ class InsightsToolsServer(BaseMCPServer):
             "current_shares_outstanding": shares_outstanding,
             "financing_count": len(rows),
             "total_shares_issued_via_financings": total_shares or None,
-            "total_capital_raised_usd": round(total_raised, 0),
+            # Native currency, usually CAD — the _usd key name was wrong
+            "total_capital_raised": round(total_raised, 0),
+            "capital_currency": "native (usually CAD)",
             "issued_shares_pct_of_current": issued_pct,
             "active_warrant_tranches": active_warrant_tranches,
             "financings": rows,

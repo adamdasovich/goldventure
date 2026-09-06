@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Card,
   CardHeader,
@@ -52,8 +52,13 @@ export default function PropertiesPage() {
     fetchChoices();
   }, []);
 
+  // Monotonic request counter so a slow older response can't overwrite a
+  // newer one when filters change quickly
+  const fetchSeqRef = useRef(0);
+
   // Fetch listings
   const fetchListings = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
 
@@ -98,12 +103,14 @@ export default function PropertiesPage() {
       }
 
       const data = await response.json();
+      if (seq !== fetchSeqRef.current) return; // stale response
       setListings(Array.isArray(data) ? data : data.results || []);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       console.error("Failed to fetch listings:", err);
       setError("Failed to load properties. Please try again.");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }, [filters, accessToken]);
 

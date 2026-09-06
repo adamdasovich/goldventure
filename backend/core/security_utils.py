@@ -217,6 +217,20 @@ def resolve_hostname(hostname: str) -> Optional[str]:
     return None
 
 
+def resolve_all_ips(hostname: str) -> list:
+    """Resolve hostname to ALL its IP addresses.
+
+    A host with a public A record first and a private one second passed the
+    single-address check while the actual connection could land on the
+    private address — every resolved address must be validated.
+    """
+    try:
+        results = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        return list({r[4][0] for r in results})
+    except socket.gaierror:
+        return []
+
+
 def is_safe_url(url: str, resolve_dns: bool = True) -> Tuple[bool, str]:
     """
     Check if a URL is safe to fetch (SSRF prevention).
@@ -280,10 +294,11 @@ def is_safe_url(url: str, resolve_dns: bool = True) -> Tuple[bool, str]:
         decimal_ip_pattern.match(hostname_lower)):
         return False, f"Encoded IP address blocked: {hostname}"
 
-    # DNS resolution to prevent DNS rebinding attacks
+    # DNS resolution to prevent DNS rebinding attacks — every resolved
+    # address is checked, not just the first (multi-record hosts could hide
+    # a private address behind a public one)
     if resolve_dns:
-        resolved_ip = resolve_hostname(hostname)
-        if resolved_ip:
+        for resolved_ip in resolve_all_ips(hostname):
             if is_private_ip(resolved_ip):
                 return False, f"Hostname resolves to private IP: {hostname} -> {resolved_ip}"
             if resolved_ip in CLOUD_METADATA_HOSTS:
@@ -292,14 +307,16 @@ def is_safe_url(url: str, resolve_dns: bool = True) -> Tuple[bool, str]:
     return True, "URL is safe"
 
 
-def check_url_safety(url: str, resolve_dns: bool = False) -> bool:
+def check_url_safety(url: str, resolve_dns: bool = True) -> bool:
     """
     Simple boolean wrapper for is_safe_url().
     Use this when you only need a True/False result without the reason.
 
-    Args:
-        url: The URL to validate
-        resolve_dns: Whether to resolve and validate DNS (default: False for performance)
+    resolve_dns defaults to True: the crawlers alias this as their is_safe_url
+    (including redirect-Location validation), and with DNS resolution off a
+    hostname with an A record pointing at 10.x or 169.254.169.254 sailed
+    straight through — the classic SSRF bypass. Callers on genuinely hot
+    paths may pass False explicitly.
 
     Returns:
         True if URL is safe, False otherwise

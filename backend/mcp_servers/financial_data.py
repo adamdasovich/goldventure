@@ -292,7 +292,7 @@ class FinancialDataServer(BaseMCPServer):
                         min_amount: float = None, recent_only: bool = False) -> Dict:
         """List financings with optional filters"""
         try:
-            queryset = Financing.objects.all()
+            queryset = Financing.objects.filter(is_deleted=False)
 
             # Apply filters
             if company_name:
@@ -322,9 +322,15 @@ class FinancialDataServer(BaseMCPServer):
                     "company": f.company.name,
                     "ticker": f.company.ticker_symbol,
                     "type": f.financing_type,
-                    "amount_raised_usd": float(f.amount_raised_usd),
+                    "amount_raised": float(f.amount_raised_usd),
                     "price_per_share": float(f.price_per_share) if f.price_per_share else None,
-                    "date": f.closing_date.isoformat(),
+                    # closing_date is NULL for every announced-but-unclosed
+                    # round — and NULLs sort FIRST on the DESC ordering above,
+                    # so the unguarded isoformat() crashed the whole tool
+                    # whenever any open round existed
+                    "closing_date": f.closing_date.isoformat() if f.closing_date else None,
+                    "announced_date": f.announced_date.isoformat() if f.announced_date else None,
+                    "status": f.status,
                 })
 
             # Add summary
@@ -335,7 +341,10 @@ class FinancialDataServer(BaseMCPServer):
                 result["summary"] = {
                     "total_raised": float(total_raised or 0),
                     "average_raise": float(avg_raise or 0),
-                    "currency": "USD"
+                    # Amounts are stored in the financing's NATIVE currency,
+                    # usually CAD (see the Financing model docstring) — the
+                    # old "USD" label misstated CAD figures by ~38%
+                    "currency": "native (usually CAD)"
                 }
 
             return result
@@ -356,7 +365,7 @@ class FinancialDataServer(BaseMCPServer):
                 return {"error": f"Company '{company_name}' not found"}
 
             financings = Financing.objects.filter(
-                company=company
+                company=company, is_deleted=False
             ).order_by('-closing_date')
 
             if not financings.exists():
@@ -388,7 +397,8 @@ class FinancialDataServer(BaseMCPServer):
                     "total_financings": financings.count(),
                     "total_raised": float(total_raised or 0),
                     "average_raise": float(avg_raise or 0),
-                    "currency": "USD"
+                    # Native currency (usually CAD) — see Financing model note
+                    "currency": "native (usually CAD)"
                 },
                 "by_type": type_breakdown,
                 "financings": [
@@ -396,7 +406,11 @@ class FinancialDataServer(BaseMCPServer):
                         "type": f.financing_type,
                         "amount": float(f.amount_raised_usd),
                         "price_per_share": float(f.price_per_share) if f.price_per_share else None,
-                        "date": f.closing_date.isoformat()
+                        # NULL for announced rounds — unguarded isoformat()
+                        # crashed the tool on any company with an open round
+                        "closing_date": f.closing_date.isoformat() if f.closing_date else None,
+                        "announced_date": f.announced_date.isoformat() if f.announced_date else None,
+                        "status": f.status,
                     }
                     for f in financings
                 ]
@@ -450,9 +464,15 @@ class FinancialDataServer(BaseMCPServer):
                 ).order_by('-date').first()
 
                 if latest_data:
+                    # market_cap included and used for ranking — the old code
+                    # never read it and silently substituted a PRICE ranking,
+                    # so a $0.30 stock with 500M shares ranked below a $5
+                    # stock with 10M shares in a "market cap" comparison
+                    mcap = latest_data.market_cap_usd or company.market_cap_usd
                     comparisons.append({
                         "company": company.name,
                         "ticker": company.ticker_symbol,
+                        "market_cap_usd": float(mcap) if mcap else None,
                         "price": float(latest_data.close_price),
                         "volume": latest_data.volume,
                         "date": latest_data.date.isoformat()
@@ -462,10 +482,9 @@ class FinancialDataServer(BaseMCPServer):
             if sort_by == "price":
                 comparisons.sort(key=lambda x: x["price"], reverse=True)
             elif sort_by == "volume":
-                comparisons.sort(key=lambda x: x["volume"], reverse=True)
+                comparisons.sort(key=lambda x: x["volume"] or 0, reverse=True)
             else:
-                # Default to price sorting if no market cap available
-                comparisons.sort(key=lambda x: x["price"], reverse=True)
+                comparisons.sort(key=lambda x: x["market_cap_usd"] or 0, reverse=True)
 
             # Add rankings
             for idx, comp in enumerate(comparisons, 1):
@@ -473,7 +492,7 @@ class FinancialDataServer(BaseMCPServer):
 
             return {
                 "total_companies": len(comparisons),
-                "sorted_by": sort_by if sort_by != "market_cap" else "price",
+                "sorted_by": sort_by,
                 "companies": comparisons
             }
 

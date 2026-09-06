@@ -1,35 +1,36 @@
-'use client';
+"use client";
 
-import React, { useState } from 'react';
-import Image from 'next/image';
-import { useAuth } from '@/contexts/AuthContext';
-import { storeAPI } from '@/lib/api';
-import { Button } from '@/components/ui/Button';
-import type { StoreProductDetail, StoreProductList } from '@/types/api';
+import React, { useState } from "react";
+import Image from "next/image";
+import { useAuth } from "@/contexts/AuthContext";
+import { storeAPI } from "@/lib/api";
+import { Button } from "@/components/ui/Button";
+import type { StoreProductDetail, StoreProductList } from "@/types/api";
 
 interface ShareToChatProps {
   product: StoreProductDetail | StoreProductList;
   onClose: () => void;
 }
 
-type ShareDestination = 'forum' | 'inquiry' | 'direct_message';
+type ShareDestination = "forum" | "inquiry" | "direct_message";
 
 export function ShareToChat({ product, onClose }: ShareToChatProps) {
   const { accessToken, isAuthenticated } = useAuth();
-  const [selectedDestination, setSelectedDestination] = useState<ShareDestination>('forum');
-  const [destinationId, setDestinationId] = useState('');
+  const [selectedDestination, setSelectedDestination] =
+    useState<ShareDestination>("forum");
+  const [destinationId, setDestinationId] = useState("");
   const [isSharing, setIsSharing] = useState(false);
   const [shareSuccess, setShareSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleShare = async () => {
     if (!isAuthenticated || !accessToken) {
-      setError('Please log in to share products');
+      setError("Please log in to share products");
       return;
     }
 
     if (!destinationId) {
-      setError('Please enter a destination');
+      setError("Please enter a destination");
       return;
     }
 
@@ -37,32 +38,32 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
     setError(null);
 
     try {
+      // The share endpoint is keyed by SLUG (backend lookup_field) —
+      // passing product.id made every share 404
       await storeAPI.products.share(
         accessToken,
-        product.id,
+        product.slug,
         selectedDestination,
-        destinationId
+        destinationId,
       );
       setShareSuccess(true);
       setTimeout(() => onClose(), 2000);
     } catch (err: any) {
-      setError(err.message || 'Failed to share product');
+      setError(err.message || "Failed to share product");
     } finally {
       setIsSharing(false);
     }
   };
 
-  const imageUrl = 'primary_image' in product && product.primary_image
-    ? product.primary_image.image_url
-    : null;
+  const imageUrl =
+    "primary_image" in product && product.primary_image
+      ? product.primary_image.image_url
+      : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/70"
-        onClick={onClose}
-      />
+      <div className="absolute inset-0 bg-black/70" onClick={onClose} />
 
       {/* Modal */}
       <div className="relative glass rounded-xl max-w-md w-full p-6 animate-slide-in-up max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
@@ -71,24 +72,48 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
           onClick={onClose}
           className="absolute top-4 right-4 text-slate-400 hover:text-slate-200 transition-colors"
         >
-          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+          <svg
+            className="w-6 h-6"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M6 18L18 6M6 6l12 12"
+            />
           </svg>
         </button>
 
         {shareSuccess ? (
           <div className="text-center py-8">
             <div className="w-16 h-16 rounded-full bg-green-500/20 flex items-center justify-center mx-auto mb-4">
-              <svg className="w-8 h-8 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+              <svg
+                className="w-8 h-8 text-green-500"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M5 13l4 4L19 7"
+                />
               </svg>
             </div>
-            <h3 className="text-xl font-bold text-slate-100 mb-2">Shared Successfully!</h3>
+            <h3 className="text-xl font-bold text-slate-100 mb-2">
+              Shared Successfully!
+            </h3>
             <p className="text-slate-400">Your product link has been shared.</p>
           </div>
         ) : (
           <>
-            <h3 className="text-xl font-bold text-slate-100 mb-4">Share to Chat</h3>
+            <h3 className="text-xl font-bold text-slate-100 mb-4">
+              Share to Chat
+            </h3>
 
             {/* Product Preview */}
             <div className="flex gap-3 p-3 bg-slate-800/50 rounded-lg mb-6">
@@ -108,8 +133,12 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
                 )}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="font-medium text-slate-100 truncate">{product.name}</p>
-                <p className="text-sm text-gold-400">${product.price_dollars.toFixed(2)}</p>
+                <p className="font-medium text-slate-100 truncate">
+                  {product.name}
+                </p>
+                <p className="text-sm text-gold-400">
+                  ${product.price_dollars.toFixed(2)}
+                </p>
               </div>
             </div>
 
@@ -120,17 +149,19 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {[
-                  { id: 'forum', label: 'Forum', icon: '💬' },
-                  { id: 'inquiry', label: 'Inquiry', icon: '📧' },
-                  { id: 'direct_message', label: 'DM', icon: '✉️' },
+                  { id: "forum", label: "Forum", icon: "💬" },
+                  { id: "inquiry", label: "Inquiry", icon: "📧" },
+                  { id: "direct_message", label: "DM", icon: "✉️" },
                 ].map((option) => (
                   <button
                     key={option.id}
-                    onClick={() => setSelectedDestination(option.id as ShareDestination)}
+                    onClick={() =>
+                      setSelectedDestination(option.id as ShareDestination)
+                    }
                     className={`p-3 rounded-lg border text-center transition-all ${
                       selectedDestination === option.id
-                        ? 'border-gold-500 bg-gold-500/20 text-gold-400'
-                        : 'border-slate-600 text-slate-300 hover:border-slate-500'
+                        ? "border-gold-500 bg-gold-500/20 text-gold-400"
+                        : "border-slate-600 text-slate-300 hover:border-slate-500"
                     }`}
                   >
                     <div className="text-xl mb-1">{option.icon}</div>
@@ -143,18 +174,21 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
             {/* Destination Input */}
             <div className="mb-6">
               <label className="block text-sm font-medium text-slate-300 mb-2">
-                {selectedDestination === 'forum' && 'Forum Thread ID or URL'}
-                {selectedDestination === 'inquiry' && 'Inquiry Reference'}
-                {selectedDestination === 'direct_message' && 'Username or User ID'}
+                {selectedDestination === "forum" && "Forum Thread ID or URL"}
+                {selectedDestination === "inquiry" && "Inquiry Reference"}
+                {selectedDestination === "direct_message" &&
+                  "Username or User ID"}
               </label>
               <input
                 type="text"
                 value={destinationId}
                 onChange={(e) => setDestinationId(e.target.value)}
                 placeholder={
-                  selectedDestination === 'forum' ? 'Enter thread ID or paste URL'
-                  : selectedDestination === 'inquiry' ? 'Enter inquiry reference'
-                  : 'Enter username'
+                  selectedDestination === "forum"
+                    ? "Enter thread ID or paste URL"
+                    : selectedDestination === "inquiry"
+                      ? "Enter inquiry reference"
+                      : "Enter username"
                 }
                 className="w-full px-4 py-2 bg-slate-800 border border-slate-600 rounded-lg text-slate-200 placeholder-slate-500 focus:border-gold-500 focus:ring-1 focus:ring-gold-500"
               />
@@ -168,11 +202,7 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
 
             {/* Actions */}
             <div className="flex gap-3">
-              <Button
-                variant="ghost"
-                className="flex-1"
-                onClick={onClose}
-              >
+              <Button variant="ghost" className="flex-1" onClick={onClose}>
                 Cancel
               </Button>
               <Button
@@ -181,7 +211,7 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
                 onClick={handleShare}
                 disabled={isSharing || !destinationId}
               >
-                {isSharing ? 'Sharing...' : 'Share'}
+                {isSharing ? "Sharing..." : "Share"}
               </Button>
             </div>
 

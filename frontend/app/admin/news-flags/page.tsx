@@ -279,7 +279,11 @@ export default function NewsFlagsPage() {
                   <div className="flex items-center gap-4 text-sm text-slate-400">
                     <span>
                       Release Date:{" "}
-                      {new Date(flag.news_date).toLocaleDateString()}
+                      {/* T00:00:00: date-only strings otherwise show the
+                          previous day in EST */}
+                      {new Date(
+                        `${flag.news_date}T00:00:00`,
+                      ).toLocaleDateString()}
                     </span>
                     <span>
                       Flagged: {new Date(flag.flagged_at).toLocaleDateString()}

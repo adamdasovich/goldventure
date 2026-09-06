@@ -873,18 +873,11 @@ export default function PropertyDetailClient({
               {/* Action Buttons */}
               <div className="space-y-3 pt-4 border-t border-slate-700">
                 {listing.is_owner ? (
-                  /* Owner Actions */
+                  /* Owner Actions.
+                     NOTE: no /properties/[slug]/edit route exists yet — the
+                     old Edit Listing button 404'd, so it is hidden until the
+                     edit page is built. */
                   <>
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      className="w-full"
-                      onClick={() =>
-                        (window.location.href = `/properties/${listing.slug}/edit`)
-                      }
-                    >
-                      Edit Listing
-                    </Button>
                     <Button
                       variant="secondary"
                       size="lg"
@@ -1020,7 +1013,11 @@ export default function PropertyDetailClient({
                   <div className="flex justify-between">
                     <span className="text-slate-400">Claims Expiry:</span>
                     <span className="text-white">
-                      {new Date(listing.expiry_date).toLocaleDateString()}
+                      {/* T00:00:00: date-only strings otherwise show the
+                          previous day in EST */}
+                      {new Date(
+                        `${listing.expiry_date}T00:00:00`,
+                      ).toLocaleDateString()}
                     </span>
                   </div>
                 )}

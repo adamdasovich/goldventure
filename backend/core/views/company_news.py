@@ -149,6 +149,16 @@ def scrape_company_news(request, company_id):
 
         task = scrape_company_news_task.delay(company_id)
 
+        # Write the throttle marker. Nothing ever set this key before, so the
+        # cache check above could never fire and any authenticated user could
+        # queue unlimited browser-heavy crawls. A 1-hour TTL blocks the spam
+        # loop while keeping the documented manual re-trigger workflow usable.
+        cache.set(cache_key, {
+            'timestamp': datetime.now().isoformat(),
+            'financial_count': 0,
+            'non_financial_count': 0,
+        }, 3600)
+
         return Response({
             'status': 'processing',
             'message': 'News scraping started in background',
