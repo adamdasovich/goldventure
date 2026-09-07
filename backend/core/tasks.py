@@ -2104,7 +2104,21 @@ def cleanup_stuck_jobs_task(self):
 
     # Give transient document failures another attempt. Nothing else did this,
     # so a timeout or a worker crash meant the document was lost for good.
-    documents_requeued = requeue_transient_document_failures(now)
+    #
+    # Only during the nightly chain's window (4-6 AM ET). This task runs every
+    # 30 minutes, and un-windowed it drip-fed up to 5 retries per run around
+    # the clock — each batch of historical NI 43-101s takes ~25-30 GPU-minutes,
+    # so the queue was never empty for the 5 continuous minutes the
+    # orchestrator's idle-destroy needs, and on 2026-09-07 a droplet that
+    # should have lived ~20 minutes ran 1.34h ($2.11) until the retry pool
+    # happened to drain. Windowed, retries ride the droplet the hunt and
+    # discovery chain has already paid to spin up; a retry deferred to 4 AM
+    # loses nothing, since its backoff is measured in hours anyway.
+    local_hour = timezone.localtime(now).hour
+    if 4 <= local_hour < 6:
+        documents_requeued = requeue_transient_document_failures(now)
+    else:
+        documents_requeued = 0
 
     total_fixed = scraping_fixed + processing_fixed
     logger.info(f"[CLEANUP] Fixed {total_fixed} stuck jobs (ScrapingJobs: {scraping_fixed}, DocumentProcessingJobs: {processing_fixed}), Retried: {scraping_retried}, Documents requeued: {documents_requeued}")
