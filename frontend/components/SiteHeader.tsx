@@ -10,6 +10,7 @@ import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import AskAssistantButton from "@/components/AskAssistantButton";
 import { useAssistant } from "@/contexts/AssistantContext";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 export interface NavLink {
   href: string;
@@ -216,11 +217,13 @@ export default function SiteHeader({
                 </div>
               )}
 
-              <Link href="/pricing">
-                <Button variant="ghost" size="sm">
-                  Pricing
-                </Button>
-              </Link>
+              {!BETA_FREE_ACCESS && (
+                <Link href="/pricing">
+                  <Button variant="ghost" size="sm">
+                    Pricing
+                  </Button>
+                </Link>
+              )}
 
               {user && (
                 <Link href="/dashboard">
@@ -359,13 +362,15 @@ export default function SiteHeader({
                 </>
               )}
 
-              <Link
-                href="/pricing"
-                onClick={closeMenu}
-                className="block px-4 py-3 mt-1 rounded-lg text-gold-400 hover:bg-slate-800/50 transition-colors"
-              >
-                Pricing
-              </Link>
+              {!BETA_FREE_ACCESS && (
+                <Link
+                  href="/pricing"
+                  onClick={closeMenu}
+                  className="block px-4 py-3 mt-1 rounded-lg text-gold-400 hover:bg-slate-800/50 transition-colors"
+                >
+                  Pricing
+                </Link>
+              )}
 
               {user && (
                 <Link

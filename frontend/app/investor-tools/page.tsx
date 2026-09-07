@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import ToolsGrid from "./ToolsGrid";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 import {
   AVAILABLE_COUNT,
   FREE_TOOL_SLUGS,
@@ -169,15 +170,21 @@ export default async function InvestorToolsPage() {
             companies we track. The methodology is published below.
           </p>
           <div className="mt-6">
-            <Link href="/pricing">
-              <Badge
-                variant="slate"
-                className="cursor-pointer hover:border-gold-400/50"
-              >
-                {FREE_TOOL_SLUGS.length} tools free &middot; all{" "}
-                {AVAILABLE_COUNT} from Prospector
+            {BETA_FREE_ACCESS ? (
+              <Badge variant="gold">
+                All {AVAILABLE_COUNT} tools free during the open beta
               </Badge>
-            </Link>
+            ) : (
+              <Link href="/pricing">
+                <Badge
+                  variant="slate"
+                  className="cursor-pointer hover:border-gold-400/50"
+                >
+                  {FREE_TOOL_SLUGS.length} tools free &middot; all{" "}
+                  {AVAILABLE_COUNT} from Prospector
+                </Badge>
+              </Link>
+            )}
           </div>
         </div>
       </section>

@@ -11,6 +11,9 @@
  */
 
 export interface SignupOffer {
+  /** Free open beta: every account gets full access, no clock running.
+   *  When true it outranks the trial copy everywhere. See BETA_MODE.md. */
+  beta_free_access: boolean;
   free_trial_enabled: boolean;
   free_trial_days: number;
   free_trial_tier: string;
@@ -25,6 +28,7 @@ export interface SignupOffer {
  * promising a month of Prospector that registration will not grant.
  */
 export const SIGNUP_OFFER_FALLBACK: SignupOffer = {
+  beta_free_access: false,
   free_trial_enabled: false,
   free_trial_days: 0,
   free_trial_tier: "explorer",

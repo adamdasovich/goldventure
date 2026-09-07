@@ -63,11 +63,21 @@ def resolve_effective_tier(user) -> str:
     'explorer' for anonymous users and for anyone with no subscription row.
     Delegates to PlatformSubscription.effective_tier, which already handles
     superusers, lapsed paid plans and expired comp grants.
+
+    During the free beta (settings.BETA_FREE_ACCESS) every authenticated user
+    resolves to 'prospector'. This one override unlocks every tier_gated /
+    requires_tier view, the CSV export, the financing teasers and the chat
+    limits, because they all resolve tier through here. Anonymous callers still
+    see the Explorer teasers — the gate that drives account creation stays.
     """
+    from django.conf import settings
+
     from .models import PlatformSubscription
 
     if not user or not getattr(user, 'is_authenticated', False):
         return 'explorer'
+    if getattr(settings, 'BETA_FREE_ACCESS', False):
+        return 'prospector'
     try:
         return user.platform_subscription.effective_tier
     except PlatformSubscription.DoesNotExist:

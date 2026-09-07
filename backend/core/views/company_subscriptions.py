@@ -168,6 +168,15 @@ def company_create_checkout(request):
     without it anyone could subscribe against any company and take over its
     page, which is precisely the thing the access-request flow exists to stop.
     """
+    from django.conf import settings
+    if getattr(settings, 'BETA_FREE_ACCESS', False):
+        return Response(
+            {'error': 'beta_free_access',
+             'detail': 'Company page editing is free during the beta — approved '
+                       'representatives can edit without subscribing.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
     interval = request.data.get('interval', 'month')
     if interval not in COMPANY_PRICING:
         return Response(

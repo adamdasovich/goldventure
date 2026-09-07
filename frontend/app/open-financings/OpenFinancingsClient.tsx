@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/Card";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
@@ -1073,7 +1074,7 @@ function LockedFinancingCard({ financing }: { financing: OpenFinancing }) {
           </div>
 
           <div className="flex flex-row lg:flex-col gap-2 lg:justify-start">
-            <Link href="/pricing">
+            <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
               <Button variant="primary" size="sm" className="w-full">
                 Unlock
               </Button>
@@ -1113,7 +1114,12 @@ function UpgradeBanner({ lockedCount }: { lockedCount: number }) {
             <div>
               <h3 className="text-lg font-semibold text-white mb-1">
                 {lockedCount} more open financing{lockedCount !== 1 ? "s" : ""}{" "}
-                — <span className="text-gold-400">unlock with Prospector</span>
+                —{" "}
+                <span className="text-gold-400">
+                  {BETA_FREE_ACCESS
+                    ? "free with an account during the beta"
+                    : "unlock with Prospector"}
+                </span>
               </h3>
               <p className="text-sm text-slate-400">
                 See every open round&apos;s amount, pricing, closing date, and
@@ -1121,9 +1127,9 @@ function UpgradeBanner({ lockedCount }: { lockedCount: number }) {
               </p>
             </div>
           </div>
-          <Link href="/pricing">
+          <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
             <Button variant="primary" size="lg" className="whitespace-nowrap">
-              Upgrade →
+              {BETA_FREE_ACCESS ? "Create a free account →" : "Upgrade →"}
             </Button>
           </Link>
         </CardContent>

@@ -1146,6 +1146,12 @@ class PlatformSubscription(models.Model):
         still stamped 'miner' — an old comp, a Stripe price whose metadata says
         so — keeps full access instead of falling somewhere undefined.
         """
+        # Free beta: everyone with an account is Prospector, whatever the row
+        # says. entitlements.resolve_effective_tier carries the same override
+        # for users with no row at all. See BETA_MODE.md.
+        from django.conf import settings
+        if getattr(settings, 'BETA_FREE_ACCESS', False):
+            return 'prospector'
         # Superusers always get the top tier — full access to every tool/feature.
         if self.user_id and self.user.is_superuser:
             return 'prospector'

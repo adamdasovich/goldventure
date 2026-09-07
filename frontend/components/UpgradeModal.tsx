@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 interface UpgradeModalProps {
   onClose: () => void;
@@ -62,18 +63,32 @@ export default function UpgradeModal({ onClose, feature }: UpgradeModalProps) {
           </svg>
         </div>
 
+        {/* During the free beta this modal only ever reaches logged-out
+            visitors (every account resolves to Prospector server-side), so it
+            sells the free account instead of a plan. See BETA_MODE.md. */}
         <h3 className="text-xl font-bold text-white text-center mb-2">
-          Upgrade to Unlock
+          {BETA_FREE_ACCESS ? "Free During the Beta" : "Upgrade to Unlock"}
         </h3>
         <p className="text-slate-400 text-center text-sm mb-6">
-          <strong className="text-gold-400">{feature}</strong> is available on
-          the Prospector plan. Upgrade to get full access.
+          {BETA_FREE_ACCESS ? (
+            <>
+              <strong className="text-gold-400">{feature}</strong> is included
+              free during the open beta — all it takes is a free account.
+            </>
+          ) : (
+            <>
+              <strong className="text-gold-400">{feature}</strong> is available
+              on the Prospector plan. Upgrade to get full access.
+            </>
+          )}
         </p>
 
         <div className="space-y-3">
-          <Link href="/pricing" className="block">
+          <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"} className="block">
             <Button variant="primary" size="lg" className="w-full cta-glow">
-              View Plans &amp; Pricing
+              {BETA_FREE_ACCESS
+                ? "Create a Free Account"
+                : "View Plans & Pricing"}
             </Button>
           </Link>
           <button
@@ -87,9 +102,17 @@ export default function UpgradeModal({ onClose, feature }: UpgradeModalProps) {
         {/* Value props */}
         <div className="mt-6 pt-4 border-t border-slate-700/50">
           <p className="text-xs text-slate-500 text-center mb-3">
-            Start with a 7-day free trial
+            {BETA_FREE_ACCESS
+              ? "No card required — everything is free in beta"
+              : "Start with a 7-day free trial"}
           </p>
-          <div className="flex justify-center gap-4 text-xs text-slate-400">
+          <div
+            className={
+              BETA_FREE_ACCESS
+                ? "hidden"
+                : "flex justify-center gap-4 text-xs text-slate-400"
+            }
+          >
             <span className="flex items-center gap-1">
               <svg
                 className="w-3.5 h-3.5 text-emerald-400"

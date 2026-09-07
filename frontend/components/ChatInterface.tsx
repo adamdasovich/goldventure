@@ -15,6 +15,7 @@ import {
   type SignupOffer,
 } from "@/lib/signupOffer";
 import type { ChatMessage } from "@/types/api";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 /* Short label on the chip, full question sent. Six sentence-long chips only
    fitted two per screen and read as instructions rather than options. */
@@ -249,7 +250,9 @@ export default function ChatInterface({
                   </svg>
                 </button>
               )}
-              {dailyLimit > 0 && tier === "explorer" && (
+              {/* Hidden during the free beta: accounts are unlimited then, so
+                  this could only mislead a logged-out visitor. */}
+              {!BETA_FREE_ACCESS && dailyLimit > 0 && tier === "explorer" && (
                 <Link
                   href="/pricing"
                   className="inline-flex shrink-0 items-center self-start min-h-11"
@@ -348,18 +351,22 @@ export default function ChatInterface({
                     Create a free account to get your answer
                   </p>
                   <p className="text-slate-300 text-sm leading-relaxed mb-4">
-                    {offer.free_trial_enabled
-                      ? `It also starts a ${offer.free_trial_days}-day trial with unlimited research across every company, every investor tool, and every open financing. No credit card.`
-                      : `You get ${offer.fallback_chat_limit} research questions a day, free. No credit card.`}
+                    {offer.beta_free_access
+                      ? "Everything is free during the open beta — unlimited research across every company, every investor tool, and every open financing. No credit card."
+                      : offer.free_trial_enabled
+                        ? `It also starts a ${offer.free_trial_days}-day trial with unlimited research across every company, every investor tool, and every open financing. No credit card.`
+                        : `You get ${offer.fallback_chat_limit} research questions a day, free. No credit card.`}
                   </p>
                   <div className="flex flex-col sm:flex-row gap-3">
                     <Button
                       variant="primary"
                       onClick={() => setShowRegister(true)}
                     >
-                      {offer.free_trial_enabled
-                        ? "Start free trial"
-                        : "Create free account"}
+                      {offer.beta_free_access
+                        ? "Create free account"
+                        : offer.free_trial_enabled
+                          ? "Start free trial"
+                          : "Create free account"}
                     </Button>
                     <button
                       type="button"

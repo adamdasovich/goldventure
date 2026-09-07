@@ -1,10 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
-import {
-  type SignupOffer,
-  SIGNUP_OFFER_FALLBACK,
-} from "@/lib/signupOffer";
+import { type SignupOffer, SIGNUP_OFFER_FALLBACK } from "@/lib/signupOffer";
 
 /**
  * Free-account conversion prompt.
@@ -41,6 +38,22 @@ interface FreeAccountCTAProps {
 }
 
 function copyFor(offer: SignupOffer) {
+  // The beta offer outranks the trial: nothing expires, so no day counts.
+  if (offer.beta_free_access) {
+    return {
+      bannerLead: "We're in open beta —",
+      bannerBody: "full access is free for everyone. No card, no catch.",
+      heading: "Everything is free during the beta",
+      sub: "Create a free account and the whole platform is yours while we're in beta — no credit card, no trial clock, nothing to cancel.",
+      benefits: [
+        "Unlimited AI research on any company",
+        "Every open financing round, and the ability to participate",
+        "All 19 investor tools, and the database as CSV",
+        "A live discussion board on every company",
+      ],
+      cta: "Create free account",
+    };
+  }
   if (offer.free_trial_enabled) {
     const chat = offer.free_trial_unlimited_chat
       ? "Unlimited AI research on any company"
@@ -67,7 +80,8 @@ function copyFor(offer: SignupOffer) {
   }
   return {
     bannerLead: "Researching a company?",
-    bannerBody: "Create a free account to ask the AI about it — no credit card.",
+    bannerBody:
+      "Create a free account to ask the AI about it — no credit card.",
     heading: "Go deeper on any of these companies",
     sub: "A free account unlocks the research tools behind this directory. No credit card, no trial to cancel.",
     benefits: [

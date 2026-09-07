@@ -273,6 +273,12 @@ EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '20'))
 # launch promo ends — the welcome email still sends, just without the free month.
 WELCOME_FREE_MONTH_ENABLED = os.getenv('WELCOME_FREE_MONTH_ENABLED', 'True') == 'True'
 
+# Beta period: every authenticated user is treated as Prospector, checkout is
+# refused, and the comp-grant expiry email stays silent. See BETA_MODE.md at the
+# repo root for the full list of what this flag touches and the end-of-beta
+# runbook (flip to 'False' + `manage.py end_beta`).
+BETA_FREE_ACCESS = os.getenv('BETA_FREE_ACCESS', 'False') == 'True'
+
 # Notification Recipients - MUST be set via environment variables in production
 ADMIN_EMAIL = os.getenv('ADMIN_EMAIL', 'admin@example.com')
 NI43101_NOTIFICATION_EMAIL = os.getenv('NI43101_NOTIFICATION_EMAIL', 'notifications@example.com')

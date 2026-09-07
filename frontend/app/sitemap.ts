@@ -5,6 +5,7 @@ import { indexableGlossaryCategories } from "@/lib/glossaryCategories";
 import { termPageAnchors } from "@/lib/glossaryTermExtras";
 import { lastModifiedFor, safeLastModified } from "@/lib/routeLastModified";
 import { TOOLS } from "./investor-tools/tools";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 const RESOLVED_API_BASE_URL =
   process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL;
@@ -147,12 +148,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly",
       priority: 0.8,
     },
-    {
-      url: `${baseUrl}/pricing`,
-      lastModified: lastModifiedFor("/pricing"),
-      changeFrequency: "monthly",
-      priority: 0.8,
-    },
+    // During the free beta /pricing renders a beta notice, not plans — keep it
+    // out of the sitemap so search doesn't index the placeholder.
+    ...(BETA_FREE_ACCESS
+      ? []
+      : [
+          {
+            url: `${baseUrl}/pricing`,
+            lastModified: lastModifiedFor("/pricing"),
+            changeFrequency: "monthly" as const,
+            priority: 0.8,
+          },
+        ]),
     {
       url: `${baseUrl}/properties`,
       lastModified: lastModifiedFor("/properties"),

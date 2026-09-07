@@ -13,6 +13,7 @@ import { FreeAccountCTA } from "@/components/FreeAccountCTA";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import MetalsTicker from "@/components/MetalsTicker";
 import PlatformMap from "@/components/PlatformMap";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 interface HomeClientProps {
   initialArticles?: any[];
@@ -86,6 +87,20 @@ export default function HomeClient({
         <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
         <div className="relative max-w-3xl mx-auto text-center">
+          {BETA_FREE_ACCESS && (
+            <div className="mb-4">
+              <span className="inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300">
+                <span
+                  className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
+                  aria-hidden="true"
+                ></span>
+                Open Beta · 100% Free
+              </span>
+              <p className="mt-2 text-sm text-slate-400">
+                Every Prospector tool, unlocked while we build.
+              </p>
+            </div>
+          )}
           <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
             Junior mining research, in minutes
           </h1>
@@ -204,12 +219,14 @@ export default function HomeClient({
                   {link.label}
                 </Link>
               ))}
-              <Link
-                href="/pricing"
-                className="inline-block py-3 -my-3 text-sm text-slate-400 hover:text-gold-400 transition-colors"
-              >
-                Pricing
-              </Link>
+              {!BETA_FREE_ACCESS && (
+                <Link
+                  href="/pricing"
+                  className="inline-block py-3 -my-3 text-sm text-slate-400 hover:text-gold-400 transition-colors"
+                >
+                  Pricing
+                </Link>
+              )}
             </div>
 
             {/* Social */}

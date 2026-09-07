@@ -3022,6 +3022,15 @@ def notify_expiring_comp_grants_task(days_ahead: int = 5):
     from .email_service import EmailService
     from .models import PlatformSubscription
 
+    # Free beta: access doesn't lapse (effective_tier is forced to Prospector),
+    # so an "your early access ends" upsell would be both wrong and off-message.
+    # The beat entry stays; this early-exit is the whole off switch. The unsent
+    # notices simply wait — grants re-issued by `manage.py end_beta` clear
+    # expiry_notice_sent_at, and the warnings resume when the flag drops.
+    if getattr(settings, 'BETA_FREE_ACCESS', False):
+        logger.info("[GRANT-EXPIRY] skipped: BETA_FREE_ACCESS is on")
+        return {'sent': 0, 'skipped': 0, 'failed': 0, 'beta': True}
+
     now = timezone.now()
     cutoff = now + timedelta(days=days_ahead)
 

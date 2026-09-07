@@ -155,8 +155,22 @@ def get_or_create_ai_usage(user):
         if update_fields:
             usage.save(update_fields=update_fields)
     except PlatformSubscription.DoesNotExist:
-        # No subscription = explorer = 5 messages/day
-        if usage.daily_message_limit != 5 and not user.is_superuser:
+        # No subscription = explorer = 5 messages/day. During the free beta a
+        # row-less user is still Prospector (unlimited), matching the override
+        # in resolve_effective_tier — without this branch they'd be the one
+        # class of user still capped.
+        from django.conf import settings
+        if getattr(settings, 'BETA_FREE_ACCESS', False):
+            update_fields = []
+            if usage.daily_message_limit != 0:
+                usage.daily_message_limit = 0
+                update_fields.append('daily_message_limit')
+            if usage.daily_token_limit != 0:
+                usage.daily_token_limit = 0
+                update_fields.append('daily_token_limit')
+            if update_fields:
+                usage.save(update_fields=update_fields)
+        elif usage.daily_message_limit != 5 and not user.is_superuser:
             usage.daily_message_limit = 5
             usage.save(update_fields=['daily_message_limit'])
 

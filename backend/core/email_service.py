@@ -665,8 +665,17 @@ class EmailService:
             welcome_heading = (
                 f"Welcome aboard, {first_name}!" if first_name else "Welcome aboard!"
             )
+            # During the free beta the trial/upgrade framing would be a lie, so
+            # a copy of the template with beta copy is used instead. The
+            # original is untouched; delete the beta file at reactivation.
+            from django.conf import settings as django_settings
+            template_name = (
+                'welcome_email_beta.html'
+                if getattr(django_settings, 'BETA_FREE_ACCESS', False)
+                else 'welcome_email_draft.html'
+            )
             html_content = render_to_string(
-                'welcome_email_draft.html',
+                template_name,
                 {'first_name': first_name, 'welcome_heading': welcome_heading},
             )
             text_content = strip_tags(html_content)

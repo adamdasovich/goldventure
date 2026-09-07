@@ -6,6 +6,7 @@ import { IdleTimeoutProvider } from "@/contexts/IdleTimeoutContext";
 import { CartSidebar } from "@/components/store";
 import IdleWarningModal from "@/components/auth/IdleWarningModal";
 import { AssistantProvider } from "@/contexts/AssistantContext";
+import BetaBanner from "@/components/BetaBanner";
 
 export default function ClientLayout({
   children,
@@ -17,6 +18,7 @@ export default function ClientLayout({
       <IdleTimeoutProvider>
         <CartProvider>
           <AssistantProvider>
+            <BetaBanner />
             {children}
             <CartSidebar />
             <IdleWarningModal />

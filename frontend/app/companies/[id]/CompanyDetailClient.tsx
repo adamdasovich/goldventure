@@ -40,6 +40,7 @@ import {
 } from "@/components/company";
 import { useAuth } from "@/contexts/AuthContext";
 import type { CompanyResource, CompanyAccessRequest } from "@/types/api";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 interface StockQuote {
   ticker: string;
@@ -2540,8 +2541,9 @@ export default function CompanyDetailClient({
                             </li>
                           </ul>
                           <p className="text-sm text-gold-400 mb-4">
-                            Start with a 30-day FREE trial. No credit card
-                            required.
+                            {BETA_FREE_ACCESS
+                              ? "Free during the open beta. No credit card required."
+                              : "Start with a 30-day FREE trial. No credit card required."}
                           </p>
                           {pendingRequest ? (
                             <div className="flex items-center gap-3 p-3 bg-gold-500/10 border border-gold-500/30 rounded-lg">

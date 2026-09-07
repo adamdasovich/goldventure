@@ -15,6 +15,7 @@ import {
   type CompanyPlan,
 } from "@/lib/api";
 import { SIGNUP_OFFER_FALLBACK, type SignupOffer } from "@/lib/signupOffer";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { trackSubscribe } from "@/lib/analytics";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -363,6 +364,47 @@ export default function PricingPage() {
     if (value === false) return <span className="text-slate-600">&mdash;</span>;
     return <span className="text-slate-300 text-sm">{value}</span>;
   };
+
+  // Free beta: the nav no longer links here, but bookmarks and search results
+  // still do. Short-circuit to a beta notice instead of a checkout the backend
+  // would refuse anyway. Everything below is untouched and comes back when the
+  // flag drops. Must stay below every hook call. See BETA_MODE.md.
+  if (BETA_FREE_ACCESS) {
+    return (
+      <div className="min-h-screen">
+        <SiteHeader />
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-24 text-center">
+          <Badge variant="gold" className="mb-4">
+            Open Beta
+          </Badge>
+          <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold text-gold-400 mb-4 tracking-tight italic">
+            Everything is free right now
+          </h1>
+          <p className="text-lg text-slate-300 mb-3">
+            The platform is in open beta: unlimited AI chat, all{" "}
+            {AVAILABLE_COUNT} investor tools, every open financing round and
+            full company profiles — free for everyone, no card required.
+          </p>
+          <p className="text-sm text-slate-400 mb-10">
+            Paid plans return once the beta ends. Until then, all you need is a
+            free account.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <a href="/investor-tools">
+              <Button variant="primary" size="lg" className="cta-glow">
+                Explore the Investor Tools
+              </Button>
+            </a>
+            <a href="/">
+              <Button variant="secondary" size="lg">
+                Back to the Homepage
+              </Button>
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen">

@@ -13,6 +13,7 @@ import {
   lockedRowLabel,
   subscribeTierGate,
 } from "@/lib/tierGate";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 /**
  * Upgrade prompt for tier-gated investor tools.
@@ -89,19 +90,25 @@ export default function TierGateBanner() {
                       {displayCount !== 1 ? "s" : ""} —{" "}
                     </>
                   ) : null}
-                  <span className="text-gold-400">unlock with {tierName}</span>
+                  <span className="text-gold-400">
+                    {BETA_FREE_ACCESS
+                      ? "free with an account during the beta"
+                      : `unlock with ${tierName}`}
+                  </span>
                 </h3>
                 <p className="text-sm text-slate-400">
                   {gate.previewCount > 0
                     ? `You're seeing the first ${gate.previewCount} of this tool's results. `
                     : ""}
-                  Upgrade for the full data set across every investor tool.
+                  {BETA_FREE_ACCESS
+                    ? "Create a free account for the full data set — everything is free while we're in beta."
+                    : "Upgrade for the full data set across every investor tool."}
                 </p>
               </div>
             </div>
-            <Link href="/pricing">
+            <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
               <Button variant="primary" size="lg" className="whitespace-nowrap">
-                Upgrade →
+                {BETA_FREE_ACCESS ? "Create a free account →" : "Upgrade →"}
               </Button>
             </Link>
           </div>

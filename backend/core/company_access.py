@@ -45,6 +45,14 @@ def company_subscription_active(company) -> bool:
     related object, which is the common case for the 396 companies nobody has
     claimed.
     """
+    # Free beta: an approved representative edits without paying. Identity is
+    # NOT waived — this only stands in for the payment condition, so
+    # can_manage_company still requires the approved user.company link.
+    # See BETA_MODE.md.
+    from django.conf import settings
+    if getattr(settings, 'BETA_FREE_ACCESS', False):
+        return True
+
     subscription = company_subscription(company)
     if subscription is None:
         return False

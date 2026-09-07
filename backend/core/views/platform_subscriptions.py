@@ -4,6 +4,7 @@ Handles checkout, status, cancellation, billing portal, and webhooks.
 """
 
 import logging
+from django.conf import settings
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -143,6 +144,13 @@ def platform_create_checkout(request):
     tier (Miner, 2026-08-31) closes its checkout in the same edit that removes
     its price, instead of leaving a purchasable plan with no price behind it.
     """
+    if getattr(settings, 'BETA_FREE_ACCESS', False):
+        return Response(
+            {'error': 'beta_free_access',
+             'detail': 'The platform is free during the beta — no subscription needed.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+
     tier = request.data.get('tier')
     interval = request.data.get('interval', 'month')
 
@@ -424,7 +432,6 @@ def platform_signup_offer(request):
     copy behind.
     """
     import inspect
-    from django.conf import settings
 
     enabled = bool(getattr(settings, 'WELCOME_FREE_MONTH_ENABLED', True))
     days = inspect.signature(
@@ -432,6 +439,9 @@ def platform_signup_offer(request):
     ).parameters['days'].default
 
     return Response({
+        # Free beta: every account gets full access with no clock running. The
+        # frontend prefers this over the trial copy below when it's true.
+        'beta_free_access': bool(getattr(settings, 'BETA_FREE_ACCESS', False)),
         # What a new signup gets today.
         'free_trial_enabled': enabled,
         'free_trial_days': days,
