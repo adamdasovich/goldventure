@@ -3,6 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useAssistant } from "@/contexts/AssistantContext";
+import { useAuth } from "@/contexts/AuthContext";
+import { LoginModal, RegisterModal } from "@/components/auth";
 import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
 
 /* ─── The Platform Map ───
@@ -159,6 +161,21 @@ const NODES: MapNode[] = [
 export default function PlatformMap() {
   const [selected, setSelected] = useState<string>(ENGINE.key);
   const { open: openAssistant } = useAssistant();
+  const { user } = useAuth();
+
+  /* Signed-out visitors get the sign-in prompt on any card click instead of
+     the detail panel. Self-managed modals, same pattern as SiteHeader, so
+     the map behaves identically on the homepage and /platform. */
+  const [showLogin, setShowLogin] = useState(false);
+  const [showRegister, setShowRegister] = useState(false);
+
+  const selectNode = (key: string) => {
+    if (!user) {
+      setShowLogin(true);
+      return;
+    }
+    setSelected(key);
+  };
 
   const active =
     selected === ENGINE.key
@@ -179,133 +196,153 @@ export default function PlatformMap() {
         })();
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7">
-      {/* Faint gold wash behind the engine, echoing the hero's mascot glow. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-1/3 left-1/2 h-2/3 w-[120%] -translate-x-1/2 bg-[radial-gradient(ellipse_at_center,rgba(212,161,42,0.10),transparent_65%)]"
-      />
+    <>
+      {showLogin && (
+        <LoginModal
+          onClose={() => setShowLogin(false)}
+          onSwitchToRegister={() => {
+            setShowLogin(false);
+            setShowRegister(true);
+          }}
+        />
+      )}
+      {showRegister && (
+        <RegisterModal
+          onClose={() => setShowRegister(false)}
+          onSwitchToLogin={() => {
+            setShowRegister(false);
+            setShowLogin(true);
+          }}
+        />
+      )}
+      <div className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7">
+        {/* Faint gold wash behind the engine, echoing the hero's mascot glow. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-1/3 left-1/2 h-2/3 w-[120%] -translate-x-1/2 bg-[radial-gradient(ellipse_at_center,rgba(212,161,42,0.10),transparent_65%)]"
+        />
 
-      {/* ── What flows in ── */}
-      <p className="mb-3 text-center text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-        Collected continuously, every day
-      </p>
-      <ul
-        aria-label="Data sources"
-        className="relative flex flex-wrap justify-center gap-2"
-      >
-        {SOURCES.map((s) => (
-          <li
-            key={s}
-            className="rounded-full border border-slate-700/60 bg-white/3 px-3 py-1 font-mono text-xs text-slate-400"
-          >
-            {s}
-          </li>
-        ))}
-      </ul>
-
-      <div
-        aria-hidden="true"
-        className="mx-auto my-3 h-8 w-px bg-linear-to-b from-slate-700 to-gold-500/70"
-      />
-
-      {/* ── The Engine ── */}
-      <button
-        type="button"
-        onClick={() => setSelected(ENGINE.key)}
-        aria-pressed={selected === ENGINE.key}
-        className={`relative mx-auto block max-w-xl rounded-2xl border bg-linear-to-br from-gold-500/15 to-gold-500/5 px-6 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] transition-all hover:-translate-y-px hover:shadow-[0_6px_40px_rgba(212,161,42,0.3)] ${
-          selected === ENGINE.key ? "border-gold-400" : "border-gold-500/50"
-        }`}
-      >
-        <span className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
-          <span
-            aria-hidden="true"
-            className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-500 align-[1px] animate-pulse motion-reduce:animate-none"
-          />
-          The Intelligence Engine
-        </span>
-        <span className="mt-1.5 block text-sm text-slate-400">
-          A research library that never sleeps — everything the junior mining
-          world publishes, read, organized and made searchable for you.
-        </span>
-      </button>
-
-      <div
-        aria-hidden="true"
-        className="mx-auto my-3 h-8 w-px bg-linear-to-b from-gold-500/70 to-slate-700"
-      />
-
-      {/* ── The features, grouped by what you want to do ── */}
-      <div className="relative grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 lg:gap-3.5">
-        {CLUSTERS.map((cluster) => (
-          <div key={cluster} className="flex flex-col gap-2">
-            <p className="border-b border-slate-700/60 pb-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-slate-500">
-              {cluster}
-            </p>
-            {NODES.filter((n) => n.cluster === cluster).map((n) => (
-              <button
-                key={n.key}
-                type="button"
-                onClick={() => setSelected(n.key)}
-                aria-pressed={selected === n.key}
-                className={`rounded-xl border px-3 py-2.5 text-left text-sm font-medium text-slate-100 transition-all hover:-translate-y-px ${
-                  selected === n.key
-                    ? "border-gold-400"
-                    : n.flagship
-                      ? "border-gold-500/50"
-                      : "border-slate-700/60"
-                } ${
-                  n.flagship
-                    ? "bg-gold-500/10 hover:bg-gold-500/15"
-                    : "bg-white/5 hover:bg-white/9 hover:border-gold-500/40"
-                }`}
-              >
-                {n.flagship && (
-                  <span className="mb-0.5 block font-mono text-[10px] uppercase tracking-widest text-gold-400">
-                    Flagship
-                  </span>
-                )}
-                {n.title}
-                <span className="mt-0.5 block text-xs font-normal text-slate-500">
-                  {n.sub}
-                </span>
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
-
-      {/* ── Detail panel ── */}
-      <div
-        aria-live="polite"
-        className="mt-5 min-h-28 rounded-lg border border-slate-700/60 border-l-2 border-l-gold-500 bg-white/4 px-5 py-4"
-      >
-        <p className="font-display font-semibold text-slate-100">
-          {active.title}
+        {/* ── What flows in ── */}
+        <p className="mb-3 text-center text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+          Collected continuously, every day
         </p>
-        <p className="mt-1.5 text-sm text-slate-400">{active.detail}</p>
-        <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1">
-          {active.assistant && (
-            <button
-              type="button"
-              onClick={() => openAssistant()}
-              className="inline-flex min-h-11 items-center text-sm text-gold-400 hover:underline"
+        <ul
+          aria-label="Data sources"
+          className="relative flex flex-wrap justify-center gap-2"
+        >
+          {SOURCES.map((s) => (
+            <li
+              key={s}
+              className="rounded-full border border-slate-700/60 bg-white/3 px-3 py-1 font-mono text-xs text-slate-400"
             >
-              Ask the assistant now →
-            </button>
-          )}
-          {active.links.map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              className="inline-flex min-h-11 items-center text-sm text-gold-400 hover:underline"
-            >
-              {l.label} →
-            </Link>
+              {s}
+            </li>
+          ))}
+        </ul>
+
+        <div
+          aria-hidden="true"
+          className="mx-auto my-3 h-8 w-px bg-linear-to-b from-slate-700 to-gold-500/70"
+        />
+
+        {/* ── The Engine ── */}
+        <button
+          type="button"
+          onClick={() => selectNode(ENGINE.key)}
+          aria-pressed={selected === ENGINE.key}
+          className={`relative mx-auto block max-w-xl rounded-2xl border bg-linear-to-br from-gold-500/15 to-gold-500/5 px-6 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] transition-all hover:-translate-y-px hover:shadow-[0_6px_40px_rgba(212,161,42,0.3)] ${
+            selected === ENGINE.key ? "border-gold-400" : "border-gold-500/50"
+          }`}
+        >
+          <span className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
+            <span
+              aria-hidden="true"
+              className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-500 align-[1px] animate-pulse motion-reduce:animate-none"
+            />
+            The Intelligence Engine
+          </span>
+          <span className="mt-1.5 block text-sm text-slate-400">
+            A research library that never sleeps — everything the junior mining
+            world publishes, read, organized and made searchable for you.
+          </span>
+        </button>
+
+        <div
+          aria-hidden="true"
+          className="mx-auto my-3 h-8 w-px bg-linear-to-b from-gold-500/70 to-slate-700"
+        />
+
+        {/* ── The features, grouped by what you want to do ── */}
+        <div className="relative grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 lg:gap-3.5">
+          {CLUSTERS.map((cluster) => (
+            <div key={cluster} className="flex flex-col gap-2">
+              <p className="border-b border-slate-700/60 pb-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                {cluster}
+              </p>
+              {NODES.filter((n) => n.cluster === cluster).map((n) => (
+                <button
+                  key={n.key}
+                  type="button"
+                  onClick={() => selectNode(n.key)}
+                  aria-pressed={selected === n.key}
+                  className={`rounded-xl border px-3 py-2.5 text-left text-sm font-medium text-slate-100 transition-all hover:-translate-y-px ${
+                    selected === n.key
+                      ? "border-gold-400"
+                      : n.flagship
+                        ? "border-gold-500/50"
+                        : "border-slate-700/60"
+                  } ${
+                    n.flagship
+                      ? "bg-gold-500/10 hover:bg-gold-500/15"
+                      : "bg-white/5 hover:bg-white/9 hover:border-gold-500/40"
+                  }`}
+                >
+                  {n.flagship && (
+                    <span className="mb-0.5 block font-mono text-[10px] uppercase tracking-widest text-gold-400">
+                      Flagship
+                    </span>
+                  )}
+                  {n.title}
+                  <span className="mt-0.5 block text-xs font-normal text-slate-500">
+                    {n.sub}
+                  </span>
+                </button>
+              ))}
+            </div>
           ))}
         </div>
+
+        {/* ── Detail panel ── */}
+        <div
+          aria-live="polite"
+          className="mt-5 min-h-28 rounded-lg border border-slate-700/60 border-l-2 border-l-gold-500 bg-white/4 px-5 py-4"
+        >
+          <p className="font-display font-semibold text-slate-100">
+            {active.title}
+          </p>
+          <p className="mt-1.5 text-sm text-slate-400">{active.detail}</p>
+          <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1">
+            {active.assistant && (
+              <button
+                type="button"
+                onClick={() => openAssistant()}
+                className="inline-flex min-h-11 items-center text-sm text-gold-400 hover:underline"
+              >
+                Ask the assistant now →
+              </button>
+            )}
+            {active.links.map((l) => (
+              <Link
+                key={l.href}
+                href={l.href}
+                className="inline-flex min-h-11 items-center text-sm text-gold-400 hover:underline"
+              >
+                {l.label} →
+              </Link>
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
