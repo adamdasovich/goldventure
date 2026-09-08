@@ -83,8 +83,28 @@ export default function HomeClient({
       {/* Four stacked decorative layers came off here — a grid overlay, a
           pulsing radial wash and a particle field. Depth now comes from
           spacing and scale, which is what the 2026 reference work does. */}
-      <section className="relative pt-10 md:pt-16 pb-4 md:pb-6 px-4 sm:px-6 lg:px-8 overflow-hidden">
+      <section className="relative pt-6 md:pt-8 pb-4 md:pb-6 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
+
+        {/* Socrates lives in the top-left corner under the ticker from lg up,
+            out of the content flow — the hero is just headline + CTA. Below
+            lg there is no spare gutter (320px viewports), so he stays in the
+            centred column, smaller. Same easter egg in both spots. */}
+        <button
+          onClick={handleSocratesFart}
+          className="absolute left-4 top-2 hidden cursor-pointer border-0 bg-transparent p-0 sm:left-6 lg:left-8 lg:block"
+          aria-label="Click Socrates the mascot"
+        >
+          <div className="absolute inset-0 scale-110 rounded-full bg-gold-500/10 blur-3xl"></div>
+          <Image
+            src="/images/socrates-miner.png"
+            alt="Socrates, the Junior Mining Intelligence mascot"
+            width={280}
+            height={280}
+            className={`relative h-auto w-24 opacity-90 drop-shadow-2xl transition-opacity duration-300 hover:opacity-100 ${isVibrating ? "animate-vibrate" : ""}`}
+            priority
+          />
+        </button>
 
         <div className="relative max-w-3xl mx-auto text-center">
           {BETA_FREE_ACCESS && (
@@ -105,10 +125,10 @@ export default function HomeClient({
             Junior mining research, in minutes
           </h1>
 
-          {/* Socrates mascot */}
+          {/* Socrates mascot — mobile only; from lg he sits in the corner */}
           <button
             onClick={handleSocratesFart}
-            className="relative inline-block cursor-pointer bg-transparent border-0 p-0"
+            className="relative inline-block cursor-pointer bg-transparent border-0 p-0 lg:hidden"
             aria-label="Click Socrates the mascot"
           >
             <div className="absolute inset-0 rounded-full bg-gold-500/10 blur-3xl scale-110"></div>
@@ -117,7 +137,7 @@ export default function HomeClient({
               alt="Socrates, the Junior Mining Intelligence mascot"
               width={280}
               height={280}
-              className={`relative w-32 sm:w-40 h-auto mx-auto opacity-90 hover:opacity-100 transition-opacity duration-300 drop-shadow-2xl ${isVibrating ? "animate-vibrate" : ""}`}
+              className={`relative w-20 sm:w-24 h-auto mx-auto opacity-90 hover:opacity-100 transition-opacity duration-300 drop-shadow-2xl ${isVibrating ? "animate-vibrate" : ""}`}
               priority
             />
           </button>
