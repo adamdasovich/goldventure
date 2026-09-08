@@ -185,7 +185,12 @@ class GPUOrchestrator:
     POLL_INTERVAL = 60  # Check queue every 60 seconds
     GPU_STARTUP_TIMEOUT = 300  # 5 minutes to boot
     GPU_IDLE_TIMEOUT = 300  # Destroy after 5 minutes idle
-    MAX_GPU_RUNTIME = 7200  # Force destroy after 2 hours (safety)
+    MAX_GPU_RUNTIME = 7200  # Soft cap: destroy after 2h ONLY if no job is processing
+    # Absolute ceiling: destroy even mid-job. Exists so a pathological document
+    # (or a wedged worker that still counts as 'processing') cannot bill
+    # forever; a legitimate document at ~5s/page would need ~4,000 pages to
+    # reach it.
+    MAX_GPU_RUNTIME_HARD = 21600  # 6 hours
 
     # Droplets are identified by this name prefix rather than by a DO tag.
     # Tagging at creation needs the tag:create permission, which a
@@ -206,6 +211,7 @@ class GPUOrchestrator:
 
         self.ssh_key_id = os.environ.get('DO_SSH_KEY_ID')
         self.worker_start_failures = 0  # Track consecutive worker start failures
+        self._runtime_defer_logged_at = None  # Throttle for soft-cap deferral logs
         self.MAX_WORKER_FAILURES = 3  # Destroy droplet after this many failures
         self.gpu_droplet_id: Optional[str] = None
         self.gpu_droplet_ip: Optional[str] = None
@@ -594,16 +600,42 @@ class GPUOrchestrator:
         if not self.gpu_droplet_id:
             return False  # Nothing to destroy
 
-        # Check if max runtime exceeded
-        if self.gpu_created_at:
-            runtime = (datetime.now() - self.gpu_created_at).total_seconds()
-            if runtime > self.MAX_GPU_RUNTIME:
-                logger.warning("Max GPU runtime exceeded, forcing destroy")
-                return True
-
-        # Check if queue is empty and idle timeout reached
         pending = self.get_pending_heavy_jobs()
         processing = self.get_processing_jobs()
+
+        # Runtime caps, job-aware. The 2-hour cap used to fire regardless of a
+        # job in flight: destroying mid-conversion releases the job, the retry
+        # path requeues it, and the next droplet starts the same doomed pass —
+        # a loop that burns a droplet-session per lap while never finishing.
+        # Big documents are real (Scottie's 2020 assessment report: 63 honest
+        # minutes, 2,995 chunks), so while a job is actively processing the
+        # soft cap defers — up to the hard ceiling, which preserves the
+        # runaway-cost protection the cap exists for.
+        if self.gpu_created_at:
+            runtime = (datetime.now() - self.gpu_created_at).total_seconds()
+            if runtime > self.MAX_GPU_RUNTIME_HARD:
+                logger.error(
+                    f"HARD runtime ceiling ({self.MAX_GPU_RUNTIME_HARD/3600:.0f}h) exceeded "
+                    f"with {processing} job(s) still processing — destroying anyway. "
+                    "If this recurs on the same document, it is too large for the "
+                    "pipeline and should be cancelled from /admin/document-queue."
+                )
+                return True
+            if runtime > self.MAX_GPU_RUNTIME:
+                if processing == 0:
+                    logger.warning("Max GPU runtime exceeded and no job in flight, forcing destroy")
+                    return True
+                # Defer, but say so at most every 15 minutes rather than
+                # once per 60-second poll.
+                if (self._runtime_defer_logged_at is None
+                        or (datetime.now() - self._runtime_defer_logged_at).total_seconds() > 900):
+                    logger.info(
+                        f"Runtime {runtime/3600:.1f}h exceeds the soft cap but "
+                        f"{processing} job(s) are processing — deferring destroy"
+                    )
+                    self._runtime_defer_logged_at = datetime.now()
+
+        # Check if queue is empty and idle timeout reached
 
         if pending == 0 and processing == 0:
             if self.last_job_completed_at:

@@ -2077,16 +2077,39 @@ def cleanup_stuck_jobs_task(self):
             job.save()
             scraping_fixed += 1
 
-    # Cleanup stuck DocumentProcessingJobs.
+    # Cleanup stuck DocumentProcessingJobs — droplet-aware.
     #
-    # These get their own, much longer threshold. GPU document processing is
-    # legitimately slow — Docling with OCR runs around 5 seconds per page, so a
-    # 300-page NI 43-101 takes roughly half an hour of honest work. The shared
-    # 15-minute scraping threshold was killing exactly the largest and most
-    # valuable documents mid-conversion and recording them as "Job stuck in
-    # processing state... Likely worker crash", which then looked like a worker
-    # problem rather than a timeout that was too short.
-    document_stuck_threshold = now - timedelta(minutes=90)
+    # "How long is too long" depends entirely on whether a GPU worker can
+    # exist. The orchestrator's state file says whether a droplet is up:
+    #
+    #   * No droplet -> a 'processing' job is provably orphaned (there is no
+    #     machine that could be working on it), so 15 minutes is generous.
+    #   * Droplet up -> Docling with OCR runs ~5s/page, and documents big
+    #     enough to matter exist: Scottie's 2020 assessment report ran 63
+    #     honest minutes for 2,995 chunks. The old flat 90-minute threshold
+    #     would have killed a ~1,000-page document mid-conversion, the
+    #     "stuck in processing" message is classified retryable, and the
+    #     requeue would start the same doomed pass again — a loop burning a
+    #     droplet-hour per lap. Four hours covers any document the pipeline
+    #     has seen with 4x headroom.
+    def _gpu_droplet_active(state_path='/var/run/gpu_orchestrator_state.json'):
+        try:
+            import json as _json
+            with open(state_path) as fh:
+                return bool(_json.load(fh).get('droplet_id'))
+        except Exception:
+            # Unreadable state: assume a droplet may exist and use the long
+            # threshold — the conservative direction, since the failure mode
+            # of guessing "no droplet" is killing a live job.
+            return True
+
+    if _gpu_droplet_active():
+        document_stuck_threshold = now - timedelta(hours=4)
+        stuck_reason = 'processing for {dur:.1f} minutes with a droplet up — beyond any legitimate document'
+    else:
+        document_stuck_threshold = now - timedelta(minutes=15)
+        stuck_reason = 'processing for {dur:.1f} minutes with NO GPU droplet running — worker cannot exist'
+
     stuck_processing = DocumentProcessingJob.objects.filter(
         status='processing',
         started_at__lt=document_stuck_threshold
@@ -2095,7 +2118,7 @@ def cleanup_stuck_jobs_task(self):
     processing_fixed = 0
     for job in stuck_processing:
         duration = (now - job.started_at).total_seconds() / 60
-        logger.info(f"[CLEANUP] Marking stuck DocumentProcessingJob {job.id} as failed (processing for {duration:.1f} minutes)")
+        logger.info(f"[CLEANUP] Marking stuck DocumentProcessingJob {job.id} as failed ({stuck_reason.format(dur=duration)})")
         job.status = 'failed'
         job.completed_at = now
         job.error_message = f'Job stuck in processing state for {duration:.1f} minutes. Likely worker crash or restart.'
