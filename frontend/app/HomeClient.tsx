@@ -86,49 +86,13 @@ export default function HomeClient({
       <section className="relative pt-6 md:pt-8 pb-4 md:pb-6 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
-        {/* Socrates lives in the top-left corner under the ticker from lg up,
-            out of the content flow — the hero is just headline + CTA. Below
-            lg there is no spare gutter (320px viewports), so he stays in the
-            centred column, smaller. Same easter egg in both spots. */}
-        <button
-          onClick={handleSocratesFart}
-          className="absolute left-4 top-2 hidden cursor-pointer border-0 bg-transparent p-0 sm:left-6 lg:left-8 lg:block"
-          aria-label="Click Socrates the mascot"
-        >
-          <div className="absolute inset-0 scale-110 rounded-full bg-gold-500/10 blur-3xl"></div>
-          <Image
-            src="/images/socrates-miner.png"
-            alt="Socrates, the Junior Mining Intelligence mascot"
-            width={280}
-            height={280}
-            className={`relative h-auto w-24 opacity-90 drop-shadow-2xl transition-opacity duration-300 hover:opacity-100 ${isVibrating ? "animate-vibrate" : ""}`}
-            priority
-          />
-        </button>
-
-        <div className="relative max-w-3xl mx-auto text-center">
-          {BETA_FREE_ACCESS && (
-            <div className="mb-4">
-              <span className="inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300">
-                <span
-                  className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
-                  aria-hidden="true"
-                ></span>
-                Open Beta · 100% Free
-              </span>
-              <p className="mt-2 text-sm text-slate-400">
-                Every Prospector tool, unlocked while we build.
-              </p>
-            </div>
-          )}
-          <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
-            Junior mining research, in minutes
-          </h1>
-
-          {/* Socrates mascot — mobile only; from lg he sits in the corner */}
+        {/* One composition: Socrates beside the headline and CTA, the pair
+            centred as a unit right above the map heading. Stacks on mobile,
+            where there is no width for two columns. */}
+        <div className="relative max-w-3xl mx-auto flex flex-col items-center gap-2 text-center sm:flex-row sm:justify-center sm:gap-8 sm:text-left">
           <button
             onClick={handleSocratesFart}
-            className="relative inline-block cursor-pointer bg-transparent border-0 p-0 lg:hidden"
+            className="relative shrink-0 cursor-pointer bg-transparent border-0 p-0"
             aria-label="Click Socrates the mascot"
           >
             <div className="absolute inset-0 rounded-full bg-gold-500/10 blur-3xl scale-110"></div>
@@ -137,12 +101,29 @@ export default function HomeClient({
               alt="Socrates, the Junior Mining Intelligence mascot"
               width={280}
               height={280}
-              className={`relative w-20 sm:w-24 h-auto mx-auto opacity-90 hover:opacity-100 transition-opacity duration-300 drop-shadow-2xl ${isVibrating ? "animate-vibrate" : ""}`}
+              className={`relative w-32 sm:w-40 lg:w-48 h-auto opacity-90 hover:opacity-100 transition-opacity duration-300 drop-shadow-2xl ${isVibrating ? "animate-vibrate" : ""}`}
               priority
             />
           </button>
 
-          <div className="mt-6">
+          <div className="flex flex-col items-center sm:items-start">
+            {BETA_FREE_ACCESS && (
+              <div className="mb-4">
+                <span className="inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300">
+                  <span
+                    className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
+                    aria-hidden="true"
+                  ></span>
+                  Open Beta · 100% Free
+                </span>
+                <p className="mt-2 text-sm text-slate-400">
+                  Every Prospector tool, unlocked while we build.
+                </p>
+              </div>
+            )}
+            <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
+              Junior mining research, in minutes
+            </h1>
             <Link
               href="/platform"
               className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
