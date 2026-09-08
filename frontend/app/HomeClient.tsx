@@ -86,10 +86,11 @@ export default function HomeClient({
       <section className="relative pt-6 md:pt-8 pb-4 md:pb-6 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
-        {/* One composition: Socrates beside the headline and CTA, the pair
-            centred as a unit right above the map heading. Stacks on mobile,
-            where there is no width for two columns. */}
-        <div className="relative max-w-3xl mx-auto flex flex-col items-center gap-2 text-center sm:flex-row sm:justify-center sm:gap-8 sm:text-left">
+        {/* One composition filling the zone between the ticker and the map
+            frame: Socrates on the left, vertically centred against the whole
+            text stack — badge, headline, CTA and the map section's heading —
+            which shares one left edge. Stacks centred on mobile. */}
+        <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-6 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
           <button
             onClick={handleSocratesFart}
             className="relative shrink-0 cursor-pointer bg-transparent border-0 p-0"
@@ -130,6 +131,16 @@ export default function HomeClient({
             >
               Explore the full platform map →
             </Link>
+
+            {/* The map section's heading lives in this column so it shares
+                the headline's left edge and Socrates centres against both. */}
+            <h2 className="mt-8 font-display text-xl sm:text-2xl lg:text-[1.75rem] font-semibold tracking-tight text-gold-400 text-balance italic">
+              One engine. Everything you need.
+            </h2>
+            <p className="mt-2 text-sm sm:text-base text-slate-400">
+              Every feature below draws from one database that grows every day —
+              tap any of them to see what it does.
+            </p>
           </div>
         </div>
       </section>
@@ -145,10 +156,6 @@ export default function HomeClient({
         className="pt-4 md:pt-6 pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
       >
         <div className="max-w-5xl mx-auto">
-          <SectionHeading
-            title="One engine. Everything you need."
-            description="Every feature below draws from one database that grows every day — tap any of them to see what it does."
-          />
           <PlatformMap />
         </div>
       </section>
