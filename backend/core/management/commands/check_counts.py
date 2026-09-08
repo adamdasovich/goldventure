@@ -81,8 +81,15 @@ class Command(BaseCommand):
 
         # --- source of truth -------------------------------------------------
         live_companies = Company.objects.filter(is_deleted=False).count()
-        open_financings = Financing.objects.filter(is_closed=False).count()
-        closed_financings = Financing.objects.filter(is_closed=True).count()
+        # is_deleted=False matches what every financing endpoint serves — the
+        # first soft-deleted open financing (id 350, 2026-09-08) made the
+        # unfiltered count fail three checks on an otherwise clean deploy.
+        open_financings = Financing.objects.filter(
+            is_closed=False, is_deleted=False,
+        ).count()
+        closed_financings = Financing.objects.filter(
+            is_closed=True, is_deleted=False,
+        ).count()
 
         # --- /api/platform-stats/ -------------------------------------------
         r = client.get("/api/platform-stats/")
