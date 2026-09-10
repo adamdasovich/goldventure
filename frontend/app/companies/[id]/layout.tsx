@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
 import { dedupeReleases } from "@/lib/newsReleases";
+import { companyDescription, companyTitle } from "@/lib/companySeo";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -43,29 +44,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const canonicalPath = companyHref(company);
     const canonicalUrl = `https://juniorminingintelligence.com${canonicalPath}`;
 
-    // Metal-aware copy — pull commodities from flagship projects if available.
-    const commodities: string[] = Array.isArray(company.projects)
-      ? Array.from(
-          new Set(
-            company.projects
-              .map((p: any) => (p.primary_commodity || "").toLowerCase())
-              .filter(Boolean),
-          ),
-        )
-      : [];
-    const primaryCommodity = commodities[0] || "mineral";
-    const commodityLabel =
-      primaryCommodity.charAt(0).toUpperCase() + primaryCommodity.slice(1);
-
-    // Keep title under ~60 chars: "{name} ({ticker}) | Junior Mining"
-    // appended automatically by root layout's title.template.
-    const tickerSuffix = company.ticker_symbol
-      ? ` (${company.ticker_symbol})`
-      : "";
-    const title = `${company.name}${tickerSuffix} — ${commodityLabel} Exploration`;
-    const description = company.description
-      ? `${company.description.substring(0, 155)}...`
-      : `${company.name}${company.exchange ? ` (${company.exchange.toUpperCase()}: ${company.ticker_symbol})` : ""} — ${commodityLabel.toLowerCase()} exploration company. Projects, resource estimates, financings, and news.`;
+    // Title/description templates live in lib/companySeo.ts — see the note
+    // there on why they lead with "TSXV: GQC" and the words stock/news/projects.
+    // `absolute` keeps the root "| Junior Mining Intelligence" template off:
+    // the ticker line already spends the width a SERP title gets.
+    const title = companyTitle(company);
+    const description = companyDescription(company);
 
     // Thin profiles (no real description or zero projects) read as soft-404s to
     // Google. Keep them reachable for users but out of the index — this is the
@@ -81,7 +65,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const isThin = !company.description || projectCount === 0;
 
     return {
-      title,
+      title: { absolute: title },
       description,
       ...(isThin && { robots: { index: false, follow: true } }),
       openGraph: {
