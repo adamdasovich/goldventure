@@ -74,7 +74,9 @@ const MAX_TITLE = 70;
 
 export function exchangeLabel(exchange?: string | null): string {
   const key = (exchange || "").trim().toLowerCase();
-  if (!key) return "";
+  // "other" is the catch-all choice for exchanges the model does not list
+  // (NYSE American, for one); it is not a label a reader should ever see.
+  if (!key || key === "other") return "";
   return EXCHANGE_LABELS[key] || key.toUpperCase();
 }
 
