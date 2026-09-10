@@ -3,6 +3,7 @@ import CompanyDetailClient from "./CompanyDetailClient";
 import CompanyProfileContent from "./CompanyProfileContent";
 import { parseCompanyIdParam } from "@/lib/companyUrl";
 import { dedupeReleases } from "@/lib/newsReleases";
+import { relatedCompanies } from "@/lib/relatedCompanies";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -105,6 +106,14 @@ export default async function CompanyDetailPage({ params }: Props) {
     }
   }
 
+  // Same-commodity neighbours (lib/relatedCompanies.ts). Cached like the
+  // other fetches; a failure yields an empty list, never a broken page.
+  const related = await relatedCompanies({
+    ...company,
+    id: numericId,
+    projects: projectList,
+  });
+
   // BreadcrumbList + NewsArticle JSON-LD are emitted from layout.tsx —
   // see comment there for the Next.js 16 RSC streaming caveat.
 
@@ -123,6 +132,7 @@ export default async function CompanyDetailPage({ params }: Props) {
         company={company}
         projects={projectList}
         news={news}
+        related={related}
       />
     </>
   );

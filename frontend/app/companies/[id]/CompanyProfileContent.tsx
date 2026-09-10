@@ -1,4 +1,8 @@
 import Link from "next/link";
+import { companyHref } from "@/lib/companyUrl";
+import { hasTermPage } from "@/lib/glossaryTermExtras";
+import { tickerLine } from "@/lib/companySeo";
+import type { RelatedCompanies } from "@/lib/relatedCompanies";
 
 /**
  * Server-rendered reference section for a company profile.
@@ -84,6 +88,102 @@ const FACET_SLUGS: Record<string, string> = {
   graphite: "graphite",
   ree: "rare-earths",
 };
+
+/**
+ * Glossary terms a reader of this profile is likely to need, chosen from what
+ * the page actually shows: financings bring private placements and warrants,
+ * resources bring the resource categories, and each commodity brings its own
+ * vocabulary. Every anchor is checked against hasTermPage so a link never
+ * lands on a term that only lives on a category page.
+ */
+const COMMODITY_TERMS: Record<string, string[]> = {
+  gold: ["grade-g-t", "orogenic-gold", "cut-off-grade"],
+  silver: ["silver-grade-g-t", "silver-ounce-equivalent-ageq", "epithermal-silver-deposit"],
+  copper: ["porphyry-copper-deposit", "copper-equivalent-cueq"],
+  lithium: ["spodumene", "lithium-brine", "battery-grade-lithium"],
+  nickel: ["class-1-nickel", "nickel-sulphate"],
+  uranium: ["uranium-u3o8"],
+  cobalt: ["cobalt-sulphate", "cobalt-hydroxide"],
+  graphite: ["graphite-natural-vs-synthetic"],
+  ree: ["ree-rare-earth-elements", "ndpr-oxide", "magnetic-rare-earths"],
+  zinc: ["polymetallic-deposit", "base-metals"],
+  tungsten: ["tungsten", "critical-minerals"],
+  antimony: ["antimony", "critical-minerals"],
+  vanadium: ["vanadium"],
+  molybdenum: ["molybdenum"],
+  pgm: ["precious-metals-basket"],
+};
+
+const TERM_LABELS: Record<string, string> = {
+  "ni-43-101": "NI 43-101",
+  "junior-mining-company": "Junior mining company",
+  "tsxv-tsx-venture-exchange": "TSX Venture Exchange",
+  "private-placement": "Private placement",
+  warrant: "Warrant",
+  "flow-through-shares": "Flow-through shares",
+  "mineral-resource": "Mineral resource",
+  "inferred-resource": "Inferred resource",
+  "indicated-resource": "Indicated resource",
+  "grade-g-t": "Grade (g/t)",
+  "orogenic-gold": "Orogenic gold",
+  "cut-off-grade": "Cut-off grade",
+  "silver-grade-g-t": "Silver grade (g/t)",
+  "silver-ounce-equivalent-ageq": "Silver-equivalent (AgEq)",
+  "epithermal-silver-deposit": "Epithermal silver deposit",
+  "porphyry-copper-deposit": "Porphyry copper deposit",
+  "copper-equivalent-cueq": "Copper-equivalent (CuEq)",
+  spodumene: "Spodumene",
+  "lithium-brine": "Lithium brine",
+  "battery-grade-lithium": "Battery-grade lithium",
+  "class-1-nickel": "Class 1 nickel",
+  "nickel-sulphate": "Nickel sulphate",
+  "uranium-u3o8": "Uranium (U3O8)",
+  "cobalt-sulphate": "Cobalt sulphate",
+  "cobalt-hydroxide": "Cobalt hydroxide",
+  "graphite-natural-vs-synthetic": "Natural vs synthetic graphite",
+  "ree-rare-earth-elements": "Rare earth elements",
+  "ndpr-oxide": "NdPr oxide",
+  "magnetic-rare-earths": "Magnetic rare earths",
+  "polymetallic-deposit": "Polymetallic deposit",
+  "base-metals": "Base metals",
+  tungsten: "Tungsten",
+  "critical-minerals": "Critical minerals",
+  antimony: "Antimony",
+  vanadium: "Vanadium",
+  molybdenum: "Molybdenum",
+  "precious-metals-basket": "Precious metals basket",
+};
+
+function glossaryTerms(
+  company: Company,
+  projects: Project[],
+  financings: Financing[],
+  commodities: string[],
+): { anchor: string; label: string }[] {
+  const anchors: string[] = ["ni-43-101", "junior-mining-company"];
+  if ((company.exchange || "").toLowerCase() === "tsxv")
+    anchors.push("tsxv-tsx-venture-exchange");
+  if (financings.length) {
+    anchors.push("private-placement");
+    if (financings.some((f) => f.has_warrants)) anchors.push("warrant");
+    if (financings.some((f) => /flow/i.test(f.financing_type || "")))
+      anchors.push("flow-through-shares");
+  }
+  if (projects.some((p) => (p.resource_count ?? 0) > 0))
+    anchors.push("mineral-resource", "inferred-resource", "indicated-resource");
+  for (const c of commodities.slice(0, 2))
+    anchors.push(...(COMMODITY_TERMS[c] || []));
+
+  const seen = new Set<string>();
+  const out: { anchor: string; label: string }[] = [];
+  for (const anchor of anchors) {
+    if (seen.has(anchor) || !hasTermPage(anchor)) continue;
+    seen.add(anchor);
+    out.push({ anchor, label: TERM_LABELS[anchor] || anchor.replace(/-/g, " ") });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
 
 function titleCase(s?: string | null) {
   if (!s) return "";
@@ -230,10 +330,12 @@ export default function CompanyProfileContent({
   company,
   projects,
   news,
+  related,
 }: {
   company: Company;
   projects: Project[];
   news: NewsItem[];
+  related?: RelatedCompanies;
 }) {
   const financings = company.financings || [];
   const summary = buildSummary(company, projects, financings, news);
@@ -277,6 +379,12 @@ export default function CompanyProfileContent({
   if (hq) facts.push(["Head office", hq]);
   if (financings.length)
     facts.push(["Financings on record", String(financings.length)]);
+
+  const terms = glossaryTerms(company, projects, financings, commodities);
+  const peers = related?.companies || [];
+  const peerHeading = related?.commodity
+    ? `More ${titleCase(related.commodity)} companies`
+    : "More junior mining companies";
 
   const recentNews = news
     .filter((n) => n.title)
@@ -526,6 +634,50 @@ export default function CompanyProfileContent({
               Reading an NI 43-101 →
             </Link>
           </div>
+          {peers.length > 0 && (
+            <div className="mt-8">
+              <h3 className="text-lg font-semibold text-slate-200 mb-3">
+                {peerHeading}
+              </h3>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 text-sm">
+                {peers.map((c) => {
+                  const line = tickerLine(c);
+                  return (
+                    <li key={c.id}>
+                      <Link
+                        href={companyHref(c)}
+                        className="text-gold-300 hover:underline"
+                      >
+                        {c.name}
+                      </Link>
+                      {line && (
+                        <span className="text-slate-500"> · {line}</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {terms.length > 0 && (
+            <div className="mt-8">
+              <h3 className="text-lg font-semibold text-slate-200 mb-3">
+                Terms used on this page
+              </h3>
+              <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                {terms.map((t) => (
+                  <li key={t.anchor}>
+                    <Link
+                      href={`/glossary/${t.anchor}`}
+                      className="text-slate-300 hover:text-gold-300 hover:underline"
+                    >
+                      {t.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {company.website && (
             <p className="text-slate-400 text-sm mt-5">
               Company website:{" "}
