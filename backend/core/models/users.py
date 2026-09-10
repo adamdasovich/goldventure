@@ -66,6 +66,9 @@ class Company(models.Model):
         ('otc', 'OTC'),
         ('asx', 'ASX'),
         ('aim', 'AIM London'),
+        ('nyse', 'NYSE'),
+        ('nyse_american', 'NYSE American'),
+        ('nasdaq', 'NASDAQ'),
         ('other', 'Other'),
     ]
 

@@ -47,6 +47,9 @@ SUFFIX = {
     'asx': '.AX',
     'aim': '.L',
     'otc': '',
+    'nyse': '',
+    'nyse_american': '',
+    'nasdaq': '',
     'other': '',
 }
 

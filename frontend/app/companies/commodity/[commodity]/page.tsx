@@ -1,3 +1,4 @@
+import { exchangeLabel } from "@/lib/companySeo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -198,7 +199,7 @@ export default async function CommodityFacetPage({ params }: Props) {
                     {c.ticker_symbol && (
                       <span className="text-xs px-2 py-1 rounded bg-slate-700/50 text-gold-400 whitespace-nowrap">
                         {c.exchange
-                          ? `${c.exchange.toUpperCase()}: ${c.ticker_symbol}`
+                          ? `${exchangeLabel(c.exchange)}: ${c.ticker_symbol}`
                           : c.ticker_symbol}
                       </span>
                     )}

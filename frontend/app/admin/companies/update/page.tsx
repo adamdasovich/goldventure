@@ -1,5 +1,6 @@
 "use client";
 
+import { exchangeLabel } from "@/lib/companySeo";
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
@@ -270,7 +271,7 @@ export default function UpdateCompanyPage() {
                       <p className="text-slate-400 text-sm">
                         {company.ticker_symbol && `${company.ticker_symbol}`}
                         {company.exchange &&
-                          ` (${company.exchange.toUpperCase()})`}
+                          ` (${exchangeLabel(company.exchange)})`}
                       </p>
                     </div>
                     <div className="text-right">
@@ -318,7 +319,7 @@ export default function UpdateCompanyPage() {
                 <p className="text-slate-200">
                   {selectedCompany.ticker_symbol || "N/A"}
                   {selectedCompany.exchange &&
-                    ` (${selectedCompany.exchange.toUpperCase()})`}
+                    ` (${exchangeLabel(selectedCompany.exchange)})`}
                 </p>
               </div>
               <div className="col-span-2">

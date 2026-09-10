@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
 import { hasTermPage } from "@/lib/glossaryTermExtras";
-import { tickerLine } from "@/lib/companySeo";
+import { exchangeLabel, tickerLine } from "@/lib/companySeo";
 import type { RelatedCompanies } from "@/lib/relatedCompanies";
 
 /**
@@ -299,7 +299,7 @@ function buildSummary(
   const out: string[] = [];
   const listed =
     company.ticker_symbol && company.exchange
-      ? `${company.exchange.toUpperCase()}: ${company.ticker_symbol}`
+      ? `${exchangeLabel(company.exchange)}: ${company.ticker_symbol}`
       : null;
 
   const commodities = Array.from(
@@ -423,7 +423,7 @@ export default function CompanyProfileContent({
     facts.push([
       "Listing",
       company.exchange
-        ? `${company.exchange.toUpperCase()}: ${company.ticker_symbol}`
+        ? `${exchangeLabel(company.exchange)}: ${company.ticker_symbol}`
         : company.ticker_symbol,
     ]);
   const mc = fmtMoney(company.market_cap_usd);

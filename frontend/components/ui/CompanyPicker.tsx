@@ -1,5 +1,6 @@
 "use client";
 
+import { exchangeLabel } from "@/lib/companySeo";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export interface PickableCompany {
@@ -192,7 +193,7 @@ export default function CompanyPicker({
                 {c.ticker && (
                   <span className="ml-auto text-xs text-slate-500 shrink-0">
                     {c.ticker}
-                    {c.exchange ? ` · ${c.exchange.toUpperCase()}` : ""}
+                    {c.exchange ? ` · ${exchangeLabel(c.exchange)}` : ""}
                   </span>
                 )}
               </button>

@@ -708,6 +708,11 @@ class Command(BaseCommand):
             'OTC': 'otc',
             'ASX': 'asx',
             'AIM': 'aim',
+            'NYSE': 'nyse',
+            'NYSE AMERICAN': 'nyse_american',
+            'NYSE-AMERICAN': 'nyse_american',
+            'NYSE MKT': 'nyse_american',
+            'NASDAQ': 'nasdaq',
         }
         if company_data.get('exchange'):
             exchange_upper = company_data['exchange'].upper()

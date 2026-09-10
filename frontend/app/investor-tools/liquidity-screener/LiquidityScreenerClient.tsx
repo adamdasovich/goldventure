@@ -1,5 +1,6 @@
 "use client";
 
+import { exchangeLabel } from "@/lib/companySeo";
 import { useEffect, useMemo, useState } from "react";
 import ExportButton from "@/components/ui/ExportButton";
 import EmptyState from "@/components/ui/EmptyState";
@@ -287,7 +288,7 @@ export default function LiquidityScreenerClient() {
                               <div className="text-xs text-slate-500">
                                 {r.ticker}
                                 {r.exchange
-                                  ? ` · ${r.exchange.toUpperCase()}`
+                                  ? ` · ${exchangeLabel(r.exchange)}`
                                   : ""}
                               </div>
                             </td>

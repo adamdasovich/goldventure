@@ -721,6 +721,9 @@ def _create_or_update_company(data: dict, source_url: str, update_existing: bool
     exchange_map = {
         'TSX': 'tsx', 'TSXV': 'tsxv', 'TSX-V': 'tsxv',
         'CSE': 'cse', 'OTC': 'otc', 'ASX': 'asx', 'AIM': 'aim',
+        'NYSE': 'nyse', 'NYSE AMERICAN': 'nyse_american',
+        'NYSE-AMERICAN': 'nyse_american', 'NYSE MKT': 'nyse_american',
+        'NASDAQ': 'nasdaq',
     }
     if company_data.get('exchange'):
         fields['exchange'] = exchange_map.get(company_data['exchange'].upper(), 'other')

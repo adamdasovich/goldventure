@@ -44,6 +44,7 @@ const EXCHANGE_LABELS: Record<string, string> = {
   otcqb: "OTCQB",
   otcqx: "OTCQX",
   nyse: "NYSE",
+  nyse_american: "NYSE American",
   nasdaq: "NASDAQ",
 };
 

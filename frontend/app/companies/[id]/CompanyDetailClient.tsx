@@ -1,5 +1,6 @@
 "use client";
 
+import { exchangeLabel } from "@/lib/companySeo";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -1188,7 +1189,7 @@ export default function CompanyDetailClient({
                     </h1>
                     {/* Ticker & Exchange Info */}
                     <span className="text-xl font-mono text-gold-400 font-semibold">
-                      {company.exchange.toUpperCase()}:{company.ticker_symbol}
+                      {exchangeLabel(company.exchange)}:{company.ticker_symbol}
                     </span>
                     <WatchButton
                       companyId={company.id}
