@@ -98,6 +98,15 @@ const NODES: MapNode[] = [
     ],
   },
   {
+    key: "closed",
+    cluster: "Invest",
+    title: "Closed Financings Archive",
+    sub: "Every closed deal, with terms",
+    detail:
+      "Every deal that has closed across the sector, with terms, warrants and who participated.",
+    links: [{ href: "/closed-financings", label: "Browse the archive" }],
+  },
+  {
     key: "exchange",
     cluster: "Invest",
     title: "Prospector's Exchange",
