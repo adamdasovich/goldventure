@@ -24,6 +24,9 @@ type SeoProject = {
 
 export type SeoCompany = {
   name: string;
+  /** "public" | "private". Only trusted in the negative: several listed
+   *  companies are stored as private, so a ticker always wins over it. */
+  status?: string | null;
   ticker_symbol?: string | null;
   exchange?: string | null;
   description?: string | null;
@@ -62,6 +65,10 @@ const COMMODITY_LABELS: Record<string, string> = {
   "rare earths": "rare earths",
 };
 
+// Values that were typed into the ticker field in place of a ticker.
+const TICKER_PLACEHOLDERS = new Set(["unknown", "n/a", "na", "none", "tbd", "tba", "pending", "private", "-"]);
+const TICKER_SHAPE = /^[A-Z0-9][A-Z0-9.-]{0,9}$/;
+
 const MAX_DESCRIPTION = 160;
 const MAX_TITLE = 70;
 
@@ -74,7 +81,8 @@ export function exchangeLabel(exchange?: string | null): string {
 /** Ticker as it should read next to its exchange: "MMA.V" on TSXV → "MMA". */
 export function displayTicker(company: SeoCompany): string {
   let ticker = (company.ticker_symbol || "").trim().toUpperCase();
-  if (!ticker) return "";
+  if (!ticker || TICKER_PLACEHOLDERS.has(ticker.toLowerCase()) || !TICKER_SHAPE.test(ticker))
+    return "";
   const key = (company.exchange || "").trim().toLowerCase();
   for (const suffix of EXCHANGE_TICKER_SUFFIXES[key] || []) {
     if (ticker.endsWith(suffix) && ticker.length > suffix.length) {
@@ -108,6 +116,11 @@ export function primaryCommodity(company: SeoCompany): string {
     return COMMODITY_LABELS[raw] || raw;
   }
   return "";
+}
+
+/** Private with no ticker: no listing to describe, so say so. */
+export function isPrivate(company: SeoCompany): boolean {
+  return (company.status || "").trim().toLowerCase() === "private" && !displayTicker(company);
 }
 
 function capitalize(word: string): string {
@@ -145,7 +158,12 @@ export function companyTitle(company: SeoCompany): string {
     return `${name} (${ticker}) Stock & News`;
   }
   const commodity = primaryCommodity(company);
-  const kind = commodity ? `${capitalize(commodity)} Exploration` : "Mineral Exploration";
+  const priv = isPrivate(company);
+  const kind = commodity
+    ? `${priv ? "Private " : ""}${capitalize(commodity)} Exploration`
+    : priv
+      ? "Private Exploration"
+      : "Mineral Exploration";
   const full = `${name} — ${kind} Company: News & Projects`;
   return full.length <= MAX_TITLE ? full : `${name} — ${kind} Company`;
 }
@@ -157,8 +175,8 @@ export function companyDescription(company: SeoCompany): string {
   // Short lead and tail on purpose: the project names are what make the
   // snippet unique, and they only fit if the boilerplate around them is lean.
   const lead = `${name}${ticker ? ` (${ticker})` : ""} is a ${
-    commodity ? `${commodity} mining` : "mineral exploration"
-  } company`;
+    isPrivate(company) ? "privately held " : ""
+  }${commodity ? `${commodity} mining` : "mineral exploration"} company`;
   const tail = " News releases, financings & NI 43-101 reports.";
 
   // Project names give each snippet something no other profile has. Drop
