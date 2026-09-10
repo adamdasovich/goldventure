@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
   Briefcase,
   Award,
@@ -214,10 +215,15 @@ export default function FinancialHub() {
             const isLocked = module.status === 'locked';
 
             return (
-              <button
+              // A real anchor: the cards used to be buttons that pushed the
+              // router, which left crawlers with no path into any sub-page.
+              <Link
                 key={module.id}
-                onClick={() => !isLocked && router.push(module.href)}
-                disabled={isLocked}
+                href={module.href}
+                aria-disabled={isLocked}
+                onClick={(e) => {
+                  if (isLocked) e.preventDefault();
+                }}
                 className={`
                   group relative p-6 backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl
                   transition-all duration-300
@@ -262,7 +268,7 @@ export default function FinancialHub() {
                     </>
                   )}
                 </div>
-              </button>
+              </Link>
             );
           })}
         </div>

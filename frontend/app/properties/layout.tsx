@@ -18,7 +18,7 @@ export const metadata: Metadata = {
     "placer claims",
   ],
   openGraph: {
-    title: "Prospector's Property Exchange | Junior Gold Mining Intelligence",
+    title: "Prospector's Property Exchange | Junior Mining Intelligence",
     description:
       "Browse and list mineral claims, exploration properties, and mining projects. Free listings for prospectors.",
     url: "https://juniorminingintelligence.com/properties",

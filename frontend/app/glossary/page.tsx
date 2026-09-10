@@ -130,7 +130,7 @@ const fallbackGlossaryTerms: GlossaryTerm[] = [
       "An exploration or development-stage mining company focused on discovering and developing new mineral deposits. Junior miners typically have market capitalizations under $500 million, limited production or revenue, and rely on equity financing for exploration programs. They carry higher risk but offer significant upside potential.",
     category: "finance",
     relatedLinks: [
-      { text: "Browse Junior Gold Mining Companies", url: "/companies" },
+      { text: "Browse Junior Mining Companies", url: "/companies" },
     ],
   },
   {
@@ -591,7 +591,7 @@ export default function GlossaryPage() {
   const schemaMarkup = {
     "@context": "https://schema.org",
     "@type": "DefinedTermSet",
-    name: "Junior Gold Mining Industry Glossary",
+    name: "Junior Mining Glossary",
     description:
       "Comprehensive glossary of technical terms, standards, and definitions used in junior gold mining, mineral exploration, NI 43-101 standards, TSXV listings, and mining investment. Essential resource for understanding mining terminology.",
     url: "https://juniorminingintelligence.com/glossary",
@@ -599,10 +599,10 @@ export default function GlossaryPage() {
     dateModified: new Date().toISOString().split("T")[0],
     publisher: {
       "@type": "Organization",
-      name: "Junior Gold Mining Intelligence",
+      name: "Junior Mining Intelligence",
       url: "https://juniorminingintelligence.com",
       description:
-        "Junior gold mining data, stock intelligence, and industry analysis platform",
+        "Junior mining data, stock intelligence, and industry analysis platform",
     },
     about: [
       {
@@ -629,7 +629,7 @@ export default function GlossaryPage() {
       "@id": `https://juniorminingintelligence.com/glossary#${term.term.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
       name: term.term,
       description: term.definition,
-      inDefinedTermSet: "Junior Gold Mining Industry Glossary",
+      inDefinedTermSet: "Junior Mining Glossary",
       termCode: term.category,
       ...(term.keywords && {
         alternateName: term.keywords
@@ -658,7 +658,7 @@ export default function GlossaryPage() {
             <div className="flex items-start justify-between gap-4 mb-4">
               <div className="flex-1">
                 <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold text-gold-400 mb-4 tracking-tight italic">
-                  Junior Gold Mining Glossary
+                  Junior Mining Glossary
                 </h1>
               </div>
               <Button

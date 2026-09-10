@@ -15,7 +15,7 @@ export const metadata: Metadata = {
     'Canadian mining investment'
   ],
   openGraph: {
-    title: 'Financial Hub | Junior Gold Mining Intelligence',
+    title: 'Financial Hub | Junior Mining Intelligence',
     description: 'Access financing rounds, private placements, and investment opportunities in junior mining companies.',
     url: 'https://juniorminingintelligence.com/financial-hub',
     type: 'website',
