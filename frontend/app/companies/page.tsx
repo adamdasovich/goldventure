@@ -2,6 +2,26 @@ import CompaniesClient from "./CompaniesClient";
 import CompanyDirectoryIndex from "./CompanyDirectoryIndex";
 import { fetchSignupOffer } from "@/lib/signupOffer";
 
+// Home > Companies, for the directory page only (see layout.tsx).
+const breadcrumbJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    {
+      "@type": "ListItem",
+      position: 1,
+      name: "Home",
+      item: "https://juniorminingintelligence.com",
+    },
+    {
+      "@type": "ListItem",
+      position: 2,
+      name: "Companies",
+      item: "https://juniorminingintelligence.com/companies",
+    },
+  ],
+};
+
 const API_BASE_URL =
   process.env.API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
@@ -30,6 +50,10 @@ export default async function CompaniesPage() {
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+      />
       <CompaniesClient
         initialCompanies={initialCompanies}
         initialTotalCount={initialTotalCount}

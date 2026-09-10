@@ -50,37 +50,13 @@ export const metadata: Metadata = {
   },
 };
 
-const breadcrumbJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "BreadcrumbList",
-  itemListElement: [
-    {
-      "@type": "ListItem",
-      position: 1,
-      name: "Home",
-      item: "https://juniorminingintelligence.com",
-    },
-    {
-      "@type": "ListItem",
-      position: 2,
-      name: "Companies",
-      item: "https://juniorminingintelligence.com/companies",
-    },
-  ],
-};
-
 export default function CompaniesLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
-      />
-      {children}
-    </>
-  );
+  // No breadcrumb here: a layout wraps every profile and commodity page too,
+  // and each of those emits its own full trail. The directory trail lives in
+  // page.tsx, where it applies to exactly one URL.
+  return children;
 }
