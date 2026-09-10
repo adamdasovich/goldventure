@@ -107,8 +107,28 @@ class ResourceEstimateViewSet(viewsets.ModelViewSet):
         return [IsAuthenticated()]
 
     def get_queryset(self):
-        """Optimize queries with select_related for project FK"""
-        return ResourceEstimate.objects.select_related('project', 'project__company').all()
+        """Resource estimates, optionally narrowed to one project or company.
+
+        Both filters are ids. Until these existed every caller received all
+        378 rows regardless of query string, and the company profile could
+        not render a resource table without downloading the whole table.
+        A non-numeric id is ignored rather than raised, because get_queryset
+        also serves the detail route.
+        """
+        queryset = ResourceEstimate.objects.select_related(
+            'project', 'project__company'
+        )
+        params = self.request.query_params
+
+        project_id = (params.get('project') or '').strip()
+        if project_id.isdigit():
+            queryset = queryset.filter(project_id=int(project_id))
+
+        company_id = (params.get('company') or '').strip()
+        if company_id.isdigit():
+            queryset = queryset.filter(project__company_id=int(company_id))
+
+        return queryset.order_by('project__name', '-effective_date', 'category')
 
 
 

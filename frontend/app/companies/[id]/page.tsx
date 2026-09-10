@@ -66,8 +66,9 @@ export default async function CompanyDetailPage({ params }: Props) {
   let companyRes: Response;
   let projectsRes: Response;
   let newsRes: Response | null = null;
+  let resourcesRes: Response | null = null;
   try {
-    [companyRes, projectsRes, newsRes] = await Promise.all([
+    [companyRes, projectsRes, newsRes, resourcesRes] = await Promise.all([
       fetch(`${API_BASE_URL}/companies/${numericId}/`, {
         next: { revalidate: 3600 },
       }),
@@ -75,6 +76,9 @@ export default async function CompanyDetailPage({ params }: Props) {
         next: { revalidate: 3600 },
       }),
       fetch(`${API_BASE_URL}/companies/${numericId}/news-releases/`, {
+        next: { revalidate: 3600 },
+      }),
+      fetch(`${API_BASE_URL}/resources/?company=${numericId}&page_size=200`, {
         next: { revalidate: 3600 },
       }),
     ]);
@@ -106,6 +110,18 @@ export default async function CompanyDetailPage({ params }: Props) {
     }
   }
 
+  // Resource estimates across the company's projects. Empty for the ~75%
+  // of companies without one on file; the section simply does not render.
+  let resources: any[] = [];
+  if (resourcesRes?.ok) {
+    try {
+      const payload = await resourcesRes.json();
+      resources = Array.isArray(payload) ? payload : payload.results || [];
+    } catch {
+      resources = [];
+    }
+  }
+
   // Same-commodity neighbours (lib/relatedCompanies.ts). Cached like the
   // other fetches; a failure yields an empty list, never a broken page.
   const related = await relatedCompanies({
@@ -132,6 +148,7 @@ export default async function CompanyDetailPage({ params }: Props) {
         company={company}
         projects={projectList}
         news={news}
+        resources={resources}
         related={related}
       />
     </>

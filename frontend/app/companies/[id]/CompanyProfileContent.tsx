@@ -50,9 +50,26 @@ type NewsItem = {
   release_type?: string | null;
 };
 
+type ResourceRow = {
+  id: number;
+  project: number;
+  project_name?: string | null;
+  category?: string | null;
+  standard?: string | null;
+  tonnes?: string | number | null;
+  gold_grade_gpt?: string | number | null;
+  gold_ounces?: string | number | null;
+  silver_grade_gpt?: string | number | null;
+  silver_ounces?: string | number | null;
+  copper_grade_pct?: string | number | null;
+  effective_date?: string | null;
+  report_url?: string | null;
+};
+
 type Company = {
   id: number;
   name: string;
+  shares_outstanding?: number | string | null;
   slug?: string | null;
   ticker_symbol?: string | null;
   exchange?: string | null;
@@ -63,6 +80,48 @@ type Company = {
   website?: string | null;
   financings?: Financing[];
 };
+
+const CATEGORY_LABELS: Record<string, string> = {
+  proven: "Proven reserve",
+  probable: "Probable reserve",
+  measured: "Measured",
+  mni: "Measured & indicated",
+  indicated: "Indicated",
+  inferred: "Inferred",
+};
+const CATEGORY_ORDER = ["proven", "probable", "measured", "mni", "indicated", "inferred"];
+
+const STANDARD_LABELS: Record<string, string> = {
+  ni43101: "NI 43-101",
+  jorc: "JORC",
+  samrec: "SAMREC",
+};
+
+function num(v?: string | number | null): number | null {
+  const n = typeof v === "string" ? parseFloat(v) : v;
+  return n === null || n === undefined || Number.isNaN(n) ? null : n;
+}
+
+/** 24,000,000 → "24.0 Mt"; 850,000 → "850 kt"; ounces → "1.2 Moz" / "450 koz". */
+function fmtTonnes(v?: string | number | null) {
+  const n = num(v);
+  if (n === null || n <= 0) return null;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)} Mt`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)} kt`;
+  return `${Math.round(n)} t`;
+}
+function fmtOunces(v?: string | number | null) {
+  const n = num(v);
+  if (n === null || n <= 0) return null;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)} Moz`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)} koz`;
+  return `${Math.round(n)} oz`;
+}
+function fmtGrade(v?: string | number | null, unit = "g/t") {
+  const n = num(v);
+  if (n === null || n <= 0) return null;
+  return `${n >= 10 ? n.toFixed(1) : n.toFixed(2)} ${unit}`;
+}
 
 const STAGE_LABELS: Record<string, string> = {
   early_exploration: "early exploration",
@@ -330,11 +389,13 @@ export default function CompanyProfileContent({
   company,
   projects,
   news,
+  resources = [],
   related,
 }: {
   company: Company;
   projects: Project[];
   news: NewsItem[];
+  resources?: ResourceRow[];
   related?: RelatedCompanies;
 }) {
   const financings = company.financings || [];
@@ -367,6 +428,14 @@ export default function CompanyProfileContent({
     ]);
   const mc = fmtMoney(company.market_cap_usd);
   if (mc) facts.push(["Market capitalisation", mc]);
+  const shares = num(company.shares_outstanding);
+  if (shares && shares > 0)
+    facts.push([
+      "Shares outstanding",
+      shares >= 1_000_000
+        ? `${(shares / 1_000_000).toFixed(1)}M`
+        : shares.toLocaleString("en-US"),
+    ]);
   if (projects.length)
     facts.push(["Projects on file", String(projects.length)]);
   if (commodities.length)
@@ -379,6 +448,24 @@ export default function CompanyProfileContent({
   if (hq) facts.push(["Head office", hq]);
   if (financings.length)
     facts.push(["Financings on record", String(financings.length)]);
+
+  // Resource rows in display order: by project, reserves before resources,
+  // then confidence. Columns only appear when at least one row fills them.
+  const resourceRows = resources
+    .filter((r) => num(r.tonnes))
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.project_name || "").localeCompare(b.project_name || "") ||
+        CATEGORY_ORDER.indexOf(a.category || "") -
+          CATEGORY_ORDER.indexOf(b.category || "") ||
+        ((a.effective_date || "") < (b.effective_date || "") ? 1 : -1),
+    )
+    .slice(0, 24);
+  const showGold = resourceRows.some((r) => num(r.gold_grade_gpt) || num(r.gold_ounces));
+  const showSilver = resourceRows.some((r) => num(r.silver_grade_gpt) || num(r.silver_ounces));
+  const showCopper = resourceRows.some((r) => num(r.copper_grade_pct));
+  const resourceProjects = new Set(resourceRows.map((r) => r.project_name || r.project));
 
   const terms = glossaryTerms(company, projects, financings, commodities);
   const peers = related?.companies || [];
@@ -491,6 +578,115 @@ export default function CompanyProfileContent({
                 </tbody>
               </table>
             </div>
+          </section>
+        )}
+
+        {/* ---------- resource estimates ---------- */}
+        {resourceRows.length > 0 && (
+          <section id="resource-estimates">
+            <h2 className="text-2xl font-bold text-gold-400 mb-4">
+              Mineral resource estimates
+            </h2>
+            <p className="text-slate-400 text-sm mb-4">
+              {resourceRows.length} reported estimate
+              {resourceRows.length === 1 ? "" : "s"} across{" "}
+              {resourceProjects.size} project
+              {resourceProjects.size === 1 ? "" : "s"}. Categories are as
+              disclosed by the company; inferred material carries the lowest
+              confidence and cannot support a reserve.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border border-slate-700 rounded-lg overflow-hidden">
+                <thead>
+                  <tr className="bg-slate-800/60 text-slate-400">
+                    <th className="text-left font-medium px-4 py-2.5">Project</th>
+                    <th className="text-left font-medium px-4 py-2.5">Category</th>
+                    <th className="text-right font-medium px-4 py-2.5">Tonnes</th>
+                    {showGold && (
+                      <>
+                        <th className="text-right font-medium px-4 py-2.5">Au g/t</th>
+                        <th className="text-right font-medium px-4 py-2.5">Au oz</th>
+                      </>
+                    )}
+                    {showSilver && (
+                      <>
+                        <th className="text-right font-medium px-4 py-2.5">Ag g/t</th>
+                        <th className="text-right font-medium px-4 py-2.5">Ag oz</th>
+                      </>
+                    )}
+                    {showCopper && (
+                      <th className="text-right font-medium px-4 py-2.5">Cu %</th>
+                    )}
+                    <th className="text-left font-medium px-4 py-2.5">Effective</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {resourceRows.map((r) => (
+                    <tr key={r.id} className="border-t border-slate-800">
+                      <td className="px-4 py-2.5 text-slate-200">
+                        {r.project_name || "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-300">
+                        {CATEGORY_LABELS[r.category || ""] || titleCase(r.category) || "—"}
+                        {r.standard && STANDARD_LABELS[r.standard] && (
+                          <span className="ml-2 text-[10px] uppercase tracking-wider text-slate-500">
+                            {STANDARD_LABELS[r.standard]}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-200 text-right tabular-nums whitespace-nowrap">
+                        {fmtTonnes(r.tonnes) || "—"}
+                      </td>
+                      {showGold && (
+                        <>
+                          <td className="px-4 py-2.5 text-slate-300 text-right tabular-nums whitespace-nowrap">
+                            {fmtGrade(r.gold_grade_gpt) || "—"}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-300 text-right tabular-nums whitespace-nowrap">
+                            {fmtOunces(r.gold_ounces) || "—"}
+                          </td>
+                        </>
+                      )}
+                      {showSilver && (
+                        <>
+                          <td className="px-4 py-2.5 text-slate-300 text-right tabular-nums whitespace-nowrap">
+                            {fmtGrade(r.silver_grade_gpt) || "—"}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-300 text-right tabular-nums whitespace-nowrap">
+                            {fmtOunces(r.silver_ounces) || "—"}
+                          </td>
+                        </>
+                      )}
+                      {showCopper && (
+                        <td className="px-4 py-2.5 text-slate-300 text-right tabular-nums whitespace-nowrap">
+                          {fmtGrade(r.copper_grade_pct, "%") || "—"}
+                        </td>
+                      )}
+                      <td className="px-4 py-2.5 text-slate-300 whitespace-nowrap">
+                        {fmtDate(r.effective_date) || "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-slate-400 text-sm mt-3">
+              How the categories differ:{" "}
+              <Link
+                href="/guides/inferred-vs-indicated-vs-measured-resources"
+                className="text-gold-400 hover:underline"
+              >
+                Inferred vs Indicated vs Measured
+              </Link>
+              . Track how these numbers have moved between reports with the{" "}
+              <Link
+                href="/investor-tools/resource-growth"
+                className="text-gold-400 hover:underline"
+              >
+                Resource Growth Tracker
+              </Link>
+              .
+            </p>
           </section>
         )}
 
