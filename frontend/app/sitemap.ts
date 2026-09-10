@@ -269,6 +269,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly",
       priority: 0.8,
     },
+    ...[
+      "how-to-evaluate-junior-mining-stocks",
+      "tsxv-mining-stocks",
+      "flow-through-shares-explained",
+      "junior-uranium-stocks",
+      "junior-mining-newsletters",
+    ].map((slug) => ({
+      url: `${baseUrl}/guides/${slug}`,
+      lastModified: lastModifiedFor(`/guides/${slug}`),
+      changeFrequency: "monthly" as const,
+      priority: 0.7,
+    })),
     {
       url: `${baseUrl}/guides/private-placements-and-warrants`,
       lastModified: lastModifiedFor("/guides/private-placements-and-warrants"),

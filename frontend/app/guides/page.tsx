@@ -27,6 +27,51 @@ export const metadata: Metadata = {
 
 const guides = [
   {
+    title: "How to Evaluate a Junior Mining Stock",
+    slug: "how-to-evaluate-junior-mining-stocks",
+    description:
+      "A ten-point checklist for junior mining due diligence: management, share structure, cash runway, jurisdiction, stage, drill results, resource quality, who else owns it, valuation against peers, and the promotion red flags.",
+    readTime: "14 min read",
+    category: "Investing",
+    featured: true,
+  },
+  {
+    title: "TSXV Mining Stocks: How the Venture Exchange Works",
+    slug: "tsxv-mining-stocks",
+    description:
+      "Why the world's junior miners list in Canada, Tier 1 vs Tier 2, capital pool companies, graduation to the TSX, the .V suffix and OTC dual listings, and how to build a junior mining companies list by exchange.",
+    readTime: "12 min read",
+    category: "Investing",
+    featured: true,
+  },
+  {
+    title: "Flow-Through Shares Explained",
+    slug: "flow-through-shares-explained",
+    description:
+      "How Canada's exploration tax incentive works for investors: CEE renunciation, the 15% and 30% federal credits, the premium and the four-month hold, flow-through vs common shares, and where to buy them.",
+    readTime: "12 min read",
+    category: "Financing",
+    featured: true,
+  },
+  {
+    title: "Junior Uranium Stocks",
+    slug: "junior-uranium-stocks",
+    description:
+      "How to evaluate uranium exploration companies: what U3O8 is, why the Athabasca Basin grades are so high, ISR economics, term vs spot price, permitting timelines, and how to screen a uranium mining companies list.",
+    readTime: "12 min read",
+    category: "Critical Minerals",
+    featured: true,
+  },
+  {
+    title: "Junior Mining Newsletters",
+    slug: "junior-mining-newsletters",
+    description:
+      "Paid stock-pick letters, company-sponsored letters, data services and aggregators: what each one is for, the disclosures to look for, and how to build a free daily routine around them.",
+    readTime: "10 min read",
+    category: "Investing",
+    featured: true,
+  },
+  {
     title: "How to Read an NI 43-101 Report",
     slug: "how-to-read-ni-43-101-report",
     description:

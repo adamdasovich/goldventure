@@ -13,9 +13,9 @@ const CANONICAL =
 
 export const metadata: Metadata = {
   title:
-    "How Junior Mining Companies Raise Money: Placements, Flow-Through & Bought Deals",
+    "How Junior Mining Companies Raise Money (and What It Costs You)",
   description:
-    "How junior mining companies actually get funded. Private placements, bought deals, flow-through shares, warrants, ATM offerings, streams, and royalties — explained with worked dilution math.",
+    "Junior mining financing explained: private placements, bought deals, flow-through shares and warrants, with the dilution math worked out so you can see what each raise costs you.",
   keywords: [
     "how do junior mining companies raise money",
     "junior mining financing",
@@ -30,9 +30,9 @@ export const metadata: Metadata = {
     "royalty stream financing",
   ],
   openGraph: {
-    title: "How Junior Mining Companies Raise Money: A Complete Guide",
+    title: "How Junior Mining Companies Raise Money (and What It Costs You)",
     description:
-      "Private placements, bought deals, flow-through shares, warrants, ATMs, streams, and royalties — explained with the dilution math.",
+      "Junior mining financing explained: private placements, bought deals, flow-through shares and warrants, with the dilution math worked out.",
     type: "article",
     url: CANONICAL,
     images: [

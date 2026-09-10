@@ -7,14 +7,14 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/private-placements-and-warrants";
 
 export const metadata: Metadata = {
-  title: "Warrants and Units in Junior Mining Financings, Explained",
+  title: "Junior Mining Private Placements: Units & Warrants Explained",
   description:
-    "How junior mining private placements are structured — what a 'unit' is (share + warrant), how warrants work (strike price, expiry, half vs full warrants), how to read a private placement announcement, and where to find recent warrant financings.",
+    "How a junior mining private placement works: what a unit is, how warrants are priced and expire, how to read the announcement, and where to see this week's placements.",
   alternates: { canonical: CANONICAL },
   openGraph: {
-    title: "Warrants and Units in Junior Mining Financings",
+    title: "Junior Mining Private Placements: Units & Warrants Explained",
     description:
-      "What a private placement unit is, how warrants work (strike, expiry, half vs full), how to read the announcement, and where to track recent junior mining warrant financings.",
+      "What a private placement unit is, how warrants work, how to read the announcement, and where to track this week's junior mining placements.",
     type: "article",
     url: CANONICAL,
     siteName: "Junior Mining Intelligence",

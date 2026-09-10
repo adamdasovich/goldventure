@@ -15,6 +15,19 @@ import SiteNav from "@/components/SiteNav";
 
 const BASE = "https://juniorminingintelligence.com";
 
+// Guides that expand on a facet. The critical-minerals link is inline in its
+// intro copy; these render as a sentence after the intro.
+const FACET_GUIDES: Record<string, { href: string; label: string }> = {
+  uranium: {
+    href: "/guides/junior-uranium-stocks",
+    label: "guide to evaluating junior uranium stocks",
+  },
+  gold: {
+    href: "/guides/junior-gold-mining-companies-guide",
+    label: "guide to junior gold mining companies",
+  },
+};
+
 export const revalidate = 3600;
 
 export function generateStaticParams() {
@@ -166,6 +179,18 @@ export default async function CommodityFacetPage({ params }: Props) {
                 )}
               </p>
             ))}
+            {FACET_GUIDES[facet.slug] && (
+              <p className="text-lg text-slate-300 max-w-3xl mb-4 leading-relaxed">
+                New to {facet.label.toLowerCase()} juniors? Start with our{" "}
+                <Link
+                  href={FACET_GUIDES[facet.slug].href}
+                  className="text-gold-400 hover:underline"
+                >
+                  {FACET_GUIDES[facet.slug].label}
+                </Link>
+                .
+              </p>
+            )}
             <p className="text-slate-400 mt-2">
               {companies.length} {facet.label.toLowerCase()}
               {companies.length === 1 ? " company" : " companies"} in our

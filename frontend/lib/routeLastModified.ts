@@ -44,15 +44,20 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/daily-briefing": "2026-08-26",
 
   // Guides
-  "/guides": "2026-08-10",
+  "/guides": "2026-09-10",
   "/guides/junior-gold-mining-companies-guide": "2026-05-28",
   "/guides/critical-minerals-guide": "2026-01-24",
   "/guides/how-to-read-ni-43-101-report": "2026-05-28",
   "/guides/inferred-vs-indicated-vs-measured-resources": "2026-05-28",
   "/guides/how-to-interpret-mining-drill-results": "2026-05-28",
   "/guides/gold-grade-explained": "2026-05-28",
-  "/guides/how-junior-mining-companies-raise-money": "2026-08-18",
-  "/guides/private-placements-and-warrants": "2026-08-10",
+  "/guides/how-junior-mining-companies-raise-money": "2026-09-10",
+  "/guides/private-placements-and-warrants": "2026-09-10",
+  "/guides/how-to-evaluate-junior-mining-stocks": "2026-09-10",
+  "/guides/tsxv-mining-stocks": "2026-09-10",
+  "/guides/flow-through-shares-explained": "2026-09-10",
+  "/guides/junior-uranium-stocks": "2026-09-10",
+  "/guides/junior-mining-newsletters": "2026-09-10",
 
   // Reports
   "/reports/weekly": "2026-05-29",
