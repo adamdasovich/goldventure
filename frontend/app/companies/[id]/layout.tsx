@@ -1,7 +1,12 @@
 import type { Metadata } from "next";
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
 import { dedupeReleases } from "@/lib/newsReleases";
-import { companyDescription, companyTitle } from "@/lib/companySeo";
+import {
+  companyDescription,
+  companyTitle,
+  displayTicker,
+  exchangeLabel,
+} from "@/lib/companySeo";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -18,10 +23,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const numericId = parseCompanyIdParam(rawSegment);
 
   if (numericId === null) {
+    // A segment with no numeric id is not a company page and must not
+    // canonicalise to itself; point it at the directory and keep it out.
     return {
       title: "Company Not Found",
+      robots: { index: false, follow: true },
       alternates: {
-        canonical: `https://juniorminingintelligence.com/companies/${rawSegment}`,
+        canonical: "https://juniorminingintelligence.com/companies",
       },
     };
   }
@@ -178,6 +186,26 @@ export default async function CompanyLayout({ children, params }: Props) {
     ],
   };
 
+  // The one Corporation entity for this page. The client component used to
+  // emit two of its own (one of them on the bare-id URL), so every profile
+  // declared three organisations, two of them at a non-canonical address.
+  const exchange = exchangeLabel(company.exchange);
+  const ticker = displayTicker(company);
+  const corporationJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Corporation",
+    "@id": `${canonicalUrl}#corporation`,
+    name: company.name,
+    url: canonicalUrl,
+    ...(ticker && { tickerSymbol: exchange ? `${exchange}:${ticker}` : ticker }),
+    ...(company.description && {
+      description: String(company.description).slice(0, 300),
+    }),
+    ...(company.website && { sameAs: [company.website] }),
+    ...(company.logo_url && { logo: company.logo_url }),
+    mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+  };
+
   const newsArticleJsonLd = newsReleases.slice(0, 10).map((nr: any) => ({
     "@context": "https://schema.org",
     "@type": "NewsArticle",
@@ -197,6 +225,10 @@ export default async function CompanyLayout({ children, params }: Props) {
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(corporationJsonLd) }}
+      />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}

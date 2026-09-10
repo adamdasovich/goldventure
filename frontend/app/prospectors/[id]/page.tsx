@@ -34,7 +34,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 
   const name = prospector.display_name || prospector.username;
-  const title = `${name} - Prospector Profile | Prospector's Exchange`;
+  const title = `${name} — Prospector Profile`;
   const description =
     prospector.bio?.slice(0, 155) ||
     `${name} is a prospector on Junior Mining Intelligence with ${prospector.active_listings || 0} active property listings.`;

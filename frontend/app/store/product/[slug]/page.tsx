@@ -33,7 +33,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     };
   }
 
-  const title = `${product.name} | Mining Specimens & Field Gear`;
+  const title = `${product.name} — Mining Specimens & Field Gear`;
   const description =
     product.short_description ||
     product.description?.slice(0, 155) ||

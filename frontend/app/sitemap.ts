@@ -116,6 +116,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
   console.log(`Sitemap: Fetched ${properties.length} properties`);
 
+  // Store products. Indexable, self-canonical, and until now reachable only
+  // through the store's category pages.
+  let products: any[] = [];
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/store/products/?page_size=200`,
+      { next: { revalidate: 60 } },
+    );
+    if (response.ok) {
+      const data = await response.json();
+      products = Array.isArray(data) ? data : data.results || [];
+    }
+  } catch (error) {
+    console.error("Failed to fetch store products for sitemap:", error);
+  }
+  console.log(`Sitemap: Fetched ${products.length} store products`);
+
   // Static routes
   const staticRoutes: MetadataRoute.Sitemap = [
     {
@@ -359,6 +376,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.7,
   }));
 
+  // The list endpoint carries created_at only, and a creation date is not a
+  // modification date, so products emit no lastmod.
+  const productRoutes: MetadataRoute.Sitemap = products
+    .filter((p) => p.slug)
+    .map((p) => ({
+      url: `${baseUrl}/store/product/${p.slug}`,
+      changeFrequency: "monthly" as const,
+      priority: 0.5,
+    }));
+
   // Faceted commodity landing pages — mid-tail keyword targets
   // ("gold mining companies", "lithium exploration stocks", etc.).
   //
@@ -446,5 +473,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...financingRoundupRoutes,
     ...companyRoutes,
     ...propertyRoutes,
+    ...productRoutes,
   ];
 }

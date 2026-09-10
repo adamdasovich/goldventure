@@ -1,6 +1,5 @@
 import { Metadata } from 'next';
 import Link from 'next/link';
-import { OrganizationSchema } from '@/components/StructuredData';
 import { fetchPlatformStats } from '@/lib/platformStats';
 import SiteNav from "@/components/SiteNav";
 
@@ -84,7 +83,6 @@ export default async function AboutPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(aboutPageSchema) }}
       />
-      <OrganizationSchema />
 
       <div className="min-h-screen bg-gradient-to-b from-slate-900 via-slate-800 to-slate-900">
         {/* Hero Section */}

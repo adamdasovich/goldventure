@@ -24,10 +24,6 @@ import {
   type NewsReleasesResponse,
 } from "@/lib/api";
 import SiteHeader from "@/components/SiteHeader";
-import {
-  CompanySchema,
-  BreadcrumbListSchema,
-} from "@/components/StructuredData";
 import CompanyChatbot from "@/components/CompanyChatbot";
 import { CompanyForum, FloatingForumButton } from "@/components/forum";
 import { EventBanner } from "@/components/events";
@@ -795,32 +791,6 @@ export default function CompanyDetailClient({
 
   return (
     <div className="min-h-screen">
-      {/* Structured Data */}
-      {company && (
-        <>
-          <CompanySchema
-            name={company.name}
-            tickerSymbol={company.ticker_symbol}
-            exchange={company.exchange}
-            website={company.website}
-            headquarters={company.headquarters}
-            description={company.description}
-          />
-          <BreadcrumbListSchema
-            items={[
-              { name: "Home", url: "https://juniorminingintelligence.com/" },
-              {
-                name: "Companies",
-                url: "https://juniorminingintelligence.com/companies",
-              },
-              {
-                name: company.name,
-                url: `https://juniorminingintelligence.com/companies/${company.id}`,
-              },
-            ]}
-          />
-        </>
-      )}
 
       {/* Navigation */}
       <SiteHeader
@@ -1192,30 +1162,6 @@ export default function CompanyDetailClient({
         </div>
       ) : company ? (
         <>
-          {/* JSON-LD Schema Markup for Company */}
-          <script
-            type="application/ld+json"
-            dangerouslySetInnerHTML={{
-              __html: JSON.stringify({
-                "@context": "https://schema.org",
-                "@type": "Corporation",
-                name: company.name,
-                description:
-                  company.description ||
-                  `${company.name} is a mining company listed on ${company.exchange.toUpperCase()}.`,
-                url: `https://juniorminingintelligence.com/companies/${companyId}`,
-                tickerSymbol: `${company.exchange.toUpperCase()}:${company.ticker_symbol}`,
-                ...(company.website && { sameAs: [company.website] }),
-                ...(stockQuote && {
-                  quote: {
-                    "@type": "MonetaryAmount",
-                    currency: "CAD",
-                    value: stockQuote.price,
-                  },
-                }),
-              }),
-            }}
-          />
 
           {/* Company Header */}
           <section className="relative py-12 px-4 sm:px-6 lg:px-8 bg-gradient-slate">

@@ -41,6 +41,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/open-financings": "2026-08-04",
   "/about": "2026-01-05",
   "/platform": "2026-09-06",
+  "/daily-briefing": "2026-08-26",
 
   // Guides
   "/guides": "2026-08-10",

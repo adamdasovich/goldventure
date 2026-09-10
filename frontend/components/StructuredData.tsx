@@ -18,7 +18,7 @@ export function OrganizationSchema() {
   const schema = {
     "@context": "https://schema.org",
     "@type": "Organization",
-    name: "Junior Gold Mining Intelligence",
+    name: "Junior Mining Intelligence",
     url: "https://juniorminingintelligence.com",
     logo: {
       "@type": "ImageObject",
@@ -27,7 +27,7 @@ export function OrganizationSchema() {
       height: 512,
     },
     description:
-      "AI-powered platform for analyzing and discovering junior gold mining companies with real-time data, resource estimates, and expert insights.",
+      "AI-powered platform for analyzing and discovering junior mining companies with real-time data, resource estimates, and expert insights.",
     sameAs: [
       // Add social media profiles here
       // 'https://twitter.com/jrgoldmining',
@@ -68,7 +68,7 @@ export function CompanySchema({
     tickerSymbol,
     description:
       description ||
-      `${name} is a junior gold mining and exploration company listed on ${exchange} under ticker ${tickerSymbol}.`,
+      `${name} is a junior mining and exploration company listed on ${exchange} under ticker ${tickerSymbol}.`,
     ...(website && { url: website }),
     ...(headquarters && {
       address: {
@@ -141,7 +141,7 @@ export function NewsArticleSchema({
     },
     publisher: {
       "@type": "Organization",
-      name: "Junior Gold Mining Intelligence",
+      name: "Junior Mining Intelligence",
       logo: {
         "@type": "ImageObject",
         url: "https://juniorminingintelligence.com/android-chrome-512x512.png",
@@ -249,7 +249,7 @@ export function DatasetSchema({ name, description, url }: DatasetSchemaProps) {
     url,
     creator: {
       "@type": "Organization",
-      name: "Junior Gold Mining Intelligence",
+      name: "Junior Mining Intelligence",
     },
     keywords: [
       "gold mining",
