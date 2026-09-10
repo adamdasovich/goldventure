@@ -969,6 +969,48 @@ class CompanyDataScraper:
 
         return project_urls
 
+    def _english_alternate(self, soup) -> Optional[str]:
+        """URL of this page's English version, when the page is not English.
+
+        Bilingual sites often land on the other language: midlandexploration.com
+        serves lang="fr-FR" at the root with <title>Accueil - Midland</title>,
+        and the company was stored as "Accueil" (French for "Home") with the
+        same word as its tagline. Such sites declare the English side with
+        <link rel="alternate" hreflang="en"> or a language-switcher link, so
+        the switch is made from the site's own declaration and never guessed.
+
+        Returns None when the page is already English, declares no language
+        and no alternate, or the alternate is off-domain or the same URL.
+        """
+        html_tag = soup.find('html')
+        lang = (html_tag.get('lang') or '').strip().lower() if html_tag else ''
+        if lang.startswith('en'):
+            return None
+
+        candidates = []
+        for link in soup.find_all('link', attrs={'rel': 'alternate', 'hreflang': True}):
+            if (link.get('hreflang') or '').strip().lower().startswith('en'):
+                candidates.append(link.get('href') or '')
+        for a in soup.find_all('a', href=True):
+            hreflang = (a.get('hreflang') or '').strip().lower()
+            text = a.get_text(strip=True).lower()
+            path = urlparse(urljoin(self.base_url, a['href'])).path.rstrip('/')
+            if hreflang.startswith('en') or (text in ('en', 'english', 'eng') and path.endswith('/en')):
+                candidates.append(a['href'])
+
+        current = self.base_url.rstrip('/').lower()
+        for href in candidates:
+            url = urljoin(self.base_url, href.strip())
+            parsed = urlparse(url)
+            if parsed.scheme not in ('http', 'https'):
+                continue
+            if parsed.netloc.replace('www.', '') != self.domain.replace('www.', ''):
+                continue
+            if url.rstrip('/').lower() == current:
+                continue
+            return url
+        return None
+
     async def _scrape_homepage(self, crawler, config):
         """Scrape homepage for basic company info and navigation."""
         try:
@@ -1028,6 +1070,21 @@ class CompanyDataScraper:
                 if any(indicator in title_text.lower() for indicator in cloudflare_indicators):
                     self.errors.append(f"Could not bypass Cloudflare protection for: {self.base_url}")
                     return
+
+            # A non-English landing page names the company in that language.
+            # If the site declares an English version, scrape that instead:
+            # base_url moves so every later section (about, news, projects)
+            # is discovered from the English navigation too.
+            english_url = self._english_alternate(soup)
+            if english_url:
+                logger.info(f"[LANG] {self.base_url} is not English; switching to {english_url}")
+                self.base_url = english_url.rstrip('/')
+                switched = await crawler.arun(url=self.base_url, config=config)
+                if switched and switched.success:
+                    self.visited_urls.add(self.base_url)
+                    soup = BeautifulSoup(switched.html, 'html.parser')
+                else:
+                    self.errors.append(f"Failed to load English homepage: {self.base_url}")
 
             # Extract company name from title or header
             title = soup.find('title')
