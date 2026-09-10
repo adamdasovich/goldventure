@@ -3544,6 +3544,15 @@ _REPORT_FURNITURE = _re.compile(
 # its first page sounds like.
 _AUDIT_MAX_CHUNKS = 50
 
+# Image-only guard: a map/figure PDF sails past every structural gate (Arizona
+# Gold & Silver's 15MB 'BLM_Drill_Pad_Geology-2Jul2026.pdf' on 2026-09-10 —
+# clean URL, over the size floor, nothing announcement-shaped) and Docling
+# emits chunks that are nothing but '<!-- image -->' markers. Such a document
+# is unsearchable and worthless in the corpus. Any genuine report carries tens
+# of thousands of characters of text, so a floor this low can never touch one.
+_AUDIT_MIN_TEXT_CHARS = 200
+_IMAGE_MARKER = _re.compile(r'<!--\s*image\s*-->')
+
 
 def _reads_as_announcement(first_chunk_text: str) -> bool:
     """True when a document's opening is a news release, not a report."""
@@ -3564,12 +3573,14 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
     Morning self-audit: revert announcement PDFs that were ingested as reports.
 
     Scans technical documents created in the last `hours` and reads what the
-    document actually says about itself. A short document whose first chunk
+    document actually says about itself. Two revert routes, both restricted
+    to short documents: one whose chunks hold no searchable text beyond
+    Docling's image markers (a map/figure PDF), and one whose first chunk
     opens like a news release — an announce verb plus a ticker or dateline,
-    and none of a report's own furniture — is reverted exactly the way the
-    manual morning review did it: the job is cancelled (which also bars the
-    URL from ever auto-queueing again), any originating flag reopens with its
-    ranked candidates intact, and the document and its chunks are deleted.
+    and none of a report's own furniture. Either is reverted exactly the way
+    the manual morning review did it: the job is cancelled (which also bars
+    the URL from ever auto-queueing again), any originating flag reopens with
+    its ranked candidates intact, and the document and its chunks are deleted.
     The content is not lost to the platform; a news release belongs to the
     news pipeline, which covers it separately.
 
@@ -3598,13 +3609,23 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
         count = chunks.count()
         if count == 0 or count > _AUDIT_MAX_CHUNKS:
             continue
-        first = chunks.first()
-        if not _reads_as_announcement(first.text):
+        texts = [chunk.text or '' for chunk in chunks]
+        meaningful_chars = sum(
+            len(_IMAGE_MARKER.sub('', text).strip()) for text in texts
+        )
+        if meaningful_chars < _AUDIT_MIN_TEXT_CHARS:
+            reason = (
+                f'contains no searchable text ({meaningful_chars} chars '
+                f'beyond image markers) — an image-only map or figure PDF'
+            )
+        elif _reads_as_announcement(texts[0]):
+            reason = 'opens like a news release, not a technical report'
+        else:
             continue
 
         logger.warning(
-            f"[AUDIT] Document {doc.id} ({count} chunks) reads as an "
-            f"announcement: {first.text[:90]!r} url={doc.file_url[-70:]}"
+            f"[AUDIT] Document {doc.id} ({count} chunks) {reason}: "
+            f"{texts[0][:90]!r} url={doc.file_url[-70:]}"
         )
         if dry_run:
             reverted.append(doc.id)
@@ -3614,8 +3635,8 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
             for job in DocumentProcessingJob.objects.filter(document_id=doc.id):
                 job.status = 'cancelled'
                 job.error_message = (
-                    'Auto-reverted by the morning ingestion audit: the document '
-                    'opens like a news release, not a technical report.'
+                    f'Auto-reverted by the morning ingestion audit: the '
+                    f'document {reason}.'
                 )
                 job.document = None
                 job.save(update_fields=['status', 'error_message', 'document'])
@@ -3628,9 +3649,8 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
                     flag.reviewed_by = None
                     flag.reviewed_at = None
                     flag.review_notes = (
-                        'Reopened by the morning ingestion audit: the '
-                        'auto-queued document was an announcement PDF. '
-                        'Candidates intact.'
+                        f'Reopened by the morning ingestion audit: the '
+                        f'auto-queued document {reason}. Candidates intact.'
                     )
                     flag.save()
                     logger.warning(f"[AUDIT] Flag {flag.id} reopened")
