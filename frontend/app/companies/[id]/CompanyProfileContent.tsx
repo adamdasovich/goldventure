@@ -451,8 +451,17 @@ export default function CompanyProfileContent({
 
   // Resource rows in display order: by project, reserves before resources,
   // then confidence. Columns only appear when at least one row fills them.
+  // Repeated ingestion has left some estimates stored twice; identical
+  // (project, category, tonnes, date) rows are one estimate, shown once.
+  const seenRows = new Set<string>();
   const resourceRows = resources
     .filter((r) => num(r.tonnes))
+    .filter((r) => {
+      const key = [r.project, r.category, num(r.tonnes), r.effective_date, num(r.gold_grade_gpt), num(r.silver_grade_gpt), num(r.copper_grade_pct)].join("|");
+      if (seenRows.has(key)) return false;
+      seenRows.add(key);
+      return true;
+    })
     .slice()
     .sort(
       (a, b) =>
