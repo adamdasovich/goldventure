@@ -343,6 +343,8 @@ class OptimizedClaudeClient:
 
         all_tool_calls = []
         tools_loaded_dynamically = []
+        total_input_tokens = response.usage.input_tokens
+        total_output_tokens = response.usage.output_tokens
 
         # Handle tool calling loop
         rounds = 0
@@ -367,6 +369,8 @@ class OptimizedClaudeClient:
                 extra_body={"cache_control": {"type": "ephemeral"}},
                 **self._round_cap_kwargs(rounds),
             )
+            total_input_tokens += response.usage.input_tokens
+            total_output_tokens += response.usage.output_tokens
 
         # Extract final response
         final_message = ""
@@ -377,9 +381,13 @@ class OptimizedClaudeClient:
         return {
             'message': final_message,
             'tool_calls': all_tool_calls,
+            # Summed over every round of the tool loop — the same accounting
+            # chat_stream's 'done' event reports — so views can meter the
+            # real cost of the whole question, not just the final round.
             'usage': {
-                'input_tokens': response.usage.input_tokens,
-                'output_tokens': response.usage.output_tokens
+                'input_tokens': total_input_tokens,
+                'output_tokens': total_output_tokens,
+                'total_tokens': total_input_tokens + total_output_tokens,
             },
             'optimization_metrics': {
                 'initial_tool_tokens': initial_tool_tokens,

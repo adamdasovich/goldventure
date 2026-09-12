@@ -956,7 +956,7 @@ class UserAIUsage(models.Model):
 
     # Limits (can be customized per user)
     daily_message_limit = models.IntegerField(default=50, help_text="Max messages per day (0 = unlimited)")
-    daily_token_limit = models.IntegerField(default=100000, help_text="Max tokens per day (0 = unlimited)")
+    daily_token_limit = models.IntegerField(default=300000, help_text="Max tokens per day (0 = unlimited; real API totals are recorded since 2026-09-12)")
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

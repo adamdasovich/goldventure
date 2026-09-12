@@ -407,7 +407,7 @@ def sync_checkout_session(session, expected_user=None):
     `expected_user` guards the caller-facing path - the session id travels in a
     URL, so the endpoint must refuse to apply someone else's session.
     """
-    from .entitlements import CHAT_LIMITS
+    from .entitlements import CHAT_LIMITS, TOKEN_LIMITS
     from .models import PlatformSubscription, User, UserAIUsage
 
     metadata = session.get('metadata') or {}
@@ -461,7 +461,7 @@ def sync_checkout_session(session, expected_user=None):
     ai_usage.daily_message_limit = CHAT_LIMITS.get(tier, CHAT_LIMITS['explorer'])
     # Both paid tiers are unlimited: a non-zero token cap blocks in
     # can_send_message(), which would contradict "Unlimited on Prospector".
-    ai_usage.daily_token_limit = 0 if tier in ('prospector', 'miner') else 100000
+    ai_usage.daily_token_limit = TOKEN_LIMITS.get(tier, TOKEN_LIMITS['explorer'])
     ai_usage.save()
 
     logger.info(
@@ -578,11 +578,11 @@ def _dispatch_platform_event(event):
             # Reset AI usage limits to the free tier. This used to hard-code 50
             # messages/day, ten times the Explorer allowance, so cancelling was
             # a cheaper way to keep chat than staying subscribed.
-            from .entitlements import CHAT_LIMITS
+            from .entitlements import CHAT_LIMITS, TOKEN_LIMITS
             from .models import UserAIUsage
             ai_usage, _ = UserAIUsage.objects.get_or_create(user=sub.user)
             ai_usage.daily_message_limit = CHAT_LIMITS['explorer']
-            ai_usage.daily_token_limit = 100000
+            ai_usage.daily_token_limit = TOKEN_LIMITS['explorer']
             ai_usage.save()
 
             logger.info(f"Platform subscription {sub_id} canceled, user downgraded to explorer")

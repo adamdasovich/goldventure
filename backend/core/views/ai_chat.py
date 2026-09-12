@@ -17,6 +17,7 @@ from rest_framework import viewsets, status, permissions
 logger = logging.getLogger(__name__)
 
 from ..constants import CacheTTL, Timeouts
+from ..entitlements import TOKEN_LIMITS
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
@@ -144,7 +145,7 @@ def get_or_create_ai_usage(user):
         # ever zeroed it, so comp grants and the 30-day signup Prospector
         # trial kept the 100k default and hit "Daily token limit reached"
         # mid-trial despite the unlimited-messages promise.
-        token_limit = 0 if sub.effective_tier in ('prospector', 'miner') else 100000
+        token_limit = TOKEN_LIMITS.get(sub.effective_tier, TOKEN_LIMITS['explorer'])
         update_fields = []
         if usage.daily_message_limit != tier_limit:
             usage.daily_message_limit = tier_limit
@@ -170,9 +171,18 @@ def get_or_create_ai_usage(user):
                 update_fields.append('daily_token_limit')
             if update_fields:
                 usage.save(update_fields=update_fields)
-        elif usage.daily_message_limit != 5 and not user.is_superuser:
-            usage.daily_message_limit = 5
-            usage.save(update_fields=['daily_message_limit'])
+        elif not user.is_superuser:
+            update_fields = []
+            if usage.daily_message_limit != 5:
+                usage.daily_message_limit = 5
+                update_fields.append('daily_message_limit')
+            # Row-less explorers otherwise keep whatever token limit the model
+            # default gave them at creation; sync it like the subscription path.
+            if usage.daily_token_limit != TOKEN_LIMITS['explorer']:
+                usage.daily_token_limit = TOKEN_LIMITS['explorer']
+                update_fields.append('daily_token_limit')
+            if update_fields:
+                usage.save(update_fields=update_fields)
 
     return usage
 
@@ -220,10 +230,11 @@ def claude_chat(request):
             system_prompt=system_prompt
         )
 
-        # Record usage at the same flat per-message rate as the streaming
-        # path (chat()'s usage dict has no 'total_tokens' key, so the old
-        # .get('total_tokens', 1000) fallback always recorded this anyway).
-        usage.record_usage(TOKENS_RECORDED_PER_MESSAGE)
+        # Record the real cost of the whole tool loop as the API reported it
+        # (the legacy non-optimized client reports no total — fallback).
+        usage.record_usage(
+            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE
+        )
 
         # Add usage info to response
         result['usage_remaining'] = _usage_remaining(usage)
@@ -301,15 +312,14 @@ def _usage_remaining(usage) -> dict:
     }
 
 
-# What one chat message debits against UserAIUsage.daily_token_limit. The
-# blocking views have always effectively recorded a flat 1000/message (chat()
-# returns usage without a 'total_tokens' key, so their fallback constant is
-# what actually gets recorded), and the 100k daily limit was lived-in against
-# that rate. The streaming path must debit the SAME quantity — recording real
-# multi-round totals (15-50k/question) would lock paying users out after a
-# handful of questions. If real token accounting is ever wanted, change both
-# paths AND retune daily_token_limit together.
-TOKENS_RECORDED_PER_MESSAGE = 1000
+# Both chat paths record the REAL input+output total the API reported for the
+# whole tool loop (2026-09-12; previously a flat 1000/message because chat()
+# never returned total_tokens). The explorer daily_token_limit was raised to
+# 300k in the same change so the 5-message cap stays the user-facing gate and
+# the token cap is purely an anti-abuse backstop; paid tiers are unlimited (0).
+# The fallback debit covers the two cases with no reported total: a streamed
+# chat aborted before its 'done' event, and the legacy non-optimized client.
+FALLBACK_TOKENS_PER_MESSAGE = 2000
 
 
 def _company_system_prompt(company) -> str:
@@ -349,13 +359,13 @@ def _sse_chat_response(client, usage, message, conversation_history,
         recorded = False
         delivered = False
 
-        def record_once():
+        def record_once(tokens_used):
             nonlocal recorded
             if recorded:
                 return
             recorded = True
             try:
-                usage.record_usage(TOKENS_RECORDED_PER_MESSAGE)
+                usage.record_usage(tokens_used)
             except Exception:
                 logger.exception(f"{log_tag} failed to record usage for user {user_id}")
 
@@ -366,7 +376,10 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 system_prompt=system_prompt,
             ):
                 if event.get('type') == 'done':
-                    record_once()
+                    record_once(
+                        event.get('usage', {}).get('total_tokens')
+                        or FALLBACK_TOKENS_PER_MESSAGE
+                    )
                     event['usage_remaining'] = _usage_remaining(usage)
                 yield f"data: {json.dumps(event)}\n\n"
                 delivered = True
@@ -385,8 +398,9 @@ def _sse_chat_response(client, usage, message, conversation_history,
             logger.error(f"{log_tag} error for user {user_id}: {str(e)}")
             yield f"data: {json.dumps({'type': 'error', 'error': 'An error occurred processing your request. Please try again.', 'code': 500})}\n\n"
         finally:
+            # Aborted before 'done': the real multi-round total is unknown.
             if delivered:
-                record_once()
+                record_once(FALLBACK_TOKENS_PER_MESSAGE)
 
     response = StreamingHttpResponse(event_stream(), content_type='text/event-stream')
     response['Cache-Control'] = 'no-cache'
@@ -504,9 +518,11 @@ def company_chat(request, company_id):
             system_prompt=system_prompt
         )
 
-        # Record usage at the same flat per-message rate as the streaming
-        # path (see TOKENS_RECORDED_PER_MESSAGE).
-        usage.record_usage(TOKENS_RECORDED_PER_MESSAGE)
+        # Record the real cost of the whole tool loop as the API reported it
+        # (the legacy non-optimized client reports no total — fallback).
+        usage.record_usage(
+            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE
+        )
 
         # Add usage info to response
         result['usage_remaining'] = _usage_remaining(usage)
