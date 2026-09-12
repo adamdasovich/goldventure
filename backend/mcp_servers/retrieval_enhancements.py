@@ -68,7 +68,12 @@ def rerank_results(query: str, results: List[Dict], top_k: int = 5) -> List[Dict
     pairs = [(query, r['text']) for r in results]
 
     try:
-        scores = encoder.predict(pairs)
+        # Serialized under the model lock: with gthread workers two request
+        # threads can reach predict() concurrently, and two BERT forward
+        # passes competing on a 2-vCPU box are slower than queued ones —
+        # plus CrossEncoder.predict isn't documented thread-safe.
+        with _cross_encoder_lock:
+            scores = encoder.predict(pairs)
 
         for i, result in enumerate(results):
             result['rerank_score'] = float(scores[i])
