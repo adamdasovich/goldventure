@@ -241,10 +241,11 @@ If you don't have access to specific information, say so clearly and suggest whe
                     })
 
                     # Format result for Claude
+                    from .client_optimized import serialize_tool_result
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": content_block.id,
-                        "content": str(result)
+                        "content": serialize_tool_result(result)
                     })
 
             # Continue conversation with tool results

@@ -40,6 +40,19 @@ def _drain(gen):
         return stop.value
 
 
+def serialize_tool_result(result) -> str:
+    """
+    JSON for the model, not Python repr. repr's single quotes and True/None
+    literals degrade extraction from nested payloads and leak \\' escaping
+    artifacts into answers; valid JSON is also parseable downstream if ever
+    needed. default=str covers dates and Decimals from the ORM.
+    """
+    try:
+        return json.dumps(result, default=str)
+    except (TypeError, ValueError):
+        return str(result)
+
+
 class OptimizedClaudeClient:
     """
     Token-efficient Claude client with progressive tool discovery.
@@ -431,7 +444,7 @@ class OptimizedClaudeClient:
             tool_results.append({
                 "type": "tool_result",
                 "tool_use_id": content_block.id,
-                "content": str(result)
+                "content": serialize_tool_result(result)
             })
         return tool_results
 
