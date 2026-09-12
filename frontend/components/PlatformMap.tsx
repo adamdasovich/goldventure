@@ -195,30 +195,11 @@ export default function PlatformMap() {
         className="pointer-events-none absolute -top-1/3 left-1/2 h-2/3 w-[120%] -translate-x-1/2 bg-[radial-gradient(ellipse_at_center,rgba(212,161,42,0.10),transparent_65%)]"
       />
 
-      {/* ── What flows in ── */}
-      <p className="mb-3 text-center text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-        Collected continuously, every day
-      </p>
-      <ul
-        aria-label="Data sources"
-        className="relative flex flex-wrap justify-center gap-2"
-      >
-        {SOURCES.map((s) => (
-          <li
-            key={s}
-            className="rounded-full border border-slate-700/60 bg-white/3 px-3 py-1 font-mono text-xs text-slate-400"
-          >
-            {s}
-          </li>
-        ))}
-      </ul>
-
-      <div
-        aria-hidden="true"
-        className="mx-auto my-3 h-8 w-px bg-linear-to-b from-slate-700 to-gold-500/70"
-      />
-
       {/* ── The Engine ── */}
+      {/* The sources it reads are one muted line inside the card. They used
+          to be a row of pills above it, which wrapped to four rows on a
+          phone and pushed the engine — the point of the map — off the first
+          screen. */}
       <button
         type="button"
         onClick={() => setSelected(ENGINE.key)}
@@ -234,9 +215,8 @@ export default function PlatformMap() {
           />
           The Intelligence Engine
         </span>
-        <span className="mt-1.5 block text-sm text-slate-400">
-          A research library that never sleeps — everything the junior mining
-          world publishes, read, organized and made searchable for you.
+        <span className="mt-1.5 block font-mono text-xs leading-relaxed text-slate-400">
+          Collected every day — {SOURCES.join(" · ")}
         </span>
       </button>
 
@@ -246,7 +226,7 @@ export default function PlatformMap() {
       />
 
       {/* ── The features, grouped by what you want to do ── */}
-      <div className="relative grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 lg:gap-3.5">
+      <div className="relative grid grid-cols-1 gap-3 min-[375px]:grid-cols-2 sm:gap-4 lg:grid-cols-5 lg:gap-3.5">
         {CLUSTERS.map((cluster) => (
           <div key={cluster} className="flex flex-col gap-2">
             <p className="border-b border-slate-700/60 pb-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-slate-500">
