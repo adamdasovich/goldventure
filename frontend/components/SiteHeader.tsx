@@ -5,7 +5,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import LogoMono from "@/components/LogoMono";
 import { Button } from "@/components/ui/Button";
-import { CartButton } from "@/components/store";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import AskAssistantButton from "@/components/AskAssistantButton";
@@ -51,7 +50,6 @@ export const TOOLS_MENU: ToolsLink[] = [
     label: "Financial Hub",
     desc: "Invest in private deals",
   },
-  { href: "/store", label: "Store", desc: "Reports & field gear" },
 ];
 
 export interface SiteHeaderProps {
@@ -244,8 +242,6 @@ export default function SiteHeader({
 
               <AskAssistantButton className="mr-1" />
 
-              <CartButton />
-
               {user ? (
                 <div className="flex items-center space-x-3 ml-3 pl-3 border-l border-slate-700">
                   <span className="text-sm text-slate-300">
@@ -267,9 +263,8 @@ export default function SiteHeader({
               )}
             </div>
 
-            {/* ── Mobile: cart + trigger ── */}
+            {/* ── Mobile: trigger ── */}
             <div className="flex items-center gap-1 lg:hidden">
-              <CartButton />
               <button
                 onClick={() => setMenuOpen((o) => !o)}
                 className="-mr-2 p-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
