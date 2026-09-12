@@ -11,6 +11,7 @@ import HeroCards from "@/components/HeroCards";
 import SectionHeading from "@/components/SectionHeading";
 import { FreeAccountCTA } from "@/components/FreeAccountCTA";
 import { LoginModal, RegisterModal } from "@/components/auth";
+import { useAuth } from "@/contexts/AuthContext";
 import MetalsTicker from "@/components/MetalsTicker";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
@@ -26,6 +27,7 @@ export default function HomeClient({
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
+  const { user, isLoading: authLoading } = useAuth();
   const [isVibrating, setIsVibrating] = useState(false);
   const newsSectionRef = useRef<HTMLElement>(null);
 
@@ -131,16 +133,6 @@ export default function HomeClient({
             >
               Explore the full platform map →
             </Link>
-
-            {/* The map section's heading lives in this column so it shares
-                the headline's left edge and Socrates centres against both. */}
-            <h2 className="mt-8 font-display text-xl sm:text-2xl lg:text-[1.75rem] font-semibold tracking-tight text-gold-400 text-balance italic">
-              One engine. Everything you need.
-            </h2>
-            <p className="mt-2 text-sm sm:text-base text-slate-400">
-              Every feature below draws from one database that grows every day —
-              tap any of them to see what it does.
-            </p>
           </div>
         </div>
       </section>
@@ -148,9 +140,8 @@ export default function HomeClient({
       {/* ════════ The Platform Map ════════ */}
       {/* Replaced the tabbed feature directory 2026-09-06. Same slot, same
           job, one difference: the map leads with WHY the features exist — the
-          database at the centre — instead of listing them flat. Detail lives
-          in the click-to-reveal panel, so the section stays shorter on a
-          phone than the tab strip plus rows it replaced. */}
+          database at the centre — instead of listing them flat. Every card
+          links straight to its page. */}
       <section
         id="features"
         className="pt-4 md:pt-6 pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
@@ -198,15 +189,19 @@ export default function HomeClient({
 
       {/* ════════ Sign-up CTA ════════ */}
       {/* The banner /companies uses, rather than a section of its own with a
-          heading, a paragraph and two large buttons. */}
-      <section className="py-10 md:py-14 px-4 sm:px-6 lg:px-8">
-        <FreeAccountCTA
-          variant="banner"
-          className="max-w-3xl mx-auto"
-          onRegister={() => setShowRegister(true)}
-          onSignIn={() => setShowLogin(true)}
-        />
-      </section>
+          heading, a paragraph and two large buttons. Logged-out only, and
+          held back until auth has resolved so a signed-in user never sees it
+          flash in and out. */}
+      {!authLoading && !user && (
+        <section className="py-10 md:py-14 px-4 sm:px-6 lg:px-8">
+          <FreeAccountCTA
+            variant="banner"
+            className="max-w-3xl mx-auto"
+            onRegister={() => setShowRegister(true)}
+            onSignIn={() => setShowLogin(true)}
+          />
+        </section>
+      )}
 
       {/* ════════ Footer ════════ */}
       <footer className="glass-nav py-12 px-4 sm:px-6 lg:px-8">

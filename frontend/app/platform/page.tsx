@@ -72,8 +72,7 @@ export default function PlatformPage() {
           <p className="text-lg text-slate-300 leading-relaxed">
             Everything on this platform draws from one continuously growing
             database of the junior mining sector. This is the whole product in
-            one view — tap any feature to see what it does and jump straight to
-            it.
+            one view — tap any feature to go straight to it.
           </p>
         </div>
       </section>
