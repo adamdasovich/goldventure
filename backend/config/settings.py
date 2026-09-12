@@ -281,6 +281,17 @@ BETA_FREE_ACCESS = os.getenv('BETA_FREE_ACCESS', 'False') == 'True'
 
 # Notification Recipients - MUST be set via environment variables in production
 ADMIN_EMAIL = os.getenv('ADMIN_EMAIL', 'admin@example.com')
+
+# X (Twitter) posting as the site's own account — OAuth 1.0a user keys from
+# the app created under @JuniorMini82636. Read by core/social/x_client.py.
+# X_AUTOPOST_ENABLED gates the scheduled post after the Friday weekly report;
+# the management command post_weekly_to_x works regardless, so a week can be
+# previewed and posted by hand before the switch is turned on.
+X_API_KEY = os.getenv('X_API_KEY', '')
+X_API_SECRET = os.getenv('X_API_SECRET', '')
+X_ACCESS_TOKEN = os.getenv('X_ACCESS_TOKEN', '')
+X_ACCESS_TOKEN_SECRET = os.getenv('X_ACCESS_TOKEN_SECRET', '')
+X_AUTOPOST_ENABLED = os.getenv('X_AUTOPOST_ENABLED', 'false').lower() in ('1', 'true', 'yes')
 NI43101_NOTIFICATION_EMAIL = os.getenv('NI43101_NOTIFICATION_EMAIL', 'notifications@example.com')
 FINANCING_NOTIFICATION_EMAIL = os.getenv('FINANCING_NOTIFICATION_EMAIL', 'notifications@example.com')
 # Where "Ask the Editor" questions are emailed. Falls back to ADMIN_EMAIL so a

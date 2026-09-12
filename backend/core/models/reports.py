@@ -37,6 +37,10 @@ class WeeklyIndustryReport(models.Model):
     generated_at = models.DateTimeField(default=timezone.now)
     generation_duration_seconds = models.IntegerField(null=True, blank=True)
     error_message = models.TextField(blank=True, default='')
+    # Set once the week has been posted to X. A non-empty id is the
+    # idempotency guard: the task never posts a week that carries one.
+    x_post_id = models.CharField(max_length=40, blank=True, default='')
+    x_posted_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

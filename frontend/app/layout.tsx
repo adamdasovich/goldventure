@@ -68,8 +68,8 @@ export const metadata: Metadata = {
     description:
       "Track 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals with AI-powered insights.",
     images: ["/og-image.png"],
-    site: "@jrminingintel",
-    creator: "@jrminingintel",
+    site: "@JuniorMini82636",
+    creator: "@JuniorMini82636",
   },
   robots: {
     index: true,

@@ -2857,6 +2857,13 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
         f"status={report.status} duration={report.generation_duration_seconds}s "
         f"emails_sent={sent} emails_failed={failed}"
     )
+
+    # Announce it on X. Off until X_AUTOPOST_ENABLED is set, so the first
+    # weeks can be previewed with `manage.py post_weekly_to_x` instead.
+    from django.conf import settings
+    if report.status == 'completed' and getattr(settings, 'X_AUTOPOST_ENABLED', False):
+        post_weekly_report_to_x_task.delay(wk.isoformat())
+
     return {
         'week_ending': wk.isoformat(),
         'status': report.status,
@@ -2864,6 +2871,51 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
         'emails_sent': sent,
         'emails_failed': failed,
     }
+
+
+@shared_task(bind=True, max_retries=2, default_retry_delay=900, on_failure=log_task_failure)
+def post_weekly_report_to_x_task(self, week_ending: str, force: bool = False):
+    """Post one week's industry report to X, exactly once.
+
+    Idempotent on the report row: a week that already carries x_post_id is
+    skipped unless force=True. Every post is billed by X, so the guard is the
+    record on the row, not the task's own memory.
+    """
+    from datetime import date as date_cls
+
+    from core.models import WeeklyIndustryReport
+    from core.social.weekly_post import compose_weekly_post
+    from core.social.x_client import XNotConfigured, XPostError, post_to_x
+
+    wk = date_cls.fromisoformat(week_ending)
+    report = WeeklyIndustryReport.objects.filter(week_ending=wk, status='completed').first()
+    if not report:
+        logger.warning("X post skipped: no completed weekly report for %s", week_ending)
+        return {'week_ending': week_ending, 'posted': False, 'reason': 'no_report'}
+    if report.x_post_id and not force:
+        logger.info("X post skipped: %s already posted as %s", week_ending, report.x_post_id)
+        return {'week_ending': week_ending, 'posted': False, 'reason': 'already_posted',
+                'x_post_id': report.x_post_id}
+
+    text = compose_weekly_post(report.week_ending, report.data_snapshot)
+    try:
+        data = post_to_x(text)
+    except XNotConfigured as exc:
+        logger.error("X post skipped for %s: %s", week_ending, exc)
+        return {'week_ending': week_ending, 'posted': False, 'reason': 'not_configured'}
+    except XPostError as exc:
+        # 4xx means the request itself is wrong (auth, permissions, duplicate
+        # text, no credit); retrying would only be billed again if it got
+        # through. Only retry on 5xx.
+        if str(exc).startswith('HTTP 5'):
+            raise self.retry(exc=exc)
+        raise
+
+    report.x_post_id = str(data.get('id') or '')
+    report.x_posted_at = timezone.now()
+    report.save(update_fields=['x_post_id', 'x_posted_at', 'updated_at'])
+    logger.info("Weekly report %s posted to X as %s", week_ending, report.x_post_id)
+    return {'week_ending': week_ending, 'posted': True, 'x_post_id': report.x_post_id, 'text': text}
 
 
 # =============================================================================
