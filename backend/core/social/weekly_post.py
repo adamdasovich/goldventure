@@ -45,8 +45,13 @@ def _top_commodity(financings: dict) -> str:
 
 
 def _gold_move(metals: list) -> str:
+    # The snapshot keys metals by MetalPrice code ("XAU") with a label ("Gold").
     for m in metals or []:
-        if str(m.get("metal", "")).lower() == "gold" and m.get("wow_change_pct") is not None:
+        code = str(m.get("metal", "")).lower()
+        label = str(m.get("label", "")).lower()
+        if code in ("xau", "gold") or label == "gold":
+            if m.get("wow_change_pct") is None:
+                continue
             pct = float(m["wow_change_pct"])
             sign = "+" if pct >= 0 else ""
             return f"spot gold {sign}{pct:.1f}% on the week"

@@ -70,7 +70,21 @@ export async function generateMetadata({
     title,
     description,
     alternates: { canonical },
-    openGraph: { title, description, type: "article", url: canonical },
+    // An image is what turns a shared link into a card on X and LinkedIn;
+    // without one the weekly post lands as bare text.
+    openGraph: {
+      title,
+      description,
+      type: "article",
+      url: canonical,
+      images: [{ url: "/og-image.png", width: 1200, height: 630, alt: title }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: ["/og-image.png"],
+    },
   };
 }
 
