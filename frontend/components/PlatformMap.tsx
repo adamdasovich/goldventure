@@ -49,6 +49,14 @@ interface MapNode {
 
 const NODES: MapNode[] = [
   {
+    key: "companies",
+    cluster: "Ask & Analyze",
+    title: "Company Directory",
+    sub: "Every junior miner: profile, news, filings",
+    flagship: true,
+    href: "/companies",
+  },
+  {
     key: "chat",
     cluster: "Ask & Analyze",
     title: "Claude Mining Assistant",
