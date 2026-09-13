@@ -65,13 +65,15 @@ function formatWeekEnding(iso: string): string {
   });
 }
 
-function formatUSD(amount: number): string {
+// Amounts are the rounds' own currency, Canadian dollars for the TSX, TSXV
+// and CSE listings that make up the table (the API field name is a misnomer).
+function formatCAD(amount: number): string {
   if (!amount) return "—";
   if (amount >= 1_000_000)
-    return `$${(amount / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 1 })}M`;
+    return `C${(amount / 1_000_000).toLocaleString("en-CA", { maximumFractionDigits: 1 })}M`;
   if (amount >= 1_000)
-    return `$${(amount / 1_000).toLocaleString("en-US", { maximumFractionDigits: 0 })}K`;
-  return `$${amount.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+    return `C${(amount / 1_000).toLocaleString("en-CA", { maximumFractionDigits: 0 })}K`;
+  return `C${amount.toLocaleString("en-CA", { maximumFractionDigits: 0 })}`;
 }
 
 const collectionJsonLd = {
@@ -136,7 +138,7 @@ export default async function FinancingRoundupArchivePage() {
                   </Link>
                   <p className="mt-1 text-sm text-slate-600">
                     {week.count} financing{week.count === 1 ? "" : "s"} ·{" "}
-                    {formatUSD(week.total_amount_usd)} raised
+                    {formatCAD(week.total_amount_usd)} raised
                     {week.top_commodity
                       ? ` · led by ${week.top_commodity}`
                       : ""}

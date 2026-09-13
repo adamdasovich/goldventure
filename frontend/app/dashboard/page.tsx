@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
@@ -69,6 +70,45 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   // News scraping state
+  // Stockhouse Bullboard snippets (superuser): fetched on demand, copied by hand.
+  const [bullboardOpen, setBullboardOpen] = useState(false);
+  const [bullboardText, setBullboardText] = useState("");
+  const [bullboardWeek, setBullboardWeek] = useState("");
+  const [bullboardLoading, setBullboardLoading] = useState(false);
+  const [bullboardError, setBullboardError] = useState<string | null>(null);
+  const [bullboardCopied, setBullboardCopied] = useState(false);
+
+  const openBullboardSnippets = async () => {
+    if (!accessToken || !user?.is_superuser) return;
+    setBullboardOpen(true);
+    setBullboardLoading(true);
+    setBullboardError(null);
+    setBullboardCopied(false);
+    try {
+      const res = await fetch(`${API_URL}/admin/bullboard-snippets/?limit=15`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setBullboardText(data.markdown || "");
+      setBullboardWeek(data.week_ending || "");
+    } catch (err) {
+      setBullboardError(err instanceof Error ? err.message : "Failed to load snippets");
+    } finally {
+      setBullboardLoading(false);
+    }
+  };
+
+  const copyBullboardSnippets = async () => {
+    try {
+      await navigator.clipboard.writeText(bullboardText);
+      setBullboardCopied(true);
+      setTimeout(() => setBullboardCopied(false), 2000);
+    } catch {
+      setBullboardError("Copy failed; select the text and copy it manually.");
+    }
+  };
+
   const [scrapeJob, setScrapeJob] = useState<NewsScrapeJob | null>(null);
   const [scrapeLoading, setScrapeLoading] = useState(false);
   const [scrapeError, setScrapeError] = useState<string | null>(null);
@@ -429,6 +469,57 @@ export default function DashboardPage() {
     <div className="min-h-screen">
       {/* Navigation */}
       <SiteHeader />
+      {bullboardOpen && (
+        <Modal
+          onClose={() => setBullboardOpen(false)}
+          size="2xl"
+          labelledBy="bullboard-snippets-title"
+        >
+          <div className="p-6">
+            <div className="flex items-start justify-between gap-4 mb-3">
+              <div>
+                <h2
+                  id="bullboard-snippets-title"
+                  className="text-xl font-semibold text-white"
+                >
+                  Bullboard snippets
+                  {bullboardWeek ? ` · week ending ${bullboardWeek}` : ""}
+                </h2>
+                <p className="text-sm text-slate-400 mt-1">
+                  One paragraph per company that had news this week. Paste only
+                  where it belongs, one board per company, never the same text
+                  twice. Nothing is posted automatically.
+                </p>
+              </div>
+              <div className="flex gap-2 shrink-0">
+                <Button
+                  variant="secondary"
+                  onClick={copyBullboardSnippets}
+                  disabled={!bullboardText}
+                >
+                  {bullboardCopied ? "Copied" : "Copy all"}
+                </Button>
+                <Button variant="secondary" onClick={() => setBullboardOpen(false)}>
+                  Close
+                </Button>
+              </div>
+            </div>
+            {bullboardError && (
+              <p className="text-sm text-red-400 mb-3">{bullboardError}</p>
+            )}
+            {bullboardLoading ? (
+              <p className="text-slate-400">Building snippets…</p>
+            ) : (
+              <textarea
+                readOnly
+                value={bullboardText}
+                className="w-full h-[60vh] bg-slate-900 border border-slate-700 rounded-lg p-4 text-sm text-slate-200 font-mono leading-relaxed"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            )}
+          </div>
+        </Modal>
+      )}
 
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 py-8">
@@ -776,6 +867,22 @@ export default function DashboardPage() {
                       />
                     </svg>
                     SEO Work Log
+                  </Button>
+                  <Button variant="secondary" onClick={openBullboardSnippets}>
+                    <svg
+                      className="w-4 h-4 mr-2 inline"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M8 10h8m-8 4h5m-9 6l3-3h9a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z"
+                      />
+                    </svg>
+                    Bullboard Snippets
                   </Button>
                   <Button
                     variant="secondary"

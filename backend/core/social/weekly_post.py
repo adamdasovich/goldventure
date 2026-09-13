@@ -16,16 +16,18 @@ def report_url(week_ending: date) -> str:
 
 
 def _money(amount) -> str:
+    """Financing amounts are in the round's own currency, which for the
+    TSX/TSXV/CSE listings that make up the table is Canadian dollars."""
     try:
         n = float(amount or 0)
     except (TypeError, ValueError):
         return ""
     if n >= 1_000_000_000:
-        return f"${n / 1_000_000_000:.1f}B"
+        return f"C${n / 1_000_000_000:.1f}B"
     if n >= 1_000_000:
-        return f"${n / 1_000_000:.0f}M"
+        return f"C${n / 1_000_000:.0f}M"
     if n >= 1_000:
-        return f"${n / 1_000:.0f}K"
+        return f"C${n / 1_000:.0f}K"
     return ""
 
 

@@ -77,13 +77,15 @@ function formatWeekEnding(iso: string): string {
   });
 }
 
-function formatUSD(amount: number, compact = true): string {
+// Amounts are the rounds' own currency, Canadian dollars for the TSX, TSXV
+// and CSE listings that make up the table (the API field name is a misnomer).
+function formatCAD(amount: number, compact = true): string {
   if (!amount) return "—";
   if (compact && amount >= 1_000_000)
-    return `$${(amount / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 1 })}M`;
+    return `C${(amount / 1_000_000).toLocaleString("en-CA", { maximumFractionDigits: 1 })}M`;
   if (compact && amount >= 1_000)
-    return `$${(amount / 1_000).toLocaleString("en-US", { maximumFractionDigits: 0 })}K`;
-  return `$${amount.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+    return `C${(amount / 1_000).toLocaleString("en-CA", { maximumFractionDigits: 0 })}K`;
+  return `C${amount.toLocaleString("en-CA", { maximumFractionDigits: 0 })}`;
 }
 
 function titleCase(s: string | null): string {
@@ -112,8 +114,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 
   const dateLabel = formatWeekEnding(week.week_ending);
-  const title = `Junior Mining Financings — Week of ${dateLabel}: ${formatUSD(week.total_amount_usd)} Across ${week.count} Deals`;
-  const description = `${week.count} junior mining financings totalling ${formatUSD(week.total_amount_usd, false)} were announced in the week ending ${dateLabel} — private placements, bought deals and flow-through raises across gold, silver, copper, lithium and critical minerals.`;
+  const title = `Junior Mining Financings — Week of ${dateLabel}: ${formatCAD(week.total_amount_usd)} Across ${week.count} Deals`;
+  const description = `${week.count} junior mining financings totalling ${formatCAD(week.total_amount_usd, false)} were announced in the week ending ${dateLabel} — private placements, bought deals and flow-through raises across gold, silver, copper, lithium and critical minerals.`;
 
   return {
     title,
@@ -149,7 +151,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
     "@context": "https://schema.org",
     "@type": "Article",
     headline: `Junior Mining Financings — Week of ${dateLabel}`,
-    description: `${week.count} junior mining financings totalling ${formatUSD(week.total_amount_usd, false)} announced in the week ending ${dateLabel}.`,
+    description: `${week.count} junior mining financings totalling ${formatCAD(week.total_amount_usd, false)} announced in the week ending ${dateLabel}.`,
     datePublished: week.week_ending,
     dateModified: week.week_ending,
     author: {
@@ -230,14 +232,14 @@ export default async function FinancingRoundupPage({ params }: Props) {
               <strong className="text-slate-900">{week.count}</strong> financing
               {week.count === 1 ? "" : "s"} totalling{" "}
               <strong className="text-slate-900">
-                {formatUSD(week.total_amount_usd, false)}
+                {formatCAD(week.total_amount_usd, false)}
               </strong>{" "}
               in the week ending {dateLabel}
               {biggest && biggest.amount_raised_usd > 0 ? (
                 <>
                   , led by {biggest.company_name}
                   {biggest.ticker ? ` (${biggest.ticker})` : ""} at{" "}
-                  {formatUSD(biggest.amount_raised_usd, false)}
+                  {formatCAD(biggest.amount_raised_usd, false)}
                 </>
               ) : null}
               . Below is the full breakdown by structure, commodity, and
@@ -255,7 +257,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
                   Total Raised
                 </p>
                 <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {formatUSD(week.total_amount_usd)}
+                  {formatCAD(week.total_amount_usd)}
                 </p>
               </div>
               <div className="rounded border border-slate-200 bg-white p-5">
@@ -271,7 +273,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
                   Biggest Raise
                 </p>
                 <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {biggest ? formatUSD(biggest.amount_raised_usd) : "—"}
+                  {biggest ? formatCAD(biggest.amount_raised_usd) : "—"}
                 </p>
               </div>
             </div>
@@ -311,7 +313,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
                                 {row.count}
                               </td>
                               <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
-                                {formatUSD(row.amount_usd)}
+                                {formatCAD(row.amount_usd)}
                               </td>
                             </tr>
                           ))}
@@ -354,7 +356,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
                                 {row.count}
                               </td>
                               <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
-                                {formatUSD(row.amount_usd)}
+                                {formatCAD(row.amount_usd)}
                               </td>
                             </tr>
                           ))}
@@ -427,7 +429,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
                           {titleCase(item.primary_commodity)}
                         </td>
                         <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
-                          {formatUSD(item.amount_raised_usd)}
+                          {formatCAD(item.amount_raised_usd)}
                         </td>
                         <td className="border-b border-slate-100 px-3 py-2 text-slate-600">
                           {item.announced_date}
@@ -463,7 +465,8 @@ export default async function FinancingRoundupPage({ params }: Props) {
             ← All weekly financing roundups
           </Link>
           <span className="mx-2">·</span>
-          Amounts are approximate USD equivalents. See{" "}
+          Amounts are in Canadian dollars as announced, except where a company
+          reports in another currency. See{" "}
           <Link
             href="/open-financings"
             className="text-amber-800 hover:underline"

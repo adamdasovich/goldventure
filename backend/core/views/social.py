@@ -5,9 +5,14 @@ the app, and LinkedIn sends the browser here with a code. The code becomes a
 token stored on LinkedInCredential. Nothing here is linked from the site.
 """
 import logging
+from datetime import date
 
 from django.http import HttpResponse, HttpResponseBadRequest
 from django.views.decorators.http import require_GET
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 
 from core.social import linkedin_client
 
@@ -21,6 +26,44 @@ def _page(title: str, body: str, status: int = 200) -> HttpResponse:
         "<h1 style='font-size:1.4rem'>{t}</h1><p>{b}</p></body>"
     ).format(t=title, b=body)
     return HttpResponse(html, status=status)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_bullboard_snippets(request):
+    """Bullboard snippets for a week, for the superuser dashboard button.
+
+    GET /api/admin/bullboard-snippets/?week=YYYY-MM-DD&limit=15
+    Defaults to the latest completed weekly report. Returns markdown text;
+    nothing is posted anywhere (see core/social/bullboard.py).
+    """
+    if not request.user.is_superuser:
+        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+
+    from core.models import WeeklyIndustryReport
+    from core.social.bullboard import build_bullboard_snippets
+
+    week = (request.query_params.get('week') or '').strip()
+    try:
+        limit = max(1, min(int(request.query_params.get('limit') or 15), 40))
+    except ValueError:
+        limit = 15
+
+    qs = WeeklyIndustryReport.objects.filter(status='completed')
+    if week:
+        try:
+            qs = qs.filter(week_ending=date.fromisoformat(week))
+        except ValueError:
+            return Response({'error': 'week must be YYYY-MM-DD'}, status=status.HTTP_400_BAD_REQUEST)
+    report = qs.order_by('-week_ending').first()
+    if not report:
+        return Response({'error': 'no completed weekly report for that week'}, status=status.HTTP_404_NOT_FOUND)
+
+    return Response({
+        'week_ending': report.week_ending.isoformat(),
+        'report_url': f"https://juniorminingintelligence.com/reports/weekly/{report.week_ending.isoformat()}",
+        'markdown': build_bullboard_snippets(report, limit=limit),
+    })
 
 
 @require_GET

@@ -249,13 +249,19 @@ function titleCase(s?: string | null) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-function fmtMoney(v?: string | number | null) {
+function fmtMoney(v?: string | number | null, prefix = "$") {
   const n = typeof v === "string" ? parseFloat(v) : v;
   if (!n || Number.isNaN(n)) return null;
-  if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`;
-  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `$${(n / 1_000).toFixed(0)}K`;
-  return `$${Math.round(n).toLocaleString()}`;
+  if (n >= 1_000_000_000) return `${prefix}${(n / 1_000_000_000).toFixed(2)}B`;
+  if (n >= 1_000_000) return `${prefix}${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${prefix}${(n / 1_000).toFixed(0)}K`;
+  return `${prefix}${Math.round(n).toLocaleString()}`;
+}
+
+// Financing amounts are the round's own currency; the Canadian exchanges
+// report in C$. Market cap is a genuine USD figure and keeps a plain "$".
+function financingPrefix(exchange?: string | null) {
+  return ["tsx", "tsxv", "cse"].includes((exchange || "").toLowerCase()) ? "C$" : "$";
 }
 
 /** Month + year, for prose where an exact day reads as clutter. */
@@ -358,7 +364,7 @@ function buildSummary(
       .slice()
       .sort((a, b) => (a.announced_date! < b.announced_date! ? 1 : -1))[0];
     let s3 = `${dated.length} financing${dated.length === 1 ? "" : "s"} ${dated.length === 1 ? "is" : "are"} on record`;
-    if (total > 0) s3 += `, totalling approximately ${fmtMoney(total)}`;
+    if (total > 0) s3 += `, totalling approximately ${fmtMoney(total, financingPrefix(company.exchange))}`;
     if (latest?.announced_date)
       s3 += `, most recently in ${fmtMonthYear(latest.announced_date)}`;
     out.push(s3 + ".");
@@ -741,7 +747,7 @@ export default function CompanyProfileContent({
                             : "—"}
                         </td>
                         <td className="px-4 py-2.5 text-slate-200 tabular-nums">
-                          {fmtMoney(f.amount_raised_usd) || "—"}
+                          {fmtMoney(f.amount_raised_usd, financingPrefix(company.exchange)) || "—"}
                         </td>
                         <td className="px-4 py-2.5 text-slate-300">
                           {f.has_warrants ? "Yes" : "—"}

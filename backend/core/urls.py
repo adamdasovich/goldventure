@@ -208,6 +208,8 @@ urlpatterns = [
     # Weekly Industry Report (public archive)
     # LinkedIn OAuth return leg for company-page posting (see core/views/social.py)
     path('social/linkedin/callback/', views.linkedin_oauth_callback, name='linkedin_oauth_callback'),
+    # Superuser: per-company Stockhouse Bullboard snippets for a week (posts nothing)
+    path('admin/bullboard-snippets/', views.admin_bullboard_snippets, name='admin_bullboard_snippets'),
 
     path('reports/weekly/', views.weekly_report_list, name='weekly_report_list'),
     path('reports/weekly/latest/', views.weekly_report_latest, name='weekly_report_latest'),
