@@ -304,6 +304,12 @@ export default function HomeClient({
                 About
               </Link>
               <Link
+                href="/privacy"
+                className="inline-block py-3 -my-3 hover:text-gold-400 transition-colors"
+              >
+                Privacy
+              </Link>
+              <Link
                 href="/glossary"
                 className="inline-block py-3 -my-3 hover:text-gold-400 transition-colors"
               >

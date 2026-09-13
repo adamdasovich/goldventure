@@ -330,6 +330,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.5,
     },
     {
+      url: `${baseUrl}/privacy`,
+      lastModified: lastModifiedFor("/privacy"),
+      changeFrequency: "yearly",
+      priority: 0.3,
+    },
+    {
       url: `${baseUrl}/platform`,
       lastModified: lastModifiedFor("/platform"),
       changeFrequency: "monthly",
