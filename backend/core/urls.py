@@ -206,6 +206,9 @@ urlpatterns = [
     path('open-financings/', views.open_financings_list, name='open_financings_list'),
 
     # Weekly Industry Report (public archive)
+    # LinkedIn OAuth return leg for company-page posting (see core/views/social.py)
+    path('social/linkedin/callback/', views.linkedin_oauth_callback, name='linkedin_oauth_callback'),
+
     path('reports/weekly/', views.weekly_report_list, name='weekly_report_list'),
     path('reports/weekly/latest/', views.weekly_report_latest, name='weekly_report_latest'),
     path('reports/weekly/<str:week_ending>/', views.weekly_report_detail, name='weekly_report_detail'),

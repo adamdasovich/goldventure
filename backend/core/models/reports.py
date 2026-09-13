@@ -41,6 +41,8 @@ class WeeklyIndustryReport(models.Model):
     # idempotency guard: the task never posts a week that carries one.
     x_post_id = models.CharField(max_length=40, blank=True, default='')
     x_posted_at = models.DateTimeField(null=True, blank=True)
+    linkedin_post_id = models.CharField(max_length=80, blank=True, default='')
+    linkedin_posted_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

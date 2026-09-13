@@ -101,6 +101,7 @@ from .financial_hub import (  # noqa: F401
     InvestmentInterest,
     InvestmentInterestAggregate,
 )
+from .social import LinkedInCredential  # noqa: F401
 from .reports import (  # noqa: F401
     WeeklyIndustryReport,
 )

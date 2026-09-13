@@ -36,6 +36,30 @@ class EmailService:
         return api_key and api_key.startswith('SG.')
 
     @staticmethod
+    def send_admin_notice(subject, text):
+        """Plain-text note to ADMIN_EMAIL for operational warnings."""
+        try:
+            from sendgrid import SendGridAPIClient
+            from sendgrid.helpers.mail import Mail, Email, To, Content
+
+            to_email = getattr(settings, 'ADMIN_EMAIL', '')
+            if not to_email or not EmailService.is_configured():
+                logger.warning("Admin notice not sent (email not configured): %s", subject)
+                return False
+            from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@juniorminingintelligence.com')
+            message = Mail(
+                from_email=Email(from_email, 'Junior Mining Intelligence'),
+                to_emails=To(to_email),
+                subject=f"[JMI] {subject}",
+                plain_text_content=Content('text/plain', text),
+            )
+            SendGridAPIClient(_get_sendgrid_api_key()).send(message)
+            return True
+        except Exception as e:
+            logger.error(f"Admin notice failed: {e}")
+            return False
+
+    @staticmethod
     def send_order_confirmation(order):
         """
         Send order confirmation email after successful purchase.

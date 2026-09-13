@@ -292,6 +292,18 @@ X_API_SECRET = os.getenv('X_API_SECRET', '')
 X_ACCESS_TOKEN = os.getenv('X_ACCESS_TOKEN', '')
 X_ACCESS_TOKEN_SECRET = os.getenv('X_ACCESS_TOKEN_SECRET', '')
 X_AUTOPOST_ENABLED = os.getenv('X_AUTOPOST_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+
+# LinkedIn company-page posting — 3-legged OAuth app from the LinkedIn
+# developer portal, approved for the Community Management API. The member
+# token itself lives in the LinkedInCredential table, written by the OAuth
+# callback at /api/social/linkedin/callback/ (core/views/social.py).
+LINKEDIN_CLIENT_ID = os.getenv('LINKEDIN_CLIENT_ID', '')
+LINKEDIN_CLIENT_SECRET = os.getenv('LINKEDIN_CLIENT_SECRET', '')
+LINKEDIN_ORGANIZATION_ID = os.getenv('LINKEDIN_ORGANIZATION_ID', '110955086')
+LINKEDIN_REDIRECT_BASE = os.getenv('LINKEDIN_REDIRECT_BASE', 'https://juniorminingintelligence.com')
+LINKEDIN_API_VERSION = os.getenv('LINKEDIN_API_VERSION', '202608')
+LINKEDIN_THUMBNAIL_URL = os.getenv('LINKEDIN_THUMBNAIL_URL', 'https://juniorminingintelligence.com/og-image.png')
+LINKEDIN_AUTOPOST_ENABLED = os.getenv('LINKEDIN_AUTOPOST_ENABLED', 'false').lower() in ('1', 'true', 'yes')
 NI43101_NOTIFICATION_EMAIL = os.getenv('NI43101_NOTIFICATION_EMAIL', 'notifications@example.com')
 FINANCING_NOTIFICATION_EMAIL = os.getenv('FINANCING_NOTIFICATION_EMAIL', 'notifications@example.com')
 # Where "Ask the Editor" questions are emailed. Falls back to ADMIN_EMAIL so a
@@ -716,6 +728,13 @@ CELERY_BEAT_SCHEDULE = {
     'generate-weekly-industry-report': {
         'task': 'core.tasks.generate_weekly_industry_report_task',
         'schedule': crontab(hour=17, minute=30, day_of_week=5),  # Fri 5:30 PM ET
+    },
+
+    # LinkedIn tokens last 60 days. Refresh when possible; otherwise warn the
+    # admin a week ahead so the Friday post does not fail silently.
+    'linkedin-token-health': {
+        'task': 'core.tasks.linkedin_token_health_task',
+        'schedule': crontab(hour=8, minute=0, day_of_week=1),  # Mon 8 AM ET
     },
 }
 
