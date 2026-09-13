@@ -82,10 +82,10 @@ function formatWeekEnding(iso: string): string {
 function formatCAD(amount: number, compact = true): string {
   if (!amount) return "—";
   if (compact && amount >= 1_000_000)
-    return `C${(amount / 1_000_000).toLocaleString("en-CA", { maximumFractionDigits: 1 })}M`;
+    return `C$${(amount / 1_000_000).toLocaleString("en-CA", { maximumFractionDigits: 1 })}M`;
   if (compact && amount >= 1_000)
-    return `C${(amount / 1_000).toLocaleString("en-CA", { maximumFractionDigits: 0 })}K`;
-  return `C${amount.toLocaleString("en-CA", { maximumFractionDigits: 0 })}`;
+    return `C$${(amount / 1_000).toLocaleString("en-CA", { maximumFractionDigits: 0 })}K`;
+  return `C$${amount.toLocaleString("en-CA", { maximumFractionDigits: 0 })}`;
 }
 
 function titleCase(s: string | null): string {
