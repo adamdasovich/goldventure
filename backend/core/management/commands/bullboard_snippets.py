@@ -49,6 +49,14 @@ def _money(v) -> str:
     return ""
 
 
+def _clean_title(t: str) -> str:
+    """Strip scraper leftovers such as a trailing 'Read →' or 'Read more'."""
+    import re
+    t = (t or "").strip()
+    t = re.sub(r"\s*(Read\s*(more|→|»)?|→|»)\s*$", "", t, flags=re.I).strip()
+    return t.rstrip(" -–—")
+
+
 def _d(iso: str) -> str:
     try:
         d = date.fromisoformat(iso)
@@ -144,16 +152,30 @@ class Command(BaseCommand):
             sign = "+" if pct >= 0 else ""
             add(m.get("company_id"), f"moved {sign}{pct:.1f}% on the week ({_d(m.get('start_date'))} to {_d(m.get('end_date'))})")
 
+        # Headlines are kept apart from the lead facts and deduplicated: the
+        # scraper can store one release twice, and a headline reads better
+        # as a quoted line than as "put out a material release" three times.
+        headlines: dict[int, list[str]] = {}
         for r in snap.get("material_releases") or []:
-            if r.get("title"):
-                add(r.get("company_id"), f"put out a material release: \"{r['title'].strip()}\" ({_d(r.get('release_date'))})")
+            title = _clean_title(r.get("title"))
+            cid = r.get("company_id")
+            if not title or not cid:
+                continue
+            seen = headlines.setdefault(int(cid), [])
+            if title.lower() not in [h.lower() for h, _ in seen]:
+                seen.append((title, _d(r.get("release_date"))))
+        for cid in headlines:
+            facts.setdefault(cid, [])
 
         if not facts:
             self.stdout.write("no featured companies in this week's snapshot")
             return
 
-        # Rank: companies with more distinct facts first.
-        ranked = sorted(facts.items(), key=lambda kv: (-len(kv[1]), kv[0]))[: opts["limit"]]
+        # Rank: hard facts (financing, report, move) first, then headline count.
+        ranked = sorted(
+            facts.items(),
+            key=lambda kv: (-len(kv[1]), -len(headlines.get(kv[0], [])), kv[0]),
+        )[: opts["limit"]]
         companies = Company.objects.in_bulk([cid for cid, _ in ranked])
 
         lines = [f"# Bullboard snippets, {week_label} (report: {report_link})", "",
@@ -166,10 +188,16 @@ class Command(BaseCommand):
             board = f"{BULLBOARD}{sym}" if sym else "(no Stockhouse symbol on file; search the board by name)"
             name = c.name
             tag = f"${sym}" if sym else name
-            body = f"{name} {items[0]}"
-            if len(items) > 1:
-                body += ". It also " + "; ".join(items[1:3])
-            body += "."
+            heads = headlines.get(cid, [])[:2]
+            if items:
+                body = f"{name} {items[0]}"
+                if len(items) > 1:
+                    body += ", and " + items[1]
+                body += "."
+                if heads:
+                    body += " Headlines: " + "; ".join(f"\"{h}\" ({d})" for h, d in heads) + "."
+            else:
+                body = f"{name} headlines: " + "; ".join(f"\"{h}\" ({d})" for h, d in heads) + "."
             snippet = (
                 f"{tag} {week_label}: {body} Our profile has its projects, financing history, "
                 f"resource estimates and news in one place: {profile_url(c)}\n"
