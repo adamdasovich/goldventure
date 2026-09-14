@@ -184,6 +184,13 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     release_date = models.DateField()
 
     summary = models.TextField(blank=True)
+    # Provenance for machine-written summaries (core/news_summaries.py), so a
+    # re-run with a better prompt can target them and a hand edit is left alone.
+    summary_model = models.CharField(
+        max_length=60, blank=True, default='',
+        help_text='Model that wrote `summary`; empty when hand-written or absent',
+    )
+    summary_generated_at = models.DateTimeField(null=True, blank=True)
     full_text = models.TextField(blank=True)
     url = models.URLField(max_length=500, blank=True)
 
@@ -201,6 +208,29 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         ]
 
 
+
+
+class NewsSummaryBatch(models.Model):
+    """One Message Batches API submission from core/news_summaries.py.
+
+    Recorded so an interrupted run applies finished results instead of
+    paying to resubmit them. `status` mirrors the API until the results are
+    written, then reads 'applied'.
+    """
+    batch_id = models.CharField(max_length=80, unique=True)
+    request_count = models.IntegerField(default=0)
+    status = models.CharField(max_length=20, default='in_progress')
+    written = models.IntegerField(default=0)
+    note = models.CharField(max_length=200, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'news_summary_batches'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.batch_id} ({self.status}, {self.request_count} requests)"
 
 
 class Document(models.Model):

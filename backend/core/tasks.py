@@ -3830,3 +3830,48 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
     logger.info(f"[AUDIT] Checked {checked} overnight technical documents, "
                 f"reverted {len(reverted)}: {reverted or 'none'}")
     return {'checked': checked, 'reverted': reverted, 'dry_run': dry_run}
+
+
+@shared_task(bind=True, time_limit=3300, soft_time_limit=3240, on_failure=log_task_failure)
+def summarize_news_releases_task(self, submit: bool = True, limit: int = 2000,
+                                 wait_minutes: int = 45):
+    """
+    Keep NewsRelease.summary current (core/news_summaries.py).
+
+    Runs after the 3 AM embed task has fetched bodies for the week's new
+    releases: applies any batch that ended since the last run, then submits
+    everything that has text and no summary, then waits for it. A batch that
+    outlives the wait is picked up by the next run (or the 6:30 AM apply-only
+    run), so nothing is lost and nothing is resubmitted.
+
+    `limit` is a safety ceiling, not a target: a normal day is ~20 rows, a
+    backfill crawl can add hundreds, and 2,000 at batch pricing is about $17.
+    """
+    import time
+    from core import news_summaries as ns
+
+    result = {'applied_first': ns.apply_pending()}
+    if not submit:
+        return result
+
+    rows = list(ns.candidates(limit=limit))
+    requests, skipped, chars = ns.prepare(rows)
+    result['candidates'] = len(rows)
+    result['skipped_short'] = skipped
+    result['estimate'] = ns.estimate_cost(len(requests), chars)
+    if not requests:
+        return result
+
+    batches = ns.submit(requests, note='daily task')
+    result['batches'] = [b.batch_id for b in batches]
+    deadline = time.time() + wait_minutes * 60
+    remaining = {b.batch_id for b in batches}
+    while remaining and time.time() < deadline:
+        time.sleep(60)
+        for b in batches:
+            if b.batch_id in remaining and ns.refresh_status(b) == 'ended':
+                result[b.batch_id] = ns.apply(b)
+                remaining.discard(b.batch_id)
+    result['still_running'] = sorted(remaining)
+    logger.info("[NEWS SUMMARY] daily task: %s", result)
+    return result

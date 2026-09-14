@@ -327,9 +327,9 @@ def company_news_archive(request, company_id):
     round trip returns it all rather than paginating a list that fits in a
     single response.
 
-    `summary` is not returned because it is empty on every row (checked
-    2026-09-14). `excerpt` is the lead of `full_text` where the crawler
-    captured it (~18% of rows); the rest carry only headline, date and link.
+    `summary` is the AI summary from core/news_summaries.py where one has
+    been written; `excerpt` is the lead of `full_text` where the crawler
+    captured it. The frontend prefers summary, then excerpt.
     """
     try:
         company = Company.objects.get(id=company_id, is_active=True, is_deleted=False)
@@ -339,7 +339,7 @@ def company_news_archive(request, company_id):
     rows = (
         NewsRelease.objects.filter(company=company)
         .order_by('-release_date', '-id')
-        .values('id', 'title', 'release_date', 'release_type', 'url', 'is_material', 'full_text')
+        .values('id', 'title', 'release_date', 'release_type', 'url', 'is_material', 'full_text', 'summary')
     )
     releases = [
         {
@@ -349,6 +349,7 @@ def company_news_archive(request, company_id):
             'release_type': r['release_type'] or 'other',
             'url': r['url'],
             'is_material': bool(r['is_material']),
+            'summary': r['summary'] or '',
             'excerpt': _excerpt(r['full_text']),
         }
         for r in rows
@@ -430,6 +431,7 @@ def news_release_feed(request):
             'release_type': r.release_type or 'other',
             'url': r.url,
             'is_material': bool(r.is_material),
+            'summary': r.summary or '',
             'excerpt': _excerpt(r.full_text),
             'company': {
                 'id': c.id,

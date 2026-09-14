@@ -502,6 +502,9 @@ CELERY_TASK_ROUTES = {
     'core.tasks.backfill_document_dates_task':          {'queue': 'scrape'},
     'core.tasks.process_company_news_for_rag_task':     {'queue': 'scrape'},
     'core.tasks.embed_recent_news_for_rag_task':        {'queue': 'scrape'},
+    # Batches API calls and a poll loop; no browser, so it must not queue
+    # behind the morning crawl.
+    'core.tasks.summarize_news_releases_task':          {'queue': 'default'},
     'core.tasks.store_company_profile_in_rag_task':     {'queue': 'scrape'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
@@ -705,6 +708,20 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'core.tasks.embed_recent_news_for_rag_task',
         'schedule': crontab(hour=3, minute=0),  # 3 AM ET
         'kwargs': {'days': 7, 'max_companies': 15, 'limit_per_company': 10},
+    },
+
+    # AI summaries for releases whose body the 3 AM task just fetched. Submit
+    # at 4:30, wait up to 45 min; a slow batch is applied by the 6:30 run so
+    # the pages (revalidate 30 min) carry it before the working day.
+    'summarize-news-releases-daily': {
+        'task': 'core.tasks.summarize_news_releases_task',
+        'schedule': crontab(hour=4, minute=30),  # 4:30 AM ET
+        'kwargs': {'submit': True},
+    },
+    'summarize-news-releases-apply': {
+        'task': 'core.tasks.summarize_news_releases_task',
+        'schedule': crontab(hour=6, minute=30),  # 6:30 AM ET
+        'kwargs': {'submit': False},
     },
 
     'backfill-document-dates-hourly': {

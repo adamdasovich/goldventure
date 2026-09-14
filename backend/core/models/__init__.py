@@ -25,6 +25,7 @@ from .market import (  # noqa: F401
 )
 from .news import (  # noqa: F401
     NewsRelease,
+    NewsSummaryBatch,
     Document,
     DocumentChunk,
     NewsChunk,

@@ -49,6 +49,8 @@ export type FeedRelease = {
   release_type: string;
   url: string;
   is_material: boolean;
+  /** AI summary (core/news_summaries.py) when written, else "". */
+  summary?: string;
   excerpt: string;
   company: FeedCompany;
   commodities: string[];

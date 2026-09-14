@@ -142,11 +142,15 @@ export default function ReleaseList({ releases }: { releases: FeedRelease[] }) {
                       r.title
                     )}
                   </h3>
-                  {r.excerpt && (
+                  {r.summary ? (
+                    <p className="text-slate-300 text-sm mt-1 leading-relaxed">
+                      {r.summary}
+                    </p>
+                  ) : r.excerpt ? (
                     <p className="text-slate-400 text-sm mt-1 leading-relaxed">
                       {r.excerpt}
                     </p>
-                  )}
+                  ) : null}
                   <p className="mt-1 text-xs">
                     <Link
                       href={`${profile}/news`}

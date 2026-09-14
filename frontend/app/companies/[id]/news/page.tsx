@@ -23,8 +23,9 @@ import { MIN_INDEXABLE_NEWS } from "@/lib/companyNewsIndexing";
  * the crawler captured the text. Full-text copies are the company's
  * copyright and, on a young domain, read as duplicate content.
  *
- * There is no `summary` to show: the column is empty on every row (checked
- * 2026-09-14), whatever earlier notes claimed.
+ * `summary` is the AI summary written by the backend's summariser where one
+ * exists (the column was empty on every row until 2026-09-14); the excerpt
+ * is the fallback.
  */
 
 const API_BASE_URL =
@@ -65,6 +66,7 @@ type Release = {
   release_type: string;
   url: string;
   is_material: boolean;
+  summary?: string;
   excerpt: string;
 };
 
@@ -455,11 +457,15 @@ export default async function CompanyNewsPage({ params }: Props) {
                             r.title
                           )}
                         </h3>
-                        {r.excerpt && (
+                        {r.summary ? (
+                          <p className="text-slate-300 text-sm mt-1 leading-relaxed">
+                            {r.summary}
+                          </p>
+                        ) : r.excerpt ? (
                           <p className="text-slate-400 text-sm mt-1 leading-relaxed">
                             {r.excerpt}
                           </p>
-                        )}
+                        ) : null}
                         <span
                           className={`inline-block mt-2 text-[11px] uppercase tracking-wide px-2 py-0.5 rounded border ${
                             r.is_material || r.release_type === "financing"
