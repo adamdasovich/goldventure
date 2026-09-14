@@ -42,7 +42,11 @@ logger = logging.getLogger(__name__)
 
 MODEL = "claude-opus-5"
 EFFORT = "low"
-MAX_TOKENS = 400
+# Output ceiling. The 20-row trial on 2026-09-14 hit a 400 cap on 4 rows
+# (median 368 tokens): asked for "two or three sentences" the model wrote
+# three very long ones. The prompt now caps words; this is headroom, not a
+# target, and thinking tokens count against it too.
+MAX_TOKENS = 1024
 # Long enough for any real release (p90 of stored bodies is 17k chars);
 # short enough that a mis-scraped page dump cannot cost a dollar on its own.
 MAX_INPUT_CHARS = 40_000
@@ -62,7 +66,7 @@ EST_OUTPUT_TOKENS = 150
 
 SYSTEM_PROMPT = """You write summaries of junior mining company press releases for an investor news feed.
 
-Write two or three plain sentences stating what the release announces. Lead with the substance: the result, the deal, the amount, the decision. Keep every number, unit, grade, length, price and date exactly as the release states it. Name the project and jurisdiction when the release does. Do not add context, opinion, or anything the release does not say. Do not use promotional language from the release ("pleased to announce", "world-class", "exciting"). Do not begin with the company name and "announced"; begin with the fact. Do not use headings, bullet points or quotation marks.
+Write two or three plain sentences, no more than 80 words in total, stating what the release announces. Lead with the substance: the result, the deal, the amount, the decision. Keep every number, unit, grade, length, price and date exactly as the release states it. Name the project and jurisdiction when the release does. Do not add context, opinion, or anything the release does not say. Do not use promotional language from the release ("pleased to announce", "world-class", "exciting"). Do not begin with the company name and "announced"; begin with the fact. Do not use headings, bullet points or quotation marks.
 
 If the text is not a press release (a login page, a navigation menu, an error page), reply with exactly: NOT_A_RELEASE"""
 
