@@ -292,3 +292,72 @@ def company_news_releases(request, company_id):
         'non_financial_count': len(non_financial_data)
     })
 
+
+
+# Word boundary cut for the archive excerpt. 240 characters is about two
+# sentences of a press release lead, enough to say what the release is about
+# without republishing it.
+_EXCERPT_LEN = 240
+
+
+def _excerpt(text):
+    text = ' '.join((text or '').split())
+    if not text:
+        return ''
+    if len(text) <= _EXCERPT_LEN:
+        return text
+    cut = text[:_EXCERPT_LEN]
+    boundary = cut.rfind(' ')
+    if boundary > 120:
+        cut = cut[:boundary]
+    return cut.rstrip(',;:-') + '…'
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def company_news_archive(request, company_id):
+    """
+    Every stored news release for a company, newest first.
+
+    GET /api/companies/<company_id>/news-archive/
+
+    Backs the server-rendered /companies/{slug}/news page. Unlike
+    `company_news_releases` above it is not capped at 20: the page lists the
+    whole archive (median 33 releases, maximum ~425 on 2026-09-14), so one
+    round trip returns it all rather than paginating a list that fits in a
+    single response.
+
+    `summary` is not returned because it is empty on every row (checked
+    2026-09-14). `excerpt` is the lead of `full_text` where the crawler
+    captured it (~18% of rows); the rest carry only headline, date and link.
+    """
+    try:
+        company = Company.objects.get(id=company_id, is_active=True, is_deleted=False)
+    except Company.DoesNotExist:
+        return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    rows = (
+        NewsRelease.objects.filter(company=company)
+        .order_by('-release_date', '-id')
+        .values('id', 'title', 'release_date', 'release_type', 'url', 'is_material', 'full_text')
+    )
+    releases = [
+        {
+            'id': r['id'],
+            'title': r['title'],
+            'release_date': r['release_date'].isoformat() if r['release_date'] else None,
+            'release_type': r['release_type'] or 'other',
+            'url': r['url'],
+            'is_material': bool(r['is_material']),
+            'excerpt': _excerpt(r['full_text']),
+        }
+        for r in rows
+    ]
+    dated = [r['release_date'] for r in releases if r['release_date']]
+    return Response({
+        'company': {'id': company.id, 'name': company.name, 'slug': company.slug},
+        'count': len(releases),
+        'newest': max(dated) if dated else None,
+        'oldest': min(dated) if dated else None,
+        'releases': releases,
+    })

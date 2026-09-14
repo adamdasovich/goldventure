@@ -79,6 +79,7 @@ type Company = {
   market_cap_usd?: string | number | null;
   website?: string | null;
   financings?: Financing[];
+  news_count?: number | null;
 };
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -807,6 +808,19 @@ export default function CompanyProfileContent({
                 </li>
               ))}
             </ul>
+            {/* The archive page lists everything, not just these ten. The
+                count comes from the detail endpoint's news_count; the news
+                array here is capped at 20 and cannot say how many exist. */}
+            <p className="mt-5">
+              <Link
+                href={`${companyHref(company)}/news`}
+                className="text-gold-400 hover:text-gold-300 text-sm font-medium"
+              >
+                {(company.news_count ?? 0) > recentNews.length
+                  ? `All ${company.news_count} ${company.name} news releases →`
+                  : `${company.name} news release archive →`}
+              </Link>
+            </p>
           </section>
         )}
 

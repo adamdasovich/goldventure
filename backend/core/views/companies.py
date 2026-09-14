@@ -190,6 +190,10 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             # an updated_at within two days on 2026-08-18. The sitemap needs a
             # date that reflects an actual change to the page.
             _latest_news_date=Max('news_releases__release_date'),
+            # Same distinct=True rule as _project_count: this Count shares the
+            # join with the project count, so without it the figure would be
+            # projects x news_releases.
+            _news_count=Count('news_releases', distinct=True),
         )
 
         # For list views, defer heavy text fields not needed in the list response

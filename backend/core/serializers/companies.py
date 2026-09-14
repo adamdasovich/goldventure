@@ -40,6 +40,7 @@ class CompanySerializer(serializers.ModelSerializer):
     """Serializer for Company model"""
     project_count = serializers.SerializerMethodField()
     latest_news_date = serializers.SerializerMethodField()
+    news_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Company
@@ -56,7 +57,7 @@ class CompanySerializer(serializers.ModelSerializer):
             'street_address', 'postal_code',
             'approval_status', 'company_size', 'industry', 'contact_email',
             'brief_description', 'is_user_submitted',
-            'created_at', 'updated_at', 'project_count', 'latest_news_date',
+            'created_at', 'updated_at', 'project_count', 'latest_news_date', 'news_count',
         ]
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score']
         extra_kwargs = {
@@ -84,6 +85,13 @@ class CompanySerializer(serializers.ModelSerializer):
         else:
             latest = obj.news_releases.aggregate(d=Max('release_date'))['d']
         return latest.isoformat() if latest else None
+
+    def get_news_count(self, obj):
+        """Stored press releases. The sitemap and the profile use it to decide
+        whether /companies/{slug}/news is worth linking and indexing."""
+        if hasattr(obj, '_news_count'):
+            return obj._news_count
+        return obj.news_releases.count()
 
 
 
@@ -311,6 +319,7 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
     # Mirrors CompanySerializer so callers can read the same field off either
     # endpoint — the frontend's indexability check relied on it being here.
     project_count = serializers.SerializerMethodField()
+    news_count = serializers.SerializerMethodField()
     presentation_url = serializers.SerializerMethodField()
     fact_sheet_url = serializers.SerializerMethodField()
     technical_report_url = serializers.SerializerMethodField()
@@ -334,7 +343,7 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
             # Nested serializers
             'projects', 'financings',
             # Method fields
-            'project_count',
+            'project_count', 'news_count',
             'presentation_url', 'fact_sheet_url', 'technical_report_url',
         ]
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score']
@@ -343,6 +352,11 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
         if hasattr(obj, '_project_count'):
             return obj._project_count
         return obj.projects.filter(is_active=True).count()
+
+    def get_news_count(self, obj):
+        if hasattr(obj, '_news_count'):
+            return obj._news_count
+        return obj.news_releases.count()
 
     @staticmethod
     def _latest_doc(obj, doc_type):

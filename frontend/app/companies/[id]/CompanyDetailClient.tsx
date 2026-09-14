@@ -1,6 +1,8 @@
 "use client";
 
 import { exchangeLabel } from "@/lib/companySeo";
+import { companyHref } from "@/lib/companyUrl";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -2642,7 +2644,13 @@ export default function CompanyDetailClient({
                         Company News Releases
                       </h2>
                       <p className="text-slate-400">
-                        Recent updates and announcements from {company.name}
+                        Recent updates and announcements from {company.name}.{" "}
+                        <Link
+                          href={`${companyHref(company)}/news`}
+                          className="text-gold-400 hover:text-gold-300"
+                        >
+                          Full news archive &rarr;
+                        </Link>
                       </p>
                       {newsData?.last_updated && (
                         <p className="text-xs text-slate-500 mt-1">

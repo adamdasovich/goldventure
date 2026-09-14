@@ -27,6 +27,7 @@ from .company_news import (  # noqa: F401
     scrape_company_news,
     check_scrape_status,
     company_news_releases,
+    company_news_archive,
 )
 from .projects import (  # noqa: F401
     ProjectViewSet,

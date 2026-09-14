@@ -1,5 +1,6 @@
 import { MetadataRoute } from "next";
 import { companyHref } from "@/lib/companyUrl";
+import { newsPageIndexable } from "@/lib/companyNewsIndexing";
 import { indexableFacets } from "@/lib/commodityFacets";
 import { indexableGlossaryCategories } from "@/lib/glossaryCategories";
 import { termPageAnchors } from "@/lib/glossaryTermExtras";
@@ -383,6 +384,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.8,
     }));
 
+  // Per-company news archives (/companies/{id}-{slug}/news). Same bar as the
+  // page's own robots rule (lib/companyNewsIndexing.ts), so nothing here is
+  // submitted-and-noindexed. lastmod is the latest release date: the page
+  // changes exactly when a release is added, and never otherwise.
+  const companyNewsRoutes: MetadataRoute.Sitemap = companies
+    .filter((company) => company.name && newsPageIndexable(company.news_count))
+    .map((company) => ({
+      url: `${baseUrl}${companyHref(company)}/news`,
+      ...(safeLastModified(company.latest_news_date)
+        ? { lastModified: safeLastModified(company.latest_news_date) }
+        : {}),
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    }));
+
   // Dynamic property routes
   // Property `updated_at` IS a meaningful signal — listings are edited by their
   // owners, not rewritten nightly by a scraper the way company rows are.
@@ -492,6 +508,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...glossaryTermRoutes,
     ...financingRoundupRoutes,
     ...companyRoutes,
+    ...companyNewsRoutes,
     ...propertyRoutes,
     ...productRoutes,
   ];

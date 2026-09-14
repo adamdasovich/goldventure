@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
-import CompanyDetailClient from "./CompanyDetailClient";
-import CompanyProfileContent from "./CompanyProfileContent";
+import CompanyDetailClient from "../CompanyDetailClient";
+import CompanyProfileContent from "../CompanyProfileContent";
 import { parseCompanyIdParam } from "@/lib/companyUrl";
+import { companyStaticParams } from "@/lib/companyStaticParams";
 import { dedupeReleases } from "@/lib/newsReleases";
 import { relatedCompanies } from "@/lib/relatedCompanies";
 
@@ -15,38 +16,7 @@ type Props = {
 };
 
 export async function generateStaticParams() {
-  try {
-    let allParams: { id: string }[] = [];
-    let page = 1;
-    let hasMore = true;
-
-    while (hasMore) {
-      const res = await fetch(
-        `${API_BASE_URL}/companies/?page=${page}&page_size=100`,
-      );
-      if (!res.ok) break;
-      const data = await res.json();
-      const results = data.results || [];
-      allParams = [
-        ...allParams,
-        // Every real company is prerendered, not just the ones thick enough
-        // to index. With dynamicParams disabled, anything left out of this
-        // list 404s -- and a thin-but-real company should still have a page.
-        // Whether it is indexed is layout.tsx's decision, separately.
-        ...results
-          .filter((c: any) => c.name)
-          .map((c: any) => ({
-            id: c.slug ? `${c.id}-${c.slug}` : String(c.id),
-          })),
-      ];
-      hasMore = !!data.next;
-      page++;
-    }
-
-    return allParams;
-  } catch {
-    return [];
-  }
+  return companyStaticParams();
 }
 
 // Anything outside generateStaticParams 404s at the router instead of being
@@ -130,8 +100,8 @@ export default async function CompanyDetailPage({ params }: Props) {
     projects: projectList,
   });
 
-  // BreadcrumbList + NewsArticle JSON-LD are emitted from layout.tsx —
-  // see comment there for the Next.js 16 RSC streaming caveat.
+  // BreadcrumbList + NewsArticle JSON-LD are emitted from the (profile)
+  // route-group layout — see comment there for the Next.js 16 RSC caveat.
 
   return (
     <>
