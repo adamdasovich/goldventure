@@ -5,6 +5,7 @@ import SiteNav from "@/components/SiteNav";
 import { ALL_FACETS, getFacet } from "@/lib/commodityFacets";
 import {
   COMMODITY_FEED_DAYS,
+  MAX_COMMODITY_ROWS,
   commodityPageIndexable,
   distinctCompanies,
   fetchReleaseFeed,
@@ -87,6 +88,8 @@ export default async function CommodityNewsPage({ params }: Props) {
   const canonical = `${BASE}/news/${facet.slug}`;
   const kinds = typeSentence(releases);
   const companies = distinctCompanies(releases);
+  const shown = releases.slice(0, MAX_COMMODITY_ROWS);
+  const truncated = releases.length > shown.length;
 
   const others = ALL_FACETS.filter((f) => f.slug !== facet.slug)
     .map((f) => ({
@@ -148,6 +151,13 @@ export default async function CommodityNewsPage({ params }: Props) {
                   {facet.label.toLowerCase()} project, {fmtDate(feed.since)} to{" "}
                   {fmtDate(feed.until)}, newest first.
                   {kinds ? <> That includes {kinds}.</> : null}
+                  {truncated ? (
+                    <>
+                      {" "}
+                      The {shown.length} most recent are listed below; the
+                      rest are on each company&rsquo;s own archive page.
+                    </>
+                  ) : null}
                 </>
               ) : (
                 <>
@@ -191,7 +201,7 @@ export default async function CommodityNewsPage({ params }: Props) {
         </div>
 
         <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 flex flex-col gap-12">
-          <ReleaseList releases={releases} />
+          <ReleaseList releases={shown} />
 
           <section id="related">
             <h2 className="text-2xl font-bold text-gold-400 mb-4">Related</h2>

@@ -24,6 +24,11 @@ const API_BASE_URL =
 export const FEED_DAYS = 7;
 /** /news/{commodity} window. */
 export const COMMODITY_FEED_DAYS = 30;
+/** Most rows a commodity page renders. Gold held 444 in a 30-day window on
+ *  2026-09-14 and the page weighed 1.1MB: each row is emitted twice, once as
+ *  HTML and once in the inline RSC payload. The newest 200 keeps it near
+ *  the copper page's size; the count still states the full window. */
+export const MAX_COMMODITY_ROWS = 200;
 /** Fewer releases than this in its window and a commodity page is noindexed
  *  and left out of the sitemap. Both read this one constant. */
 export const MIN_INDEXABLE_COMMODITY_NEWS = 10;
