@@ -180,8 +180,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     {
       url: `${baseUrl}/properties`,
       lastModified: lastModifiedFor("/properties"),
-      changeFrequency: "daily",
-      priority: 0.8,
+      // Weekly, mid priority: the listing grid is sign-in only and the
+      // board is small; the server-rendered explanation is what indexes.
+      changeFrequency: "weekly",
+      priority: 0.6,
     },
     {
       url: `${baseUrl}/store`,
