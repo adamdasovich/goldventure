@@ -203,10 +203,15 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         # Optimize queries to avoid N+1 - prefetch commonly accessed relations
         # This prevents separate queries for each company's projects/news/documents
         from django.db.models import Prefetch
+        # NOT news_releases or documents. Neither serializer reads either
+        # relation (latest_news_date and news_count come from the annotations
+        # above; documents go through scraped_documents), so those prefetches
+        # only loaded every release row - full_text and summary included - for
+        # 100 companies per list page: hundreds of MB per request once the
+        # 2026-09-14 crawl had filled full_text, and the likeliest reason two
+        # gunicorn workers sat at 1.4-1.9GB while the API hung that evening.
         queryset = queryset.prefetch_related(
             'projects',
-            'news_releases',
-            'documents',
             # Exclude soft-deleted rounds from the nested serializer —
             # a bare 'financings' prefetch served deleted rows publicly
             Prefetch('financings', queryset=Financing.objects.filter(is_deleted=False)),
