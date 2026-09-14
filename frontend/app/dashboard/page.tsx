@@ -109,6 +109,45 @@ export default function DashboardPage() {
     }
   };
 
+  // Reddit weekly text post (superuser): title, body and the comment that
+  // carries the link, each copied separately.
+  const [redditOpen, setRedditOpen] = useState(false);
+  const [redditPost, setRedditPost] = useState<{ title: string; body: string; comment: string; week_ending: string } | null>(null);
+  const [redditLoading, setRedditLoading] = useState(false);
+  const [redditError, setRedditError] = useState<string | null>(null);
+  const [redditCopied, setRedditCopied] = useState<string | null>(null);
+
+  const openRedditPost = async () => {
+    if (!accessToken || !user?.is_superuser) return;
+    setRedditOpen(true);
+    setRedditLoading(true);
+    setRedditError(null);
+    setRedditCopied(null);
+    try {
+      const res = await fetch(`${API_URL}/admin/reddit-post/`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setRedditPost(data);
+    } catch (err) {
+      setRedditError(err instanceof Error ? err.message : "Failed to load post");
+    } finally {
+      setRedditLoading(false);
+    }
+  };
+
+  const copyReddit = async (field: "title" | "body" | "comment") => {
+    if (!redditPost) return;
+    try {
+      await navigator.clipboard.writeText(redditPost[field]);
+      setRedditCopied(field);
+      setTimeout(() => setRedditCopied(null), 2000);
+    } catch {
+      setRedditError("Copy failed; select the text and copy it manually.");
+    }
+  };
+
   const [scrapeJob, setScrapeJob] = useState<NewsScrapeJob | null>(null);
   const [scrapeLoading, setScrapeLoading] = useState(false);
   const [scrapeError, setScrapeError] = useState<string | null>(null);
@@ -469,6 +508,56 @@ export default function DashboardPage() {
     <div className="min-h-screen">
       {/* Navigation */}
       <SiteHeader />
+      {redditOpen && (
+        <Modal
+          onClose={() => setRedditOpen(false)}
+          size="2xl"
+          labelledBy="reddit-post-title"
+        >
+          <div className="p-6">
+            <div className="flex items-start justify-between gap-4 mb-3">
+              <div>
+                <h2 id="reddit-post-title" className="text-xl font-semibold text-white">
+                  Reddit weekly post
+                  {redditPost?.week_ending ? ` · week ending ${redditPost.week_ending}` : ""}
+                </h2>
+                <p className="text-sm text-slate-400 mt-1">
+                  Paste as a text post, not a link post. Put the comment in
+                  after posting; it carries the link. Once a week at most, and
+                  keep commenting on other threads between posts.
+                </p>
+              </div>
+              <Button variant="secondary" onClick={() => setRedditOpen(false)}>
+                Close
+              </Button>
+            </div>
+            {redditError && <p className="text-sm text-red-400 mb-3">{redditError}</p>}
+            {redditLoading || !redditPost ? (
+              <p className="text-slate-400">{redditLoading ? "Building post…" : ""}</p>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {(["title", "body", "comment"] as const).map((field) => (
+                  <div key={field}>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-medium text-slate-300 capitalize">{field}</span>
+                      <Button variant="secondary" onClick={() => copyReddit(field)}>
+                        {redditCopied === field ? "Copied" : `Copy ${field}`}
+                      </Button>
+                    </div>
+                    <textarea
+                      readOnly
+                      value={redditPost[field]}
+                      className={`w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-sm text-slate-200 font-mono leading-relaxed ${field === "body" ? "h-[40vh]" : "h-16"}`}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
+
       {bullboardOpen && (
         <Modal
           onClose={() => setBullboardOpen(false)}
@@ -883,6 +972,22 @@ export default function DashboardPage() {
                       />
                     </svg>
                     Bullboard Snippets
+                  </Button>
+                  <Button variant="secondary" onClick={openRedditPost}>
+                    <svg
+                      className="w-4 h-4 mr-2 inline"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M7 8h10M7 12h6m-2 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-6l-4 4z"
+                      />
+                    </svg>
+                    Reddit Weekly Post
                   </Button>
                   <Button
                     variant="secondary"

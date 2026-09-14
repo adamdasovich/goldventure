@@ -66,6 +66,34 @@ def admin_bullboard_snippets(request):
     })
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admin_reddit_post(request):
+    """Reddit text post (title, body, comment) for a week, for the dashboard.
+
+    GET /api/admin/reddit-post/?week=YYYY-MM-DD
+    Posts nothing; a person pastes it (see core/social/reddit_post.py).
+    """
+    if not request.user.is_superuser:
+        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+
+    from core.models import WeeklyIndustryReport
+    from core.social.reddit_post import build_reddit_post
+
+    week = (request.query_params.get('week') or '').strip()
+    qs = WeeklyIndustryReport.objects.filter(status='completed')
+    if week:
+        try:
+            qs = qs.filter(week_ending=date.fromisoformat(week))
+        except ValueError:
+            return Response({'error': 'week must be YYYY-MM-DD'}, status=status.HTTP_400_BAD_REQUEST)
+    report = qs.order_by('-week_ending').first()
+    if not report:
+        return Response({'error': 'no completed weekly report for that week'}, status=status.HTTP_404_NOT_FOUND)
+
+    return Response({'week_ending': report.week_ending.isoformat(), **build_reddit_post(report)})
+
+
 @require_GET
 def linkedin_oauth_callback(request):
     error = request.GET.get("error")

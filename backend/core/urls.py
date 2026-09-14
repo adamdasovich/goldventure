@@ -210,6 +210,8 @@ urlpatterns = [
     path('social/linkedin/callback/', views.linkedin_oauth_callback, name='linkedin_oauth_callback'),
     # Superuser: per-company Stockhouse Bullboard snippets for a week (posts nothing)
     path('admin/bullboard-snippets/', views.admin_bullboard_snippets, name='admin_bullboard_snippets'),
+    # Superuser: the week's Reddit text post, for pasting by hand (posts nothing)
+    path('admin/reddit-post/', views.admin_reddit_post, name='admin_reddit_post'),
 
     path('reports/weekly/', views.weekly_report_list, name='weekly_report_list'),
     path('reports/weekly/latest/', views.weekly_report_latest, name='weekly_report_latest'),
