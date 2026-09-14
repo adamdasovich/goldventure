@@ -132,10 +132,17 @@ restarts**. A failed deploy costs a restart rather than an outage.
 > and rebuild — `.next/cache` alone is not enough here, the types sit outside
 > it. Hit on 2026-08-31 removing `/financial-hub/private-placements-guide`.
 >
-> `deploy.sh` is immune: it does `rm -rf "$BUILD_DIR"` before every build, so
-> the server always generates these types fresh. This only bites the working
-> copy, where `.next` persists between builds — which is the argument for
-> building locally before deploying a route deletion, not against it.
+> `deploy.sh` is NOT immune, despite building into a fresh `.next-build`:
+> `tsconfig.json` includes `.next/types/**` as well as `.next-build/types/**`,
+> and `.next` on the server is the *running* build, whose types still name the
+> old route. The deploy then fails at "Running TypeScript" (site untouched,
+> still serving the old build). Hit on 2026-09-14 moving `[id]/page.tsx` into
+> a `(profile)` route group. Fix on the server, then re-run the deploy:
+>
+> ```bash
+> rm -rf /var/www/goldventure/frontend/.next/types   # runtime never reads these
+> ./deploy.sh
+> ```
 
 > **NOTE:** The `grep -v` filters an unsuppressable build warning
 > (`[baseline-browser-mapping] The data in this module is over two months old`).

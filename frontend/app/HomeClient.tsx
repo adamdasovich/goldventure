@@ -181,6 +181,16 @@ export default function HomeClient({
             initialArticles={initialArticles?.slice(0, 5)}
             initialTotal={initialArticlesTotal}
           />
+          {/* The feed above is outside coverage; the companies' own press
+              releases have their own page. */}
+          <p className="mt-6 text-center">
+            <Link
+              href="/news"
+              className="text-gold-400 hover:text-gold-300 text-sm font-medium"
+            >
+              This week&rsquo;s company press releases &rarr;
+            </Link>
+          </p>
         </div>
       </section>
 

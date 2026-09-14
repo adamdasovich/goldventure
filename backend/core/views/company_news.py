@@ -361,3 +361,92 @@ def company_news_archive(request, company_id):
         'oldest': min(dated) if dated else None,
         'releases': releases,
     })
+
+
+# Longest window the cross-company feed will serve. /news reads 7 days and
+# the per-commodity pages 30; anything past 90 is an archive question and
+# belongs on the per-company pages.
+_FEED_MAX_DAYS = 90
+_FEED_DEFAULT_DAYS = 7
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def news_release_feed(request):
+    """
+    Press releases from every active company over the last N days, newest
+    first.
+
+    GET /api/news/releases/?days=7
+
+    Backs /news and /news/{commodity}. Each row carries the issuing company
+    and the distinct primary commodities of its active projects, so one
+    fetch of the 30-day window lets the frontend cut every commodity page
+    and count them for the sitemap without a query per facet.
+    """
+    from datetime import date, timedelta
+    from django.db.models import Prefetch
+
+    try:
+        days = int(request.query_params.get('days', _FEED_DEFAULT_DAYS))
+    except (TypeError, ValueError):
+        return Response({'error': 'days must be an integer'}, status=status.HTTP_400_BAD_REQUEST)
+    days = max(1, min(days, _FEED_MAX_DAYS))
+
+    until = date.today()
+    since = until - timedelta(days=days)
+
+    rows = (
+        NewsRelease.objects.filter(
+            release_date__gte=since,
+            release_date__lte=until,
+            company__is_active=True,
+            company__is_deleted=False,
+        )
+        .select_related('company')
+        .prefetch_related(
+            Prefetch(
+                'company__projects',
+                queryset=Project.objects.filter(is_active=True).only('id', 'company_id', 'primary_commodity'),
+            )
+        )
+        .order_by('-release_date', 'company__name', '-id')
+    )
+
+    releases = []
+    company_ids = set()
+    for r in rows:
+        c = r.company
+        company_ids.add(c.id)
+        commodities = sorted({
+            (p.primary_commodity or '').strip().lower()
+            for p in c.projects.all()
+            if (p.primary_commodity or '').strip()
+        })
+        releases.append({
+            'id': r.id,
+            'title': r.title,
+            'release_date': r.release_date.isoformat() if r.release_date else None,
+            'release_type': r.release_type or 'other',
+            'url': r.url,
+            'is_material': bool(r.is_material),
+            'excerpt': _excerpt(r.full_text),
+            'company': {
+                'id': c.id,
+                'name': c.name,
+                'slug': c.slug,
+                'ticker_symbol': c.ticker_symbol,
+                'exchange': c.exchange,
+                'status': c.status,
+            },
+            'commodities': commodities,
+        })
+
+    return Response({
+        'days': days,
+        'since': since.isoformat(),
+        'until': until.isoformat(),
+        'count': len(releases),
+        'company_count': len(company_ids),
+        'releases': releases,
+    })

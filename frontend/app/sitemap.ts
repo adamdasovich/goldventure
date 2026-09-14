@@ -1,6 +1,16 @@
 import { MetadataRoute } from "next";
 import { companyHref } from "@/lib/companyUrl";
 import { newsPageIndexable } from "@/lib/companyNewsIndexing";
+import {
+  ALL_FACETS,
+} from "@/lib/commodityFacets";
+import {
+  COMMODITY_FEED_DAYS,
+  FEED_DAYS,
+  commodityPageIndexable,
+  fetchReleaseFeed,
+  filterByFacet,
+} from "@/lib/newsFeed";
 import { indexableFacets } from "@/lib/commodityFacets";
 import { indexableGlossaryCategories } from "@/lib/glossaryCategories";
 import { termPageAnchors } from "@/lib/glossaryTermExtras";
@@ -399,6 +409,42 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.6,
     }));
 
+  // /news and /news/{commodity}. lastmod is the newest release in the
+  // window, which is when the page last gained a row. Commodity pages use
+  // the same bar as their own robots rule (lib/newsFeed.ts).
+  const [weekFeed, monthFeed] = await Promise.all([
+    fetchReleaseFeed(FEED_DAYS),
+    fetchReleaseFeed(COMMODITY_FEED_DAYS),
+  ]);
+  const newestOf = (releases: { release_date: string | null }[]) =>
+    releases.reduce<string | null>(
+      (best, r) => (r.release_date && (!best || r.release_date > best) ? r.release_date : best),
+      null,
+    );
+  const newsFeedRoutes: MetadataRoute.Sitemap = [
+    {
+      url: `${baseUrl}/news`,
+      ...(safeLastModified(newestOf(weekFeed?.releases ?? []))
+        ? { lastModified: safeLastModified(newestOf(weekFeed?.releases ?? [])) }
+        : {}),
+      changeFrequency: "daily" as const,
+      priority: 0.8,
+    },
+    ...ALL_FACETS.map((facet) => {
+      const rows = monthFeed ? filterByFacet(monthFeed.releases, facet) : [];
+      return { facet, rows };
+    })
+      .filter(({ rows }) => commodityPageIndexable(rows.length))
+      .map(({ facet, rows }) => ({
+        url: `${baseUrl}/news/${facet.slug}`,
+        ...(safeLastModified(newestOf(rows))
+          ? { lastModified: safeLastModified(newestOf(rows)) }
+          : {}),
+        changeFrequency: "daily" as const,
+        priority: 0.7,
+      })),
+  ];
+
   // Dynamic property routes
   // Property `updated_at` IS a meaningful signal — listings are edited by their
   // owners, not rewritten nightly by a scraper the way company rows are.
@@ -508,6 +554,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...glossaryTermRoutes,
     ...financingRoundupRoutes,
     ...companyRoutes,
+    ...newsFeedRoutes,
     ...companyNewsRoutes,
     ...propertyRoutes,
     ...productRoutes,

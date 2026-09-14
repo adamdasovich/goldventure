@@ -493,6 +493,12 @@ export default async function CompanyNewsPage({ params }: Props) {
                 Financings &rarr;
               </Link>
               <Link
+                href="/news"
+                className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+              >
+                All junior mining news this week &rarr;
+              </Link>
+              <Link
                 href="/companies"
                 className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
