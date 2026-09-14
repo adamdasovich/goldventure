@@ -77,9 +77,13 @@ def build_reddit_post(report) -> dict:
         out.append("| Metal | Close | Week |")
         out.append("|---|---|---|")
         for m in metals:
-            price = m.get("end_price")
-            unit = (m.get("unit") or "").replace("USD/", "$/")
-            out.append(f"| {m.get('label') or m.get('metal')} | {price} {unit} | {_pct(m.get('wow_change_pct'))} |")
+            try:
+                price = float(m.get("end_price"))
+                shown = f"US${price:,.0f}" if price >= 100 else f"US${price:,.2f}"
+            except (TypeError, ValueError):
+                shown = str(m.get("end_price") or "—")
+            unit = (m.get("unit") or "").replace("USD/", "").lstrip("/")
+            out.append(f"| {m.get('label') or m.get('metal')} | {shown}{'/' + unit if unit else ''} | {_pct(m.get('wow_change_pct'))} |")
         out.append("")
 
     if items:

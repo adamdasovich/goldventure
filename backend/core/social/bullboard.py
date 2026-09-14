@@ -48,6 +48,13 @@ def clean_title(t: str) -> str:
     """Strip scraper leftovers such as a trailing 'Read →' or 'Read more'."""
     t = (t or "").strip()
     t = re.sub(r"\s*(Read\s*(more|→|»)?|→|»)\s*$", "", t, flags=re.I).strip()
+    # A date glued to the end of the headline ("...SamplingSeptember 10, 2026").
+    t = re.sub(
+        r"\s*(January|February|March|April|May|June|July|August|September|October|November|December)"
+        r"\s+\d{1,2},?\s*\d{4}\s*$",
+        "",
+        t,
+    ).strip()
     return t.rstrip(" -–—")
 
 
