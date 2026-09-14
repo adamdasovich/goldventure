@@ -24,6 +24,7 @@ export interface ToolsLink extends NavLink {
    "Tools" dropdown so a first-time visitor isn't faced with 11 choices. */
 export const PRIMARY_NAV: NavLink[] = [
   { href: "/companies", label: "Companies" },
+  { href: "/news", label: "News" },
   { href: "/properties", label: "Prospector's Exchange" },
   { href: "/guides", label: "Guides" },
 ];

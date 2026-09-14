@@ -5,6 +5,8 @@ import AskAssistantButton from "@/components/AskAssistantButton";
 const LINKS = [
   { href: "/", label: "Home" },
   { href: "/companies", label: "Companies" },
+  // The week's company press releases; the commodity pages hang off it.
+  { href: "/news", label: "News" },
   { href: "/properties", label: "Prospector's Exchange" },
   { href: "/guides", label: "Guides" },
   // The guides rank; the financings are what they should lead to. Neither
