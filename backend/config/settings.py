@@ -304,6 +304,10 @@ LINKEDIN_REDIRECT_BASE = os.getenv('LINKEDIN_REDIRECT_BASE', 'https://juniormini
 LINKEDIN_API_VERSION = os.getenv('LINKEDIN_API_VERSION', '202608')
 LINKEDIN_THUMBNAIL_URL = os.getenv('LINKEDIN_THUMBNAIL_URL', 'https://juniorminingintelligence.com/og-image.png')
 LINKEDIN_AUTOPOST_ENABLED = os.getenv('LINKEDIN_AUTOPOST_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+
+# IndexNow (Bing): the key is public by design and is served as
+# frontend/public/{key}.txt. Override only if the key file is replaced.
+INDEXNOW_KEY = os.getenv('INDEXNOW_KEY', '08b3ce5839e3ab5a79615de48414cea4')
 NI43101_NOTIFICATION_EMAIL = os.getenv('NI43101_NOTIFICATION_EMAIL', 'notifications@example.com')
 FINANCING_NOTIFICATION_EMAIL = os.getenv('FINANCING_NOTIFICATION_EMAIL', 'notifications@example.com')
 # Where "Ask the Editor" questions are emailed. Falls back to ADMIN_EMAIL so a

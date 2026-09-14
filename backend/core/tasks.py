@@ -2865,6 +2865,14 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
         post_weekly_report_to_x_task.delay(wk.isoformat())
     if report.status == 'completed' and getattr(settings, 'LINKEDIN_AUTOPOST_ENABLED', False):
         post_weekly_report_to_linkedin_task.delay(wk.isoformat())
+    if report.status == 'completed':
+        # Tell Bing the new report and roundup pages exist, plus their indexes.
+        indexnow_submit_task.delay([
+            f"https://juniorminingintelligence.com/reports/weekly/{wk.isoformat()}",
+            f"https://juniorminingintelligence.com/reports/financings/{wk.isoformat()}",
+            "https://juniorminingintelligence.com/reports/weekly",
+            "https://juniorminingintelligence.com/reports/financings",
+        ])
 
     return {
         'week_ending': wk.isoformat(),
@@ -2873,6 +2881,21 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
         'emails_sent': sent,
         'emails_failed': failed,
     }
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=600, on_failure=log_task_failure)
+def indexnow_submit_task(self, urls: list):
+    """Ping IndexNow with changed URLs. Retries on 429 and 5xx only."""
+    from core.social.indexnow import IndexNowError, submit_urls
+
+    try:
+        return submit_urls(urls)
+    except IndexNowError as exc:
+        text = str(exc)
+        if text.startswith('HTTP 429') or text.startswith('HTTP 5'):
+            raise self.retry(exc=exc)
+        logger.error("IndexNow submission failed: %s", text)
+        return {'status': 'failed', 'error': text}
 
 
 @shared_task(bind=True, max_retries=2, default_retry_delay=900, on_failure=log_task_failure)
