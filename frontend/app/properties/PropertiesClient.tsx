@@ -343,8 +343,10 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
                     {activeFilterCount > 0 && ` (${activeFilterCount})`}
                   </button>
 
-                  {/* Results Header */}
-                  <div className="flex items-center justify-between mb-6">
+                  {/* Results Header. Wraps so the sort control drops under
+                      the heading on narrow phones; at 320px the two did not
+                      fit side by side and the select ran off the right edge. */}
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 mb-6">
                     <div>
                       <h2 className="text-xl font-semibold text-white">
                         {loading
@@ -352,7 +354,7 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
                           : `${listings.length} Properties Found`}
                       </h2>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0 max-w-full">
                       <span className="text-sm text-slate-400">Sort by:</span>
                       <select
                         value={filters.sort || "-created_at"}

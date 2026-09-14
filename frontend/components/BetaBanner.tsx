@@ -44,7 +44,9 @@ export default function BetaBanner() {
       aria-label="Beta announcement"
       className="relative bg-gradient-to-r from-gold-600 via-gold-500 to-gold-600 text-slate-900"
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-center gap-2 px-10 py-2 text-center text-xs font-semibold sm:text-sm">
+      {/* min-h-11 (44px) so the dismiss button below can be a full-size
+          touch target without hanging out of the banner. */}
+      <div className="mx-auto flex min-h-11 max-w-7xl items-center justify-center gap-2 px-12 py-1 text-center text-xs font-semibold sm:text-sm">
         <span aria-hidden="true">⛏️</span>
         <span>
           Open Beta — full access is free for everyone. No card, no catch.
@@ -54,7 +56,7 @@ export default function BetaBanner() {
         type="button"
         onClick={dismiss}
         aria-label="Dismiss beta announcement"
-        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-800 transition-colors hover:bg-slate-900/10"
+        className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded text-slate-800 transition-colors hover:bg-slate-900/10"
       >
         <svg
           className="h-4 w-4"
