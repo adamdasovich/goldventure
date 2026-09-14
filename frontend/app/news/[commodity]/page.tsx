@@ -85,6 +85,10 @@ export default async function CommodityNewsPage({ params }: Props) {
   const data = await facetFeed(commodity);
   if (!data) notFound();
   const { facet, feed, releases } = data;
+  // Same rule as /news: a failed fetch throws so ISR keeps the last good
+  // render rather than caching an empty page for 30 minutes.
+  if (!feed)
+    throw new Error("news feed unavailable; keeping the last good render");
   const canonical = `${BASE}/news/${facet.slug}`;
   const kinds = typeSentence(releases);
   const companies = distinctCompanies(releases);
@@ -154,8 +158,8 @@ export default async function CommodityNewsPage({ params }: Props) {
                   {truncated ? (
                     <>
                       {" "}
-                      The {shown.length} most recent are listed below; the
-                      rest are on each company&rsquo;s own archive page.
+                      The {shown.length} most recent are listed below; the rest
+                      are on each company&rsquo;s own archive page.
                     </>
                   ) : null}
                 </>

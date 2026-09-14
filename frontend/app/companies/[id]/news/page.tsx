@@ -35,7 +35,6 @@ const API_BASE_URL =
 
 const BASE = "https://juniorminingintelligence.com";
 
-
 const TYPE_LABELS: Record<string, string> = {
   drill_results: "Drill results",
   financing: "Financing",
@@ -271,9 +270,13 @@ export default async function CompanyNewsPage({ params }: Props) {
     fetchArchive(numericId),
   ]);
   if (!company) notFound();
+  // A failed archive fetch throws so ISR keeps the last good render; the
+  // alternative is an hour of "No press releases are on file" from cache.
+  if (!archive)
+    throw new Error("news archive unavailable; keeping the last good render");
 
-  const releases = archive?.releases ?? [];
-  const count = archive?.count ?? 0;
+  const releases = archive.releases;
+  const count = archive.count;
   const profileHref = companyHref(company);
   const ticker = tickerLine(company);
   const kinds = typeSentence(typeCounts(releases));

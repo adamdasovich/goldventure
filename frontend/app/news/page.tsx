@@ -68,7 +68,14 @@ export default async function NewsPage() {
     fetchReleaseFeed(FEED_DAYS),
     fetchReleaseFeed(COMMODITY_FEED_DAYS),
   ]);
-  const releases = feed?.releases ?? [];
+  // A failed fetch must not become a cached empty page. On 2026-09-14 the
+  // API stalled for an hour while this page revalidated, and "No press
+  // releases in this window" was served from cache for 30 minutes after
+  // the API came back. Throwing here makes Next keep serving the last good
+  // render instead (ISR keeps stale output when regeneration errors).
+  if (!feed)
+    throw new Error("news feed unavailable; keeping the last good render");
+  const releases = feed.releases;
   const kinds = typeSentence(releases);
 
   const commodityLinks = ALL_FACETS.map((facet) => ({
