@@ -45,9 +45,9 @@ export default function PropertyExchangeContent({
           </p>
           <p>
             Listing is free for prospectors, with no limit on the number of
-            properties. Browsing the full listings and sending inquiries needs a
-            free account, which is how inquiries reach a real person rather than
-            a spam filter.
+            properties. Browsing is open to everyone. Sending an inquiry or
+            posting a listing needs a free account, which is how inquiries reach
+            a real person rather than a spam filter.
             {listingCount > 0
               ? ` There ${listingCount === 1 ? "is" : "are"} ${listingCount} active listing${listingCount === 1 ? "" : "s"} right now.`
               : ""}
