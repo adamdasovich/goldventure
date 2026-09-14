@@ -312,7 +312,7 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
                 Are You a Prospector?
               </h2>
               <p className="text-lg text-slate-300 mb-8">
-                List your mineral properties for free on GoldVenture. Reach
+                List your mineral properties for free on Junior Mining Intelligence. Reach
                 thousands of investors and mining companies looking for their
                 next project.
               </p>
@@ -555,7 +555,7 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
                 Are You a Prospector?
               </h2>
               <p className="text-lg text-slate-300 mb-8">
-                List your mineral properties for free on GoldVenture. Reach
+                List your mineral properties for free on Junior Mining Intelligence. Reach
                 thousands of investors and mining companies looking for their
                 next project.
               </p>
