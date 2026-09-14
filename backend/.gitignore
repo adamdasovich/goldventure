@@ -69,3 +69,6 @@ NUL
 gpu_orchestrator.env
 gpu_orchestrator.env.bak-*
 .env.bak*
+
+# IR outreach send log (who has been emailed); operational, not source
+outreach/
