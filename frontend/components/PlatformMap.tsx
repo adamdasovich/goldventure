@@ -156,6 +156,20 @@ const NODES: MapNode[] = [
     sub: "From first trade to NI 43-101",
     href: "/guides",
   },
+  {
+    key: "glossary",
+    cluster: "Learn",
+    title: "Glossary",
+    sub: "Mining and market terms, defined",
+    href: "/glossary",
+  },
+  {
+    key: "privacy",
+    cluster: "Learn",
+    title: "Privacy",
+    sub: "What we collect, why, and for how long",
+    href: "/privacy",
+  },
 ];
 
 /** The six figures the engine card prints, in reading order. */
