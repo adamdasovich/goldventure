@@ -160,14 +160,14 @@ const NODES: MapNode[] = [
     key: "glossary",
     cluster: "Learn",
     title: "Glossary",
-    sub: "Mining and market terms, defined",
+    sub: "110 terms across geology, operations, finance, reporting and regulatory, from assay to NI 43-101. Members can suggest a term.",
     href: "/glossary",
   },
   {
     key: "privacy",
     cluster: "Learn",
     title: "Privacy",
-    sub: "What we collect, why, and for how long",
+    sub: "What we collect, why we use it, who we share it with, how long we keep it, and how to reach us about your data.",
     href: "/privacy",
   },
 ];
