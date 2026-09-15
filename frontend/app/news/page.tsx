@@ -6,6 +6,7 @@ import {
   COMMODITY_FEED_DAYS,
   FEED_DAYS,
   commodityPageIndexable,
+  failOrFallback,
   fetchReleaseFeed,
   filterByFacet,
 } from "@/lib/newsFeed";
@@ -74,8 +75,8 @@ export default async function NewsPage() {
   // the API came back. Throwing here makes Next keep serving the last good
   // render instead (ISR keeps stale output when regeneration errors).
   if (!feed)
-    throw new Error("news feed unavailable; keeping the last good render");
-  const releases = feed.releases;
+    failOrFallback("news feed unavailable; keeping the last good render");
+  const releases = feed?.releases ?? [];
   const kinds = typeSentence(releases);
 
   const commodityLinks = ALL_FACETS.map((facet) => ({

@@ -8,6 +8,7 @@ import { tickerLine } from "@/lib/companySeo";
 // Fewer releases than this and the page is a handful of links: keep it
 // reachable but out of the index. The sitemap applies the same bar.
 import { MIN_INDEXABLE_NEWS } from "@/lib/companyNewsIndexing";
+import { failOrFallback, fetchWithRetry } from "@/lib/newsFeed";
 
 /**
  * /companies/{id}-{slug}/news — every press release the site holds for one
@@ -111,10 +112,11 @@ async function fetchCompany(id: number): Promise<CompanyRecord | null> {
 
 async function fetchArchive(id: number): Promise<Archive | null> {
   try {
-    const res = await fetch(`${API_BASE_URL}/companies/${id}/news-archive/`, {
-      next: { revalidate: 3600 },
-    });
-    if (!res.ok) return null;
+    const res = await fetchWithRetry(
+      `${API_BASE_URL}/companies/${id}/news-archive/`,
+      { next: { revalidate: 3600 } },
+    );
+    if (!res || !res.ok) return null;
     const data = await res.json();
     return {
       count: Number(data.count) || 0,
@@ -273,10 +275,10 @@ export default async function CompanyNewsPage({ params }: Props) {
   // A failed archive fetch throws so ISR keeps the last good render; the
   // alternative is an hour of "No press releases are on file" from cache.
   if (!archive)
-    throw new Error("news archive unavailable; keeping the last good render");
+    failOrFallback("news archive unavailable; keeping the last good render");
 
-  const releases = archive.releases;
-  const count = archive.count;
+  const releases = archive?.releases ?? [];
+  const count = archive?.count ?? 0;
   const profileHref = companyHref(company);
   const ticker = tickerLine(company);
   const kinds = typeSentence(typeCounts(releases));

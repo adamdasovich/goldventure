@@ -8,6 +8,7 @@ import {
   MAX_COMMODITY_ROWS,
   commodityPageIndexable,
   distinctCompanies,
+  failOrFallback,
   fetchReleaseFeed,
   filterByFacet,
 } from "@/lib/newsFeed";
@@ -88,7 +89,7 @@ export default async function CommodityNewsPage({ params }: Props) {
   // Same rule as /news: a failed fetch throws so ISR keeps the last good
   // render rather than caching an empty page for 30 minutes.
   if (!feed)
-    throw new Error("news feed unavailable; keeping the last good render");
+    failOrFallback("news feed unavailable; keeping the last good render");
   const canonical = `${BASE}/news/${facet.slug}`;
   const kinds = typeSentence(releases);
   const companies = distinctCompanies(releases);

@@ -65,12 +65,45 @@ export type ReleaseFeed = {
   releases: FeedRelease[];
 };
 
+/**
+ * What a page should do when its data fetch fails.
+ *
+ * At request time (ISR revalidation) throw: Next then keeps serving the
+ * last good render instead of caching an empty page for the whole window,
+ * which is what happened on 2026-09-14 while the API was down. During
+ * `next build` there is no last good render to keep, and one dropped
+ * connection across 642 prerenders would fail the whole deploy, so the
+ * page falls back to its empty state instead.
+ */
+export function failOrFallback(message: string): void {
+  if (process.env.NEXT_PHASE === "phase-production-build") return;
+  throw new Error(message);
+}
+
+/** One retry after a short pause: the failures seen were single dropped
+ *  connections while gunicorn recycled a worker, not sustained outages. */
+export async function fetchWithRetry(
+  url: string,
+  init: RequestInit & { next?: { revalidate?: number } },
+): Promise<Response | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      if (res.ok || res.status === 404) return res;
+    } catch {
+      // fall through to the retry
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 2000));
+  }
+  return null;
+}
+
 export async function fetchReleaseFeed(days: number): Promise<ReleaseFeed | null> {
   try {
-    const res = await fetch(`${API_BASE_URL}/news/releases/?days=${days}`, {
+    const res = await fetchWithRetry(`${API_BASE_URL}/news/releases/?days=${days}`, {
       next: { revalidate: 1800 },
     });
-    if (!res.ok) return null;
+    if (!res || !res.ok) return null;
     const data = await res.json();
     return {
       days: Number(data.days) || days,
