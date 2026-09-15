@@ -3,6 +3,12 @@
 import Link from "next/link";
 import { useAssistant } from "@/contexts/AssistantContext";
 import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
+import {
+  PLATFORM_STATS_FALLBACK,
+  fmtCount,
+  fmtRefresh,
+  type PlatformStats,
+} from "@/lib/platformStats";
 
 /* ─── The Platform Map ───
    One diagram for the whole product: the database sits at the top as "The
@@ -152,7 +158,26 @@ const NODES: MapNode[] = [
   },
 ];
 
-export default function PlatformMap() {
+/** The six figures the engine card prints, in reading order. */
+type CountKey = {
+  [K in keyof PlatformStats]: PlatformStats[K] extends number ? K : never;
+}[keyof PlatformStats];
+const ENGINE_FIGURES: { key: CountKey; label: string }[] = [
+  { key: "companies", label: "Companies" },
+  { key: "news_releases", label: "Press releases" },
+  { key: "news_summaries", label: "AI summaries" },
+  { key: "searchable_passages", label: "Searchable passages" },
+  { key: "documents", label: "Technical documents" },
+  { key: "price_records", label: "Daily price records" },
+];
+
+export default function PlatformMap({
+  stats,
+}: {
+  /** Live counts from lib/platformStats.ts; the server page passes them. */
+  stats?: PlatformStats;
+}) {
+  const s = stats ?? PLATFORM_STATS_FALLBACK;
   const { open: openAssistant } = useAssistant();
 
   return (
@@ -168,13 +193,52 @@ export default function PlatformMap() {
           to be a row of pills above it, which wrapped to four rows on a
           phone and pushed the engine — the point of the map — off the first
           screen. */}
-      <div className="relative mx-auto max-w-xl rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-6 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)]">
+      <div className="relative mx-auto max-w-2xl rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-5 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] sm:px-6">
         <span className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
           The Intelligence Engine
         </span>
-        <span className="mt-1.5 block font-mono text-xs leading-relaxed text-slate-400">
-          Collected every day — {SOURCES.join(" · ")}
+        <span className="mt-1 block text-sm text-slate-300">
+          One private library of the junior mining sector, read by every card
+          below.
         </span>
+
+        {/* Live counts. Read from the API, never typed: a figure typed here
+            is wrong by the next morning's crawl. */}
+        <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">
+          {ENGINE_FIGURES.map(({ key, label }) => (
+            <div key={key}>
+              <dt className="font-mono text-[11px] uppercase tracking-widest text-slate-500">
+                {label}
+              </dt>
+              <dd className="font-display text-xl font-bold tabular-nums text-slate-100 sm:text-2xl">
+                {fmtCount(s[key])}
+              </dd>
+            </div>
+          ))}
+        </dl>
+
+        {/* Cadence and freshness, stated as facts. Not "real-time": the
+            crawls run on a schedule, and the stamps prove it ran. */}
+        <div className="mt-4 border-t border-gold-500/20 pt-3 text-xs leading-relaxed text-slate-400">
+          <p>
+            Refreshed every morning at 7 AM ET · share prices at every close ·
+            industry media three times a day
+          </p>
+          {(s.last_release_added || s.last_price_date) && (
+            <p className="mt-1 font-mono text-[11px] text-slate-500">
+              {s.last_release_added && (
+                <>Latest release filed {fmtRefresh(s.last_release_added)}</>
+              )}
+              {s.last_release_added && s.last_price_date && " · "}
+              {s.last_price_date && (
+                <>Latest price close {fmtRefresh(s.last_price_date)}</>
+              )}
+            </p>
+          )}
+          <p className="mt-1 font-mono text-[11px] text-slate-500">
+            {SOURCES.join(" · ")}
+          </p>
+        </div>
       </div>
 
       <div

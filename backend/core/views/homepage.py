@@ -106,7 +106,9 @@ def platform_stats(request):
     # Key is versioned: the payload gained fields on 2026-08-31 and the old
     # 10-minute cache would otherwise keep serving the previous shape, which
     # looks exactly like a deploy that did not take.
-    cached = cache.get('platform_stats_v2')
+    # v3 (2026-09-15): corpus-size and freshness fields for the Intelligence
+    # Engine card, so the numbers printed there are read, never typed.
+    cached = cache.get('platform_stats_v3')
     if cached:
         return Response(cached)
 
@@ -125,6 +127,24 @@ def platform_stats(request):
     news_article_count = NewsArticle.objects.count()
     news_release_count = NewsRelease.objects.count()
 
+    from django.db.models import Max
+    from core.models import NewsChunk, Document, ResourceEstimate, MarketData
+
+    # Corpus size behind the assistant and the tools. All plain counts on
+    # indexed tables; the 10-minute cache keeps them off the request path.
+    summary_count = NewsRelease.objects.exclude(summary='').count()
+    passage_count = NewsChunk.objects.count()
+    document_count = Document.objects.count()
+    resource_estimate_count = ResourceEstimate.objects.count()
+    price_record_count = MarketData.objects.count()
+
+    # Freshness, as timestamps rather than the word "real-time": when the
+    # newest press release was filed, the latest price close on record, and
+    # the last industry article scraped. The card prints these.
+    last_release_added = NewsRelease.objects.aggregate(t=Max('created_at'))['t']
+    last_price_date = MarketData.objects.aggregate(d=Max('date'))['d']
+    last_article_at = NewsArticle.objects.aggregate(t=Max('scraped_at'))['t']
+
     data = {
         'companies': company_count,
         'projects': project_count,
@@ -133,8 +153,16 @@ def platform_stats(request):
         'news_releases': news_release_count,
         # Kept so an older client cannot break on a missing key.
         'news_articles': news_article_count,
+        'news_summaries': summary_count,
+        'searchable_passages': passage_count,
+        'documents': document_count,
+        'resource_estimates': resource_estimate_count,
+        'price_records': price_record_count,
+        'last_release_added': last_release_added.isoformat() if last_release_added else None,
+        'last_price_date': last_price_date.isoformat() if last_price_date else None,
+        'last_article_at': last_article_at.isoformat() if last_article_at else None,
     }
-    cache.set('platform_stats_v2', data, 600)  # 10 minutes
+    cache.set('platform_stats_v3', data, 600)  # 10 minutes
     return Response(data)
 
 

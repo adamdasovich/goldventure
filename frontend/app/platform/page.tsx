@@ -3,17 +3,19 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import PlatformMap from "@/components/PlatformMap";
+import AskTheEngine from "@/components/AskTheEngine";
+import { fetchPlatformStats, fmtCount, fmtRefresh } from "@/lib/platformStats";
 
 const BASE = "https://juniorminingintelligence.com";
 
 export const metadata: Metadata = {
   title: "Platform Map - Junior Mining Intelligence",
   description:
-    "Everything Junior Mining Intelligence does, in one view: a proprietary database fed daily by crawlers, an AI mining assistant, live financing tracking, investor tools, briefings, events, forums and a property marketplace.",
+    "Everything Junior Mining Intelligence does, in one view: a private database of the junior mining sector refreshed every morning, an AI mining assistant that cites its sources, financing tracking, investor tools, briefings, events, forums and a property marketplace.",
   openGraph: {
     title: "Platform Map - Junior Mining Intelligence",
     description:
-      "One engine, everything you need: how the proprietary database powers the AI assistant, financing tracker, investor tools and the rest of the platform.",
+      "One engine, everything you need: how the database powers the AI assistant, financing tracker, investor tools and the rest of the platform.",
     url: `${BASE}/platform`,
     type: "website",
     images: [
@@ -29,6 +31,9 @@ export const metadata: Metadata = {
     canonical: `${BASE}/platform`,
   },
 };
+
+// The stats endpoint is cached ten minutes server-side; match it here.
+export const revalidate = 600;
 
 const breadcrumbJsonLd = {
   "@context": "https://schema.org",
@@ -47,10 +52,36 @@ const breadcrumbJsonLd = {
 /**
  * The shareable home of the platform map — the landing spot for "what is
  * this site?" referrals. The map itself is the same component the homepage
- * renders; this page adds the plain-language explanation of the database
- * that powers it.
+ * renders; this page adds the explanation of the database that powers it,
+ * with live figures rather than adjectives, and a panel that runs the
+ * assistant on three preset questions.
  */
-export default function PlatformPage() {
+export default async function PlatformPage() {
+  const s = await fetchPlatformStats();
+
+  const steps = [
+    {
+      n: "1",
+      title: "Every morning, the crawl",
+      body: `At 7 AM ET the software visits every company's website and files each new press release. Industry media is read three times a day, metal prices twice, and share prices at every close. ${fmtCount(s.news_releases)} releases so far${s.last_release_added ? `; the latest was filed ${fmtRefresh(s.last_release_added).toLowerCase()}` : ""}.`,
+    },
+    {
+      n: "2",
+      title: "Then, the reading",
+      body: `Each release is fetched in full, split into passages and indexed for meaning, not just keywords: ${fmtCount(s.searchable_passages)} passages today. Technical reports get the same treatment, so a 400-page NI 43-101 is searchable down to the page. ${fmtCount(s.documents)} documents and ${fmtCount(s.resource_estimates)} resource estimates are on file.`,
+    },
+    {
+      n: "3",
+      title: "Then, the summaries",
+      body: `Every release with a readable body gets a two- or three-sentence summary written by Claude, numbers kept exactly as stated: ${fmtCount(s.news_summaries)} so far; each morning's new releases are summarised the following morning, once their full text has been fetched overnight. They appear on the news pages and on every company profile.`,
+    },
+    {
+      n: "4",
+      title: "Then, the answers",
+      body: `When you ask the assistant a question, it searches those passages, reads the best matches and answers from them, showing you which passages it used. The investor tools compute from the same tables; the briefings and the weekly snapshot are compiled from them.`,
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-slate-900">
       <script
@@ -70,44 +101,62 @@ export default function PlatformPage() {
             One engine. Everything you need.
           </h1>
           <p className="text-lg text-slate-300 leading-relaxed">
-            Everything on this platform draws from one continuously growing
-            database of the junior mining sector. This is the whole product in
-            one view — tap any feature to go straight to it.
+            Everything on this platform draws from one private database of the
+            junior mining sector, refreshed every morning. This is the whole
+            product in one view — tap any feature to go straight to it.
           </p>
         </div>
       </section>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pb-14 flex flex-col gap-16">
-        <PlatformMap />
+        <PlatformMap stats={s} />
 
-        {/* ============ The database, in plain language ============ */}
-        <section id="the-engine" className="scroll-mt-20 max-w-3xl mx-auto">
-          <h2 className="text-3xl font-bold text-gold-400 mb-4">
-            What powers it
-          </h2>
-          <p className="text-slate-300 leading-relaxed mb-4">
-            <strong className="text-slate-100">
-              Think of the Intelligence Engine as a research team that never
-              sleeps.
-            </strong>{" "}
-            Every day, our software reads what the junior mining world publishes
-            — every press release, every financing announcement, financial
-            statements, technical reports, daily share prices, metal prices and
-            industry news — and files it all into one organized, searchable
-            library.
+        {/* ============ How the engine works ============ */}
+        <section id="the-engine" className="scroll-mt-20">
+          <div className="max-w-3xl mx-auto">
+            <h2 className="text-3xl font-bold text-gold-400 mb-3">
+              How the engine works
+            </h2>
+            <p className="text-slate-300 leading-relaxed mb-8">
+              A web search finds what companies chose to put on the front page.
+              This library holds what {fmtCount(s.companies)} junior miners have
+              published, going back years, read in full and kept current on a
+              schedule you can check. The figures below are live counts from the
+              database, not copy.
+            </p>
+          </div>
+
+          <ol className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {steps.map((st) => (
+              <li
+                key={st.n}
+                className="rounded-2xl border border-slate-700 bg-slate-800/40 p-5"
+              >
+                <p className="font-mono text-[11px] uppercase tracking-widest text-gold-500">
+                  Step {st.n}
+                </p>
+                <h3 className="mt-1 text-lg font-semibold text-slate-100">
+                  {st.title}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-slate-300">
+                  {st.body}
+                </p>
+              </li>
+            ))}
+          </ol>
+
+          <p className="mt-6 max-w-3xl mx-auto text-sm leading-relaxed text-slate-400">
+            Why the schedule matters: a press release announced at 9 AM is in
+            the library by the next morning&rsquo;s crawl, summarised the morning
+            after, and searchable through the assistant from then on. Nothing here is
+            described as real-time, because it is not; it is daily, and the
+            timestamps on the engine card above show when each part last ran.
           </p>
-          <p className="text-slate-300 leading-relaxed mb-4">
-            Even 400-page technical reports get read cover to cover by AI, so
-            when you ask a question, the platform finds the exact page — in
-            seconds, not hours.
-          </p>
-          <p className="text-slate-300 leading-relaxed">
-            The library grows every single day, and it is why the answers you
-            get here can&apos;t be found with a web search. The assistant
-            answers from it, the investor tools compute from it, the briefings
-            and weekly snapshot are compiled from it, and the financing tracker
-            watches it in real time.
-          </p>
+        </section>
+
+        {/* ============ Ask it ============ */}
+        <section id="ask" className="scroll-mt-20 max-w-3xl mx-auto w-full">
+          <AskTheEngine />
         </section>
 
         {/* ============ Where to start ============ */}
@@ -118,6 +167,7 @@ export default function PlatformPage() {
           <div className="flex flex-wrap justify-center gap-3">
             {[
               { href: "/companies", label: "Browse the companies" },
+              { href: "/news", label: "This week's press releases" },
               { href: "/open-financings", label: "See open financings" },
               { href: "/investor-tools", label: "Try the investor tools" },
               { href: "/guides", label: "New to mining? Start here" },

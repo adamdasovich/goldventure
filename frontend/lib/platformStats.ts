@@ -18,6 +18,20 @@ export interface PlatformStats {
   open_financings: number;
   news_releases: number;
   news_articles: number;
+  /** Releases with an AI summary (core/news_summaries.py). */
+  news_summaries: number;
+  /** NewsChunk rows: the passages the assistant's vector search runs over. */
+  searchable_passages: number;
+  documents: number;
+  resource_estimates: number;
+  /** MarketData rows: one per company per trading day. */
+  price_records: number;
+  /** ISO timestamps, or null. The engine card prints these in place of the
+   *  word "real-time": the data is refreshed on a schedule, and a stamp is
+   *  more convincing than an adjective. */
+  last_release_added: string | null;
+  last_price_date: string | null;
+  last_article_at: string | null;
 }
 
 /** True floors, not zeros: a failed fetch should read as modest, not broken. */
@@ -28,7 +42,56 @@ export const PLATFORM_STATS_FALLBACK: PlatformStats = {
   open_financings: 20,
   news_releases: 17000,
   news_articles: 1900,
+  news_summaries: 10000,
+  searchable_passages: 140000,
+  documents: 900,
+  resource_estimates: 370,
+  price_records: 60000,
+  last_release_added: null,
+  last_price_date: null,
+  last_article_at: null,
 };
+
+/** "18,254" style; floors are already round so they read as floors. */
+export function fmtCount(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+/**
+ * "Today, 7:04 AM ET" / "Yesterday, 4:31 PM ET" / "Sep 12, 4:31 PM ET".
+ * Eastern because that is the timezone every schedule on the site is
+ * stated in. Date-only inputs (price closes) render without a time.
+ */
+export function fmtRefresh(iso: string | null): string {
+  if (!iso) return "";
+  const dateOnly = iso.length === 10;
+  const d = new Date(dateOnly ? `${iso}T12:00:00Z` : iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const tz = "America/New_York";
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    month: "short",
+    day: "numeric",
+  }).format(d);
+  const today = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    month: "short",
+    day: "numeric",
+  }).format(new Date());
+  const yesterday = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    month: "short",
+    day: "numeric",
+  }).format(new Date(Date.now() - 86_400_000));
+  const label = day === today ? "Today" : day === yesterday ? "Yesterday" : day;
+  if (dateOnly) return label;
+  const time = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(d);
+  return `${label}, ${time} ET`;
+}
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||

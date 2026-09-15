@@ -1,4 +1,5 @@
 import HomeClient from "./HomeClient";
+import { fetchPlatformStats } from "@/lib/platformStats";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -55,6 +56,8 @@ const faqPageJsonLd = {
 export default async function Home() {
   let initialArticles: any[] = [];
   let initialArticlesTotal = 0;
+  // Live counts for the platform map's engine card; falls back to floors.
+  const stats = await fetchPlatformStats();
 
   try {
     const res = await fetch(
@@ -81,6 +84,7 @@ export default async function Home() {
       <HomeClient
         initialArticles={initialArticles}
         initialArticlesTotal={initialArticlesTotal}
+        stats={stats}
       />
     </>
   );

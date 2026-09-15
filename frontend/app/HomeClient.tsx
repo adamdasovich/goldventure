@@ -15,15 +15,19 @@ import { useAuth } from "@/contexts/AuthContext";
 import MetalsTicker from "@/components/MetalsTicker";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import type { PlatformStats } from "@/lib/platformStats";
 
 interface HomeClientProps {
   initialArticles?: any[];
   initialArticlesTotal?: number;
+  /** Live counts for the platform map's engine card (server-fetched). */
+  stats?: PlatformStats;
 }
 
 export default function HomeClient({
   initialArticles,
   initialArticlesTotal,
+  stats,
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
@@ -147,7 +151,7 @@ export default function HomeClient({
         className="pt-4 md:pt-6 pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
       >
         <div className="max-w-5xl mx-auto">
-          <PlatformMap />
+          <PlatformMap stats={stats} />
         </div>
       </section>
 
