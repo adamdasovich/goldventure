@@ -108,7 +108,9 @@ def platform_stats(request):
     # looks exactly like a deploy that did not take.
     # v3 (2026-09-15): corpus-size and freshness fields for the Intelligence
     # Engine card, so the numbers printed there are read, never typed.
-    cached = cache.get('platform_stats_v3')
+    # v4 (2026-09-15): glossary_terms, printed on the platform map's Glossary
+    # card, which was hardcoded at 110 for about an hour.
+    cached = cache.get('platform_stats_v4')
     if cached:
         return Response(cached)
 
@@ -137,6 +139,7 @@ def platform_stats(request):
     document_count = Document.objects.count()
     resource_estimate_count = ResourceEstimate.objects.count()
     price_record_count = MarketData.objects.count()
+    glossary_term_count = GlossaryTerm.objects.count()
 
     # Freshness, as timestamps rather than the word "real-time": when the
     # newest press release was filed, the latest price close on record, and
@@ -158,11 +161,12 @@ def platform_stats(request):
         'documents': document_count,
         'resource_estimates': resource_estimate_count,
         'price_records': price_record_count,
+        'glossary_terms': glossary_term_count,
         'last_release_added': last_release_added.isoformat() if last_release_added else None,
         'last_price_date': last_price_date.isoformat() if last_price_date else None,
         'last_article_at': last_article_at.isoformat() if last_article_at else None,
     }
-    cache.set('platform_stats_v3', data, 600)  # 10 minutes
+    cache.set('platform_stats_v4', data, 600)  # 10 minutes
     return Response(data)
 
 

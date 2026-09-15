@@ -26,6 +26,8 @@ export interface PlatformStats {
   resource_estimates: number;
   /** MarketData rows: one per company per trading day. */
   price_records: number;
+  /** GlossaryTerm rows, printed on the platform map's Glossary card. */
+  glossary_terms: number;
   /** ISO timestamps, or null. The engine card prints these in place of the
    *  word "real-time": the data is refreshed on a schedule, and a stamp is
    *  more convincing than an adjective. */
@@ -47,6 +49,7 @@ export const PLATFORM_STATS_FALLBACK: PlatformStats = {
   documents: 900,
   resource_estimates: 370,
   price_records: 60000,
+  glossary_terms: 100,
   last_release_added: null,
   last_price_date: null,
   last_article_at: null,

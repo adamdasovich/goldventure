@@ -45,7 +45,8 @@ interface MapNode {
   key: string;
   cluster: Cluster;
   title: string;
-  sub: string;
+  /** A function when the line prints a live count from platform-stats. */
+  sub: string | ((s: PlatformStats) => string);
   flagship?: boolean;
   /** Real destination. Omitted only for the assistant, which opens in place. */
   href?: string;
@@ -160,7 +161,8 @@ const NODES: MapNode[] = [
     key: "glossary",
     cluster: "Learn",
     title: "Glossary",
-    sub: "110 terms across geology, operations, finance, reporting and regulatory, from assay to NI 43-101. Members can suggest a term.",
+    sub: (s) =>
+      `${fmtCount(s.glossary_terms)} terms across geology, operations, finance, reporting and regulatory, from assay to NI 43-101. Members can suggest a term.`,
     href: "/glossary",
   },
   {
@@ -282,7 +284,7 @@ export default function PlatformMap({
                   )}
                   {n.title}
                   <span className="mt-0.5 block text-xs font-normal text-slate-500">
-                    {n.sub}
+                    {typeof n.sub === "function" ? n.sub(s) : n.sub}
                   </span>
                 </>
               );
