@@ -5,7 +5,7 @@ Provides tools for accessing company news releases from the database
 
 from typing import Dict, List
 from datetime import datetime, timedelta
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Q
 from core.models import NewsRelease, Company
 
 
@@ -347,6 +347,7 @@ class NewsReleaseServer:
                         "title": nr.title,
                         "date": nr.release_date.isoformat(),
                         "url": nr.url,
+                        "summary": (nr.summary or "")[:400],
                     }
                     for nr in recent_news
                 ]
@@ -388,10 +389,11 @@ class NewsReleaseServer:
             # Search in title across all companies
             news_releases = (
                 NewsRelease.objects
-                .filter(
-                    release_date__gte=cutoff_date,
-                    title__icontains=keyword
-                )
+                .filter(release_date__gte=cutoff_date)
+                # Title OR summary: a drill-results release is often titled
+                # with the intercept but not the word "drill", and the AI
+                # summary (core/news_summaries.py) carries the substance.
+                .filter(Q(title__icontains=keyword) | Q(summary__icontains=keyword))
                 .select_related('company')
                 .order_by('-release_date')[:limit]
             )
@@ -418,6 +420,9 @@ class NewsReleaseServer:
                     "date": nr.release_date.isoformat(),
                     "url": nr.url,
                     "type": nr.get_release_type_display(),
+                    # The AI summary, where written: the numbers the model
+                    # needs without a second fetch of the full text.
+                    "summary": (nr.summary or "")[:600],
                 })
 
             return {

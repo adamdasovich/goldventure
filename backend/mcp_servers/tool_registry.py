@@ -606,8 +606,15 @@ class ToolRegistry:
             recommended_categories.add(ToolCategory.SEARCH)
 
         # News keywords
-        if any(kw in query_lower for kw in ["news", "release", "announcement", "press",
-                                            "latest", "recent"]):
+        # "drill", "intercept", "reported", "this week" and the rest were
+        # missing: "which gold companies reported drill results this week"
+        # preloaded MINING only, so the model had to discover the news tools
+        # in extra round trips (four of them, 49s, on 2026-09-15).
+        if any(kw in query_lower for kw in ["news", "release", "announcement", "announce",
+                                            "press", "latest", "recent", "drill",
+                                            "intercept", "reported", "this week",
+                                            "last week", "today", "yesterday",
+                                            "update", "what's new", "whats new"]):
             recommended_categories.add(ToolCategory.NEWS)
 
         # Glossary keywords

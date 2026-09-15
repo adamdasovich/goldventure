@@ -167,7 +167,7 @@ class OptimizedClaudeClient:
                         },
                         "category": {
                             "type": "string",
-                            "enum": ["mining", "financial", "market", "documents", "news", "search"],
+                            "enum": ["mining", "financial", "market", "documents", "news", "search", "glossary"],
                             "description": "Optional: filter by tool category"
                         }
                     },
@@ -266,15 +266,12 @@ class OptimizedClaudeClient:
 
         category = None
         if category_str:
-            category_map = {
-                "mining": ToolCategory.MINING,
-                "financial": ToolCategory.FINANCIAL,
-                "market": ToolCategory.MARKET,
-                "documents": ToolCategory.DOCUMENTS,
-                "news": ToolCategory.NEWS,
-                "search": ToolCategory.SEARCH,
-            }
-            category = category_map.get(category_str)
+            # From the enum, so a category added to the registry is filterable
+            # without touching this map (the hand-written one lacked glossary).
+            try:
+                category = ToolCategory(str(category_str).strip().lower())
+            except ValueError:
+                category = None
 
         return self.registry.search_tools(
             query=query,
