@@ -29,8 +29,9 @@ export default function AskTheEngine() {
         Ask the engine a question
       </h3>
       <p className="mt-2 text-sm leading-relaxed text-slate-300">
-        Every answer is built from passages in the library and shows you which
-        ones. Try one of these, or ask your own.
+        Every answer is built from the library and names the releases and
+        reports it drew on. Try one of these, or ask your own. A free account
+        is needed to ask; the assistant will prompt you.
       </p>
       <div className="mt-4 flex flex-col gap-2">
         {QUESTIONS.map((q) => (

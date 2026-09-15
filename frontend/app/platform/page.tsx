@@ -9,7 +9,7 @@ import { fetchPlatformStats, fmtCount, fmtRefresh } from "@/lib/platformStats";
 const BASE = "https://juniorminingintelligence.com";
 
 export const metadata: Metadata = {
-  title: "Platform Map - Junior Mining Intelligence",
+  title: "Platform Map: The Junior Mining Database Behind Every Feature",
   description:
     "Everything Junior Mining Intelligence does, in one view: a private database of the junior mining sector refreshed every morning, an AI mining assistant that cites its sources, financing tracking, investor tools, briefings, events, forums and a property marketplace.",
   openGraph: {
@@ -81,7 +81,7 @@ export default async function PlatformPage() {
     {
       n: "4",
       title: "Then, the answers",
-      body: `When you ask the assistant a question, it searches those passages, reads the best matches and answers from them, showing you which passages it used. The investor tools compute from the same tables; the briefings and the weekly snapshot are compiled from them.`,
+      body: `When you ask the assistant a question, it searches those passages, reads the best matches and answers from them, naming the companies, releases and reports it drew on. The investor tools compute from the same tables; the briefings and the weekly snapshot are compiled from them.`,
     },
   ];
 
@@ -118,7 +118,7 @@ export default async function PlatformPage() {
         <section id="the-engine" className="scroll-mt-20">
           <div className="max-w-3xl mx-auto">
             <h2 className="text-3xl font-bold text-gold-400 mb-3">
-              How the engine works
+              How the junior mining database works
             </h2>
             <p className="text-slate-300 leading-relaxed mb-8">
               A web search finds what companies chose to put on the front page.
