@@ -262,6 +262,40 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @action(detail=False, methods=['post'], url_path='bulk-dismiss')
+    def bulk_dismiss(self, request):
+        """Dismiss many pending flags at once as false positives.
+
+        POST /api/news-flags/bulk-dismiss/  {"flag_ids": [..], "notes": "..."}
+
+        Exists for the review queue after a historical backfill, where one
+        round shows up as an announcement, a repricing and a closing: the
+        reviewer approves the closing and clears the rest in one click.
+        Flags that are not pending are skipped, not errored, so a stale
+        selection cannot fail the whole batch.
+        """
+        from core.models import NewsReleaseFlag
+
+        if not request.user.is_superuser:
+            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+        ids = request.data.get('flag_ids') or []
+        if not isinstance(ids, list) or not ids or len(ids) > 500:
+            return Response({'error': 'flag_ids must be a list of 1-500 ids'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            ids = [int(i) for i in ids]
+        except (TypeError, ValueError):
+            return Response({'error': 'flag_ids must be integers'}, status=status.HTTP_400_BAD_REQUEST)
+        notes = (request.data.get('notes') or 'Dismissed in bulk as false positive')[:500]
+
+        dismissed, skipped = 0, 0
+        for flag in NewsReleaseFlag.objects.filter(id__in=ids):
+            if flag.status != 'pending':
+                skipped += 1
+                continue
+            flag.dismiss_as_false_positive(reviewer=request.user, notes=notes)
+            dismissed += 1
+        return Response({'dismissed': dismissed, 'skipped': skipped, 'requested': len(ids)})
+
     @action(detail=True, methods=['post'], url_path='mark-reviewed')
     def mark_reviewed(self, request, pk=None):
         """

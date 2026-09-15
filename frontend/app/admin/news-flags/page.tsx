@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { CreateFinancingModal } from "@/components/company/CreateFinancingModal";
@@ -29,6 +29,13 @@ export default function NewsFlagsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("pending");
+  // Queue tools: a text filter, grouping so one company's flags sit together
+  // (a round is often announced, repriced and closed as separate releases),
+  // and multi-select with bulk dismiss for the duplicates.
+  const [query, setQuery] = useState("");
+  const [groupByCompany, setGroupByCompany] = useState(true);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [selectedFlag, setSelectedFlag] = useState<NewsReleaseFlag | null>(
     null,
   );
@@ -68,6 +75,82 @@ export default function NewsFlagsPage() {
       setError(err.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const CLOSING_RE = /\b(clos(e|es|ed|ing)|complet(e|es|ed|ion))\b/i;
+
+  const visibleFlags = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = flags.filter(
+      (f) =>
+        !q ||
+        f.company_name.toLowerCase().includes(q) ||
+        f.news_title.toLowerCase().includes(q),
+    );
+    if (!groupByCompany) return list;
+    return [...list].sort(
+      (a, b) =>
+        a.company_name.localeCompare(b.company_name) ||
+        (a.news_date < b.news_date ? 1 : a.news_date > b.news_date ? -1 : 0),
+    );
+  }, [flags, query, groupByCompany]);
+
+  const toggleSelected = (id: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const selectAllShown = () =>
+    setSelected(new Set(visibleFlags.filter((f) => f.status === "pending").map((f) => f.id)));
+
+  // For every company that has a closing in view, select its other pending
+  // flags: the announcement and any repricing/upsizing, which the closing
+  // supersedes. Companies with no closing are left alone.
+  const selectSuperseded = () => {
+    const byCompany = new Map<number, NewsReleaseFlag[]>();
+    for (const f of visibleFlags) {
+      if (f.status !== "pending") continue;
+      byCompany.set(f.company_id, [...(byCompany.get(f.company_id) || []), f]);
+    }
+    const ids = new Set<number>();
+    for (const list of byCompany.values()) {
+      if (!list.some((f) => CLOSING_RE.test(f.news_title))) continue;
+      for (const f of list) if (!CLOSING_RE.test(f.news_title)) ids.add(f.id);
+    }
+    setSelected(ids);
+  };
+
+  const handleBulkDismiss = async () => {
+    if (selected.size === 0) return;
+    if (!confirm(`Dismiss ${selected.size} flag${selected.size === 1 ? "" : "s"} as false positives?`)) return;
+    try {
+      setBulkBusy(true);
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/bulk-dismiss/`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+          },
+          body: JSON.stringify({
+            flag_ids: Array.from(selected),
+            notes: "Superseded by a later release for the same round, or not a financing",
+          }),
+        },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Bulk dismiss failed");
+      setSelected(new Set());
+      fetchFlags();
+    } catch (err: any) {
+      alert(`Error: ${err.message}`);
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -243,6 +326,52 @@ export default function NewsFlagsPage() {
         )}
       </div>
 
+      {/* Queue tools */}
+      {statusFilter === "pending" && flags.length > 0 && (
+        <div className="mb-6 bg-slate-800/50 border border-slate-700 rounded-lg p-4 flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter by company or headline"
+              className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200"
+            />
+            <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                checked={groupByCompany}
+                onChange={(e) => setGroupByCompany(e.target.checked)}
+              />
+              Group by company
+            </label>
+            <span className="text-sm text-slate-400">
+              {visibleFlags.length} of {flags.length} shown
+              {selected.size > 0 ? ` · ${selected.size} selected` : ""}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={selectAllShown}>
+              Select all shown
+            </Button>
+            <Button variant="secondary" size="sm" onClick={selectSuperseded}>
+              Select announcements superseded by a closing
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setSelected(new Set())}>
+              Clear
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleBulkDismiss}
+              disabled={selected.size === 0 || bulkBusy}
+            >
+              {bulkBusy ? "Dismissing…" : `Dismiss selected (${selected.size})`}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Loading/Error States */}
       {loading && (
         <div className="text-center py-12">
@@ -263,14 +392,36 @@ export default function NewsFlagsPage() {
         </div>
       )}
 
-      {!loading && !error && flags.length > 0 && (
+      {!loading && !error && flags.length > 0 && visibleFlags.length === 0 && (
+        <div className="text-center py-12">
+          <p className="text-slate-400">No flags match &quot;{query}&quot;.</p>
+        </div>
+      )}
+
+      {!loading && !error && visibleFlags.length > 0 && (
         <div className="space-y-4">
-          {flags.map((flag) => (
+          {visibleFlags.map((flag, idx) => (
+            <React.Fragment key={flag.id}>
+            {groupByCompany &&
+              (idx === 0 || visibleFlags[idx - 1].company_id !== flag.company_id) && (
+                <h2 className="text-sm uppercase tracking-wider text-slate-500 pt-4 first:pt-0">
+                  {flag.company_name} ·{" "}
+                  {visibleFlags.filter((f) => f.company_id === flag.company_id).length}
+                </h2>
+              )}
             <div
-              key={flag.id}
-              className="bg-slate-800/50 border border-slate-700 rounded-lg p-6"
+              className={`bg-slate-800/50 border rounded-lg p-6 ${selected.has(flag.id) ? "border-gold-500/60" : "border-slate-700"}`}
             >
               <div className="flex items-start justify-between mb-4">
+                {flag.status === "pending" && (
+                  <input
+                    type="checkbox"
+                    className="mt-1.5 mr-4"
+                    checked={selected.has(flag.id)}
+                    onChange={() => toggleSelected(flag.id)}
+                    aria-label={`Select ${flag.news_title}`}
+                  />
+                )}
                 <div className="flex-1">
                   <h3 className="text-lg font-semibold text-slate-100 mb-1">
                     {flag.company_name}
@@ -379,6 +530,7 @@ export default function NewsFlagsPage() {
                 </div>
               )}
             </div>
+            </React.Fragment>
           ))}
         </div>
       )}
