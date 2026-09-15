@@ -28,6 +28,12 @@ import json
 from mcp_servers.tool_registry import get_registry, ToolCategory, DetailLevel
 from mcp_servers.data_filter import DataFilter, FilterConfig, TokenEstimator
 
+# The assistant's model. Sonnet 5 from 2026-09-15 (was claude-sonnet-4-6):
+# current generation, lower per-token price. Non-dated alias on purpose;
+# dated snapshots retire and 404 (see memory note claude-model-ids).
+ASSISTANT_MODEL = "claude-sonnet-5"
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -330,7 +336,7 @@ class OptimizedClaudeClient:
         # Note: load_tool changing the tool set mid-loop invalidates the whole
         # cache prefix — tools render first.
         response = self.client.messages.create(
-            model="claude-sonnet-4-6",
+            model=ASSISTANT_MODEL,
             max_tokens=max_tokens,
             system=system_prompt,
             tools=tools,
@@ -358,7 +364,7 @@ class OptimizedClaudeClient:
             ])
 
             response = self.client.messages.create(
-                model="claude-sonnet-4-6",
+                model=ASSISTANT_MODEL,
                 max_tokens=max_tokens,
                 system=system_prompt,
                 tools=tools,
@@ -509,7 +515,7 @@ class OptimizedClaudeClient:
         while True:
             emitted_this_round = False
             with self.client.messages.stream(
-                model="claude-sonnet-4-6",
+                model=ASSISTANT_MODEL,
                 max_tokens=max_tokens,
                 system=system_prompt,
                 tools=tools,

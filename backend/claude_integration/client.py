@@ -17,6 +17,12 @@ from mcp_servers.news_content_processor import NewsContentProcessor
 from mcp_servers.ni43101_reports import NI43101ReportsServer
 from mcp_servers.insights_tools import InsightsToolsServer
 
+# The assistant's model. Sonnet 5 from 2026-09-15 (was claude-sonnet-4-6):
+# current generation, lower per-token price. Non-dated alias on purpose;
+# dated snapshots retire and 404 (see memory note claude-model-ids).
+ASSISTANT_MODEL = "claude-sonnet-5"
+
+
 
 class ClaudeClient:
     """
@@ -203,7 +209,7 @@ If you don't have access to specific information, say so clearly and suggest whe
         # extra_body: top-level automatic prompt caching (anthropic 0.75.0 has
         # no typed cache_control param, so it must go through the raw body)
         response = self.client.messages.create(
-            model="claude-sonnet-4-6",
+            model=ASSISTANT_MODEL,
             max_tokens=max_tokens,
             system=system_prompt,
             tools=tools,
@@ -255,7 +261,7 @@ If you don't have access to specific information, say so clearly and suggest whe
             ])
 
             response = self.client.messages.create(
-                model="claude-sonnet-4-6",
+                model=ASSISTANT_MODEL,
                 max_tokens=max_tokens,
                 system=system_prompt,
                 tools=tools,
