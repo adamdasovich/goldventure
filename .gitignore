@@ -87,3 +87,7 @@ backend/chromadb_data/
 /test-results/
 /playwright-report/
 /playwright/.cache/
+
+# IR outreach contact export: third-party email addresses, regenerable from the API.
+# The campaign reads the database directly; see backend/core/management/commands/send_ir_outreach.py
+docs/ir_outreach_contacts.csv
