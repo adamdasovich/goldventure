@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useAssistant } from "@/contexts/AssistantContext";
+import { openAskEditor } from "@/components/AskEditorWidget";
 import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
 import {
   PLATFORM_STATS_FALLBACK,
@@ -52,6 +53,8 @@ interface MapNode {
   href?: string;
   /** Opens the assistant drawer instead of navigating. */
   assistant?: boolean;
+  /** Opens the Ask the Editor panel instead of navigating. */
+  editor?: boolean;
 }
 
 const NODES: MapNode[] = [
@@ -149,6 +152,13 @@ const NODES: MapNode[] = [
     title: "Company Forums",
     sub: "Talk directly to management",
     href: "/companies",
+  },
+  {
+    key: "editor",
+    cluster: "Connect",
+    title: "Ask the Editor",
+    sub: "There is a person behind this site. Ask where a number came from, report what is broken, or say what to build next. Replies land in the same window.",
+    editor: true,
   },
   {
     key: "guide",
@@ -288,11 +298,11 @@ export default function PlatformMap({
                   </span>
                 </>
               );
-              return n.assistant ? (
+              return n.assistant || n.editor ? (
                 <button
                   key={n.key}
                   type="button"
-                  onClick={() => openAssistant()}
+                  onClick={() => (n.editor ? openAskEditor() : openAssistant())}
                   className={`w-full ${className}`}
                 >
                   {body}

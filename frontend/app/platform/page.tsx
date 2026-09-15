@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import PlatformMap from "@/components/PlatformMap";
 import AskTheEngine from "@/components/AskTheEngine";
+import AskEditorMount from "@/components/AskEditorMount";
 import { fetchPlatformStats, fmtCount, fmtRefresh } from "@/lib/platformStats";
 
 const BASE = "https://juniorminingintelligence.com";
@@ -150,10 +151,11 @@ export default async function PlatformPage() {
 
           <p className="mt-6 max-w-3xl mx-auto text-sm leading-relaxed text-slate-400">
             Why the schedule matters: a press release announced at 9 AM is in
-            the library by the next morning&rsquo;s crawl, summarised the morning
-            after, and searchable through the assistant from then on. Nothing here is
-            described as real-time, because it is not; it is daily, and the
-            timestamps on the engine card above show when each part last ran.
+            the library by the next morning&rsquo;s crawl, summarised the
+            morning after, and searchable through the assistant from then on.
+            Nothing here is described as real-time, because it is not; it is
+            daily, and the timestamps on the engine card above show when each
+            part last ran.
           </p>
         </section>
 
@@ -186,6 +188,9 @@ export default async function PlatformPage() {
           </div>
         </section>
       </div>
+
+      {/* The map's "Ask the Editor" card opens this. */}
+      <AskEditorMount />
     </div>
   );
 }

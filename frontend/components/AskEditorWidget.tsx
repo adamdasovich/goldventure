@@ -16,6 +16,19 @@ import { useEditorChat } from "@/hooks/useEditorChat";
  * mounting this on the homepage shouldn't cost every visitor a WebSocket.
  */
 
+/**
+ * Anything on the page can open the panel by dispatching this event — the
+ * platform map's "Ask the Editor" card does. A window event rather than a
+ * context because the widget is mounted per page, not in the layout, and a
+ * card on a page without the widget should simply do nothing.
+ */
+export const ASK_EDITOR_OPEN_EVENT = "ask-editor:open";
+
+export function openAskEditor() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(ASK_EDITOR_OPEN_EVENT));
+}
+
 interface AskEditorWidgetProps {
   /** Opens the site's login modal — the widget needs a signed-in user so a
    *  reply has somewhere to go. */
@@ -98,6 +111,12 @@ export default function AskEditorWidget({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen]);
+
+  // Opened from elsewhere on the page (the platform map card).
+  useEffect(() => {
+    window.addEventListener(ASK_EDITOR_OPEN_EVENT, open);
+    return () => window.removeEventListener(ASK_EDITOR_OPEN_EVENT, open);
+  }, [open]);
 
   const handleSend = useCallback(() => {
     const body = draft.trim();
