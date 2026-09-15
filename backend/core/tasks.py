@@ -617,13 +617,17 @@ def scrape_company_news_task(self, company_id):
             obj, created = NewsRelease.upsert_from_scrape(
                 company=company,
                 url=url,
+                # NOT summary or full_text. upsert_from_scrape applies every
+                # default to an existing row, so listing them here reset both
+                # columns on every release the daily scrape re-saw: 938 AI
+                # summaries and ~3,600 stored bodies were wiped on 2026-09-15
+                # alone, and it is why full_text read as "never populated"
+                # for months. Both columns default to '' on create anyway.
                 defaults={
                     'title': title,
                     'release_type': release_type,
                     'release_date': release_date,
-                    'summary': '',
                     'is_material': is_material,
-                    'full_text': ''
                 }
             )
 
@@ -1243,13 +1247,12 @@ def scrape_single_company_news_task(self, company_id: int):
             obj, created = NewsRelease.upsert_from_scrape(
                 company=company,
                 url=url,
+                # NOT summary or full_text; see the note at the other call site.
                 defaults={
                     'title': title,
                     'release_type': release_type,
                     'release_date': release_date,
-                    'summary': '',
                     'is_material': is_material_release_type(release_type),
-                    'full_text': ''
                 }
             )
 
