@@ -47,6 +47,17 @@ def post_worker_init(worker):
         except Exception:
             logger.exception("Cross-encoder warmup failed (worker pid %s)", worker.pid)
 
+        try:
+            # NewsContentProcessor (the news tools' search) builds its own
+            # embedding function rather than sharing RAGManager's. The import
+            # chain is the same and is cached process-wide, but constructing
+            # it once here means the first news search in a fresh worker does
+            # not pay it: 11.9s cold vs 0.3s warm, measured 2026-09-15.
+            from mcp_servers.embeddings import get_embedding_function
+            get_embedding_function()
+        except Exception:
+            logger.exception("Embedding-function warmup failed (worker pid %s)", worker.pid)
+
         logger.info("RAG warmup complete (worker pid %s)", worker.pid)
 
     threading.Thread(target=warm, name="rag-warmup", daemon=True).start()

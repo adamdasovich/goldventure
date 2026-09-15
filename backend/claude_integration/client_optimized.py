@@ -583,6 +583,12 @@ When presenting data:
 - Explain technical terms if needed (M&I, PEA, NPV)
 - Cite document sources when using search results
 
+Length and style:
+- Lead with the answer. Do not restate the question or describe what you searched.
+- Keep to what was asked. A roundup of several companies is a compact list or one table, not a section per company.
+- No emoji, no decorative headings, no closing offers of further help.
+- Aim for under 300 words unless the user asks for detail or the data genuinely needs more.
+
 If data is unavailable, say so clearly."""
 
     def get_session_stats(self) -> Dict:
