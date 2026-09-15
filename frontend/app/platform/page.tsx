@@ -56,6 +56,9 @@ const breadcrumbJsonLd = {
  * with live figures rather than adjectives, and a panel that runs the
  * assistant on three preset questions.
  */
+/** "Today, 9:47 AM ET" -> "today, 9:47 AM ET" for mid-sentence use. */
+const lcFirst = (t: string) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+
 export default async function PlatformPage() {
   const s = await fetchPlatformStats();
 
@@ -63,7 +66,7 @@ export default async function PlatformPage() {
     {
       n: "1",
       title: "Every morning, the crawl",
-      body: `At 7 AM ET the software visits every company's website and files each new press release. Industry media is read three times a day, metal prices twice, and share prices at every close. ${fmtCount(s.news_releases)} releases so far${s.last_release_added ? `; the latest was filed ${fmtRefresh(s.last_release_added).toLowerCase()}` : ""}.`,
+      body: `At 7 AM ET the software visits every company's website and files each new press release. Industry media is read three times a day, metal prices twice, and share prices at every close. ${fmtCount(s.news_releases)} releases so far${s.last_release_added ? `; the latest was filed ${lcFirst(fmtRefresh(s.last_release_added))}` : ""}.`,
     },
     {
       n: "2",
