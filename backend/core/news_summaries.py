@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 
 MODEL = "claude-opus-5"
 EFFORT = "low"
+# Written to summary_model (summary left empty) when the model reports the
+# stored text is not a press release. See candidates() and apply().
+NOT_A_RELEASE_MARK = "not_a_release"
 # Output ceiling. The 20-row trial on 2026-09-14 hit a 400 cap on 4 rows
 # (median 368 tokens): asked for "two or three sentences" the model wrote
 # three very long ones. The prompt now caps words; this is headroom, not a
@@ -96,7 +99,9 @@ def candidates(since: Optional[date] = None, limit: Optional[int] = None,
     has_chunks = NewsChunk.objects.filter(news_release_id=OuterRef("pk"))
     qs = (
         NewsRelease.objects
-        .filter(summary="", company__is_active=True, company__is_deleted=False)
+        # summary_model="" excludes rows already judged NOT_A_RELEASE: they keep
+        # an empty summary but carry the marker, so they are not resent daily.
+        .filter(summary="", summary_model="", company__is_active=True, company__is_deleted=False)
         .annotate(_has_chunks=Exists(has_chunks))
         .filter(Q(full_text__gt="") | Q(_has_chunks=True))
         .select_related("company")
@@ -235,6 +240,13 @@ def apply(row) -> dict:
         text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
         summary = _clean_summary(text)
         if not summary:
+            # The stored text was a login page, a menu, or similar. Record
+            # the verdict so candidates() stops resending it; the summary
+            # stays empty and the page falls back to headline and link.
+            NewsRelease.objects.filter(id=release_id, summary="").update(
+                summary_model=NOT_A_RELEASE_MARK,
+                summary_generated_at=now,
+            )
             counts["not_release"] += 1
             continue
         NewsRelease.objects.filter(id=release_id, summary="").update(
