@@ -108,6 +108,13 @@ const NODES: MapNode[] = [
     href: "/daily-briefing",
   },
   {
+    key: "news",
+    cluster: "Stay Current",
+    title: "News",
+    sub: "Every company's press releases, summarised daily and sorted by commodity",
+    href: "/news",
+  },
+  {
     key: "weekly",
     cluster: "Stay Current",
     title: "Weekly Snapshot",
