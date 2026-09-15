@@ -48,18 +48,39 @@ class ToolMetadata:
     description: str
     keywords: List[str]
 
+    # Words that carry no signal about which tool is wanted. Without this,
+    # "get the latest news" would match every tool whose text contains "the".
+    _STOP_WORDS = frozenset({
+        "a", "an", "the", "and", "or", "of", "for", "to", "in", "on", "by",
+        "with", "about", "what", "which", "who", "how", "is", "are", "was",
+        "get", "find", "show", "list", "me", "my", "this", "that", "any",
+    })
+
+    def match_score(self, query: str) -> int:
+        """How many meaningful words of `query` appear in this tool's text.
+
+        Word-wise, not whole-phrase. The old check required the entire query
+        to be a substring of the name, description or a keyword, so the
+        multi-word queries the model naturally writes ("news drill results
+        announcements") matched nothing while "news" alone matched ten tools.
+        On 2026-09-15 that made the assistant tell a user the platform "does
+        not currently have a live news feed" and point them at a competitor,
+        with 144,000 news passages indexed behind it.
+        """
+        haystack = " ".join(
+            [self.name.replace("_", " "), self.description, *self.keywords]
+        ).lower()
+        words = {
+            w for w in re.findall(r"[a-z0-9][a-z0-9\-]*", query.lower())
+            if w not in self._STOP_WORDS
+        }
+        if not words:
+            return 0
+        return sum(1 for w in words if w in haystack)
+
     def matches_query(self, query: str) -> bool:
-        """Check if this tool matches a search query"""
-        query_lower = query.lower()
-        # Check name, description, and keywords
-        if query_lower in self.name.lower():
-            return True
-        if query_lower in self.description.lower():
-            return True
-        for keyword in self.keywords:
-            if query_lower in keyword.lower():
-                return True
-        return False
+        """Check if this tool matches a search query (any meaningful word)."""
+        return self.match_score(query) > 0
 
 
 class ToolRegistry:
@@ -393,21 +414,24 @@ class ToolRegistry:
         Returns:
             Dict with matching tools at requested detail level
         """
-        matching_tools = []
+        scored = []
 
         for name, metadata in self._tool_metadata.items():
             # Filter by category if specified
             if category and metadata.category != category:
                 continue
 
-            # Filter by query if specified
-            if query and not metadata.matches_query(query):
+            # Filter by query if specified; keep the score so the best
+            # matches survive the limit rather than registration order.
+            score = metadata.match_score(query) if query else 0
+            if query and score == 0:
                 continue
 
-            matching_tools.append(metadata)
+            scored.append((score, metadata))
 
-        # Limit results
-        matching_tools = matching_tools[:limit]
+        # Best matches first (stable, so ties keep registration order), then limit
+        scored.sort(key=lambda pair: -pair[0])
+        matching_tools = [m for _, m in scored][:limit]
 
         # Format based on detail level
         if detail_level == DetailLevel.NAME_ONLY:
