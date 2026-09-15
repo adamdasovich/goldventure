@@ -74,6 +74,35 @@ def infer_year_for_month_day(month: int, day: int, today=None) -> int:
     return today.year
 
 
+_URL_FULL_DATE_RE = re.compile(r'(?<!\d)(20\d{2})[/_-]?(0[1-9]|1[0-2])[/_-]?(0[1-9]|[12]\d|3[01])(?!\d)')
+
+
+def reconcile_year_with_url(date_str: Optional[str], url: Optional[str]) -> Optional[str]:
+    """Take the year from the URL when a listing showed only month and day.
+
+    vrr.ca lists every release as "Sep 15" with no year, grouped under year
+    headings the strategies never see. `infer_year_for_month_day` then makes
+    every historical release whose month/day has just passed a current-year
+    release, so each morning the 7 AM scrape "discovered" a 2017-2024 VR
+    release dated today. 126 rows accumulated before anyone noticed.
+
+    The URL carried the true date all along (`/news/20220915/...`). If the
+    URL holds a full YYYYMMDD / YYYY-MM-DD date whose month and day equal the
+    parsed date's, the URL's year wins. Month/day must match so a date
+    elsewhere in the path (a year folder, an ID that happens to look like a
+    date) cannot overwrite a correctly parsed one.
+    """
+    if not date_str or not url:
+        return date_str
+    m = _URL_FULL_DATE_RE.search(url)
+    if not m:
+        return date_str
+    url_year, url_month, url_day = m.groups()
+    if date_str[5:7] == url_month and date_str[8:10] == url_day and date_str[:4] != url_year:
+        return f"{url_year}-{url_month}-{url_day}"
+    return date_str
+
+
 def reject_if_future(date_str: Optional[str]) -> Optional[str]:
     """Drop a parsed date that lands beyond today + FUTURE_DATE_SLACK_DAYS.
 
@@ -2081,6 +2110,15 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
         url_norm = url.rstrip('/')
 
     slug = extract_url_slug(news['url'])
+
+    # A year inferred from today's date loses to a full date in the URL.
+    # Done here, at the choke point, so every strategy gets it.
+    if news.get('date'):
+        corrected = reconcile_year_with_url(news['date'], news['url'])
+        if corrected != news['date']:
+            logger.info(f"[{source}] year from URL: {news['date']} -> {corrected} | {news['url'][-60:]}")
+            news['date'] = corrected
+            news['year'] = corrected[:4]
 
     # Check date range first
     if news.get('date'):
