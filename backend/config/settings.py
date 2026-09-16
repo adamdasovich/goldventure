@@ -518,8 +518,10 @@ CELERY_TASK_ROUTES = {
     # behind the morning crawl.
     'core.tasks.summarize_news_releases_task':          {'queue': 'default'},
     'core.tasks.store_company_profile_in_rag_task':     {'queue': 'scrape'},
-    # 14 page fetches and a few Voyage calls; must not wait behind the crawl.
-    'core.tasks.import_guides_task':                    {'queue': 'default'},
+    # Builds a RAGManager in the worker (voyageai -> transformers -> torch,
+    # ~780MB measured 2026-09-04), which does not fit under celery-worker's
+    # 850M MemoryMax. It runs at 03:40, when the scrape queue is idle.
+    'core.tasks.import_guides_task':                    {'queue': 'scrape'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from
