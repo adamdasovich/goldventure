@@ -71,7 +71,7 @@ const NODES: MapNode[] = [
     key: "companies",
     cluster: "Ask & Analyze",
     title: "Company Directory",
-    sub: "Every junior miner: profile, news, filings",
+    sub: "Hundreds of junior miners: profile, news, filings",
     flagship: true,
     href: "/companies",
   },
