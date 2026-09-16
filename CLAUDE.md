@@ -134,7 +134,7 @@ restarts**. A failed deploy costs a restart rather than an outage.
 >
 > `deploy.sh` is NOT immune, despite building into a fresh `.next-build`:
 > `tsconfig.json` includes `.next/types/**` as well as `.next-build/types/**`,
-> and `.next` on the server is the *running* build, whose types still name the
+> and `.next` on the server is the _running_ build, whose types still name the
 > old route. The deploy then fails at "Running TypeScript" (site untouched,
 > still serving the old build). Hit on 2026-09-14 moving `[id]/page.tsx` into
 > a `(profile)` route group. Fix on the server, then re-run the deploy:
@@ -283,11 +283,11 @@ Everything used to share a single queue, so the 7 AM batch (~400 scrape tasks,
 concurrency 2) starved everything behind it — health checks and onboarding sat
 for hours. `CELERY_TASK_ROUTES` in `config/settings.py` splits the work:
 
-| Queue         | Unit                         | Concurrency | MemoryMax | Carries                                           |
-| ------------- | ---------------------------- | ----------- | --------- | ------------------------------------------------- |
-| `scrape`      | `celery-scrape.service`      | 2           | 2400M     | Bulk crawling. Browser-heavy, runs all day.       |
-| `interactive` | `celery-interactive.service` | 2           | 900M      | User-triggered onboarding/manual scrapes.         |
-| `default`     | `celery-worker.service`      | 2           | 850M      | Health checks, cleanups, prices, emails, reports. |
+| Queue         | Unit                         | Concurrency | MemoryMax | Carries                                                                                                                         |
+| ------------- | ---------------------------- | ----------- | --------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `scrape`      | `celery-scrape.service`      | 4           | 4800M     | Bulk crawling. Browser-heavy; ~1 GB and ~1.4 cores per slot. Raised from 2/2400M on 2026-09-16 after the 8 vCPU / 16 GB resize. |
+| `interactive` | `celery-interactive.service` | 2           | 900M      | User-triggered onboarding/manual scrapes.                                                                                       |
+| `default`     | `celery-worker.service`      | 2           | 850M      | Health checks, cleanups, prices, emails, reports.                                                                               |
 
 ```bash
 systemctl status celery-worker celery-scrape celery-interactive celery-beat

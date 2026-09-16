@@ -13,10 +13,13 @@
 #                must never queue behind `scrape`.
 #   default      health checks, cleanups, prices, emails, reports. Light.
 #
-# Memory: the box is 7.8 GB with ~2 GB free and has OOM-killed Celery twice
-# (2026-08-03, 2026-08-10). The old single unit capped at MemoryMax=3G; these
-# three sum to 3.55G rather than tripling it. Chromium children live in the
-# spawning unit's cgroup, so the scrape worker gets the biggest share.
+# Memory: written when the box was 7.8 GB with ~2 GB free and had OOM-killed
+# Celery twice (2026-08-03, 2026-08-10). The old single unit capped at
+# MemoryMax=3G; these three summed to 3.55G rather than tripling it. Chromium
+# children live in the spawning unit's cgroup, so the scrape worker gets the
+# biggest share. The droplet was resized to 8 vCPU / 16 GB before 2026-09-16
+# and only the scrape unit has been raised since (see its write_unit call);
+# the other two ceilings were never the bottleneck.
 #
 # Both ceilings were tuned down from a first pass that was too aggressive.
 # Check `cat /sys/fs/cgroup/system.slice/<unit>.service/memory.events` after
@@ -149,9 +152,17 @@ UNIT
 # `memory.events` oom_kill stays 0; if oom_kill starts climbing, this is too
 # tight and the browser work needs bounding instead.
 # CELERY_TASK_ACKS_LATE=True, so a task killed at the wall is redelivered.
+# 2026-09-16: droplet resized to 8 vCPU / 16 GB, so scrape goes from 2 slots
+# to 4. Measured at 2 slots during that day's batch: ~2.8 cores, 2.0 GB peak
+# (about 1 GB per slot with its Chromium), 2.0-2.3 companies/min, so the 397
+# companies took ~3 h of worker time. Four slots should be ~5.6 cores and ~4 GB
+# against 9 GB free, and halve the batch. The 10 s stagger in
+# scrape_all_companies_news_task supplies 6 tasks/min, so it still does not
+# bind at 4; at 6 it would, and the box would sit at CPU saturation during
+# the crawl. Watch a batch at 4 before going further.
 write_unit celery-scrape.service \
   "Celery Worker (scrape queue) for GoldVenture" \
-  "scrape,celery" "scrape@%%h" 2 "2000M" "2400M" 25 "1024M"
+  "scrape,celery" "scrape@%%h" 4 "4000M" "4800M" 25 "1024M"
 
 write_unit celery-interactive.service \
   "Celery Worker (interactive queue) for GoldVenture" \
