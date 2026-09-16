@@ -151,8 +151,11 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': '5000/hour',
         'user': '10000/hour',
-        # Forgot-password request + confirm, per IP (core/views/password_reset.py).
+        # Forgot-password, per IP (core/views/password_reset.py). Two buckets:
+        # emails are the expensive/abusable part; confirm attempts are not, and
+        # a shared bucket let weak-password rejections block a new request.
         'password_reset': '5/hour',
+        'password_reset_confirm': '20/hour',
     },
     # Count one proxy in front. Without this, DRF identifies an anonymous caller
     # by the WHOLE X-Forwarded-For header, and nginx appends to that header

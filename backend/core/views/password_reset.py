@@ -54,6 +54,14 @@ class PasswordResetThrottle(AnonRateThrottle):
     scope = 'password_reset'
 
 
+class PasswordResetConfirmThrottle(AnonRateThrottle):
+    """Separate, looser bucket for the confirm step. Sharing one bucket with
+    the request endpoint meant a couple of weak-password rejections locked the
+    person out of asking for a new link for an hour."""
+
+    scope = 'password_reset_confirm'
+
+
 def _site_url():
     return getattr(settings, 'SITE_URL', 'https://juniorminingintelligence.com').rstrip('/')
 
@@ -104,7 +112,7 @@ def request_password_reset(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
-@throttle_classes([PasswordResetThrottle])
+@throttle_classes([PasswordResetConfirmThrottle])
 def confirm_password_reset(request):
     """Validate uid+token and set the new password."""
     uidb64 = request.data.get('uid') or ''
