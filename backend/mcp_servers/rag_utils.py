@@ -75,6 +75,15 @@ class RAGManager:
             embedding_function=self.embedding_function
         )
 
+        # Educational guides (/guides/* pages), written by `manage.py
+        # import_guides`. Kept apart from document_chunks so a guide passage
+        # can never be mistaken for a company's technical report.
+        self.guide_collection = self.chroma_client.get_or_create_collection(
+            name="guide_chunks",
+            metadata={"hnsw:space": "cosine"},
+            embedding_function=self.embedding_function
+        )
+
         # Initialize tokenizer for Claude's model
         self.tokenizer = tiktoken.get_encoding("cl100k_base")
 
@@ -430,7 +439,13 @@ class RAGManager:
         """
         results = self.search_documents(query, n_results=max_chunks, filter_company=company)
 
-        if not results:
+        # Educational guides ride along with every document-context call, so
+        # a "how do I read the resource table" question answered through the
+        # report tools still gets the explanatory material. Labelled "Guide"
+        # rather than "Source" so the model never cites a guide as a report.
+        guide_results = self._safe_search_guides(query, n_results=min(3, max_chunks))
+
+        if not results and not guide_results:
             return "No relevant document content found."
 
         # Format context
@@ -442,7 +457,113 @@ class RAGManager:
                 f"{result['text']}\n"
             )
 
+        for idx, result in enumerate(guide_results, 1):
+            context_parts.append(
+                f"[Guide {idx}: {result.get('title', 'Guide')} — {result.get('url', '')}]\n"
+                f"{result['text']}\n"
+            )
+
         return "\n---\n".join(context_parts)
+
+    # ------------------------------------------------------------------
+    # Educational guides (/guides/* pages)
+    # ------------------------------------------------------------------
+
+    def store_guide_chunks(self, guide, text: str) -> int:
+        """
+        Chunk one guide and (re)write its vectors in the guide_chunks collection.
+
+        Replaces whatever the collection held for this guide first, filtered
+        by guide_id, so a shortened guide does not leave stale tail chunks
+        behind. Raises on a failed ChromaDB write so the importer can report
+        it instead of recording a chunk_count that is not in the index.
+        """
+        try:
+            self.guide_collection.delete(where={"guide_id": guide.id})
+        except Exception:
+            pass  # nothing indexed yet
+
+        chunks = self.chunk_text(text)
+        if not chunks:
+            return 0
+
+        ids, texts, metadatas = [], [], []
+        for idx, chunk in enumerate(chunks):
+            ids.append(f"guide_{guide.id}_chunk_{idx}")
+            texts.append(chunk['text'])
+            metadatas.append({
+                'guide_id': guide.id,
+                'slug': guide.slug,
+                'title': guide.title[:200],
+                'url': guide.url,
+                'chunk_index': idx,
+            })
+
+        # Voyage accepts 128 texts per call; the largest guide is well under
+        # that, but batch anyway so a longer one added later does not fail.
+        batch = 100
+        for start in range(0, len(ids), batch):
+            self.guide_collection.add(
+                ids=ids[start:start + batch],
+                documents=texts[start:start + batch],
+                metadatas=metadatas[start:start + batch],
+            )
+        return len(chunks)
+
+    def search_guides(self, query: str, n_results: int = 5, slug: str = None) -> List[Dict]:
+        """
+        Semantic search over the educational guides, cross-encoder re-ranked.
+
+        No BM25 leg: the guides are ~14 pages, so the vector search alone
+        recalls well, and GuideServer adds its own keyword fallback against
+        Guide.body_text in Postgres for exact-phrase questions.
+        """
+        where = {"slug": slug} if slug else None
+        try:
+            raw = self.guide_collection.query(
+                query_texts=[query],
+                n_results=n_results * 3,
+                where=where,
+            )
+        except Exception:
+            logger.exception("guide_chunks query failed")
+            return []
+
+        candidates = []
+        if raw and raw.get('documents') and raw['documents'][0]:
+            for idx in range(len(raw['documents'][0])):
+                meta = raw['metadatas'][0][idx]
+                candidates.append({
+                    'text': raw['documents'][0][idx],
+                    'metadata': meta,
+                    'distance': raw['distances'][0][idx] if raw.get('distances') else None,
+                    'source_type': 'guide',
+                    'title': meta.get('title', 'Guide'),
+                    'url': meta.get('url', ''),
+                    'slug': meta.get('slug', ''),
+                })
+
+        if not candidates:
+            return []
+
+        ranked = rerank_results(query, candidates, top_k=n_results)
+        return apply_relevance_threshold(ranked)
+
+    def _safe_search_guides(self, query: str, n_results: int = 3) -> List[Dict]:
+        """
+        search_guides for the ride-along on report/news context: never raises,
+        and drops borderline hits. apply_relevance_threshold keeps at least one
+        result so an explicit guide search is never empty, but a guide passage
+        appended to every "what did the 43-101 say about recoveries" answer
+        must earn its place — below -1.0 on the cross-encoder it is noise.
+        """
+        try:
+            hits = self.search_guides(query, n_results=n_results)
+        except Exception:
+            logger.exception("guide search failed; continuing without guides")
+            return []
+        return [h for h in hits
+                if h.get('rerank_score') is None or h['rerank_score'] >= -1.0]
 
     def search_news(self, query: str, n_results: int = 5, filter_company: str = None) -> List[Dict]:
         """
@@ -519,10 +640,11 @@ class RAGManager:
         n_results: int = 5,
         filter_company: str = None,
         include_documents: bool = True,
-        include_news: bool = True
+        include_news: bool = True,
+        include_guides: bool = True,
     ) -> Dict[str, List[Dict]]:
         """
-        Search across both technical documents and news content
+        Search across technical documents, news content and educational guides
 
         Args:
             query: User's question
@@ -530,13 +652,15 @@ class RAGManager:
             filter_company: Optional company name filter
             include_documents: Whether to search technical documents
             include_news: Whether to search news content
+            include_guides: Whether to search the educational guides
 
         Returns:
-            Dictionary with 'documents' and 'news' result lists
+            Dictionary with 'documents', 'news' and 'guides' result lists
         """
         results = {
             'documents': [],
             'news': [],
+            'guides': [],
             'combined': []
         }
 
@@ -549,6 +673,11 @@ class RAGManager:
             results['news'] = self.search_news(
                 query, n_results=n_results, filter_company=filter_company
             )
+
+        # Guides are not company-scoped; a company filter narrows the reports
+        # and news, not the explanatory material.
+        if include_guides:
+            results['guides'] = self._safe_search_guides(query, n_results=n_results)
 
         # Combine and sort by relevance. Results have been through RRF and
         # (when available) cross-encoder reranking — those scores ARE the
@@ -578,6 +707,13 @@ class RAGManager:
                 **news,
                 'source_type': 'news',
                 'relevance': _relevance(news)
+            })
+
+        for guide in results['guides']:
+            combined.append({
+                **guide,
+                'source_type': 'guide',
+                'relevance': _relevance(guide)
             })
 
         # Sort by relevance (highest first)
@@ -631,8 +767,17 @@ class RAGManager:
                     f"{result['text']}"
                 )
 
+        # Add guide context
+        if results['guides']:
+            context_parts.append("\n=== EDUCATIONAL GUIDES (site content, not company filings) ===")
+            for idx, result in enumerate(results['guides'][:max_chunks], 1):
+                context_parts.append(
+                    f"[Guide {idx}: {result.get('title', 'Guide')} — {result.get('url', '')}]\n"
+                    f"{result['text']}"
+                )
+
         if not context_parts:
-            return "No relevant content found in documents or news."
+            return "No relevant content found in documents, news or guides."
 
         return "\n\n---\n\n".join(context_parts)
 

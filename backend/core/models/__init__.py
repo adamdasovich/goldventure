@@ -67,6 +67,7 @@ from .community import (  # noqa: F401
     EventReaction,
     GlossaryTerm,
     GlossaryTermSubmission,
+    Guide,
     UserAIUsage,
     PlatformSubscription,
     PlatformSubscriptionInvoice,

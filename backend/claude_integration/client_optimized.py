@@ -121,6 +121,9 @@ class OptimizedClaudeClient:
             elif server_type == "glossary":
                 from mcp_servers.glossary_server import GlossaryServer
                 self._servers[server_type] = GlossaryServer(self.company_id, self.user)
+            elif server_type == "guides":
+                from mcp_servers.guide_server import GuideServer
+                self._servers[server_type] = GuideServer(self.company_id, self.user)
             elif server_type == "industry":
                 from mcp_servers.industry_data import IndustryDataServer
                 self._servers[server_type] = IndustryDataServer(self.company_id, self.user)
@@ -173,7 +176,7 @@ class OptimizedClaudeClient:
                         },
                         "category": {
                             "type": "string",
-                            "enum": ["mining", "financial", "market", "documents", "news", "search", "glossary"],
+                            "enum": ["mining", "financial", "market", "documents", "news", "search", "glossary", "guides"],
                             "description": "Optional: filter by tool category"
                         }
                     },
@@ -475,6 +478,10 @@ class OptimizedClaudeClient:
         "get_latest_news_releases": "Fetching latest news",
         "industry_search_news": "Searching industry news",
         "mining_get_company_details": "Looking up company details",
+        "glossary_search": "Checking the glossary",
+        "guides_search": "Searching the guides",
+        "guides_list": "Listing the guides",
+        "guides_get_section": "Reading a guide",
     }
 
     @classmethod
@@ -580,6 +587,8 @@ You have access to tools for querying:
 - Market: real-time quotes via Alpha Vantage
 - Documents: NI 43-101 reports, technical document search
 - News: company releases, announcements, and cross-company news aggregation
+- Glossary: one-line definitions of mining, reporting and finance terms
+- Guides: the platform's own educational guides (reading an NI 43-101, drill results, grade units, resource categories, financings, warrants, flow-through shares, TSXV, evaluating juniors, uranium, critical minerals). For how-to or conceptual questions, search the guides and link the guide URL in your answer so the reader can go deeper.
 
 IMPORTANT: If you need a tool that isn't available, use search_available_tools to find it, then load_tool to access it.
 

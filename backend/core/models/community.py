@@ -806,6 +806,46 @@ class GlossaryTerm(models.Model):
 
 
 
+class Guide(models.Model):
+    """
+    Plain-text copy of an educational guide page, for the AI assistant.
+
+    The guides are authored as Next.js pages under frontend/app/guides/ and
+    the frontend stays authoritative. `manage.py import_guides` fetches each
+    rendered page, strips the chrome, and upserts the article text here so
+    the assistant can search, quote and link to it. Nothing edits these rows
+    by hand; re-run the importer after publishing or changing a guide.
+    """
+
+    slug = models.SlugField(max_length=120, unique=True, db_index=True)
+    title = models.CharField(max_length=300)
+    url = models.URLField(max_length=300, unique=True)
+    description = models.TextField(blank=True, default='')
+    # Section headings in page order, so the assistant can name a section
+    # and guides_get_section can pull it without a second fetch.
+    sections = models.JSONField(default=list, blank=True,
+                                help_text='List of {"heading": str, "text": str} in page order')
+    body_text = models.TextField(blank=True, default='')
+    word_count = models.PositiveIntegerField(default=0)
+    # SHA-256 of body_text. The importer skips the embedding pass when it
+    # matches, so re-running after a deploy costs nothing for unchanged guides.
+    content_hash = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    chunk_count = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    last_imported_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'guides'
+        ordering = ['title']
+        verbose_name = 'Guide'
+        verbose_name_plural = 'Guides'
+
+    def __str__(self):
+        return self.title
+
 
 class GlossaryTermSubmission(models.Model):
     """User-submitted glossary terms pending superuser approval"""

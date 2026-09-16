@@ -599,6 +599,8 @@ def available_tools(request):
                 'documents': ToolCategory.DOCUMENTS,
                 'news': ToolCategory.NEWS,
                 'search': ToolCategory.SEARCH,
+                'glossary': ToolCategory.GLOSSARY,
+                'guides': ToolCategory.GUIDES,
             }
             category = category_map.get(category_str)
 

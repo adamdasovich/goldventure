@@ -23,6 +23,8 @@ from .models import (
     CompanyPerson, CompanyDocument, CompanyNews, ScrapingJob, FailedCompanyDiscovery,
     # Glossary
     GlossaryTerm, GlossaryTermSubmission,
+    # Educational guides (assistant-readable copy of /guides/* pages)
+    Guide,
     # Platform access tiers
     PlatformSubscription,
 )
@@ -955,6 +957,25 @@ class GlossaryTermAdmin(admin.ModelAdmin):
         if not change:
             obj.created_by = request.user
         super().save_model(request, obj, form, change)
+
+
+@admin.register(Guide)
+class GuideAdmin(admin.ModelAdmin):
+    """
+    Read-only view of the guide text the assistant searches. The pages
+    under frontend/app/guides/ are the source; re-run
+    `manage.py import_guides` after editing one. Only is_active is editable
+    here, to pull a guide out of the assistant's results without a deploy.
+    """
+    list_display = ['title', 'slug', 'word_count', 'chunk_count', 'is_active', 'last_imported_at']
+    list_filter = ['is_active']
+    search_fields = ['title', 'slug', 'body_text']
+    readonly_fields = ['slug', 'title', 'url', 'description', 'sections', 'body_text',
+                       'word_count', 'content_hash', 'chunk_count',
+                       'created_at', 'updated_at', 'last_imported_at']
+
+    def has_add_permission(self, request):
+        return False
 
 
 @admin.register(GlossaryTermSubmission)

@@ -31,6 +31,7 @@ class ToolCategory(Enum):
     NEWS = "news"
     SEARCH = "search"
     GLOSSARY = "glossary"
+    GUIDES = "guides"
 
 
 class DetailLevel(Enum):
@@ -340,6 +341,32 @@ class ToolRegistry:
             "List all available glossary terms",
             ["glossary", "all", "overview", "terms"])
 
+        # Educational guides (/guides/* pages). Until 2026-09-16 the guides
+        # were hardcoded Next.js pages that nothing in the backend could read,
+        # so the assistant answered "how do I read a 43-101" from general
+        # knowledge and never linked the site's own explainer.
+        self._register_metadata("guides_search", ToolCategory.GUIDES,
+            "Search the platform's educational guides (how to read an NI 43-101, "
+            "drill results, grade units, resource categories, financings, "
+            "warrants, flow-through, TSXV, evaluating juniors) — returns passages "
+            "with the guide URL",
+            ["guide", "guides", "how to", "how do i", "explain", "explained",
+             "understand", "interpret", "read", "beginner", "tutorial", "learn",
+             "what does", "mean", "drill results", "grade", "g/t", "warrant",
+             "flow-through", "private placement", "tsxv", "evaluate", "43-101",
+             "inferred", "indicated", "measured", "uranium", "critical minerals",
+             "newsletter", "subscription agreement"])
+
+        self._register_metadata("guides_list", ToolCategory.GUIDES,
+            "List every educational guide with title, URL and section headings",
+            ["guide", "guides", "list", "reading", "recommend", "learn",
+             "resources", "articles", "what guides"])
+
+        self._register_metadata("guides_get_section", ToolCategory.GUIDES,
+            "Read a whole guide or one named section of it",
+            ["guide", "section", "full text", "read", "chapter", "table",
+             "worked example"])
+
     def _register_metadata(self, name: str, category: ToolCategory,
                           description: str, keywords: List[str]):
         """Register tool metadata"""
@@ -389,6 +416,8 @@ class ToolRegistry:
             return "document_processor"
         if name.startswith("glossary_"):
             return "glossary"
+        if name.startswith("guides_"):
+            return "guides"
         if "news" in name:
             return "news_release"
         if name.startswith("search_") or name.startswith("get_document_"):
@@ -520,6 +549,9 @@ class ToolRegistry:
             elif server_type == "glossary":
                 from mcp_servers.glossary_server import GlossaryServer
                 self._server_instances[cache_key] = GlossaryServer(company_id, user)
+            elif server_type == "guides":
+                from mcp_servers.guide_server import GuideServer
+                self._server_instances[cache_key] = GuideServer(company_id, user)
             elif server_type == "industry":
                 from mcp_servers.industry_data import IndustryDataServer
                 self._server_instances[cache_key] = IndustryDataServer(company_id, user)
@@ -622,6 +654,24 @@ class ToolRegistry:
                                             "term", "meaning", "explain", "ni 43-101",
                                             "indicated resource", "feasibility"]):
             recommended_categories.add(ToolCategory.GLOSSARY)
+
+        # Guide keywords: conceptual / how-to phrasing, plus the topics the
+        # guides actually cover. Overlaps the glossary list on purpose — a
+        # "what is a warrant" question wants the one-line definition AND the
+        # guide that explains how to value it.
+        if any(kw in query_lower for kw in ["how do i", "how to", "how does", "how should",
+                                            "explain", "explained", "understand",
+                                            "interpret", "guide", "beginner", "learn",
+                                            "what does", "what is", "what are", "mean",
+                                            "good or bad", "is it good", "worth",
+                                            "read a", "read an", "evaluate", "assess",
+                                            "warrant", "flow-through", "flow through",
+                                            "private placement", "subscription agreement",
+                                            "g/t", "grade", "drill result", "intercept",
+                                            "inferred", "indicated", "measured",
+                                            "tsxv", "venture exchange", "uranium",
+                                            "critical mineral", "newsletter", "43-101"]):
+            recommended_categories.add(ToolCategory.GUIDES)
 
         # If no specific categories detected, return common ones
         if not recommended_categories:
