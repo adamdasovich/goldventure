@@ -915,7 +915,11 @@ def fetch_stock_prices_task(self):
         }
 
 
-@shared_task(bind=True, time_limit=3600, soft_time_limit=3540, on_failure=log_task_failure)
+# 2 h, not 1: the nightly chain visits 20 companies (chain_discovery_limit in
+# CELERY_BEAT_SCHEDULE) at 2-3 min each, and a run of slow sites at the old
+# 1 h limit would have been killed mid-batch with no rotation stamps written
+# for the companies it had not reached.
+@shared_task(bind=True, time_limit=7200, soft_time_limit=7140, on_failure=log_task_failure)
 def auto_discover_and_process_documents_task(self, company_ids=None, document_types=None,
                                              limit=None, dry_run=False):
     """

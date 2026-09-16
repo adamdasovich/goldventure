@@ -652,7 +652,17 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': crontab(hour=4, minute=0),  # 4 AM ET
         'kwargs': {
             'max_companies': 40,  # Ceiling on sites crawled per run
-            'chain_discovery_limit': 7,  # Companies for the chained discovery
+            # 7 -> 20 on 2026-09-16. Measured over the preceding 12 nights:
+            # the hunter had run out of eligible flags (1 left), so discovery
+            # was producing nearly every document — 46 auto-queued across 12
+            # nights at 7 companies, ~0.55 per company — with 288 of 397
+            # companies never visited. The chain was finishing by 04:25 and
+            # the GPU droplet ran 12-25 min ($0.35-0.62). At 20 the chain
+            # should end near 05:00 (scrape queue is idle until 07:00) and
+            # the droplet run ~40 min, ~$1/night; the discovery task's
+            # time_limit was raised to 2 h to match. Watch three nights before
+            # going higher: 40 would push the chain toward 05:45.
+            'chain_discovery_limit': 20,  # Companies for the chained discovery
         }
     },
 
