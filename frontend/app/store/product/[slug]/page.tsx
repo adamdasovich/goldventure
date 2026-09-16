@@ -34,6 +34,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 
   const title = `${product.name} — Mining Specimens & Field Gear`;
+  // The product page renders client-side (ProductPageClient), so a crawler
+  // sees a 37-word shell, and the store is hidden from navigation until it
+  // launches. Keep these out of the index until both change.
+  const robots = { index: false, follow: true };
   const description =
     product.short_description ||
     product.description?.slice(0, 155) ||
@@ -61,6 +65,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       description,
       images,
     },
+    robots,
     alternates: {
       canonical: `https://juniorminingintelligence.com/store/product/${slug}`,
     },

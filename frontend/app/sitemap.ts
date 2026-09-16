@@ -460,7 +460,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // The list endpoint carries created_at only, and a creation date is not a
   // modification date, so products emit no lastmod.
+  // Store products stay out until the store launches: the page is a
+  // client-rendered shell (37 crawlable words) and noindexed to match.
   const productRoutes: MetadataRoute.Sitemap = products
+    .filter(() => false)
     .filter((p) => p.slug)
     .map((p) => ({
       url: `${baseUrl}/store/product/${p.slug}`,

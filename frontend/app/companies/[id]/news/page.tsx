@@ -226,7 +226,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonicalUrl = `${BASE}${companyHref(company)}/news`;
   const title = newsTitle(company);
   const description = newsDescription(company, archive);
-  const thin = (archive?.count ?? 0) < MIN_INDEXABLE_NEWS;
+  // Only a fetched archive can be judged thin. A dropped connection used to
+  // read as "zero releases" here and stamp noindex on a page the sitemap
+  // lists; nine archives sat in that state on 2026-09-16. When the fetch
+  // failed, leave the page indexable: the body throws (see below) so ISR
+  // keeps the last good render rather than caching an empty one.
+  const thin = archive !== null && archive.count < MIN_INDEXABLE_NEWS;
 
   // `robots` here overrides the profile layout's thin-profile rule: a company
   // with no description can still have a real news archive, and one with a

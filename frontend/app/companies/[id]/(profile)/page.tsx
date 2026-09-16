@@ -4,6 +4,7 @@ import CompanyProfileContent from "../CompanyProfileContent";
 import { parseCompanyIdParam } from "@/lib/companyUrl";
 import { companyStaticParams } from "@/lib/companyStaticParams";
 import { dedupeReleases } from "@/lib/newsReleases";
+import { failOrFallback, fetchWithRetry } from "@/lib/newsFeed";
 import { relatedCompanies } from "@/lib/relatedCompanies";
 
 const API_BASE_URL =
@@ -33,33 +34,32 @@ export default async function CompanyDetailPage({ params }: Props) {
   const numericId = parseCompanyIdParam(rawSegment);
   if (numericId === null) notFound();
 
-  let companyRes: Response;
-  let projectsRes: Response;
-  let newsRes: Response | null = null;
-  let resourcesRes: Response | null = null;
-  try {
-    [companyRes, projectsRes, newsRes, resourcesRes] = await Promise.all([
-      fetch(`${API_BASE_URL}/companies/${numericId}/`, {
-        next: { revalidate: 3600 },
-      }),
-      fetch(`${API_BASE_URL}/companies/${numericId}/projects/`, {
-        next: { revalidate: 3600 },
-      }),
-      fetch(`${API_BASE_URL}/companies/${numericId}/news-releases/`, {
-        next: { revalidate: 3600 },
-      }),
-      fetch(`${API_BASE_URL}/resources/?company=${numericId}&page_size=200`, {
-        next: { revalidate: 3600 },
-      }),
-    ]);
-  } catch {
+  // Each fetch retries once after a pause (lib/newsFeed.ts): the API drops
+  // the odd connection while a build prerenders 640 pages against two
+  // Gunicorn workers. A dropped connection used to become notFound() here,
+  // a 404 for a real company, cached until the next revalidation; Google
+  // reported those as soft 404s. Now: at request time throw, so ISR keeps
+  // the last good render; only an API 404 means the company is gone.
+  const opts = { next: { revalidate: 3600 } };
+  const [companyRes, projectsRes, newsRes, resourcesRes] = await Promise.all([
+    fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/`, opts),
+    fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/projects/`, opts),
+    fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/news-releases/`, opts),
+    fetchWithRetry(`${API_BASE_URL}/resources/?company=${numericId}&page_size=200`, opts),
+  ]);
+
+  if (!companyRes) {
+    failOrFallback("company API unreachable; keeping the last good render");
+    notFound();
+  }
+  if (companyRes.status === 404) notFound();
+  if (!companyRes.ok) {
+    failOrFallback(`company API returned ${companyRes.status}; keeping the last good render`);
     notFound();
   }
 
-  if (!companyRes.ok) notFound();
-
   const company = await companyRes.json();
-  const projects = projectsRes.ok ? await projectsRes.json() : [];
+  const projects = projectsRes?.ok ? await projectsRes.json() : [];
   const projectList: any[] = Array.isArray(projects)
     ? projects
     : projects.results || [];
