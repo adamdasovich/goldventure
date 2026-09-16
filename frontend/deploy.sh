@@ -200,6 +200,26 @@ else
   echo "  Run: cd backend && ./venv/bin/python manage.py check_counts"
 fi
 
+# The AI assistant does not read the guide pages directly: it searches a copy
+# that `import_guides` makes from the rendered live site (Guide table +
+# guide_chunks in ChromaDB). The new build is live by this point, so fetching
+# now captures whatever this deploy changed. Unchanged guides are skipped by
+# content hash, so on most deploys this is 14 fetches and no embedding.
+#
+# Not part of the rollback either: a failed refresh leaves the assistant
+# quoting yesterday's guide text, which is stale, not broken. Celery beat
+# retries nightly (import-guides-daily).
+log "Refreshing the assistant's copy of the guides"
+if ( cd ../backend && ./venv/bin/python manage.py import_guides 2>&1 | grep -v -i warning ); then
+  echo "  guides refreshed"
+else
+  echo ""
+  echo "WARNING: the assistant's guide copy was not refreshed."
+  echo "  The deploy stands - the assistant keeps the previous guide text until"
+  echo "  the nightly import-guides-daily task, or run:"
+  echo "  cd backend && ./venv/bin/python manage.py import_guides"
+fi
+
 log "Deployed. Every page and asset checked returned 200."
 echo "Previous build kept at $PREV_DIR until the next deploy."
 pm2 list | grep "$APP" || true

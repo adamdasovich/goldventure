@@ -518,6 +518,8 @@ CELERY_TASK_ROUTES = {
     # behind the morning crawl.
     'core.tasks.summarize_news_releases_task':          {'queue': 'default'},
     'core.tasks.store_company_profile_in_rag_task':     {'queue': 'scrape'},
+    # 14 page fetches and a few Voyage calls; must not wait behind the crawl.
+    'core.tasks.import_guides_task':                    {'queue': 'default'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from
@@ -553,6 +555,15 @@ CELERY_BEAT_SCHEDULE = {
     'notify-expiring-comp-grants': {
         'task': 'core.tasks.notify_expiring_comp_grants_task',
         'schedule': crontab(hour=9, minute=30),  # 9:30 AM ET
+    },
+
+    # Refresh the assistant's copy of the educational guides (Guide table +
+    # guide_chunks). frontend/deploy.sh already runs this after each deploy;
+    # this catches deploys that bypassed the script. Guides whose text hash
+    # is unchanged cost nothing, so a nightly run is 14 page fetches.
+    'import-guides-daily': {
+        'task': 'core.tasks.import_guides_task',
+        'schedule': crontab(hour=3, minute=40),  # 3:40 AM ET
     },
 
     # Scrape Kitco metals prices twice daily (9 AM and 4 PM ET)

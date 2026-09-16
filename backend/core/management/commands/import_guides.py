@@ -20,14 +20,22 @@ Usage
     python manage.py import_guides --force         # re-embed even if unchanged
     python manage.py import_guides --base-url http://127.0.0.1:3000   # local frontend
 
-Add a new guide to GUIDE_PATHS when it is published; a slug that 404s is
-reported and skipped, and a guide removed from the list is left in place with
-is_active=False so its rows stay auditable.
+Which pages count as guides comes from the site's own sitemap.xml: every
+/guides/<slug> entry, plus the paths in EXTRA_GUIDE_PATHS for guides that
+live elsewhere. A guide added to frontend/app/guides/ and to sitemap.ts is
+picked up on the next run with no change here. A guide that drops out of the
+sitemap is left in place with is_active=False so its rows stay auditable; if
+the sitemap itself cannot be fetched, the currently active guides are
+re-imported and nothing is deactivated.
+
+This runs automatically: frontend/deploy.sh calls it after every successful
+frontend deploy, and Celery beat runs it nightly (import-guides-daily) as a
+safety net for deploys that bypass the script.
 """
 
 import hashlib
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -38,25 +46,45 @@ from core.models import Guide
 
 DEFAULT_BASE_URL = "https://juniorminingintelligence.com"
 
-# Path -> slug. Slugs are what the assistant's tools and the Chroma metadata
-# use; the subscription-agreements guide lives off /financial-hub so its slug
-# is set explicitly rather than derived.
-GUIDE_PATHS = {
-    "/guides/junior-gold-mining-companies-guide": "junior-gold-mining-companies-guide",
-    "/guides/critical-minerals-guide": "critical-minerals-guide",
-    "/guides/how-to-read-ni-43-101-report": "how-to-read-ni-43-101-report",
-    "/guides/inferred-vs-indicated-vs-measured-resources": "inferred-vs-indicated-vs-measured-resources",
-    "/guides/how-to-interpret-mining-drill-results": "how-to-interpret-mining-drill-results",
-    "/guides/gold-grade-explained": "gold-grade-explained",
-    "/guides/how-junior-mining-companies-raise-money": "how-junior-mining-companies-raise-money",
-    "/guides/private-placements-and-warrants": "private-placements-and-warrants",
-    "/guides/how-to-evaluate-junior-mining-stocks": "how-to-evaluate-junior-mining-stocks",
-    "/guides/tsxv-mining-stocks": "tsxv-mining-stocks",
-    "/guides/flow-through-shares-explained": "flow-through-shares-explained",
-    "/guides/junior-uranium-stocks": "junior-uranium-stocks",
-    "/guides/junior-mining-newsletters": "junior-mining-newsletters",
+# Sitemap paths that are guides: /guides/<one segment>, nothing deeper and
+# not the /guides index itself.
+_GUIDE_PATH = re.compile(r"^/guides/([a-z0-9][a-z0-9\-]*)/?$")
+
+# Guides that live outside /guides/. Path -> slug.
+EXTRA_GUIDE_PATHS = {
     "/financial-hub/subscription-agreements-guide": "subscription-agreements-guide",
 }
+
+
+def discover_guide_paths(session: requests.Session, base_url: str, stderr=None) -> dict:
+    """
+    Path -> slug for every guide the sitemap lists, plus EXTRA_GUIDE_PATHS.
+
+    Returns None when the sitemap cannot be fetched or parsed, so the caller
+    can fall back to the guides already in the table rather than treating an
+    outage as "every guide was removed".
+    """
+    sitemap_url = base_url.rstrip("/") + "/sitemap.xml"
+    try:
+        resp = session.get(sitemap_url, timeout=30)
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        if stderr:
+            stderr.write(f"  sitemap fetch failed ({exc}); using the guides already imported")
+        return None
+
+    paths = {}
+    for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", resp.text):
+        path = urlparse(loc).path
+        match = _GUIDE_PATH.match(path)
+        if match:
+            paths["/" + path.strip("/")] = match.group(1)
+    if not paths:
+        if stderr:
+            stderr.write("  sitemap had no /guides/* entries; using the guides already imported")
+        return None
+    paths.update(EXTRA_GUIDE_PATHS)
+    return paths
 
 # Section headings that are site furniture rather than guide content. Their
 # whole section is dropped so "Keep going" cross-link lists and CTA blocks do
@@ -223,10 +251,24 @@ class Command(BaseCommand):
         session = requests.Session()
         session.headers["User-Agent"] = "GoldVenture-GuideImporter/1.0 (+internal)"
 
+        guide_paths = discover_guide_paths(session, base_url, stderr=self.stderr)
+        sitemap_ok = guide_paths is not None
+        if not sitemap_ok:
+            guide_paths = {
+                urlparse(g.url).path: g.slug
+                for g in Guide.objects.filter(is_active=True)
+            }
+            if not guide_paths:
+                self.stderr.write(self.style.ERROR(
+                    "No sitemap and no guides in the table — nothing to import"))
+                return
+        self.stdout.write(f"{len(guide_paths)} guides listed"
+                          f"{'' if sitemap_ok else ' (from the table, sitemap unavailable)'}")
+
         seen_slugs = set()
         imported = unchanged = embedded = failed = 0
 
-        for path, slug in GUIDE_PATHS.items():
+        for path, slug in guide_paths.items():
             if wanted and slug not in wanted:
                 continue
             seen_slugs.add(slug)
@@ -291,8 +333,10 @@ class Command(BaseCommand):
                 embedded += 1
                 self.stdout.write(f"      embedded {n} chunks")
 
-        # Guides no longer in the list stay in the table but drop out of search.
-        if not wanted and not dry_run:
+        # Guides no longer in the sitemap stay in the table but drop out of
+        # search. Only when the sitemap was actually read: a fetch failure
+        # must not look like every guide being unpublished at once.
+        if sitemap_ok and not wanted and not dry_run:
             retired = Guide.objects.filter(is_active=True).exclude(slug__in=seen_slugs)
             for guide in retired:
                 if rag is not None:

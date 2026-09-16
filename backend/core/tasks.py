@@ -3878,3 +3878,27 @@ def summarize_news_releases_task(self, submit: bool = True, limit: int = 2000,
     result['still_running'] = sorted(remaining)
     logger.info("[NEWS SUMMARY] daily task: %s", result)
     return result
+
+
+@shared_task(bind=True, max_retries=2, retry_backoff=True, retry_backoff_max=900,
+             time_limit=900, soft_time_limit=840, on_failure=log_task_failure)
+def import_guides_task(self):
+    """
+    Refresh the assistant's copy of the educational guides.
+
+    Runs `manage.py import_guides`: the sitemap decides which pages are
+    guides, each rendered page is fetched from the live site, and only guides
+    whose text hash changed are re-embedded into guide_chunks. frontend/
+    deploy.sh runs the same command after each deploy; this nightly run
+    (import-guides-daily) covers deploys that bypassed the script.
+    """
+    from io import StringIO
+    from django.core.management import call_command
+
+    out, err = StringIO(), StringIO()
+    call_command('import_guides', stdout=out, stderr=err)
+    summary = out.getvalue().strip().splitlines()[-1] if out.getvalue().strip() else ''
+    if err.getvalue().strip():
+        logger.warning("[GUIDES] import_guides stderr: %s", err.getvalue().strip())
+    logger.info("[GUIDES] %s", summary)
+    return {'summary': summary, 'stderr': err.getvalue().strip()[:2000]}
