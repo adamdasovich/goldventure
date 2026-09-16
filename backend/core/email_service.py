@@ -730,6 +730,79 @@ class EmailService:
             return False
 
     # ----------------------------------------------------------------------
+    # Forgot password
+    # ----------------------------------------------------------------------
+
+    @staticmethod
+    def send_password_reset(user, reset_url):
+        """Email a one-hour password reset link. Returns True on success.
+
+        Sent from the noreply default, not info@: replies to this message
+        are not useful and the link must not look like a conversation.
+        """
+        if not EmailService.is_configured():
+            logger.warning("Email not configured, skipping password reset email")
+            return False
+
+        recipient_email = getattr(user, 'email', None)
+        if not recipient_email:
+            logger.warning(f"No email address for user {getattr(user, 'id', '?')}")
+            return False
+
+        try:
+            from django.template.loader import render_to_string
+            from sendgrid import SendGridAPIClient
+            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
+
+            first_name = (user.first_name or '').strip()
+            greeting = f"Hi {escape(first_name)}." if first_name else "Hi."
+            expiry_minutes = int(getattr(settings, 'PASSWORD_RESET_TIMEOUT', 3600) // 60)
+
+            html_content = render_to_string(
+                'password_reset_email.html',
+                {
+                    'greeting': greeting,
+                    'reset_url': reset_url,
+                    'expiry_minutes': expiry_minutes,
+                },
+            )
+            text_content = (
+                f"{greeting} Someone asked to reset the password for the Junior "
+                f"Mining Intelligence account on this email address. If that was "
+                f"you, open this link (valid for {expiry_minutes} minutes, works "
+                f"once):\n\n{reset_url}\n\nIf you did not ask for this, ignore "
+                f"this email — your password has not changed."
+            )
+
+            from_email_setting = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@juniorminingintelligence.com')
+            if '<' in from_email_setting and '>' in from_email_setting:
+                from_name = from_email_setting.split('<')[0].strip()
+                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
+            else:
+                from_name = 'Junior Mining Intelligence'
+                from_email = from_email_setting
+
+            message = Mail(
+                from_email=Email(from_email, from_name),
+                to_emails=To(recipient_email),
+                subject="Reset your Junior Mining Intelligence password",
+                plain_text_content=Content("text/plain", text_content),
+                html_content=HtmlContent(html_content),
+            )
+
+            sg = SendGridAPIClient(_get_sendgrid_api_key())
+            response = sg.send(message)
+            logger.info(
+                f"Password reset email sent to user {user.pk} "
+                f"(status: {response.status_code})"
+            )
+            return True
+
+        except Exception as e:
+            logger.error(f"Failed to send password reset email to user {user.pk}: {str(e)}")
+            return False
+
+    # ----------------------------------------------------------------------
     # Early-access comp grant expiry
     # ----------------------------------------------------------------------
 

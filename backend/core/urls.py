@@ -69,6 +69,9 @@ urlpatterns = [
     path('auth/register/', views.register_user, name='register_user'),
     path('auth/login/', views.login_user, name='login_user'),
     path('auth/me/', views.get_current_user, name='current_user'),
+    # Forgot password: email a one-hour link, then set the new password.
+    path('auth/password-reset/', views.request_password_reset, name='password_reset_request'),
+    path('auth/password-reset/confirm/', views.confirm_password_reset, name='password_reset_confirm'),
     # Alias for the canonical /api/token/refresh/ (config/urls.py). The
     # frontend called this path for months while it 404'd — kept as an alias
     # so cached bundles keep refreshing across the fix's deploy.

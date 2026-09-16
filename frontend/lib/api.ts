@@ -52,11 +52,20 @@ const API_BASE_URL =
 export class ApiError extends Error {
   status: number;
   limitReached: boolean;
-  constructor(message: string, status: number, limitReached = false) {
+  /** Machine-readable tag some endpoints add (e.g. "invalid_token" from the
+   *  password-reset confirm), so callers can branch without matching text. */
+  code?: string;
+  constructor(
+    message: string,
+    status: number,
+    limitReached = false,
+    code?: string,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.limitReached = limitReached;
+    this.code = code;
   }
 }
 
@@ -184,6 +193,7 @@ async function apiFetch<T>(
       error.error || error.detail || defaultMessage,
       response.status,
       error.limit_reached === true,
+      typeof error.code === "string" ? error.code : undefined,
     );
   }
 
@@ -1766,3 +1776,18 @@ export type {
   StoreCheckoutResponse,
   CalculateShippingResponse,
 } from "@/types/api";
+
+// Forgot password (core/views/password_reset.py). Both are anonymous; the
+// request endpoint answers the same whether or not the address has an account.
+export const passwordResetAPI = {
+  request: (email: string) =>
+    apiFetch<{ message: string }>("/auth/password-reset/", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  confirm: (uid: string, token: string, password: string) =>
+    apiFetch<{ message: string }>("/auth/password-reset/confirm/", {
+      method: "POST",
+      body: JSON.stringify({ uid, token, password }),
+    }),
+};

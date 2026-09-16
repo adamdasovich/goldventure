@@ -47,6 +47,10 @@ from .auth import (  # noqa: F401
     login_user,
     get_current_user,
 )
+from .password_reset import (  # noqa: F401
+    request_password_reset,
+    confirm_password_reset,
+)
 from .financial_hub import (  # noqa: F401
     EducationalModuleViewSet,
     ModuleCompletionViewSet,

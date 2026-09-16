@@ -151,6 +151,8 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': '5000/hour',
         'user': '10000/hour',
+        # Forgot-password request + confirm, per IP (core/views/password_reset.py).
+        'password_reset': '5/hour',
     },
     # Count one proxy in front. Without this, DRF identifies an anonymous caller
     # by the WHOLE X-Forwarded-For header, and nginx appends to that header
@@ -267,6 +269,13 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Junior Mining Intelligence
 # that way on a memory-starved box. A healthy send here takes ~0.7s, so 20s
 # is generous; failing fast lets the task retry instead of being killed.
 EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '20'))
+
+# Public origin of the Next.js site, for links inside emails (password reset).
+SITE_URL = os.getenv('SITE_URL', 'https://juniorminingintelligence.com')
+
+# Forgot-password links (Django's PasswordResetTokenGenerator) die after this
+# many seconds. Django's default is 3 days; an hour is plenty for an email.
+PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', '3600'))
 
 # Early-access promo: grant new registrations a 1-month comp Prospector
 # subscription along with the welcome email. Flip to 'False' via env once the
