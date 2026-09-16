@@ -1,0 +1,41 @@
+[Unit]
+Description=Gunicorn daemon for GoldVenture
+After=network.target
+
+[Service]
+User=root
+Group=root
+WorkingDirectory=/var/www/goldventure/backend
+Environment="PATH=/var/www/goldventure/backend/venv/bin"
+ExecStart=/var/www/goldventure/backend/venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --bind [::1]:8000 --workers 3 --worker-class gthread --threads 6 --timeout 300 --max-requests 5000 --max-requests-jitter 500 --access-logfile /var/log/gunicorn-access.log --error-logfile /var/log/gunicorn-error.log
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=always
+RestartSec=5
+
+# This file is the canonical unit. Install it with:
+#   cp backend/deploy/gunicorn.service /etc/systemd/system/gunicorn.service
+#   systemctl daemon-reload && systemctl restart gunicorn
+# A restart (not reload) is required for any change here; reload only
+# re-imports application code.
+
+# gthread with 6 threads per worker (added 2026-09-12): a streaming chat
+# holds its handler for the whole answer (30-90s), and under sync workers
+# two concurrent chats stalled EVERY other API request behind them. Threads
+# share the process's model memory; DB connections are bounded by
+# workers x threads = 18.
+
+# 3 workers and --max-requests 5000 (2026-09-16). Each worker pays ~1 GB
+# for the app import (torch, chromadb, sentence-transformers) at birth;
+# that is baseline footprint, not a leak. With 2 workers recycling every
+# 1,000 requests, a frontend deploy's ~2,500-request prerender hit two or
+# three recycles mid-build and the dropped connections were cached by the
+# pages as empty or noindexed renders (Search Console: 15 soft 404s, 9
+# submitted-but-noindexed archives on 2026-09-16). The droplet was resized
+# to 8 vCPU / 16 GB on 2026-09-16; a third worker costs ~1 GB of the
+# ~10 GB free. The cgroup caps below cover three workers plus growth;
+# raise them together with --workers.
+MemoryHigh=3600M
+MemoryMax=4200M
+
+[Install]
+WantedBy=multi-user.target

@@ -187,6 +187,13 @@ restarts**. A failed deploy costs a restart rather than an outage.
 > **CRITICAL:** Gunicorn is managed by systemd (`/etc/systemd/system/gunicorn.service`). NEVER use `pkill -f gunicorn` + `gunicorn --daemon` — this creates duplicate processes because systemd auto-restarts the killed process (`Restart=always`). Use `systemctl reload gunicorn` for normal deploys: the unit defines `ExecReload=/bin/kill -s HUP $MAINPID`, so the master survives and gracefully cycles workers (zero downtime), and each worker re-imports the new code. Use `systemctl restart gunicorn` only when the master itself must restart (e.g. changed `ExecStart` args or env vars).
 >
 > **NOTE:** Zero-downtime reload works because `ExecStart` does NOT use `--preload`. If `--preload` is ever added, HUP no longer picks up code changes — a full `restart` would be required again.
+>
+> **NOTE:** `backend/deploy/gunicorn.service` is the canonical unit file
+> (tracked since 2026-09-16, when it went to 3 workers and
+> `--max-requests 5000`). Edit it there, commit, then on the server:
+> `cp backend/deploy/gunicorn.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart gunicorn`.
+> Never edit `/etc/systemd/system/gunicorn.service` directly. `MemoryMax`
+> must move with `--workers`: each worker is ~1 GB at birth.
 
 ### nginx
 
