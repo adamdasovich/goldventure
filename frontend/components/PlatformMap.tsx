@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { useAssistant } from "@/contexts/AssistantContext";
 import { openAskEditor } from "@/components/AskEditorWidget";
@@ -184,17 +185,41 @@ const NODES: MapNode[] = [
   },
 ];
 
-/** The six figures the engine card prints, in reading order. */
-type CountKey = {
-  [K in keyof PlatformStats]: PlatformStats[K] extends number ? K : never;
-}[keyof PlatformStats];
-const ENGINE_FIGURES: { key: CountKey; label: string }[] = [
-  { key: "companies", label: "Companies" },
-  { key: "news_releases", label: "Press releases" },
-  { key: "news_summaries", label: "AI summaries" },
-  { key: "searchable_passages", label: "Searchable passages" },
-  { key: "documents", label: "Technical documents" },
-  { key: "price_records", label: "Daily price records" },
+/** What the engine does for a reader, revealed by "See how it works".
+ *  Benefits first, mechanism second, no vendor terms: "reads the meaning
+ *  of a question" rather than "vector search", "only answers from what is
+ *  in the library" rather than "RAG". The six counts that used to sit on
+ *  the card read as a database spec sheet; /platform still prints them,
+ *  where there is room to explain what each one means. */
+const ENGINE_DETAILS: { lead: string; body: string }[] = [
+  {
+    lead: "The whole sector, not a sample.",
+    body: "Profiles, press releases, open and closed financings, financial statements, technical reports, daily share prices and metal prices, for every junior miner. Refreshed every morning, prices at every close.",
+  },
+  {
+    lead: "Answers, not search results.",
+    body: "The engine reads the meaning of a question, not just keywords, so it finds the right passage across tens of thousands of documents in seconds. Ask which gold explorers in Nevada raised money this quarter and get a list, with the filings it came from.",
+  },
+  {
+    lead: "It reads the source before it speaks.",
+    body: "The assistant is built on Claude and only answers from what is in the library. Every answer cites the release or report it came from, so you can check it yourself. No other mining site works this way.",
+  },
+  {
+    lead: "Ask the hard questions.",
+    body: "Compare financing terms across a dozen companies, track a project through five years of releases, or pull the grade and tonnage section out of a 300-page technical report. Questions that used to take an afternoon take a minute.",
+  },
+  {
+    lead: "Point-and-click when you prefer it.",
+    body: "Screeners, the financing trackers, the news archive and company pages all draw from the same library, so you never need to type a question to use it.",
+  },
+  {
+    lead: "Take it with you.",
+    body: "Any list you build can be exported as CSV for your own models.",
+  },
+  {
+    lead: "See exactly what is inside.",
+    body: "Every source the engine reads is listed below, with a stamp for when it was last updated. You always know what an answer is based on, and what it is not.",
+  },
 ];
 
 export default function PlatformMap({
@@ -205,6 +230,7 @@ export default function PlatformMap({
 }) {
   const s = stats ?? PLATFORM_STATS_FALLBACK;
   const { open: openAssistant } = useAssistant();
+  const [expanded, setExpanded] = useState(false);
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7">
@@ -215,56 +241,80 @@ export default function PlatformMap({
       />
 
       {/* ── The Engine ── */}
-      {/* The sources it reads are one muted line inside the card. They used
-          to be a row of pills above it, which wrapped to four rows on a
+      {/* Collapsed: three sentences and one live line. It used to print six
+          counts and the crawl schedule, which took most of a phone screen
+          and said nothing about what the thing does for a reader. The
+          sources it reads now sit inside the expanded view; before that they
+          were a row of pills above the card, which wrapped to four rows on a
           phone and pushed the engine — the point of the map — off the first
           screen. */}
       <div className="relative mx-auto max-w-2xl rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-5 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] sm:px-6">
         <span className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
           The Intelligence Engine
         </span>
-        <span className="mt-1 block text-sm text-slate-300">
-          One private library of the junior mining sector, read by every card
-          below.
-        </span>
+        <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-slate-300">
+          Every junior miner, every press release, every financing and technical
+          report, in one place and refreshed every morning. Ask it a question in
+          plain English and get a sourced answer in seconds, not a search
+          results page. Nothing else in the sector can do that.
+        </p>
 
-        {/* Live counts. Read from the API, never typed: a figure typed here
-            is wrong by the next morning's crawl. */}
-        <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3">
-          {ENGINE_FIGURES.map(({ key, label }) => (
-            <div key={key}>
-              <dt className="font-mono text-[11px] uppercase tracking-widest text-slate-500">
-                {label}
-              </dt>
-              <dd className="font-display text-xl font-bold tabular-nums text-slate-100 sm:text-2xl">
-                {fmtCount(s[key])}
-              </dd>
-            </div>
-          ))}
-        </dl>
-
-        {/* Cadence and freshness, stated as facts. Not "real-time": the
-            crawls run on a schedule, and the stamps prove it ran. */}
-        <div className="mt-4 border-t border-gold-500/20 pt-3 text-xs leading-relaxed text-slate-400">
-          <p>
-            Refreshed every morning at 7 AM ET · share prices at every close ·
-            industry media three times a day
-          </p>
-          {(s.last_release_added || s.last_price_date) && (
-            <p className="mt-1 font-mono text-[11px] text-slate-500">
-              {s.last_release_added && (
-                <>Latest release filed {fmtRefresh(s.last_release_added)}</>
-              )}
-              {s.last_release_added && s.last_price_date && " · "}
-              {s.last_price_date && (
-                <>Latest price close {fmtRefresh(s.last_price_date)}</>
-              )}
-            </p>
+        {/* One live line proves the library is real. Read from the API,
+            never typed: a figure typed here is wrong by the next crawl. Not
+            "real-time": the crawls run on a schedule, and the stamp proves
+            it ran. */}
+        <p className="mt-3 font-mono text-[11px] text-slate-500">
+          {fmtCount(s.companies)} companies
+          {s.last_release_added && (
+            <> · latest release filed {fmtRefresh(s.last_release_added)}</>
           )}
-          <p className="mt-1 font-mono text-[11px] text-slate-500">
-            {SOURCES.join(" · ")}
-          </p>
-        </div>
+          {s.last_price_date && (
+            <> · prices to {fmtRefresh(s.last_price_date)}</>
+          )}
+        </p>
+
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          aria-controls="engine-details"
+          className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-gold-500/40 px-3.5 py-1.5 text-xs font-medium text-gold-400 transition-colors hover:border-gold-400 hover:bg-gold-500/10"
+        >
+          {expanded ? "Show less" : "See how it works"}
+          <span
+            aria-hidden="true"
+            className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+          >
+            ▾
+          </span>
+        </button>
+
+        {expanded && (
+          <div
+            id="engine-details"
+            className="mt-4 border-t border-gold-500/20 pt-4 text-left"
+          >
+            <ul className="space-y-3 text-sm leading-relaxed text-slate-300">
+              {ENGINE_DETAILS.map(({ lead, body }) => (
+                <li key={lead}>
+                  <span className="font-semibold text-slate-100">{lead}</span>{" "}
+                  {body}
+                </li>
+              ))}
+            </ul>
+
+            {/* The last bullet's proof: what it reads, and on what schedule. */}
+            <div className="mt-4 border-t border-gold-500/20 pt-3 text-center text-xs leading-relaxed text-slate-400">
+              <p>
+                Refreshed every morning at 7 AM ET · share prices at every close
+                · industry media three times a day
+              </p>
+              <p className="mt-1 font-mono text-[11px] text-slate-500">
+                {SOURCES.join(" · ")}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       <div
