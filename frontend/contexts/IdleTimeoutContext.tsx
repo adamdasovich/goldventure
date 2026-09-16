@@ -1,7 +1,15 @@
-'use client';
+"use client";
 
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
-import { useAuth } from './AuthContext';
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  ReactNode,
+} from "react";
+import { useAuth } from "./AuthContext";
 
 interface IdleTimeoutContextType {
   isIdle: boolean;
@@ -10,7 +18,9 @@ interface IdleTimeoutContextType {
   resetTimer: () => void;
 }
 
-const IdleTimeoutContext = createContext<IdleTimeoutContextType | undefined>(undefined);
+const IdleTimeoutContext = createContext<IdleTimeoutContextType | undefined>(
+  undefined,
+);
 
 // Configuration
 const IDLE_TIMEOUT = 30 * 60 * 1000; // 30 minutes in ms
@@ -24,28 +34,61 @@ interface IdleTimeoutProviderProps {
 export function IdleTimeoutProvider({ children }: IdleTimeoutProviderProps) {
   const { isAuthenticated, logout } = useAuth();
   const [lastActivity, setLastActivity] = useState<number>(Date.now());
+  // Mirror of lastActivity readable synchronously inside effects. The idle
+  // check below runs immediately when isAuthenticated flips to true, in the
+  // same commit as the login-reset effect — a state value would still be the
+  // stale one from before login in that closure, the ref is not.
+  const lastActivityRef = useRef<number>(lastActivity);
   const [showWarning, setShowWarning] = useState(false);
   const [remainingTime, setRemainingTime] = useState(WARNING_BEFORE);
   const [isIdle, setIsIdle] = useState(false);
 
+  const markActivity = useCallback(() => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    setLastActivity(now);
+  }, []);
+
   // Reset the timer on user activity
   const resetTimer = useCallback(() => {
-    setLastActivity(Date.now());
+    markActivity();
     setShowWarning(false);
     setIsIdle(false);
     setRemainingTime(WARNING_BEFORE);
-  }, []);
+  }, [markActivity]);
 
-  // Track user activity
+  // Start the idle clock fresh on every login. Without this, a logged-out
+  // page left open for 30+ minutes (exactly what the idle logout leaves
+  // behind) carried its stale timestamp into the next login: the check below
+  // fired on the isAuthenticated flip, saw "idle", and called logout() —
+  // wiping the just-issued tokens from localStorage before login()'s reload
+  // landed. The first login after an idle logout therefore never took; the
+  // reload reset the timestamp, so the second one did. Declared before the
+  // check effect so it runs first within the same commit.
+  const wasAuthenticatedRef = useRef(isAuthenticated);
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (isAuthenticated && !wasAuthenticatedRef.current) {
+      markActivity();
+    }
+    wasAuthenticatedRef.current = isAuthenticated;
+  }, [isAuthenticated, markActivity]);
 
-    const events = ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart', 'click'];
+  // Track user activity — while logged out too, so typing into the login
+  // form counts and the clock is current the moment the session starts.
+  useEffect(() => {
+    const events = [
+      "mousedown",
+      "mousemove",
+      "keydown",
+      "scroll",
+      "touchstart",
+      "click",
+    ];
 
     const handleActivity = () => {
       // Only reset if not showing warning (user must explicitly dismiss)
       if (!showWarning) {
-        setLastActivity(Date.now());
+        markActivity();
       }
     };
 
@@ -60,19 +103,19 @@ export function IdleTimeoutProvider({ children }: IdleTimeoutProviderProps) {
       }
     };
 
-    events.forEach(event => {
+    events.forEach((event) => {
       window.addEventListener(event, throttledHandler, { passive: true });
     });
 
     return () => {
-      events.forEach(event => {
+      events.forEach((event) => {
         window.removeEventListener(event, throttledHandler);
       });
       if (throttleTimeout) {
         clearTimeout(throttleTimeout);
       }
     };
-  }, [isAuthenticated, showWarning]);
+  }, [showWarning, markActivity]);
 
   // Check for idle state
   useEffect(() => {
@@ -84,7 +127,7 @@ export function IdleTimeoutProvider({ children }: IdleTimeoutProviderProps) {
 
     const checkIdle = () => {
       const now = Date.now();
-      const timeSinceActivity = now - lastActivity;
+      const timeSinceActivity = now - lastActivityRef.current;
 
       if (timeSinceActivity >= IDLE_TIMEOUT) {
         // Time's up - logout
@@ -125,7 +168,9 @@ export function IdleTimeoutProvider({ children }: IdleTimeoutProviderProps) {
 export function useIdleTimeout() {
   const context = useContext(IdleTimeoutContext);
   if (context === undefined) {
-    throw new Error('useIdleTimeout must be used within an IdleTimeoutProvider');
+    throw new Error(
+      "useIdleTimeout must be used within an IdleTimeoutProvider",
+    );
   }
   return context;
 }
