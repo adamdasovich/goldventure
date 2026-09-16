@@ -193,8 +193,8 @@ const NODES: MapNode[] = [
  *  where there is room to explain what each one means. */
 const ENGINE_DETAILS: { lead: string; body: string }[] = [
   {
-    lead: "The whole sector, not a sample.",
-    body: "Profiles, press releases, open and closed financings, financial statements, technical reports, daily share prices and metal prices, for every junior miner. Refreshed every morning, prices at every close.",
+    lead: "Hundreds of companies, one library.",
+    body: "Profiles, press releases, open and closed financings, financial statements, technical reports, daily share prices and metal prices, for hundreds of junior mining companies and growing. Refreshed every morning, prices at every close.",
   },
   {
     lead: "Answers, not search results.",
@@ -253,10 +253,11 @@ export default function PlatformMap({
           The Intelligence Engine
         </span>
         <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-slate-300">
-          Every junior miner, every press release, every financing and technical
-          report, in one place and refreshed every morning. Ask it a question in
-          plain English and get a sourced answer in seconds, not a search
-          results page. Nothing else in the sector can do that.
+          Hundreds of junior mining companies, with their press releases,
+          financings and technical reports, in one place and refreshed every
+          morning. Ask it a question in plain English and get a sourced answer
+          in seconds, not a search results page. Nothing else in the sector can
+          do that.
         </p>
 
         {/* One live line proves the library is real. Read from the API,
