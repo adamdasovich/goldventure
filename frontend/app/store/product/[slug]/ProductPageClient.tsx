@@ -5,24 +5,30 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { storeAPI } from "@/lib/api";
 import { ProductDetail, ProductGrid } from "@/components/store";
-import { ProductSchema } from "@/components/StructuredData";
 import type {
   StoreProductDetail as ProductDetailType,
   StoreProductList,
 } from "@/types/api";
 
-export default function ProductPageClient() {
+type Props = {
+  /** Fetched by the server page so the first paint, and a crawler, get the
+   *  whole product rather than a skeleton. When absent the component
+   *  fetches for itself, as it did before. */
+  initialProduct?: ProductDetailType | null;
+  initialRelated?: StoreProductList[];
+};
+
+export default function ProductPageClient({ initialProduct = null, initialRelated = [] }: Props) {
   const params = useParams();
   const slug = params.slug as string;
 
-  const [product, setProduct] = useState<ProductDetailType | null>(null);
-  const [relatedProducts, setRelatedProducts] = useState<StoreProductList[]>(
-    [],
-  );
-  const [isLoading, setIsLoading] = useState(true);
+  const [product, setProduct] = useState<ProductDetailType | null>(initialProduct);
+  const [relatedProducts, setRelatedProducts] = useState<StoreProductList[]>(initialRelated);
+  const [isLoading, setIsLoading] = useState(!initialProduct);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialProduct) return;
     const fetchProduct = async () => {
       setIsLoading(true);
       setError(null);
@@ -52,7 +58,7 @@ export default function ProductPageClient() {
     if (slug) {
       fetchProduct();
     }
-  }, [slug]);
+  }, [slug, initialProduct]);
 
   if (isLoading) {
     return (
@@ -109,21 +115,6 @@ export default function ProductPageClient() {
 
   return (
     <div className="space-y-12">
-      <ProductSchema
-        name={product.name}
-        description={
-          product.short_description || product.description?.slice(0, 300) || ""
-        }
-        slug={slug}
-        priceDollars={product.price_dollars}
-        imageUrl={
-          product.primary_image?.image_url || product.images?.[0]?.image_url
-        }
-        inStock={product.in_stock}
-        sku={product.sku}
-        categoryName={product.category?.name}
-      />
-
       {/* Breadcrumb */}
       <nav className="flex items-center gap-2 text-sm text-slate-400">
         <Link href="/store" className="hover:text-gold-400 transition-colors">

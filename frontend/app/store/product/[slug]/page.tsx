@@ -77,6 +77,26 @@ export default async function ProductPage({ params }: Props) {
     notFound();
   }
 
+  // Related products from the same category, so the whole page is server
+  // rendered. A failure here is not worth failing the page over.
+  let related: any[] = [];
+  if (product.category?.slug) {
+    try {
+      const res = await fetch(
+        `${API_URL}/store/products/?category=${encodeURIComponent(product.category.slug)}`,
+        { next: { revalidate: 1800 } },
+      );
+      if (res.ok) {
+        const data = await res.json();
+        related = (data.results || [])
+          .filter((p: any) => p.id !== product.id)
+          .slice(0, 4);
+      }
+    } catch {
+      related = [];
+    }
+  }
+
   const canonicalUrl = `https://juniorminingintelligence.com/store/product/${slug}`;
   const image =
     product.primary_image?.image_url || product.images?.[0]?.image_url;
@@ -149,7 +169,7 @@ export default async function ProductPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
-      <ProductPageClient />
+      <ProductPageClient initialProduct={product} initialRelated={related} />
     </>
   );
 }
