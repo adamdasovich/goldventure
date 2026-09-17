@@ -373,6 +373,28 @@ class GPUOrchestrator:
                 logger.info(f"Droplet status: {status}, waiting...")
                 time.sleep(10)
 
+            except requests.exceptions.HTTPError as e:
+                # A 404 here means DO accepted the create and then errored it
+                # on their side — the action log shows "create errored" and an
+                # automatic destroy two seconds later (601007863 on 2026-09-16,
+                # 601349417 on 2026-09-17, both during a capacity crunch). The
+                # droplet is gone; polling it for the rest of the 5-minute boot
+                # window, then leaving the id in state for the worker-failure
+                # path to notice, cost ~12 minutes before the next create.
+                status = getattr(getattr(e, 'response', None), 'status_code', None)
+                if status == 404:
+                    logger.error(
+                        f"Droplet {self.gpu_droplet_id} no longer exists "
+                        f"(create errored on DO's side); clearing state to retry"
+                    )
+                    self.gpu_droplet_id = None
+                    self.gpu_droplet_ip = None
+                    self.gpu_created_at = None
+                    self._save_state()
+                    return False
+                logger.error(f"Error checking droplet status: {e}")
+                time.sleep(10)
+
             except Exception as e:
                 logger.error(f"Error checking droplet status: {e}")
                 time.sleep(10)
@@ -943,6 +965,13 @@ DB_PASSWORD={db_password}
                             else:
                                 logger.error("Cloud-init timed out, destroying droplet")
                                 self.destroy_gpu_droplet()
+                        elif self.gpu_droplet_id:
+                            # Boot timed out with the droplet still on the
+                            # books: tear it down now rather than paying for it
+                            # until the worker-failure path gives up. (A 404
+                            # during the wait has already cleared the id.)
+                            logger.error("Droplet never became ready, destroying it")
+                            self.destroy_gpu_droplet()
 
                 # Check if we should destroy GPU droplet
                 if self.should_destroy_gpu():
