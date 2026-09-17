@@ -928,6 +928,21 @@ DB_PASSWORD={db_password}
                     self._api_request('DELETE', f'droplets/{droplet_id}')
                     logger.info(f"Destroyed orphaned droplet {droplet_id}")
 
+            # A saved id that DO no longer lists is a droplet whose create
+            # errored (or that was destroyed while we were down). Trusting it
+            # sent a restart on 2026-09-17 through three "worker not healthy"
+            # rounds — three minutes — before the destroy's 404 cleared it.
+            listed_ids = {str(d.get('id')) for d in droplets}
+            if self.gpu_droplet_id and str(self.gpu_droplet_id) not in listed_ids:
+                logger.warning(
+                    f"Saved droplet {self.gpu_droplet_id} is not in the account; "
+                    f"clearing state"
+                )
+                self.gpu_droplet_id = None
+                self.gpu_droplet_ip = None
+                self.gpu_created_at = None
+                self._save_state()
+
             if not droplets:
                 logger.info("No orphaned GPU droplets found")
             elif self.gpu_droplet_id:
