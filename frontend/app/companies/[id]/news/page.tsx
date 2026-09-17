@@ -8,7 +8,7 @@ import { tickerLine } from "@/lib/companySeo";
 // Fewer releases than this and the page is a handful of links: keep it
 // reachable but out of the index. The sitemap applies the same bar.
 import { MIN_INDEXABLE_NEWS } from "@/lib/companyNewsIndexing";
-import { failOrFallback, fetchWithRetry } from "@/lib/newsFeed";
+import { fetchWithRetry } from "@/lib/newsFeed";
 
 /**
  * /companies/{id}-{slug}/news — every press release the site holds for one
@@ -99,15 +99,16 @@ export async function generateStaticParams() {
 }
 export const dynamicParams = false;
 
+/** null only when the API says 404; a dropped connection or 5xx throws, so
+ *  a real company's archive is never built as a 404 (see the profile page). */
 async function fetchCompany(id: number): Promise<CompanyRecord | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}/companies/${id}/`, {
-      next: { revalidate: 3600 },
-    });
-    return res.ok ? await res.json() : null;
-  } catch {
-    return null;
-  }
+  const res = await fetchWithRetry(`${API_BASE_URL}/companies/${id}/`, {
+    next: { revalidate: 3600 },
+  });
+  if (!res) throw new Error(`company ${id}: API unreachable after retry`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`company ${id}: API returned ${res.status}`);
+  return res.json();
 }
 
 async function fetchArchive(id: number): Promise<Archive | null> {
@@ -277,10 +278,12 @@ export default async function CompanyNewsPage({ params }: Props) {
     fetchArchive(numericId),
   ]);
   if (!company) notFound();
-  // A failed archive fetch throws so ISR keeps the last good render; the
-  // alternative is an hour of "No press releases are on file" from cache.
+  // A failed archive fetch throws in every phase: at request time ISR keeps
+  // the last good render, during a build the deploy fails and rolls back.
+  // The alternative was an hour of "No press releases are on file", cached
+  // and indexable.
   if (!archive)
-    failOrFallback("news archive unavailable; keeping the last good render");
+    throw new Error(`company ${numericId}: news archive unavailable after retry`);
 
   const releases = archive?.releases ?? [];
   const count = archive?.count ?? 0;

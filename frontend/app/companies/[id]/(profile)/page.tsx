@@ -4,7 +4,7 @@ import CompanyProfileContent from "../CompanyProfileContent";
 import { parseCompanyIdParam } from "@/lib/companyUrl";
 import { companyStaticParams } from "@/lib/companyStaticParams";
 import { dedupeReleases } from "@/lib/newsReleases";
-import { failOrFallback, fetchWithRetry } from "@/lib/newsFeed";
+import { fetchWithRetry } from "@/lib/newsFeed";
 import { relatedCompanies } from "@/lib/relatedCompanies";
 
 const API_BASE_URL =
@@ -35,11 +35,14 @@ export default async function CompanyDetailPage({ params }: Props) {
   if (numericId === null) notFound();
 
   // Each fetch retries once after a pause (lib/newsFeed.ts): the API drops
-  // the odd connection while a build prerenders 640 pages against two
-  // Gunicorn workers. A dropped connection used to become notFound() here,
-  // a 404 for a real company, cached until the next revalidation; Google
-  // reported those as soft 404s. Now: at request time throw, so ISR keeps
-  // the last good render; only an API 404 means the company is gone.
+  // the odd connection while a build prerenders 640 pages. A dropped
+  // connection used to become notFound() here, a real 404 for a real
+  // company, served until the next build; Google reported three of them
+  // from the sitemap on 2026-09-16. Now a failure throws in every phase:
+  // at request time ISR keeps the last good render, and during a build the
+  // build fails and deploy.sh keeps the previous one. A failed deploy is
+  // recoverable; a 404 on a listed company is not, until someone notices.
+  // Only an API 404 means the company is gone.
   const opts = { next: { revalidate: 3600 } };
   const [companyRes, projectsRes, newsRes, resourcesRes] = await Promise.all([
     fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/`, opts),
@@ -49,13 +52,11 @@ export default async function CompanyDetailPage({ params }: Props) {
   ]);
 
   if (!companyRes) {
-    failOrFallback("company API unreachable; keeping the last good render");
-    notFound();
+    throw new Error(`company ${numericId}: API unreachable after retry; not rendering a 404 for a real company`);
   }
   if (companyRes.status === 404) notFound();
   if (!companyRes.ok) {
-    failOrFallback(`company API returned ${companyRes.status}; keeping the last good render`);
-    notFound();
+    throw new Error(`company ${numericId}: API returned ${companyRes.status}; not rendering a 404 for a real company`);
   }
 
   const company = await companyRes.json();
