@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { fetchJsonOr404 } from "@/lib/apiFetch";
+
 import SiteNav from "@/components/SiteNav";
 import { companyHref } from "@/lib/companyUrl";
 import WeekContext from "./WeekContext";
@@ -39,32 +41,22 @@ interface WeekDetail {
   items: FinancingItem[];
 }
 
+// null only when the API says the week does not exist. A dropped connection
+// throws (lib/apiFetch.ts): three roundups were built as 404s on 2026-09-16
+// because a failed fetch here used to read as "no such week".
 async function fetchWeek(weekEnding: string): Promise<WeekDetail | null> {
-  try {
-    const res = await fetch(
-      `${API_BASE_URL}/reports/financings/${weekEnding}/`,
-      { next: { revalidate: 3600 } },
-    );
-    if (!res.ok) return null;
-    return (await res.json()) as WeekDetail;
-  } catch {
-    return null;
-  }
+  return fetchJsonOr404<WeekDetail>(
+    `${API_BASE_URL}/reports/financings/${weekEnding}/`,
+    { next: { revalidate: 3600 } },
+  );
 }
 
 async function fetchWeekList(): Promise<string[]> {
-  try {
-    const res = await fetch(`${API_BASE_URL}/reports/financings/`, {
-      next: { revalidate: 3600 },
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return (data.weeks || []).map(
-      (w: { week_ending: string }) => w.week_ending,
-    );
-  } catch {
-    return [];
-  }
+  const data = await fetchJsonOr404<{ weeks?: { week_ending: string }[] }>(
+    `${API_BASE_URL}/reports/financings/`,
+    { next: { revalidate: 3600 } },
+  );
+  return (data?.weeks || []).map((w) => w.week_ending);
 }
 
 function formatWeekEnding(iso: string): string {

@@ -1,5 +1,7 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { fetchJsonOr404 } from "@/lib/apiFetch";
+
 import PropertyDetailClient from "./PropertyDetailClient";
 
 const API_URL =
@@ -7,23 +9,12 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
+// null only on an API 404; a dropped connection throws (lib/apiFetch.ts) so
+// a listing is never cached as "not found".
 async function getProperty(slug: string) {
-  const fetchUrl = `${API_URL}/properties/listings/${slug}/`;
-
-  try {
-    const response = await fetch(fetchUrl, {
-      next: { revalidate: 1800 },
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    return await response.json();
-  } catch (error) {
-    console.error("Failed to fetch property:", error);
-    return null;
-  }
+  return fetchJsonOr404<any>(`${API_URL}/properties/listings/${slug}/`, {
+    next: { revalidate: 1800 },
+  });
 }
 
 type Props = {

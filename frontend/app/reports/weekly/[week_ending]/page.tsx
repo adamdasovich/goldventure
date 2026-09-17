@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { fetchJsonOr404 } from "@/lib/apiFetch";
+
 import SiteNav from "@/components/SiteNav";
 
 const SITE_URL = "https://juniorminingintelligence.com";
@@ -23,22 +25,14 @@ interface ReportSummary {
   pdf_url: string | null;
 }
 
+// A dropped connection throws rather than reading as "no such report"
+// (lib/apiFetch.ts); only a week missing from the list is a 404.
 async function fetchReport(weekEnding: string): Promise<ReportSummary | null> {
-  try {
-    const response = await fetch(`${API_BASE_URL}/reports/weekly/`, {
-      next: { revalidate: 3600 },
-    });
-    if (!response.ok) return null;
-    const data = await response.json();
-    return (
-      (data.reports || []).find(
-        (r: ReportSummary) => r.week_ending === weekEnding,
-      ) || null
-    );
-  } catch (error) {
-    console.error("Failed to fetch weekly report metadata:", error);
-    return null;
-  }
+  const data = await fetchJsonOr404<{ reports?: ReportSummary[] }>(
+    `${API_BASE_URL}/reports/weekly/`,
+    { next: { revalidate: 3600 } },
+  );
+  return (data?.reports || []).find((r) => r.week_ending === weekEnding) || null;
 }
 
 function isValidDate(s: string): boolean {

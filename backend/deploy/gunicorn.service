@@ -7,7 +7,7 @@ User=root
 Group=root
 WorkingDirectory=/var/www/goldventure/backend
 Environment="PATH=/var/www/goldventure/backend/venv/bin"
-ExecStart=/var/www/goldventure/backend/venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --bind [::1]:8000 --workers 3 --worker-class gthread --threads 6 --timeout 300 --max-requests 5000 --max-requests-jitter 500 --access-logfile /var/log/gunicorn-access.log --error-logfile /var/log/gunicorn-error.log
+ExecStart=/var/www/goldventure/backend/venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --bind [::1]:8000 --workers 3 --worker-class gthread --threads 6 --timeout 300 --keep-alive 75 --max-requests 5000 --max-requests-jitter 500 --access-logfile /var/log/gunicorn-access.log --error-logfile /var/log/gunicorn-error.log
 ExecReload=/bin/kill -s HUP $MAINPID
 Restart=always
 RestartSec=5
@@ -23,6 +23,14 @@ RestartSec=5
 # two concurrent chats stalled EVERY other API request behind them. Threads
 # share the process's model memory; DB connections are bounded by
 # workers x threads = 18.
+
+# --keep-alive 75 (2026-09-17): the Next.js build and server talk to this
+# process directly on localhost and reuse idle keep-alive sockets for
+# several seconds (undici's default is 4s). Gunicorn's default is 2s, so a
+# reused socket had often just been closed by the server: the request died
+# with ECONNRESET / "other side closed" and never reached the access log,
+# and the page rendering it cached the failure. Generous keep-alive costs
+# nothing under gthread; idle connections do not hold a worker.
 
 # 3 workers and --max-requests 5000 (2026-09-16). Each worker pays ~1 GB
 # for the app import (torch, chromadb, sentence-transformers) at birth;
