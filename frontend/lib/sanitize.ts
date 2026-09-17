@@ -10,7 +10,10 @@
  *   <div dangerouslySetInnerHTML={{ __html: sanitize(htmlContent) }} />
  */
 
-import DOMPurify from 'dompurify';
+// isomorphic-dompurify: DOMPurify against jsdom on the server and the real DOM
+// in the browser. Plain 'dompurify' imported in Node is a bare factory with no
+// .sanitize, which 500ed every server-rendered store product page (2026-09-17).
+import DOMPurify from 'isomorphic-dompurify';
 
 /**
  * Sanitize HTML content to prevent XSS attacks.
