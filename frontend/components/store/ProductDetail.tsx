@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useCart } from '@/contexts/CartContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/Button';
@@ -9,6 +9,26 @@ import { ProductBadges } from './ProductBadges';
 import { ShareToChat } from './ShareToChat';
 import type { StoreProductDetail as ProductDetailType, StoreProductVariant } from '@/types/api';
 import { sanitize } from '@/lib/sanitize';
+
+// The description is stored as HTML. DOMPurify needs a real DOM, so the
+// sanitised markup can only be produced in the browser; on the server (this
+// page is server-rendered since 2026-09-17) the description is rendered as
+// escaped text instead, and the client swaps in the sanitised HTML after
+// mount. Never put the raw HTML into the document on either side.
+function descriptionText(html: string): string {
+  return html
+    .replace(/<\/(p|div|li|h[1-6]|tr|blockquote)>|<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*\n\s*/g, '\n')
+    .trim();
+}
 
 interface ProductDetailProps {
   product: ProductDetailType;
@@ -26,6 +46,10 @@ export function ProductDetail({ product }: ProductDetailProps) {
   const [activeTab, setActiveTab] = useState<TabType>('details');
   const [isAdding, setIsAdding] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [descriptionHtml, setDescriptionHtml] = useState<string | null>(null);
+  useEffect(() => {
+    setDescriptionHtml(sanitize(product.description));
+  }, [product.description]);
 
   const effectivePrice = selectedVariant?.effective_price_dollars ?? product.price_dollars;
   const isOnSale = product.is_on_sale && product.compare_at_price_cents;
@@ -239,12 +263,17 @@ export function ProductDetail({ product }: ProductDetailProps) {
 
             {/* Tab Content */}
             <div className="pt-4">
-              {activeTab === 'details' && (
-                <div
-                  className="prose prose-invert prose-slate max-w-none"
-                  dangerouslySetInnerHTML={{ __html: sanitize(product.description) }}
-                />
-              )}
+              {activeTab === 'details' &&
+                (descriptionHtml !== null ? (
+                  <div
+                    className="prose prose-invert prose-slate max-w-none"
+                    dangerouslySetInnerHTML={{ __html: descriptionHtml }}
+                  />
+                ) : (
+                  <div className="prose prose-invert prose-slate max-w-none whitespace-pre-line">
+                    {descriptionText(product.description)}
+                  </div>
+                ))}
               {activeTab === 'provenance' && product.provenance_info && (
                 <div className="text-slate-300 whitespace-pre-wrap">
                   {product.provenance_info}

@@ -18,10 +18,6 @@ const nextConfig: NextConfig = {
   // Unset — which is how `next start` and `next dev` run — this is ".next".
   distDir: process.env.NEXT_DIST_DIR || ".next",
 
-  // jsdom (via isomorphic-dompurify, lib/sanitize.ts) is loaded from
-  // node_modules at runtime rather than bundled into server chunks.
-  serverExternalPackages: ["isomorphic-dompurify", "jsdom"],
-
   // Enable React strict mode for better development experience
   reactStrictMode: true,
 
