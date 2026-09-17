@@ -175,8 +175,15 @@ class GPUOrchestrator:
     # Docling's layout/table/OCR models comfortably, and at $0.76/hr the slower
     # card costs about the same per document. Both NVIDIA/CUDA — the AMD MI
     # sizes that are often available would not run the worker's torch stack.
+    # 2026-09-17: both Ada sizes showed regions=[] from 04:08 ET on, 70+
+    # refusals in a row, after 128 refusals and a 2h10 late start the morning
+    # before. The L40S was listed in TOR1 the whole time — same $1.57/hr, same
+    # 48GB, NVIDIA/CUDA on the same base image — and was simply never in this
+    # list. Second, not first: the 6000 Ada is the card the worker has the most
+    # hours on.
     GPU_SIZES = [
         "gpu-6000adax1-48gb",   # RTX 6000 Ada, $1.57/hr — preferred
+        "gpu-l40sx1-48gb",      # L40S, $1.57/hr — same class, different supply
         "gpu-4000adax1-20gb",   # RTX 4000 Ada, $0.76/hr — capacity fallback
     ]
     GPU_IMAGE = "gpu-h100x1-base"  # GPU-optimized base image with CUDA drivers
