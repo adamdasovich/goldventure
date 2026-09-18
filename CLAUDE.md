@@ -59,6 +59,17 @@ pm2 list                            # status / restart count
 pm2 logs goldventure-frontend       # tail logs (check after a deploy)
 ```
 
+> **NOTE:** A change under `frontend/public/` (an image, a favicon) needs no
+> rebuild — `next start` serves that folder from disk, so `git pull` alone
+> puts the file live. But a page that loads the image through `next/image`
+> serves the optimiser's cached output from `.next/cache/images`, kept for the
+> seven days nginx declares on images; on 2026-09-18 a replaced mascot PNG
+> stayed old through every hard refresh. The server's git `post-merge` hook
+> (`frontend/deploy/post-merge-hook.sh`, symlinked into `.git/hooks`) clears
+> that directory whenever a pull touches `frontend/public/`. If the hook is
+> missing — a fresh clone — reinstall it with the `ln -sf` line at the top of
+> the script.
+
 The app runs in **pm2 cluster mode with two instances**, so `deploy.sh` can use
 `pm2 reload` and cycle them one at a time — the other keeps answering, and a
 deploy costs no downtime at all. A single fork-mode process had to be restarted
