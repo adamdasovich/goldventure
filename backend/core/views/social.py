@@ -33,7 +33,7 @@ def _page(title: str, body: str, status: int = 200) -> HttpResponse:
 def admin_bullboard_snippets(request):
     """Bullboard snippets for a week, for the superuser dashboard button.
 
-    GET /api/admin/bullboard-snippets/?week=YYYY-MM-DD&limit=15
+    GET /api/admin/bullboard-snippets/?week=YYYY-MM-DD&limit=15&site=stockhouse|ceoca
     Defaults to the latest completed weekly report. Returns markdown text;
     nothing is posted anywhere (see core/social/bullboard.py).
     """
@@ -44,6 +44,9 @@ def admin_bullboard_snippets(request):
     from core.social.bullboard import build_bullboard_snippets
 
     week = (request.query_params.get('week') or '').strip()
+    site = (request.query_params.get('site') or 'stockhouse').strip().lower()
+    if site not in ('stockhouse', 'ceoca'):
+        return Response({'error': 'site must be stockhouse or ceoca'}, status=status.HTTP_400_BAD_REQUEST)
     try:
         limit = max(1, min(int(request.query_params.get('limit') or 15), 40))
     except ValueError:
@@ -62,7 +65,8 @@ def admin_bullboard_snippets(request):
     return Response({
         'week_ending': report.week_ending.isoformat(),
         'report_url': f"https://juniorminingintelligence.com/reports/weekly/{report.week_ending.isoformat()}",
-        'markdown': build_bullboard_snippets(report, limit=limit),
+        'site': site,
+        'markdown': build_bullboard_snippets(report, limit=limit, site=site),
     })
 
 

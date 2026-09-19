@@ -70,30 +70,43 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   // News scraping state
-  // Stockhouse Bullboard snippets (superuser): fetched on demand, copied by hand.
+  // Stockhouse Bullboard / CEO.CA snippets (superuser): fetched on demand,
+  // copied by hand. One modal serves both; `bullboardSite` picks the format.
   const [bullboardOpen, setBullboardOpen] = useState(false);
+  const [bullboardSite, setBullboardSite] = useState<"stockhouse" | "ceoca">(
+    "stockhouse",
+  );
   const [bullboardText, setBullboardText] = useState("");
   const [bullboardWeek, setBullboardWeek] = useState("");
   const [bullboardLoading, setBullboardLoading] = useState(false);
   const [bullboardError, setBullboardError] = useState<string | null>(null);
   const [bullboardCopied, setBullboardCopied] = useState(false);
 
-  const openBullboardSnippets = async () => {
+  const openBullboardSnippets = async (
+    site: "stockhouse" | "ceoca" = "stockhouse",
+  ) => {
     if (!accessToken || !user?.is_superuser) return;
+    setBullboardSite(site);
+    setBullboardText("");
     setBullboardOpen(true);
     setBullboardLoading(true);
     setBullboardError(null);
     setBullboardCopied(false);
     try {
-      const res = await fetch(`${API_URL}/admin/bullboard-snippets/?limit=15`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      const res = await fetch(
+        `${API_URL}/admin/bullboard-snippets/?limit=15&site=${site}`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        },
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setBullboardText(data.markdown || "");
       setBullboardWeek(data.week_ending || "");
     } catch (err) {
-      setBullboardError(err instanceof Error ? err.message : "Failed to load snippets");
+      setBullboardError(
+        err instanceof Error ? err.message : "Failed to load snippets",
+      );
     } finally {
       setBullboardLoading(false);
     }
@@ -112,7 +125,12 @@ export default function DashboardPage() {
   // Reddit weekly text post (superuser): title, body and the comment that
   // carries the link, each copied separately.
   const [redditOpen, setRedditOpen] = useState(false);
-  const [redditPost, setRedditPost] = useState<{ title: string; body: string; comment: string; week_ending: string } | null>(null);
+  const [redditPost, setRedditPost] = useState<{
+    title: string;
+    body: string;
+    comment: string;
+    week_ending: string;
+  } | null>(null);
   const [redditLoading, setRedditLoading] = useState(false);
   const [redditError, setRedditError] = useState<string | null>(null);
   const [redditCopied, setRedditCopied] = useState<string | null>(null);
@@ -131,7 +149,9 @@ export default function DashboardPage() {
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setRedditPost(data);
     } catch (err) {
-      setRedditError(err instanceof Error ? err.message : "Failed to load post");
+      setRedditError(
+        err instanceof Error ? err.message : "Failed to load post",
+      );
     } finally {
       setRedditLoading(false);
     }
@@ -517,9 +537,14 @@ export default function DashboardPage() {
           <div className="p-6">
             <div className="flex items-start justify-between gap-4 mb-3">
               <div>
-                <h2 id="reddit-post-title" className="text-xl font-semibold text-white">
+                <h2
+                  id="reddit-post-title"
+                  className="text-xl font-semibold text-white"
+                >
                   Reddit weekly post
-                  {redditPost?.week_ending ? ` · week ending ${redditPost.week_ending}` : ""}
+                  {redditPost?.week_ending
+                    ? ` · week ending ${redditPost.week_ending}`
+                    : ""}
                 </h2>
                 <p className="text-sm text-slate-400 mt-1">
                   Paste as a text post, not a link post. Put the comment in
@@ -531,16 +556,25 @@ export default function DashboardPage() {
                 Close
               </Button>
             </div>
-            {redditError && <p className="text-sm text-red-400 mb-3">{redditError}</p>}
+            {redditError && (
+              <p className="text-sm text-red-400 mb-3">{redditError}</p>
+            )}
             {redditLoading || !redditPost ? (
-              <p className="text-slate-400">{redditLoading ? "Building post…" : ""}</p>
+              <p className="text-slate-400">
+                {redditLoading ? "Building post…" : ""}
+              </p>
             ) : (
               <div className="flex flex-col gap-4">
                 {(["title", "body", "comment"] as const).map((field) => (
                   <div key={field}>
                     <div className="flex items-center justify-between mb-1">
-                      <span className="text-sm font-medium text-slate-300 capitalize">{field}</span>
-                      <Button variant="secondary" onClick={() => copyReddit(field)}>
+                      <span className="text-sm font-medium text-slate-300 capitalize">
+                        {field}
+                      </span>
+                      <Button
+                        variant="secondary"
+                        onClick={() => copyReddit(field)}
+                      >
                         {redditCopied === field ? "Copied" : `Copy ${field}`}
                       </Button>
                     </div>
@@ -571,13 +605,15 @@ export default function DashboardPage() {
                   id="bullboard-snippets-title"
                   className="text-xl font-semibold text-white"
                 >
-                  Bullboard snippets
+                  {bullboardSite === "ceoca"
+                    ? "CEO.CA snippets"
+                    : "Bullboard snippets"}
                   {bullboardWeek ? ` · week ending ${bullboardWeek}` : ""}
                 </h2>
                 <p className="text-sm text-slate-400 mt-1">
-                  One paragraph per company that had news this week. Paste only
-                  where it belongs, one board per company, never the same text
-                  twice. Nothing is posted automatically.
+                  {bullboardSite === "ceoca"
+                    ? "One line per company that had news this week, for that company's own channel. No links to our site and no second $TICKER in a post: both are suspension offences under the CEO.CA house rules. Nothing is posted automatically."
+                    : "One paragraph per company that had news this week. Paste only where it belongs, one board per company, never the same text twice. Nothing is posted automatically."}
                 </p>
               </div>
               <div className="flex gap-2 shrink-0">
@@ -588,7 +624,10 @@ export default function DashboardPage() {
                 >
                   {bullboardCopied ? "Copied" : "Copy all"}
                 </Button>
-                <Button variant="secondary" onClick={() => setBullboardOpen(false)}>
+                <Button
+                  variant="secondary"
+                  onClick={() => setBullboardOpen(false)}
+                >
                   Close
                 </Button>
               </div>
@@ -957,7 +996,10 @@ export default function DashboardPage() {
                     </svg>
                     SEO Work Log
                   </Button>
-                  <Button variant="secondary" onClick={openBullboardSnippets}>
+                  <Button
+                    variant="secondary"
+                    onClick={() => openBullboardSnippets("stockhouse")}
+                  >
                     <svg
                       className="w-4 h-4 mr-2 inline"
                       fill="none"
@@ -972,6 +1014,25 @@ export default function DashboardPage() {
                       />
                     </svg>
                     Bullboard Snippets
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => openBullboardSnippets("ceoca")}
+                  >
+                    <svg
+                      className="w-4 h-4 mr-2 inline"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M8 10h8m-8 4h5m-9 6l3-3h9a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z"
+                      />
+                    </svg>
+                    CEO.CA Snippets
                   </Button>
                   <Button variant="secondary" onClick={openRedditPost}>
                     <svg

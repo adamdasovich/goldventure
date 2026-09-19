@@ -19,6 +19,7 @@ from core.models import Company
 
 SITE = "https://juniorminingintelligence.com"
 BULLBOARD = "https://stockhouse.com/companies/bullboard?symbol="
+CEOCA = "https://ceo.ca/"
 
 # Stockhouse prefixes symbols by exchange: V.ABC (TSXV), T.ABC (TSX),
 # C.ABC (CSE). US listings are bare. OTC and others have no reliable form.
@@ -66,14 +67,21 @@ def short_date(iso: str) -> str:
         return iso or ""
 
 
-def stockhouse_symbol(company) -> str:
+def bare_ticker(company) -> str:
+    """Ticker without an exchange suffix such as .V or .TO."""
     ticker = (company.ticker_symbol or "").strip().upper()
     ex = (company.exchange or "").strip().lower()
-    if not ticker or ex not in PREFIX:
-        return ""
     for suf in SUFFIX.get(ex, ()):
         if ticker.endswith(suf) and len(ticker) > len(suf):
             ticker = ticker[: -len(suf)]
+    return ticker
+
+
+def stockhouse_symbol(company) -> str:
+    ticker = bare_ticker(company)
+    ex = (company.exchange or "").strip().lower()
+    if not ticker or ex not in PREFIX:
+        return ""
     return f"{PREFIX[ex]}{ticker}"
 
 
@@ -86,8 +94,16 @@ def currency_prefix(company) -> str:
     return "C$" if (company.exchange or "").strip().lower() in CANADIAN else "$"
 
 
-def build_bullboard_snippets(report, limit: int = 15) -> str:
-    """Markdown: a heading, guidance line, then one section per company."""
+def build_bullboard_snippets(report, limit: int = 15, site: str = "stockhouse") -> str:
+    """Markdown: a heading, guidance line, then one section per company.
+
+    `site` is "stockhouse" or "ceoca". The ceo.ca form tags the bare $TICKER,
+    names the company's channel, and carries no link: its house rules suspend
+    (3 days to permanent) for promoting an outside site with a competing
+    offering, and penalise tagging a second ticker in a post.
+    """
+    ceoca = site == "ceoca"
+    label = "CEO.CA snippets" if ceoca else "Bullboard snippets"
     snap = report.data_snapshot or {}
     wk = report.week_ending
     week_label = f"week ending {wk.strftime('%b')} {wk.day}"
@@ -155,21 +171,31 @@ def build_bullboard_snippets(report, limit: int = 15) -> str:
         facts.setdefault(cid, [])
 
     if not facts:
-        return f"# Bullboard snippets, {week_label}\n\nNo featured companies in this week's snapshot."
+        return f"# {label}, {week_label}\n\nNo featured companies in this week's snapshot."
 
     ranked = sorted(facts.items(), key=lambda kv: (-len(kv[1]), -len(headlines.get(kv[0], [])), kv[0]))[:limit]
     companies = Company.objects.in_bulk([cid for cid, _ in ranked])
 
-    lines = [f"# Bullboard snippets, {week_label} (report: {report_link})", "",
-             "Post only where the company genuinely had news; one board per company; never the same text twice.", ""]
+    guidance = (
+        "Post only in that company's own channel, only where it genuinely had news, and join the "
+        "conversation rather than dropping the same line everywhere. No links to our site and no "
+        "second $TICKER in a post: both are suspension offences under the CEO.CA house rules."
+        if ceoca else
+        "Post only where the company genuinely had news; one board per company; never the same text twice."
+    )
+    lines = [f"# {label}, {week_label} (report: {report_link})", "", guidance, ""]
     for cid, items in ranked:
         c = companies.get(cid)
         if not c:
             continue
         cur = currency_prefix(c)
         rendered = [i(cur) if callable(i) else i for i in items]
-        sym = stockhouse_symbol(c)
-        board = f"{BULLBOARD}{sym}" if sym else "(no Stockhouse symbol on file; search the board by name)"
+        if ceoca:
+            sym = bare_ticker(c)
+            board = f"{CEOCA}{sym.lower()}" if sym else "(no ticker on file; search the channel by name)"
+        else:
+            sym = stockhouse_symbol(c)
+            board = f"{BULLBOARD}{sym}" if sym else "(no Stockhouse symbol on file; search the board by name)"
         tag = f"${sym}" if sym else c.name
         heads = headlines.get(cid, [])[:2]
         head_text = "; ".join(f"\"{h}\" ({d})" for h, d in heads)
@@ -182,10 +208,13 @@ def build_bullboard_snippets(report, limit: int = 15) -> str:
                 body += f" Headlines: {head_text}."
         else:
             body = f"{c.name} headlines: {head_text}."
-        snippet = (
-            f"{tag} {week_label}: {body} Our profile has its projects, financing history, "
-            f"resource estimates and news in one place: {profile_url(c)}\n"
-            f"Disclosure: I run Junior Mining Intelligence, the site linked above."
-        )
-        lines += [f"## {c.name}", f"Board: {board}", "", snippet, ""]
+        if ceoca:
+            snippet = f"{tag} {week_label}: {body}"
+        else:
+            snippet = (
+                f"{tag} {week_label}: {body} Our profile has its projects, financing history, "
+                f"resource estimates and news in one place: {profile_url(c)}\n"
+                f"Disclosure: I run Junior Mining Intelligence, the site linked above."
+            )
+        lines += [f"## {c.name}", f"{'Channel' if ceoca else 'Board'}: {board}", "", snippet, ""]
     return "\n".join(lines)
