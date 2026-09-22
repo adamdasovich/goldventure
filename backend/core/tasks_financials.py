@@ -35,6 +35,7 @@ from datetime import date, datetime, time as dtime, timedelta
 from typing import Dict, List, Optional
 
 from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, F, Q
@@ -63,6 +64,12 @@ KIND_TO_DOCUMENT_TYPE = {
     'aif': 'other',
     'other_financial': 'financial_stmt',
 }
+# Kinds whose period end is a reporting-period end. An AIF or a glossy annual
+# report carries a filing or publication date, which must not teach the
+# year-end or advance the calendar.
+CALENDAR_KINDS = ('annual_fs', 'interim_fs', 'annual_mda', 'interim_mda')
+ANNUAL_CALENDAR_KINDS = ('annual_fs', 'annual_mda')
+
 # Queue priority: newest period first, statements before MD&A, annual before
 # interim within a period.
 _KIND_PRIORITY = {'annual_fs': 0, 'interim_fs': 1, 'annual_mda': 2, 'interim_mda': 3,
@@ -100,24 +107,43 @@ def pipeline_config() -> Dict:
 # Hunt
 # ---------------------------------------------------------------------------
 
-def _select_companies(now, company_ids: Optional[List[int]], limit: int) -> List:
-    """Due hunt states first (earliest next_crawl_at), then never-visited."""
-    from .models import Company, FinancialHuntState
+def huntable_companies():
+    """Companies the hunt may visit: active, not deleted, with a website."""
+    from .models import Company
+    return Company.objects.filter(is_active=True, is_deleted=False).exclude(website='')
 
-    base = Company.objects.filter(is_active=True, is_deleted=False).exclude(website='')
-    if company_ids:
-        return list(base.filter(id__in=company_ids).order_by('id'))
 
-    # A state with no next_crawl_at is due, not forgotten: a run killed
-    # mid-company, or an admin flipping a disabled row back to active, leaves
-    # the column NULL, and a NULL fails `<= now`.
-    due_ids = list(
+def due_hunt_states(now):
+    """
+    Hunt states the next run will select, in selection order. The one
+    definition of "due", shared with the status board and the status command
+    so the number shown is the number visited.
+
+    A state with no next_crawl_at is due, not forgotten: a run killed
+    mid-company, or an admin flipping a disabled row back to active, leaves
+    the column NULL, and a NULL fails `<= now`. States whose company has
+    since gone inactive, been deleted or lost its website are excluded —
+    they would otherwise be selected every night and dropped every night,
+    holding slots that real companies never get.
+    """
+    from .models import FinancialHuntState
+    return (
         FinancialHuntState.objects
         .filter(Q(next_crawl_at__lte=now) | Q(next_crawl_at__isnull=True))
         .exclude(hunt_status='disabled')
+        .filter(company__is_active=True, company__is_deleted=False)
+        .exclude(company__website='')
         .order_by(F('next_crawl_at').asc(nulls_first=True))
-        .values_list('company_id', flat=True)[:limit]
     )
+
+
+def _select_companies(now, company_ids: Optional[List[int]], limit: int) -> List:
+    """Due hunt states first (earliest next_crawl_at), then never-visited."""
+    base = huntable_companies()
+    if company_ids:
+        return list(base.filter(id__in=company_ids).order_by('id'))
+
+    due_ids = list(due_hunt_states(now).values_list('company_id', flat=True)[:limit])
     ids = list(due_ids)
     if len(ids) < limit:
         fresh = list(
@@ -136,9 +162,49 @@ def _at_local(day: date, now) -> datetime:
     return timezone.make_aware(naive, timezone.get_current_timezone())
 
 
+def _find_or_create_job(url: str, defaults: Dict):
+    """
+    (job, created) for a URL. DocumentProcessingJob.url is not unique — the
+    admin batch-add creates rows without checking — so get_or_create raises
+    MultipleObjectsReturned on any URL queued twice, and that took a whole
+    company's visit down with it. Newest existing job wins.
+    """
+    from .models import DocumentProcessingJob
+    job = DocumentProcessingJob.objects.filter(url=url).order_by('-created_at', '-id').first()
+    if job is not None:
+        return job, False
+    return DocumentProcessingJob.objects.create(url=url, **defaults), True
+
+
+def archive_reason(fd, cfg, backfill_cutoff) -> Optional[str]:
+    """
+    Why a catalogued row is not queued automatically, or None. One function
+    for the hunt and for `reclassify_financial_documents`, so a row archived
+    on a misparse is un-archived once the parser reads it correctly.
+    """
+    if fd.doc_kind not in cfg['QUEUE_KINDS']:
+        return 'kind is catalogued only'
+    if (fd.period_end and fd.period_end < backfill_cutoff) or (
+            not fd.period_end and fd.fiscal_year and fd.fiscal_year < backfill_cutoff.year):
+        # Many pages carry only quarter labels, no dates, so period_end is
+        # unknown until the year-end is learned; the fiscal year alone still
+        # says whether the filing is inside the window.
+        return f'period ended before the {cfg["BACKFILL_YEARS"]}-year backfill window'
+    if fd.classification_score < 60:
+        return 'classification score below the queue threshold'
+    return None
+
+
+AUTO_ARCHIVE_PREFIXES = ('kind is catalogued only', 'period ended before the',
+                         'classification score below')
+
+
+def backfill_cutoff_for(today: date, cfg) -> date:
+    return date(today.year - cfg['BACKFILL_YEARS'], today.month, 1)
+
+
 def _queue_document(fd, company, run, cfg, stats) -> bool:
     """Create (or adopt) the GPU job for one catalogued document."""
-    from .models import DocumentProcessingJob
     from mcp_servers.financial_hunter import check_financial_candidate
 
     ok, size_mb, reason = check_financial_candidate(fd.source_url)
@@ -157,14 +223,11 @@ def _queue_document(fd, company, run, cfg, stats) -> bool:
         logger.info(f"[FIN-HUNT]   [GATED] {reason}: {fd.link_text[:50]} ({fd.source_url[-60:]})")
         return False
 
-    job, created = DocumentProcessingJob.objects.get_or_create(
-        url=fd.canonical_url,
-        defaults={
-            'document_type': KIND_TO_JOB_TYPE.get(fd.doc_kind, 'financial_statement'),
-            'company_name': company.name,
-            'status': 'pending',
-        },
-    )
+    job, created = _find_or_create_job(fd.canonical_url, {
+        'document_type': KIND_TO_JOB_TYPE.get(fd.doc_kind, 'financial_statement'),
+        'company_name': company.name,
+        'status': 'pending',
+    })
     fd.processing_job = job
     if not created and job.status == 'failed':
         # Terminal failure is a property of the URL; do not spend the GPU
@@ -211,7 +274,7 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
     from .models import Document, FinancialDocument, FinancialHuntState
     from mcp_servers.financial_hunter import (
         NO_PAGE_RETRY_DAYS, SEDAR_ONLY_RETRY_DAYS,
-        CrawlResult, gather_financial_candidates, learn_fiscal_year_end,
+        CrawlResult, gather_financial_candidates, is_venture_issuer, learn_fiscal_year_end,
         rank_financial_candidates, schedule_next_visit,
     )
 
@@ -220,12 +283,15 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
         state = FinancialHuntState(company=company)
         if not dry_run:
             state.save()
-    if state.hunt_status == 'disabled' and not company_ids:
+    was_disabled = state.hunt_status == 'disabled'
+    if was_disabled and not company_ids:
         return
 
     try:
         result = asyncio.run(gather_financial_candidates(
             company.website or '', state.financials_url))
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as e:
         logger.warning(f"[FIN-HUNT] Crawl failed for {company.name}: {e}")
         result = CrawlResult()
@@ -242,9 +308,11 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
     ranked = rank_financial_candidates(result.candidates,
                                        state.fiscal_year_end_month, state.fiscal_year_end_day)
     annual_dates = [c['period_end'] for c in ranked
-                    if c['is_annual'] and c['period_end'] and not c['period_end_inferred']]
+                    if c['kind'] in ANNUAL_CALENDAR_KINDS and c['period_end']
+                    and not c['period_end_inferred']]
     annual_dates += [fd.period_end for fd in existing.values()
-                     if fd.is_annual and fd.period_end and not fd.period_end_inferred]
+                     if fd.doc_kind in ANNUAL_CALENDAR_KINDS and fd.period_end
+                     and not fd.period_end_inferred]
     fye_month, fye_day = learn_fiscal_year_end(annual_dates)
     if fye_month and (fye_month, fye_day) != (state.fiscal_year_end_month, state.fiscal_year_end_day):
         state.fiscal_year_end_month, state.fiscal_year_end_day = fye_month, fye_day
@@ -283,7 +351,7 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
                 changed.append('fiscal_quarter')
             if changed and not dry_run:
                 fd.save(update_fields=changed + ['updated_at'])
-            if fd.period_end:
+            if fd.period_end and fd.doc_kind in CALENDAR_KINDS:
                 latest = max(latest or fd.period_end, fd.period_end)
             continue
 
@@ -314,20 +382,10 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
         ).first()
         if prior:
             fd.document = prior
-        if fd.doc_kind not in cfg['QUEUE_KINDS']:
+        reason = archive_reason(fd, cfg, backfill_cutoff)
+        if reason:
             fd.status = 'archived'
-            fd.error_message = 'kind is catalogued only'
-        elif (fd.period_end and fd.period_end < backfill_cutoff) or (
-                not fd.period_end and fd.fiscal_year and fd.fiscal_year < backfill_cutoff.year):
-            # Many pages carry only quarter labels, no dates, so period_end
-            # is unknown until the year-end is learned; the fiscal year alone
-            # still says whether the filing is inside the window.
-            fd.status = 'archived'
-            fd.error_message = f'period ended before the {cfg["BACKFILL_YEARS"]}-year backfill window'
-        elif cand['score'] < 60:
-            fd.status = 'archived'
-            fd.error_message = 'classification score below the queue threshold'
-        if fd.status == 'archived':
+            fd.error_message = reason
             stats['archived'] += 1
             run.documents_archived += 1
         if not dry_run:
@@ -338,7 +396,7 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
         run.documents_new += 1
         logger.info(f"[FIN-HUNT]   [NEW] {fd.doc_kind} {fd.period_label} score={cand['score']} "
                     f"{fd.link_text[:40]!r} {fd.source_url[-50:]}")
-        if fd.period_end:
+        if fd.period_end and fd.doc_kind in CALENDAR_KINDS:
             latest = max(latest or fd.period_end, fd.period_end)
             if state.awaiting_period_end and fd.period_end >= state.awaiting_period_end:
                 found_awaited = True
@@ -409,7 +467,7 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
     elif not existing:
         if result.external_filing_links:
             state.hunt_status = 'sedar_only'
-            state.last_result = (f'{result.external_filing_links} link(s) to SEDAR+/EDGAR, '
+            state.last_result = (f'{result.external_filing_links} link(s) to SEDAR+, '
                                  f'no documents on the site')
             state.next_crawl_at = now + timedelta(days=SEDAR_ONLY_RETRY_DAYS)
             stats['sedar_only'] += 1
@@ -422,7 +480,8 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
         state.hunt_status = 'active'
         found_new = found_awaited or state.awaiting_period_end is None
         next_visit, awaiting, deadline, misses, exhausted = schedule_next_visit(
-            today, latest, state.fiscal_year_end_month, found_new, state.misses_since_deadline)
+            today, latest, state.fiscal_year_end_month, found_new, state.misses_since_deadline,
+            venture=is_venture_issuer(company.exchange))
         state.latest_period_end = latest
         state.awaiting_period_end = awaiting
         state.awaiting_deadline = deadline
@@ -434,10 +493,16 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
         )
         if exhausted:
             state.hunt_status = 'exhausted'
+    if was_disabled:
+        # An explicit hunt of a disabled company catalogues what it finds
+        # but leaves the switch where the superuser put it.
+        state.hunt_status = 'disabled'
+        state.next_crawl_at = None
     if not dry_run:
         state.save()
     logger.info(f"[FIN-HUNT] {company.name}: {state.last_result}; next visit "
-                f"{state.next_crawl_at:%Y-%m-%d}")
+                f"{state.next_crawl_at:%Y-%m-%d}" if state.next_crawl_at else
+                f"[FIN-HUNT] {company.name}: {state.last_result}; no next visit (disabled)")
 
 
 @shared_task(bind=True, time_limit=7200, soft_time_limit=7080, on_failure=log_task_failure)
@@ -477,7 +542,7 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
     }
     logger.info(f"[FIN-HUNT] Run {run.id}: {len(companies)} company site(s) to visit"
                 f"{' (dry run)' if dry_run else ''}")
-    backfill_cutoff = date(today.year - cfg['BACKFILL_YEARS'], today.month, 1)
+    backfill_cutoff = backfill_cutoff_for(today, cfg)
 
     try:
         for position, company in enumerate(companies):
@@ -495,6 +560,14 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
             try:
                 _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
                               dry_run=dry_run, queue=queue, company_ids=company_ids)
+            except SoftTimeLimitExceeded:
+                # Not a company failure: the run is out of time. Let the
+                # outer handler close the run row; the remaining companies
+                # stay due. Swallowing it here meant crawling on until the
+                # hard limit SIGKILLed the worker with the run left 'running'.
+                run.status = 'failed'
+                run.error_message = 'soft time limit reached'
+                raise
             except Exception as e:
                 stats['errors'] += 1
                 logger.exception(f"[FIN-HUNT] {company.name} failed: {e}")
@@ -513,7 +586,7 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
             run.status = 'completed'
     except Exception as e:
         run.status = 'failed'
-        run.error_message = str(e)[:2000]
+        run.error_message = run.error_message or str(e)[:2000]
         logger.exception(f"[FIN-HUNT] Run {run.id} failed")
         raise
     finally:
@@ -585,6 +658,33 @@ def _unlink_document(fd, reason: str):
         fd.status = 'rejected'
         fd.error_message = reason
         fd.save(update_fields=['document', 'status', 'error_message', 'updated_at'])
+
+
+def _discard_document(fd):
+    """Drop fd's Document before re-processing: delete it if ours, else unlink."""
+    doc = fd.document
+    if doc is None:
+        return
+    owned = _pipeline_owns(fd)
+    chroma_ids = []
+    with transaction.atomic():
+        if owned:
+            chroma_ids = list(doc.chunks.exclude(chroma_id='').exclude(chroma_id__isnull=True)
+                              .values_list('chroma_id', flat=True))
+        fd.sections.all().delete()
+        fd.document = None
+        fd.sections_indexed = []
+        fd.chunks_count = 0
+        fd.save(update_fields=['document', 'sections_indexed', 'chunks_count', 'updated_at'])
+        if owned:
+            doc.delete()
+    if chroma_ids:
+        collection = _chroma_collection()
+        if collection is not None:
+            try:
+                collection.delete(ids=chroma_ids)
+            except Exception as e:
+                logger.warning(f"[FIN-REQUEUE] Could not remove {len(chroma_ids)} vectors: {e}")
 
 
 def _revert_document(fd, reason: str, collection=None):
@@ -717,10 +817,17 @@ def finalize_financial_documents_task(self, limit=200, dry_run=False):
         outcomes[tag] = outcomes.get(tag, 0) + 1
 
     # 1. Job outcomes.
-    pending = (FinancialDocument.objects.filter(status='queued', processing_job__isnull=False)
-               .select_related('processing_job', 'document', 'company')[:limit])
+    queued = FinancialDocument.objects.filter(status='queued', processing_job__isnull=False)
+    # Only rows whose job has reached a terminal state are worth loading;
+    # slicing the whole queued set let a few hundred still-pending jobs push
+    # a finished one past `limit` on every pass.
+    finished = (queued.filter(processing_job__status__in=['completed', 'failed', 'cancelled'])
+                .select_related('processing_job', 'document', 'company')
+                .order_by('processing_job__completed_at', 'id')[:limit])
+    outcomes['still_pending'] = queued.exclude(
+        processing_job__status__in=['completed', 'failed', 'cancelled']).count()
     to_finalize = []
-    for fd in pending:
+    for fd in finished:
         job = fd.processing_job
         if job.status == 'completed' and job.document_id:
             if fd.document_id != job.document_id:
@@ -747,8 +854,6 @@ def finalize_financial_documents_task(self, limit=200, dry_run=False):
                 fd.error_message = 'job completed without a document (company could not be resolved)'
                 fd.save(update_fields=['status', 'error_message', 'updated_at'])
             _count('job_no_document')
-        else:
-            _count('still_pending')
 
     # 2. Adopted documents (processed by hand, or linked without a job).
     adopted = (FinancialDocument.objects
@@ -791,22 +896,22 @@ def finalize_financial_documents_task(self, limit=200, dry_run=False):
 
 def requeue_financial_document(fd, user=None) -> Dict:
     """Queue (or re-queue) one catalogued document for the GPU."""
-    from .models import DocumentProcessingJob
-
     if len(fd.canonical_url) > MAX_JOB_URL_LENGTH:
         return {'error': f'URL exceeds the {MAX_JOB_URL_LENGTH}-character job limit; '
                          f'process it by hand from the Django admin batch-add'}
     job = fd.processing_job
     if job is None or job.status in ('failed', 'cancelled'):
-        job, created = DocumentProcessingJob.objects.get_or_create(
-            url=fd.canonical_url,
-            defaults={
-                'document_type': KIND_TO_JOB_TYPE.get(fd.doc_kind, 'financial_statement'),
-                'company_name': fd.company.name,
-                'status': 'pending',
-                'created_by': user,
-            },
-        )
+        # A fresh job produces a fresh Document. The previous one — if it was
+        # ours — goes, with its chunks and vectors, or the statements would be
+        # searchable twice. An adopted Document is only unlinked.
+        if fd.document_id:
+            _discard_document(fd)
+        job, created = _find_or_create_job(fd.canonical_url, {
+            'document_type': KIND_TO_JOB_TYPE.get(fd.doc_kind, 'financial_statement'),
+            'company_name': fd.company.name,
+            'status': 'pending',
+            'created_by': user,
+        })
         if not created and job.status in ('failed', 'cancelled'):
             job.status = 'pending'
             job.error_message = ''

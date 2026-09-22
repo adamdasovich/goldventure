@@ -30,10 +30,11 @@ What this module does, per company:
   4. Decide when to come back: the deadline for the next period's filing,
      with a backoff once that deadline has passed without a new document.
 
-The company website is the only source searched. SEDAR+ and EDGAR are not
-fetched (see docs/FINANCIAL_DOCUMENTS_PIPELINE.md for why and what a future
-source would need); a page that links only to SEDAR+ is recorded as such so
-it is not re-swept every night.
+The company website is the only source searched. SEDAR+ is not fetched (see
+docs/FINANCIAL_DOCUMENTS_PIPELINE.md for why); a page that links only to
+SEDAR+ is recorded as such so it is not re-swept every night. Issuers here
+are Canadian (TSX, TSX-V, CSE) reporting under NI 51-102 in Canadian dollars;
+the vocabulary is the Canadian one — financial statements, MD&A, AIF.
 """
 
 import asyncio
@@ -61,8 +62,18 @@ logger = logging.getLogger(__name__)
 # Calendar (NI 51-102, venture-issuer deadlines)
 # --------------------------------------------------------------------------
 
+# Venture issuers (TSX-V, CSE) get 120 / 60 days; a TSX-listed issuer is a
+# non-venture issuer with 90 / 45. Anything not on the TSX — including the
+# few foreign listings — is scheduled on the venture calendar, where late is
+# the safe error.
 ANNUAL_FILING_DAYS = 120
 INTERIM_FILING_DAYS = 60
+NON_VENTURE_ANNUAL_FILING_DAYS = 90
+NON_VENTURE_INTERIM_FILING_DAYS = 45
+
+
+def is_venture_issuer(exchange: Optional[str]) -> bool:
+    return (exchange or '').lower() != 'tsx'
 # Filed on SEDAR+ on the deadline does not mean posted to the website the same
 # day; the site is the only place searched.
 FILING_GRACE_DAYS = 10
@@ -117,11 +128,6 @@ _KIND_ANNUAL_REPORT = re.compile(r'annual\s+report(?!\s+on\s+form)', re.IGNORECA
 _KIND_AIF = re.compile(
     r'annual\s+information\s+form|(?<![a-z])aif(?![a-z])', re.IGNORECASE,
 )
-# US-style filings some dual-listed issuers post on their own site.
-_KIND_US_FORM = re.compile(
-    r'(?<![a-z0-9])(?:form\s+)?(?:10-?k|10-?q|20-?f|40-?f)(?![a-z0-9])', re.IGNORECASE,
-)
-
 _ANNUAL_HINT = re.compile(
     r'(?<![a-z])(?:annual|audited|year[\s-]+ended|years?\s+ended|fiscal\s+year|'
     r'fy\s?\d{2,4}|twelve\s+months|12\s+months|year[\s-]+end)(?![a-z])',
@@ -175,17 +181,39 @@ _DATE_DMY_SHORT = re.compile(
     rf'(?<!\d)(\d{{1,2}})[\s._-]*{_MONTH_NAME}[\s._-]*(\d{{2}})(?!\d)', re.IGNORECASE,
 )
 
+# Canadian interims are titled for the quarter AND the year to date — "three
+# and six months ended June 30" is Q2 — so the number that names the period
+# is the last one before "months ended".
 _MONTHS_ENDED = re.compile(
-    r'(?<![a-z])(three|six|nine|twelve|3|6|9|12)[\s-]+(?:and\s+\w+[\s-]+)?months?\s+end(?:ed|ing)',
+    r'(?<![a-z])(?:(?:three|six|nine|twelve|3|6|9|12)[\s-]+and[\s-]+)?'
+    r'(three|six|nine|twelve|3|6|9|12)[\s-]+months?\s+end(?:ed|ing)',
     re.IGNORECASE,
 )
 _YEAR_ENDED = re.compile(r'(?<![a-z])years?[\s-]+end(?:ed|ing)?(?![a-z])', re.IGNORECASE)
+# Quarter labels: with the year after, with the year before, spelled out,
+# and bare ("Financial Statements Q2" under a "2025" heading — the common
+# per-year table layout, where the year is read separately from the row).
 _QUARTER = re.compile(
-    r'(?<![a-z0-9])q([1-4])[\s._-]*(?:fy)?[\s._-]*((?:19|20)\d{2})(?!\d)|'
-    r'(?<!\d)((?:19|20)\d{2})[\s._-]*(?:fy)?[\s._-]*q([1-4])(?![a-z0-9])|'
-    r'(?<![a-z])(first|second|third|fourth)\s+quarter(?:\s+(?:of\s+)?(?:fiscal\s+)?((?:19|20)\d{2}))?',
+    r'(?<![a-z0-9])q(?P<qa>[1-4])[\s._-]*(?:fy)?[\s._-]*(?P<ya>(?:19|20)\d{2})(?!\d)|'
+    r'(?<!\d)(?P<yb>(?:19|20)\d{2})[\s._-]*(?:fy)?[\s._-]*q(?P<qb>[1-4])(?![a-z0-9])|'
+    r'(?<![a-z])(?P<qw>first|second|third|fourth)\s+quarter'
+    r'(?:\s+(?:of\s+)?(?:fiscal\s+)?(?P<yw>(?:19|20)\d{2}))?|'
+    r'(?<![a-z0-9])q(?P<qc>[1-4])(?![a-z0-9])',
     re.IGNORECASE,
 )
+
+
+def _quarter_and_year(m) -> Tuple[Optional[int], Optional[int]]:
+    g = m.groupdict()
+    if g.get('qa'):
+        return int(g['qa']), int(g['ya'])
+    if g.get('qb'):
+        return int(g['qb']), int(g['yb'])
+    if g.get('qw'):
+        return _WORD_TO_INT.get(g['qw'].lower()), int(g['yw']) if g.get('yw') else None
+    if g.get('qc'):
+        return int(g['qc']), None
+    return None, None
 _FISCAL_YEAR = re.compile(r'(?<![a-z0-9])(?:fy|fiscal)[\s._-]*((?:19|20)?\d{2})(?!\d)', re.IGNORECASE)
 _BARE_YEAR = re.compile(r'(?<![\d.])((?:19|20)\d{2})(?!\d|\.\d)')
 _WORD_TO_INT = {'three': 3, 'six': 6, 'nine': 9, 'twelve': 12,
@@ -216,25 +244,41 @@ def _plausible(d: Optional[date]) -> Optional[date]:
     return None
 
 
+def _is_month_end(d: date) -> bool:
+    return d.day == calendar.monthrange(d.year, d.month)[1]
+
+
+def _dates_in(text: str):
+    """Every plausible date in the text, in order of appearance."""
+    found = []
+    for m in _DATE_MDY.finditer(text):
+        found.append((m.start(), _plausible(_safe_date(
+            int(m.group(3)), _MONTHS.get(m.group(1).lower(), 0), int(m.group(2))))))
+    for m in _DATE_DMY.finditer(text):
+        found.append((m.start(), _plausible(_safe_date(
+            int(m.group(3)), _MONTHS.get(m.group(2).lower(), 0), int(m.group(1))))))
+    for m in _DATE_ISO.finditer(text):
+        found.append((m.start(), _plausible(_safe_date(
+            int(m.group(1)), int(m.group(2)), int(m.group(3))))))
+    for m in _DATE_DMY_SHORT.finditer(text):
+        found.append((m.start(), _plausible(_safe_date(
+            2000 + int(m.group(3)), _MONTHS.get(m.group(2).lower(), 0), int(m.group(1))))))
+    return [d for _, d in sorted(found, key=lambda t: t[0]) if d]
+
+
 def parse_period_end(text: str) -> Optional[date]:
-    """The most specific period-end date readable from text, or None."""
+    """
+    The first month-end date in the text, or None.
+
+    Reporting periods end on a month-end (NI 51-102 practice), so a
+    mid-month date in a row — the posting date, the date of the auditor's
+    report, an AGM date — is not a period end. Its year still reaches
+    parse_period through the bare-year fallback.
+    """
     if not text:
         return None
-    for m in _DATE_MDY.finditer(text):
-        d = _plausible(_safe_date(int(m.group(3)), _MONTHS.get(m.group(1).lower(), 0), int(m.group(2))))
-        if d:
-            return d
-    for m in _DATE_DMY.finditer(text):
-        d = _plausible(_safe_date(int(m.group(3)), _MONTHS.get(m.group(2).lower(), 0), int(m.group(1))))
-        if d:
-            return d
-    for m in _DATE_ISO.finditer(text):
-        d = _plausible(_safe_date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
-        if d:
-            return d
-    for m in _DATE_DMY_SHORT.finditer(text):
-        d = _plausible(_safe_date(2000 + int(m.group(3)), _MONTHS.get(m.group(2).lower(), 0), int(m.group(1))))
-        if d:
+    for d in _dates_in(text):
+        if _is_month_end(d):
             return d
     return None
 
@@ -260,19 +304,12 @@ def fiscal_position(period_end: date, fye_month: Optional[int]) -> Tuple[int, Op
     return fiscal_year, quarter
 
 
-def parse_period(text: str, fye_month: Optional[int] = None,
-                 fye_day: Optional[int] = None) -> Dict:
-    """
-    Read the period a filing covers out of link text, filename and context.
-
-    Returns {'period_end', 'fiscal_year', 'fiscal_quarter', 'inferred',
-    'reasons'}. fiscal_quarter is 1-3 for interims and 4 for annual. Each
-    field is None when the text does not say.
-    """
-    out = {'period_end': None, 'fiscal_year': None, 'fiscal_quarter': None,
-           'inferred': False, 'reasons': []}
+def _period_signals(text: str) -> Dict:
+    """What one string says about the period, before any combination."""
+    sig = {'period_end': None, 'quarter': None, 'year_from_quarter': None,
+           'fiscal_year_label': None, 'bare_year': None, 'reasons': []}
     if not text:
-        return out
+        return sig
     lowered = text.lower()
 
     months_ended = None
@@ -280,46 +317,79 @@ def parse_period(text: str, fye_month: Optional[int] = None,
     if m:
         token = m.group(1)
         months_ended = _WORD_TO_INT.get(token) or int(token)
-        out['reasons'].append(f'{months_ended} months ended')
+        sig['reasons'].append(f'{months_ended} months ended')
     elif _YEAR_ENDED.search(lowered):
         months_ended = 12
-        out['reasons'].append('year ended')
+        sig['reasons'].append('year ended')
 
     period_end = parse_period_end(text)
     if period_end:
-        out['period_end'] = period_end
-        out['reasons'].append(f'period end {period_end.isoformat()}')
+        sig['period_end'] = period_end
+        sig['reasons'].append(f'period end {period_end.isoformat()}')
 
-    quarter = None
-    year_from_quarter = None
     # First quarter label whose year is plausible; failing that, the first
     # label with its year discarded — '1911-FS-Q1-31Mar26' is still Q1.
-    matches = list(_QUARTER.finditer(lowered))
-    qm = next((m for m in matches
-               if _year_ok(int(m.group(2) or m.group(3) or m.group(6) or 0) or None)),
-              matches[0] if matches else None)
-    if qm:
-        if qm.group(1):
-            quarter, year_from_quarter = int(qm.group(1)), int(qm.group(2))
-        elif qm.group(4):
-            quarter, year_from_quarter = int(qm.group(4)), int(qm.group(3))
-        else:
-            quarter = _WORD_TO_INT.get(qm.group(5))
-            year_from_quarter = int(qm.group(6)) if qm.group(6) else None
-        if not _year_ok(year_from_quarter):
-            year_from_quarter = None
-        out['reasons'].append(f'quarter label Q{quarter}')
+    parsed = [_quarter_and_year(m) for m in _QUARTER.finditer(lowered)]
+    parsed = [(q, y) for q, y in parsed if q]
+    with_year = [(q, y) for q, y in parsed if y and _year_ok(y)]
+    if with_year:
+        sig['quarter'], sig['year_from_quarter'] = with_year[0]
+    elif parsed:
+        sig['quarter'] = parsed[0][0]
+    if sig['quarter']:
+        sig['reasons'].append(f"quarter label Q{sig['quarter']}")
     if months_ended:
-        quarter = 4 if months_ended == 12 else months_ended // 3
+        sig['quarter'] = 4 if months_ended == 12 else months_ended // 3
 
-    fiscal_year = None
     for fm in _FISCAL_YEAR.finditer(lowered):
         y = int(fm.group(1))
         y = y if y > 100 else 2000 + y
         if _year_ok(y):
-            fiscal_year = y
-            out['reasons'].append(f'fiscal year label {fiscal_year}')
+            sig['fiscal_year_label'] = y
+            sig['reasons'].append(f'fiscal year label {y}')
             break
+
+    sig['bare_year'] = next((int(m.group(1)) for m in _BARE_YEAR.finditer(lowered)
+                             if _year_ok(int(m.group(1)))), None)
+    return sig
+
+
+def parse_period(text: str, fye_month: Optional[int] = None,
+                 fye_day: Optional[int] = None, context: str = '') -> Dict:
+    """
+    Read the period a filing covers out of link text and filename, filling
+    what they leave out from the row/heading context.
+
+    The link says what the document is; the row it sits in often says when
+    ("2025" as a table heading over "Financial Statements Q2"). Each signal
+    — month-end date, quarter, year — is taken from the link first and from
+    the context only where the link is silent, then combined once.
+
+    Returns {'period_end', 'fiscal_year', 'fiscal_quarter', 'inferred',
+    'reasons'}. fiscal_quarter is 1-3 for interims and 4 for annual. Each
+    field is None when neither text says.
+    """
+    out = {'period_end': None, 'fiscal_year': None, 'fiscal_quarter': None,
+           'inferred': False, 'reasons': []}
+    own = _period_signals(text)
+    ctx = _period_signals(context) if context else _period_signals('')
+
+    def pick(key):
+        if own[key] is not None:
+            return own[key]
+        if ctx[key] is not None:
+            if 'from context' not in out['reasons']:
+                out['reasons'].append('from context')
+            return ctx[key]
+        return None
+
+    out['reasons'].extend(own['reasons'])
+    period_end = pick('period_end')
+    quarter = pick('quarter')
+    year_from_quarter = own['year_from_quarter'] if own['quarter'] else ctx['year_from_quarter']
+    fiscal_year = pick('fiscal_year_label')
+    if period_end:
+        out['period_end'] = period_end
 
     if period_end:
         fy, q_from_date = fiscal_position(period_end, fye_month)
@@ -339,8 +409,7 @@ def parse_period(text: str, fye_month: Optional[int] = None,
         if fiscal_year is None:
             fiscal_year = year_from_quarter
         if fiscal_year is None:
-            fiscal_year = next((int(m.group(1)) for m in _BARE_YEAR.finditer(lowered)
-                                if _year_ok(int(m.group(1)))), None)
+            fiscal_year = pick('bare_year')
             if fiscal_year:
                 out['reasons'].append(f'year {fiscal_year}')
         # Derive the period end from a quarter label plus the year-end.
@@ -353,6 +422,8 @@ def parse_period(text: str, fye_month: Optional[int] = None,
 
     out['fiscal_year'] = fiscal_year
     out['fiscal_quarter'] = quarter
+    if ctx['reasons'] and 'from context' in out['reasons']:
+        out['reasons'].extend(r for r in ctx['reasons'] if r not in out['reasons'])
     return out
 
 
@@ -386,9 +457,8 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     has_mda = _hit(_KIND_MDA, own, own_norm)
     has_ar = _hit(_KIND_ANNUAL_REPORT, own, own_norm)
     has_aif = _hit(_KIND_AIF, own, own_norm)
-    has_us = _hit(_KIND_US_FORM, own, own_norm)
     from_context = False
-    if not (has_fs or has_mda or has_ar or has_aif or has_us):
+    if not (has_fs or has_mda or has_ar or has_aif):
         has_fs = _hit(_KIND_FS, context, ctx_norm)
         has_mda = _hit(_KIND_MDA, context, ctx_norm)
         has_ar = _hit(_KIND_ANNUAL_REPORT, context, ctx_norm)
@@ -400,13 +470,7 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     interim_hint = _hit(_INTERIM_HINT, own, own_norm) or (not annual_hint
                                                              and _hit(_INTERIM_HINT, context, ctx_norm))
 
-    period = parse_period(own, fye_month, fye_day)
-    if not period['period_end'] and not period['fiscal_quarter']:
-        ctx_period = parse_period(context, fye_month, fye_day)
-        if ctx_period['period_end'] or ctx_period['fiscal_quarter'] or (
-                ctx_period['fiscal_year'] and not period['fiscal_year']):
-            period = ctx_period
-            period['reasons'] = ['from context'] + period['reasons']
+    period = parse_period(own, fye_month, fye_day, context=context)
 
     quarter = period['fiscal_quarter']
     if quarter == 4:
@@ -417,7 +481,7 @@ def classify_candidate(link_text: str, url: str, context: str = '',
         is_annual = True
     elif interim_hint:
         is_annual = False
-    elif has_ar or has_aif or has_us and 'k' in own_norm:
+    elif has_ar or has_aif:
         is_annual = True
     elif period['period_end'] and fye_month and period['period_end'].month == fye_month:
         is_annual = True
@@ -443,9 +507,6 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     elif has_aif:
         kind = 'aif'
         is_annual = True
-    elif has_us:
-        kind = 'annual_fs' if re.search(r'10-?k|20-?f|40-?f', own_norm) else 'interim_fs'
-        reasons.append('US form')
     else:
         kind = None
 
@@ -535,7 +596,8 @@ def extract_financial_candidates(html: str, base_url: str) -> Dict:
 
     Returns {'candidates': [...], 'external_filing_links': n}. A candidate
     is {'url', 'text', 'context', 'source_page', 'is_pdf'}. Links to SEDAR+
-    or EDGAR are counted, not returned: this hunter does not fetch them, but
+    (or another filing system) are counted, not returned: this hunter does
+    not fetch them, but
     the count tells the scheduler the page is a pointer rather than a
     catalogue.
     """
@@ -838,15 +900,19 @@ def next_period_end(latest: date, fye_month: Optional[int]) -> date:
     return month_end(y, m)
 
 
-def filing_deadline(period_end: date, fye_month: Optional[int]) -> date:
+def filing_deadline(period_end: date, fye_month: Optional[int], venture: bool = True) -> date:
     is_annual = bool(fye_month) and period_end.month == fye_month
-    days = ANNUAL_FILING_DAYS if is_annual else INTERIM_FILING_DAYS
+    if venture:
+        days = ANNUAL_FILING_DAYS if is_annual else INTERIM_FILING_DAYS
+    else:
+        days = NON_VENTURE_ANNUAL_FILING_DAYS if is_annual else NON_VENTURE_INTERIM_FILING_DAYS
     return period_end + timedelta(days=days + FILING_GRACE_DAYS)
 
 
 def schedule_next_visit(now_date: date, latest_period_end: Optional[date],
                         fye_month: Optional[int], found_new: bool,
-                        misses: int) -> Tuple[date, Optional[date], Optional[date], int, bool]:
+                        misses: int, venture: bool = True,
+                        ) -> Tuple[date, Optional[date], Optional[date], int, bool]:
     """
     When to visit again.
 
@@ -859,13 +925,13 @@ def schedule_next_visit(now_date: date, latest_period_end: Optional[date],
         return now_date + timedelta(days=ROUTINE_RECRAWL_DAYS), None, None, 0, False
 
     awaiting = next_period_end(latest_period_end, fye_month)
-    deadline = filing_deadline(awaiting, fye_month)
+    deadline = filing_deadline(awaiting, fye_month, venture)
     # Skip periods whose deadline is long past: a company we first catalogue
     # in 2026 with a latest FY2024 statement should wait for the *current*
     # quarter, not backoff over every quarter it never posted.
     while deadline < now_date - timedelta(days=MISS_BACKOFF_DAYS[-1]):
         awaiting = next_period_end(awaiting, fye_month)
-        deadline = filing_deadline(awaiting, fye_month)
+        deadline = filing_deadline(awaiting, fye_month, venture)
 
     if found_new:
         misses = 0
@@ -879,7 +945,7 @@ def schedule_next_visit(now_date: date, latest_period_end: Optional[date],
         if misses >= MAX_MISSES:
             # Give up on this period; wait for the next one.
             awaiting = next_period_end(awaiting, fye_month)
-            deadline = filing_deadline(awaiting, fye_month)
+            deadline = filing_deadline(awaiting, fye_month, venture)
             next_visit = deadline
             misses = 0
             exhausted = True

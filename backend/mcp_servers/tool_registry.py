@@ -204,7 +204,7 @@ class ToolRegistry:
         self._register_metadata("reports_financials_list", ToolCategory.FINANCIAL,
             "List a company's annual reports, financial statements and MD&A by fiscal period",
             ["financial statements", "annual report", "quarterly", "MD&A", "MDA",
-             "10-K", "filings", "fiscal year", "quarter", "period", "list", "which periods"])
+             "filings", "SEDAR", "fiscal year", "quarter", "period", "list", "which periods"])
 
         self._register_metadata("reports_financials_search", ToolCategory.FINANCIAL,
             "Semantic search inside financial statements and MD&A, scoped to a statement section",

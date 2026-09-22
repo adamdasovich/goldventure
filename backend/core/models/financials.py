@@ -44,20 +44,6 @@ FINANCIAL_JOB_TYPES = ['financial_statement', 'mda', 'annual_report']
 # DocumentProcessingJob.url and Document.file_url are varchar(500).
 MAX_JOB_URL_LENGTH = 500
 
-# DocumentProcessingJob.document_type values this pipeline queues. The GPU
-# worker and orchestrator carry their own copies (the droplet has no Django);
-# everything on the main server imports this one.
-FINANCIAL_JOB_TYPES = ['financial_statement', 'mda', 'annual_report']
-# DocumentProcessingJob.url and Document.file_url are varchar(500).
-MAX_JOB_URL_LENGTH = 500
-
-# DocumentProcessingJob.document_type values this pipeline queues. The GPU
-# worker and orchestrator carry their own copies (the droplet has no Django);
-# everything on the main server imports this one.
-FINANCIAL_JOB_TYPES = ['financial_statement', 'mda', 'annual_report']
-# DocumentProcessingJob.url and Document.file_url are varchar(500).
-MAX_JOB_URL_LENGTH = 500
-
 
 class FinancialDocument(models.Model):
     """One financial filing (a PDF) found on a company's website."""
@@ -194,7 +180,7 @@ class FinancialHuntState(models.Model):
     #   pending     never visited
     #   active      a financials page is known and yields documents
     #   no_page     no financial-reports page could be found on the site
-    #   sedar_only  the page exists but every link points at SEDAR+/EDGAR,
+    #   sedar_only  the page exists but every link points at SEDAR+,
     #               which this hunter does not fetch
     #   exhausted   repeated visits found nothing new past the filing deadline
     #   disabled    switched off by a superuser

@@ -39,7 +39,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         from core.resource_guard import check_headroom, snapshot
-        from core.tasks_financials import pipeline_config
+        from core.tasks_financials import due_hunt_states, pipeline_config
 
         now = timezone.now()
         self._table('Catalogue by status', sorted(
@@ -52,7 +52,7 @@ class Command(BaseCommand):
 
         self._table('Hunt states', sorted(
             FinancialHuntState.objects.values_list('hunt_status').annotate(n=Count('id'))))
-        due = FinancialHuntState.objects.filter(next_crawl_at__lte=now).exclude(hunt_status='disabled').count()
+        due = due_hunt_states(now).count()
         self.stdout.write(f'  due now: {due}')
 
         self._table('GPU jobs (financial types)', sorted(

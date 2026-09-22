@@ -104,7 +104,8 @@ def year_end_conflict_flags(rows: Iterable, fye_month: Optional[int]) -> Dict[in
     if not fye_month:
         return out
     for r in rows:
-        if r.doc_kind in ANNUAL_KINDS and r.period_end and not r.period_end_inferred \
+        # An AIF or glossy annual report carries a filing date, not a period end.
+        if r.doc_kind in ('annual_fs', 'annual_mda') and r.period_end and not r.period_end_inferred \
                 and r.period_end.month != fye_month:
             out[r.id] = ['year_end_conflict']
     return out

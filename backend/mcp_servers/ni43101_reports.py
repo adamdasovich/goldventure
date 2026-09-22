@@ -873,7 +873,11 @@ class NI43101ReportsServer(BaseMCPServer):
 
         doc_ids = {m.get("document_id") for _, m, _ in hits if m.get("document_id")}
         visible = {d.id: d for d in self._visible_documents().filter(id__in=doc_ids).select_related("company")}
-        fins = {f.document_id: f for f in FinancialDocument.objects.filter(document_id__in=doc_ids)}
+        # Only filings the catalogue still stands behind: a row rejected after
+        # processing keeps its vectors until the cleanup runs, and the list
+        # tool already hides it.
+        fins = {f.document_id: f for f in FinancialDocument.objects.filter(
+            document_id__in=doc_ids, status='processed')}
 
         results: List[Dict] = []
         for text, meta, dist in hits:
@@ -881,6 +885,8 @@ class NI43101ReportsServer(BaseMCPServer):
             if doc is None:
                 continue
             fd = fins.get(doc.id)
+            if fd is None:
+                continue
             if fd and fd.period_end:
                 if period_from and fd.period_end < period_from:
                     continue

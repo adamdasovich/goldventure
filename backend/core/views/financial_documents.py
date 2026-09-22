@@ -129,7 +129,7 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
         if not request.user.is_superuser:
             return self._denied()
         from core.resource_guard import check_headroom, snapshot
-        from core.tasks_financials import pipeline_config
+        from core.tasks_financials import due_hunt_states, pipeline_config
 
         now = timezone.now()
         by_status = dict(FinancialDocument.objects.values_list('status').annotate(n=Count('id')))
@@ -138,7 +138,7 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
             .values_list('doc_kind').annotate(n=Count('id'))
         )
         hunt = dict(FinancialHuntState.objects.values_list('hunt_status').annotate(n=Count('id')))
-        due = FinancialHuntState.objects.filter(next_crawl_at__lte=now).exclude(hunt_status='disabled').count()
+        due = due_hunt_states(now).count()
         jobs = dict(
             DocumentProcessingJob.objects
             .filter(document_type__in=FINANCIAL_JOB_TYPES)
@@ -179,7 +179,8 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
         if hunt_status:
             qs = qs.filter(hunt_status=hunt_status)
         if request.query_params.get('due') == '1':
-            qs = qs.filter(next_crawl_at__lte=timezone.now())
+            from core.tasks_financials import due_hunt_states
+            qs = qs.filter(id__in=due_hunt_states(timezone.now()).values('id'))
         search = request.query_params.get('q')
         if search:
             qs = qs.filter(company__name__icontains=search)

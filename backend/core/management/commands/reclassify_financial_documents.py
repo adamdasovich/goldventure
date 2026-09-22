@@ -28,6 +28,11 @@ from core.financial_quirks import (
     candidate_flags, duplicate_period_flags, merge_flags, needs_review, year_end_conflict_flags,
 )
 from core.models import Company, FinancialDocument, FinancialHuntState
+from core.tasks_financials import (
+    AUTO_ARCHIVE_PREFIXES, KIND_TO_DOCUMENT_TYPE, archive_reason, backfill_cutoff_for,
+    pipeline_config,
+)
+from django.utils import timezone
 from mcp_servers.financial_hunter import classify_candidate
 
 FIELDS = ('doc_kind', 'fiscal_year', 'fiscal_quarter', 'period_end', 'period_end_inferred', 'includes_mda')
@@ -67,7 +72,11 @@ class Command(BaseCommand):
         for r in rows:
             by_company[r.company_id].append(r)
 
+        cfg = pipeline_config()
+        cutoff = backfill_cutoff_for(timezone.localdate(), cfg)
         changed, flag_changes, to_reindex = [], 0, []
+        status_changes = 0
+        dirty = set()
         for company_id, company_rows in by_company.items():
             state = states.get(company_id)
             fye_m = state.fiscal_year_end_month if state else None
@@ -94,6 +103,7 @@ class Command(BaseCommand):
                 diffs = {f: (before[f], after[f]) for f in FIELDS if before[f] != after[f]}
                 if diffs:
                     changed.append((r, diffs))
+                    dirty.add(r.id)
                     for f, (a, b) in diffs.items():
                         setattr(r, f, b)
                     r.classification_score = verdict['score']
@@ -101,6 +111,22 @@ class Command(BaseCommand):
                     self.stdout.write(
                         f"  #{r.id:<6} {r.company.name[:28]:<28} "
                         + ', '.join(f'{f}: {a} -> {b}' for f, (a, b) in diffs.items()))
+                # A row archived (or not) on the old reading is re-decided on
+                # the new one, so a filing archived as 'fiscal 1911' comes back
+                # once it reads as 2021. Human archives (URL too long, size)
+                # are left alone.
+                reason = archive_reason(r, cfg, cutoff)
+                if r.status == 'discovered' and reason:
+                    r.status, r.error_message = 'archived', reason
+                    status_changes += 1
+                    dirty.add(r.id)
+                    self.stdout.write(f"  #{r.id:<6} status: discovered -> archived ({reason})")
+                elif r.status == 'archived' and not reason \
+                        and r.error_message.startswith(AUTO_ARCHIVE_PREFIXES):
+                    r.status, r.error_message = 'discovered', ''
+                    status_changes += 1
+                    dirty.add(r.id)
+                    self.stdout.write(f"  #{r.id:<6} status: archived -> discovered (will queue on the next visit)")
 
             # Flags are a per-company computation (duplicates, year-end).
             per_row = candidate_flags  # alias for readability
@@ -119,32 +145,38 @@ class Command(BaseCommand):
                 )
                 if flags != list(r.review_flags or []):
                     flag_changes += 1
+                    dirty.add(r.id)
                     r.review_flags = flags
                     r.needs_review = needs_review(flags)
 
         self.stdout.write(self.style.MIGRATE_HEADING(
-            f'{len(rows)} row(s) replayed: {len(changed)} field change(s), {flag_changes} flag change(s)'))
+            f'{len(rows)} row(s) replayed: {len(changed)} field change(s), '
+            f'{status_changes} status change(s), {flag_changes} flag change(s)'))
         if not opts['apply']:
             self.stdout.write(self.style.NOTICE('Dry run — pass --apply to write.'))
             return
 
         kind_changed = {r.id for r, diffs in changed if 'doc_kind' in diffs}
+        field_changed = {r.id for r, _ in changed}
         with transaction.atomic():
             for r in rows:
+                if r.id not in dirty:
+                    continue
                 r.save(update_fields=list(FIELDS) + [
                     'classification_score', 'classification_reasons', 'review_flags',
-                    'needs_review', 'updated_at'])
-                if r.status == 'processed' and r.document_id:
+                    'needs_review', 'status', 'error_message', 'updated_at'])
+                if r.status == 'processed' and r.document_id and r.id in field_changed:
                     doc = r.document
                     doc.title = r.display_title()[:300]
+                    doc.document_type = KIND_TO_DOCUMENT_TYPE.get(r.doc_kind, doc.document_type)
                     if r.period_end:
                         doc.document_date = r.period_end
-                    doc.save(update_fields=['title', 'document_date', 'updated_at'])
+                    doc.save(update_fields=['title', 'document_type', 'document_date', 'updated_at'])
                     to_reindex.append(r)
                 if r.status == 'queued' and r.id in kind_changed:
                     self.stdout.write(self.style.WARNING(
                         f"  #{r.id}: kind changed while a GPU job is queued; the job type is unchanged"))
-        self.stdout.write(self.style.SUCCESS('Applied.'))
+        self.stdout.write(self.style.SUCCESS(f'Applied: {len(dirty)} row(s) written.'))
 
         if opts['reindex'] and to_reindex:
             from core.chroma_payload import build_document_payload, load_financial_context

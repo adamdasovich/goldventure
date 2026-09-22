@@ -32,7 +32,7 @@ Source is the company website only, as with technical reports. SEDAR+ is not
 fetched: it has no public API, its Pega front end needs a session and a
 browser per query, and its terms restrict automated access. Sites that only
 link to SEDAR+ are recorded as `sedar_only` and re-checked every 120 days. See
-§10 for what an EDGAR/SEDAR+ source would need.
+§10.
 
 ---
 
@@ -167,8 +167,14 @@ Every chunk: `document_id`, `chunk_index`, `company`, `company_id`,
 2. **Year-end is learned**, not assumed: the modal month/day of the annual
    statements found. Quarter labels ("Q2 2026") resolve to a `period_end`
    only once a year-end is known; the row is re-resolved on the next visit.
-3. **Next visit** = deadline of the period after the latest one found
-   (`period_end + 60 + 10` days for interims, `+ 120 + 10` for the annual).
+3. **Next visit** = deadline of the period after the latest one found.
+   Venture issuers (TSX-V, CSE, and anything not on the TSX): `period_end +
+   60 + 10` days for interims, `+ 120 + 10` for the annual. TSX-listed
+   (non-venture) issuers: `+ 45 + 10` and `+ 90 + 10`, from `Company.exchange`.
+   Only statements and MD&A advance the calendar or teach the year-end; an
+   AIF or glossy annual report carries a filing date, not a period end, and a
+   mid-month date in a row (posting date, auditor's report date) is never
+   read as a period end.
    Past the deadline with nothing new: backoff 3, 7, 14, 21, 30, 45 days, then
    `exhausted` for that period and the schedule rolls to the next one. Every
    active company is revisited at least every 90 days regardless.
@@ -441,7 +447,9 @@ passes (or `core/financial_sections.py` for section flags, checked with
 
 **Replay.** `manage.py reclassify_financial_documents [--company-name X] [--all]`
 re-runs the classifier over the stored rows without a crawl and shows every
-field that would change; `--apply` writes it, recomputes the flags, and updates
+field that would change; `--apply` writes only the rows that changed,
+recomputes the flags, re-decides `archived` versus `discovered` (a filing
+archived on a misparse comes back and queues on the next visit), and updates
 processed Documents' title and date; `--reindex` pushes the corrected period
 metadata into ChromaDB. A kind change on a row whose GPU job is already
 queued is reported, not re-queued. For section-side fixes, rerun
@@ -457,9 +465,7 @@ dated annual statement), `hunt_status=disabled`.
 ## 10. Known limitations / next steps
 
 - **Website-only source.** Companies that post nothing beyond a SEDAR+ link
-  are not covered. An EDGAR source for dual-listed issuers is feasible
-  (documented JSON API, `User-Agent` required, CIK per company needed on
-  `Company`); SEDAR+ is not.
+  are not covered; SEDAR+ itself offers no supported programmatic access.
 - **Off-domain hosting.** PDFs on IR platforms outside the worker allowlist
   patterns fail at download. Extending `ALLOWED_HOST_PATTERNS` is a security
   decision, not a pipeline one.

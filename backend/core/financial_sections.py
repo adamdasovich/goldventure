@@ -127,6 +127,11 @@ _MDA_PATTERNS: List[Tuple[str, re.Pattern]] = [
 ]
 
 _FRONT_MATTER = re.compile(r'table\s+of\s+contents|^\s*contents\s*$|^\s*index\s*$', re.IGNORECASE)
+# Where a heading's title ends and its period qualifier begins.
+_QUALIFIER_SPLIT = re.compile(
+    r'\s+[-–—:]\s+|\s*\(|\s+(?:as\s+at|as\s+of|for\s+the|ended|ending|at)\s+(?=\w)',
+    re.IGNORECASE,
+)
 
 # A numbered note title: '12. Related party transactions', '3 - Exploration'.
 _NOTE_HEADING = re.compile(r'^\s*(?:#{1,6}\s*)?(\d{1,2})\s*[.:\-–)]\s*([A-Za-z][^\n]{2,120})$')
@@ -206,10 +211,16 @@ def classify_heading(heading: str, in_statements: bool = False) -> Optional[Tupl
     if h.endswith('.') and not re.match(r'^\d{1,2}\.', h):
         return None
     body = re.sub(r'^\s*\d{1,2}(?:\.\d{1,2})?\s*[.:\-–)]?\s*', '', h)
-    if any(ch.isdigit() for ch in body):
+    # MD&A headings routinely carry a period qualifier — 'Results of
+    # Operations – Three Months Ended June 30, 2026', 'Outstanding Share Data
+    # as at August 28, 2026', 'Selected Quarterly Information (Q2 2026)'.
+    # Judge the title before the qualifier; digits there ('Cash of $1,234,567
+    # at June 30') mean a line item, not a heading.
+    title = _QUALIFIER_SPLIT.split(body, 1)[0].strip()
+    if not title or any(ch.isdigit() for ch in title):
         return None
     for section_type, pattern in _MDA_PATTERNS:
-        if pattern.search(body.lower()):
+        if pattern.search(title.lower()):
             return section_type, h
     return None
 

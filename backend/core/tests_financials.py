@@ -74,6 +74,26 @@ class PeriodParsingTests(SimpleTestCase):
         p = parse_period('Financial Statements Year End 1911-FS-YE-2025.pdf')
         self.assertEqual((p['fiscal_year'], p['fiscal_quarter']), (2025, 4))
 
+    def test_three_and_six_months_is_q2(self):
+        p = parse_period('Condensed Interim Consolidated Financial Statements for the three and six '
+                         'months ended June 30, 2026', fye_month=12)
+        self.assertEqual((p['period_end'], p['fiscal_quarter']), (date(2026, 6, 30), 2))
+        p = parse_period('three and nine months ended September 30, 2026')
+        self.assertEqual(p['fiscal_quarter'], 3)
+
+    def test_bare_quarter_label_with_year_elsewhere(self):
+        v = classify_candidate('Financial Statements Q2', 'https://x.com/files/FS.pdf',
+                               context='2025 | Financial Statements Q2', fye_month=12)
+        self.assertEqual((v['fiscal_quarter'], v['fiscal_year'], v['period_end']),
+                         (2, 2025, date(2025, 6, 30)))
+
+    def test_mid_month_date_is_not_a_period_end(self):
+        self.assertIsNone(parse_period_end('posted May 29, 2026'))
+        self.assertEqual(parse_period_end('May 29, 2026 | for the period ended March 31, 2026'),
+                         date(2026, 3, 31))
+        p = parse_period('Financial Statements May 29, 2026')
+        self.assertEqual((p['period_end'], p['fiscal_year']), (None, 2026))
+
     def test_fiscal_position_named_for_year_end_calendar_year(self):
         self.assertEqual(fiscal_position(date(2025, 12, 31), 9), (2026, 1))
         self.assertEqual(fiscal_position(date(2026, 9, 30), 9), (2026, 4))
@@ -279,6 +299,17 @@ class ScheduleTests(SimpleTestCase):
         self.assertEqual(misses, 0)
         self.assertEqual(awaiting, date(2026, 9, 30))
 
+    def test_tsx_issuer_files_sooner(self):
+        _, awaiting, deadline, _, _ = schedule_next_visit(
+            date(2026, 9, 22), date(2026, 6, 30), 12, found_new=True, misses=0, venture=False)
+        self.assertEqual(awaiting, date(2026, 9, 30))
+        self.assertEqual(deadline, date(2026, 11, 24))   # 45 + 10 grace days
+        from mcp_servers.financial_hunter import is_venture_issuer
+        self.assertFalse(is_venture_issuer('tsx'))
+        self.assertTrue(is_venture_issuer('tsxv'))
+        self.assertTrue(is_venture_issuer('cse'))
+        self.assertTrue(is_venture_issuer(''))
+
     def test_never_later_than_routine_recrawl(self):
         nxt, *_ = schedule_next_visit(date(2026, 9, 22), None, None, found_new=False, misses=0)
         self.assertEqual(nxt, date(2026, 12, 21))
@@ -333,6 +364,14 @@ class SectionClassifierTests(SimpleTestCase):
         ranges = classify_chunks(legacy, 'annual_fs')
         self.assertEqual(ranges[0]['section_type'], 'balance_sheet')
         self.assertEqual(ranges[0]['heading'], 'Consolidated Statements of Financial Position')
+
+    def test_period_qualified_headings(self):
+        self.assertEqual(classify_heading('Results of Operations – Three Months Ended June 30, 2026')[0],
+                         'mda_results')
+        self.assertEqual(classify_heading('Outstanding Share Data as at August 28, 2026')[0],
+                         'mda_share_data')
+        self.assertEqual(classify_heading('Selected Quarterly Information (Q2 2026)')[0], 'mda_results')
+        self.assertIsNone(classify_heading('Net loss of $900,000 for the period'))
 
     def test_heading_rules(self):
         self.assertEqual(classify_heading('4. Liquidity')[0], 'mda_liquidity')
