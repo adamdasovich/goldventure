@@ -10,6 +10,7 @@ import {
   fetchReleaseFeed,
   filterByFacet,
 } from "@/lib/newsFeed";
+import RefreshButton from "./RefreshButton";
 import ReleaseList, { fmtDate, typeSentence } from "./ReleaseList";
 
 /**
@@ -173,7 +174,17 @@ export default async function NewsPage() {
         </div>
 
         <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 flex flex-col gap-12">
-          <ReleaseList releases={releases} />
+          <div>
+            {/* Same count-and-refresh row as the homepage feed. */}
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-sm text-slate-400">
+                {releases.length} release{releases.length === 1 ? "" : "s"} from
+                the last {FEED_DAYS} days
+              </span>
+              <RefreshButton />
+            </div>
+            <ReleaseList releases={releases} />
+          </div>
 
           <section id="related">
             <h2 className="text-2xl font-bold text-gold-400 mb-4">Related</h2>
