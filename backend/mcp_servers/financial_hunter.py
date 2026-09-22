@@ -179,7 +179,7 @@ _MONTHS_ENDED = re.compile(
     r'(?<![a-z])(three|six|nine|twelve|3|6|9|12)[\s-]+(?:and\s+\w+[\s-]+)?months?\s+end(?:ed|ing)',
     re.IGNORECASE,
 )
-_YEAR_ENDED = re.compile(r'(?<![a-z])years?\s+end(?:ed|ing)', re.IGNORECASE)
+_YEAR_ENDED = re.compile(r'(?<![a-z])years?[\s-]+end(?:ed|ing)?(?![a-z])', re.IGNORECASE)
 _QUARTER = re.compile(
     r'(?<![a-z0-9])q([1-4])[\s._-]*(?:fy)?[\s._-]*((?:19|20)\d{2})(?!\d)|'
     r'(?<!\d)((?:19|20)\d{2})[\s._-]*(?:fy)?[\s._-]*q([1-4])(?![a-z0-9])|'
@@ -187,7 +187,7 @@ _QUARTER = re.compile(
     re.IGNORECASE,
 )
 _FISCAL_YEAR = re.compile(r'(?<![a-z0-9])(?:fy|fiscal)[\s._-]*((?:19|20)?\d{2})(?!\d)', re.IGNORECASE)
-_BARE_YEAR = re.compile(r'(?<![\d.])((?:19|20)\d{2})(?![\d.])')
+_BARE_YEAR = re.compile(r'(?<![\d.])((?:19|20)\d{2})(?!\d|\.\d)')
 _WORD_TO_INT = {'three': 3, 'six': 6, 'nine': 9, 'twelve': 12,
                 'first': 1, 'second': 2, 'third': 3, 'fourth': 4}
 
@@ -292,8 +292,12 @@ def parse_period(text: str, fye_month: Optional[int] = None,
 
     quarter = None
     year_from_quarter = None
-    qm = next((m for m in _QUARTER.finditer(lowered)
-               if _year_ok(int(m.group(2) or m.group(3) or m.group(6) or 0) or None)), None)
+    # First quarter label whose year is plausible; failing that, the first
+    # label with its year discarded — '1911-FS-Q1-31Mar26' is still Q1.
+    matches = list(_QUARTER.finditer(lowered))
+    qm = next((m for m in matches
+               if _year_ok(int(m.group(2) or m.group(3) or m.group(6) or 0) or None)),
+              matches[0] if matches else None)
     if qm:
         if qm.group(1):
             quarter, year_from_quarter = int(qm.group(1)), int(qm.group(2))
@@ -302,6 +306,8 @@ def parse_period(text: str, fye_month: Optional[int] = None,
         else:
             quarter = _WORD_TO_INT.get(qm.group(5))
             year_from_quarter = int(qm.group(6)) if qm.group(6) else None
+        if not _year_ok(year_from_quarter):
+            year_from_quarter = None
         out['reasons'].append(f'quarter label Q{quarter}')
     if months_ended:
         quarter = 4 if months_ended == 12 else months_ended // 3
