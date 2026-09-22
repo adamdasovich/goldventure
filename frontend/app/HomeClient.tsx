@@ -132,10 +132,10 @@ export default function HomeClient({
               Junior mining research, in minutes
             </h1>
             <Link
-              href="/platform"
+              href="/news"
               className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
             >
-              Explore the full platform map →
+              Recent Company News →
             </Link>
           </div>
         </div>
@@ -152,6 +152,14 @@ export default function HomeClient({
       >
         <div className="max-w-5xl mx-auto">
           <PlatformMap stats={stats} />
+          <div className="mt-6 flex justify-center">
+            <Link
+              href="/platform"
+              className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
+            >
+              Explore the full platform map →
+            </Link>
+          </div>
         </div>
       </section>
 
