@@ -10,6 +10,9 @@ import {
   fetchReleaseFeed,
   filterByFacet,
 } from "@/lib/newsFeed";
+import CompanyReleaseSearch, {
+  type CompanyIndexEntry,
+} from "./CompanyReleaseSearch";
 import RefreshButton from "./RefreshButton";
 import ReleaseList, { fmtDate, typeSentence } from "./ReleaseList";
 
@@ -84,6 +87,28 @@ export default async function NewsPage() {
     facet,
     count: wide ? filterByFacet(wide.releases, facet).length : 0,
   })).filter(({ count }) => commodityPageIndexable(count));
+
+  // One row per company with a release in the 30-day window, for the
+  // by-company search. Names and tickers only; the releases are fetched
+  // on selection (see CompanyReleaseSearch).
+  const companyIndex = new Map<number, CompanyIndexEntry>();
+  for (const r of wide?.releases ?? []) {
+    const c = r.company;
+    const entry = companyIndex.get(c.id);
+    if (entry) entry.count += 1;
+    else
+      companyIndex.set(c.id, {
+        id: c.id,
+        name: c.name,
+        slug: c.slug ?? null,
+        ticker_symbol: c.ticker_symbol ?? null,
+        exchange: c.exchange ?? null,
+        count: 1,
+      });
+  }
+  const companies = Array.from(companyIndex.values()).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
 
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",
@@ -168,6 +193,19 @@ export default async function NewsPage() {
                     </Link>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {companies.length > 0 && (
+              <div className="mt-6">
+                <p className="text-xs uppercase tracking-wide text-slate-500 mb-2">
+                  By company, past {COMMODITY_FEED_DAYS} days
+                </p>
+                <CompanyReleaseSearch
+                  companies={companies}
+                  days={COMMODITY_FEED_DAYS}
+                  since={wide?.since ?? ""}
+                />
               </div>
             )}
           </div>
