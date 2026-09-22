@@ -99,81 +99,85 @@ export default async function FinancingRoundupArchivePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd) }}
       />
       <SiteNav />
-      <main className="mx-auto max-w-4xl px-4 py-10 sm:py-14">
-        <header className="mb-10 border-b border-amber-700/40 pb-6">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">
-            Financing Roundup
-          </p>
-          <h1 className="text-3xl font-bold text-slate-900 sm:text-4xl">
-            Weekly Junior Mining Financing Roundup
-          </h1>
-          <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-600">
-            Junior miners fund exploration through the market — private
-            placements, bought deals, and flow-through share offerings. Each
-            week we round up the raises we&apos;ve tracked across gold, silver,
-            copper, lithium, and critical minerals: how much was raised, by
-            whom, and in what structure. It&apos;s a fast read on where capital
-            is actually flowing in the sector.
-          </p>
-        </header>
+      {/* The site body is slate-900; these pages are light documents, so
+          they carry their own surface. */}
+      <div className="min-h-screen bg-slate-50">
+        <main className="mx-auto max-w-4xl px-4 py-10 sm:py-14">
+          <header className="mb-10 border-b border-amber-700/40 pb-6">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">
+              Financing Roundup
+            </p>
+            <h1 className="text-3xl font-bold text-slate-900 sm:text-4xl">
+              Weekly Junior Mining Financing Roundup
+            </h1>
+            <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-600">
+              Junior miners fund exploration through the market — private
+              placements, bought deals, and flow-through share offerings. Each
+              week we round up the raises we&apos;ve tracked across gold,
+              silver, copper, lithium, and critical minerals: how much was
+              raised, by whom, and in what structure. It&apos;s a fast read on
+              where capital is actually flowing in the sector.
+            </p>
+          </header>
 
-        {weeks.length === 0 ? (
-          <div className="rounded border border-slate-200 bg-slate-50 p-6 text-center text-slate-600">
-            No financing roundups published yet. Check back after Friday&apos;s
-            report generates.
-          </div>
-        ) : (
-          <ul className="space-y-3">
-            {weeks.map((week) => (
-              <li
-                key={week.week_ending}
-                className="flex flex-col gap-2 rounded border border-slate-200 bg-white p-5 transition hover:border-amber-700/60 hover:shadow-sm sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div>
+          {weeks.length === 0 ? (
+            <div className="rounded border border-slate-200 bg-slate-50 p-6 text-center text-slate-600">
+              No financing roundups published yet. Check back after
+              Friday&apos;s report generates.
+            </div>
+          ) : (
+            <ul className="space-y-3">
+              {weeks.map((week) => (
+                <li
+                  key={week.week_ending}
+                  className="flex flex-col gap-2 rounded border border-slate-200 bg-white p-5 transition hover:border-amber-700/60 hover:shadow-sm sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <Link
+                      href={`/reports/financings/${week.week_ending}`}
+                      className="text-lg font-semibold text-slate-900 hover:text-amber-800 hover:underline"
+                    >
+                      Week ending {formatWeekEnding(week.week_ending)}
+                    </Link>
+                    <p className="mt-1 text-sm text-slate-600">
+                      {week.count} financing{week.count === 1 ? "" : "s"} ·{" "}
+                      {formatCAD(week.total_amount_usd)} raised
+                      {week.top_commodity
+                        ? ` · led by ${week.top_commodity}`
+                        : ""}
+                    </p>
+                  </div>
                   <Link
                     href={`/reports/financings/${week.week_ending}`}
-                    className="text-lg font-semibold text-slate-900 hover:text-amber-800 hover:underline"
+                    className="self-start rounded bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-800 sm:self-auto"
                   >
-                    Week ending {formatWeekEnding(week.week_ending)}
+                    View roundup
                   </Link>
-                  <p className="mt-1 text-sm text-slate-600">
-                    {week.count} financing{week.count === 1 ? "" : "s"} ·{" "}
-                    {formatCAD(week.total_amount_usd)} raised
-                    {week.top_commodity
-                      ? ` · led by ${week.top_commodity}`
-                      : ""}
-                  </p>
-                </div>
-                <Link
-                  href={`/reports/financings/${week.week_ending}`}
-                  className="self-start rounded bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-800 sm:self-auto"
-                >
-                  View roundup
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
+                </li>
+              ))}
+            </ul>
+          )}
 
-        <footer className="mt-12 border-t border-slate-200 pt-6 text-sm text-slate-500">
-          Roundups cover the trailing 7 days through each Friday close. See also
-          the{" "}
-          <Link
-            href="/open-financings"
-            className="text-amber-800 hover:underline"
-          >
-            live open financings
-          </Link>{" "}
-          and the full{" "}
-          <Link
-            href="/reports/weekly"
-            className="text-amber-800 hover:underline"
-          >
-            weekly industry report
-          </Link>
-          .
-        </footer>
-      </main>
+          <footer className="mt-12 border-t border-slate-200 pt-6 text-sm text-slate-500">
+            Roundups cover the trailing 7 days through each Friday close. See
+            also the{" "}
+            <Link
+              href="/open-financings"
+              className="text-amber-800 hover:underline"
+            >
+              live open financings
+            </Link>{" "}
+            and the full{" "}
+            <Link
+              href="/reports/weekly"
+              className="text-amber-800 hover:underline"
+            >
+              weekly industry report
+            </Link>
+            .
+          </footer>
+        </main>
+      </div>
     </>
   );
 }

@@ -194,280 +194,285 @@ export default async function FinancingRoundupPage({ params }: Props) {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
       <SiteNav />
-      <main className="mx-auto max-w-5xl px-4 py-10 sm:py-14">
-        <nav className="mb-6 text-sm text-slate-500">
-          <Link href="/" className="hover:text-amber-800">
-            Home
-          </Link>
-          <span className="mx-2">/</span>
-          <Link href="/reports/financings" className="hover:text-amber-800">
-            Financing Roundup
-          </Link>
-          <span className="mx-2">/</span>
-          <span className="text-slate-700">Week of {dateLabel}</span>
-        </nav>
+      {/* The site body is slate-900; these pages are light documents, so
+          they carry their own surface. */}
+      <div className="min-h-screen bg-slate-50">
+        <main className="mx-auto max-w-5xl px-4 py-10 sm:py-14">
+          <nav className="mb-6 text-sm text-slate-500">
+            <Link href="/" className="hover:text-amber-800">
+              Home
+            </Link>
+            <span className="mx-2">/</span>
+            <Link href="/reports/financings" className="hover:text-amber-800">
+              Financing Roundup
+            </Link>
+            <span className="mx-2">/</span>
+            <span className="text-slate-700">Week of {dateLabel}</span>
+          </nav>
 
-        <header className="mb-8 border-b border-amber-700/40 pb-6">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">
-            Weekly Financing Roundup
-          </p>
-          <h1 className="text-3xl font-bold text-slate-900 sm:text-4xl">
-            Junior Mining Financings — Week of {dateLabel}
-          </h1>
-          {week.count === 0 ? (
-            <p className="mt-3 text-base text-slate-600">
-              No financings were tracked in this window.
+          <header className="mb-8 border-b border-amber-700/40 pb-6">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">
+              Weekly Financing Roundup
             </p>
-          ) : (
-            <p className="mt-3 max-w-3xl text-base leading-relaxed text-slate-600">
-              Junior mining companies announced{" "}
-              <strong className="text-slate-900">{week.count}</strong> financing
-              {week.count === 1 ? "" : "s"} totalling{" "}
-              <strong className="text-slate-900">
-                {formatCAD(week.total_amount_usd, false)}
-              </strong>{" "}
-              in the week ending {dateLabel}
-              {biggest && biggest.amount_raised_usd > 0 ? (
-                <>
-                  , led by {biggest.company_name}
-                  {biggest.ticker ? ` (${biggest.ticker})` : ""} at{" "}
-                  {formatCAD(biggest.amount_raised_usd, false)}
-                </>
-              ) : null}
-              . Below is the full breakdown by structure, commodity, and
-              company.
-            </p>
-          )}
-        </header>
+            <h1 className="text-3xl font-bold text-slate-900 sm:text-4xl">
+              Junior Mining Financings — Week of {dateLabel}
+            </h1>
+            {week.count === 0 ? (
+              <p className="mt-3 text-base text-slate-600">
+                No financings were tracked in this window.
+              </p>
+            ) : (
+              <p className="mt-3 max-w-3xl text-base leading-relaxed text-slate-600">
+                Junior mining companies announced{" "}
+                <strong className="text-slate-900">{week.count}</strong>{" "}
+                financing
+                {week.count === 1 ? "" : "s"} totalling{" "}
+                <strong className="text-slate-900">
+                  {formatCAD(week.total_amount_usd, false)}
+                </strong>{" "}
+                in the week ending {dateLabel}
+                {biggest && biggest.amount_raised_usd > 0 ? (
+                  <>
+                    , led by {biggest.company_name}
+                    {biggest.ticker ? ` (${biggest.ticker})` : ""} at{" "}
+                    {formatCAD(biggest.amount_raised_usd, false)}
+                  </>
+                ) : null}
+                . Below is the full breakdown by structure, commodity, and
+                company.
+              </p>
+            )}
+          </header>
 
-        {week.count > 0 && (
-          <>
-            {/* Summary stat cards */}
-            <div className="mb-10 grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded border border-slate-200 bg-white p-5">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Total Raised
-                </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {formatCAD(week.total_amount_usd)}
-                </p>
+          {week.count > 0 && (
+            <>
+              {/* Summary stat cards */}
+              <div className="mb-10 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="rounded border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                    Total Raised
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {formatCAD(week.total_amount_usd)}
+                  </p>
+                </div>
+                <div className="rounded border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                    Financings
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {week.count}
+                  </p>
+                </div>
+                <div className="rounded border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                    Biggest Raise
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {biggest ? formatCAD(biggest.amount_raised_usd) : "—"}
+                  </p>
+                </div>
               </div>
-              <div className="rounded border border-slate-200 bg-white p-5">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Financings
-                </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {week.count}
-                </p>
+
+              {/* Breakdowns */}
+              <div className="mb-10 grid grid-cols-1 gap-8 md:grid-cols-2">
+                {week.by_commodity.length > 0 && (
+                  <section>
+                    <h2 className="mb-3 text-xl font-bold text-slate-900">
+                      By commodity
+                    </h2>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border border-slate-200 text-sm">
+                        <thead className="bg-slate-50 text-left text-slate-600">
+                          <tr>
+                            <th className="border-b border-slate-200 px-3 py-2">
+                              Commodity
+                            </th>
+                            <th className="border-b border-slate-200 px-3 py-2">
+                              Deals
+                            </th>
+                            <th className="border-b border-slate-200 px-3 py-2 text-right">
+                              Raised
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {week.by_commodity
+                            .slice()
+                            .sort((a, b) => b.amount_usd - a.amount_usd)
+                            .map((row) => (
+                              <tr key={row.commodity}>
+                                <td className="border-b border-slate-100 px-3 py-2 text-slate-800">
+                                  {titleCase(row.commodity)}
+                                </td>
+                                <td className="border-b border-slate-100 px-3 py-2 text-slate-600">
+                                  {row.count}
+                                </td>
+                                <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
+                                  {formatCAD(row.amount_usd)}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
+                {week.by_type.length > 0 && (
+                  <section>
+                    <h2 className="mb-3 text-xl font-bold text-slate-900">
+                      By financing type
+                    </h2>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border border-slate-200 text-sm">
+                        <thead className="bg-slate-50 text-left text-slate-600">
+                          <tr>
+                            <th className="border-b border-slate-200 px-3 py-2">
+                              Type
+                            </th>
+                            <th className="border-b border-slate-200 px-3 py-2">
+                              Deals
+                            </th>
+                            <th className="border-b border-slate-200 px-3 py-2 text-right">
+                              Raised
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {week.by_type
+                            .slice()
+                            .sort((a, b) => b.amount_usd - a.amount_usd)
+                            .map((row) => (
+                              <tr key={row.type}>
+                                <td className="border-b border-slate-100 px-3 py-2 text-slate-800">
+                                  {titleCase(row.type)}
+                                </td>
+                                <td className="border-b border-slate-100 px-3 py-2 text-slate-600">
+                                  {row.count}
+                                </td>
+                                <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
+                                  {formatCAD(row.amount_usd)}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
               </div>
-              <div className="rounded border border-slate-200 bg-white p-5">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Biggest Raise
-                </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {biggest ? formatCAD(biggest.amount_raised_usd) : "—"}
-                </p>
-              </div>
-            </div>
 
-            {/* Breakdowns */}
-            <div className="mb-10 grid grid-cols-1 gap-8 md:grid-cols-2">
-              {week.by_commodity.length > 0 && (
-                <section>
-                  <h2 className="mb-3 text-xl font-bold text-slate-900">
-                    By commodity
-                  </h2>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border border-slate-200 text-sm">
-                      <thead className="bg-slate-50 text-left text-slate-600">
-                        <tr>
-                          <th className="border-b border-slate-200 px-3 py-2">
-                            Commodity
-                          </th>
-                          <th className="border-b border-slate-200 px-3 py-2">
-                            Deals
-                          </th>
-                          <th className="border-b border-slate-200 px-3 py-2 text-right">
-                            Raised
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {week.by_commodity
-                          .slice()
-                          .sort((a, b) => b.amount_usd - a.amount_usd)
-                          .map((row) => (
-                            <tr key={row.commodity}>
-                              <td className="border-b border-slate-100 px-3 py-2 text-slate-800">
-                                {titleCase(row.commodity)}
-                              </td>
-                              <td className="border-b border-slate-100 px-3 py-2 text-slate-600">
-                                {row.count}
-                              </td>
-                              <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
-                                {formatCAD(row.amount_usd)}
-                              </td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              )}
-
-              {week.by_type.length > 0 && (
-                <section>
-                  <h2 className="mb-3 text-xl font-bold text-slate-900">
-                    By financing type
-                  </h2>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border border-slate-200 text-sm">
-                      <thead className="bg-slate-50 text-left text-slate-600">
-                        <tr>
-                          <th className="border-b border-slate-200 px-3 py-2">
-                            Type
-                          </th>
-                          <th className="border-b border-slate-200 px-3 py-2">
-                            Deals
-                          </th>
-                          <th className="border-b border-slate-200 px-3 py-2 text-right">
-                            Raised
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {week.by_type
-                          .slice()
-                          .sort((a, b) => b.amount_usd - a.amount_usd)
-                          .map((row) => (
-                            <tr key={row.type}>
-                              <td className="border-b border-slate-100 px-3 py-2 text-slate-800">
-                                {titleCase(row.type)}
-                              </td>
-                              <td className="border-b border-slate-100 px-3 py-2 text-slate-600">
-                                {row.count}
-                              </td>
-                              <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
-                                {formatCAD(row.amount_usd)}
-                              </td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              )}
-            </div>
-
-            {/* Full list */}
-            <section>
-              <h2 className="mb-3 text-xl font-bold text-slate-900">
-                All financings this week
-              </h2>
-              <div className="overflow-x-auto">
-                <table className="w-full border border-slate-200 text-sm">
-                  <thead className="bg-slate-50 text-left text-slate-600">
-                    <tr>
-                      <th className="border-b border-slate-200 px-3 py-2">
-                        Company
-                      </th>
-                      <th className="border-b border-slate-200 px-3 py-2">
-                        Type
-                      </th>
-                      <th className="border-b border-slate-200 px-3 py-2">
-                        Commodity
-                      </th>
-                      <th className="border-b border-slate-200 px-3 py-2 text-right">
-                        Amount
-                      </th>
-                      <th className="border-b border-slate-200 px-3 py-2">
-                        Announced
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {week.items.map((item) => (
-                      <tr key={item.financing_id} className="align-top">
-                        <td className="border-b border-slate-100 px-3 py-2">
-                          <Link
-                            href={companyHref({
-                              id: item.company_id,
-                              slug: item.company_slug,
-                            })}
-                            className="font-medium text-amber-800 hover:underline"
-                          >
-                            {item.company_name}
-                          </Link>
-                          {item.ticker && (
-                            <span className="ml-1 text-xs text-slate-500">
-                              {item.ticker}
-                            </span>
-                          )}
-                          {item.press_release_url && (
-                            <a
-                              href={item.press_release_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="ml-2 text-xs text-slate-400 hover:text-amber-700"
-                            >
-                              (release)
-                            </a>
-                          )}
-                        </td>
-                        <td className="border-b border-slate-100 px-3 py-2 text-slate-700">
-                          {titleCase(item.financing_type)}
-                        </td>
-                        <td className="border-b border-slate-100 px-3 py-2 text-slate-700">
-                          {titleCase(item.primary_commodity)}
-                        </td>
-                        <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
-                          {formatCAD(item.amount_raised_usd)}
-                        </td>
-                        <td className="border-b border-slate-100 px-3 py-2 text-slate-600">
-                          {item.announced_date}
-                        </td>
+              {/* Full list */}
+              <section>
+                <h2 className="mb-3 text-xl font-bold text-slate-900">
+                  All financings this week
+                </h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full border border-slate-200 text-sm">
+                    <thead className="bg-slate-50 text-left text-slate-600">
+                      <tr>
+                        <th className="border-b border-slate-200 px-3 py-2">
+                          Company
+                        </th>
+                        <th className="border-b border-slate-200 px-3 py-2">
+                          Type
+                        </th>
+                        <th className="border-b border-slate-200 px-3 py-2">
+                          Commodity
+                        </th>
+                        <th className="border-b border-slate-200 px-3 py-2 text-right">
+                          Amount
+                        </th>
+                        <th className="border-b border-slate-200 px-3 py-2">
+                          Announced
+                        </th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          </>
-        )}
+                    </thead>
+                    <tbody>
+                      {week.items.map((item) => (
+                        <tr key={item.financing_id} className="align-top">
+                          <td className="border-b border-slate-100 px-3 py-2">
+                            <Link
+                              href={companyHref({
+                                id: item.company_id,
+                                slug: item.company_slug,
+                              })}
+                              className="font-medium text-amber-800 hover:underline"
+                            >
+                              {item.company_name}
+                            </Link>
+                            {item.ticker && (
+                              <span className="ml-1 text-xs text-slate-500">
+                                {item.ticker}
+                              </span>
+                            )}
+                            {item.press_release_url && (
+                              <a
+                                href={item.press_release_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="ml-2 text-xs text-slate-400 hover:text-amber-700"
+                              >
+                                (release)
+                              </a>
+                            )}
+                          </td>
+                          <td className="border-b border-slate-100 px-3 py-2 text-slate-700">
+                            {titleCase(item.financing_type)}
+                          </td>
+                          <td className="border-b border-slate-100 px-3 py-2 text-slate-700">
+                            {titleCase(item.primary_commodity)}
+                          </td>
+                          <td className="border-b border-slate-100 px-3 py-2 text-right text-slate-800">
+                            {formatCAD(item.amount_raised_usd)}
+                          </td>
+                          <td className="border-b border-slate-100 px-3 py-2 text-slate-600">
+                            {item.announced_date}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          )}
 
-        {/*
+          {/*
           Prose around the table. Without it the page was ~200 words of rows and
           headings -- thin content, and nine of these went into the sitemap when
           the archive gap was fixed.
         */}
-        <WeekContext
-          weekLabel={dateLabel}
-          count={week.count}
-          totalUsd={week.total_amount_usd}
-          items={week.items}
-          byType={week.by_type}
-          byCommodity={week.by_commodity}
-        />
+          <WeekContext
+            weekLabel={dateLabel}
+            count={week.count}
+            totalUsd={week.total_amount_usd}
+            items={week.items}
+            byType={week.by_type}
+            byCommodity={week.by_commodity}
+          />
 
-        <footer className="mt-12 border-t border-slate-200 pt-6 text-sm text-slate-500">
-          <Link
-            href="/reports/financings"
-            className="text-amber-800 hover:underline"
-          >
-            ← All weekly financing roundups
-          </Link>
-          <span className="mx-2">·</span>
-          Amounts are in Canadian dollars as announced, except where a company
-          reports in another currency. See{" "}
-          <Link
-            href="/open-financings"
-            className="text-amber-800 hover:underline"
-          >
-            live open financings
-          </Link>{" "}
-          for deals still accepting subscriptions.
-        </footer>
-      </main>
+          <footer className="mt-12 border-t border-slate-200 pt-6 text-sm text-slate-500">
+            <Link
+              href="/reports/financings"
+              className="text-amber-800 hover:underline"
+            >
+              ← All weekly financing roundups
+            </Link>
+            <span className="mx-2">·</span>
+            Amounts are in Canadian dollars as announced, except where a company
+            reports in another currency. See{" "}
+            <Link
+              href="/open-financings"
+              className="text-amber-800 hover:underline"
+            >
+              live open financings
+            </Link>{" "}
+            for deals still accepting subscriptions.
+          </footer>
+        </main>
+      </div>
     </>
   );
 }
