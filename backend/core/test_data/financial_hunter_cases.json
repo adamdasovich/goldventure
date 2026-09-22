@@ -1,0 +1,70 @@
+[
+  {
+    "company": "1911 Gold Corporation",
+    "note": "Company name looks like a year; the real year follows the quarter label.",
+    "text": "Financial Statements Q1",
+    "url": "https://www.1911gold.com/_resources/financials/1911-FS-Q1-2021-SEDAR.pdf?v=092203",
+    "context": "2021 | Financial Statements Q1",
+    "fye_month": null,
+    "fye_day": null,
+    "on_financials_page": true,
+    "expected": {
+      "kind": "interim_fs",
+      "fiscal_year": 2021,
+      "fiscal_quarter": 1,
+      "period_end": null
+    },
+    "verified": true
+  },
+  {
+    "company": "1911 Gold Corporation",
+    "note": "Year directly before the file extension; 'Year End' without 'ended'.",
+    "text": "Financial Statements Year End",
+    "url": "https://www.1911gold.com/_resources/financials/1911-FS-YE-2025.pdf?v=092203",
+    "context": "2025 | Financial Statements Year End",
+    "fye_month": null,
+    "fye_day": null,
+    "on_financials_page": true,
+    "expected": {
+      "kind": "annual_fs",
+      "fiscal_year": 2025,
+      "fiscal_quarter": 4,
+      "period_end": null
+    },
+    "verified": true
+  },
+  {
+    "company": "1911 Gold Corporation",
+    "note": "Quarter label next to the company name, date in dd-Mon-yy form in the filename.",
+    "text": "Financial Statements Q1",
+    "url": "https://www.1911gold.com/_resources/financials/1911-FS-Q1-31Mar26.pdf?v=092203",
+    "context": "2026 | Financial Statements Q1",
+    "fye_month": null,
+    "fye_day": null,
+    "on_financials_page": true,
+    "expected": {
+      "kind": "interim_fs",
+      "fiscal_year": 2026,
+      "fiscal_quarter": 1,
+      "period_end": "2026-03-31"
+    },
+    "verified": true
+  },
+  {
+    "company": "1911 Gold Corporation",
+    "note": "MD&A with 'MD & A' spacing and a Jun30-2025 filename date.",
+    "text": "MD & A Q2",
+    "url": "https://www.1911gold.com/_resources/financials/1911-MDA-Q2-Jun30-2025.pdf?v=092203",
+    "context": "2025 | MD & A Q2",
+    "fye_month": null,
+    "fye_day": null,
+    "on_financials_page": true,
+    "expected": {
+      "kind": "interim_mda",
+      "fiscal_year": 2025,
+      "fiscal_quarter": 2,
+      "period_end": "2025-06-30"
+    },
+    "verified": true
+  }
+]

@@ -1,0 +1,195 @@
+"""
+Quirk detection for the financial-document pipeline.
+
+Every investor-relations site labels its filings a little differently, and
+the parser is only as good as the labels it has seen. On the very first dry
+run a company whose filenames start with "1911-" (its name) was catalogued
+as fiscal 1911. That was caught because someone read the log; this module
+is the version that does not depend on that.
+
+A quirk is a catalogue row, or a processed document, whose classification is
+internally implausible. Each check yields a short machine-readable flag; the
+row stores the flags (`review_flags`) and a `needs_review` bit for the hard
+ones, and the hunt logs every flagged row together with the exact inputs
+that produced it — link text, URL, row/heading context, year-end — so the
+case can be reproduced in a unit test, the parser fixed, and the catalogue
+re-classified without another crawl (`manage.py reclassify_financial_documents`).
+
+Pure functions, no Django imports: the same code runs in the tasks, the
+management commands and the tests.
+"""
+
+from datetime import date, timedelta
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+# Flag -> (hard?, what it means). Hard flags set needs_review; soft ones are
+# recorded for the report but do not by themselves ask for a human.
+FLAG_DESCRIPTIONS: Dict[str, Tuple[bool, str]] = {
+    'period_unknown': (True, 'no fiscal year could be read from the link, filename or context'),
+    'quarter_unknown': (True, 'an interim filing whose quarter could not be read'),
+    'future_period': (True, 'the period lies in the future'),
+    'duplicate_period': (True, 'another row of this company has the same kind, year and quarter'),
+    'year_end_conflict': (True, "this annual filing's period end disagrees with the learned year-end"),
+    'sections_incomplete': (True, 'the expected statement or MD&A sections were not found in the text'),
+    'mostly_unclassified': (True, 'most chunks could not be assigned to any section'),
+    'kind_from_context': (False, 'the kind was read from the row/heading, not the link itself'),
+    'low_score': (False, 'classification score between the catalogue and queue thresholds'),
+    'period_end_inferred': (False, 'the period end was derived from a quarter label and the learned year-end'),
+}
+HARD_FLAGS = frozenset(f for f, (hard, _) in FLAG_DESCRIPTIONS.items() if hard)
+
+INTERIM_KINDS = frozenset({'interim_fs', 'interim_mda'})
+ANNUAL_KINDS = frozenset({'annual_fs', 'annual_mda', 'annual_report', 'aif'})
+FS_KINDS = frozenset({'annual_fs', 'interim_fs'})
+MDA_KINDS = frozenset({'annual_mda', 'interim_mda'})
+
+# Days past today a period end may lie: a quarter that just closed is filed
+# weeks later, and a label can name the quarter before the statements exist.
+FUTURE_GRACE_DAYS = 120
+
+
+def candidate_flags(verdict: Dict, today: Optional[date] = None) -> List[str]:
+    """
+    Flags for one classified candidate (the dict classify_candidate returns,
+    or a FinancialDocument row read through `row_as_verdict`).
+    """
+    today = today or date.today()
+    flags: List[str] = []
+    kind = verdict.get('kind')
+    fiscal_year = verdict.get('fiscal_year')
+    quarter = verdict.get('fiscal_quarter')
+    period_end = verdict.get('period_end')
+
+    if fiscal_year is None:
+        flags.append('period_unknown')
+    if kind in INTERIM_KINDS and quarter is None:
+        flags.append('quarter_unknown')
+    if (fiscal_year and fiscal_year > today.year + 1) or (
+            period_end and period_end > today + timedelta(days=FUTURE_GRACE_DAYS)):
+        flags.append('future_period')
+    if verdict.get('period_end_inferred'):
+        flags.append('period_end_inferred')
+    reasons = ' '.join(verdict.get('score_reasons') or [])
+    if '(from row/heading)' in reasons:
+        flags.append('kind_from_context')
+    score = verdict.get('score')
+    if score is not None and score < 70:
+        flags.append('low_score')
+    return flags
+
+
+def duplicate_period_flags(rows: Iterable) -> Dict[int, List[str]]:
+    """
+    {row_id: ['duplicate_period']} for rows of ONE company that share
+    (doc_kind, fiscal_year, fiscal_quarter). Rows lacking a year are ignored:
+    they already carry period_unknown. Rows have .id, .doc_kind,
+    .fiscal_year, .fiscal_quarter, .status.
+    """
+    groups: Dict[Tuple, List] = {}
+    for r in rows:
+        if r.fiscal_year is None or r.status == 'rejected':
+            continue
+        groups.setdefault((r.doc_kind, r.fiscal_year, r.fiscal_quarter), []).append(r)
+    out: Dict[int, List[str]] = {}
+    for members in groups.values():
+        if len(members) > 1:
+            for r in members:
+                out[r.id] = ['duplicate_period']
+    return out
+
+
+def year_end_conflict_flags(rows: Iterable, fye_month: Optional[int]) -> Dict[int, List[str]]:
+    """Annual filings whose (non-inferred) period end is not in the learned year-end month."""
+    out: Dict[int, List[str]] = {}
+    if not fye_month:
+        return out
+    for r in rows:
+        if r.doc_kind in ANNUAL_KINDS and r.period_end and not r.period_end_inferred \
+                and r.period_end.month != fye_month:
+            out[r.id] = ['year_end_conflict']
+    return out
+
+
+def section_flags(doc_kind: str, ranges: Sequence[Dict], chunk_count: int) -> List[str]:
+    """Flags for a processed document from its classified section ranges."""
+    types = {r['section_type'] for r in ranges}
+    flags: List[str] = []
+    if doc_kind in FS_KINDS and not ({'balance_sheet', 'income_statement', 'cash_flow'} <= types):
+        flags.append('sections_incomplete')
+    if doc_kind in MDA_KINDS and len({t for t in types if t.startswith('mda_')}) < 3:
+        flags.append('sections_incomplete')
+    unclassified = sum(
+        r['last_chunk_index'] - r['first_chunk_index'] + 1
+        for r in ranges if r['section_type'] in ('front_matter', 'unclassified')
+    )
+    if chunk_count and unclassified / chunk_count > 0.5:
+        flags.append('mostly_unclassified')
+    return flags
+
+
+def merge_flags(*lists: Iterable[str]) -> List[str]:
+    seen, out = set(), []
+    for lst in lists:
+        for f in lst or []:
+            if f not in seen:
+                seen.add(f)
+                out.append(f)
+    return out
+
+
+def needs_review(flags: Iterable[str]) -> bool:
+    return any(f in HARD_FLAGS for f in flags)
+
+
+def row_as_verdict(row) -> Dict:
+    """A FinancialDocument row in the shape candidate_flags() reads."""
+    return {
+        'kind': row.doc_kind,
+        'fiscal_year': row.fiscal_year,
+        'fiscal_quarter': row.fiscal_quarter,
+        'period_end': row.period_end,
+        'period_end_inferred': row.period_end_inferred,
+        'score': row.classification_score,
+        'score_reasons': row.classification_reasons,
+    }
+
+
+def repro_line(company_name: str, flags: Iterable[str], text: str, url: str,
+               context: str, fye_month: Optional[int], fye_day: Optional[int],
+               kind: Optional[str], fiscal_year, quarter, period_end) -> str:
+    """
+    One log line holding everything needed to reproduce a classification:
+    paste the three strings into a test case, or into
+    `financial_quirks --export-cases`, and the parser can be worked on
+    without visiting the site again.
+    """
+    return (
+        f"[QUIRK] {company_name} | {','.join(flags)} | got kind={kind} fy={fiscal_year} "
+        f"q={quarter} pe={period_end} | fye={fye_month}/{fye_day} | "
+        f"text={text!r} | url={url!r} | context={context[:200]!r}"
+    )
+
+
+def case_from_row(row, fye_month: Optional[int], fye_day: Optional[int]) -> Dict:
+    """A test-case record for core/test_data/financial_hunter_cases.json."""
+    return {
+        'company': row.company.name,
+        'financial_document_id': row.id,
+        'flags': list(row.review_flags or []),
+        'text': row.link_text,
+        'url': row.source_url,
+        'context': row.context_text,
+        'fye_month': fye_month,
+        'fye_day': fye_day,
+        'on_financials_page': 'on a financials page' in ' '.join(row.classification_reasons or []),
+        # Filled with what the parser said; a human corrects these and sets
+        # verified=true, after which the data-driven test enforces them.
+        'expected': {
+            'kind': row.doc_kind,
+            'fiscal_year': row.fiscal_year,
+            'fiscal_quarter': row.fiscal_quarter,
+            'period_end': row.period_end.isoformat() if row.period_end else None,
+        },
+        'verified': False,
+        'note': '',
+    }

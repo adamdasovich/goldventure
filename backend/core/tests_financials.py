@@ -80,6 +80,85 @@ class PeriodParsingTests(SimpleTestCase):
         self.assertEqual(fiscal_position(date(2026, 3, 31), 12), (2026, 1))
 
 
+class RecordedCaseTests(SimpleTestCase):
+    """
+    Cases recorded from real sites in core/test_data/financial_hunter_cases.json.
+    `manage.py financial_quirks --export-cases` appends new ones with the
+    parser's current answer as the expectation; a human corrects it and sets
+    verified=true, and from then on this test holds the parser to it.
+    """
+
+    def test_verified_cases(self):
+        import json
+        import os
+        path = os.path.join(os.path.dirname(__file__), 'test_data', 'financial_hunter_cases.json')
+        with open(path, encoding='utf-8') as fh:
+            cases = json.load(fh)
+        checked = 0
+        for case in cases:
+            if not case.get('verified'):
+                continue
+            v = classify_candidate(case['text'], case['url'], case.get('context', ''),
+                                   case.get('fye_month'), case.get('fye_day'),
+                                   on_financials_page=case.get('on_financials_page', False))
+            got = {
+                'kind': v['kind'], 'fiscal_year': v['fiscal_year'],
+                'fiscal_quarter': v['fiscal_quarter'],
+                'period_end': v['period_end'].isoformat() if v['period_end'] else None,
+            }
+            self.assertEqual(got, case['expected'], f"{case.get('company')}: {case['text']!r} {case['url']}")
+            checked += 1
+        self.assertGreater(checked, 0)
+
+
+class QuirkDetectionTests(SimpleTestCase):
+
+    def test_candidate_flags(self):
+        from core.financial_quirks import candidate_flags, needs_review
+        v = classify_candidate('Financial Statements', 'https://x.com/fs.pdf')
+        flags = candidate_flags(v, today=date(2026, 9, 22))
+        self.assertIn('period_unknown', flags)
+        self.assertIn('quarter_unknown', flags)
+        self.assertTrue(needs_review(flags))
+        v = classify_candidate('Q2 2026 Financial Statements', 'https://x.com/fs.pdf', fye_month=12)
+        flags = candidate_flags(v, today=date(2026, 9, 22))
+        self.assertEqual([f for f in flags if f not in ('period_end_inferred',)], [])
+        self.assertFalse(needs_review(flags))
+        v = classify_candidate('Financial Statements for the year ended December 31, 2027',
+                               'https://x.com/fs.pdf')
+        self.assertIn('future_period', candidate_flags(v, today=date(2026, 9, 22)))
+        # Beyond next year the parser refuses the year outright.
+        v = classify_candidate('Q3 2031 Financial Statements', 'https://x.com/fs.pdf')
+        self.assertIn('period_unknown', candidate_flags(v, today=date(2026, 9, 22)))
+
+    def test_duplicate_and_year_end_flags(self):
+        from types import SimpleNamespace as R
+        from core.financial_quirks import duplicate_period_flags, year_end_conflict_flags
+        rows = [
+            R(id=1, doc_kind='interim_fs', fiscal_year=2026, fiscal_quarter=1, status='queued',
+              period_end=date(2026, 3, 31), period_end_inferred=False),
+            R(id=2, doc_kind='interim_fs', fiscal_year=2026, fiscal_quarter=1, status='discovered',
+              period_end=None, period_end_inferred=False),
+            R(id=3, doc_kind='annual_fs', fiscal_year=2025, fiscal_quarter=4, status='processed',
+              period_end=date(2025, 6, 30), period_end_inferred=False),
+            R(id=4, doc_kind='annual_fs', fiscal_year=2024, fiscal_quarter=4, status='rejected',
+              period_end=None, period_end_inferred=False),
+        ]
+        self.assertEqual(set(duplicate_period_flags(rows)), {1, 2})
+        self.assertEqual(set(year_end_conflict_flags(rows, 12)), {3})
+        self.assertEqual(year_end_conflict_flags(rows, None), {})
+
+    def test_section_flags(self):
+        from core.financial_quirks import section_flags
+        full = [{'section_type': t, 'first_chunk_index': i, 'last_chunk_index': i}
+                for i, t in enumerate(['front_matter', 'balance_sheet', 'income_statement', 'cash_flow', 'notes'])]
+        self.assertEqual(section_flags('interim_fs', full, 5), [])
+        partial = full[:2]
+        self.assertIn('sections_incomplete', section_flags('interim_fs', partial, 2))
+        blank = [{'section_type': 'front_matter', 'first_chunk_index': 0, 'last_chunk_index': 9}]
+        self.assertIn('mostly_unclassified', section_flags('annual_mda', blank, 10))
+
+
 class CandidateClassificationTests(SimpleTestCase):
 
     def test_interim_statements_from_link_and_context(self):

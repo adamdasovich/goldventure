@@ -35,6 +35,7 @@ class FinancialDocumentSerializer(serializers.ModelSerializer):
             'period_end', 'period_end_inferred', 'period_label', 'includes_mda',
             'title', 'source_url', 'source_page', 'link_text', 'file_size_mb',
             'status', 'classification_score', 'sections_indexed', 'chunks_count',
+            'review_flags', 'needs_review',
             'error_message', 'job_status', 'discovered_at', 'queued_at', 'processed_at',
         ]
         read_only_fields = fields

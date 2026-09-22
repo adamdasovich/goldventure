@@ -204,6 +204,10 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
     database error — is recorded on its hunt state and the run moves on to
     the next company instead of aborting the night.
     """
+    from .financial_quirks import (
+        candidate_flags, duplicate_period_flags, merge_flags, needs_review, repro_line,
+        year_end_conflict_flags,
+    )
     from .models import Document, FinancialDocument, FinancialHuntState
     from mcp_servers.financial_hunter import (
         NO_PAGE_RETRY_DAYS, SEDAR_ONLY_RETRY_DAYS,
@@ -300,6 +304,8 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
             classification_reasons=cand['score_reasons'],
             status='discovered',
         )
+        fd.review_flags = candidate_flags(cand, today)
+        fd.needs_review = needs_review(fd.review_flags)
         # A document already processed by hand (admin batch-add) is
         # adopted rather than re-queued; finalize classifies it.
         prior = Document.objects.filter(
@@ -336,6 +342,28 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
             latest = max(latest or fd.period_end, fd.period_end)
             if state.awaiting_period_end and fd.period_end >= state.awaiting_period_end:
                 found_awaited = True
+
+    # Per-company quirk checks over the whole catalogue: two rows claiming
+    # the same period, an annual filing off the learned year-end. Every
+    # flagged row is logged with the inputs that produced it, so the parser
+    # can be worked on from the log alone (see core/financial_quirks.py).
+    company_rows = list(existing.values())
+    dup = duplicate_period_flags(company_rows)
+    conflict = year_end_conflict_flags(company_rows, state.fiscal_year_end_month)
+    for fd in company_rows:
+        flags = merge_flags(fd.review_flags, dup.get(fd.id, []) if fd.id else [],
+                            conflict.get(fd.id, []) if fd.id else [])
+        if flags != list(fd.review_flags or []):
+            fd.review_flags = flags
+            fd.needs_review = needs_review(flags)
+            if not dry_run and fd.id:
+                fd.save(update_fields=['review_flags', 'needs_review', 'updated_at'])
+        if fd.needs_review:
+            stats['needs_review'] += 1
+            logger.warning(repro_line(
+                company.name, fd.review_flags, fd.link_text, fd.source_url, fd.context_text,
+                state.fiscal_year_end_month, state.fiscal_year_end_day,
+                fd.doc_kind, fd.fiscal_year, fd.fiscal_quarter, fd.period_end))
 
     # Queue: newest period first, statements before MD&A. Includes
     # documents left 'discovered' by an earlier capped visit.
@@ -444,7 +472,8 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
     stats = {
         'run_id': run.id, 'selected': len(companies), 'crawled': 0, 'unreachable': 0,
         'candidates': 0, 'new': 0, 'archived': 0, 'queued': 0, 'adopted_jobs': 0,
-        'gated': 0, 'no_page': 0, 'sedar_only': 0, 'errors': 0, 'stopped_for_resources': False,
+        'gated': 0, 'no_page': 0, 'sedar_only': 0, 'errors': 0, 'needs_review': 0,
+        'stopped_for_resources': False,
     }
     logger.info(f"[FIN-HUNT] Run {run.id}: {len(companies)} company site(s) to visit"
                 f"{' (dry run)' if dry_run else ''}")
@@ -594,6 +623,7 @@ def _revert_document(fd, reason: str, collection=None):
 
 def finalize_one(fd, collection, cfg, dry_run=False) -> str:
     """Classify, audit, title and index one document. Returns an outcome tag."""
+    from .financial_quirks import merge_flags, needs_review, section_flags
     from .financial_sections import classify_chunks, document_looks_financial
     from .models import FinancialDocumentSection
 
@@ -634,7 +664,17 @@ def finalize_one(fd, collection, cfg, dry_run=False) -> str:
         doc.save(update_fields=['title', 'document_type', 'document_date', 'updated_at'])
         fd.sections_indexed = sorted({r['section_type'] for r in ranges})
         fd.chunks_count = len(chunks)
-        fd.save(update_fields=['sections_indexed', 'chunks_count', 'updated_at'])
+        # Section-level quirks replace any earlier section flags; the
+        # catalogue-time flags stay.
+        kept = [f for f in (fd.review_flags or []) if f not in ('sections_incomplete', 'mostly_unclassified')]
+        fd.review_flags = merge_flags(kept, section_flags(fd.doc_kind, ranges, len(chunks)))
+        fd.needs_review = needs_review(fd.review_flags)
+        if fd.needs_review:
+            logger.warning(f"[QUIRK] {fd.company.name} | {','.join(fd.review_flags)} | document "
+                           f"{doc.id} {fd.doc_kind} {fd.period_label}: sections={fd.sections_indexed} "
+                           f"chunks={len(chunks)} url={fd.source_url!r}")
+        fd.save(update_fields=['sections_indexed', 'chunks_count', 'review_flags', 'needs_review',
+                               'updated_at'])
 
     # The row becomes 'processed' only once ChromaDB holds the section
     # metadata. Until then it stays where the task's selection finds it, so

@@ -57,6 +57,15 @@ def _int_param(params, name, default=None, lo=None, hi=None):
     return value
 
 
+def _flag_counts():
+    """{flag: rows} over the catalogue; small enough to compute in Python."""
+    counts = {}
+    for flags in FinancialDocument.objects.exclude(review_flags=[]).values_list('review_flags', flat=True):
+        for f in flags or []:
+            counts[f] = counts.get(f, 0) + 1
+    return counts
+
+
 class FinancialDocumentViewSet(viewsets.ReadOnlyModelViewSet):
     """
     GET /api/financial-documents/?company=<id>&doc_kind=interim_fs&fiscal_year=2026
@@ -88,6 +97,8 @@ class FinancialDocumentViewSet(viewsets.ReadOnlyModelViewSet):
             value = params.get(key)
             if value:
                 qs = qs.filter(**{key: value})
+        if params.get('needs_review') == '1':
+            qs = qs.filter(needs_review=True)
         for key in ('fiscal_year', 'fiscal_quarter'):
             value = _int_param(params, key)
             if value is not None:
@@ -149,6 +160,8 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
             'recent_runs': FinancialPipelineRunSerializer(recent_runs, many=True).data,
             'resources': {'snapshot': snap, 'headroom': ok, 'reason': reason},
             'config': {k: v for k, v in cfg.items()},
+            'needs_review': FinancialDocument.objects.filter(needs_review=True).count(),
+            'review_flag_counts': _flag_counts(),
             'recent_failures': FinancialDocumentSerializer(
                 FinancialDocument.objects.filter(status__in=['failed', 'rejected'])
                 .select_related('company', 'processing_job').order_by('-updated_at')[:20],

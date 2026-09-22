@@ -299,6 +299,12 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
   built in `core/chroma_payload.py` (shared with `reindex_chroma`).
 - Assistant tools `reports_financials_list` / `reports_financials_search`.
 - Company website is the only source; SEDAR+ is not fetched.
+- Site quirks are data: `core/financial_quirks.py` sets `review_flags` /
+  `needs_review` on rows; `manage.py financial_quirks` shows them with the
+  inputs to reproduce, `--export-cases` turns them into test cases in
+  `core/test_data/financial_hunter_cases.json`, and after a parser fix
+  `manage.py reclassify_financial_documents --apply` replays the catalogue
+  with no crawl. Doc §9.
 
 ---
 

@@ -32,7 +32,7 @@ Source is the company website only, as with technical reports. SEDAR+ is not
 fetched: it has no public API, its Pega front end needs a session and a
 browser per query, and its terms restrict automated access. Sites that only
 link to SEDAR+ are recorded as `sedar_only` and re-checked every 120 days. See
-§9 for what an EDGAR/SEDAR+ source would need.
+§10 for what an EDGAR/SEDAR+ source would need.
 
 ---
 
@@ -83,8 +83,9 @@ Code map:
 | Orchestrator                           | `backend/gpu_orchestrator.py` (`HEAVY_JOB_TYPES`)                                                    |
 | API                                    | `backend/core/views/financial_documents.py`, `core/serializers/financials.py`, `core/urls.py`        |
 | Assistant tools                        | `backend/mcp_servers/ni43101_reports.py` (`reports_financials_list`, `reports_financials_search`)    |
-| Commands                               | `hunt_financial_documents`, `classify_financial_sections`, `financial_pipeline_status`               |
+| Commands                               | `hunt_financial_documents`, `classify_financial_sections`, `financial_pipeline_status`, `financial_quirks`, `reclassify_financial_documents` |
 | Settings                               | `FINANCIAL_PIPELINE`, `CELERY_TASK_ROUTES`, `CELERY_BEAT_SCHEDULE` in `config/settings.py`           |
+| Quirk detection                        | `backend/core/financial_quirks.py` (migration `0083`), recorded cases in `core/test_data/financial_hunter_cases.json` |
 | Tests                                  | `backend/core/tests_financials.py`                                                                   |
 
 ---
@@ -398,7 +399,62 @@ Disable everything: `FINANCIAL_PIPELINE_ENABLED=false` in `.env` and restart
 
 ---
 
-## 9. Known limitations / next steps
+## 9. Handling site quirks (detect → reproduce → fix → replay)
+
+Every IR site labels its filings differently, and the parser only knows the
+labels it has seen (the first dry run read "1911-FS-Q1-2021.pdf" as fiscal
+1911). The pipeline therefore treats an implausible classification as data,
+not as a log line.
+
+**Detect.** `core/financial_quirks.py` checks every catalogued row and every
+processed document and writes `review_flags` plus a `needs_review` bit:
+
+| Flag | Hard? | Meaning |
+| --- | --- | --- |
+| `period_unknown` | yes | no fiscal year readable from link, filename or context |
+| `quarter_unknown` | yes | interim filing with no quarter |
+| `future_period` | yes | period end more than 120 days ahead |
+| `duplicate_period` | yes | another row of the company claims the same kind + year + quarter |
+| `year_end_conflict` | yes | annual filing's period end is not in the learned year-end month |
+| `sections_incomplete` | yes | processed statements lack balance sheet / income / cash flow, or MD&A has < 3 sections |
+| `mostly_unclassified` | yes | over half the chunks could not be assigned a section |
+| `kind_from_context`, `low_score`, `period_end_inferred` | no | recorded for the report only |
+
+Hard flags do not stop processing: the GPU text is the best evidence, and the
+section flags at finalize confirm or clear the doubt. Every hard-flagged row
+is logged as a `[QUIRK]` line carrying the link text, URL, context and
+year-end, which is everything the classifier read. `financial_pipeline_status`
+and `GET /api/admin/financial-pipeline/` show the counts; the public catalogue
+API filters with `?needs_review=1`; the assistant's list tool returns the bit.
+
+**Reproduce.** `manage.py financial_quirks` prints the flagged rows grouped by
+company with those inputs. `--export-cases core/test_data/financial_hunter_cases.json`
+appends them as test cases whose `expected` block holds the parser's current
+answer; correct it by hand, set `"verified": true`, and `RecordedCaseTests`
+in `core/tests_financials.py` enforces it from then on. The four 1911 Gold
+cases are the seed.
+
+**Fix.** Change `parse_period` / `classify_candidate` in
+`mcp_servers/financial_hunter.py` until `manage.py test core.tests_financials`
+passes (or `core/financial_sections.py` for section flags, checked with
+`classify_financial_sections --document-id N --show --dry-run`).
+
+**Replay.** `manage.py reclassify_financial_documents [--company-name X] [--all]`
+re-runs the classifier over the stored rows without a crawl and shows every
+field that would change; `--apply` writes it, recomputes the flags, and updates
+processed Documents' title and date; `--reindex` pushes the corrected period
+metadata into ChromaDB. A kind change on a row whose GPU job is already
+queued is reported, not re-queued. For section-side fixes, rerun
+`classify_financial_sections --reprocess`.
+
+Site-specific facts that are not parser bugs live on the hunt state and are
+edited through the hunt-state endpoint or Django admin: `financials_url`
+(the page to read), `fiscal_year_end_month/day` (when the site never shows a
+dated annual statement), `hunt_status=disabled`.
+
+---
+
+## 10. Known limitations / next steps
 
 - **Website-only source.** Companies that post nothing beyond a SEDAR+ link
   are not covered. An EDGAR source for dual-listed issuers is feasible

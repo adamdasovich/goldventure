@@ -770,6 +770,7 @@ class NI43101ReportsServer(BaseMCPServer):
             "title": fd.display_title(),
             "status": "processed" if processed else fd.status,
             "sections_indexed": fd.sections_indexed if processed else [],
+            "needs_review": fd.needs_review,
             "source_url": fd.source_url,
         }
 

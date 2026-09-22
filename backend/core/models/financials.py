@@ -138,6 +138,11 @@ class FinancialDocument(models.Model):
     # Section types found after processing, e.g. ["balance_sheet", "cash_flow"].
     sections_indexed = models.JSONField(default=list, blank=True)
     chunks_count = models.IntegerField(default=0)
+    # Quirk markers from core/financial_quirks.py: e.g. ["period_unknown",
+    # "duplicate_period"]. needs_review is set by the hard flags. Cleared by
+    # `manage.py reclassify_financial_documents` once the parser is fixed.
+    review_flags = models.JSONField(default=list, blank=True)
+    needs_review = models.BooleanField(default=False, db_index=True)
 
     discovered_at = models.DateTimeField(auto_now_add=True)
     queued_at = models.DateTimeField(null=True, blank=True)

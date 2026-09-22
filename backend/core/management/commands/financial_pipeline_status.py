@@ -15,6 +15,7 @@ from django.db.models import Count
 from django.utils import timezone
 
 from core.models import (
+    FINANCIAL_JOB_TYPES,
     DocumentProcessingJob,
     FinancialDocument,
     FinancialHuntState,
@@ -56,7 +57,7 @@ class Command(BaseCommand):
 
         self._table('GPU jobs (financial types)', sorted(
             DocumentProcessingJob.objects
-            .filter(document_type__in=['financial_statement', 'mda', 'annual_report'])
+            .filter(document_type__in=FINANCIAL_JOB_TYPES)
             .values_list('status').annotate(n=Count('id'))))
 
         self.stdout.write(self.style.MIGRATE_HEADING(f'Last {opts["runs"]} runs'))
@@ -81,6 +82,14 @@ class Command(BaseCommand):
             ('swap_used_mb', snap['swap_used_mb']),
             ('headroom', f'{ok}: {reason}'),
         ])
+
+        flagged = FinancialDocument.objects.filter(needs_review=True).count()
+        counts = {}
+        for flags in FinancialDocument.objects.exclude(review_flags=[]).values_list('review_flags', flat=True):
+            for f in flags or []:
+                counts[f] = counts.get(f, 0) + 1
+        self._table(f'Quirks: {flagged} row(s) need review (manage.py financial_quirks)',
+                    sorted(counts.items(), key=lambda kv: -kv[1]))
 
         self.stdout.write(self.style.MIGRATE_HEADING(f'Last {opts["failures"]} failures / rejections'))
         rows = (FinancialDocument.objects.filter(status__in=['failed', 'rejected'])
