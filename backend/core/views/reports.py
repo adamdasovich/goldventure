@@ -173,6 +173,79 @@ def weekly_financings_detail(request, week_ending: str):
     })
 
 
+def _refresh_material_releases(items: list[dict]) -> list[dict]:
+    """Summaries and project links are written after the Friday freeze
+    (only 13 of 84 material releases carried a summary when the 2026-09-18
+    snapshot was taken), so read the current values at serve time."""
+    from core.models import NewsRelease
+    ids = [i.get('release_id') for i in items if i.get('release_id')]
+    if not ids:
+        return items
+    current = {
+        r['id']: r for r in NewsRelease.objects.filter(id__in=ids)
+        .values('id', 'summary', 'project__name')
+    }
+    for i in items:
+        row = current.get(i.get('release_id'))
+        if not row:
+            continue
+        if row['summary']:
+            i['summary'] = row['summary']
+        if row['project__name']:
+            i['project_name'] = row['project__name']
+    return items
+
+
+@require_GET
+def weekly_report_data(request, week_ending: str):
+    """
+    GET /api/reports/weekly/<YYYY-MM-DD>/data/ — the frozen data_snapshot
+    plus the narrative, as JSON for the Next.js page (which replaced the
+    iframe on 2026-09-22). Company slugs and release summaries are refreshed
+    at serve time; everything else is exactly what the generator froze.
+
+    `latest` is accepted in place of a date.
+    """
+    if week_ending == 'latest':
+        report = (
+            WeeklyIndustryReport.objects
+            .filter(status='completed').defer('html').order_by('-week_ending').first()
+        )
+        if not report:
+            return JsonResponse({'error': 'No weekly reports yet'}, status=404)
+    else:
+        try:
+            wk = date.fromisoformat(week_ending)
+        except ValueError:
+            return JsonResponse({'error': 'Invalid date — expected YYYY-MM-DD'}, status=400)
+        report = get_object_or_404(
+            WeeklyIndustryReport.objects.defer('html'), week_ending=wk, status='completed',
+        )
+
+    data = dict(report.data_snapshot or {})
+    data['generated_at'] = report.generated_at.isoformat() if report.generated_at else None
+    data['has_pdf'] = bool(report.pdf_file)
+    data['pdf_url'] = (
+        request.build_absolute_uri(f'/api/reports/weekly/{report.week_ending.isoformat()}/pdf/')
+        if report.pdf_file else None
+    )
+    data['executive_summary'] = report.executive_summary
+
+    fin = data.get('financings') or {}
+    if fin.get('items'):
+        fin['items'] = _enrich_items_with_slug(list(fin['items']))
+    data['material_releases'] = _refresh_material_releases(list(data.get('material_releases') or []))
+
+    # Older snapshots predate company_slug on movers and developments.
+    for key in ('stock_movers', 'top_developments'):
+        rows = data.get(key) or []
+        if rows and not rows[0].get('slug'):
+            for r in _enrich_items_with_slug(rows):
+                r['slug'] = r.pop('company_slug', '') or ''
+
+    return JsonResponse(data)
+
+
 @xframe_options_sameorigin
 @require_GET
 def weekly_report_latest(request):

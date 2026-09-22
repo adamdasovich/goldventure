@@ -1,0 +1,1741 @@
+"use client";
+
+/**
+ * The Friday weekly industry report, rendered from the JSON at
+ * /api/reports/weekly/<date>/data/. Replaced the iframe of the print-styled
+ * HTML on 2026-09-22.
+ *
+ * Every section renders only when its data exists, because the eighteen
+ * weeks generated before the breadth / deal-terms / forward-calendar
+ * sections were added carry only the original keys (unless
+ * `manage.py refresh_weekly_report_sections` has been run on them).
+ */
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+
+// ---------------------------------------------------------------------------
+// types (loose on purpose: the snapshot is a frozen JSON document)
+// ---------------------------------------------------------------------------
+
+interface Summary {
+  n: number;
+  up: number;
+  down: number;
+  flat: number;
+  pct_up: number | null;
+  median: number | null;
+}
+interface Pick {
+  company_id: number;
+  name: string;
+  ticker: string;
+  slug: string;
+  ret: number;
+}
+interface Cohort extends Summary {
+  commodity: string;
+  best: Pick;
+  worst: Pick;
+  metal: string | null;
+  metal_wow: number | null;
+}
+interface Metal {
+  metal: string;
+  label: string;
+  unit: string;
+  end_price: number;
+  start_price: number | null;
+  wow_change_pct: number | null;
+  trend_4w_pct: number;
+  series?: { d: string; p: number }[];
+}
+interface Deal {
+  financing_id: number;
+  company_id: number;
+  company_name: string;
+  ticker: string;
+  slug?: string;
+  company_slug?: string;
+  exchange?: string;
+  financing_type: string;
+  status: string;
+  announced_date: string;
+  amount_raised_usd: number;
+  press_release_url?: string;
+  primary_commodity: string;
+  market_cap_usd?: number | null;
+  price_per_share?: number | null;
+  current_price?: number | null;
+  discount_pct?: number | null;
+  shares_issued?: number | null;
+  shares_outstanding?: number | null;
+  dilution_pct?: number | null;
+  has_warrants?: boolean;
+  warrant_strike?: number | null;
+  warrant_expiry?: string | null;
+  closing_date?: string | null;
+}
+interface Release {
+  release_id: number;
+  company_id: number;
+  company_name: string;
+  ticker: string;
+  slug?: string;
+  project_name?: string;
+  title: string;
+  release_type: string;
+  release_date: string;
+  url: string;
+  summary?: string;
+  commodity?: string;
+  ret?: number | null;
+  vol_multiple?: number | null;
+}
+interface Development {
+  company_id: number;
+  company_name: string;
+  ticker: string;
+  exchange?: string;
+  slug?: string;
+  primary_commodity: string;
+  weekly_return_pct: number;
+  sector_zscore: number | null;
+  market_cap_usd: number | null;
+  vol_multiple?: number | null;
+  catalyst?: {
+    kind: string;
+    title?: string;
+    release_type?: string;
+    url?: string;
+    date?: string;
+  } | null;
+}
+export interface WeeklyData {
+  week_ending: string;
+  window_start: string;
+  window_end: string;
+  generated_at?: string | null;
+  pdf_url?: string | null;
+  executive_summary?: string;
+  narrative?: {
+    executive_summary?: string;
+    development_glosses?: { rank: number; gloss: string }[];
+    theme_note?: string | null;
+  };
+  coverage?: { companies: number; priced: number };
+  breadth?: {
+    summary: Summary;
+    by_exchange: Record<string, Summary>;
+    cohorts: Cohort[];
+  };
+  previous_week?: {
+    week_ending: string;
+    breadth?: Summary | null;
+    cohort_medians?: Record<string, number | null>;
+    financings?: { count: number; total_amount_usd: number };
+    material_count?: number | null;
+  };
+  stock_movers?: Development[];
+  top_developments?: Development[];
+  metals?: Metal[];
+  gold_silver_ratio?: { now: number | null; prev: number | null };
+  financings?: {
+    count: number;
+    total_amount_usd: number;
+    pending_review_flag_count?: number;
+    with_warrants?: number;
+    avg_deal_usd?: number;
+    prior4?: { count_weekly_avg: number; amount_weekly_avg: number };
+    commodity_share?: {
+      this_week: Record<string, number>;
+      prior4: Record<string, number>;
+    };
+    by_type?: { type: string; count: number; amount_usd: number }[];
+    items: Deal[];
+  };
+  technical_reports?: {
+    document_id: number;
+    company_id: number;
+    company_name: string;
+    ticker: string;
+    project_name?: string;
+    title: string;
+    document_type: string;
+    document_date: string;
+    file_url?: string;
+    economics?: Record<string, number | string | null> | null;
+  }[];
+  material_releases?: Release[];
+  attention?: {
+    company_id: number;
+    company_name: string;
+    ticker: string;
+    slug?: string;
+    pageviews: number;
+    moved: boolean;
+    had_news: boolean;
+    ret: number | null;
+  }[];
+  open_financings?: {
+    items: {
+      financing_id: number;
+      company_id: number;
+      company_name: string;
+      ticker: string;
+      slug?: string;
+      financing_type: string;
+      amount_usd: number | null;
+      price_per_share: number | null;
+      current_price: number | null;
+      discount_pct: number | null;
+      closing_date: string;
+      has_warrants: boolean;
+      warrant_strike: number | null;
+    }[];
+    stale_count: number;
+  };
+  warrant_radar?: {
+    items: {
+      financing_id: number;
+      company_id: number;
+      company_name: string;
+      ticker: string;
+      slug?: string;
+      expiry: string;
+      strike: number | null;
+      current_price: number | null;
+      moneyness_pct: number | null;
+      max_proceeds_usd: number | null;
+      financing_type: string;
+      announced_date: string;
+    }[];
+    outstanding_count: number;
+  };
+  reports_due?: {
+    flag_id: number;
+    company_id: number;
+    company_name: string;
+    ticker: string;
+    slug?: string;
+    release_title: string;
+    release_date: string;
+    release_url: string;
+    report_type: string;
+    project_name: string;
+    expected_by: string;
+    days_left: number;
+    hunt_status: string;
+  }[];
+  release_mix?: {
+    this_week: Record<string, number>;
+    prior4_weekly_avg: Record<string, number>;
+    total: number;
+    material: number;
+    total_prior4_avg: number;
+    material_prior4_avg: number;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// formatting
+// ---------------------------------------------------------------------------
+
+const money = (v: number | null | undefined) =>
+  v == null
+    ? "—"
+    : v >= 1e9
+      ? `$${(v / 1e9).toFixed(2)}B`
+      : v >= 1e6
+        ? `$${(v / 1e6).toFixed(1)}M`
+        : v >= 1e3
+          ? `$${(v / 1e3).toFixed(0)}K`
+          : `$${v}`;
+const pct = (v: number | null | undefined, d = 1) =>
+  v == null ? "—" : `${v > 0 ? "+" : ""}${Number(v).toFixed(d)}%`;
+const tone = (v: number | null | undefined) =>
+  v == null
+    ? "text-slate-500"
+    : v > 0
+      ? "text-emerald-700"
+      : v < 0
+        ? "text-red-700"
+        : "text-slate-500";
+const fmtDate = (iso: string | null | undefined) =>
+  iso
+    ? new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      })
+    : "—";
+const label = (s: string | null | undefined) =>
+  (s || "").replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+const commodityLabel = (c: string | null | undefined) =>
+  (
+    ({
+      pgm: "PGM",
+      ree: "Rare earths",
+      rare_earths: "Rare earths",
+      other: "Other",
+      "": "Unassigned",
+    }) as Record<string, string>
+  )[c || ""] ?? label(c);
+const companyHref = (id: number, slug?: string | null) =>
+  `/companies/${id}-${slug || "company"}`;
+
+function Co({
+  id,
+  slug,
+  name,
+}: {
+  id: number;
+  slug?: string | null;
+  name: string;
+}) {
+  return (
+    <Link
+      href={companyHref(id, slug)}
+      className="font-semibold text-slate-900 hover:text-gold-700 hover:underline"
+    >
+      {name}
+    </Link>
+  );
+}
+function Ticker({ t }: { t?: string | null }) {
+  return t ? (
+    <span className="ml-1 text-xs font-semibold tracking-wide text-slate-500">
+      {t}
+    </span>
+  ) : null;
+}
+function Pill({
+  children,
+  kind = "",
+}: {
+  children: React.ReactNode;
+  kind?: "" | "pos" | "neg" | "warn" | "accent";
+}) {
+  const cls = {
+    "": "bg-slate-100 text-slate-700",
+    pos: "bg-emerald-50 text-emerald-700",
+    neg: "bg-red-50 text-red-700",
+    warn: "bg-amber-50 text-amber-800",
+    accent: "bg-gold-50 text-gold-800",
+  }[kind];
+  return (
+    <span
+      className={`inline-block whitespace-nowrap rounded-full px-2 py-px text-[11px] font-semibold ${cls}`}
+    >
+      {children}
+    </span>
+  );
+}
+function SectionHead({
+  title,
+  sub,
+  isNew,
+}: {
+  title: string;
+  sub?: string;
+  isNew?: boolean;
+}) {
+  return (
+    <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-slate-300 pb-2">
+      <h2 className="font-display text-2xl font-semibold text-slate-900">
+        {title} {isNew && <Pill kind="accent">new</Pill>}
+      </h2>
+      {sub && <div className="text-sm text-slate-500">{sub}</div>}
+    </div>
+  );
+}
+function Card({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`rounded-lg border border-slate-200 bg-white p-4 shadow-sm ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function Sparkline({ series }: { series?: { d: string; p: number }[] }) {
+  if (!series || series.length < 2)
+    return <span className="text-xs text-slate-400">no history</span>;
+  const ps = series.map((s) => s.p);
+  const min = Math.min(...ps),
+    max = Math.max(...ps),
+    span = max - min || 1;
+  const W = 96,
+    H = 26;
+  const pts = ps.map((p, i) => [
+    (i / (ps.length - 1)) * W,
+    H - ((p - min) / span) * (H - 4) - 2,
+  ]);
+  const d = pts
+    .map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`)
+    .join(" ");
+  const last = pts[pts.length - 1];
+  const up = ps[ps.length - 1] >= ps[0];
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="block h-7 w-24 overflow-visible"
+      aria-hidden="true"
+    >
+      <path d={`${d} L${W} ${H} L0 ${H} Z`} fill="#fef3c7" />
+      <path d={d} fill="none" stroke="#b8860b" strokeWidth="1.5" />
+      <circle
+        cx={last[0].toFixed(1)}
+        cy={last[1].toFixed(1)}
+        r="2.5"
+        fill={up ? "#047857" : "#b91c1c"}
+      />
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// component
+// ---------------------------------------------------------------------------
+
+export default function WeeklyReport({ data }: { data: WeeklyData }) {
+  const b = data.breadth?.summary;
+  const bp = data.previous_week?.breadth;
+  const f = data.financings;
+  const fp = data.previous_week?.financings;
+  const mix = data.release_mix;
+  const metals = data.metals || [];
+  const gold = metals.find((m) => m.metal === "XAU");
+  const silver = metals.find((m) => m.metal === "XAG");
+  const narrative = data.narrative || {};
+  const mats = data.material_releases || [];
+  const drills = useMemo(
+    () => mats.filter((r) => r.release_type === "drill_results"),
+    [mats],
+  );
+  const drillCounts = useMemo(() => {
+    const c: Record<string, number> = {};
+    drills.forEach((r) => {
+      const k = r.commodity || "other";
+      c[k] = (c[k] || 0) + 1;
+    });
+    return Object.entries(c).sort((x, y) => y[1] - x[1]);
+  }, [drills]);
+  const [drillFilter, setDrillFilter] = useState<string | null>(null);
+  const [dueAll, setDueAll] = useState(false);
+  const [sortKey, setSortKey] = useState<keyof Deal>("amount_raised_usd");
+  const [sortAsc, setSortAsc] = useState(false);
+  const [openDeal, setOpenDeal] = useState<number | null>(null);
+
+  const deals = useMemo(() => {
+    const items = [...(f?.items || [])];
+    items.sort((a, c) => {
+      const x = a[sortKey] as number | string | null | undefined,
+        y = c[sortKey] as number | string | null | undefined;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (x < y ? -1 : x > y ? 1 : 0) * (sortAsc ? 1 : -1);
+    });
+    return items;
+  }, [f, sortKey, sortAsc]);
+  const hasDealTerms = (f?.items || []).some((i) => i.price_per_share != null);
+  const dueList = data.reports_due || [];
+  const dueSoon = dueList.filter((r) => r.days_left <= 14).length;
+  const drillNow = mix?.this_week?.drill_results ?? drills.length;
+  const drillPrior = mix?.prior4_weekly_avg?.drill_results;
+  const glossByRank = Object.fromEntries(
+    (narrative.development_glosses || []).map((g) => [g.rank, g.gloss]),
+  );
+  const cohorts = (data.breadth?.cohorts || []).filter(
+    (c) => c.commodity !== "other",
+  );
+  const maxAbs = Math.max(8, ...cohorts.map((c) => Math.abs(c.median || 0)));
+  const share = f?.commodity_share;
+  const shareKeys = share
+    ? [
+        ...new Set([
+          ...Object.keys(share.this_week),
+          ...Object.keys(share.prior4),
+        ]),
+      ].slice(0, 7)
+    : [];
+  const withDisc = (f?.items || []).filter((i) => i.discount_pct != null);
+  const withDil = (f?.items || []).filter((i) => i.dilution_pct != null);
+  const med = (arr: number[]) => {
+    if (!arr.length) return null;
+    const s = [...arr].sort((a, c) => a - c);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+  const closing = data.open_financings?.items || [];
+  const radar = data.warrant_radar;
+  const corp = mats.filter(
+    (r) => r.release_type === "acquisition" || r.release_type === "management",
+  );
+  const resources = mats.filter(
+    (r) =>
+      r.release_type === "resource_update" ||
+      r.release_type === "study_results",
+  );
+  const attention = (data.attention || []).slice(0, 10);
+  const mixOrder = [
+    "drill_results",
+    "financing",
+    "resource_update",
+    "study_results",
+    "acquisition",
+    "management",
+    "corporate",
+    "other",
+  ];
+
+  const sortBy = (k: keyof Deal) => {
+    if (sortKey === k) setSortAsc(!sortAsc);
+    else {
+      setSortKey(k);
+      setSortAsc(k === "company_name" || k === "closing_date");
+    }
+  };
+  const Th = ({
+    k,
+    children,
+    right,
+  }: {
+    k?: keyof Deal;
+    children: React.ReactNode;
+    right?: boolean;
+  }) => (
+    <th
+      onClick={k ? () => sortBy(k) : undefined}
+      className={`whitespace-nowrap px-2 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 ${right ? "text-right" : "text-left"} ${k ? "cursor-pointer select-none hover:text-gold-700" : ""}`}
+    >
+      {children}
+      {k && sortKey === k ? (sortAsc ? " ▴" : " ▾") : ""}
+    </th>
+  );
+
+  const ReleaseRow = ({ r }: { r: Release }) => (
+    <div className="grid grid-cols-[1fr_64px] gap-x-3 gap-y-1 border-t border-slate-200 py-2 first:border-t-0">
+      <div>
+        <Co id={r.company_id} slug={r.slug} name={r.company_name} />
+        <Ticker t={r.ticker} />
+        {r.project_name && (
+          <span className="ml-1 text-xs text-slate-500">
+            · {r.project_name}
+          </span>
+        )}
+        <div>
+          <a
+            href={r.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sm font-medium text-gold-800 hover:underline"
+          >
+            {r.title}
+          </a>
+        </div>
+      </div>
+      <div className={`text-right font-semibold ${tone(r.ret)}`}>
+        {pct(r.ret)}
+      </div>
+      {r.summary && (
+        <p className="col-span-2 max-w-[80ch] text-sm text-slate-600">
+          {r.summary}
+        </p>
+      )}
+      <div className="col-span-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <span>{fmtDate(r.release_date)}</span>
+        {r.commodity && <Pill>{commodityLabel(r.commodity)}</Pill>}
+        {r.vol_multiple != null && r.vol_multiple >= 2 && (
+          <Pill kind="warn">{r.vol_multiple}× volume</Pill>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="text-sm text-slate-800 [font-variant-numeric:tabular-nums]">
+      {/* section nav */}
+      <nav
+        aria-label="Sections"
+        className="sticky top-0 z-10 -mx-4 mb-4 overflow-x-auto border-b border-slate-200 bg-white/95 px-4 backdrop-blur"
+      >
+        <ul className="flex gap-1 whitespace-nowrap py-2">
+          {[
+            ["summary", "Summary"],
+            ["developments", "Developments"],
+            ["market", "Market"],
+            ["capital", "Capital"],
+            ["drilling", "Drilling"],
+            ["ahead", "Week ahead"],
+            ["corporate", "Corporate"],
+            ["themes", "Themes"],
+          ].map(([id, t]) => (
+            <li key={id}>
+              <a
+                href={`#${id}`}
+                className="inline-block rounded-md px-2.5 py-1 text-[13px] text-slate-600 hover:bg-slate-100"
+              >
+                {t}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      {/* KPI strip */}
+      {b && (
+        <div className="mb-8 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            [
+              "Breadth",
+              `${b.pct_up}% up`,
+              `${b.up} up · ${b.down} down · ${b.flat} flat${bp ? ` · last week ${bp.pct_up}% up` : ""}`,
+              "",
+            ],
+            [
+              "Median move",
+              pct(b.median),
+              bp ? `last week ${pct(bp.median)}` : "",
+              tone(b.median),
+            ],
+            [
+              "Financed",
+              money(f?.total_amount_usd),
+              `${f?.count ?? 0} deals${fp ? ` · last week ${money(fp.total_amount_usd)}` : ""}${f?.prior4 ? ` · 4-wk avg ${money(f.prior4.amount_weekly_avg)}` : ""}`,
+              "",
+            ],
+            [
+              "Drill releases",
+              String(drillNow),
+              `${drillPrior != null ? `4-wk avg ${drillPrior}/wk · ` : ""}${mix ? `${mix.material} material of ${mix.total}` : `${mats.length} material`}`,
+              "",
+            ],
+            [
+              "Gold",
+              gold ? `$${gold.end_price.toLocaleString()}` : "—",
+              gold
+                ? `${pct(gold.wow_change_pct, 2)} wk${silver ? ` · silver ${pct(silver.wow_change_pct, 2)}` : ""}`
+                : "",
+              tone(gold?.wow_change_pct),
+            ],
+            [
+              "Reports due",
+              String(dueSoon),
+              `within 14 days · ${dueList.length} in pipeline · ${(data.technical_reports || []).length} filed this week`,
+              "",
+            ],
+          ].map(([k, v, d, cls]) => (
+            <div key={k} className="bg-white px-4 py-3">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                {k}
+              </div>
+              <div
+                className={`font-display mt-1 text-2xl font-semibold leading-tight ${cls}`}
+              >
+                {v}
+              </div>
+              <div className="mt-1 text-xs text-slate-600">{d}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* summary */}
+      <section id="summary" className="scroll-mt-14">
+        <div className="max-w-[72ch] rounded-r-lg border border-l-4 border-slate-200 border-l-gold-600 bg-white p-5 shadow-sm">
+          <p className="font-display text-lg leading-relaxed text-slate-900">
+            {narrative.executive_summary || data.executive_summary}
+          </p>
+          {b && bp && f && fp && (
+            <p className="mt-3 text-sm text-slate-600">
+              <strong>What changed:</strong> breadth {b.pct_up}% up vs{" "}
+              {bp.pct_up}% last week; median {pct(b.median)} vs {pct(bp.median)}
+              ; {f.count} deals for {money(f.total_amount_usd)} vs {fp.count}{" "}
+              for {money(fp.total_amount_usd)}
+              {data.previous_week?.material_count != null
+                ? `; ${mats.length} material releases vs ${data.previous_week.material_count}`
+                : ""}
+              .
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* developments */}
+      {(data.top_developments || []).length > 0 && (
+        <section id="developments" className="mt-9 scroll-mt-14">
+          <SectionHead
+            title="Top developments"
+            sub="Composite of move, volume, catalyst weight and size · z-score against the commodity cohort"
+          />
+          {data.top_developments!.map((d, i) => {
+            const c = d.catalyst;
+            const kind =
+              c?.kind === "release"
+                ? label(c.release_type)
+                : c?.kind === "financing"
+                  ? "Financing"
+                  : c?.kind === "technical_report"
+                    ? "Technical report"
+                    : "No material release";
+            return (
+              <div
+                key={d.company_id}
+                className="grid grid-cols-[30px_1fr_auto] items-start gap-x-3 gap-y-1.5 border-t border-slate-200 py-3 first:border-t-0"
+              >
+                <div className="font-display text-xl text-gold-700">
+                  {i + 1}
+                </div>
+                <div>
+                  <span className="text-[15px]">
+                    <Co id={d.company_id} slug={d.slug} name={d.company_name} />
+                  </span>
+                  <Ticker t={d.ticker} />
+                  <span className="ml-1 text-xs text-slate-500">
+                    · {commodityLabel(d.primary_commodity)} · mkt cap{" "}
+                    {money(d.market_cap_usd)}
+                  </span>
+                </div>
+                <div
+                  className={`font-display text-right text-xl font-semibold ${tone(d.weekly_return_pct)}`}
+                >
+                  {pct(d.weekly_return_pct)}
+                </div>
+                <div className="col-start-2 col-end-4 flex flex-wrap gap-1.5">
+                  <Pill kind={c ? "accent" : ""}>{kind}</Pill>
+                  {d.vol_multiple != null && (
+                    <Pill kind={d.vol_multiple >= 2 ? "warn" : ""}>
+                      {d.vol_multiple}× 20-day volume
+                    </Pill>
+                  )}
+                  {d.sector_zscore != null && (
+                    <Pill>
+                      z {d.sector_zscore > 0 ? "+" : ""}
+                      {d.sector_zscore} vs {commodityLabel(d.primary_commodity)}
+                    </Pill>
+                  )}
+                </div>
+                <p className="col-start-2 col-end-4 max-w-[70ch] text-slate-600">
+                  {glossByRank[i + 1] || c?.title || ""}
+                  {c?.url && (
+                    <>
+                      {" "}
+                      <a
+                        href={c.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-gold-800 hover:underline"
+                      >
+                        Release ↗
+                      </a>
+                    </>
+                  )}
+                </p>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* market */}
+      <section
+        id="market"
+        className="mt-9 grid scroll-mt-14 gap-7 lg:grid-cols-[1.15fr_1fr]"
+      >
+        {cohorts.length > 0 && (
+          <div>
+            <SectionHead
+              title="Sector cohorts"
+              isNew
+              sub={`${data.coverage?.priced ?? b?.n} companies grouped by flagship-project commodity · cohorts of 5 or more`}
+            />
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr>
+                    {[
+                      "Cohort",
+                      "n",
+                      "Median move",
+                      "Median",
+                      "% up",
+                      "Metal wk",
+                      "Best · worst",
+                    ].map((h, i) => (
+                      <th
+                        key={h}
+                        className={`px-2 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 ${[1, 3, 4, 5].includes(i) ? "text-right" : "text-left"}`}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {cohorts.map((c) => {
+                    const w = (Math.abs(c.median || 0) / maxAbs) * 50;
+                    const left = (c.median || 0) >= 0 ? 50 : 50 - w;
+                    const prev =
+                      data.previous_week?.cohort_medians?.[c.commodity];
+                    return (
+                      <tr
+                        key={c.commodity}
+                        className="border-b border-slate-200"
+                      >
+                        <td className="px-2 py-2">
+                          <strong>{commodityLabel(c.commodity)}</strong>
+                          {prev != null && (
+                            <div className="text-xs text-slate-500">
+                              last wk {pct(prev)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-right">{c.n}</td>
+                        <td className="min-w-[140px] px-2 py-2">
+                          <div className="relative h-2.5 rounded bg-slate-100">
+                            <div className="absolute -top-0.5 -bottom-0.5 left-1/2 w-px bg-slate-300" />
+                            <div
+                              className={`absolute top-0 h-full rounded ${(c.median || 0) >= 0 ? "bg-emerald-600" : "bg-red-600"}`}
+                              style={{ left: `${left}%`, width: `${w}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td
+                          className={`px-2 py-2 text-right font-semibold ${tone(c.median)}`}
+                        >
+                          {pct(c.median)}
+                        </td>
+                        <td className="px-2 py-2 text-right">{c.pct_up}%</td>
+                        <td
+                          className={`px-2 py-2 text-right ${tone(c.metal_wow)}`}
+                        >
+                          {c.metal_wow == null ? (
+                            <span className="text-slate-400">no quote</span>
+                          ) : (
+                            pct(c.metal_wow, 2)
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-xs">
+                          <span className="text-emerald-700">
+                            {c.best.ticker} {pct(c.best.ret)}
+                          </span>{" "}
+                          ·{" "}
+                          <span className="text-red-700">
+                            {c.worst.ticker} {pct(c.worst.ret)}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {data.breadth?.by_exchange && (
+              <p className="mt-2 text-xs text-slate-500">
+                By exchange:{" "}
+                {Object.entries(data.breadth.by_exchange)
+                  .map(
+                    ([k, v]) =>
+                      `${k.toUpperCase()} ${v.pct_up}% up, median ${pct(v.median)} (n=${v.n})`,
+                  )
+                  .join(" · ")}
+              </p>
+            )}
+          </div>
+        )}
+        {metals.length > 0 && (
+          <div>
+            <SectionHead title="Metals" sub="Week-over-week · 4-week trend" />
+            {metals.map((m) => (
+              <div
+                key={m.metal}
+                className="grid grid-cols-[1fr_96px_70px_62px] items-center gap-2.5 border-t border-slate-200 py-2 first:border-t-0"
+              >
+                <div className="font-semibold">
+                  {(
+                    {
+                      CO: "Cobalt hydroxide",
+                      LI: "Lithium carbonate",
+                      REE: "Neodymium (REE)",
+                      NI: "Nickel",
+                    } as Record<string, string>
+                  )[m.metal] || m.label}{" "}
+                  <span className="text-xs font-normal text-slate-500">
+                    $
+                    {m.end_price.toLocaleString(undefined, {
+                      maximumFractionDigits: 2,
+                    })}
+                    /{m.unit}
+                  </span>
+                </div>
+                <div title="Last 22 trading days">
+                  <Sparkline series={m.series} />
+                </div>
+                <div
+                  className={`text-right font-semibold ${tone(m.wow_change_pct)}`}
+                >
+                  {pct(m.wow_change_pct, 2)}
+                </div>
+                <div className="text-right text-xs text-slate-500">
+                  {pct(m.trend_4w_pct)} 4w
+                </div>
+              </div>
+            ))}
+            {data.gold_silver_ratio?.now && (
+              <div className="mt-3 rounded-md bg-slate-100 px-3 py-2 text-[13px]">
+                <strong>Gold : silver</strong> {data.gold_silver_ratio.now}
+                {data.gold_silver_ratio.prev && (
+                  <span className="text-slate-500">
+                    {" "}
+                    (last week {data.gold_silver_ratio.prev})
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* capital */}
+      {f && (
+        <section id="capital" className="mt-9 scroll-mt-14">
+          <SectionHead
+            title="Capital markets"
+            sub={`${f.count} financings announced · ${money(f.total_amount_usd)}${f.avg_deal_usd ? ` · average ${money(f.avg_deal_usd)}` : ""}${f.with_warrants != null ? ` · ${f.with_warrants} of ${f.count} carry warrants` : ""}`}
+          />
+          <div className="grid gap-7 lg:grid-cols-[1.15fr_1fr]">
+            <div>
+              {(f.by_type || []).length > 0 && (
+                <>
+                  <h3 className="mb-2 font-semibold">By type</h3>
+                  {[...f.by_type!]
+                    .sort((a, c) => c.amount_usd - a.amount_usd)
+                    .map((t, _, arr) => (
+                      <div
+                        key={t.type}
+                        className="grid grid-cols-[110px_1fr_110px] items-center gap-2.5 py-1 text-[13px]"
+                      >
+                        <span>{label(t.type)}</span>
+                        <div className="h-3 overflow-hidden rounded bg-slate-100">
+                          <div
+                            className="h-full rounded bg-gold-600"
+                            style={{
+                              width: `${(t.amount_usd / arr[0].amount_usd) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="text-right">
+                          {money(t.amount_usd)}{" "}
+                          <span className="text-slate-500">· {t.count}</span>
+                        </span>
+                      </div>
+                    ))}
+                </>
+              )}
+              {share && (
+                <>
+                  <h3 className="mb-2 mt-4 font-semibold">
+                    By commodity, share of dollars{" "}
+                    <Pill kind="accent">new</Pill>
+                  </h3>
+                  {shareKeys.map((k) => (
+                    <div
+                      key={k}
+                      className="grid grid-cols-[110px_1fr_110px] items-center gap-2.5 py-1 text-[13px]"
+                    >
+                      <span>{commodityLabel(k)}</span>
+                      <div>
+                        <div className="h-3 overflow-hidden rounded bg-slate-100">
+                          <div
+                            className="h-full rounded bg-gold-600"
+                            style={{ width: `${share.this_week[k] || 0}%` }}
+                          />
+                        </div>
+                        <div className="mt-0.5 h-1.5 overflow-hidden rounded bg-slate-100">
+                          <div
+                            className="h-full rounded bg-slate-300"
+                            style={{ width: `${share.prior4[k] || 0}%` }}
+                          />
+                        </div>
+                      </div>
+                      <span className="text-right">
+                        {(share.this_week[k] || 0).toFixed(0)}%{" "}
+                        <span className="text-slate-500">
+                          · {(share.prior4[k] || 0).toFixed(0)}%
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    Solid: this week. Grey: prior four weeks.
+                  </p>
+                </>
+              )}
+            </div>
+            {hasDealTerms && (
+              <Card>
+                <h3 className="font-semibold">
+                  Deal terms <Pill kind="accent">new</Pill>
+                </h3>
+                <p className="mb-2 mt-0.5 text-xs text-slate-500">
+                  Price against the stock&apos;s current price and shares issued
+                  against shares outstanding, from the financing record.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    [
+                      "Median price vs market",
+                      pct(med(withDisc.map((i) => i.discount_pct as number))),
+                      `${withDisc.filter((i) => (i.discount_pct as number) < 0).length} of ${withDisc.length} priced below market`,
+                    ],
+                    [
+                      "Median dilution",
+                      pct(med(withDil.map((i) => i.dilution_pct as number))),
+                      "shares issued ÷ outstanding",
+                    ],
+                    [
+                      "Warrant coverage",
+                      `${f.with_warrants ?? 0}/${f.count}`,
+                      "deals with a warrant tranche",
+                    ],
+                    [
+                      "Largest",
+                      money(deals[0]?.amount_raised_usd),
+                      deals[0]
+                        ? `${deals[0].ticker} · ${((deals[0].amount_raised_usd / f.total_amount_usd) * 100).toFixed(0)}% of the week`
+                        : "",
+                    ],
+                  ].map(([k, v, d]) => (
+                    <div
+                      key={k}
+                      className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2"
+                    >
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        {k}
+                      </div>
+                      <div className="font-display mt-0.5 text-xl font-semibold">
+                        {v}
+                      </div>
+                      <div className="text-xs text-slate-600">{d}</div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+          </div>
+          {deals.length > 0 && (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr>
+                    <Th k="company_name">Company</Th>
+                    <Th k="financing_type">Type</Th>
+                    <Th k="amount_raised_usd" right>
+                      Amount
+                    </Th>
+                    {hasDealTerms && (
+                      <>
+                        <Th k="price_per_share" right>
+                          Price
+                        </Th>
+                        <Th k="discount_pct" right>
+                          vs market
+                        </Th>
+                        <Th k="dilution_pct" right>
+                          Dilution
+                        </Th>
+                        <Th>Warrants</Th>
+                        <Th k="closing_date">Closes</Th>
+                      </>
+                    )}
+                    <Th>Status</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deals.map((i) => (
+                    <FragmentRow
+                      key={i.financing_id}
+                      open={openDeal === i.financing_id}
+                      onToggle={() =>
+                        setOpenDeal(
+                          openDeal === i.financing_id ? null : i.financing_id,
+                        )
+                      }
+                      cols={hasDealTerms ? 9 : 4}
+                      detail={
+                        <>
+                          {i.shares_issued
+                            ? `${i.shares_issued.toLocaleString()} shares issued of ${(i.shares_outstanding || 0).toLocaleString()} outstanding · `
+                            : ""}
+                          mkt cap {money(i.market_cap_usd)} · announced{" "}
+                          {fmtDate(i.announced_date)}
+                          {i.press_release_url && (
+                            <>
+                              {" "}
+                              ·{" "}
+                              <a
+                                href={i.press_release_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-gold-800 hover:underline"
+                              >
+                                Press release ↗
+                              </a>
+                            </>
+                          )}{" "}
+                          ·{" "}
+                          <Link
+                            href="/investor-tools/dilution-tracker"
+                            className="text-gold-800 hover:underline"
+                          >
+                            Dilution tracker ↗
+                          </Link>
+                        </>
+                      }
+                    >
+                      <td className="px-2 py-2">
+                        <Co
+                          id={i.company_id}
+                          slug={i.slug || i.company_slug}
+                          name={i.company_name}
+                        />
+                        <div>
+                          <Ticker t={i.ticker} />{" "}
+                          <span className="text-xs text-slate-500">
+                            {commodityLabel(i.primary_commodity)}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-2 py-2">{label(i.financing_type)}</td>
+                      <td className="px-2 py-2 text-right font-semibold">
+                        {money(i.amount_raised_usd)}
+                      </td>
+                      {hasDealTerms && (
+                        <>
+                          <td className="px-2 py-2 text-right">
+                            {i.price_per_share != null
+                              ? `$${i.price_per_share.toFixed(2)}`
+                              : "—"}
+                            <div className="text-xs text-slate-500">
+                              mkt{" "}
+                              {i.current_price != null
+                                ? `$${i.current_price.toFixed(2)}`
+                                : "—"}
+                            </div>
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            {pct(i.discount_pct)}
+                          </td>
+                          <td
+                            className={`px-2 py-2 text-right ${(i.dilution_pct || 0) > 20 ? "text-red-700" : ""}`}
+                          >
+                            {i.dilution_pct != null
+                              ? `${i.dilution_pct.toFixed(1)}%`
+                              : "—"}
+                          </td>
+                          <td className="px-2 py-2">
+                            {i.has_warrants ? (
+                              <Pill>
+                                ${i.warrant_strike?.toFixed(2)} to{" "}
+                                {fmtDate(i.warrant_expiry)}
+                              </Pill>
+                            ) : (
+                              <span className="text-slate-400">none</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2">
+                            {fmtDate(i.closing_date)}
+                          </td>
+                        </>
+                      )}
+                      <td className="px-2 py-2">
+                        <Pill kind={i.status === "closed" ? "pos" : "warn"}>
+                          {i.status}
+                        </Pill>
+                      </td>
+                    </FragmentRow>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {!!f.pending_review_flag_count && (
+            <p className="mt-2 text-xs text-amber-800">
+              {f.pending_review_flag_count} flagged release
+              {f.pending_review_flag_count === 1 ? "" : "s"} still awaiting
+              review, so totals are a floor.
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* drilling */}
+      {mats.length > 0 && (
+        <section id="drilling" className="mt-9 scroll-mt-14">
+          <SectionHead
+            title="Drill and discovery board"
+            isNew
+            sub={`${drills.length} drill releases this week${drillPrior != null ? ` against a four-week average of ${drillPrior}` : ""}`}
+          />
+          {drillCounts.length > 1 && (
+            <div className="mb-3 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDrillFilter(null)}
+                aria-pressed={drillFilter == null}
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium ${drillFilter == null ? "border-gold-600 bg-gold-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"}`}
+              >
+                All <span className="opacity-70">{drills.length}</span>
+              </button>
+              {drillCounts.map(([c, n]) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setDrillFilter(c)}
+                  aria-pressed={drillFilter === c}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium ${drillFilter === c ? "border-gold-600 bg-gold-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"}`}
+                >
+                  {commodityLabel(c)} <span className="opacity-70">{n}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <h3 className="mb-1 font-semibold">Drill results</h3>
+              {drills
+                .filter(
+                  (r) =>
+                    !drillFilter || (r.commodity || "other") === drillFilter,
+                )
+                .map((r) => (
+                  <ReleaseRow key={r.release_id} r={r} />
+                ))}
+              {drills.length === 0 && (
+                <p className="text-slate-500">None this week.</p>
+              )}
+            </Card>
+            <div className="space-y-4">
+              <Card>
+                <h3 className="mb-1 font-semibold">
+                  Resource updates and study results
+                </h3>
+                {resources.map((r) => (
+                  <ReleaseRow key={r.release_id} r={r} />
+                ))}
+                {resources.length === 0 && (
+                  <p className="text-slate-500">None this week.</p>
+                )}
+              </Card>
+              <Card>
+                <h3 className="mb-1 font-semibold">
+                  Technical reports filed this week
+                </h3>
+                {(data.technical_reports || []).map((r) => (
+                  <div
+                    key={r.document_id}
+                    className="border-t border-slate-200 py-2 first:border-t-0"
+                  >
+                    <Co id={r.company_id} name={r.company_name} />
+                    <Ticker t={r.ticker} />{" "}
+                    <Pill kind="accent">{r.document_type.toUpperCase()}</Pill>
+                    <div>
+                      {r.file_url ? (
+                        <a
+                          href={r.file_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-gold-800 hover:underline"
+                        >
+                          {r.title}
+                        </a>
+                      ) : (
+                        r.title
+                      )}
+                      {r.project_name && (
+                        <span className="text-xs text-slate-500">
+                          {" "}
+                          — {r.project_name}
+                        </span>
+                      )}
+                    </div>
+                    {r.economics && (
+                      <div className="text-xs text-slate-500">
+                        {[
+                          "npv_5_usd_millions",
+                          "irr_percent",
+                          "aisc_per_oz",
+                          "mine_life_years",
+                        ]
+                          .filter((k) => r.economics![k])
+                          .map(
+                            (k) =>
+                              `${({ npv_5_usd_millions: "NPV5 $", irr_percent: "IRR ", aisc_per_oz: "AISC $", mine_life_years: "LOM " } as Record<string, string>)[k]}${r.economics![k]}${({ npv_5_usd_millions: "M", irr_percent: "%", aisc_per_oz: "/oz", mine_life_years: "y" } as Record<string, string>)[k]}`,
+                          )
+                          .join(" · ")}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {(data.technical_reports || []).length === 0 && (
+                  <p className="text-slate-500">
+                    No NI 43-101 or PEA document filed this week.
+                    {dueList.length > 0 &&
+                      ` ${dueList.filter((r) => r.hunt_status === "found" || r.hunt_status === "auto_queued").length} reports are identified and processing; see the week ahead.`}
+                  </p>
+                )}
+              </Card>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* week ahead */}
+      {(data.open_financings || dueList.length > 0 || radar) && (
+        <section id="ahead" className="mt-9 scroll-mt-14">
+          <SectionHead
+            title="Week ahead"
+            isNew
+            sub="Closings, filings the issuer owes, and warrant tranches reaching expiry"
+          />
+          <div className="grid gap-4 lg:grid-cols-2">
+            {data.open_financings && (
+              <Card>
+                <h3 className="font-semibold">Financings closing</h3>
+                <p className="mb-2 mt-0.5 text-xs text-slate-500">
+                  Open rounds with a closing date on or after the week ending.
+                </p>
+                <div className="grid grid-cols-[64px_1fr] gap-x-3">
+                  {closing.map((o) => (
+                    <div key={o.financing_id} className="contents">
+                      <div className="font-display border-t border-slate-200 py-2 text-gold-700">
+                        {fmtDate(o.closing_date)}
+                      </div>
+                      <div className="border-t border-slate-200 py-2">
+                        <Co
+                          id={o.company_id}
+                          slug={o.slug}
+                          name={o.company_name}
+                        />
+                        <Ticker t={o.ticker} /> · {label(o.financing_type)} ·{" "}
+                        <strong>{money(o.amount_usd)}</strong>
+                        {o.price_per_share != null &&
+                          ` at $${o.price_per_share.toFixed(2)}`}
+                        {o.discount_pct != null && (
+                          <span className={tone(o.discount_pct)}>
+                            {" "}
+                            ({pct(o.discount_pct)} vs market)
+                          </span>
+                        )}
+                        {o.has_warrants &&
+                          o.warrant_strike != null &&
+                          ` · warrants at $${o.warrant_strike.toFixed(2)}`}
+                      </div>
+                    </div>
+                  ))}
+                  {closing.length === 0 && (
+                    <div className="col-span-2 text-slate-500">None.</div>
+                  )}
+                </div>
+                {data.open_financings.stale_count > 0 && (
+                  <p className="mt-2 text-xs text-amber-800">
+                    {data.open_financings.stale_count} open rounds are past
+                    their closing date or have none; they are hidden here and
+                    need a status update.
+                  </p>
+                )}
+              </Card>
+            )}
+            {dueList.length > 0 && (
+              <Card>
+                <h3 className="font-semibold">Technical reports due</h3>
+                <p className="mb-2 mt-0.5 text-xs text-slate-500">
+                  NI 43-101 s.4.2 gives issuers 45 days from announcing results
+                  to file. From the report-hunt pipeline.
+                </p>
+                <div className="grid grid-cols-[64px_1fr] gap-x-3">
+                  {(dueAll ? dueList : dueList.slice(0, 8)).map((r) => (
+                    <div key={r.flag_id} className="contents">
+                      <div className="font-display border-t border-slate-200 py-2 text-gold-700">
+                        {fmtDate(r.expected_by)}
+                      </div>
+                      <div className="border-t border-slate-200 py-2">
+                        <Co
+                          id={r.company_id}
+                          slug={r.slug}
+                          name={r.company_name}
+                        />
+                        <Ticker t={r.ticker} />
+                        {r.project_name && ` · ${r.project_name}`}{" "}
+                        <Pill
+                          kind={
+                            r.hunt_status === "found" ||
+                            r.hunt_status === "auto_queued"
+                              ? "pos"
+                              : ""
+                          }
+                        >
+                          {(
+                            {
+                              auto_queued: "queued",
+                              found: "identified",
+                              not_found: "not yet filed",
+                              pending: "awaiting",
+                            } as Record<string, string>
+                          )[r.hunt_status] || r.hunt_status}
+                        </Pill>
+                        {r.report_type && (
+                          <>
+                            {" "}
+                            <Pill kind="accent">
+                              {r.report_type.toUpperCase()}
+                            </Pill>
+                          </>
+                        )}
+                        <div className="text-xs text-slate-500">
+                          <a
+                            href={r.release_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="hover:underline"
+                          >
+                            {r.release_title}
+                          </a>{" "}
+                          · {fmtDate(r.release_date)} · {r.days_left} days left
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {dueList.length > 8 && (
+                  <button
+                    type="button"
+                    onClick={() => setDueAll(!dueAll)}
+                    className="mt-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[13px] font-medium text-slate-700 hover:border-slate-400"
+                  >
+                    {dueAll ? "Show fewer" : `Show all ${dueList.length}`}
+                  </button>
+                )}
+              </Card>
+            )}
+          </div>
+          {radar && (
+            <Card className="mt-4">
+              <h3 className="font-semibold">
+                Warrant radar <Pill kind="accent">new</Pill>
+              </h3>
+              <p className="mb-2 mt-0.5 text-xs text-slate-500">
+                {radar.items.length} tranche
+                {radar.items.length === 1 ? "" : "s"} expiring within 90 days of{" "}
+                {fmtDate(data.week_ending)}, out of {radar.outstanding_count}{" "}
+                outstanding on record. Strike against the current price;
+                proceeds assume full exercise.
+              </p>
+              {radar.items.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr>
+                        {[
+                          "Company",
+                          "Expires",
+                          "Strike",
+                          "Price",
+                          "In / out of money",
+                          "Max proceeds",
+                          "From",
+                        ].map((h, i) => (
+                          <th
+                            key={h}
+                            className={`px-2 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 ${[2, 3, 4, 5].includes(i) ? "text-right" : "text-left"}`}
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {radar.items.map((w) => (
+                        <tr
+                          key={w.financing_id}
+                          className="border-b border-slate-200"
+                        >
+                          <td className="px-2 py-2">
+                            <Co
+                              id={w.company_id}
+                              slug={w.slug}
+                              name={w.company_name}
+                            />
+                            <Ticker t={w.ticker} />
+                          </td>
+                          <td className="px-2 py-2">{fmtDate(w.expiry)}</td>
+                          <td className="px-2 py-2 text-right">
+                            {w.strike != null ? `$${w.strike.toFixed(2)}` : "—"}
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            {w.current_price != null
+                              ? `$${w.current_price.toFixed(3)}`
+                              : "—"}
+                          </td>
+                          <td
+                            className={`px-2 py-2 text-right font-semibold ${tone(w.moneyness_pct)}`}
+                          >
+                            {pct(w.moneyness_pct)}
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            {money(w.max_proceeds_usd)}
+                          </td>
+                          <td className="px-2 py-2 text-xs text-slate-500">
+                            {label(w.financing_type)} of{" "}
+                            {fmtDate(w.announced_date)} ·{" "}
+                            <Link
+                              href="/investor-tools/warrant-radar"
+                              className="text-gold-800 hover:underline"
+                            >
+                              Warrant radar ↗
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="text-slate-500">
+                  No tranches expire in the next 90 days.
+                </p>
+              )}
+            </Card>
+          )}
+        </section>
+      )}
+
+      {/* corporate + attention */}
+      {(corp.length > 0 || attention.length > 0) && (
+        <section
+          id="corporate"
+          className="mt-9 grid scroll-mt-14 gap-7 lg:grid-cols-2"
+        >
+          {corp.length > 0 && (
+            <div>
+              <SectionHead
+                title="Corporate"
+                sub="Acquisitions and management changes"
+              />
+              {corp.map((r) => (
+                <ReleaseRow key={r.release_id} r={r} />
+              ))}
+            </div>
+          )}
+          {attention.length > 0 && (
+            <div>
+              <SectionHead
+                title="Most researched"
+                isNew
+                sub="Company pages viewed this week, and whether anything happened"
+              />
+              <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 text-[13px]">
+                {["Company", "Views", "Moved", "News"].map((h) => (
+                  <div
+                    key={h}
+                    className="py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+                  >
+                    {h}
+                  </div>
+                ))}
+                {attention.map((a) => (
+                  <div key={a.company_id} className="contents">
+                    <div className="border-t border-slate-200 py-1.5">
+                      <Co
+                        id={a.company_id}
+                        slug={a.slug}
+                        name={a.company_name}
+                      />
+                      <Ticker t={a.ticker} />
+                      {!a.moved && !a.had_news && (
+                        <>
+                          {" "}
+                          <Pill>watched, quiet</Pill>
+                        </>
+                      )}
+                    </div>
+                    <div className="border-t border-slate-200 py-1.5">
+                      {a.pageviews}
+                    </div>
+                    <div
+                      className={`border-t border-slate-200 py-1.5 ${tone(a.ret)}`}
+                    >
+                      <span
+                        className={`mr-1 inline-block h-2 w-2 rounded-full ${a.moved ? "bg-gold-600" : "bg-slate-300"}`}
+                      />
+                      {pct(a.ret)}
+                    </div>
+                    <div className="border-t border-slate-200 py-1.5">
+                      <span
+                        className={`mr-1 inline-block h-2 w-2 rounded-full ${a.had_news ? "bg-gold-600" : "bg-slate-300"}`}
+                      />
+                      {a.had_news ? "yes" : "no"}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* themes */}
+      {(mix || narrative.theme_note) && (
+        <section id="themes" className="mt-9 scroll-mt-14">
+          <SectionHead
+            title="Themes"
+            sub={
+              mix
+                ? "Release mix this week against the prior four-week weekly average"
+                : undefined
+            }
+          />
+          {mix && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {mixOrder
+                .filter(
+                  (k) =>
+                    mix.this_week[k] != null ||
+                    mix.prior4_weekly_avg[k] != null,
+                )
+                .map((k) => {
+                  const now = mix.this_week[k] || 0,
+                    prior = mix.prior4_weekly_avg[k] || 0;
+                  const d = prior ? (now / prior - 1) * 100 : null;
+                  return (
+                    <div
+                      key={k}
+                      className="rounded-md border border-slate-200 bg-white px-3 py-2"
+                    >
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        {label(k)}
+                      </div>
+                      <div className="font-display mt-0.5 text-xl font-semibold">
+                        {now}
+                      </div>
+                      <div className={`text-xs ${tone(d)}`}>
+                        {d == null
+                          ? "no baseline"
+                          : `${pct(d, 0)} vs 4-wk avg ${prior}`}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+          {narrative.theme_note && (
+            <p className="font-display mt-3 max-w-[80ch] text-base text-slate-800">
+              {narrative.theme_note}
+            </p>
+          )}
+        </section>
+      )}
+
+      <footer className="mt-10 columns-1 gap-8 border-t border-slate-300 pt-4 text-xs text-slate-500 md:columns-2">
+        <p className="mb-2 break-inside-avoid">
+          <strong>Window.</strong> Friday close to Friday close,{" "}
+          {fmtDate(data.window_start)} to {fmtDate(data.window_end)}. Weekly
+          return uses the last close on or before each boundary, within four
+          days.
+        </p>
+        {b && (
+          <p className="mb-2 break-inside-avoid">
+            <strong>Breadth and cohorts.</strong> Every company with a start and
+            end close ({b.n}
+            {data.coverage ? ` of ${data.coverage.companies}` : ""}). Cohort is
+            the flagship project&apos;s primary commodity. Movers below a 5%
+            move or CAD 50K average weekly dollar volume are excluded from Top
+            developments only.
+          </p>
+        )}
+        {hasDealTerms && (
+          <p className="mb-2 break-inside-avoid">
+            <strong>Deal terms.</strong> Price versus the company&apos;s last
+            recorded price; dilution is shares issued over shares outstanding.
+          </p>
+        )}
+        <p className="mb-2 break-inside-avoid">
+          <strong>Metals.</strong> Kitco (precious), Yahoo Finance copper
+          futures, Trading Economics (uranium, cobalt hydroxide, lithium
+          carbonate, nickel, neodymium).
+        </p>
+        {dueList.length > 0 && (
+          <p className="mb-2 break-inside-avoid">
+            <strong>Reports due.</strong> Releases the report-hunt pipeline
+            classified as results announcements, with the 45-day filing deadline
+            from NI 43-101 s.4.2.
+          </p>
+        )}
+        {attention.length > 0 && (
+          <p className="mb-2 break-inside-avoid">
+            <strong>Attention.</strong> Page views of company profiles over the
+            window.
+          </p>
+        )}
+        <p className="mb-2 break-inside-avoid">
+          <strong>Limits.</strong> Financing totals are a floor while flagged
+          releases await review. Nickel and rare-earth quotes begin 23 Sep 2026.
+        </p>
+        {data.generated_at && (
+          <p className="mb-2 break-inside-avoid">
+            Generated{" "}
+            {new Date(data.generated_at).toLocaleString("en-US", {
+              dateStyle: "medium",
+              timeStyle: "short",
+              timeZone: "America/New_York",
+            })}{" "}
+            ET.
+          </p>
+        )}
+      </footer>
+    </div>
+  );
+}
+
+function FragmentRow({
+  children,
+  detail,
+  open,
+  onToggle,
+  cols,
+}: {
+  children: React.ReactNode;
+  detail: React.ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  cols: number;
+}) {
+  return (
+    <>
+      <tr
+        className="cursor-pointer border-b border-slate-200 hover:bg-slate-50"
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest("a")) return;
+          onToggle();
+        }}
+      >
+        {children}
+      </tr>
+      {open && (
+        <tr className="border-b border-slate-200 bg-slate-50 text-[13px] text-slate-600">
+          <td colSpan={cols} className="px-2 py-2">
+            {detail}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

@@ -34,8 +34,19 @@ def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
     Trim the full data_snapshot to just what narrative needs. Keeps the
     prompt small and deterministic.
     """
+    breadth = (data.get('breadth') or {})
+    prev = (data.get('previous_week') or {})
     return {
         'week_ending': data.get('week_ending'),
+        # Market breadth across every priced junior, so the summary can speak
+        # to the whole market rather than the five biggest moves.
+        'breadth': breadth.get('summary'),
+        'breadth_prior_week': prev.get('breadth'),
+        'commodity_cohorts': [
+            {'commodity': c['commodity'], 'n': c['n'], 'median_return_pct': c['median'],
+             'pct_up': c['pct_up'], 'metal_wow_change_pct': c.get('metal_wow')}
+            for c in breadth.get('cohorts', [])
+        ],
         'metals': [
             {
                 'label': m['label'],
@@ -77,7 +88,7 @@ USER_PROMPT_TEMPLATE = """Below is the structured data for this week's mining in
 
 Generate a JSON response with EXACTLY this shape:
 {{
-  "executive_summary": "<2-3 sentence overview covering the dominant metal move, broad junior performance, and most notable catalyst class. Reference specific numbers from the data only.>",
+  "executive_summary": "<2-3 sentence overview covering the dominant metal move, broad junior performance (use the breadth numbers: share of companies up, median move, and how that compares with the prior week; name the strongest and weakest commodity cohort), and most notable catalyst class. Reference specific numbers from the data only.>",
   "development_glosses": [
     {{"rank": 1, "gloss": "<one sentence explaining why this company moved, citing its catalyst>"}},
     ...

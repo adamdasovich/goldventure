@@ -15,10 +15,10 @@ import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from statistics import mean, pstdev
+from statistics import mean, median, pstdev
 from typing import Any
 
-from django.db.models import Avg, Sum, Q
+from django.db.models import Avg, Count, Sum, Q
 from django.utils import timezone
 
 from core.models import (
@@ -41,8 +41,20 @@ WINDOW_TOLERANCE_DAYS = 4  # accept latest StockPrice within this many days of a
 MIN_ABS_RETURN_PCT = 5.0
 MIN_AVG_WEEKLY_DOLLAR_VOLUME_CAD = 50_000
 
-# Document types treated as "new technical reports" in the report.
-TECHNICAL_REPORT_TYPES = ('ni43101',)
+# Document types treated as "new technical reports" in the report. PEAs were
+# excluded until 2026-09-22 although 22 sat in the table.
+TECHNICAL_REPORT_TYPES = ('ni43101', 'pea')
+
+# Sparkline length for the metals section (trading days).
+METAL_SERIES_POINTS = 22
+
+# Metal quote that stands in for each commodity cohort.
+COHORT_METAL = {
+    'gold': 'XAU', 'silver': 'XAG', 'copper': 'CU', 'uranium': 'U',
+    'lithium': 'LI', 'nickel': 'NI', 'cobalt': 'CO', 'ree': 'REE',
+    'rare_earths': 'REE', 'pgm': 'XPT', 'platinum': 'XPT', 'palladium': 'XPD',
+}
+MIN_COHORT_SIZE = 5
 
 
 # ---------------------------------------------------------------------------
@@ -256,8 +268,24 @@ def get_metal_changes(week_ending: date) -> list[dict[str, Any]]:
             'wow_change_pct': round(wow_pct, 2) if wow_pct is not None else None,
             'trend_4w': trend,
             'trend_4w_pct': round(trend_pct, 2),
+            # Daily closes for a sparkline, oldest first.
+            'series': [
+                {'d': p.day.isoformat(), 'p': _d(p.bid_price)}
+                for p in in_window[-METAL_SERIES_POINTS:]
+            ],
         })
     return out
+
+
+def get_gold_silver_ratio(metals: list[dict[str, Any]]) -> dict[str, Any]:
+    gold = next((m for m in metals if m['metal'] == 'XAU'), None)
+    silver = next((m for m in metals if m['metal'] == 'XAG'), None)
+    if not gold or not silver or not gold.get('end_price') or not silver.get('end_price'):
+        return {'now': None, 'prev': None}
+    prev = None
+    if gold.get('start_price') and silver.get('start_price'):
+        prev = round(gold['start_price'] / silver['start_price'], 1)
+    return {'now': round(gold['end_price'] / silver['end_price'], 1), 'prev': prev}
 
 
 # ---------------------------------------------------------------------------
@@ -296,14 +324,19 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
     by_commodity_amount: defaultdict = defaultdict(float)
     total = 0.0
 
+    with_warrants = 0
     for f in qs:
         amount = float(f.amount_raised_usd or 0)
         commodity = commodity_by_company.get(f.company_id, 'other')
+        c = f.company
+        pps = _d(f.price_per_share)
+        current = _d(c.current_price) if c else None
+        shares_out = c.shares_outstanding if c else None
         items.append({
             'financing_id': f.id,
             'company_id': f.company_id,
-            'company_name': f.company.name if f.company else '',
-            'ticker': f.company.ticker_symbol if f.company else '',
+            'company_name': c.name if c else '',
+            'ticker': c.ticker_symbol if c else '',
             'financing_type': f.financing_type,
             'status': f.status,
             'announced_date': f.announced_date.isoformat(),
@@ -311,12 +344,59 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
             'lead_agent': f.lead_agent,
             'press_release_url': f.press_release_url,
             'primary_commodity': commodity,
+            # Deal terms (populated on 346 of 347 financings as of 2026-09-22).
+            'slug': c.slug if c else '',
+            'exchange': c.exchange if c else '',
+            'market_cap_usd': _d(c.market_cap_usd) if c else None,
+            'price_per_share': pps,
+            'current_price': current,
+            'discount_pct': round((pps / current - 1) * 100, 1) if pps and current else None,
+            'shares_issued': f.shares_issued,
+            'shares_outstanding': shares_out,
+            'dilution_pct': (
+                round(f.shares_issued / shares_out * 100, 1)
+                if f.shares_issued and shares_out else None
+            ),
+            'has_warrants': bool(f.has_warrants),
+            'warrant_strike': _d(f.warrant_strike_price),
+            'warrant_expiry': f.warrant_expiry_date.isoformat() if f.warrant_expiry_date else None,
+            'closing_date': f.closing_date.isoformat() if f.closing_date else None,
         })
         total += amount
+        with_warrants += 1 if f.has_warrants else 0
         by_type[f.financing_type] += 1
         by_type_amount[f.financing_type] += amount
         by_commodity[commodity] += 1
         by_commodity_amount[commodity] += amount
+
+    # Four-week baseline and dollar share by commodity, this week vs prior four.
+    prior4 = Financing.objects.filter(
+        is_deleted=False,
+        announced_date__gt=start - timedelta(days=28), announced_date__lte=start,
+    )
+    prior4_count = prior4.count()
+    prior4_amount = float(prior4.aggregate(s=Sum('amount_raised_usd'))['s'] or 0)
+
+    def _share(rows) -> dict[str, float]:
+        totals: defaultdict = defaultdict(float)
+        for company_id, amount_ in rows:
+            totals[commodity_by_company.get(company_id) or 'other'] += float(amount_ or 0)
+        grand = sum(totals.values()) or 1.0
+        return {
+            k: round(v / grand * 100, 1)
+            for k, v in sorted(totals.items(), key=lambda kv: -kv[1])
+        }
+
+    prior4_company_ids = set(prior4.values_list('company_id', flat=True)) - set(commodity_by_company)
+    if prior4_company_ids:
+        for company_id, commodity in Project.objects.filter(
+            company_id__in=prior4_company_ids, is_active=True,
+        ).order_by('company_id', '-is_flagship', 'id').values_list('company_id', 'primary_commodity'):
+            commodity_by_company.setdefault(company_id, commodity or 'other')
+    commodity_share = {
+        'this_week': _share((i['company_id'], i['amount_raised_usd']) for i in items),
+        'prior4': _share(prior4.values_list('company_id', 'amount_raised_usd')),
+    }
 
     # Pending-review count: NewsReleaseFlags awaiting review in the window
     # (proxy for financings likely undercounted because superuser is behind).
@@ -331,6 +411,13 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
         'count': len(items),
         'total_amount_usd': round(total, 2),
         'pending_review_flag_count': pending_review,
+        'with_warrants': with_warrants,
+        'avg_deal_usd': round(total / len(items)) if items else 0,
+        'prior4': {
+            'count_weekly_avg': round(prior4_count / 4, 1),
+            'amount_weekly_avg': round(prior4_amount / 4),
+        },
+        'commodity_share': commodity_share,
         'items': items,
         'by_type': [
             {'type': t, 'count': by_type[t], 'amount_usd': round(by_type_amount[t], 2)}
@@ -520,6 +607,292 @@ def get_ga4_top_companies(week_ending: date, top_n: int = 20) -> list[dict[str, 
 
 
 # ---------------------------------------------------------------------------
+# breadth and commodity cohorts (added 2026-09-22)
+#
+# The mover list only ever showed the five biggest moves; nothing said
+# whether juniors as a group were up or down, or how gold juniors did
+# against copper juniors. This computes every company's weekly return in
+# one query and groups by the flagship project's commodity.
+# ---------------------------------------------------------------------------
+
+def _flagship_commodity_map(company_ids: set[int]) -> dict[int, str]:
+    out: dict[int, str] = {}
+    for company_id, commodity in Project.objects.filter(
+        company_id__in=company_ids, is_active=True,
+    ).order_by('company_id', '-is_flagship', 'id').values_list('company_id', 'primary_commodity'):
+        out.setdefault(company_id, commodity or 'other')
+    return out
+
+
+def _summarize_returns(rets: list[float]) -> dict[str, Any]:
+    if not rets:
+        return {'n': 0, 'up': 0, 'down': 0, 'flat': 0, 'pct_up': None, 'median': None}
+    up = sum(1 for r in rets if r > 0)
+    down = sum(1 for r in rets if r < 0)
+    return {
+        'n': len(rets), 'up': up, 'down': down, 'flat': len(rets) - up - down,
+        'pct_up': round(100.0 * up / len(rets), 1),
+        'median': round(median(rets), 2),
+    }
+
+
+def get_breadth(week_ending: date) -> dict[str, Any]:
+    """
+    Weekly return for every company with a close at both ends of the window,
+    with a volume multiple against the trailing 20 trading days, then rolled
+    up overall, by exchange and by commodity cohort.
+
+    Returns {'summary', 'by_exchange', 'cohorts', 'returns'} where 'returns'
+    maps company_id -> {'ret', 'vol_multiple'} for enriching other sections.
+    """
+    start, end = get_week_window(week_ending)
+    tol = timedelta(days=WINDOW_TOLERANCE_DAYS)
+    base_start = start - timedelta(days=28)
+
+    by_company: dict[int, list[tuple[date, Decimal | None, int | None, str]]] = defaultdict(list)
+    for company_id, day, close, volume, currency in (
+        StockPrice.objects
+        .filter(date__gt=base_start - tol, date__lte=end)
+        .order_by('company_id', 'date')
+        .values_list('company_id', 'date', 'close_price', 'volume', 'currency')
+    ):
+        by_company[company_id].append((day, close, volume, currency))
+
+    companies = {
+        c.id: c for c in Company.objects.filter(id__in=by_company.keys(), is_deleted=False)
+    }
+    commodity_by_company = _flagship_commodity_map(set(companies))
+
+    rows: list[dict[str, Any]] = []
+    for company_id, series in by_company.items():
+        c = companies.get(company_id)
+        if not c:
+            continue
+        start_px = next((p for d_, p, _, _ in reversed(series) if d_ <= start and d_ >= start - tol and p is not None), None)
+        end_px = next((p for d_, p, _, _ in reversed(series) if d_ <= end and d_ >= end - tol and p is not None), None)
+        ret = _pct_change(start_px, end_px)
+        if ret is None:
+            continue
+        wk_vols = [v or 0 for d_, _, v, _ in series if start < d_ <= end]
+        base_vols = [v or 0 for d_, _, v, _ in series if base_start < d_ <= start]
+        wv = mean(wk_vols) if wk_vols else 0
+        bv = mean(base_vols) if base_vols else 0
+        rows.append({
+            'company_id': company_id,
+            'name': c.name,
+            'ticker': c.ticker_symbol,
+            'slug': c.slug,
+            'exchange': c.exchange or 'other',
+            'commodity': commodity_by_company.get(company_id, 'other'),
+            'ret': round(ret, 2),
+            'vol_multiple': round(wv / bv, 2) if bv else None,
+        })
+
+    by_exchange: dict[str, list[float]] = defaultdict(list)
+    by_cohort: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        by_exchange[r['exchange']].append(r['ret'])
+        by_cohort[r['commodity']].append(r)
+
+    cohorts = []
+    for commodity, members in by_cohort.items():
+        if len(members) < MIN_COHORT_SIZE or commodity in ('other', ''):
+            continue
+        best = max(members, key=lambda r: r['ret'])
+        worst = min(members, key=lambda r: r['ret'])
+        pick = lambda r: {k: r[k] for k in ('company_id', 'name', 'ticker', 'slug', 'ret')}  # noqa: E731
+        cohorts.append({
+            'commodity': commodity,
+            **_summarize_returns([r['ret'] for r in members]),
+            'best': pick(best),
+            'worst': pick(worst),
+            'metal': COHORT_METAL.get(commodity),
+        })
+    cohorts.sort(key=lambda c_: -c_['n'])
+
+    return {
+        'summary': _summarize_returns([r['ret'] for r in rows]),
+        'by_exchange': {
+            ex: _summarize_returns(rets) for ex, rets in by_exchange.items()
+            if len(rets) >= MIN_COHORT_SIZE
+        },
+        'cohorts': cohorts,
+        'returns': {
+            str(r['company_id']): {'ret': r['ret'], 'vol_multiple': r['vol_multiple']}
+            for r in rows
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# forward calendar: closings, warrant expiries, technical reports due
+# ---------------------------------------------------------------------------
+
+def get_open_financings(week_ending: date) -> dict[str, Any]:
+    """Rounds still open, split into those closing on/after the anchor and
+    the stale ones past their closing date (or without one)."""
+    items, stale = [], 0
+    qs = (
+        Financing.objects
+        .filter(is_deleted=False, status__in=['announced', 'closing'])
+        .select_related('company')
+        .order_by('closing_date')
+    )
+    for f in qs:
+        if not f.closing_date or f.closing_date < week_ending:
+            stale += 1
+            continue
+        c = f.company
+        pps = _d(f.price_per_share)
+        current = _d(c.current_price)
+        items.append({
+            'financing_id': f.id,
+            'company_id': f.company_id,
+            'company_name': c.name,
+            'ticker': c.ticker_symbol,
+            'slug': c.slug,
+            'financing_type': f.financing_type,
+            'amount_usd': _d(f.amount_raised_usd),
+            'price_per_share': pps,
+            'current_price': current,
+            'discount_pct': round((pps / current - 1) * 100, 1) if pps and current else None,
+            'closing_date': f.closing_date.isoformat(),
+            'announced_date': f.announced_date.isoformat(),
+            'has_warrants': bool(f.has_warrants),
+            'warrant_strike': _d(f.warrant_strike_price),
+            'press_release_url': f.press_release_url,
+        })
+    return {'items': items, 'stale_count': stale}
+
+
+def get_warrant_radar(week_ending: date, horizon_days: int = 90) -> dict[str, Any]:
+    """Warrant tranches expiring within the horizon, strike against the
+    current price. Proceeds assume one warrant per share issued, fully
+    exercised, so they are a ceiling."""
+    items = []
+    qs = (
+        Financing.objects
+        .filter(is_deleted=False, has_warrants=True,
+                warrant_expiry_date__gte=week_ending,
+                warrant_expiry_date__lte=week_ending + timedelta(days=horizon_days))
+        .select_related('company')
+        .order_by('warrant_expiry_date')
+    )
+    for f in qs:
+        c = f.company
+        strike = _d(f.warrant_strike_price)
+        current = _d(c.current_price)
+        items.append({
+            'financing_id': f.id,
+            'company_id': f.company_id,
+            'company_name': c.name,
+            'ticker': c.ticker_symbol,
+            'slug': c.slug,
+            'expiry': f.warrant_expiry_date.isoformat(),
+            'strike': strike,
+            'current_price': current,
+            'moneyness_pct': round((current / strike - 1) * 100, 1) if current and strike else None,
+            'shares_issued': f.shares_issued,
+            'max_proceeds_usd': round(f.shares_issued * strike) if f.shares_issued and strike else None,
+            'financing_type': f.financing_type,
+            'announced_date': f.announced_date.isoformat(),
+        })
+    outstanding = Financing.objects.filter(
+        is_deleted=False, has_warrants=True, warrant_expiry_date__gte=week_ending,
+    ).count()
+    return {'items': items, 'outstanding_count': outstanding}
+
+
+def get_reports_due(week_ending: date) -> list[dict[str, Any]]:
+    """Technical reports the report-hunt pipeline expects to be filed on or
+    after the anchor (NI 43-101 s.4.2: 45 days from announcing results)."""
+    from core.models import NewsReportFlag  # local import avoids circular
+    out = []
+    qs = (
+        NewsReportFlag.objects
+        .filter(expected_filing_by__gte=week_ending,
+                hunt_status__in=['pending', 'not_found', 'found', 'auto_queued'])
+        .select_related('news_release', 'news_release__company')
+        .order_by('expected_filing_by')
+    )
+    for flag in qs:
+        nr = flag.news_release
+        c = nr.company
+        out.append({
+            'flag_id': flag.id,
+            'company_id': c.id,
+            'company_name': c.name,
+            'ticker': c.ticker_symbol,
+            'slug': c.slug,
+            'release_title': nr.title,
+            'release_date': nr.release_date.isoformat(),
+            'release_url': nr.url,
+            'report_type': flag.report_type,
+            'project_name': flag.project_name,
+            'expected_by': flag.expected_filing_by.isoformat(),
+            'days_left': (flag.expected_filing_by - week_ending).days,
+            'hunt_status': flag.hunt_status,
+        })
+    return out
+
+
+# ---------------------------------------------------------------------------
+# release mix (replaces token themes as the structured signal)
+# ---------------------------------------------------------------------------
+
+def get_release_mix(week_ending: date) -> dict[str, Any]:
+    start, end = get_week_window(week_ending)
+    this_week = NewsRelease.objects.filter(release_date__gt=start, release_date__lte=end)
+    prior4 = NewsRelease.objects.filter(
+        release_date__gt=start - timedelta(days=28), release_date__lte=start,
+    )
+    counts = lambda qs: dict(  # noqa: E731
+        qs.values_list('release_type').annotate(n=Count('id')).values_list('release_type', 'n')
+    )
+    return {
+        'this_week': counts(this_week),
+        'prior4_weekly_avg': {k: round(v / 4, 1) for k, v in counts(prior4).items()},
+        'total': this_week.count(),
+        'material': this_week.filter(is_material=True).count(),
+        'total_prior4_avg': round(prior4.count() / 4, 1),
+        'material_prior4_avg': round(prior4.filter(is_material=True).count() / 4, 1),
+    }
+
+
+# ---------------------------------------------------------------------------
+# previous week, for the deltas on the headline numbers
+# ---------------------------------------------------------------------------
+
+def get_previous_week(week_ending: date) -> dict[str, Any]:
+    """Headline numbers from the prior week's frozen snapshot when it has
+    them, otherwise recomputed. Breadth is recomputed if the prior snapshot
+    predates the breadth section."""
+    from core.models import WeeklyIndustryReport  # local import avoids circular
+    prev_end = week_ending - timedelta(days=WEEK_DAYS)
+    prev = (
+        WeeklyIndustryReport.objects
+        .filter(week_ending=prev_end, status='completed')
+        .only('data_snapshot')
+        .first()
+    )
+    snap = (prev.data_snapshot if prev else None) or {}
+    breadth = (snap.get('breadth') or {})
+    if not breadth.get('summary'):
+        breadth = get_breadth(prev_end)
+    fin = snap.get('financings') or {}
+    if not fin:
+        fin = get_financings_in_window(prev_end)
+    return {
+        'week_ending': prev_end.isoformat(),
+        'breadth': breadth.get('summary'),
+        'cohort_medians': {c['commodity']: c['median'] for c in breadth.get('cohorts', [])},
+        'financings': {'count': fin.get('count', 0), 'total_amount_usd': fin.get('total_amount_usd', 0)},
+        'material_count': len(snap.get('material_releases') or []) if snap else None,
+        'movers_count': len(snap.get('stock_movers') or []) if snap else None,
+    }
+
+
+# ---------------------------------------------------------------------------
 # top-level collector
 # ---------------------------------------------------------------------------
 
@@ -527,17 +900,72 @@ def collect_weekly_data(week_ending: date) -> dict[str, Any]:
     """
     One-shot collector used by the Celery task. Returns a single
     JSON-serializable dict suitable for `WeeklyIndustryReport.data_snapshot`.
+
+    Keys present before 2026-09-22 keep their shape (the roundup pages, the
+    social posts and the narrative read them); everything added since is a
+    new key or a new field on an existing item.
     """
     start, end = get_week_window(week_ending)
+    breadth = get_breadth(week_ending)
+    returns = breadth['returns']
+    metals = get_metal_changes(week_ending)
+    metal_wow = {m['metal']: m['wow_change_pct'] for m in metals}
+    for cohort in breadth['cohorts']:
+        cohort['metal_wow'] = metal_wow.get(cohort['metal']) if cohort['metal'] else None
+
+    slugs = dict(Company.objects.filter(is_deleted=False).values_list('id', 'slug'))
+    commodity_by_company = _flagship_commodity_map(set(slugs))
+
+    material = get_material_releases(week_ending)
+    for r in material:
+        hit = returns.get(str(r['company_id'])) or {}
+        r['slug'] = slugs.get(r['company_id'], '')
+        r['commodity'] = commodity_by_company.get(r['company_id'], 'other')
+        r['ret'] = hit.get('ret')
+        r['vol_multiple'] = hit.get('vol_multiple')
+
+    movers = get_stock_movers(week_ending)
+    for m in movers:
+        m['slug'] = slugs.get(m['company_id'], '')
+        m['vol_multiple'] = (returns.get(str(m['company_id'])) or {}).get('vol_multiple')
+
+    moved = {m['company_id'] for m in movers}
+    had_news = {r['company_id'] for r in material}
+    attention = []
+    for g in get_ga4_top_companies(week_ending):
+        hit = returns.get(str(g.get('company_id'))) or {}
+        attention.append({
+            **g,
+            'slug': slugs.get(g.get('company_id'), ''),
+            'moved': g.get('company_id') in moved,
+            'had_news': g.get('company_id') in had_news,
+            'ret': hit.get('ret'),
+        })
+
     return {
         'week_ending': week_ending.isoformat(),
         'window_start': start.isoformat(),
         'window_end': end.isoformat(),
-        'stock_movers': get_stock_movers(week_ending),
-        'metals': get_metal_changes(week_ending),
+        'coverage': {
+            'companies': Company.objects.filter(is_active=True, is_deleted=False).count(),
+            'priced': breadth['summary']['n'],
+        },
+        'stock_movers': movers,
+        'metals': metals,
+        'gold_silver_ratio': get_gold_silver_ratio(metals),
         'financings': get_financings_in_window(week_ending),
         'technical_reports': get_new_technical_reports(week_ending),
-        'material_releases': get_material_releases(week_ending),
+        'material_releases': material,
         'emerging_themes': get_emerging_themes(week_ending),
-        'ga4_top_companies': get_ga4_top_companies(week_ending),
+        'ga4_top_companies': [
+            {k: v for k, v in a.items() if k not in ('slug', 'moved', 'had_news', 'ret')}
+            for a in attention
+        ],
+        'attention': attention,
+        'breadth': breadth,
+        'open_financings': get_open_financings(week_ending),
+        'warrant_radar': get_warrant_radar(week_ending),
+        'reports_due': get_reports_due(week_ending),
+        'release_mix': get_release_mix(week_ending),
+        'previous_week': get_previous_week(week_ending),
     }

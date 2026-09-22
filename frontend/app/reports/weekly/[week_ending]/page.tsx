@@ -4,6 +4,9 @@ import { notFound } from "next/navigation";
 import { fetchJsonOr404 } from "@/lib/apiFetch";
 
 import SiteNav from "@/components/SiteNav";
+import WeeklyReport, {
+  type WeeklyData,
+} from "@/components/reports/WeeklyReport";
 
 const SITE_URL = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -17,22 +20,13 @@ interface PageProps {
   params: Promise<{ week_ending: string }>;
 }
 
-interface ReportSummary {
-  week_ending: string;
-  status: string;
-  has_pdf: boolean;
-  html_url: string;
-  pdf_url: string | null;
-}
-
 // A dropped connection throws rather than reading as "no such report"
-// (lib/apiFetch.ts); only a week missing from the list is a 404.
-async function fetchReport(weekEnding: string): Promise<ReportSummary | null> {
-  const data = await fetchJsonOr404<{ reports?: ReportSummary[] }>(
-    `${API_BASE_URL}/reports/weekly/`,
+// (lib/apiFetch.ts); only a 404 from the data endpoint is a missing week.
+async function fetchReportData(weekEnding: string): Promise<WeeklyData | null> {
+  return fetchJsonOr404<WeeklyData>(
+    `${API_BASE_URL}/reports/weekly/${weekEnding}/data/`,
     { next: { revalidate: 3600 } },
   );
-  return (data?.reports || []).find((r) => r.week_ending === weekEnding) || null;
 }
 
 function isValidDate(s: string): boolean {
@@ -58,7 +52,7 @@ export async function generateMetadata({
   const canonical = `${SITE_URL}/reports/weekly/${week_ending}`;
   const title = `Weekly Mining Industry Report — Week ending ${formatWeekEnding(week_ending)}`;
   const description =
-    "Junior mining weekly: top movers with catalysts, new NI 43-101 reports, financings closed, metal price changes, and emerging themes.";
+    "Junior mining weekly: market breadth by commodity, top movers with catalysts, financings with deal terms, drill results, technical reports due, warrant expiries and metal prices.";
 
   return {
     title,
@@ -86,36 +80,42 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
   const { week_ending } = await params;
   if (!isValidDate(week_ending)) notFound();
 
-  const report = await fetchReport(week_ending);
-  if (!report) notFound();
+  const data = await fetchReportData(week_ending);
+  if (!data) notFound();
 
-  // The Django HTML endpoint returns a fully-formed document. Iframe-embed it
-  // so the report's print-styled CSS stays isolated from the site theme.
-  // Use a same-origin relative path (nginx proxies /api/* to Django) so the
-  // iframe is always allowed by the page's default-src 'self' CSP regardless
-  // of which API_BASE_URL the build was given.
-  const iframeSrc = `/api/reports/weekly/${week_ending}/`;
+  // Rendered natively from the frozen snapshot since 2026-09-22. The
+  // print-styled HTML the email carries is still served by Django and
+  // linked below, as is the PDF.
+  const htmlUrl = `/api/reports/weekly/${week_ending}/`;
 
   return (
     <>
       <SiteNav />
-      <main className="mx-auto max-w-5xl px-4 py-8">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <main className="mx-auto max-w-6xl px-4 py-8">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3 border-b-2 border-gold-600 pb-4">
           <div>
             <Link
               href="/reports/weekly"
-              className="text-sm font-medium text-amber-700 hover:text-amber-800 hover:underline"
+              className="text-sm font-medium text-gold-700 hover:text-gold-800 hover:underline"
             >
               &larr; All weekly reports
             </Link>
-            <h1 className="mt-2 text-2xl font-bold text-slate-900">
-              Week ending {formatWeekEnding(week_ending)}
+            <p className="mt-2 text-xs font-semibold uppercase tracking-[0.2em] text-gold-700">
+              Junior Mining Intelligence · Friday snapshot
+            </p>
+            <h1 className="font-display mt-1 text-3xl font-bold text-slate-900 sm:text-4xl">
+              GoldVenture Weekly
             </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Week ending {formatWeekEnding(week_ending)}
+              {data.coverage &&
+                ` · ${data.coverage.companies} companies tracked, ${data.coverage.priced} priced`}
+            </p>
           </div>
           <div className="flex gap-2">
-            {report.pdf_url && (
+            {data.pdf_url && (
               <a
-                href={report.pdf_url}
+                href={data.pdf_url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"
@@ -124,24 +124,17 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
               </a>
             )}
             <a
-              href={report.html_url}
+              href={htmlUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-800"
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"
             >
-              Open in new tab
+              Print view
             </a>
           </div>
         </div>
 
-        <div className="overflow-hidden rounded border border-slate-200 bg-white shadow-sm">
-          <iframe
-            src={iframeSrc}
-            title={`Weekly mining report — week ending ${week_ending}`}
-            className="block h-[1400px] w-full"
-            loading="lazy"
-          />
-        </div>
+        <WeeklyReport data={data} />
       </main>
     </>
   );

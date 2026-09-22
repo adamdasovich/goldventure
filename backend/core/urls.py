@@ -223,6 +223,7 @@ urlpatterns = [
     path('reports/weekly/', views.weekly_report_list, name='weekly_report_list'),
     path('reports/weekly/latest/', views.weekly_report_latest, name='weekly_report_latest'),
     path('reports/weekly/<str:week_ending>/', views.weekly_report_detail, name='weekly_report_detail'),
+    path('reports/weekly/<str:week_ending>/data/', views.weekly_report_data, name='weekly_report_data'),
     path('reports/weekly/<str:week_ending>/pdf/', views.weekly_report_pdf, name='weekly_report_pdf'),
 
     # Weekly Financing Roundup (native SEO pages — JSON for the Next.js routes)

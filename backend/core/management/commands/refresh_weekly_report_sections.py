@@ -1,0 +1,58 @@
+"""
+Recompute a completed weekly report's data_snapshot without regenerating
+the narrative, the HTML/PDF, or sending email.
+
+    manage.py refresh_weekly_report_sections --week 2026-09-18
+    manage.py refresh_weekly_report_sections --all
+
+Used on 2026-09-22 when the snapshot grew the breadth, deal-terms, forward
+calendar and release-mix sections: the eighteen existing weeks needed them
+for the Next.js page without re-running the Friday task, which would have
+re-emailed every recipient and re-spent the narrative call. The frozen
+`top_developments` and `narrative` are kept exactly, so the glosses still
+describe the developments they were written for; every other section is
+recomputed from the database as of now.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from django.core.management.base import BaseCommand, CommandError
+
+from core.models import WeeklyIndustryReport
+from core.reports.weekly_industry import collect_weekly_data
+
+
+class Command(BaseCommand):
+    help = "Recompute the data sections of completed weekly reports in place."
+
+    def add_arguments(self, parser):
+        parser.add_argument('--week', type=date.fromisoformat, default=None,
+                            help='week_ending YYYY-MM-DD')
+        parser.add_argument('--all', action='store_true', help='Every completed week, oldest first.')
+
+    def handle(self, *args, **opts):
+        if bool(opts['week']) == bool(opts['all']):
+            raise CommandError('Pass exactly one of --week or --all.')
+        qs = WeeklyIndustryReport.objects.filter(status='completed').defer('html')
+        qs = qs.order_by('week_ending') if opts['all'] else qs.filter(week_ending=opts['week'])
+        reports = list(qs)
+        if not reports:
+            raise CommandError('No completed report matches.')
+
+        for report in reports:
+            old = report.data_snapshot or {}
+            fresh = collect_weekly_data(report.week_ending)
+            fresh['top_developments'] = old.get('top_developments', [])
+            fresh['narrative'] = old.get('narrative', {})
+            report.data_snapshot = fresh
+            report.save(update_fields=['data_snapshot', 'updated_at'])
+            b = fresh['breadth']['summary']
+            self.stdout.write(
+                f"{report.week_ending}: {b['n']} priced, {b['pct_up']}% up, "
+                f"{len(fresh['breadth']['cohorts'])} cohorts, "
+                f"{fresh['financings']['count']} financings, "
+                f"{len(fresh['reports_due'])} reports due, "
+                f"{len(fresh['warrant_radar']['items'])} warrant tranches"
+            )
