@@ -1159,3 +1159,71 @@ class EditorQuestionThreadAdmin(admin.ModelAdmin):
     def _preview(self, obj):
         return obj.last_message_preview[:80]
     _preview.short_description = "Last message"
+
+
+# ---------------------------------------------------------------------------
+# Financial-document pipeline (core/tasks_financials.py)
+# ---------------------------------------------------------------------------
+
+from .models import FinancialDocument, FinancialHuntState, FinancialPipelineRun
+
+
+@admin.register(FinancialDocument)
+class FinancialDocumentAdmin(admin.ModelAdmin):
+    list_display = ["id", "_company", "doc_kind", "fiscal_year", "fiscal_quarter",
+                    "period_end", "status", "classification_score", "chunks_count", "discovered_at"]
+    list_filter = ["status", "doc_kind", "fiscal_year", "period_end_inferred"]
+    search_fields = ["company__name", "link_text", "source_url"]
+    readonly_fields = ["canonical_url", "classification_reasons", "sections_indexed",
+                       "chunks_count", "discovered_at", "queued_at", "processed_at", "updated_at"]
+    list_select_related = ["company", "processing_job", "document"]
+    raw_id_fields = ["company", "document", "processing_job"]
+    actions = ["requeue", "reject"]
+
+    def _company(self, obj):
+        return obj.company.name
+    _company.short_description = "Company"
+
+    @admin.action(description="Requeue for GPU processing")
+    def requeue(self, request, queryset):
+        from .tasks_financials import requeue_financial_document
+        n = 0
+        refused = 0
+        for fd in queryset.select_related("company"):
+            if 'error' in requeue_financial_document(fd, user=request.user):
+                refused += 1
+            else:
+                n += 1
+        self.message_user(request, f"{n} document(s) requeued" + (f", {refused} refused (URL too long)." if refused else "."))
+
+    @admin.action(description="Reject (never auto-queue again)")
+    def reject(self, request, queryset):
+        from .tasks_financials import reject_financial_document
+        n = 0
+        for fd in queryset:
+            reject_financial_document(fd, "rejected from Django admin", user=request.user)
+            n += 1
+        self.message_user(request, f"{n} document(s) rejected.")
+
+
+@admin.register(FinancialHuntState)
+class FinancialHuntStateAdmin(admin.ModelAdmin):
+    list_display = ["id", "_company", "hunt_status", "latest_period_end", "awaiting_period_end",
+                    "awaiting_deadline", "next_crawl_at", "documents_found", "crawl_attempts"]
+    list_filter = ["hunt_status"]
+    search_fields = ["company__name", "financials_url"]
+    readonly_fields = ["crawl_attempts", "last_crawl_at", "last_result", "documents_found", "updated_at"]
+    list_select_related = ["company"]
+    raw_id_fields = ["company"]
+
+    def _company(self, obj):
+        return obj.company.name
+    _company.short_description = "Company"
+
+
+@admin.register(FinancialPipelineRun)
+class FinancialPipelineRunAdmin(admin.ModelAdmin):
+    list_display = ["id", "started_at", "status", "companies_crawled", "documents_new",
+                    "documents_queued", "mem_available_min_mb", "load1_max", "resource_waits_seconds"]
+    list_filter = ["status", "dry_run"]
+    readonly_fields = [f.name for f in FinancialPipelineRun._meta.fields]

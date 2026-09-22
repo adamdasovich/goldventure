@@ -1,0 +1,418 @@
+# Financial Documents Pipeline
+
+Collection, storage and indexing of company **annual reports, quarterly
+(interim) financial statements and MD&A**, built on the technical-report
+pipeline (hunt → GPU/Docling → PostgreSQL chunks → ChromaDB). Written
+2026-09-22.
+
+Everything the technical pipeline does is reused: the same
+`DocumentProcessingJob` queue, the same GPU orchestrator and worker, the same
+`Document` / `DocumentChunk` tables, the same `document_chunks` ChromaDB
+collection and Voyage embeddings, the same assistant tool server. What is new
+is the calendar-driven hunter, a catalogue of filings by fiscal period, a
+structure-aware chunker for statements, a section classifier (balance sheet,
+cash flow, MD&A liquidity, …) whose labels reach ChromaDB metadata, and a
+resource guard that keeps the batch off a busy box.
+
+---
+
+## 1. How it differs from technical reports
+
+|                  | Technical reports                                            | Financial filings                                                                                                        |
+| ---------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Trigger          | A news release flags that a report exists (`NewsReportFlag`) | The filing calendar: NI 51-102 deadlines per fiscal period                                                               |
+| Unit of hunting  | One flag → one document                                      | One company → its whole financials page, catalogued by period                                                            |
+| Revisit schedule | Backoff inside the 45-day filing window                      | Next period's deadline (venture issuer: 60 days after a quarter-end, 120 after year-end, +10 grace), then a miss backoff |
+| Size gate        | ≥ 2.5 MB confirmed (a real NI 43-101 is big)                 | No floor (a quarterly is often < 1 MB); ≤ 80 MB ceiling                                                                  |
+| Chunking         | 512-word window, newlines dropped                            | Heading-aligned, tables kept whole, `section_title` populated                                                            |
+| Sections         | None                                                         | Classified into statement / MD&A ranges; in ChromaDB metadata                                                            |
+| Audit            | Morning audit reverts announcement PDFs                      | Finalize task reverts anything without statement or MD&A headings                                                        |
+
+Source is the company website only, as with technical reports. SEDAR+ is not
+fetched: it has no public API, its Pega front end needs a session and a
+browser per query, and its terms restrict automated access. Sites that only
+link to SEDAR+ are recorded as `sedar_only` and re-checked every 120 days. See
+§9 for what an EDGAR/SEDAR+ source would need.
+
+---
+
+## 2. Data flow
+
+```
+04:05 ET  hunt_financial_documents_task (scrape queue)
+          ├─ select ≤30 companies: due FinancialHuntState first, then never-visited
+          ├─ per company: resource guard → crawl4ai → extract links + row/heading context
+          │   → classify (kind, annual/interim, period) → upsert FinancialDocument
+          │   → queue ≤8 per company / ≤60 per run as DocumentProcessingJob (pending)
+          │   → schedule next visit (FinancialHuntState.next_crawl_at)
+          └─ FinancialPipelineRun row: counts + min free memory / max load / PSI
+
+~04:06+   gpu_orchestrator sees pending heavy jobs → one droplet (shared with the
+          04:00 technical chain) → gpu_worker: download → Docling (OCR + tables)
+          → chunk_markdown_structured → document_chunks rows, Document row dated
+          from the catalogue (document_date = period_end)
+
+every 30m finalize_financial_documents_task (scrape queue)
+          ├─ job completed → link Document → classify sections → content audit
+          │   → FinancialDocumentSection rows, canonical Document title/type/date
+          │   → ChromaDB upsert with section metadata → status processed
+          │   (status flips ONLY after the upsert succeeds; a Chroma outage
+          │   means the row is retried next pass, never left half-indexed)
+          ├─ audit fails on a Document this pipeline's own job produced →
+          │   job cancelled, Document + chunks + vectors deleted, status
+          │   rejected (never auto-queued again). An ADOPTED Document (matched
+          │   by URL, no job of ours) is only unlinked: it may be a technical
+          │   report or a hand-processed file and is never deleted.
+          └─ job failed/cancelled → status failed/rejected with the message
+
+hourly    reconcile_chroma_index_task also indexes any chunk still missing; it
+          uses the same payload builder, so financial metadata is present either way.
+```
+
+Code map:
+
+| Concern                                | File                                                                                                 |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Models                                 | `backend/core/models/financials.py` (migration `0082_financial_documents`)                           |
+| Hunter (crawl, classify, calendar)     | `backend/mcp_servers/financial_hunter.py`                                                            |
+| Tasks (hunt, finalize, requeue/reject) | `backend/core/tasks_financials.py`                                                                   |
+| Section classifier + content audit     | `backend/core/financial_sections.py`                                                                 |
+| Resource guard                         | `backend/core/resource_guard.py`                                                                     |
+| ChromaDB payload (shared with reindex) | `backend/core/chroma_payload.py`                                                                     |
+| GPU worker changes                     | `backend/gpu_worker.py` (`chunk_markdown_structured`, `FINANCIAL_JOB_TYPES`, `JOB_TO_DOCUMENT_TYPE`) |
+| Orchestrator                           | `backend/gpu_orchestrator.py` (`HEAVY_JOB_TYPES`)                                                    |
+| API                                    | `backend/core/views/financial_documents.py`, `core/serializers/financials.py`, `core/urls.py`        |
+| Assistant tools                        | `backend/mcp_servers/ni43101_reports.py` (`reports_financials_list`, `reports_financials_search`)    |
+| Commands                               | `hunt_financial_documents`, `classify_financial_sections`, `financial_pipeline_status`               |
+| Settings                               | `FINANCIAL_PIPELINE`, `CELERY_TASK_ROUTES`, `CELERY_BEAT_SCHEDULE` in `config/settings.py`           |
+| Tests                                  | `backend/core/tests_financials.py`                                                                   |
+
+---
+
+## 3. Schema
+
+### `financial_documents` (`FinancialDocument`) — the catalogue
+
+One row per (company, PDF). `canonical_url` (cache-buster params stripped,
+same rule as `DocumentProcessingJob.url`) is unique.
+
+| Column                                                   | Meaning                                                                                                                                                                        |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `doc_kind`                                               | `annual_fs`, `interim_fs`, `annual_mda`, `interim_mda`, `annual_report`, `aif`, `other_financial`                                                                              |
+| `fiscal_year`, `fiscal_quarter`                          | Quarter 1–3 for interims, 4 for the annual filing. Fiscal year is the calendar year the year-end falls in (Sept-2026 year-end ⇒ FY2026; its Q1 ending Dec 2025 is also FY2026) |
+| `period_end`, `period_end_inferred`                      | The period the statements cover. Inferred = derived from a quarter label plus the learned year-end                                                                             |
+| `includes_mda`                                           | Statements and MD&A in one PDF                                                                                                                                                 |
+| `source_url`, `source_page`, `link_text`, `context_text` | Provenance; context is the row/heading the period was read from                                                                                                                |
+| `status`                                                 | `discovered` → `queued` → `processed`; or `failed`, `rejected`, `archived`                                                                                                     |
+| `document` (1:1 → `documents`), `processing_job`         | Links into the shared pipeline                                                                                                                                                 |
+| `classification_score`, `classification_reasons`         | Why the hunter believed the link (audit trail)                                                                                                                                 |
+| `sections_indexed`, `chunks_count`                       | Filled by finalize                                                                                                                                                             |
+
+Indexes: `(company, -period_end)`, `(company, doc_kind, fiscal_year)`,
+`(status, -discovered_at)`.
+
+### `financial_hunt_states` (`FinancialHuntState`) — one per company
+
+`hunt_status` (`pending` / `active` / `no_page` / `sedar_only` / `exhausted` /
+`disabled`), `financials_url` (fetched first on the next visit),
+`fiscal_year_end_month/day` (learned from annual statements),
+`latest_period_end`, `awaiting_period_end`, `awaiting_deadline`,
+`misses_since_deadline`, `next_crawl_at`, `last_result`.
+
+### `financial_document_sections` (`FinancialDocumentSection`)
+
+Chunk ranges: `section_type`, `heading`, `first_chunk_index`,
+`last_chunk_index`, `order`. Section types:
+
+| Statements                                                                                                                  | MD&A                                                                                                                                                                |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auditor_report`, `balance_sheet`, `income_statement`, `equity_changes`, `cash_flow`, `notes` (one range per numbered note) | `mda_overview`, `mda_highlights`, `mda_exploration`, `mda_results`, `mda_liquidity`, `mda_related_party`, `mda_share_data`, `mda_risks`, `mda_outlook`, `mda_other` |
+
+plus `front_matter` and `unclassified`.
+
+### `financial_pipeline_runs` (`FinancialPipelineRun`)
+
+Per run: `companies_selected/crawled/skipped_resources`, `pages_fetched`,
+`candidates_seen`, `documents_new/queued/archived`, `mem_available_min_mb`,
+`mem_available_max_mb`, `load1_max`, `memory_psi_max`,
+`resource_waits_seconds`, `status` (`completed` / `stopped_resources` /
+`failed`), `stats` JSON.
+
+### Shared tables
+
+- `documents.document_type` is `financial_stmt`, `mda` or `annual_report`;
+  `document_date` = `period_end`; `title` is canonical after finalize, e.g.
+  `Interim Financial Statements and MD&A - Q2 2026 (period ended 2026-06-30)`.
+- `document_chunks.section_title` holds the Docling heading that governs the
+  chunk (previously always empty on the GPU path).
+- `document_processing_jobs.document_type` gained `mda` and `annual_report`.
+
+### ChromaDB metadata (collection `document_chunks`)
+
+Every chunk: `document_id`, `chunk_index`, `company`, `company_id`,
+`document_type`, `document_date`, `document_title`, optional `project_id`,
+`page_number`, `section_title`. Financial chunks add **`doc_kind`,
+`fiscal_year`, `fiscal_quarter`, `period_end`, `section_type`**.
+
+---
+
+## 4. Collection strategy (time series)
+
+1. **First visit.** The whole financials page is catalogued. Statements whose
+   period ended within `BACKFILL_YEARS` (3) are queued newest-first,
+   statements before MD&A, at most `MAX_QUEUE_PER_COMPANY` (8) per visit; the
+   rest stay `discovered` and drain on later visits. Older filings are
+   `archived` (queue by hand). AIFs are catalogued only.
+2. **Year-end is learned**, not assumed: the modal month/day of the annual
+   statements found. Quarter labels ("Q2 2026") resolve to a `period_end`
+   only once a year-end is known; the row is re-resolved on the next visit.
+3. **Next visit** = deadline of the period after the latest one found
+   (`period_end + 60 + 10` days for interims, `+ 120 + 10` for the annual).
+   Past the deadline with nothing new: backoff 3, 7, 14, 21, 30, 45 days, then
+   `exhausted` for that period and the schedule rolls to the next one. Every
+   active company is revisited at least every 90 days regardless.
+4. **No page / SEDAR-only** sites are re-checked after 60 / 120 days.
+5. Selection each night: due hunt states by `next_crawl_at`, then never-visited
+   companies by id, up to `MAX_COMPANIES_PER_RUN` (30). With ~400 companies the
+   initial sweep takes about two weeks; steady state is a handful per night.
+
+Dedupe: `canonical_url` on the catalogue (unique across all companies; a PDF
+already catalogued under another company record is skipped), `url` on jobs,
+`file_url` on documents. A document already processed by hand (admin
+batch-add) is adopted by the catalogue and section-classified without a new
+GPU job. Jobs and documents hold 500-character URLs: a filing whose URL is
+longer is catalogued as `archived` with that reason rather than queued under a
+truncated address.
+
+Each company's visit runs in its own try/except: one broken site or database
+error is written to that company's hunt state (retry tomorrow) and the run
+moves on. A hunt state with `next_crawl_at` NULL counts as due, so a run
+killed mid-company cannot strand it.
+
+---
+
+## 5. Resource management
+
+**Where it runs.** Both tasks are routed to the `scrape` queue (4 slots,
+4800M MemoryMax). The hunt is one Chromium at a time (~1 GB, ~1.4 cores).
+Finalize is light except for the RAGManager import (~780 MB) it makes only
+when there is something to index — the same reason `import_guides_task` is
+kept off the 850M default worker.
+
+**When it runs.** 04:05 ET, five minutes after the technical hunt, so the two
+crawls share the scrape queue and every job lands on **one** GPU droplet.
+Starting the financial hunt at another hour would spin a second droplet, and
+DigitalOcean bills each spin-up by the hour.
+
+**Guard.** `core/resource_guard.py` reads `/proc/meminfo`, `os.getloadavg()`
+and `/proc/pressure/memory` (no psutil) before every company:
+
+| Threshold (settings `FINANCIAL_PIPELINE`) | Default                     | Rationale                                                                                    |
+| ----------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------- |
+| `MIN_FREE_MEMORY_MB`                      | 2500                        | one scrape slot is ~1 GB; leaves the other slots and a gunicorn worker recycle room on 16 GB |
+| `MAX_LOAD_PER_CPU`                        | 0.9 (load1 ≤ 7.2 on 8 vCPU) | four scrape slots (~5.6 cores) + Postgres                                                    |
+| `MAX_MEMORY_PSI_SOME_AVG60`               | 20 %                        | where the 2026-08-20 batch visibly slowed everything                                         |
+| `RESOURCE_WAIT_MAX_S` / `POLL_S`          | 180 / 15                    | wait briefly, then **end the run**; the remaining companies stay due for the next night      |
+
+**Caps.** `MAX_COMPANIES_PER_RUN` 30, `MAX_QUEUE_PER_RUN` 60 (≈ 1 GPU hour,
+~$1.60), `MAX_QUEUE_PER_COMPANY` 8, ≤ 10 page loads per company with a 1 s
+pause between them, 25 s page timeout, ≤ 80 MB per file, HEAD-checked before
+queueing. Task `time_limit` 2 h (hunt), 30 min (finalize). Page loads per
+company are usually 2-4: the last known financials page first, then every
+homepage link that names financials / MD&A / filings, and weaker matches
+("reports", "statements") plus the conventional paths only while no page has
+yielded a catalogue.
+
+**Env overrides** (backend `.env`): `FINANCIAL_PIPELINE_ENABLED=false` stops
+the nightly hunt (manual runs still work); `FINANCIAL_MAX_COMPANIES_PER_RUN`,
+`FINANCIAL_MAX_QUEUE_PER_RUN`, `FINANCIAL_MIN_FREE_MEMORY_MB`.
+
+**Metrics.** Every run writes a `FinancialPipelineRun` row; read them with
+`manage.py financial_pipeline_status` or `GET /api/admin/financial-pipeline/`
+(superuser), which also returns the live snapshot and whether the guard would
+currently allow a run. Watch the first week: if `mem_available_min_mb` sits
+near the floor or `resource_waits_seconds` is non-zero on most runs, lower
+`MAX_COMPANIES_PER_RUN` before raising anything.
+
+---
+
+## 6. Deploy
+
+```bash
+# server
+ssh root@137.184.168.166
+cd /var/www/goldventure && git pull
+cd backend && source venv/bin/activate
+python manage.py migrate core            # 0082_financial_documents
+python manage.py test core.tests_financials
+systemctl restart celery-worker celery-scrape celery-interactive celery-beat
+systemctl reload gunicorn
+cd ../frontend && ./deploy.sh            # document-queue page: "Financial filings" tab
+```
+
+The GPU worker needs nothing: the orchestrator `scp`s `gpu_worker.py` to each
+droplet at start-up, so the next droplet runs the new code.
+
+First run by hand, one company, before letting beat run it:
+
+```bash
+python manage.py hunt_financial_documents --company-name "1911 Gold" --dry-run
+python manage.py hunt_financial_documents --company-name "1911 Gold"        # queues ≤8 jobs
+# next morning
+python manage.py financial_pipeline_status
+python manage.py classify_financial_sections --document-id <id> --show --dry-run
+```
+
+---
+
+## 7. Data access patterns
+
+### Django ORM
+
+```python
+from core.models import FinancialDocument, FinancialDocumentSection, DocumentChunk
+
+# Latest processed quarterly statements for a company
+FinancialDocument.objects.filter(company_id=42, doc_kind='interim_fs', status='processed') \
+    .order_by('-period_end').first()
+
+# Every filing catalogued for FY2026, processed or not
+FinancialDocument.objects.filter(company_id=42, fiscal_year=2026).exclude(status='rejected')
+
+# The cash-flow statement text of one filing
+fd = FinancialDocument.objects.get(pk=88)
+rng = fd.sections.filter(section_type='cash_flow').first()
+text = '\n'.join(DocumentChunk.objects.filter(
+    document=fd.document,
+    chunk_index__range=(rng.first_chunk_index, rng.last_chunk_index),
+).order_by('chunk_index').values_list('text', flat=True))
+
+# Companies whose latest filing is more than 200 days old (stale coverage)
+from django.utils import timezone
+from datetime import timedelta
+FinancialHuntState.objects.filter(latest_period_end__lt=timezone.localdate() - timedelta(days=200),
+                                  hunt_status='active')
+
+# Section coverage across the corpus
+FinancialDocumentSection.objects.values('section_type').annotate(n=Count('id')).order_by('-n')
+```
+
+### SQL
+
+```sql
+-- Time series: every period a company has statements for
+SELECT fiscal_year, fiscal_quarter, doc_kind, period_end, status
+FROM financial_documents
+WHERE company_id = 42 AND status <> 'rejected'
+ORDER BY period_end DESC, doc_kind;
+
+-- MD&A liquidity discussion, latest quarter, one company
+SELECT c.chunk_index, c.text
+FROM financial_documents fd
+JOIN financial_document_sections s ON s.financial_document_id = fd.id
+JOIN document_chunks c ON c.document_id = fd.document_id
+  AND c.chunk_index BETWEEN s.first_chunk_index AND s.last_chunk_index
+WHERE fd.company_id = 42 AND fd.doc_kind = 'interim_mda' AND fd.status = 'processed'
+  AND s.section_type = 'mda_liquidity'
+ORDER BY fd.period_end DESC, c.chunk_index
+LIMIT 20;
+
+-- Pipeline health: last 7 runs with resource readings
+SELECT id, started_at, status, companies_crawled, documents_queued,
+       mem_available_min_mb, load1_max, memory_psi_max, resource_waits_seconds
+FROM financial_pipeline_runs ORDER BY started_at DESC LIMIT 7;
+```
+
+### ChromaDB (via `RAGManager().collection`)
+
+```python
+from mcp_servers.rag_utils import RAGManager
+col = RAGManager().collection
+
+# Cash position, scoped to one company's balance sheets
+col.query(query_texts=['cash and cash equivalents'], n_results=5,
+          where={'$and': [{'company_id': 42}, {'section_type': 'balance_sheet'}]})
+
+# Going-concern language across all MD&A for FY2026
+col.query(query_texts=['going concern material uncertainty'], n_results=10,
+          where={'$and': [{'fiscal_year': 2026},
+                          {'section_type': {'$in': ['mda_liquidity', 'notes']}}]})
+
+# Everything from one filing, in order
+col.get(where={'document_id': 4521}, include=['documents', 'metadatas'])
+```
+
+Metadata filters available: `company_id`, `document_type`, `doc_kind`,
+`fiscal_year`, `fiscal_quarter`, `period_end` (ISO string), `section_type`.
+
+### REST
+
+```
+GET  /api/financial-documents/?company=42&doc_kind=interim_fs&fiscal_year=2026
+GET  /api/financial-documents/?company=1911-gold&section=cash_flow&processed=1
+GET  /api/financial-documents/88/                # includes the section index
+GET  /api/admin/financial-pipeline/              # superuser status board
+GET  /api/admin/financial-pipeline/hunt-states/?due=1
+GET  /api/admin/financial-pipeline/runs/?limit=30
+GET  /api/admin/financial-pipeline/documents/?status=failed
+POST /api/admin/financial-pipeline/88/requeue/
+POST /api/admin/financial-pipeline/88/reject/    {"reason": "..."}
+POST /api/admin/financial-pipeline/hunt-now/     {"company_ids": [42], "dry_run": false}
+POST /api/admin/financial-pipeline/hunt-state/   {"company_id": 42, "hunt_status": "pending",
+                                                  "financials_url": "https://…/investors/financials/"}
+```
+
+`/admin/document-queue` has a **Financial filings** tab (source=`financial`)
+for cancelling a job before the GPU picks it up.
+
+### Assistant tools
+
+`reports_financials_list` and `reports_financials_search` on the NI 43-101
+reports server; see `docs/AI_ASSISTANT_TOOLS.md`. Example prompts:
+
+- "What financial statements do we have for Aston Bay?"
+- "What was 1911 Gold's cash position at the end of its latest quarter?"
+- "Does Aftermath Silver's latest MD&A raise going-concern doubt?"
+- "How much did GROY spend on exploration in FY2025 versus FY2024?"
+
+---
+
+## 8. Operations
+
+| Symptom                                            | Look at                                                                                                                                                                                                    |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing catalogued for a company                   | `FinancialHuntState.last_result`; `no_page` means the site sweep found no financials page — set `financials_url` via the hunt-state endpoint and re-hunt; `sedar_only` means the site only links to SEDAR+ |
+| Row stuck `queued`                                 | The job: `DocumentProcessingJob.status`; the GPU orchestrator log; `cleanup_stuck_jobs_task` requeues transient failures                                                                                   |
+| Row `failed` with "URL blocked by security policy" | The PDF is hosted off the company's domain and outside the worker's allowlist patterns (`gpu_worker.py` `ALLOWED_HOST_PATTERNS`). Same limitation as technical reports                                     |
+| Row `rejected` by the audit | The PDF was not a filing (announcement, image-only). Its URL never auto-queues again; `requeue` overrides. If the row had adopted an existing Document, that Document is untouched and only unlinked |
+| Row `failed` "adopted document has no chunks" | The catalogue matched a hand-added Document whose GPU job never produced chunks; `requeue` creates a job |
+| Row `archived` "URL exceeds the 500-character job limit" | The job/document tables cannot hold the address; process by hand via the Django admin batch-add if wanted |
+| Row stuck `queued` with "ChromaDB unavailable / upsert failed" | Sections are classified; the vector upsert retries every 30 min until ChromaDB answers |
+| Sections look wrong                                | `manage.py classify_financial_sections --document-id N --show --dry-run`; adjust `core/financial_sections.py`; `--reprocess` to re-run and re-index                                                        |
+| Run `stopped_resources`                            | Expected under load; the guard yields. Frequent → lower `MAX_COMPANIES_PER_RUN` or check what else is on the box at 04:00                                                                                  |
+| Period wrong / `period_end_inferred`               | The year-end was unknown at first sight. Learned from annual statements on a later visit; fix `fiscal_year_end_month` on the hunt state if the company has an odd year-end and no annual on the site       |
+
+Disable everything: `FINANCIAL_PIPELINE_ENABLED=false` in `.env` and restart
+`celery-scrape` + `celery-beat`. Disable one company: hunt-state endpoint with
+`"hunt_status": "disabled"`.
+
+---
+
+## 9. Known limitations / next steps
+
+- **Website-only source.** Companies that post nothing beyond a SEDAR+ link
+  are not covered. An EDGAR source for dual-listed issuers is feasible
+  (documented JSON API, `User-Agent` required, CIK per company needed on
+  `Company`); SEDAR+ is not.
+- **Off-domain hosting.** PDFs on IR platforms outside the worker allowlist
+  patterns fail at download. Extending `ALLOWED_HOST_PATTERNS` is a security
+  decision, not a pipeline one.
+- **No numeric extraction.** Statements are indexed as text and tables; there
+  is no `FinancialMetric` table of cash / working capital / net loss per
+  period. That is the natural next layer (extract from `balance_sheet` /
+  `cash_flow` ranges with Claude, as `extract_resources` does for NI 43-101s).
+- **Page numbers** are not recorded (Docling's markdown export carries none).
+- **Legacy chunks.** Filings processed before this change through the admin
+  batch-add have word-window chunks with inline `##` markers; the classifier
+  reads them but section boundaries are coarser. `classify_financial_sections
+--reprocess` covers what can be recovered without re-running the GPU.

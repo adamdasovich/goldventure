@@ -148,8 +148,8 @@ class NI43101ReportsServer(BaseMCPServer):
     # ------------------------------------------------------------------ #
 
     def get_tool_definitions(self) -> List[Dict]:
-        """Return Claude tool schemas for all three report-access tools."""
-        return [
+        """Return Claude tool schemas for the report-access tools."""
+        return self._financial_tool_definitions() + [
             {
                 "name": "reports_vector_search",
                 "description": (
@@ -322,6 +322,10 @@ class NI43101ReportsServer(BaseMCPServer):
     def execute_tool(self, tool_name: str, parameters: Dict) -> Dict:
         """Route a tool call to its handler (called by ClaudeClient)."""
         try:
+            if tool_name == "reports_financials_list":
+                return self._financials_list(parameters)
+            if tool_name == "reports_financials_search":
+                return self._financials_search(parameters)
             if tool_name == "reports_vector_search":
                 return self._vector_search(parameters)
             if tool_name == "reports_search_technical":
@@ -645,5 +649,279 @@ class NI43101ReportsServer(BaseMCPServer):
                    else " because this report has not been processed yet.")
                 + " Use this URL with the document processing tools "
                 "(e.g. document_process_ni43101_hybrid) to extract its content."
+            ),
+        }
+
+    # ------------------------------------------------------------------ #
+    # Financial filings: annual reports, financial statements, MD&A
+    # (core/tasks_financials.py catalogues and indexes these; the chunks
+    # carry doc_kind / fiscal_year / fiscal_quarter / period_end /
+    # section_type metadata, which is what lets a search be scoped to one
+    # statement of one period).
+    # ------------------------------------------------------------------ #
+
+    SECTION_GROUPS = {
+        "statements": ["balance_sheet", "income_statement", "cash_flow", "equity_changes"],
+        "mda": ["mda_overview", "mda_highlights", "mda_exploration", "mda_results",
+                "mda_liquidity", "mda_related_party", "mda_share_data", "mda_risks",
+                "mda_outlook", "mda_other"],
+        "notes": ["notes"],
+    }
+    FINANCIAL_KINDS = ["annual_fs", "interim_fs", "annual_mda", "interim_mda",
+                       "annual_report", "aif", "other_financial"]
+
+    def _financial_tool_definitions(self) -> List[Dict]:
+        section_names = sorted({s for group in self.SECTION_GROUPS.values() for s in group}
+                               | {"auditor_report", "front_matter"})
+        return [
+            {
+                "name": "reports_financials_list",
+                "description": (
+                    "List a company's financial filings -- annual audited financial "
+                    "statements, quarterly (interim) statements, MD&A and annual reports "
+                    "-- by fiscal period, with whether each one's text is searchable. Use "
+                    "this to answer 'what financials do we have for X', 'latest quarter', "
+                    "or to find a document_id for reports_get_content. Filings are "
+                    "collected from company websites nightly."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "company_name": {"type": "string",
+                                         "description": "Company name (partial, case-insensitive). "
+                                                        "Optional inside a company chat."},
+                        "doc_kind": {"type": "string", "enum": self.FINANCIAL_KINDS,
+                                     "description": "Optional. annual_fs, interim_fs, annual_mda, "
+                                                    "interim_mda, annual_report, aif."},
+                        "fiscal_year": {"type": "integer", "description": "Optional fiscal year."},
+                        "fiscal_quarter": {"type": "integer",
+                                           "description": "Optional. 1-3 for interims, 4 for the annual filing."},
+                        "period_from": {"type": "string", "description": "Optional. Earliest period end, YYYY-MM-DD."},
+                        "period_to": {"type": "string", "description": "Optional. Latest period end, YYYY-MM-DD."},
+                        "processed_only": {"type": "boolean", "default": False,
+                                           "description": "Only filings whose text is searchable."},
+                        "limit": {"type": "integer", "default": 20, "description": "Max rows (max 100)."},
+                    },
+                    "required": [],
+                },
+            },
+            {
+                "name": "reports_financials_search",
+                "description": (
+                    "Semantic search inside processed financial statements and MD&A, "
+                    "scoped to a company, a fiscal period and/or one section: "
+                    "balance_sheet, income_statement, cash_flow, equity_changes, notes, "
+                    "mda_liquidity, mda_results, mda_related_party, mda_share_data, "
+                    "mda_risks, mda_outlook, ... (or the groups 'statements', 'mda', "
+                    "'notes'). Use for cash position, working capital, going concern, "
+                    "net loss, exploration spend, related-party fees, share counts. "
+                    "Returns the matching passages with their period and section; "
+                    "numbers come back as the filing's own tables."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "What to look for."},
+                        "company_name": {"type": "string", "description": "Optional company filter."},
+                        "section_type": {"type": "string",
+                                         "description": "Optional. One of: " + ", ".join(section_names)
+                                                        + ", or a group: statements, mda, notes."},
+                        "doc_kind": {"type": "string", "enum": self.FINANCIAL_KINDS,
+                                     "description": "Optional filing kind."},
+                        "fiscal_year": {"type": "integer", "description": "Optional fiscal year."},
+                        "fiscal_quarter": {"type": "integer", "description": "Optional. 1-3, or 4 for annual."},
+                        "period_from": {"type": "string", "description": "Optional. Earliest period end, YYYY-MM-DD."},
+                        "period_to": {"type": "string", "description": "Optional. Latest period end, YYYY-MM-DD."},
+                        "max_results": {"type": "integer", "default": 6, "description": "Max passages (max 20)."},
+                    },
+                    "required": ["query"],
+                },
+            },
+        ]
+
+    def _resolve_company(self, company_name: Optional[str]):
+        """Company for a typed name, or the chat's own company. None if unknown."""
+        from core.models import Company
+        if company_name:
+            name = company_name.strip()
+            company = Company.objects.filter(name__iexact=name).first()
+            if company is None:
+                matches = list(Company.objects.filter(name__icontains=name)[:2])
+                company = matches[0] if len(matches) == 1 else None
+            return company
+        if self.company_id:
+            return Company.objects.filter(id=self.company_id).first()
+        return None
+
+    def _financial_row(self, fd, visible_doc_ids) -> Dict:
+        processed = fd.document_id in visible_doc_ids
+        return {
+            "financial_document_id": fd.id,
+            "document_id": fd.document_id if processed else None,
+            "company": fd.company.name,
+            "company_id": fd.company_id,
+            "doc_kind": fd.doc_kind,
+            "doc_kind_label": fd.get_doc_kind_display(),
+            "period": fd.period_label,
+            "fiscal_year": fd.fiscal_year,
+            "fiscal_quarter": fd.fiscal_quarter,
+            "period_end": fd.period_end.isoformat() if fd.period_end else None,
+            "includes_mda": fd.includes_mda,
+            "title": fd.display_title(),
+            "status": "processed" if processed else fd.status,
+            "sections_indexed": fd.sections_indexed if processed else [],
+            "source_url": fd.source_url,
+        }
+
+    def _financials_list(self, params: Dict) -> Dict:
+        from core.models import FinancialDocument
+
+        company = self._resolve_company(params.get("company_name"))
+        if params.get("company_name") and company is None:
+            return {"found": False, "error": f"No company matched '{params.get('company_name')}'.",
+                    "results": []}
+        period_from = self._parse_date(params.get("period_from"), "period_from")
+        period_to = self._parse_date(params.get("period_to"), "period_to")
+        limit = max(1, min(int(params.get("limit", 20)), 100))
+
+        qs = FinancialDocument.objects.exclude(status="rejected").select_related("company")
+        if company is not None:
+            qs = qs.filter(company=company)
+        if params.get("doc_kind"):
+            qs = qs.filter(doc_kind=params["doc_kind"])
+        if params.get("fiscal_year"):
+            qs = qs.filter(fiscal_year=int(params["fiscal_year"]))
+        if params.get("fiscal_quarter"):
+            qs = qs.filter(fiscal_quarter=int(params["fiscal_quarter"]))
+        if period_from:
+            qs = qs.filter(period_end__gte=period_from)
+        if period_to:
+            qs = qs.filter(period_end__lte=period_to)
+        if params.get("processed_only"):
+            qs = qs.filter(status="processed")
+        total = qs.count()
+        rows = list(qs.order_by("-period_end", "doc_kind")[:limit])
+        visible = set(
+            self._visible_documents().filter(id__in=[r.document_id for r in rows if r.document_id])
+            .values_list("id", flat=True)
+        )
+        results = [self._financial_row(fd, visible) for fd in rows]
+        return {
+            "found": bool(results),
+            "company": company.name if company else None,
+            "total_matches": total,
+            "returned": len(results),
+            "results": results,
+            "hint": (
+                "Rows with a document_id have searchable text: pass it to "
+                "reports_get_content for the full filing, or use "
+                "reports_financials_search with section_type to read one statement. "
+                "Other rows are catalogued but not yet processed; source_url is the PDF."
+            ),
+        }
+
+    def _financials_search(self, params: Dict) -> Dict:
+        from core.models import FinancialDocument
+
+        query = (params.get("query") or "").strip()
+        if not query:
+            return {"error": "query is required"}
+        company = self._resolve_company(params.get("company_name"))
+        if params.get("company_name") and company is None:
+            return {"found": False, "error": f"No company matched '{params.get('company_name')}'.",
+                    "results": []}
+        period_from = self._parse_date(params.get("period_from"), "period_from")
+        period_to = self._parse_date(params.get("period_to"), "period_to")
+        max_results = max(1, min(int(params.get("max_results", 6)), 20))
+
+        conditions: List[Dict] = []
+        if company is not None:
+            conditions.append({"company_id": company.id})
+        section = (params.get("section_type") or "").strip().lower()
+        if section:
+            group = self.SECTION_GROUPS.get(section)
+            conditions.append({"section_type": {"$in": group}} if group else {"section_type": section})
+        if params.get("doc_kind"):
+            conditions.append({"doc_kind": params["doc_kind"]})
+        else:
+            conditions.append({"doc_kind": {"$in": self.FINANCIAL_KINDS}})
+        if params.get("fiscal_year"):
+            conditions.append({"fiscal_year": int(params["fiscal_year"])})
+        if params.get("fiscal_quarter"):
+            conditions.append({"fiscal_quarter": int(params["fiscal_quarter"])})
+        where = conditions[0] if len(conditions) == 1 else {"$and": conditions}
+
+        fetch_n = max_results * (4 if (period_from or period_to) else 2)
+        try:
+            raw = self.rag_manager.collection.query(
+                query_texts=[query], n_results=fetch_n, where=where,
+                include=["documents", "metadatas", "distances"],
+            )
+        except Exception as e:
+            logger.error("reports_financials_search query failed: %s", e, exc_info=True)
+            return {"error": f"Vector search failed: {e}"}
+
+        docs = raw.get("documents") or [[]]
+        metas = raw.get("metadatas") or [[]]
+        dists = raw.get("distances") or [[]]
+        hits = list(zip(docs[0], metas[0], dists[0] if dists and dists[0] else [None] * len(docs[0])))
+        if not hits:
+            return {"found": False, "query": query, "results": [],
+                    "message": "No processed financial-statement content matched. "
+                               "reports_financials_list shows what is catalogued."}
+
+        doc_ids = {m.get("document_id") for _, m, _ in hits if m.get("document_id")}
+        visible = {d.id: d for d in self._visible_documents().filter(id__in=doc_ids).select_related("company")}
+        fins = {f.document_id: f for f in FinancialDocument.objects.filter(document_id__in=doc_ids)}
+
+        results: List[Dict] = []
+        for text, meta, dist in hits:
+            doc = visible.get(meta.get("document_id"))
+            if doc is None:
+                continue
+            fd = fins.get(doc.id)
+            if fd and fd.period_end:
+                if period_from and fd.period_end < period_from:
+                    continue
+                if period_to and fd.period_end > period_to:
+                    continue
+            results.append({
+                "rank": len(results) + 1,
+                "relevance_score": round(1 - dist, 4) if isinstance(dist, (int, float)) else None,
+                "text": text,
+                "section_type": meta.get("section_type"),
+                "section_title": meta.get("section_title"),
+                "source": {
+                    "document_id": doc.id,
+                    "financial_document_id": fd.id if fd else None,
+                    "company": doc.company.name,
+                    "doc_kind": meta.get("doc_kind"),
+                    "period": fd.period_label if fd else None,
+                    "period_end": meta.get("period_end"),
+                    "document_title": doc.title,
+                    "chunk_index": meta.get("chunk_index"),
+                },
+            })
+            if len(results) >= max_results:
+                break
+
+        return {
+            "found": bool(results),
+            "query": query,
+            "filters_applied": {
+                "company": company.name if company else None,
+                "section_type": section or None,
+                "doc_kind": params.get("doc_kind"),
+                "fiscal_year": params.get("fiscal_year"),
+                "fiscal_quarter": params.get("fiscal_quarter"),
+                "period_from": period_from.isoformat() if period_from else None,
+                "period_to": period_to.isoformat() if period_to else None,
+            },
+            "total_results": len(results),
+            "results": results,
+            "hint": (
+                "Tables are the filing's own rows (pipe-separated). For the whole "
+                "statement pass source.document_id to reports_get_content; to compare "
+                "periods, run again with fiscal_year / fiscal_quarter changed."
             ),
         }

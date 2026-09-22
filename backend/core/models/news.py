@@ -420,6 +420,11 @@ class DocumentProcessingJob(models.Model):
         ('pea', 'Preliminary Economic Assessment'),
         ('news_release', 'News Release'),
         ('financial_statement', 'Financial Statement'),
+        # Financial-document pipeline (core/tasks_financials.py). The GPU
+        # worker maps these onto Document.document_type 'mda' and
+        # 'annual_report'; 'financial_statement' maps to 'financial_stmt'.
+        ('mda', 'MD&A'),
+        ('annual_report', 'Annual Report'),
         ('presentation', 'Presentation'),
         ('fact_sheet', 'Fact Sheet'),
         ('other', 'Other'),

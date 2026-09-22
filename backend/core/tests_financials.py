@@ -1,0 +1,298 @@
+"""
+Unit tests for the financial-document pipeline's pure functions.
+
+Covers the hunter's classification and calendar (mcp_servers/financial_hunter.py),
+the section classifier and content audit (core/financial_sections.py), and the
+resource guard's threshold logic (core/resource_guard.py). Nothing here needs a
+database; everything is SimpleTestCase.
+
+Run on the server (the local venv is broken as of 2026-09-16):
+    cd /var/www/goldventure/backend && source venv/bin/activate
+    python manage.py test core.tests_financials
+"""
+
+from datetime import date
+from unittest.mock import patch
+
+from django.test import SimpleTestCase
+
+from core.financial_sections import (
+    classify_chunks,
+    classify_heading,
+    document_looks_financial,
+    section_map,
+)
+from core.resource_guard import check_headroom
+from mcp_servers.financial_hunter import (
+    classify_candidate,
+    extract_financial_candidates,
+    fiscal_position,
+    learn_fiscal_year_end,
+    parse_period,
+    parse_period_end,
+    schedule_next_visit,
+)
+
+
+class PeriodParsingTests(SimpleTestCase):
+
+    def test_month_day_year(self):
+        self.assertEqual(parse_period_end('for the six months ended June 30, 2026'), date(2026, 6, 30))
+
+    def test_day_month_year_and_iso(self):
+        self.assertEqual(parse_period_end('30 September 2025'), date(2025, 9, 30))
+        self.assertEqual(parse_period_end('acme-fs-2025-12-31.pdf'), date(2025, 12, 31))
+
+    def test_filename_underscore_form(self):
+        self.assertEqual(parse_period_end('MDA_Mar_31_2026.pdf'), date(2026, 3, 31))
+
+    def test_implausible_year_ignored(self):
+        self.assertIsNone(parse_period_end('report 1850-06-30'))
+
+    def test_months_ended_gives_quarter(self):
+        p = parse_period('Condensed interim statements for the nine months ended September 30, 2026')
+        self.assertEqual((p['period_end'], p['fiscal_quarter']), (date(2026, 9, 30), 3))
+
+    def test_quarter_label_with_year_end_infers_period_end(self):
+        p = parse_period('Q2 2026 Financial Statements', fye_month=12)
+        self.assertEqual(p['period_end'], date(2026, 6, 30))
+        self.assertTrue(p['inferred'])
+        self.assertEqual(p['fiscal_year'], 2026)
+
+    def test_quarter_label_with_june_year_end(self):
+        p = parse_period('Q1 FY2026', fye_month=6)
+        self.assertEqual(p['period_end'], date(2025, 9, 30))
+
+    def test_fiscal_position_named_for_year_end_calendar_year(self):
+        self.assertEqual(fiscal_position(date(2025, 12, 31), 9), (2026, 1))
+        self.assertEqual(fiscal_position(date(2026, 9, 30), 9), (2026, 4))
+        self.assertEqual(fiscal_position(date(2026, 3, 31), 12), (2026, 1))
+
+
+class CandidateClassificationTests(SimpleTestCase):
+
+    def test_interim_statements_from_link_and_context(self):
+        v = classify_candidate('Financial Statements', 'https://x.com/files/fs.pdf',
+                               context='2026 | Q2 2026 Financial Statements MD&A', fye_month=12)
+        self.assertEqual(v['kind'], 'interim_fs')
+        self.assertEqual(v['period_end'], date(2026, 6, 30))
+        self.assertGreaterEqual(v['score'], 60)
+
+    def test_annual_audited_statements(self):
+        v = classify_candidate('Audited Financial Statements for the year ended December 31, 2025',
+                               'https://x.com/dl?id=55')
+        self.assertEqual(v['kind'], 'annual_fs')
+        self.assertTrue(v['is_annual'])
+        self.assertEqual(v['fiscal_quarter'], 4)
+
+    def test_combined_statements_and_mda(self):
+        v = classify_candidate('Interim Financial Statements and MD&A - three months ended March 31, 2026',
+                               'https://x.com/a.pdf')
+        self.assertEqual(v['kind'], 'interim_fs')
+        self.assertTrue(v['includes_mda'])
+
+    def test_mda_alone(self):
+        v = classify_candidate('MD&A', 'https://x.com/files/mda_sept_30_2025.pdf', fye_month=6)
+        self.assertEqual(v['kind'], 'interim_mda')
+        self.assertEqual(v['fiscal_year'], 2026)
+        self.assertEqual(v['fiscal_quarter'], 1)
+
+    def test_technical_report_is_negative(self):
+        v = classify_candidate('NI 43-101 Technical Report', 'https://x.com/tr.pdf',
+                               context='Financial Statements')
+        self.assertTrue(v['is_negative'])
+        self.assertLess(v['score'], 0)
+
+    def test_presentation_is_not_a_filing(self):
+        v = classify_candidate('Corporate Presentation', 'https://x.com/deck.pdf')
+        self.assertIsNone(v['kind'])
+
+    def test_annual_report_and_aif(self):
+        self.assertEqual(classify_candidate('Annual Report 2025', 'https://x.com/ar.pdf')['kind'], 'annual_report')
+        self.assertEqual(classify_candidate('Annual Information Form', 'https://x.com/aif.pdf')['kind'], 'aif')
+
+    def test_learn_fiscal_year_end_takes_the_mode(self):
+        self.assertEqual(learn_fiscal_year_end([date(2025, 12, 31), date(2024, 12, 31), date(2023, 6, 30)]),
+                         (12, 31))
+        self.assertEqual(learn_fiscal_year_end([]), (None, None))
+
+
+class CandidateExtractionTests(SimpleTestCase):
+    HTML = '''
+    <html><body>
+      <h2>2026</h2>
+      <ul>
+        <li><strong>Q2 2026</strong>
+            <a href="/files/fs-q2.pdf">Financial Statements</a> |
+            <a href="/files/mda-q2.pdf">MD&amp;A</a></li>
+      </ul>
+      <h2>2025</h2>
+      <table><tr>
+        <td>Year ended December 31, 2025</td>
+        <td><a href="/files/annual-fs.pdf">Audited Financial Statements</a></td>
+        <td><a href="https://www.sedarplus.ca/csa-party/x">View on SEDAR+</a></td>
+      </tr></table>
+      <a href="/files/deck.pdf">Corporate Presentation</a>
+      <a href="#top">Top</a>
+    </body></html>'''
+
+    def test_context_carries_row_and_heading(self):
+        ex = extract_financial_candidates(self.HTML, 'https://x.com/investors/financials/')
+        by_text = {c['text']: c for c in ex['candidates']}
+        self.assertIn('Q2 2026', by_text['Financial Statements']['context'])
+        self.assertIn('2026', by_text['MD&A']['context'])
+        self.assertIn('Year ended December 31, 2025', by_text['Audited Financial Statements']['context'])
+
+    def test_sedar_links_counted_not_returned(self):
+        ex = extract_financial_candidates(self.HTML, 'https://x.com/investors/financials/')
+        self.assertEqual(ex['external_filing_links'], 1)
+        self.assertFalse(any('sedarplus' in c['url'] for c in ex['candidates']))
+
+    def test_ranking_drops_the_presentation(self):
+        from mcp_servers import financial_hunter
+        ex = extract_financial_candidates(self.HTML, 'https://x.com/investors/financials/')
+        with patch.object(financial_hunter, 'is_safe_candidate_url', return_value=True):
+            ranked = financial_hunter.rank_financial_candidates(ex['candidates'], fye_month=12)
+        kinds = sorted(c['kind'] for c in ranked)
+        self.assertEqual(kinds, ['annual_fs', 'interim_fs', 'interim_mda'])
+        q2 = next(c for c in ranked if c['kind'] == 'interim_fs')
+        self.assertEqual(q2['period_end'], date(2026, 6, 30))
+
+
+class ScheduleTests(SimpleTestCase):
+
+    def test_next_visit_is_the_next_deadline(self):
+        nxt, awaiting, deadline, misses, exhausted = schedule_next_visit(
+            date(2026, 9, 22), date(2026, 6, 30), 12, found_new=True, misses=0)
+        self.assertEqual(awaiting, date(2026, 9, 30))
+        self.assertEqual(deadline, date(2026, 12, 9))   # 60 + 10 grace days
+        self.assertEqual(nxt, deadline)
+        self.assertFalse(exhausted)
+
+    def test_annual_deadline_is_longer(self):
+        _, awaiting, deadline, _, _ = schedule_next_visit(
+            date(2026, 10, 15), date(2026, 9, 30), 12, found_new=True, misses=0)
+        self.assertEqual(awaiting, date(2026, 12, 31))
+        self.assertEqual(deadline, date(2027, 5, 10))   # 120 + 10 grace days
+
+    def test_backoff_after_missed_deadline(self):
+        nxt, _, _, misses, exhausted = schedule_next_visit(
+            date(2026, 9, 22), date(2026, 3, 31), 12, found_new=False, misses=0)
+        self.assertEqual(misses, 1)
+        self.assertEqual(nxt, date(2026, 9, 25))
+        self.assertFalse(exhausted)
+
+    def test_exhausts_after_max_misses_and_rolls_forward(self):
+        nxt, awaiting, _, misses, exhausted = schedule_next_visit(
+            date(2026, 9, 22), date(2026, 3, 31), 12, found_new=False, misses=5)
+        self.assertTrue(exhausted)
+        self.assertEqual(misses, 0)
+        self.assertEqual(awaiting, date(2026, 9, 30))
+
+    def test_never_later_than_routine_recrawl(self):
+        nxt, *_ = schedule_next_visit(date(2026, 9, 22), None, None, found_new=False, misses=0)
+        self.assertEqual(nxt, date(2026, 12, 21))
+
+
+class SectionClassifierTests(SimpleTestCase):
+    FS_CHUNKS = [
+        (0, '', 'ACME GOLD CORP.\n## Condensed Interim Consolidated Financial Statements\n'
+                'For the six months ended June 30, 2026'),
+        (1, 'Statements of Financial Position', '## Condensed Interim Consolidated Statements of Financial Position\n'
+                                                '| | June 30, 2026 | December 31, 2025 |\n'
+                                                '| Cash and cash equivalents | 1,234,567 | 2,345,678 |'),
+        (2, 'Statements of Loss', '## Condensed Interim Consolidated Statements of Loss and Comprehensive Loss\n'
+                                  'Net loss and comprehensive loss for the period\n| Net loss | (900,000) | (700,000) |'),
+        (3, 'Statements of Cash Flows', '## Condensed Interim Consolidated Statements of Cash Flows\n| Operating | |'),
+        (4, 'Notes', '## Notes to the Condensed Interim Consolidated Financial Statements\n'
+                     '## 1. Nature of Operations and Going Concern\nAcme was incorporated...'),
+        (5, '', 'continuing note text about liquidity risk.\n## 5. Exploration and Evaluation Assets\n| Property | Balance |'),
+        (6, '12. Related Party Transactions', '## 12. Related Party Transactions\nKey management compensation...'),
+    ]
+
+    def test_statements_and_notes(self):
+        ranges = classify_chunks(self.FS_CHUNKS, 'interim_fs')
+        types = [r['section_type'] for r in ranges]
+        self.assertEqual(types, ['front_matter', 'balance_sheet', 'income_statement', 'cash_flow',
+                                 'notes', 'notes', 'notes'])
+        # A note titled "Exploration and Evaluation Assets" stays a note.
+        self.assertEqual(ranges[5]['heading'], '5. Exploration and Evaluation Assets')
+
+    def test_line_items_do_not_change_section(self):
+        # 'Net loss ...' inside the income statement must not read as MD&A results.
+        m = section_map(classify_chunks(self.FS_CHUNKS, 'interim_fs'))
+        self.assertEqual(m[2], 'income_statement')
+        self.assertIsNone(classify_heading('Cash and cash equivalents', in_statements=True))
+
+    def test_mda_sections(self):
+        chunks = [
+            (0, '', "ACME GOLD CORP.\n## MANAGEMENT'S DISCUSSION AND ANALYSIS\nFor the three months ended March 31, 2026"),
+            (1, 'Overview', '## Overview\nAcme is a junior exploration company...'),
+            (2, 'Results of Operations', '## Results of Operations\nNet loss for the quarter was...'),
+            (3, 'Liquidity and Capital Resources', '## Liquidity and Capital Resources\nWorking capital of $1.2 million...'),
+            (4, '', 'The Company will need additional financing.\n## Related Party Transactions\nDirectors fees...'),
+            (5, 'Risks', '## Risks and Uncertainties\nExploration risk...'),
+        ]
+        types = [r['section_type'] for r in classify_chunks(chunks, 'interim_mda')]
+        self.assertEqual(types, ['mda_overview', 'mda_overview', 'mda_results', 'mda_liquidity',
+                                 'mda_related_party', 'mda_risks'])
+
+    def test_legacy_inline_headings(self):
+        legacy = [(0, '', 'Acme ## Consolidated Statements of Financial Position | Cash | 1 | '
+                          '## Consolidated Statements of Cash Flows | Operating | 2 |')]
+        ranges = classify_chunks(legacy, 'annual_fs')
+        self.assertEqual(ranges[0]['section_type'], 'balance_sheet')
+        self.assertEqual(ranges[0]['heading'], 'Consolidated Statements of Financial Position')
+
+    def test_heading_rules(self):
+        self.assertEqual(classify_heading('4. Liquidity')[0], 'mda_liquidity')
+        self.assertIsNone(classify_heading('Liquidity risk is the risk that the Company will not.'))
+        self.assertIsNone(classify_heading('Cash of $1,234,567 at June 30'))
+        self.assertEqual(classify_heading('Notice of No Auditor Review')[0], 'auditor_report')
+
+    def test_audit_accepts_statements_and_rejects_announcements(self):
+        ranges = classify_chunks(self.FS_CHUNKS, 'interim_fs')
+        ok, _ = document_looks_financial('interim_fs', [c[2] for c in self.FS_CHUNKS], ranges)
+        self.assertTrue(ok)
+        release = ['Acme Gold Announces Q2 Results\nVANCOUVER, BC - Acme Gold Corp. (TSXV: ACM) is pleased to '
+                   'announce its results for the second quarter. ' * 8]
+        ok, reason = document_looks_financial('interim_fs', release, classify_chunks([(0, '', release[0])]))
+        self.assertFalse(ok)
+        self.assertIn('no balance sheet', reason)
+
+    def test_audit_rejects_image_only(self):
+        ok, reason = document_looks_financial('annual_mda', ['<!-- image -->\n<!-- image -->'], [])
+        self.assertFalse(ok)
+        self.assertIn('no searchable text', reason)
+
+
+class ResourceGuardTests(SimpleTestCase):
+
+    def _snap(self, **over):
+        base = {'available': True, 'mem_total_mb': 16000, 'mem_available_mb': 9000, 'swap_used_mb': 0,
+                'load1': 2.0, 'load5': 2.0, 'cpu_count': 8, 'memory_psi_some_avg60': 1.0}
+        base.update(over)
+        return base
+
+    def test_ok_with_headroom(self):
+        ok, _ = check_headroom(self._snap())
+        self.assertTrue(ok)
+
+    def test_low_memory_refuses(self):
+        ok, reason = check_headroom(self._snap(mem_available_mb=1200))
+        self.assertFalse(ok)
+        self.assertIn('MB available', reason)
+
+    def test_high_load_refuses(self):
+        ok, reason = check_headroom(self._snap(load1=7.9))
+        self.assertFalse(ok)
+        self.assertIn('load1', reason)
+
+    def test_memory_pressure_refuses(self):
+        ok, reason = check_headroom(self._snap(memory_psi_some_avg60=35.0))
+        self.assertFalse(ok)
+        self.assertIn('pressure', reason)
+
+    def test_unavailable_readings_do_not_block(self):
+        ok, _ = check_headroom({'available': False})
+        self.assertTrue(ok)

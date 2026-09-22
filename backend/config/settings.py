@@ -522,6 +522,12 @@ CELERY_TASK_ROUTES = {
     # ~780MB measured 2026-09-04), which does not fit under celery-worker's
     # 850M MemoryMax. It runs at 03:40, when the scrape queue is idle.
     'core.tasks.import_guides_task':                    {'queue': 'scrape'},
+    # Financial-document pipeline (core/tasks_financials.py). The hunt is a
+    # crawl4ai browser crawl; finalize builds a RAGManager for its ChromaDB
+    # upsert, which is the same ~780MB import that keeps import_guides off
+    # the 850M default worker.
+    'core.tasks_financials.hunt_financial_documents_task':     {'queue': 'scrape'},
+    'core.tasks_financials.finalize_financial_documents_task': {'queue': 'scrape'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from
@@ -723,6 +729,27 @@ CELERY_BEAT_SCHEDULE = {
     # document stayed unsearchable for up to a day, and a single GPU batch can
     # produce several thousand chunks — well past the old 2,000 cap, which
     # would have left a permanent backlog.
+    # Financial filings (annual reports, quarterly statements, MD&A). The
+    # hunt is calendar-driven: each company is revisited at its next NI
+    # 51-102 filing deadline (see mcp_servers/financial_hunter.py). Starts
+    # five minutes after the technical hunt so the two crawls run side by
+    # side on the four-slot scrape queue and every job they queue lands on
+    # ONE GPU droplet — a separate start time would pay a second hourly
+    # spin-up. The run samples free memory / load / memory PSI before every
+    # company and stops early if the box has no headroom (FINANCIAL_PIPELINE
+    # below); each run's readings are in the financial_pipeline_runs table.
+    'hunt-financial-documents-daily': {
+        'task': 'core.tasks_financials.hunt_financial_documents_task',
+        'schedule': crontab(hour=4, minute=5),  # 4:05 AM ET
+    },
+    # Picks up what the GPU finished: section classification, content audit,
+    # canonical title/date, ChromaDB upsert with section metadata. Cheap when
+    # idle (two queries); imports the embedding stack only with work to do.
+    'finalize-financial-documents': {
+        'task': 'core.tasks_financials.finalize_financial_documents_task',
+        'schedule': crontab(minute='*/30'),
+    },
+
     'reconcile-chroma-index-hourly': {
         'task': 'core.tasks.reconcile_chroma_index_task',
         'schedule': crontab(minute=20),
@@ -797,6 +824,30 @@ CELERY_BEAT_SCHEDULE = {
 # ============================================================================
 # LOGGING
 # ============================================================================
+
+# ----------------------------------------------------------------------------
+# Financial-document pipeline (core/tasks_financials.py)
+#
+# Sized for the 8 vCPU / 16 GB droplet (resized 2026-09-16). Resource floors
+# are read by core/resource_guard.py before every company the nightly hunt
+# visits; throughput caps bound the crawl and the GPU bill per night.
+# ----------------------------------------------------------------------------
+FINANCIAL_PIPELINE = {
+    'ENABLED': os.environ.get('FINANCIAL_PIPELINE_ENABLED', 'true').lower() == 'true',
+    # Throughput
+    'MAX_COMPANIES_PER_RUN': int(os.environ.get('FINANCIAL_MAX_COMPANIES_PER_RUN', '30')),
+    'MAX_QUEUE_PER_RUN': int(os.environ.get('FINANCIAL_MAX_QUEUE_PER_RUN', '60')),
+    'MAX_QUEUE_PER_COMPANY': 8,
+    'BACKFILL_YEARS': 3,
+    'QUEUE_KINDS': ['annual_fs', 'interim_fs', 'annual_mda', 'interim_mda', 'annual_report'],
+    'CHROMA_BATCH': 100,
+    # Resource floors (core/resource_guard.py)
+    'MIN_FREE_MEMORY_MB': int(os.environ.get('FINANCIAL_MIN_FREE_MEMORY_MB', '2500')),
+    'MAX_LOAD_PER_CPU': 0.9,
+    'MAX_MEMORY_PSI_SOME_AVG60': 20.0,
+    'RESOURCE_WAIT_MAX_S': 180,
+    'RESOURCE_WAIT_POLL_S': 15,
+}
 
 LOGGING = {
     'version': 1,

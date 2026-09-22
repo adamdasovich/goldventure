@@ -470,6 +470,8 @@ class OptimizedClaudeClient:
         "reports_search_technical": "Finding technical reports",
         "reports_vector_search": "Searching technical reports",
         "reports_get_content": "Reading report content",
+        "reports_financials_list": "Listing financial filings",
+        "reports_financials_search": "Searching financial statements",
         "search_documents": "Searching documents",
         "ask_document_question": "Consulting documents",
         "insights_project_due_diligence": "Running project due diligence",

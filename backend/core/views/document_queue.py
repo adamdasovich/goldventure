@@ -22,6 +22,8 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from core.models import FINANCIAL_JOB_TYPES
+
 logger = logging.getLogger(__name__)
 
 # Jobs that have not been touched by the GPU yet. Only these can be cancelled —
@@ -35,7 +37,9 @@ CANCELLABLE_STATUSES = {'pending'}
 # those swamp the handful of technical reports this review exists for.
 TECHNICAL_JOB_TYPES = ['ni43101', 'pea', 'technical_report']
 
-SOURCE_CHOICES = ('technical', 'flags', 'all')
+# FINANCIAL_JOB_TYPES (core.models) is what the financial-document pipeline
+# queues; imported above so the 'financial' source cannot drift from it.
+SOURCE_CHOICES = ('technical', 'flags', 'financial', 'all')
 
 
 def apply_source(qs, source):
@@ -48,11 +52,15 @@ def apply_source(qs, source):
         deliberately not the default: a flag reopened after review clears its
         processing_job link, so its job drops out of this view even though the
         document is still queued and still valid.
+    'financial' — annual reports, financial statements and MD&A queued by
+        the financial-document hunter.
     'all' — the entire processing table, including news releases and
         presentations.
     """
     if source == 'flags':
         return qs.filter(source_report_flags__isnull=False).distinct()
+    if source == 'financial':
+        return qs.filter(document_type__in=FINANCIAL_JOB_TYPES)
     if source == 'all':
         return qs
     return qs.filter(document_type__in=TECHNICAL_JOB_TYPES)

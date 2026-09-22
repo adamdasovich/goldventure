@@ -208,6 +208,32 @@ Fetches a report's full text (if processed) or an accessible URL, given a
 document identifier from the two search tools above.
 _Ask:_ (used automatically as a follow-up to the search tools)
 
+### Financial filings (`reports_financials_*`)
+
+Two more tools on the same server cover annual reports, quarterly financial
+statements and MD&A collected nightly from company websites (pipeline:
+`docs/FINANCIAL_DOCUMENTS_PIPELINE.md`).
+
+#### Financial filings list - `reports_financials_list`
+
+Lists a company's filings by fiscal period (kind, FY/quarter, period end,
+whether the text is searchable, source PDF). Filters: `doc_kind`,
+`fiscal_year`, `fiscal_quarter`, `period_from`/`period_to`, `processed_only`.
+_Ask:_ "What financial statements do we have for Aston Bay?" / "What is 1911
+Gold's latest quarter on file?"
+
+#### Financial statement search - `reports_financials_search`
+
+Semantic search inside processed statements and MD&A, scoped by company,
+fiscal period and **section**: `balance_sheet`, `income_statement`,
+`cash_flow`, `equity_changes`, `notes`, `mda_liquidity`, `mda_results`,
+`mda_related_party`, `mda_share_data`, `mda_risks`, `mda_outlook`, or the
+groups `statements` / `mda` / `notes`. Passages come back with their period
+and section; tables are the filing's own rows.
+_Ask:_ "What was GROY's cash position at June 30, 2026?" / "Does Aftermath's
+latest MD&A raise going-concern doubt?" / "Related-party fees in 1911 Gold's
+FY2025 notes."
+
 ---
 
 ## Data-coverage caveats

@@ -200,6 +200,18 @@ class ToolRegistry:
             ["NI 43-101", "report", "technical", "find", "company", "project",
              "commodity", "date", "list", "documents"])
 
+        # Financial filings (annual reports, quarterly statements, MD&A)
+        self._register_metadata("reports_financials_list", ToolCategory.FINANCIAL,
+            "List a company's annual reports, financial statements and MD&A by fiscal period",
+            ["financial statements", "annual report", "quarterly", "MD&A", "MDA",
+             "10-K", "filings", "fiscal year", "quarter", "period", "list", "which periods"])
+
+        self._register_metadata("reports_financials_search", ToolCategory.FINANCIAL,
+            "Semantic search inside financial statements and MD&A, scoped to a statement section",
+            ["balance sheet", "cash flow", "income statement", "MD&A", "liquidity",
+             "working capital", "going concern", "related party", "share data",
+             "net loss", "cash position", "financial statements", "notes", "search"])
+
         self._register_metadata("reports_get_content", ToolCategory.DOCUMENTS,
             "Fetch full content or accessible URL for a stored report by document_id",
             ["NI 43-101", "report", "content", "fetch", "retrieve", "document",

@@ -276,6 +276,32 @@ cat /var/run/gpu_orchestrator_state.json
 
 ---
 
+## Financial Documents Pipeline (annual reports, quarterly financials, MD&A)
+
+Calendar-driven counterpart of the technical-report hunt; same GPU/Chroma
+path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
+
+- Models in `core/models/financials.py`: `FinancialDocument` (catalogue by
+  company/kind/period, 1:1 to `Document` once processed), `FinancialHuntState`
+  (per company: learned year-end, next visit), `FinancialDocumentSection`
+  (balance sheet / cash flow / MD&A ranges over chunks), `FinancialPipelineRun`.
+- Hunter `mcp_servers/financial_hunter.py`; tasks `core/tasks_financials.py`
+  (names are `core.tasks_financials.*`); sections `core/financial_sections.py`.
+- Nightly at 04:05 on the `scrape` queue, deliberately 5 min after the
+  technical hunt so both crawls put their jobs on ONE GPU droplet.
+- `core/resource_guard.py` checks free memory / load / memory PSI before every
+  company (thresholds in `FINANCIAL_PIPELINE` in settings) and ends the run
+  under pressure. Each run's readings: `manage.py financial_pipeline_status`.
+- GPU worker chunks financial job types (`financial_statement`, `mda`,
+  `annual_report`) with `chunk_markdown_structured` (headings kept, tables
+  whole, `section_title` filled). Chroma metadata for these chunks adds
+  `doc_kind`, `fiscal_year`, `fiscal_quarter`, `period_end`, `section_type`,
+  built in `core/chroma_payload.py` (shared with `reindex_chroma`).
+- Assistant tools `reports_financials_list` / `reports_financials_search`.
+- Company website is the only source; SEDAR+ is not fetched.
+
+---
+
 ## Company Onboarding & Verification
 
 Single button click: scrape website → save to DB → scrape news → Claude-powered verification.
@@ -294,6 +320,9 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 | `fetch_stock_prices_task`                  | 4:30 PM ET (weekdays) |
 | `cleanup_stuck_jobs_task`                  | Every 15 min          |
 | `auto_discover_and_process_documents_task` | Monday 2 AM           |
+| `hunt_technical_reports_task`              | 4 AM ET (chains discovery) |
+| `tasks_financials.hunt_financial_documents_task` | 4:05 AM ET (shares the GPU droplet) |
+| `tasks_financials.finalize_financial_documents_task` | Every 30 min |
 
 ### Celery Workers — three queues, one worker each
 

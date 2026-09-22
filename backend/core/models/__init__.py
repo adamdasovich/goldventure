@@ -44,6 +44,14 @@ from .news import (  # noqa: F401
     CompanyVerificationLog,
     FailedTaskLog,
 )
+from .financials import (  # noqa: F401
+    FINANCIAL_JOB_TYPES,
+    MAX_JOB_URL_LENGTH,
+    FinancialDocument,
+    FinancialHuntState,
+    FinancialDocumentSection,
+    FinancialPipelineRun,
+)
 from .community import (  # noqa: F401
     InvestorCommunication,
     CompanyMetrics,

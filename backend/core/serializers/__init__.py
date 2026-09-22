@@ -29,6 +29,13 @@ from .events import (  # noqa: F401
     SpeakerEventSpeakerCreateSerializer,
     SpeakerEventCreateSerializer,
 )
+from .financials import (  # noqa: F401
+    FinancialDocumentSerializer,
+    FinancialDocumentDetailSerializer,
+    FinancialDocumentSectionSerializer,
+    FinancialHuntStateSerializer,
+    FinancialPipelineRunSerializer,
+)
 from .financial_hub import (  # noqa: F401
     EducationalModuleSerializer,
     ModuleCompletionSerializer,

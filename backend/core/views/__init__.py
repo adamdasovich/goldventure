@@ -158,6 +158,10 @@ from .open_financings import (  # noqa: F401
 from .document_processing import (  # noqa: F401
     document_processing_summary,
 )
+from .financial_documents import (  # noqa: F401
+    FinancialDocumentViewSet,
+    FinancialPipelineViewSet,
+)
 from .investor_tools import (  # noqa: F401
     grade_ranker,
     peer_comparison,

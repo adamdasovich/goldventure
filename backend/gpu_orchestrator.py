@@ -209,7 +209,12 @@ class GPUOrchestrator:
 
     # Job types that require GPU processing
     # NOTE: company_scrape removed - it's just HTTP/BeautifulSoup, no GPU needed
-    HEAVY_JOB_TYPES = ['ni43101', 'pea', 'presentation', 'fact_sheet', 'news_release']
+    HEAVY_JOB_TYPES = ['ni43101', 'pea', 'presentation', 'fact_sheet', 'news_release',
+                       # Financial filings (core/tasks_financials.py). Small
+                       # individually, but Docling with OCR still belongs on
+                       # the GPU, and they are queued at 04:05 so they share
+                       # the technical chain's droplet rather than spin one.
+                       'financial_statement', 'mda', 'annual_report']
 
     def __init__(self):
         self.api_token = os.environ.get('DO_API_TOKEN')

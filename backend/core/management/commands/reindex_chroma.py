@@ -227,35 +227,19 @@ class Command(BaseCommand):
         ids, documents, metadatas = [], [], []
 
         if label == 'documents':
-            rows = (
+            # Metadata shape lives in core.chroma_payload so the financial
+            # finalize task, which re-upserts with section metadata, writes
+            # exactly what this indexer writes.
+            from core.chroma_payload import build_document_payload, load_financial_context
+            rows = list(
                 DocumentChunk.objects
                 .filter(chroma_id__in=chroma_ids)
                 .select_related('document', 'document__company')
             )
-            for chunk in rows:
-                doc = chunk.document
-                if not chunk.text:
-                    continue
-                ids.append(chunk.chroma_id)
-                documents.append(chunk.text)
-                meta = {
-                    'document_id': doc.id,
-                    'chunk_index': chunk.chunk_index,
-                    'company': doc.company.name,
-                    # company_id was missing from the original write path, which
-                    # forced every filtered search to string-match on name.
-                    'company_id': doc.company_id,
-                    'document_type': doc.document_type,
-                    'document_date': str(doc.document_date),
-                    'document_title': (doc.title or '')[:100],
-                }
-                if doc.project_id:
-                    meta['project_id'] = doc.project_id
-                if chunk.page_number is not None:
-                    meta['page_number'] = chunk.page_number
-                if chunk.section_title:
-                    meta['section_title'] = chunk.section_title[:200]
-                metadatas.append(meta)
+            fin_by_document, sections_by_document = load_financial_context(
+                {chunk.document_id for chunk in rows}
+            )
+            return build_document_payload(rows, fin_by_document, sections_by_document)
         else:
             rows = (
                 NewsChunk.objects

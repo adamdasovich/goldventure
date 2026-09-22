@@ -559,6 +559,156 @@ class DocumentProcessor:
         logger.info(f"Created {len(chunks)} chunks from {len(words)} words")
         return chunks
 
+    # Structure-aware chunking for financial filings ----------------------
+    #
+    # The word-window chunker above throws away every newline and cuts
+    # wherever 512 words land, which for a financial statement means a
+    # balance sheet split mid-table with its column headers in one chunk and
+    # its totals in the next. Docling exports headings as '## ...' lines and
+    # tables as pipe rows, so this chunker splits at headings, keeps a table
+    # whole where it fits (and repeats the header row where it must split),
+    # preserves line breaks, and records the governing heading as the
+    # chunk's section_title — which the main server's section classifier
+    # then reads to label balance sheet / cash flow / MD&A liquidity ranges.
+
+    _HEADING_RE = re.compile(r'^\s{0,3}#{1,6}\s+\S')
+    _TABLE_ROW_RE = re.compile(r'^\s*\|')
+
+    def chunk_markdown_structured(self, text: str, max_words: int = 450,
+                                  overlap_words: int = 40,
+                                  max_table_words: int = 900) -> List[Dict]:
+        """Split markdown into heading-aligned, table-preserving chunks."""
+        if not text:
+            return []
+
+        # 1. Blocks: one per heading.
+        blocks: List[Tuple[str, List[str]]] = []
+        heading, lines = '', []
+        for line in text.split('\n'):
+            if self._HEADING_RE.match(line):
+                if lines:
+                    blocks.append((heading, lines))
+                heading = re.sub(r'^\s*#{1,6}\s*', '', line).strip()[:500]
+                lines = [line]
+            else:
+                lines.append(line)
+        if lines:
+            blocks.append((heading, lines))
+
+        # 2. Units within a block: a table is one unit, each other line is one.
+        def _units(block_lines: List[str]) -> List[Tuple[str, List[str]]]:
+            units, table = [], []
+            for line in block_lines:
+                if self._TABLE_ROW_RE.match(line):
+                    table.append(line)
+                    continue
+                if table:
+                    units.append(('table', table))
+                    table = []
+                if line.strip():
+                    units.append(('text', [line]))
+            if table:
+                units.append(('table', table))
+            return units
+
+        def _wc(seq: List[str]) -> int:
+            return sum(len(l.split()) for l in seq)
+
+        def _split_table(rows: List[str]) -> List[List[str]]:
+            """Split a long table into parts, each repeating the header rows."""
+            header = rows[:2] if len(rows) > 2 and re.match(r'^\s*\|[\s:|-]+\|?\s*$', rows[1]) else rows[:1]
+            body = rows[len(header):]
+            parts, part = [], []
+            for row in body:
+                if part and _wc(header) + _wc(part) + len(row.split()) > max_table_words:
+                    parts.append(header + part)
+                    part = []
+                part.append(row)
+            if part:
+                parts.append(header + part)
+            return parts or [rows]
+
+        # 3. Pack units into chunks.
+        chunks: List[Dict] = []
+        cursor = 0
+
+        def _emit(section_title: str, chunk_lines: List[str]):
+            nonlocal cursor
+            body = '\n'.join(chunk_lines).strip()
+            if not body:
+                return
+            wc = len(body.split())
+            chunks.append({
+                'text': body,
+                'section_title': section_title,
+                'word_count': wc,
+                'start_word': cursor,
+                'end_word': cursor + wc,
+            })
+            cursor += wc
+
+        # A chunk holding only a heading and a caption is not worth a vector;
+        # below this many words the next unit is appended even if the pair
+        # then exceeds max_words.
+        min_words = 60
+
+        def _continuation(prev: List[str], with_tail: bool) -> List[str]:
+            """Opening lines for the next chunk of the same section."""
+            lines = [f'## {heading} (continued)'] if heading else []
+            if with_tail:
+                prose = ' '.join(l for l in prev if not l.lstrip().startswith('#')).split()
+                if prose:
+                    lines.append(' '.join(prose[-overlap_words:]))
+            return lines
+
+        for heading, block_lines in blocks:
+            current: List[str] = []
+            block_first_chunk = len(chunks)
+            for kind, unit_lines in _units(block_lines):
+                pieces = [unit_lines]
+                if kind == 'table' and _wc(unit_lines) > max_table_words:
+                    pieces = _split_table(unit_lines)
+                for piece in pieces:
+                    # A single oversized paragraph is split by a sliding
+                    # window. Whatever is pending goes out first if it is a
+                    # real chunk; a tiny leftover rides along with the first
+                    # window, which is shortened to make room. The window
+                    # never emits a final piece that is only the overlap.
+                    if kind == 'text' and _wc(piece) > max_words:
+                        words = ' '.join(piece).split()
+                        if current and _wc(current) >= min_words:
+                            _emit(heading, current)
+                            current = _continuation([], False)
+                        lead = current
+                        if not lead and heading:
+                            lead = ([f'## {heading}'] if len(chunks) == block_first_chunk
+                                    else _continuation([], False))
+                        start = 0
+                        while start < len(words):
+                            room = max(max_words - _wc(lead), max_words // 2)
+                            _emit(heading, lead + [' '.join(words[start:start + room])])
+                            if start + room >= len(words):
+                                break
+                            start += room - overlap_words
+                            if len(words) - start <= overlap_words:
+                                break
+                            lead = _continuation([], False)
+                        current = []
+                        continue
+                    if current and _wc(current) >= min_words and _wc(current) + _wc(piece) > max_words:
+                        # Tables get the heading only — their header row is
+                        # repeated by _split_table; prose also carries a short
+                        # tail of what came before.
+                        nxt = _continuation(current, with_tail=(kind == 'text'))
+                        _emit(heading, current)
+                        current = nxt
+                    current.extend(piece)
+            if current:
+                _emit(heading, current)
+
+        logger.info(f"Created {len(chunks)} structured chunks across {len(blocks)} sections")
+        return chunks
+
     def cleanup(self, file_path: Path):
         """Clean up temporary files"""
         try:
@@ -585,7 +735,17 @@ class GPUWorker:
     # imported a `core` package that does not exist on the droplet, and used
     # ON CONFLICT targets with no matching unique constraints. A stray legacy
     # job would burn a full billed crawl and fail 100% of the time.
-    SUPPORTED_JOB_TYPES = ['ni43101', 'pea', 'presentation', 'fact_sheet', 'news_release']
+    SUPPORTED_JOB_TYPES = ['ni43101', 'pea', 'presentation', 'fact_sheet', 'news_release',
+                           'financial_statement', 'mda', 'annual_report']
+
+    # Financial filings (core/tasks_financials.py) get the structure-aware
+    # chunker and a Document row typed and dated from the catalogue.
+    FINANCIAL_JOB_TYPES = ['financial_statement', 'mda', 'annual_report']
+    JOB_TO_DOCUMENT_TYPE = {
+        'financial_statement': 'financial_stmt',
+        'mda': 'mda',
+        'annual_report': 'annual_report',
+    }
 
     def __init__(self):
         self.db = DatabaseConnection()
@@ -797,22 +957,47 @@ class GPUWorker:
 
             # Extract title from URL
             title = job.file_url.split('/')[-1].replace('.pdf', '').replace('-', ' ').replace('_', ' ')
+            document_type = self.JOB_TO_DOCUMENT_TYPE.get(job.document_type, job.document_type)
+
+            # A financial filing was catalogued before it was queued, so its
+            # period end and kind are known: the Document is dated from the
+            # catalogue and titled after what the link called it. The main
+            # server's finalize task rewrites the title canonically once the
+            # sections are classified.
+            document_date = None
+            if job.document_type in self.FINANCIAL_JOB_TYPES:
+                cur.execute("""
+                    SELECT doc_kind, period_end, fiscal_year, fiscal_quarter, link_text
+                    FROM financial_documents
+                    WHERE processing_job_id = %s
+                    LIMIT 1
+                """, (job.id,))
+                fin = cur.fetchone()
+                if fin:
+                    document_date = fin['period_end']
+                    label = (fin['link_text'] or '').strip() or fin['doc_kind'].replace('_', ' ')
+                    if fin['fiscal_year']:
+                        q = fin['fiscal_quarter']
+                        label += f" - FY{fin['fiscal_year']}" if (q == 4 or not q) else f" - Q{q} {fin['fiscal_year']}"
+                    title = label
 
             # Create document record
-            # document_date is left NULL rather than NOW(): this worker does not
-            # know when the report was published, and stamping today's date made
-            # every document look simultaneous, which broke resource-history
+            # document_date is left NULL rather than NOW() for everything but a
+            # catalogued financial filing: this worker does not know when a
+            # report was published, and stamping today's date made every
+            # document look simultaneous, which broke resource-history
             # ordering downstream. The title retains the filename, so
             # `manage.py backfill_document_dates` recovers the real date on the
             # main server where the parser lives.
             cur.execute("""
                 INSERT INTO documents (title, document_type, document_date, file_url,
                     description, is_public, created_at, updated_at, company_id)
-                VALUES (%s, %s, NULL, %s, %s, true, NOW(), NOW(), %s)
+                VALUES (%s, %s, %s, %s, %s, true, NOW(), NOW(), %s)
                 RETURNING id
             """, (
                 title[:300],  # Truncate to fit varchar(300)
-                job.document_type,
+                document_type,
+                document_date,
                 job.file_url,
                 f'Processed by GPU worker for {job.company_name}',
                 company_id
@@ -1046,8 +1231,11 @@ class GPUWorker:
                     pages_processed=pages
                 )
 
-            # Chunk text
-            chunks = self.processor.chunk_text(text)
+            # Chunk text. Financial filings keep their headings and tables.
+            if job.document_type in self.FINANCIAL_JOB_TYPES:
+                chunks = self.processor.chunk_markdown_structured(text)
+            else:
+                chunks = self.processor.chunk_text(text)
             if not chunks:
                 return ProcessingResult(
                     success=False,

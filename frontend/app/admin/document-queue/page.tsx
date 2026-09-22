@@ -46,6 +46,11 @@ const SOURCE_TABS: { value: string; label: string; hint: string }[] = [
     hint: "Only jobs still linked to a technical-report flag. A flag reopened after review clears that link, so its job drops out of this view even though the document is still queued.",
   },
   {
+    value: "financial",
+    label: "Financial filings",
+    hint: "Annual reports, financial statements and MD&A queued by the nightly financial-document hunt.",
+  },
+  {
     value: "all",
     label: "All documents",
     hint: "The whole processing table, including every news-release PDF and corporate presentation the platform has processed.",

@@ -1,0 +1,788 @@
+"""
+Financial-document pipeline tasks: annual reports and quarterly financials.
+
+Mirrors the technical-report chain (hunt -> GPU -> audit) with the calendar
+in place of the news flag:
+
+  hunt_financial_documents_task      nightly. Visits the companies whose next
+                                     filing deadline has arrived (plus a slice
+                                     of never-visited ones), catalogues every
+                                     statement on their financials page, and
+                                     queues the recent ones as
+                                     DocumentProcessingJob rows for the GPU
+                                     orchestrator. Never processes anything
+                                     itself.
+  finalize_financial_documents_task  every 30 minutes. Picks up jobs the GPU
+                                     finished, classifies the chunks into
+                                     statement / MD&A sections, audits that
+                                     the text really is a financial filing,
+                                     writes the canonical title and date onto
+                                     the Document, and upserts the chunks into
+                                     ChromaDB with section metadata.
+
+Resource management: the hunt samples free memory, load and memory pressure
+before every company (core/resource_guard.py) and ends the run — leaving the
+rest for the next night — if the box has no headroom. Each run's readings and
+throughput are stored as a FinancialPipelineRun row.
+
+Everything here is imported by core/tasks.py so Celery's autodiscovery
+registers it; the task names are core.tasks_financials.*.
+"""
+
+import asyncio
+import logging
+from datetime import date, datetime, time as dtime, timedelta
+from typing import Dict, List, Optional
+
+from celery import shared_task
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Count, F, Q
+from django.utils import timezone
+
+from .models import FINANCIAL_JOB_TYPES, MAX_JOB_URL_LENGTH
+from .tasks import log_task_failure
+
+logger = logging.getLogger(__name__)
+
+# Which catalogue kinds are queued to the GPU, and as which job type.
+KIND_TO_JOB_TYPE = {
+    'annual_fs': 'financial_statement',
+    'interim_fs': 'financial_statement',
+    'annual_mda': 'mda',
+    'interim_mda': 'mda',
+    'annual_report': 'annual_report',
+    'other_financial': 'financial_statement',
+}
+KIND_TO_DOCUMENT_TYPE = {
+    'annual_fs': 'financial_stmt',
+    'interim_fs': 'financial_stmt',
+    'annual_mda': 'mda',
+    'interim_mda': 'mda',
+    'annual_report': 'annual_report',
+    'aif': 'other',
+    'other_financial': 'financial_stmt',
+}
+# Queue priority: newest period first, statements before MD&A, annual before
+# interim within a period.
+_KIND_PRIORITY = {'annual_fs': 0, 'interim_fs': 1, 'annual_mda': 2, 'interim_mda': 3,
+                  'annual_report': 4, 'other_financial': 5, 'aif': 9}
+
+DEFAULT_CONFIG = {
+    'ENABLED': True,
+    # Companies visited per nightly run. Each visit is 2-6 page loads through
+    # crawl4ai, ~1-2 minutes; 30 keeps the run inside an hour alongside the
+    # technical chain on the scrape queue.
+    'MAX_COMPANIES_PER_RUN': 30,
+    # Ceiling on GPU jobs created per run. A quarterly statement is 1-2
+    # minutes of droplet time with OCR; 60 is about an hour, ~$1.60.
+    'MAX_QUEUE_PER_RUN': 60,
+    # Per company per run. The backlog for a newly catalogued company (three
+    # years x eight filings) drains over several visits rather than one.
+    'MAX_QUEUE_PER_COMPANY': 8,
+    # Statements whose period ended within this many years are queued;
+    # older ones are catalogued as archived.
+    'BACKFILL_YEARS': 3,
+    # Kinds that are queued automatically. AIFs are catalogued only.
+    'QUEUE_KINDS': ['annual_fs', 'interim_fs', 'annual_mda', 'interim_mda', 'annual_report'],
+    # Chroma upsert batch size in the finalize task.
+    'CHROMA_BATCH': 100,
+}
+
+
+def pipeline_config() -> Dict:
+    cfg = dict(DEFAULT_CONFIG)
+    cfg.update(getattr(settings, 'FINANCIAL_PIPELINE', {}) or {})
+    return cfg
+
+
+# ---------------------------------------------------------------------------
+# Hunt
+# ---------------------------------------------------------------------------
+
+def _select_companies(now, company_ids: Optional[List[int]], limit: int) -> List:
+    """Due hunt states first (earliest next_crawl_at), then never-visited."""
+    from .models import Company, FinancialHuntState
+
+    base = Company.objects.filter(is_active=True, is_deleted=False).exclude(website='')
+    if company_ids:
+        return list(base.filter(id__in=company_ids).order_by('id'))
+
+    # A state with no next_crawl_at is due, not forgotten: a run killed
+    # mid-company, or an admin flipping a disabled row back to active, leaves
+    # the column NULL, and a NULL fails `<= now`.
+    due_ids = list(
+        FinancialHuntState.objects
+        .filter(Q(next_crawl_at__lte=now) | Q(next_crawl_at__isnull=True))
+        .exclude(hunt_status='disabled')
+        .order_by(F('next_crawl_at').asc(nulls_first=True))
+        .values_list('company_id', flat=True)[:limit]
+    )
+    ids = list(due_ids)
+    if len(ids) < limit:
+        fresh = list(
+            base.filter(financial_hunt_state__isnull=True)
+            .order_by('id')
+            .values_list('id', flat=True)[:limit - len(ids)]
+        )
+        ids.extend(fresh)
+    by_id = {c.id: c for c in base.filter(id__in=ids)}
+    return [by_id[i] for i in ids if i in by_id]
+
+
+def _at_local(day: date, now) -> datetime:
+    """An aware datetime on `day`, at the hour the nightly hunt runs."""
+    naive = datetime.combine(day, dtime(hour=4, minute=5))
+    return timezone.make_aware(naive, timezone.get_current_timezone())
+
+
+def _queue_document(fd, company, run, cfg, stats) -> bool:
+    """Create (or adopt) the GPU job for one catalogued document."""
+    from .models import DocumentProcessingJob
+    from mcp_servers.financial_hunter import check_financial_candidate
+
+    ok, size_mb, reason = check_financial_candidate(fd.source_url)
+    if size_mb is not None:
+        fd.file_size_mb = round(size_mb, 2)
+    if ok and len(fd.canonical_url) > MAX_JOB_URL_LENGTH:
+        # The job and document tables hold 500 characters; a sliced URL is a
+        # different address, which the GPU would fetch, 404 on and fail
+        # terminally. Keep the row, mark why, let a human decide.
+        ok, reason = False, f'URL exceeds the {MAX_JOB_URL_LENGTH}-character job limit'
+    if not ok:
+        fd.status = 'archived' if 'exceeds' in reason else 'rejected'
+        fd.error_message = reason
+        fd.save(update_fields=['status', 'error_message', 'file_size_mb', 'updated_at'])
+        stats['gated'] += 1
+        logger.info(f"[FIN-HUNT]   [GATED] {reason}: {fd.link_text[:50]} ({fd.source_url[-60:]})")
+        return False
+
+    job, created = DocumentProcessingJob.objects.get_or_create(
+        url=fd.canonical_url,
+        defaults={
+            'document_type': KIND_TO_JOB_TYPE.get(fd.doc_kind, 'financial_statement'),
+            'company_name': company.name,
+            'status': 'pending',
+        },
+    )
+    fd.processing_job = job
+    if not created and job.status == 'failed':
+        # Terminal failure is a property of the URL; do not spend the GPU
+        # again. A superuser can requeue from the admin once the cause is fixed.
+        fd.status = 'failed'
+        fd.error_message = job.error_message or 'existing job failed'
+        fd.save(update_fields=['status', 'error_message', 'processing_job', 'file_size_mb', 'updated_at'])
+        return False
+    if not created and job.status == 'cancelled':
+        fd.status = 'rejected'
+        fd.error_message = 'existing job was cancelled from the document queue'
+        fd.save(update_fields=['status', 'error_message', 'processing_job', 'file_size_mb', 'updated_at'])
+        return False
+
+    if not created and job.status == 'completed' and job.document_id:
+        fd.document_id = job.document_id
+    fd.status = 'queued'
+    fd.queued_at = timezone.now()
+    fd.save(update_fields=['status', 'queued_at', 'processing_job', 'document',
+                           'file_size_mb', 'updated_at'])
+    if created:
+        run.documents_queued += 1
+        stats['queued'] += 1
+        logger.info(f"[FIN-HUNT]   [QUEUED] {reason}: {fd.doc_kind} {fd.period_label} "
+                    f"{fd.source_url[-60:]}")
+    else:
+        stats['adopted_jobs'] += 1
+    return created
+
+
+def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
+                  dry_run=False, queue=True, company_ids=None):
+    """
+    One company's visit: crawl, catalogue, queue, schedule the next visit.
+
+    Its own function so one company's failure — an unexpected page shape, a
+    database error — is recorded on its hunt state and the run moves on to
+    the next company instead of aborting the night.
+    """
+    from .models import Document, FinancialDocument, FinancialHuntState
+    from mcp_servers.financial_hunter import (
+        NO_PAGE_RETRY_DAYS, SEDAR_ONLY_RETRY_DAYS,
+        CrawlResult, gather_financial_candidates, learn_fiscal_year_end,
+        rank_financial_candidates, schedule_next_visit,
+    )
+
+    state = FinancialHuntState.objects.filter(company=company).first()
+    if state is None:
+        state = FinancialHuntState(company=company)
+        if not dry_run:
+            state.save()
+    if state.hunt_status == 'disabled' and not company_ids:
+        return
+
+    try:
+        result = asyncio.run(gather_financial_candidates(
+            company.website or '', state.financials_url))
+    except Exception as e:
+        logger.warning(f"[FIN-HUNT] Crawl failed for {company.name}: {e}")
+        result = CrawlResult()
+    run.companies_crawled += 1
+    run.pages_fetched += result.pages_fetched
+    run.candidates_seen += len(result.candidates)
+    stats['crawled'] += 1
+    stats['candidates'] += len(result.candidates)
+
+    existing = {fd.canonical_url: fd for fd in FinancialDocument.objects.filter(company=company)}
+
+    # Year-end: learn from the annual statements seen, on this visit
+    # and before, and re-rank so quarter labels resolve to dates.
+    ranked = rank_financial_candidates(result.candidates,
+                                       state.fiscal_year_end_month, state.fiscal_year_end_day)
+    annual_dates = [c['period_end'] for c in ranked
+                    if c['is_annual'] and c['period_end'] and not c['period_end_inferred']]
+    annual_dates += [fd.period_end for fd in existing.values()
+                     if fd.is_annual and fd.period_end and not fd.period_end_inferred]
+    fye_month, fye_day = learn_fiscal_year_end(annual_dates)
+    if fye_month and (fye_month, fye_day) != (state.fiscal_year_end_month, state.fiscal_year_end_day):
+        state.fiscal_year_end_month, state.fiscal_year_end_day = fye_month, fye_day
+        ranked = rank_financial_candidates(result.candidates, fye_month, fye_day)
+        logger.info(f"[FIN-HUNT] {company.name}: fiscal year-end learned as {fye_month}/{fye_day}")
+
+    # canonical_url is unique across ALL companies. Two company records that
+    # share a site (parent/subsidiary, a renamed duplicate) link the same
+    # PDF; creating it twice raised IntegrityError and killed the run.
+    foreign = set(
+        FinancialDocument.objects
+        .filter(canonical_url__in=[c['canonical_url'] for c in ranked])
+        .exclude(company=company)
+        .values_list('canonical_url', flat=True)
+    )
+
+    new_docs: List[FinancialDocument] = []
+    latest = state.latest_period_end
+    found_awaited = False
+    for cand in ranked:
+        if cand['canonical_url'] in foreign:
+            logger.info(f"[FIN-HUNT]   [SKIP] already catalogued under another company: "
+                        f"{cand['canonical_url'][-60:]}")
+            continue
+        fd = existing.get(cand['canonical_url'])
+        if fd is not None:
+            changed = []
+            if not fd.period_end and cand['period_end']:
+                fd.period_end, fd.period_end_inferred = cand['period_end'], cand['period_end_inferred']
+                changed += ['period_end', 'period_end_inferred']
+            if not fd.fiscal_year and cand['fiscal_year']:
+                fd.fiscal_year = cand['fiscal_year']
+                changed.append('fiscal_year')
+            if not fd.fiscal_quarter and cand['fiscal_quarter']:
+                fd.fiscal_quarter = cand['fiscal_quarter']
+                changed.append('fiscal_quarter')
+            if changed and not dry_run:
+                fd.save(update_fields=changed + ['updated_at'])
+            if fd.period_end:
+                latest = max(latest or fd.period_end, fd.period_end)
+            continue
+
+        fd = FinancialDocument(
+            company=company,
+            doc_kind=cand['kind'],
+            fiscal_year=cand['fiscal_year'],
+            fiscal_quarter=cand['fiscal_quarter'],
+            period_end=cand['period_end'],
+            period_end_inferred=cand['period_end_inferred'],
+            includes_mda=cand['includes_mda'],
+            source_url=cand['url'][:2000],
+            canonical_url=cand['canonical_url'][:2000],
+            source_page=(cand.get('source_page') or '')[:2000],
+            link_text=(cand.get('text') or '')[:300],
+            context_text=(cand.get('context') or '')[:500],
+            classification_score=cand['score'],
+            classification_reasons=cand['score_reasons'],
+            status='discovered',
+        )
+        # A document already processed by hand (admin batch-add) is
+        # adopted rather than re-queued; finalize classifies it.
+        prior = Document.objects.filter(
+            company=company,
+            file_url__in=[u for u in (fd.canonical_url, fd.source_url) if len(u) <= MAX_JOB_URL_LENGTH],
+        ).first()
+        if prior:
+            fd.document = prior
+        if fd.doc_kind not in cfg['QUEUE_KINDS']:
+            fd.status = 'archived'
+            fd.error_message = 'kind is catalogued only'
+        elif fd.period_end and fd.period_end < backfill_cutoff:
+            fd.status = 'archived'
+            fd.error_message = f'period ended before the {cfg["BACKFILL_YEARS"]}-year backfill window'
+        elif cand['score'] < 60:
+            fd.status = 'archived'
+            fd.error_message = 'classification score below the queue threshold'
+        if fd.status == 'archived':
+            stats['archived'] += 1
+            run.documents_archived += 1
+        if not dry_run:
+            fd.save()
+        new_docs.append(fd)
+        existing[fd.canonical_url] = fd
+        stats['new'] += 1
+        run.documents_new += 1
+        logger.info(f"[FIN-HUNT]   [NEW] {fd.doc_kind} {fd.period_label} score={cand['score']} "
+                    f"{fd.link_text[:40]!r} {fd.source_url[-50:]}")
+        if fd.period_end:
+            latest = max(latest or fd.period_end, fd.period_end)
+            if state.awaiting_period_end and fd.period_end >= state.awaiting_period_end:
+                found_awaited = True
+
+    # Queue: newest period first, statements before MD&A. Includes
+    # documents left 'discovered' by an earlier capped visit.
+    if queue and not dry_run:
+        queueable = [fd for fd in existing.values()
+                     if fd.status == 'discovered' and fd.processing_job_id is None]
+        queueable.sort(key=lambda fd: (
+            -(fd.period_end.toordinal() if fd.period_end else 0),
+            _KIND_PRIORITY.get(fd.doc_kind, 9),
+        ))
+        queued_here = 0
+        for fd in queueable:
+            if run.documents_queued >= cfg['MAX_QUEUE_PER_RUN']:
+                logger.info(f"[FIN-HUNT] Run queue cap {cfg['MAX_QUEUE_PER_RUN']} reached; "
+                            f"the rest stays catalogued for the next visit")
+                break
+            if queued_here >= cfg['MAX_QUEUE_PER_COMPANY']:
+                break
+            if fd.document_id and fd.processing_job_id is None:
+                # Adopted document: nothing to queue, finalize will classify.
+                fd.status = 'queued'
+                fd.save(update_fields=['status', 'updated_at'])
+                continue
+            if _queue_document(fd, company, run, cfg, stats):
+                queued_here += 1
+
+    # Schedule the next visit.
+    state.crawl_attempts += 1
+    state.last_crawl_at = now
+    state.documents_found = len(existing)
+    if result.financials_url:
+        state.financials_url = result.financials_url[:2000]
+    if not result.reached_site:
+        stats['unreachable'] += 1
+        state.last_result = 'site unreachable'
+        state.next_crawl_at = now + timedelta(days=min(7 * state.crawl_attempts, 60))
+    elif not existing:
+        if result.external_filing_links:
+            state.hunt_status = 'sedar_only'
+            state.last_result = (f'{result.external_filing_links} link(s) to SEDAR+/EDGAR, '
+                                 f'no documents on the site')
+            state.next_crawl_at = now + timedelta(days=SEDAR_ONLY_RETRY_DAYS)
+            stats['sedar_only'] += 1
+        else:
+            state.hunt_status = 'no_page'
+            state.last_result = f'no financial documents found across {result.pages_fetched} page(s)'
+            state.next_crawl_at = now + timedelta(days=NO_PAGE_RETRY_DAYS)
+            stats['no_page'] += 1
+    else:
+        state.hunt_status = 'active'
+        found_new = found_awaited or state.awaiting_period_end is None
+        next_visit, awaiting, deadline, misses, exhausted = schedule_next_visit(
+            today, latest, state.fiscal_year_end_month, found_new, state.misses_since_deadline)
+        state.latest_period_end = latest
+        state.awaiting_period_end = awaiting
+        state.awaiting_deadline = deadline
+        state.misses_since_deadline = misses
+        state.next_crawl_at = _at_local(next_visit, now)
+        state.last_result = (
+            f'{len(new_docs)} new, {len(existing)} catalogued; '
+            + (f'gave up on {awaiting}' if exhausted else f'awaiting {awaiting} by {deadline}')
+        )
+        if exhausted:
+            state.hunt_status = 'exhausted'
+    if not dry_run:
+        state.save()
+    logger.info(f"[FIN-HUNT] {company.name}: {state.last_result}; next visit "
+                f"{state.next_crawl_at:%Y-%m-%d}")
+
+
+@shared_task(bind=True, time_limit=7200, soft_time_limit=7080, on_failure=log_task_failure)
+def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=False, queue=True):
+    """
+    Nightly: visit due companies, catalogue their financial filings, queue
+    the recent ones for the GPU.
+
+    Args:
+        company_ids: explicit companies, bypassing the schedule.
+        limit: companies per run (default MAX_COMPANIES_PER_RUN).
+        dry_run: crawl and classify, but write nothing — no catalogue rows,
+            no jobs, no schedule changes. The run record is still written,
+            flagged dry_run, so the crawl cost is visible.
+        queue: False catalogues without creating GPU jobs.
+    """
+    from .models import FinancialHuntState, FinancialPipelineRun
+    from .resource_guard import RunMeter, wait_for_headroom
+
+    cfg = pipeline_config()
+    if not cfg['ENABLED'] and not company_ids:
+        logger.info("[FIN-HUNT] Disabled by FINANCIAL_PIPELINE['ENABLED']; nothing to do")
+        return {'status': 'disabled'}
+
+    now = timezone.now()
+    today = timezone.localdate(now)
+    limit = limit or cfg['MAX_COMPANIES_PER_RUN']
+    companies = _select_companies(now, company_ids, limit)
+
+    run = FinancialPipelineRun.objects.create(dry_run=dry_run, companies_selected=len(companies))
+    meter = RunMeter()
+    stats = {
+        'run_id': run.id, 'selected': len(companies), 'crawled': 0, 'unreachable': 0,
+        'candidates': 0, 'new': 0, 'archived': 0, 'queued': 0, 'adopted_jobs': 0,
+        'gated': 0, 'no_page': 0, 'sedar_only': 0, 'errors': 0, 'stopped_for_resources': False,
+    }
+    logger.info(f"[FIN-HUNT] Run {run.id}: {len(companies)} company site(s) to visit"
+                f"{' (dry run)' if dry_run else ''}")
+    backfill_cutoff = date(today.year - cfg['BACKFILL_YEARS'], today.month, 1)
+
+    try:
+        for position, company in enumerate(companies):
+            ok, waited, snap = wait_for_headroom()
+            meter.observe(snap, waited)
+            if not ok:
+                run.companies_skipped_resources = len(companies) - position
+                run.status = 'stopped_resources'
+                stats['stopped_for_resources'] = True
+                logger.warning(f"[FIN-HUNT] Stopping run {run.id} for resource pressure with "
+                               f"{run.companies_skipped_resources} company(ies) left; "
+                               f"they stay due for the next run")
+                break
+
+            try:
+                _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
+                              dry_run=dry_run, queue=queue, company_ids=company_ids)
+            except Exception as e:
+                stats['errors'] += 1
+                logger.exception(f"[FIN-HUNT] {company.name} failed: {e}")
+                if not dry_run:
+                    # Keep the company in rotation: retry tomorrow, and never
+                    # leave next_crawl_at NULL on a row that exists.
+                    FinancialHuntState.objects.update_or_create(
+                        company=company,
+                        defaults={
+                            'next_crawl_at': now + timedelta(days=1),
+                            'last_result': f'error: {str(e)[:250]}',
+                        },
+                    )
+
+        if run.status == 'running':
+            run.status = 'completed'
+    except Exception as e:
+        run.status = 'failed'
+        run.error_message = str(e)[:2000]
+        logger.exception(f"[FIN-HUNT] Run {run.id} failed")
+        raise
+    finally:
+        readings = meter.as_dict()
+        run.mem_available_min_mb = readings['mem_available_min_mb']
+        run.mem_available_max_mb = readings['mem_available_max_mb']
+        run.load1_max = readings['load1_max']
+        run.memory_psi_max = readings['memory_psi_max']
+        run.resource_waits_seconds = readings['resource_waits_seconds']
+        run.finished_at = timezone.now()
+        run.stats = stats
+        run.save()
+
+    logger.info(f"[FIN-HUNT] Complete: {stats}")
+    return stats
+
+
+# ---------------------------------------------------------------------------
+# Finalize: sections, audit, ChromaDB
+# ---------------------------------------------------------------------------
+
+def _chroma_collection():
+    """The document_chunks collection, or None if ChromaDB is unreachable."""
+    try:
+        from mcp_servers.rag_utils import RAGManager
+        return RAGManager().collection
+    except Exception as e:
+        logger.warning(f"[FIN-FINALIZE] ChromaDB unavailable: {e}")
+        return None
+
+
+def _upsert_chunks(collection, fd, doc, ranges, batch_size: int) -> int:
+    """Re-upsert a document's chunks with section metadata. Returns count."""
+    from .chroma_payload import build_document_payload
+    from .financial_sections import section_map
+    from .models import DocumentChunk
+
+    rows = list(DocumentChunk.objects.filter(document=doc)
+                .select_related('document', 'document__company').order_by('chunk_index'))
+    sections = {doc.id: section_map(ranges)}
+    done = 0
+    for start in range(0, len(rows), batch_size):
+        payload = build_document_payload(rows[start:start + batch_size], {doc.id: fd}, sections)
+        if payload['ids']:
+            collection.upsert(ids=payload['ids'], documents=payload['documents'],
+                              metadatas=payload['metadatas'])
+            done += len(payload['ids'])
+    return done
+
+
+def _pipeline_owns(fd) -> bool:
+    """
+    True when the linked Document was produced by this pipeline's own GPU
+    job. An adopted Document (matched by URL, no job of ours) may be a
+    technical report or a hand-processed file that a mislabelled link merely
+    pointed at; that is never ours to delete.
+    """
+    job = fd.processing_job
+    return (job is not None and fd.document_id is not None
+            and job.document_id == fd.document_id
+            and job.document_type in FINANCIAL_JOB_TYPES)
+
+
+def _unlink_document(fd, reason: str):
+    """Reject the catalogue row and drop the link; the Document is untouched."""
+    with transaction.atomic():
+        fd.sections.all().delete()
+        fd.document = None
+        fd.status = 'rejected'
+        fd.error_message = reason
+        fd.save(update_fields=['document', 'status', 'error_message', 'updated_at'])
+
+
+def _revert_document(fd, reason: str, collection=None):
+    """
+    The text is not the filing the link promised. Same revert as the
+    technical audit: job cancelled (bars the URL from auto-queueing again),
+    document and chunks deleted, vectors removed, catalogue row rejected.
+    Only for a Document this pipeline created — see _pipeline_owns.
+    """
+    from .models import DocumentProcessingJob
+
+    if not _pipeline_owns(fd):
+        _unlink_document(fd, reason)
+        return
+    doc = fd.document
+    with transaction.atomic():
+        for job in DocumentProcessingJob.objects.filter(document_id=doc.id):
+            job.status = 'cancelled'
+            job.error_message = f'Auto-reverted by the financial finalize audit: the document {reason}.'
+            job.document = None
+            job.save(update_fields=['status', 'error_message', 'document'])
+        chroma_ids = list(doc.chunks.exclude(chroma_id='').exclude(chroma_id__isnull=True)
+                          .values_list('chroma_id', flat=True))
+        fd.document = None
+        fd.status = 'rejected'
+        fd.error_message = reason
+        fd.sections.all().delete()
+        fd.save(update_fields=['document', 'status', 'error_message', 'updated_at'])
+        doc.delete()
+    if collection is not None and chroma_ids:
+        try:
+            collection.delete(ids=chroma_ids)
+        except Exception as e:
+            logger.warning(f"[FIN-FINALIZE] Could not remove {len(chroma_ids)} vectors: {e}")
+
+
+def finalize_one(fd, collection, cfg, dry_run=False) -> str:
+    """Classify, audit, title and index one document. Returns an outcome tag."""
+    from .financial_sections import classify_chunks, document_looks_financial
+    from .models import FinancialDocumentSection
+
+    doc = fd.document
+    chunks = list(doc.chunks.order_by('chunk_index').values_list('chunk_index', 'section_title', 'text'))
+    if not chunks:
+        if not dry_run:
+            fd.status = 'failed'
+            fd.error_message = 'processed document has no chunks'
+            fd.save(update_fields=['status', 'error_message', 'updated_at'])
+        return 'no_chunks'
+
+    ranges = classify_chunks(chunks, fd.doc_kind)
+    ok, reason = document_looks_financial(fd.doc_kind, [c[2] for c in chunks], ranges)
+    if not ok:
+        logger.warning(f"[FIN-FINALIZE] Document {doc.id} ({fd.doc_kind}, {len(chunks)} chunks) "
+                       f"{reason}: {chunks[0][2][:80]!r}")
+        if not dry_run:
+            _revert_document(fd, reason, collection)
+        return 'reverted'
+
+    if dry_run:
+        return 'would_finalize'
+
+    with transaction.atomic():
+        fd.sections.all().delete()
+        FinancialDocumentSection.objects.bulk_create([
+            FinancialDocumentSection(
+                financial_document=fd, section_type=r['section_type'], heading=r['heading'][:300],
+                first_chunk_index=r['first_chunk_index'], last_chunk_index=r['last_chunk_index'],
+                order=i,
+            ) for i, r in enumerate(ranges)
+        ])
+        doc.title = fd.display_title()[:300]
+        doc.document_type = KIND_TO_DOCUMENT_TYPE.get(fd.doc_kind, doc.document_type)
+        if fd.period_end:
+            doc.document_date = fd.period_end
+        doc.save(update_fields=['title', 'document_type', 'document_date', 'updated_at'])
+        fd.sections_indexed = sorted({r['section_type'] for r in ranges})
+        fd.chunks_count = len(chunks)
+        fd.save(update_fields=['sections_indexed', 'chunks_count', 'updated_at'])
+
+    # The row becomes 'processed' only once ChromaDB holds the section
+    # metadata. Until then it stays where the task's selection finds it, so
+    # a Chroma outage means a retry on the next pass, not a filing that is
+    # forever unsearchable by section. Classification is idempotent.
+    if collection is None:
+        fd.error_message = 'sections classified; ChromaDB unavailable, upsert will retry'
+        fd.save(update_fields=['error_message', 'updated_at'])
+        logger.error(f"[FIN-FINALIZE] Document {doc.id}: ChromaDB unavailable, will retry")
+        return 'finalized_unindexed'
+    try:
+        n = _upsert_chunks(collection, fd, doc, ranges, cfg['CHROMA_BATCH'])
+    except Exception as e:
+        fd.error_message = f'sections classified; ChromaDB upsert failed, will retry: {str(e)[:300]}'
+        fd.save(update_fields=['error_message', 'updated_at'])
+        logger.error(f"[FIN-FINALIZE] Document {doc.id}: Chroma upsert failed, will retry: {e}")
+        return 'finalized_unindexed'
+
+    fd.status = 'processed'
+    fd.processed_at = timezone.now()
+    fd.error_message = ''
+    fd.save(update_fields=['status', 'processed_at', 'error_message', 'updated_at'])
+    logger.info(f"[FIN-FINALIZE] Document {doc.id}: {len(ranges)} section range(s), "
+                f"{n} vectors upserted, sections={fd.sections_indexed}")
+    return 'finalized'
+
+
+@shared_task(bind=True, time_limit=1800, soft_time_limit=1740, on_failure=log_task_failure)
+def finalize_financial_documents_task(self, limit=200, dry_run=False):
+    """
+    Pick up what the GPU finished: sync job outcomes onto the catalogue,
+    classify sections, audit content, title the Document, index in ChromaDB.
+    """
+    from .models import FinancialDocument
+
+    cfg = pipeline_config()
+    outcomes: Dict[str, int] = {}
+
+    def _count(tag):
+        outcomes[tag] = outcomes.get(tag, 0) + 1
+
+    # 1. Job outcomes.
+    pending = (FinancialDocument.objects.filter(status='queued', processing_job__isnull=False)
+               .select_related('processing_job', 'document', 'company')[:limit])
+    to_finalize = []
+    for fd in pending:
+        job = fd.processing_job
+        if job.status == 'completed' and job.document_id:
+            if fd.document_id != job.document_id:
+                fd.document_id = job.document_id
+                if not dry_run:
+                    fd.save(update_fields=['document', 'updated_at'])
+                fd.document = job.document
+            to_finalize.append(fd)
+        elif job.status == 'failed':
+            if not dry_run:
+                fd.status = 'failed'
+                fd.error_message = (job.error_message or 'GPU job failed')[:2000]
+                fd.save(update_fields=['status', 'error_message', 'updated_at'])
+            _count('job_failed')
+        elif job.status == 'cancelled':
+            if not dry_run:
+                fd.status = 'rejected'
+                fd.error_message = 'job cancelled from the document queue'
+                fd.save(update_fields=['status', 'error_message', 'updated_at'])
+            _count('job_cancelled')
+        elif job.status == 'completed' and not job.document_id:
+            if not dry_run:
+                fd.status = 'failed'
+                fd.error_message = 'job completed without a document (company could not be resolved)'
+                fd.save(update_fields=['status', 'error_message', 'updated_at'])
+            _count('job_no_document')
+        else:
+            _count('still_pending')
+
+    # 2. Adopted documents (processed by hand, or linked without a job).
+    adopted = (FinancialDocument.objects
+               .filter(status__in=['queued', 'discovered'], processing_job__isnull=True,
+                       document__isnull=False)
+               .annotate(n_chunks=Count('document__chunks'))
+               .select_related('document', 'company')[:limit])
+    for fd in adopted:
+        if fd.n_chunks:
+            to_finalize.append(fd)
+            continue
+        # Nothing to classify and no job of ours will ever produce chunks;
+        # left alone it would be re-selected every half hour forever.
+        if not dry_run:
+            fd.status = 'failed'
+            fd.error_message = ('adopted document has no chunks; requeue from the admin to '
+                                'process it on the GPU')
+            fd.save(update_fields=['status', 'error_message', 'updated_at'])
+        _count('adopted_no_chunks')
+
+    if not to_finalize:
+        logger.info(f"[FIN-FINALIZE] Nothing to finalize ({outcomes})")
+        return outcomes
+
+    collection = None if dry_run else _chroma_collection()
+    for fd in to_finalize:
+        try:
+            _count(finalize_one(fd, collection, cfg, dry_run=dry_run))
+        except Exception as e:
+            logger.exception(f"[FIN-FINALIZE] Document {fd.document_id} failed: {e}")
+            _count('error')
+
+    logger.info(f"[FIN-FINALIZE] Done: {outcomes}")
+    return outcomes
+
+
+# ---------------------------------------------------------------------------
+# Admin helpers (called by views and management commands)
+# ---------------------------------------------------------------------------
+
+def requeue_financial_document(fd, user=None) -> Dict:
+    """Queue (or re-queue) one catalogued document for the GPU."""
+    from .models import DocumentProcessingJob
+
+    if len(fd.canonical_url) > MAX_JOB_URL_LENGTH:
+        return {'error': f'URL exceeds the {MAX_JOB_URL_LENGTH}-character job limit; '
+                         f'process it by hand from the Django admin batch-add'}
+    job = fd.processing_job
+    if job is None or job.status in ('failed', 'cancelled'):
+        job, created = DocumentProcessingJob.objects.get_or_create(
+            url=fd.canonical_url,
+            defaults={
+                'document_type': KIND_TO_JOB_TYPE.get(fd.doc_kind, 'financial_statement'),
+                'company_name': fd.company.name,
+                'status': 'pending',
+                'created_by': user,
+            },
+        )
+        if not created and job.status in ('failed', 'cancelled'):
+            job.status = 'pending'
+            job.error_message = ''
+            job.progress_message = 'Requeued from the financial pipeline admin'
+            job.document = None
+            job.started_at = job.completed_at = None
+            job.save(update_fields=['status', 'error_message', 'progress_message',
+                                    'document', 'started_at', 'completed_at'])
+    elif job.status == 'completed' and job.document_id:
+        fd.document_id = job.document_id
+    fd.processing_job = job
+    fd.status = 'queued'
+    fd.queued_at = timezone.now()
+    fd.error_message = ''
+    fd.save(update_fields=['processing_job', 'document', 'status', 'queued_at', 'error_message', 'updated_at'])
+    return {'job_id': job.id, 'job_status': job.status}
+
+
+def reject_financial_document(fd, reason: str = '', user=None) -> Dict:
+    """Superuser rejection: cancel a pending job; never auto-queue again."""
+    job = fd.processing_job
+    if job is not None and job.status == 'pending':
+        job.status = 'cancelled'
+        job.error_message = f"Rejected by {getattr(user, 'username', 'admin')}: {reason}"[:2000]
+        job.save(update_fields=['status', 'error_message'])
+    fd.status = 'rejected'
+    fd.error_message = reason or 'rejected by a superuser'
+    fd.save(update_fields=['status', 'error_message', 'updated_at'])
+    return {'status': fd.status}

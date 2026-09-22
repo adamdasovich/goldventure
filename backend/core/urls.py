@@ -64,6 +64,11 @@ router.register(r'news-flags-reports', views.NewsReportFlagViewSet, basename='ne
 # GPU document-processing queue (superuser review + cancel before processing)
 router.register(r'document-queue', views.DocumentQueueViewSet, basename='document-queue')
 
+# Financial filings: public read-only catalogue, plus the superuser pipeline
+# admin (status, hunt states, runs, requeue/reject, hunt-now).
+router.register(r'financial-documents', views.FinancialDocumentViewSet, basename='financial-document')
+router.register(r'admin/financial-pipeline', views.FinancialPipelineViewSet, basename='financial-pipeline')
+
 urlpatterns = [
     # Authentication endpoints
     path('auth/register/', views.register_user, name='register_user'),
