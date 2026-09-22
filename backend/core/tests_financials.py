@@ -63,6 +63,13 @@ class PeriodParsingTests(SimpleTestCase):
         p = parse_period('Q1 FY2026', fye_month=6)
         self.assertEqual(p['period_end'], date(2025, 9, 30))
 
+    def test_company_name_that_looks_like_a_year_is_skipped(self):
+        p = parse_period('Financial Statements Q1 1911-FS-Q1-2021-SEDAR.pdf')
+        self.assertEqual((p['fiscal_year'], p['fiscal_quarter']), (2021, 1))
+        p = parse_period('Financial Statements Year End 1911-FS-YE-2019-(SEDAR).pdf')
+        self.assertEqual(p['fiscal_year'], 2019)
+        self.assertIsNone(parse_period('1911 corporate deck')['fiscal_year'])
+
     def test_fiscal_position_named_for_year_end_calendar_year(self):
         self.assertEqual(fiscal_position(date(2025, 12, 31), 9), (2026, 1))
         self.assertEqual(fiscal_position(date(2026, 9, 30), 9), (2026, 4))

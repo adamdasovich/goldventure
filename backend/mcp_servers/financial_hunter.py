@@ -199,9 +199,19 @@ def _safe_date(y: int, m: int, d: int) -> Optional[date]:
         return None
 
 
+def _year_ok(year: Optional[int]) -> bool:
+    """
+    A year a live filing could carry. Filenames carry other four-digit
+    numbers that look like years: 1911 Gold's own '1911-FS-Q1-2021.pdf'
+    read as Q1 of fiscal 1911 until this check sent the parser on to the
+    next match.
+    """
+    return year is None or 1995 <= year <= date.today().year + 1
+
+
 def _plausible(d: Optional[date]) -> Optional[date]:
     """Reject dates outside the range a live filing could carry."""
-    if d and 1995 <= d.year <= date.today().year + 1:
+    if d and _year_ok(d.year):
         return d
     return None
 
@@ -282,7 +292,8 @@ def parse_period(text: str, fye_month: Optional[int] = None,
 
     quarter = None
     year_from_quarter = None
-    qm = _QUARTER.search(lowered)
+    qm = next((m for m in _QUARTER.finditer(lowered)
+               if _year_ok(int(m.group(2) or m.group(3) or m.group(6) or 0) or None)), None)
     if qm:
         if qm.group(1):
             quarter, year_from_quarter = int(qm.group(1)), int(qm.group(2))
@@ -296,11 +307,13 @@ def parse_period(text: str, fye_month: Optional[int] = None,
         quarter = 4 if months_ended == 12 else months_ended // 3
 
     fiscal_year = None
-    fm = _FISCAL_YEAR.search(lowered)
-    if fm:
+    for fm in _FISCAL_YEAR.finditer(lowered):
         y = int(fm.group(1))
-        fiscal_year = y if y > 100 else 2000 + y
-        out['reasons'].append(f'fiscal year label {fiscal_year}')
+        y = y if y > 100 else 2000 + y
+        if _year_ok(y):
+            fiscal_year = y
+            out['reasons'].append(f'fiscal year label {fiscal_year}')
+            break
 
     if period_end:
         fy, q_from_date = fiscal_position(period_end, fye_month)
@@ -320,9 +333,9 @@ def parse_period(text: str, fye_month: Optional[int] = None,
         if fiscal_year is None:
             fiscal_year = year_from_quarter
         if fiscal_year is None:
-            ym = _BARE_YEAR.search(lowered)
-            if ym:
-                fiscal_year = int(ym.group(1))
+            fiscal_year = next((int(m.group(1)) for m in _BARE_YEAR.finditer(lowered)
+                                if _year_ok(int(m.group(1)))), None)
+            if fiscal_year:
                 out['reasons'].append(f'year {fiscal_year}')
         # Derive the period end from a quarter label plus the year-end.
         if fiscal_year and quarter and fye_month:

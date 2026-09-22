@@ -311,7 +311,11 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
         if fd.doc_kind not in cfg['QUEUE_KINDS']:
             fd.status = 'archived'
             fd.error_message = 'kind is catalogued only'
-        elif fd.period_end and fd.period_end < backfill_cutoff:
+        elif (fd.period_end and fd.period_end < backfill_cutoff) or (
+                not fd.period_end and fd.fiscal_year and fd.fiscal_year < backfill_cutoff.year):
+            # Many pages carry only quarter labels, no dates, so period_end
+            # is unknown until the year-end is learned; the fiscal year alone
+            # still says whether the filing is inside the window.
             fd.status = 'archived'
             fd.error_message = f'period ended before the {cfg["BACKFILL_YEARS"]}-year backfill window'
         elif cand['score'] < 60:
@@ -338,7 +342,13 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
     if queue and not dry_run:
         queueable = [fd for fd in existing.values()
                      if fd.status == 'discovered' and fd.processing_job_id is None]
+        # Newest first by fiscal year and quarter, which every row carries
+        # even when period_end is unknown; a period_end-only sort put every
+        # undated filing last and queued a company's 2018 statements before
+        # its 2026 ones.
         queueable.sort(key=lambda fd: (
+            -(fd.fiscal_year or (fd.period_end.year if fd.period_end else 0)),
+            -(fd.fiscal_quarter or 0),
             -(fd.period_end.toordinal() if fd.period_end else 0),
             _KIND_PRIORITY.get(fd.doc_kind, 9),
         ))
