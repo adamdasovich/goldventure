@@ -91,51 +91,55 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
   return (
     <>
       <SiteNav />
-      <main className="mx-auto max-w-6xl px-4 py-8">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3 border-b-2 border-gold-600 pb-4">
-          <div>
-            <Link
-              href="/reports/weekly"
-              className="text-sm font-medium text-gold-700 hover:text-gold-800 hover:underline"
-            >
-              &larr; All weekly reports
-            </Link>
-            <p className="mt-2 text-xs font-semibold uppercase tracking-[0.2em] text-gold-700">
-              Junior Mining Intelligence · Friday snapshot
-            </p>
-            <h1 className="font-display mt-1 text-3xl font-bold text-slate-900 sm:text-4xl">
-              GoldVenture Weekly
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Week ending {formatWeekEnding(week_ending)}
-              {data.coverage &&
-                ` · ${data.coverage.companies} companies tracked, ${data.coverage.priced} priced`}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            {data.pdf_url && (
+      {/* The site body is slate-900; the report is a light document, so it
+          carries its own surface. */}
+      <div className="min-h-screen bg-slate-50 text-slate-800">
+        <main className="mx-auto max-w-6xl px-4 py-8">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3 border-b-2 border-gold-600 pb-4">
+            <div>
+              <Link
+                href="/reports/weekly"
+                className="text-sm font-medium text-gold-700 hover:text-gold-800 hover:underline"
+              >
+                &larr; All weekly reports
+              </Link>
+              <p className="mt-2 text-xs font-semibold uppercase tracking-[0.2em] text-gold-700">
+                Junior Mining Intelligence · Friday snapshot
+              </p>
+              <h1 className="font-display mt-1 text-3xl font-bold text-slate-900 sm:text-4xl">
+                GoldVenture Weekly
+              </h1>
+              <p className="mt-1 text-sm text-slate-500">
+                Week ending {formatWeekEnding(week_ending)}
+                {data.coverage &&
+                  ` · ${data.coverage.companies} companies tracked, ${data.coverage.priced} priced`}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              {data.pdf_url && (
+                <a
+                  href={data.pdf_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                >
+                  Download PDF
+                </a>
+              )}
               <a
-                href={data.pdf_url}
+                href={htmlUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"
               >
-                Download PDF
+                Print view
               </a>
-            )}
-            <a
-              href={htmlUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"
-            >
-              Print view
-            </a>
+            </div>
           </div>
-        </div>
 
-        <WeeklyReport data={data} />
-      </main>
+          <WeeklyReport data={data} />
+        </main>
+      </div>
     </>
   );
 }

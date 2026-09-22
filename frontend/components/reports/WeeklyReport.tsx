@@ -565,7 +565,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
       {/* section nav */}
       <nav
         aria-label="Sections"
-        className="sticky top-0 z-10 -mx-4 mb-4 overflow-x-auto border-b border-slate-200 bg-white/95 px-4 backdrop-blur"
+        className="sticky top-0 z-10 -mx-4 mb-4 overflow-x-auto border-b border-slate-200 bg-slate-50/95 px-4 backdrop-blur"
       >
         <ul className="flex gap-1 whitespace-nowrap py-2">
           {[
