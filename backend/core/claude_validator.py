@@ -823,7 +823,7 @@ Respond with JSON only:
   "issues": [
     {{"field": "projects", "severity": "critical", "message": "0 projects captured but website shows X projects"}}
   ],
-  "missing_projects": ["Project Name 1", "Project Name 2"],
+  "missing_projects": [{{"name": "Project Name 1", "country": "Canada", "province_state": "British Columbia"}}, {{"name": "Project Name 2", "country": "", "province_state": ""}}],
   "suggested_description": "..." (only if description is missing or poor),
   "suggested_ticker": "..." (only if ticker appears wrong or missing),
   "overall_score": 0-100 (completeness percentage - should be LOW if projects are missing!)
@@ -893,7 +893,16 @@ IMPORTANT: If saved projects count is 0 but you find projects on the website, pu
 
         # Add missing projects (use get_or_create to prevent TOCTOU race condition)
         missing_projects = verification.get('missing_projects', [])
-        for project_name in missing_projects[:5]:  # Limit to 5 auto-adds
+        for entry in missing_projects[:5]:  # Limit to 5 auto-adds
+            # The prompt asks for {name, country, province_state} objects;
+            # older responses (and a model ignoring the shape) give bare strings.
+            if isinstance(entry, dict):
+                project_name = (entry.get('name') or '').strip()
+                project_country = (entry.get('country') or '').strip()[:100]
+                project_province = (entry.get('province_state') or '').strip()[:100]
+            else:
+                project_name = str(entry or '').strip()
+                project_country = project_province = ''
             if project_name and len(project_name) > 2:
                 # Use get_or_create to avoid race condition between exists() and create()
                 project, created = Project.objects.get_or_create(
@@ -902,6 +911,8 @@ IMPORTANT: If saved projects count is 0 but you find projects on the website, pu
                     defaults={
                         'name': project_name,
                         'project_stage': 'exploration',
+                        'country': project_country,
+                        'province_state': project_province,
                     }
                 )
                 if created:

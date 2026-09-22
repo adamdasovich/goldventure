@@ -985,7 +985,11 @@ def _save_projects(company, projects_data: list):
                 existing.primary_commodity = scraped_commodity[:50]
             existing.save()
         else:
-            country = (project_data.get('location') or project_data.get('country') or 'Unknown')[:100]
+            # Blank, not 'Unknown': 169 projects carried that literal by
+            # 2026-09-22 and every location breakdown had to special-case it.
+            # `backfill_project_locations` fills blanks from the text that
+            # mentions the project.
+            country = (project_data.get('location') or project_data.get('country') or '')[:100]
             Project.objects.create(
                 company=company, name=name,
                 description=(project_data.get('description') or '')[:2000],

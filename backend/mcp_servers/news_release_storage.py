@@ -13,7 +13,8 @@ from asgiref.sync import sync_to_async
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 django.setup()
 
-from core.models import NewsRelease, Company
+from core.models import NewsRelease, Company, Project
+from core.project_linking import match_project
 from django.db import transaction
 
 
@@ -90,9 +91,18 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
                     # Skip duplicate
                     stats['skipped'] += 1
             else:
+                # Link the release to the project its title names, if any.
+                # Summary-only matches are picked up later by
+                # `manage.py link_release_projects` once summaries exist.
+                project_id = match_project(
+                    Project.objects.filter(company=company, is_active=True)
+                    .values_list('id', 'name'),
+                    title,
+                )
                 # Create new news release
                 NewsRelease.objects.create(
                     company=company,
+                    project_id=project_id,
                     title=title,
                     url=url,
                     release_date=release_date,

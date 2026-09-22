@@ -203,6 +203,14 @@ TRADINGECONOMICS_METALS = {
     'uranium': {'metal': 'U', 'unit': 'lb', 'source_currency': 'USD'},
     'cobalt-hydroxide': {'metal': 'CO', 'unit': 'MT', 'source_currency': 'USD'},
     'lithium': {'metal': 'LI', 'unit': 'T', 'source_currency': 'CNY'},
+    # Added 2026-09-22 so the weekly report's nickel and rare-earth cohorts
+    # have a metal reference. Nickel is the LME cash quote in USD/tonne.
+    # Neodymium (CNY/tonne, converted like lithium) stands in for the rare
+    # earth basket the same way cobalt hydroxide stands in for cobalt: it is
+    # the magnet metal that sets junior REE sentiment, and the only rare
+    # earth Trading Economics quotes daily.
+    'nickel': {'metal': 'NI', 'unit': 'T', 'source_currency': 'USD'},
+    'neodymium': {'metal': 'REE', 'unit': 'T', 'source_currency': 'CNY'},
 }
 
 
