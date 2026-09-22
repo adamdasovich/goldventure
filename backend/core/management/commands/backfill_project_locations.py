@@ -94,11 +94,15 @@ def _wb(term: str) -> re.Pattern:
     return re.compile(r'(?<![A-Za-z])' + re.escape(term) + r'(?![A-Za-z])', re.IGNORECASE)
 
 
-GAZETTEER: list[tuple[re.Pattern, str, str]] = (
+# Longest term first, and each match is blanked out of the evidence before
+# shorter terms are tried, so 'New Mexico' never also counts as 'Mexico' and
+# 'Papua New Guinea' never also counts as 'Guinea'.
+GAZETTEER: list[tuple[re.Pattern, str, str]] = sorted(
     [(_wb(p), 'Canada', p) for p in CANADA_PROVINCES]
     + [(_wb(s), 'USA', s) for s in US_STATES]
     + [(_wb(c), c, '') for c in COUNTRIES]
-    + [(_wb(a), 'USA', '') for a in ('United States', 'U.S.', 'USA')]
+    + [(_wb(a), 'USA', '') for a in ('United States', 'U.S.', 'USA')],
+    key=lambda entry: -len(entry[0].pattern),
 )
 
 
@@ -137,7 +141,7 @@ def gazetteer_guess(evidence: str, project_name: str = '') -> tuple[str, str] | 
         # location clue ("Georgia Project", "Nevada King", "Mexico Silver").
         if pattern.search(project_name or ''):
             continue
-        n = len(pattern.findall(evidence))
+        evidence, n = pattern.subn(' ', evidence)
         if not n:
             continue
         country = normalize_country(country)

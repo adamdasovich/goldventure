@@ -405,6 +405,76 @@ function Sparkline({ series }: { series?: { d: string; p: number }[] }) {
 // component
 // ---------------------------------------------------------------------------
 
+// Module scope, not inside the render body: a component created per render
+// gets a new identity each time and React remounts every instance on each
+// state change (every header cell, every release row).
+function Th({
+  k,
+  children,
+  right,
+  sortKey,
+  sortAsc,
+  onSort,
+}: {
+  k?: keyof Deal;
+  children: React.ReactNode;
+  right?: boolean;
+  sortKey: keyof Deal;
+  sortAsc: boolean;
+  onSort: (k: keyof Deal) => void;
+}) {
+  return (
+    <th
+      onClick={k ? () => onSort(k) : undefined}
+      className={`whitespace-nowrap px-2 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 ${right ? "text-right" : "text-left"} ${k ? "cursor-pointer select-none hover:text-gold-700" : ""}`}
+    >
+      {children}
+      {k && sortKey === k ? (sortAsc ? " ▴" : " ▾") : ""}
+    </th>
+  );
+}
+
+function ReleaseRow({ r }: { r: Release }) {
+  return (
+    <div className="grid grid-cols-[1fr_64px] gap-x-3 gap-y-1 border-t border-slate-200 py-2 first:border-t-0">
+      <div>
+        <Co id={r.company_id} slug={r.slug} name={r.company_name} />
+        <Ticker t={r.ticker} />
+        {r.project_name && (
+          <span className="ml-1 text-xs text-slate-500">
+            · {r.project_name}
+          </span>
+        )}
+        <div>
+          <a
+            href={r.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sm font-medium text-gold-800 hover:underline"
+          >
+            {r.title}
+          </a>
+        </div>
+      </div>
+      <div className={`text-right font-semibold ${tone(r.ret)}`}>
+        {pct(r.ret)}
+      </div>
+      {r.summary && (
+        <p className="col-span-2 max-w-[80ch] text-sm text-slate-600">
+          {r.summary}
+        </p>
+      )}
+      <div className="col-span-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <span>{fmtDate(r.release_date)}</span>
+        {r.commodity && <Pill>{commodityLabel(r.commodity)}</Pill>}
+        {r.vol_multiple != null && r.vol_multiple >= 2 && (
+          <Pill kind="warn">{r.vol_multiple}× volume</Pill>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function WeeklyReport({ data }: { data: WeeklyData }) {
   const b = data.breadth?.summary;
   const bp = data.previous_week?.breadth;
@@ -415,7 +485,10 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
   const gold = metals.find((m) => m.metal === "XAU");
   const silver = metals.find((m) => m.metal === "XAG");
   const narrative = data.narrative || {};
-  const mats = data.material_releases || [];
+  const mats = useMemo(
+    () => data.material_releases || [],
+    [data.material_releases],
+  );
   const drills = useMemo(
     () => mats.filter((r) => r.release_type === "drill_results"),
     [mats],
@@ -503,61 +576,11 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
       setSortAsc(k === "company_name" || k === "closing_date");
     }
   };
-  const Th = ({
-    k,
-    children,
-    right,
-  }: {
-    k?: keyof Deal;
-    children: React.ReactNode;
-    right?: boolean;
-  }) => (
-    <th
-      onClick={k ? () => sortBy(k) : undefined}
-      className={`whitespace-nowrap px-2 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 ${right ? "text-right" : "text-left"} ${k ? "cursor-pointer select-none hover:text-gold-700" : ""}`}
-    >
-      {children}
-      {k && sortKey === k ? (sortAsc ? " ▴" : " ▾") : ""}
-    </th>
-  );
-
-  const ReleaseRow = ({ r }: { r: Release }) => (
-    <div className="grid grid-cols-[1fr_64px] gap-x-3 gap-y-1 border-t border-slate-200 py-2 first:border-t-0">
-      <div>
-        <Co id={r.company_id} slug={r.slug} name={r.company_name} />
-        <Ticker t={r.ticker} />
-        {r.project_name && (
-          <span className="ml-1 text-xs text-slate-500">
-            · {r.project_name}
-          </span>
-        )}
-        <div>
-          <a
-            href={r.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sm font-medium text-gold-800 hover:underline"
-          >
-            {r.title}
-          </a>
-        </div>
-      </div>
-      <div className={`text-right font-semibold ${tone(r.ret)}`}>
-        {pct(r.ret)}
-      </div>
-      {r.summary && (
-        <p className="col-span-2 max-w-[80ch] text-sm text-slate-600">
-          {r.summary}
-        </p>
-      )}
-      <div className="col-span-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-        <span>{fmtDate(r.release_date)}</span>
-        {r.commodity && <Pill>{commodityLabel(r.commodity)}</Pill>}
-        {r.vol_multiple != null && r.vol_multiple >= 2 && (
-          <Pill kind="warn">{r.vol_multiple}× volume</Pill>
-        )}
-      </div>
-    </div>
+  const thProps = { sortKey, sortAsc, onSort: sortBy };
+  const largest = (f?.items || []).reduce<Deal | null>(
+    (best, i) =>
+      best == null || i.amount_raised_usd > best.amount_raised_usd ? i : best,
+    null,
   );
 
   return (
@@ -590,14 +613,16 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
         </ul>
       </nav>
 
-      {/* KPI strip */}
-      {b && (
+      {/* KPI strip. A week with no closes at both ends (holiday, dead
+          price fetch) has n = 0 and null percentages; skip it rather than
+          print "null% up". */}
+      {b && b.n > 0 && (
         <div className="mb-8 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200 sm:grid-cols-3 lg:grid-cols-6">
           {[
             [
               "Breadth",
               `${b.pct_up}% up`,
-              `${b.up} up · ${b.down} down · ${b.flat} flat${bp ? ` · last week ${bp.pct_up}% up` : ""}`,
+              `${b.up} up · ${b.down} down · ${b.flat} flat${bp && bp.pct_up != null ? ` · last week ${bp.pct_up}% up` : ""}`,
               "",
             ],
             [
@@ -620,7 +645,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             ],
             [
               "Gold",
-              gold ? `$${gold.end_price.toLocaleString()}` : "—",
+              gold ? `$${gold.end_price.toLocaleString("en-US")}` : "—",
               gold
                 ? `${pct(gold.wow_change_pct, 2)} wk${silver ? ` · silver ${pct(silver.wow_change_pct, 2)}` : ""}`
                 : "",
@@ -870,7 +895,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                   )[m.metal] || m.label}{" "}
                   <span className="text-xs font-normal text-slate-500">
                     $
-                    {m.end_price.toLocaleString(undefined, {
+                    {m.end_price.toLocaleString("en-US", {
                       maximumFractionDigits: 2,
                     })}
                     /{m.unit}
@@ -1008,9 +1033,9 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                     ],
                     [
                       "Largest",
-                      money(deals[0]?.amount_raised_usd),
-                      deals[0]
-                        ? `${deals[0].ticker} · ${((deals[0].amount_raised_usd / f.total_amount_usd) * 100).toFixed(0)}% of the week`
+                      money(largest?.amount_raised_usd),
+                      largest && f.total_amount_usd
+                        ? `${largest.ticker} · ${((largest.amount_raised_usd / f.total_amount_usd) * 100).toFixed(0)}% of the week`
                         : "",
                     ],
                   ].map(([k, v, d]) => (
@@ -1036,27 +1061,33 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
               <table className="w-full border-collapse">
                 <thead>
                   <tr>
-                    <Th k="company_name">Company</Th>
-                    <Th k="financing_type">Type</Th>
-                    <Th k="amount_raised_usd" right>
+                    <Th {...thProps} k="company_name">
+                      Company
+                    </Th>
+                    <Th {...thProps} k="financing_type">
+                      Type
+                    </Th>
+                    <Th {...thProps} k="amount_raised_usd" right>
                       Amount
                     </Th>
                     {hasDealTerms && (
                       <>
-                        <Th k="price_per_share" right>
+                        <Th {...thProps} k="price_per_share" right>
                           Price
                         </Th>
-                        <Th k="discount_pct" right>
+                        <Th {...thProps} k="discount_pct" right>
                           vs market
                         </Th>
-                        <Th k="dilution_pct" right>
+                        <Th {...thProps} k="dilution_pct" right>
                           Dilution
                         </Th>
-                        <Th>Warrants</Th>
-                        <Th k="closing_date">Closes</Th>
+                        <Th {...thProps}>Warrants</Th>
+                        <Th {...thProps} k="closing_date">
+                          Closes
+                        </Th>
                       </>
                     )}
-                    <Th>Status</Th>
+                    <Th {...thProps}>Status</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1073,7 +1104,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                       detail={
                         <>
                           {i.shares_issued
-                            ? `${i.shares_issued.toLocaleString()} shares issued of ${(i.shares_outstanding || 0).toLocaleString()} outstanding · `
+                            ? `${i.shares_issued.toLocaleString("en-US")} shares issued of ${(i.shares_outstanding || 0).toLocaleString("en-US")} outstanding · `
                             : ""}
                           mkt cap {money(i.market_cap_usd)} · announced{" "}
                           {fmtDate(i.announced_date)}

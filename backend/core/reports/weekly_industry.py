@@ -115,6 +115,18 @@ def _latest_price_on_or_before(company_id: int, anchor: date) -> StockPrice | No
     )
 
 
+def _market_price_at(company: Company | None, week_ending: date) -> float | None:
+    """The stock's close at the window end, so a report rebuilt for a past
+    week measures deal prices against that week's market, not today's.
+    Falls back to Company.current_price when no close is within tolerance."""
+    if company is None:
+        return None
+    px = _latest_price_on_or_before(company.id, week_ending)
+    if px and px.close_price is not None:
+        return _d(px.close_price)
+    return _d(company.current_price)
+
+
 def _avg_weekly_dollar_volume(company_id: int, week_ending: date) -> float:
     """Average daily $-volume * 5 over the trailing week."""
     start, end = get_week_window(week_ending)
@@ -224,9 +236,14 @@ def get_metal_changes(week_ending: date) -> list[dict[str, Any]]:
     For each tracked metal: latest price, WoW change, and a 4-week trend
     direction ('up', 'down', 'flat') based on linear sign of the daily series.
     """
+    # get_daily_series is anchored to now, not to week_ending, so a report
+    # rebuilt for an older week (refresh_weekly_report_sections) must reach
+    # back far enough to cover that week's 35-day lookback.
+    lookback_days = max(0, (date.today() - week_ending).days) + 35
+
     out: list[dict[str, Any]] = []
     for metal_code, metal_label in MetalPrice.METAL_CHOICES:
-        daily = MetalPrice.get_daily_series(metal_code, days=35)
+        daily = MetalPrice.get_daily_series(metal_code, days=lookback_days)
         if not daily:
             continue
 
@@ -330,7 +347,7 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
         commodity = commodity_by_company.get(f.company_id, 'other')
         c = f.company
         pps = _d(f.price_per_share)
-        current = _d(c.current_price) if c else None
+        current = _market_price_at(c, week_ending)
         shares_out = c.shares_outstanding if c else None
         items.append({
             'financing_id': f.id,
@@ -744,7 +761,7 @@ def get_open_financings(week_ending: date) -> dict[str, Any]:
             continue
         c = f.company
         pps = _d(f.price_per_share)
-        current = _d(c.current_price)
+        current = _market_price_at(c, week_ending)
         items.append({
             'financing_id': f.id,
             'company_id': f.company_id,
@@ -781,7 +798,7 @@ def get_warrant_radar(week_ending: date, horizon_days: int = 90) -> dict[str, An
     for f in qs:
         c = f.company
         strike = _d(f.warrant_strike_price)
-        current = _d(c.current_price)
+        current = _market_price_at(c, week_ending)
         items.append({
             'financing_id': f.id,
             'company_id': f.company_id,
@@ -941,6 +958,9 @@ def collect_weekly_data(week_ending: date) -> dict[str, Any]:
             'had_news': g.get('company_id') in had_news,
             'ret': hit.get('ret'),
         })
+
+    # The per-company map only existed to enrich the sections above.
+    breadth = {k: v for k, v in breadth.items() if k != 'returns'}
 
     return {
         'week_ending': week_ending.isoformat(),

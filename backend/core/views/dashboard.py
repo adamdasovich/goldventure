@@ -488,18 +488,23 @@ def briefing_email_unsubscribe(request):
     GET /api/briefing-email/unsubscribe/?token=...
     One-click unsubscribe from a briefing email — no login required.
     """
+    return _unsubscribe_response(
+        request, _UNSUBSCRIBE_SALT, 'email_briefing_enabled',
+        "You've been unsubscribed from the weekly GoldVenture briefing "
+        "email. You can re-enable it any time from your dashboard.",
+    )
+
+
+def _unsubscribe_response(request, salt: str, field: str, done_message: str) -> HttpResponse:
+    """Shared by both one-click unsubscribe routes: verify the signed token
+    for `salt`, clear `field` on that user, and render the confirmation page.
+    Each route has its own salt so a token for one flag cannot be replayed
+    against the other."""
     token = request.GET.get('token', '')
     try:
-        payload = signing.loads(
-            token, salt=_UNSUBSCRIBE_SALT, max_age=60 * 60 * 24 * 365,
-        )
-        User.objects.filter(pk=payload['uid']).update(
-            email_briefing_enabled=False,
-        )
-        message = (
-            "You've been unsubscribed from the weekly GoldVenture briefing "
-            "email. You can re-enable it any time from your dashboard."
-        )
+        payload = signing.loads(token, salt=salt, max_age=60 * 60 * 24 * 365)
+        User.objects.filter(pk=payload['uid']).update(**{field: False})
+        message = done_message
     except Exception:
         message = "This unsubscribe link is invalid or has expired."
 
@@ -518,8 +523,7 @@ text-align:center;padding:80px 24px;">
 # --------------------------------------------------------------------------
 # Weekly industry report email — opt-out toggle + unsubscribe
 #
-# Default-on since migration 0081 (2026-09-22). A distinct salt so a briefing
-# unsubscribe token can never be replayed against this flag, or vice versa.
+# Default-on since migration 0081 (2026-09-22).
 # --------------------------------------------------------------------------
 
 _WEEKLY_REPORT_UNSUBSCRIBE_SALT = 'weekly-report-email-unsubscribe'
@@ -550,29 +554,8 @@ def weekly_report_email_unsubscribe(request):
     GET /api/weekly-report-email/unsubscribe/?token=...
     One-click unsubscribe from the weekly industry report — no login required.
     """
-    token = request.GET.get('token', '')
-    try:
-        payload = signing.loads(
-            token, salt=_WEEKLY_REPORT_UNSUBSCRIBE_SALT,
-            max_age=60 * 60 * 24 * 365,
-        )
-        User.objects.filter(pk=payload['uid']).update(
-            email_weekly_industry_report_enabled=False,
-        )
-        message = (
-            "You've been unsubscribed from the GoldVenture Weekly industry "
-            "report email. You can turn it back on any time from your dashboard."
-        )
-    except Exception:
-        message = "This unsubscribe link is invalid or has expired."
-
-    html = f"""<!doctype html>
-<html><head><meta charset="utf-8"><title>Unsubscribe</title></head>
-<body style="font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;
-text-align:center;padding:80px 24px;">
-  <h2 style="color:#d4af37;margin-bottom:16px;">GoldVenture</h2>
-  <p style="font-size:16px;max-width:480px;margin:0 auto 24px;">{message}</p>
-  <a href="https://juniorminingintelligence.com/dashboard"
-     style="color:#d4af37;text-decoration:none;">→ Back to your dashboard</a>
-</body></html>"""
-    return HttpResponse(html)
+    return _unsubscribe_response(
+        request, _WEEKLY_REPORT_UNSUBSCRIBE_SALT, 'email_weekly_industry_report_enabled',
+        "You've been unsubscribed from the GoldVenture Weekly industry "
+        "report email. You can turn it back on any time from your dashboard.",
+    )

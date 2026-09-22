@@ -223,6 +223,10 @@ def weekly_report_data(request, week_ending: str):
         )
 
     data = dict(report.data_snapshot or {})
+    # Snapshots refreshed before 2026-09-22 carry the collector's per-company
+    # working map; the page never reads it.
+    if isinstance(data.get('breadth'), dict):
+        data['breadth'] = {k: v for k, v in data['breadth'].items() if k != 'returns'}
     data['generated_at'] = report.generated_at.isoformat() if report.generated_at else None
     data['has_pdf'] = bool(report.pdf_file)
     data['pdf_url'] = (

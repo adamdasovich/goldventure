@@ -44,6 +44,12 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
         stats['errors'].append(f"Company '{company_name}' not found in database")
         return stats
 
+    # One query for the whole batch; a company's projects do not change
+    # between its releases.
+    company_projects = list(
+        Project.objects.filter(company=company, is_active=True).values_list('id', 'name')
+    )
+
     for news_item in news_releases:
         try:
             url = news_item['url']
@@ -94,11 +100,7 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
                 # Link the release to the project its title names, if any.
                 # Summary-only matches are picked up later by
                 # `manage.py link_release_projects` once summaries exist.
-                project_id = match_project(
-                    Project.objects.filter(company=company, is_active=True)
-                    .values_list('id', 'name'),
-                    title,
-                )
+                project_id = match_project(company_projects, title)
                 # Create new news release
                 NewsRelease.objects.create(
                     company=company,
