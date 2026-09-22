@@ -64,6 +64,7 @@ interface Briefing {
   date: string;
   last_visit: string | null;
   email_briefing_enabled?: boolean;
+  email_weekly_industry_report_enabled?: boolean;
   window_days: number;
   watchlist_name: string;
   company_count: number;
@@ -353,6 +354,10 @@ export default function DailyBriefing() {
   const [busy, setBusy] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [emailBusy, setEmailBusy] = useState(false);
+  // Friday industry report email — opt-out, so it reads true until the
+  // user turns it off (or unsubscribes from the email itself).
+  const [weeklyEnabled, setWeeklyEnabled] = useState(true);
+  const [weeklyBusy, setWeeklyBusy] = useState(false);
 
   const fetchBriefing = useCallback(async () => {
     if (!accessToken) return;
@@ -360,6 +365,7 @@ export default function DailyBriefing() {
       const res = (await dashboardAPI.dailyBriefing(accessToken)) as Briefing;
       setBriefing(res);
       setEmailEnabled(!!res.email_briefing_enabled);
+      setWeeklyEnabled(res.email_weekly_industry_report_enabled !== false);
     } catch (e: any) {
       setError(e?.message || "Couldn't load your briefing.");
     } finally {
@@ -378,6 +384,20 @@ export default function DailyBriefing() {
       setEmailEnabled(!next); // revert on failure
     } finally {
       setEmailBusy(false);
+    }
+  };
+
+  const toggleWeekly = async () => {
+    if (!accessToken || weeklyBusy) return;
+    const next = !weeklyEnabled;
+    setWeeklyEnabled(next); // optimistic
+    setWeeklyBusy(true);
+    try {
+      await dashboardAPI.setWeeklyReportEmail(next, accessToken);
+    } catch {
+      setWeeklyEnabled(!next); // revert on failure
+    } finally {
+      setWeeklyBusy(false);
     }
   };
 
@@ -607,6 +627,33 @@ export default function DailyBriefing() {
           </div>
         </div>
       )}
+
+      {/* Friday industry report email — shown with or without a watchlist,
+          because it does not depend on one. Opt-out. */}
+      <div className="relative mt-3 flex items-center justify-between gap-3 rounded-lg bg-slate-800/40 border border-slate-700/40 px-4 py-3">
+        <span className="text-sm text-slate-300">
+          📰 Email me the GoldVenture Weekly industry report every Friday
+        </span>
+        <button
+          type="button"
+          onClick={toggleWeekly}
+          disabled={weeklyBusy}
+          className={`relative w-11 h-6 rounded-full transition-colors shrink-0 disabled:opacity-60 ${
+            weeklyEnabled ? "bg-gold-500" : "bg-slate-700"
+          }`}
+          aria-label={
+            weeklyEnabled
+              ? "Turn off weekly industry report email"
+              : "Turn on weekly industry report email"
+          }
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
+              weeklyEnabled ? "translate-x-5" : ""
+            }`}
+          />
+        </button>
+      </div>
     </div>
   );
 }

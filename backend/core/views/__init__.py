@@ -207,6 +207,8 @@ from .dashboard import (  # noqa: F401
     daily_briefing,
     briefing_email_toggle,
     briefing_email_unsubscribe,
+    weekly_report_email_toggle,
+    weekly_report_email_unsubscribe,
 )
 from .social import linkedin_oauth_callback, admin_bullboard_snippets, admin_reddit_post  # noqa: F401
 from .reports import (  # noqa: F401

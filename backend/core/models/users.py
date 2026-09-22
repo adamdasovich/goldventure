@@ -36,8 +36,11 @@ class User(AbstractUser):
     last_briefing_seen = models.DateTimeField(null=True, blank=True)
     # Opt-in (default off) for the weekly briefing email.
     email_briefing_enabled = models.BooleanField(default=False)
-    # Opt-in (default off) for the Friday weekly industry report email.
-    email_weekly_industry_report_enabled = models.BooleanField(default=False)
+    # Opt-out (default on) for the Friday weekly industry report email.
+    # Every send carries a one-click unsubscribe link and the sender's postal
+    # address (CASL), and the dashboard has a switch. Migration 0081 turned it
+    # on for every account that existed on 2026-09-22.
+    email_weekly_industry_report_enabled = models.BooleanField(default=True)
     # When the one-time welcome email was sent — guards against double-sends
     # and makes the existing-user backfill batch safe to re-run.
     welcome_email_sent_at = models.DateTimeField(null=True, blank=True)

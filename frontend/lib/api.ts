@@ -713,6 +713,15 @@ export const dashboardAPI = {
         body: JSON.stringify({ enabled }),
       },
     ),
+  setWeeklyReportEmail: (enabled: boolean, accessToken: string) =>
+    apiFetch<{ email_weekly_industry_report_enabled: boolean }>(
+      "/dashboard/weekly-report-email/",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ enabled }),
+      },
+    ),
 };
 
 // News Releases API

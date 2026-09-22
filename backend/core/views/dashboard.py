@@ -452,6 +452,9 @@ def daily_briefing(request):
         **data,
         'last_visit': last_visit_iso,
         'email_briefing_enabled': user.email_briefing_enabled,
+        'email_weekly_industry_report_enabled': (
+            user.email_weekly_industry_report_enabled
+        ),
     })
 
 
@@ -496,6 +499,69 @@ def briefing_email_unsubscribe(request):
         message = (
             "You've been unsubscribed from the weekly GoldVenture briefing "
             "email. You can re-enable it any time from your dashboard."
+        )
+    except Exception:
+        message = "This unsubscribe link is invalid or has expired."
+
+    html = f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>Unsubscribe</title></head>
+<body style="font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;
+text-align:center;padding:80px 24px;">
+  <h2 style="color:#d4af37;margin-bottom:16px;">GoldVenture</h2>
+  <p style="font-size:16px;max-width:480px;margin:0 auto 24px;">{message}</p>
+  <a href="https://juniorminingintelligence.com/dashboard"
+     style="color:#d4af37;text-decoration:none;">→ Back to your dashboard</a>
+</body></html>"""
+    return HttpResponse(html)
+
+
+# --------------------------------------------------------------------------
+# Weekly industry report email — opt-out toggle + unsubscribe
+#
+# Default-on since migration 0081 (2026-09-22). A distinct salt so a briefing
+# unsubscribe token can never be replayed against this flag, or vice versa.
+# --------------------------------------------------------------------------
+
+_WEEKLY_REPORT_UNSUBSCRIBE_SALT = 'weekly-report-email-unsubscribe'
+
+
+def weekly_report_email_token(user):
+    """Signed token identifying a user for one-click weekly-report unsubscribe."""
+    return signing.dumps({'uid': user.id}, salt=_WEEKLY_REPORT_UNSUBSCRIBE_SALT)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def weekly_report_email_toggle(request):
+    """
+    POST /api/dashboard/weekly-report-email/  {"enabled": true|false}
+    Set whether the user receives the Friday weekly industry report email.
+    """
+    enabled = bool(request.data.get('enabled'))
+    User.objects.filter(pk=request.user.pk).update(
+        email_weekly_industry_report_enabled=enabled,
+    )
+    return Response({'email_weekly_industry_report_enabled': enabled})
+
+
+@require_GET
+def weekly_report_email_unsubscribe(request):
+    """
+    GET /api/weekly-report-email/unsubscribe/?token=...
+    One-click unsubscribe from the weekly industry report — no login required.
+    """
+    token = request.GET.get('token', '')
+    try:
+        payload = signing.loads(
+            token, salt=_WEEKLY_REPORT_UNSUBSCRIBE_SALT,
+            max_age=60 * 60 * 24 * 365,
+        )
+        User.objects.filter(pk=payload['uid']).update(
+            email_weekly_industry_report_enabled=False,
+        )
+        message = (
+            "You've been unsubscribed from the GoldVenture Weekly industry "
+            "report email. You can turn it back on any time from your dashboard."
         )
     except Exception:
         message = "This unsubscribe link is invalid or has expired."

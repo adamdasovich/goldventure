@@ -113,6 +113,8 @@ urlpatterns = [
     path('dashboard/daily-briefing/', views.daily_briefing, name='daily_briefing'),
     path('dashboard/briefing-email/', views.briefing_email_toggle, name='briefing_email_toggle'),
     path('briefing-email/unsubscribe/', views.briefing_email_unsubscribe, name='briefing_email_unsubscribe'),
+    path('dashboard/weekly-report-email/', views.weekly_report_email_toggle, name='weekly_report_email_toggle'),
+    path('weekly-report-email/unsubscribe/', views.weekly_report_email_unsubscribe, name='weekly_report_email_unsubscribe'),
 
     # Company Forum Discussion endpoint
     path('companies/<int:company_id>/discussion/', views.get_company_discussion, name='get_company_discussion'),

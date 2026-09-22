@@ -2801,6 +2801,7 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
     from core.reports.narrative import attach_narrative
     from core.reports.render import render_report
     from core.email_service import EmailService
+    from core.views.dashboard import weekly_report_email_token
 
     if week_ending:
         wk = date_cls.fromisoformat(week_ending)
@@ -2844,14 +2845,21 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
         report.save()
         raise self.retry(exc=exc)
 
-    # Email opted-in recipients
+    # Email every account that has not opted out (default on since 2026-09-22).
+    # Each message carries its own signed one-click unsubscribe link.
     public_url = f"https://juniorminingintelligence.com/api/reports/weekly/{wk.isoformat()}/"
     sent = failed = 0
     for user in User.objects.filter(
         email_weekly_industry_report_enabled=True, is_active=True,
     ).exclude(email=''):
         try:
-            if EmailService.send_weekly_industry_report(user, report, public_url):
+            unsubscribe_url = (
+                'https://juniorminingintelligence.com'
+                f'/api/weekly-report-email/unsubscribe/?token={weekly_report_email_token(user)}'
+            )
+            if EmailService.send_weekly_industry_report(
+                user, report, public_url, unsubscribe_url,
+            ):
                 sent += 1
             else:
                 failed += 1

@@ -1011,7 +1011,7 @@ class EmailService:
     # ----------------------------------------------------------------------
 
     @staticmethod
-    def send_weekly_industry_report(user, report, public_url):
+    def send_weekly_industry_report(user, report, public_url, unsubscribe_url=''):
         """
         Send the Friday weekly industry report to a single user.
 
@@ -1019,6 +1019,10 @@ class EmailService:
             user: recipient User
             report: WeeklyIndustryReport instance (must have .html populated)
             public_url: absolute URL to the public archive page for this week
+            unsubscribe_url: one-click unsubscribe URL for this user. The
+                email is opt-out (default on since 2026-09-22), so this is a
+                CASL requirement, not a courtesy: the send is refused without
+                one, as it is without a postal address.
         Returns True on success.
         """
         if not EmailService.is_configured():
@@ -1028,6 +1032,15 @@ class EmailService:
         recipient_email = getattr(user, 'email', None)
         if not recipient_email:
             logger.warning(f"No email address for user {getattr(user, 'id', '?')}")
+            return False
+
+        postal_address = os.getenv('OUTREACH_POSTAL_ADDRESS', '').strip()
+        if not unsubscribe_url or not postal_address:
+            logger.error(
+                "Weekly industry report not sent to user %s: an unsubscribe URL "
+                "and OUTREACH_POSTAL_ADDRESS are both required (CASL)",
+                getattr(user, 'id', '?'),
+            )
             return False
 
         try:
@@ -1043,7 +1056,31 @@ class EmailService:
                     f'View this report in your browser: '
                     f'<a href="{public_url}">{public_url}</a></div>'
                 ) + html_content
-            text_content = strip_tags(html_content)
+
+            # CASL footer: why they got it, how to stop it, who sent it.
+            footer = (
+                f'<div style="margin-top:16px;padding-top:10px;border-top:1px solid '
+                f'#ddd;font-family:Helvetica,Arial,sans-serif;font-size:11px;'
+                f'color:#777;line-height:1.6;">'
+                f'You are receiving GoldVenture Weekly because you have a '
+                f'Junior Mining Intelligence account. '
+                f'<a href="{escape(unsubscribe_url)}" style="color:#555;">'
+                f'Unsubscribe</a> &middot; '
+                f'<a href="https://juniorminingintelligence.com/dashboard" '
+                f'style="color:#555;">Manage on your dashboard</a><br>'
+                f'Junior Mining Intelligence &middot; {escape(postal_address)}'
+                f'</div>'
+            )
+            # Keep the footer inside <body> so mail clients render it.
+            if '</body>' in html_content:
+                html_content = html_content.replace('</body>', footer + '</body>', 1)
+            else:
+                html_content += footer
+
+            text_content = strip_tags(html_content) + (
+                f"\n\nUnsubscribe: {unsubscribe_url}\n"
+                f"Junior Mining Intelligence, {postal_address}\n"
+            )
 
             from_email_setting = getattr(
                 settings, 'DEFAULT_FROM_EMAIL',
