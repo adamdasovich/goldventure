@@ -336,6 +336,12 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
         title_verdict = (classify_heading(section_title or '', in_statements=in_statements)
                          if section_title else None)
 
+        # A '(continued)' heading is the chunker repeating the heading it
+        # split under, not a section starting here; whatever the previous
+        # chunk turned out to be governs this one too.
+        if found and found[0][2].lower().rstrip().endswith('(continued)') and current_type:
+            found[0] = (found[0][0], current_type, current_heading)
+
         # What section does THIS chunk belong to?
         early_cut = max(80, int(len(text) * 0.3))
         chunk_type, chunk_heading = current_type, current_heading
@@ -356,7 +362,11 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
         # with a company-name heading or none and inherits its neighbour.
         # Before the notes begin, let the table's own rows say which
         # statement it is. Only when no recognised heading opens this chunk.
-        opens_with_heading = bool(found and found[0][0] <= early_cut)
+        # Also when the chunk opens with the auditor's notice or nothing:
+        # a balance sheet whose title was an image lands in the notice's
+        # chunk, table and all.
+        opens_with_heading = bool(found and found[0][0] <= early_cut
+                                  and found[0][1] not in ('auditor_report', 'front_matter'))
         if (not is_mda_doc and not opens_with_heading and chunk_type != 'notes'
                 and current_type != 'notes'):
             by_table = statement_from_table(text)
@@ -364,6 +374,9 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
                 chunk_type = by_table
                 chunk_heading = (section_title or f'{by_table} (from table rows)')[:300]
                 current_type, current_heading = chunk_type, chunk_heading
+                # The table's verdict also governs what follows; the notice
+                # heading this chunk opened with must not take that back.
+                found, title_verdict = [], None
         _open(chunk_type, chunk_heading, index)
 
         # A heading later in the chunk governs what follows.

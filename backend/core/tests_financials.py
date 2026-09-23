@@ -402,6 +402,19 @@ class SectionClassifierTests(SimpleTestCase):
         self.assertEqual(types, ['balance_sheet', 'cash_flow', 'equity_changes', 'notes'])
         self.assertIsNone(statement_from_table('| one row |'))
 
+    def test_statement_table_under_the_auditor_notice(self):
+        chunks = [
+            (0, '', '## NOTICE OF NO AUDITOR REVIEW OF INTERIM FINANCIAL STATEMENTS\nUnder NI 51-102...\n'
+                    '| | Note | June 30, 2026 | December 31, 2025 |\n| Total current assets | | 5,000 | 6,000 |\n'
+                    '| Total assets | | 71,392 | 60,379 |\n| Total liabilities | | 35,649 | 14,695 |'),
+            (1, '', "## NOTICE OF NO AUDITOR REVIEW OF INTERIM FINANCIAL STATEMENTS (continued)\n"
+                    "| Deficit | | (184,065) | (167,162) | | Total shareholders' equity | | 35,743 | 45,684 |\n"
+                    "On behalf of the Board:"),
+            (2, '', '## Condensed Interim Statements of Loss and Comprehensive Loss\n| Net loss | (900) |'),
+        ]
+        m = section_map(classify_chunks(chunks, 'interim_fs'))
+        self.assertEqual([m[0], m[1], m[2]], ['balance_sheet', 'balance_sheet', 'income_statement'])
+
     def test_prose_naming_a_statement_is_not_a_heading(self):
         self.assertIsNone(classify_heading(
             'In connection with the financing, deferred share issuance costs of $133 were '

@@ -181,7 +181,7 @@ class Command(BaseCommand):
         if opts['reindex'] and to_reindex:
             from core.chroma_payload import build_document_payload, load_financial_context
             from core.models import DocumentChunk
-            from core.tasks_financials import _chroma_collection, pipeline_config
+            from core.tasks_financials import _chroma_collection
             collection = _chroma_collection()
             if collection is None:
                 raise CommandError('ChromaDB unavailable; rows are updated, run --reindex again later')
