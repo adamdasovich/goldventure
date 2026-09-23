@@ -12,8 +12,6 @@ Run on the server (the local venv is broken as of 2026-09-16):
 """
 
 from datetime import date
-
-NL = chr(10)
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -127,6 +125,19 @@ class PeriodParsingTests(SimpleTestCase):
                  "period ended March 31, 2026, compared with the year ended December 31, 2025.")
         p = parse_period(cover, fye_month=12)
         self.assertEqual((p['period_end'], p['fiscal_quarter']), (date(2026, 3, 31), 1))
+
+    def test_posting_date_respects_the_filing_lag(self):
+        # Posted five days after Q1 closed: this is the annual MD&A for Dec 31.
+        p = parse_period('MDA-04052026.pdf', fye_month=12)
+        self.assertEqual((p['period_end'], p['fiscal_quarter']), (date(2025, 12, 31), 4))
+        p = parse_period('FS-05302026.pdf', fye_month=12)
+        self.assertEqual((p['period_end'], p['fiscal_quarter']), (date(2026, 3, 31), 1))
+
+    def test_later_months_ended_phrase_wins_over_a_comparative(self):
+        cover = ('Condensed Interim Financial Statements June 30, 2026, compared with the three months '
+                 'ended March 31, 2026, for the three and six months ended June 30, 2026')
+        p = parse_period(cover)
+        self.assertEqual((p['period_end'], p['fiscal_quarter']), (date(2026, 6, 30), 2))
 
     def test_fs_with_periods_is_statements(self):
         v = classify_candidate('Q2 F.S.', 'https://x.com/2025MarFS.pdf', context='| Q2 MD&A Q2 F.S.', fye_month=9)
@@ -437,15 +448,37 @@ class SectionClassifierTests(SimpleTestCase):
 
     def test_cash_flow_table_under_a_continued_income_heading(self):
         chunks = [
-            (0, '', '## Statements of Loss and Comprehensive Loss' + NL + '| Net loss | (900) |' + NL
-                    + '| Comprehensive loss | (900) |' + NL + '| Loss per share | (0.01) |'),
-            (1, '', '## Statements of Loss and Comprehensive Loss (continued)' + NL
-                    + '| Cash (used in) provided by: | |' + NL + '| Operating activities | (500) |' + NL
-                    + '| Investing activities | (100) |' + NL + '| Financing activities | 700 |' + NL
-                    + '| Net increase in cash | 100 |'),
+            (0, '', '## Statements of Loss and Comprehensive Loss\n| Net loss | (900) |\n| Comprehensive loss | (900) |\n| Loss per share | (0.01) |'),
+            (1, '', '## Statements of Loss and Comprehensive Loss (continued)\n| Cash (used in) provided by: | |\n| Operating activities | (500) |\n| Investing activities | (100) |\n| Financing activities | 700 |\n| Net increase in cash | 100 |'),
         ]
         m = section_map(classify_chunks(chunks, 'interim_fs'))
         self.assertEqual([m[0], m[1]], ['income_statement', 'cash_flow'])
+
+    def test_results_table_inside_mda_stays_mda(self):
+        chunks = [
+            (0, '', "## MANAGEMENT'S DISCUSSION AND ANALYSIS\nFor the three months ended March 31, 2026"),
+            (1, 'Results of Operations', '## Results of Operations\nThe quarter compared with last year:'),
+            (2, '', '| Net loss | (900) | (700) |\n| Comprehensive loss | (900) | (700) |\n'
+                    '| Loss per share | (0.01) | (0.01) |\n| Total expenses | 900 | 700 |'),
+            (3, 'Liquidity and Capital Resources', '## Liquidity and Capital Resources\nWorking capital...'),
+        ]
+        m = section_map(classify_chunks(chunks, 'interim_fs'))
+        self.assertEqual([m[1], m[2], m[3]], ['mda_results', 'mda_results', 'mda_liquidity'])
+
+    def test_heading_after_a_notice_table_still_counts(self):
+        chunks = [
+            (0, '', '## NOTICE OF NO AUDITOR REVIEW OF INTERIM FINANCIAL STATEMENTS\n'
+                    '| Total assets | 5,000 |\n| Total liabilities | 1,000 |\n| Total equity | 4,000 |\n'
+                    '## Condensed Interim Statements of Loss and Comprehensive Loss\n| Revenue | 0 |'),
+            (1, '', '| Net loss | (900) |\n| Comprehensive loss | (900) |'),
+        ]
+        m = section_map(classify_chunks(chunks, 'interim_fs'))
+        self.assertEqual([m[0], m[1]], ['balance_sheet', 'income_statement'])
+
+    def test_long_company_prefix_in_section_title(self):
+        chunks = [(0, 'Canadian Gold Mining Corporation Limited - Condensed Interim Consolidated '
+                      'Statements of Financial Position', '| Total assets | 1 | | Total liabilities | 1 |')]
+        self.assertEqual(classify_chunks(chunks, 'interim_fs')[0]['section_type'], 'balance_sheet')
 
     def test_prose_naming_a_statement_is_not_a_heading(self):
         self.assertIsNone(classify_heading(

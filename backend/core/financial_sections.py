@@ -333,7 +333,9 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
                 found.append((offset, verdict[0], verdict[1]))
                 in_statements = verdict[0] in FS_TYPES
 
-        title_verdict = (classify_heading(section_title or '', in_statements=in_statements)
+        # section_title comes from the chunker's '##' line, so judge it as a
+        # markdown heading: a long company-name prefix must not read as prose.
+        title_verdict = (classify_heading('## ' + section_title, in_statements=in_statements)
                          if section_title else None)
 
         # A '(continued)' heading is the chunker repeating the heading it
@@ -366,19 +368,23 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
         # Also when the chunk opens with the auditor's notice or nothing:
         # a balance sheet whose title was an image lands in the notice's
         # chunk, table and all.
+        opens_with_notice = bool(found and found[0][0] <= early_cut
+                                 and found[0][1] in ('auditor_report', 'front_matter'))
         opens_with_heading = bool(found and found[0][0] <= early_cut
-                                  and found[0][1] not in ('auditor_report', 'front_matter')
-                                  and not first_is_continued)
-        if (not is_mda_doc and not opens_with_heading and chunk_type != 'notes'
-                and current_type != 'notes'):
+                                  and not opens_with_notice and not first_is_continued)
+        in_mda = (chunk_type or '').startswith('mda_') or (current_type or '').startswith('mda_')
+        if (not is_mda_doc and not in_mda and not opens_with_heading
+                and chunk_type != 'notes' and current_type != 'notes'):
             by_table = statement_from_table(text)
             if by_table and by_table != chunk_type:
                 chunk_type = by_table
                 chunk_heading = (section_title or f'{by_table} (from table rows)')[:300]
                 current_type, current_heading = chunk_type, chunk_heading
                 # The table's verdict also governs what follows; the notice
-                # heading this chunk opened with must not take that back.
-                found, title_verdict = [], None
+                # heading this chunk opened with must not take that back. A
+                # genuine statement heading later in the chunk still counts.
+                found = found[1:] if opens_with_notice else found
+                title_verdict = None
         _open(chunk_type, chunk_heading, index)
 
         # A heading later in the chunk governs what follows.

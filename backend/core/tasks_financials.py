@@ -703,7 +703,7 @@ def _revert_document(fd, reason: str, collection=None):
     with transaction.atomic():
         for job in DocumentProcessingJob.objects.filter(document_id=doc.id):
             job.status = 'cancelled'
-            job.error_message = f'Auto-reverted by the financial finalize audit: the document {reason}.'
+            job.error_message = f'Reverted by the financial pipeline: the document {reason}.'
             job.document = None
             job.save(update_fields=['status', 'error_message', 'document'])
         chroma_ids = list(doc.chunks.exclude(chroma_id='').exclude(chroma_id__isnull=True)
@@ -741,7 +741,9 @@ def _learn_period_from_text(fd, chunks) -> None:
     if not p['period_end'] or p['inferred']:
         return
     changed = []
-    if fd.period_end != p['period_end'] and (fd.period_end is None or fd.period_end_inferred):
+    if fd.period_end != p['period_end']:
+        # The cover names its own period; a date read off the link or the
+        # row (often a comparative or a posting date) yields to it.
         fd.period_end, fd.period_end_inferred = p['period_end'], False
         changed += ['period_end', 'period_end_inferred']
     quarter_fits_kind = (p['fiscal_quarter'] == 4) == (fd.doc_kind in ANNUAL_CALENDAR_KINDS)
@@ -760,7 +762,8 @@ def _learn_period_from_text(fd, chunks) -> None:
         logger.info(f"[FIN-FINALIZE] Document {fd.document_id}: period read from the text "
                     f"({', '.join(changed)}): {fd.period_label} {fd.period_end}")
     if (state is not None and not state.fiscal_year_end_month
-            and fd.doc_kind in ANNUAL_CALENDAR_KINDS and fd.period_end):
+            and fd.doc_kind in ANNUAL_CALENDAR_KINDS and fd.period_end
+            and p['fiscal_quarter'] == 4 and fd.period_end == p['period_end']):
         state.fiscal_year_end_month = fd.period_end.month
         state.fiscal_year_end_day = fd.period_end.day
         state.save(update_fields=['fiscal_year_end_month', 'fiscal_year_end_day', 'updated_at'])
@@ -980,13 +983,22 @@ def requeue_financial_document(fd, user=None) -> Dict:
 
 
 def reject_financial_document(fd, reason: str = '', user=None) -> Dict:
-    """Superuser rejection: cancel a pending job; never auto-queue again."""
+    """
+    Superuser rejection: cancel a pending job; never auto-queue again. A
+    processed filing is torn down the way the audit does it — Document,
+    chunks and vectors go if they are ours — so a rejected PDF is no longer
+    searchable by the assistant.
+    """
+    who = getattr(user, 'username', 'admin')
+    reason = (reason or 'rejected by a superuser')[:500]
     job = fd.processing_job
     if job is not None and job.status == 'pending':
         job.status = 'cancelled'
-        job.error_message = f"Rejected by {getattr(user, 'username', 'admin')}: {reason}"[:2000]
+        job.error_message = f"Rejected by {who}: {reason}"[:2000]
         job.save(update_fields=['status', 'error_message'])
+    if fd.document_id:
+        _revert_document(fd, f'was rejected by {who}: {reason}', _chroma_collection())
     fd.status = 'rejected'
-    fd.error_message = reason or 'rejected by a superuser'
+    fd.error_message = reason
     fd.save(update_fields=['status', 'error_message', 'updated_at'])
     return {'status': fd.status}

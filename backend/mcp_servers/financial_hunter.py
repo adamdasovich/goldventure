@@ -295,13 +295,20 @@ def month_end(y: int, m: int) -> date:
     return date(y, m, calendar.monthrange(y, m)[1])
 
 
+# A filing posted this soon after a quarter-end cannot be for that quarter.
+# Fast filers do post interims within four weeks (Blackrock Silver's Q2 MD&A
+# went up 28 days after August 31), so the floor is two weeks: enough to send
+# an annual MD&A posted on April 5 back to December 31 rather than March 31.
+MIN_DAYS_AFTER_PERIOD_END = 14
+
+
 def last_quarter_end_before(day: date, fye_month: int) -> date:
-    """The latest fiscal quarter-end strictly before `day`."""
+    """The latest fiscal quarter-end at least MIN_DAYS_AFTER_PERIOD_END before `day`."""
     quarter_months = {(fye_month + 3 * k - 1) % 12 + 1 for k in range(4)}
     y, m = day.year, day.month
-    for _ in range(13):
+    for _ in range(14):
         candidate = month_end(y, m)
-        if m in quarter_months and candidate < day:
+        if m in quarter_months and (day - candidate).days >= MIN_DAYS_AFTER_PERIOD_END:
             return candidate
         m -= 1
         if m == 0:
@@ -346,14 +353,14 @@ def _period_signals(text: str) -> Dict:
         return after is None or period_end is None or after == period_end
 
     months_ended = None
-    m = _MONTHS_ENDED.search(lowered)
-    if m and _phrase_applies(m):
+    m = next((m for m in _MONTHS_ENDED.finditer(lowered) if _phrase_applies(m)), None)
+    if m:
         token = m.group(1)
         months_ended = _WORD_TO_INT.get(token) or int(token)
         sig['reasons'].append(f'{months_ended} months ended')
     else:
-        y = _YEAR_ENDED.search(lowered)
-        if y and _phrase_applies(y):
+        y = next((y for y in _YEAR_ENDED.finditer(lowered) if _phrase_applies(y)), None)
+        if y:
             months_ended = 12
             sig['reasons'].append('year ended')
     if period_end:
