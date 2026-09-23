@@ -207,6 +207,23 @@ ANTHROPIC_API_KEY = os.getenv('ANTHROPIC_API_KEY', '')
 # Voyage AI API Key (for fast embeddings)
 VOYAGE_API_KEY = os.getenv('VOYAGE_API_KEY', '')
 
+# TypeSafe / Jev: a "System One" decision model that answers typed yes/no,
+# choice and score questions with calibrated probabilities (core/jev.py).
+# Optional. With no key every caller takes its keyword path unchanged.
+# TYPESAFE_BASE_URL=https://openrouter.ai/api routes through OpenRouter with an
+# OpenRouter key (sk-or-...); empty means api.typesafe.ai with a TypeSafe key.
+TYPESAFE_API_KEY = os.getenv('TYPESAFE_API_KEY', '')
+TYPESAFE_BASE_URL = os.getenv('TYPESAFE_BASE_URL', '')
+JEV = {
+    'ENABLED': os.getenv('JEV_ENABLED', 'true').strip().lower() not in ('0', 'false', 'no', 'off'),
+    'MODEL': os.getenv('JEV_MODEL', 'jev-latest'),
+    'TIMEOUT': float(os.getenv('JEV_TIMEOUT', '10')),
+    # Financing-flag thresholds on the is_financing probability
+    # (core/financing_decisions.py). Tune with `manage.py jev_financing_replay`.
+    'FINANCING_FLAG_THRESHOLD': float(os.getenv('JEV_FINANCING_FLAG_THRESHOLD', '0.60')),
+    'FINANCING_SUPPRESS_THRESHOLD': float(os.getenv('JEV_FINANCING_SUPPRESS_THRESHOLD', '0.20')),
+}
+
 # Alpha Vantage API Key
 ALPHA_VANTAGE_API_KEY = os.getenv('ALPHA_VANTAGE_API_KEY', '')
 

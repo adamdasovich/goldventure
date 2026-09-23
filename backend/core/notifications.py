@@ -154,6 +154,28 @@ def send_financing_flag_notification(flag, company, news_release):
     """
     subject = f'🚩 Financing Alert: {company.name} - News Release Flagged'
 
+    # Jev verdict line, when the decision model ran on this release
+    jev_line = ''
+    if getattr(flag, 'jev_probability', None) is not None:
+        kind = (flag.jev_financing_type or '').replace('_', ' ')
+        stage = getattr(flag, 'jev_stage', '') or ''
+        text = f'{flag.jev_probability:.0%} likely a financing'
+        if kind and kind != 'none':
+            text += f', reads as {kind}'
+        if stage == 'new':
+            text += ', a new announcement'
+        elif stage == 'update':
+            text += ', an update on a round announced earlier'
+            try:
+                from core.financing_decisions import recent_financing
+                existing = recent_financing(company, news_release.release_date)
+            except Exception:  # noqa: BLE001 - the email must go out regardless
+                existing = None
+            if existing is not None:
+                amount = f'${existing.amount_raised_usd:,.0f}' if existing.amount_raised_usd else 'amount not set'
+                text += f' (on file: {existing.announced_date}, {amount})'
+        jev_line = f'<p style="margin: 0 0 10px 0; color: #856404;"><strong>Jev:</strong> {text}</p>'
+
     # Email content
     html_message = f"""
     <html>
@@ -171,6 +193,7 @@ def send_financing_flag_notification(flag, company, news_release):
                 </div>
 
                 <div style="margin: 20px 0;">
+                    {jev_line}
                     <p style="margin: 0 0 10px 0; color: #856404;"><strong>Detected Keywords:</strong></p>
                     <div style="display: flex; flex-wrap: wrap; gap: 8px;">
                         {''.join([f'<span style="display: inline-block; padding: 4px 12px; background-color: #D4AF37; color: white; border-radius: 4px; font-size: 14px; margin-right: 8px; margin-bottom: 8px;">{kw}</span>' for kw in flag.detected_keywords])}
@@ -185,7 +208,7 @@ def send_financing_flag_notification(flag, company, news_release):
                 </div>
 
                 <p style="color: #666; font-size: 14px; margin-top: 20px;">
-                    This news release was automatically flagged by the financing detection system based on keywords in the title.
+                    This news release was automatically flagged by the financing detection system based on the title{' and the Jev decision model' if jev_line else ''}.
                     Please review and confirm if this represents an actual financing announcement.
                 </p>
 

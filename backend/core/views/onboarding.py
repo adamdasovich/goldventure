@@ -928,6 +928,14 @@ def _create_financing_flag(company, news_url, news_title, pub_date):
     if not detected:
         return
 
+    # Same decision as the scrape tasks: Jev's verdict with the keyword hit as
+    # the second signal, keyword-only when Jev is unavailable.
+    from core.financing_decisions import assess, decide, flag_defaults
+    assessment = assess(title=news_title, company_name=company.name)
+    should_flag, source, _reason = decide(assessment, detected)
+    if not should_flag:
+        return
+
     news_release, _ = NewsRelease.upsert_from_scrape(
         company=company, url=news_url,
         defaults={'title': news_title, 'release_date': pub_date, 'is_material': True},
@@ -936,7 +944,7 @@ def _create_financing_flag(company, news_url, news_title, pub_date):
     )
     NewsReleaseFlag.objects.get_or_create(
         news_release=news_release,
-        defaults={'detected_keywords': detected, 'status': 'pending'}
+        defaults=flag_defaults(assessment, detected, source),
     )
 
 

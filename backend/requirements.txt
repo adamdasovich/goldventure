@@ -15,6 +15,7 @@ djangorestframework-simplejwt==5.3.1
 # AUDIT 2026-03-30: anthropic 0.18.1 is very old (current: 0.42+), upgrade recommended
 anthropic==0.18.1
 voyageai>=0.2.0
+typesafe-sdk==0.7.1   # Jev decision model (core/jev.py); Python 3.10+
 
 # Vector Database & Embeddings
 chromadb>=0.4.0

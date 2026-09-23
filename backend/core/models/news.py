@@ -649,7 +649,32 @@ class NewsReleaseFlag(models.Model):
         default=list,
         help_text="List of financing keywords that triggered the flag"
     )
-    
+
+    # Jev decision-model verdict (core/financing_decisions.py). Null / '' on
+    # flags created before 2026-09-23 or while Jev was unavailable.
+    DETECTION_SOURCES = [
+        ('keywords', 'Keywords'),
+        ('jev', 'Jev'),
+        ('both', 'Keywords + Jev'),
+    ]
+    detection_source = models.CharField(
+        max_length=10, choices=DETECTION_SOURCES, default='keywords',
+        help_text='What produced the flag: the title keyword list, the Jev decision model, or both',
+    )
+    jev_probability = models.FloatField(
+        null=True, blank=True,
+        help_text="Jev's probability (0-1) that the release announces a financing; null when Jev did not run",
+    )
+    jev_financing_type = models.CharField(max_length=30, blank=True, default='')
+    jev_stage = models.CharField(
+        max_length=10, blank=True, default='',
+        help_text="'new' announcement, 'update' on a round announced earlier, or 'none'",
+    )
+    jev_model = models.CharField(
+        max_length=60, blank=True, default='',
+        help_text='Versioned model id the API reported, for calibration across releases',
+    )
+
     # Review workflow
     status = models.CharField(
         max_length=30,

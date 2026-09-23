@@ -1,0 +1,199 @@
+"""
+Financing detection for news releases, decided by Jev with the keyword list
+as a second signal.
+
+Before 2026-09-23 a release was flagged for review when its title contained
+one of eleven substrings ('warrant', 'offering', 'subscription', ...), with no
+word boundaries. Of the 946 flags reviewed by then, 557 were dismissed as false
+positives, and titles such as "Closes First Tranche" or "Completes $3M
+Placement" were never flagged at all because no listed keyword appears in them.
+
+Now every new release inside the flag window is put to Jev (a title-only call
+is ~150 tokens, a fraction of a hundredth of a cent) and the flag decision in
+``decide()`` combines the probability with the keyword hit:
+
+    p >= FINANCING_FLAG_THRESHOLD          flag, keywords or not
+    keyword hit and p >= SUPPRESS          flag (Jev unsure, the keyword stands)
+    keyword hit and p <  SUPPRESS          log only, no flag, no email
+    Jev unavailable                        keyword path exactly as before
+
+Both thresholds live in settings.JEV so they can be tuned from the replay
+command (``manage.py jev_financing_replay``) without a code change.
+"""
+from dataclasses import dataclass
+from typing import Optional
+
+from django.conf import settings
+
+from core import jev
+
+# Body text is optional (the daily scrape only has the title at flag time) and
+# capped so the state stays well inside the 32k-token limit.
+MAX_BODY_CHARS = 8000
+
+FINANCING_TYPES = {
+    'private_placement': 'A brokered or non-brokered private placement of shares, units or subscription receipts.',
+    'bought_deal': 'An underwritten bought deal or overnight marketed offering.',
+    'public_offering': 'A prospectus offering, shelf offering, registered direct offering or at-the-market program.',
+    'flow_through': 'A flow-through or charity flow-through share financing.',
+    'debt': 'A loan, credit facility, convertible debenture, note or bridge financing.',
+    'royalty_or_stream': 'Sale of a royalty or metal stream, or a streaming or prepayment deal, in exchange for cash.',
+    'strategic_investment': 'An equity investment in the company by another mining company or a strategic partner.',
+    'warrant_exercise': 'Cash received from the exercise of warrants or options, including a warrant exercise incentive program.',
+    'none': 'No financing is announced, or the financing is of a kind not listed.',
+}
+
+# Warrant exercises count: the review queue confirmed every one of them as a
+# financing (they bring cash into the treasury and get a Financing record).
+# The 2026-09-23 replay with them excluded scored all 24 of them below 0.15.
+IS_FINANCING_INSTRUCTIONS = (
+    "Does `headline` (together with `body` when present) announce that `company` is receiving capital? "
+    "Receiving capital means a private placement, bought deal, public or unit offering, flow-through "
+    "share financing, convertible debenture, loan, bridge or credit facility, sale of a royalty or "
+    "stream for cash, a strategic equity investment by another company, or cash proceeds received "
+    "from the exercise of warrants or options. Announcing, upsizing, pricing, amending, extending or "
+    "closing such a financing, or closing a tranche of one, all count as yes. "
+    "The following are NOT receiving capital: warrant expiry, repricing or extension with no proceeds, "
+    "stock option grants, dividends, share consolidations, drilling or assay results, resource or "
+    "reserve estimates, technical reports, property acquisitions paid in shares, management or "
+    "director appointments, listing or quotation approvals, and annual or quarterly financial results."
+)
+
+FINANCING_TYPE_INSTRUCTIONS = (
+    "Which kind of financing does `headline` (together with `body` when present) announce? "
+    "Choose `none` when no financing is announced."
+)
+
+# Of the 557 flags dismissed by 2026-09-23, 352 had a confirmed financing for
+# the same company within 120 days: upsizes, tranche closings, final closings,
+# extensions and finder's-fee disclosures on a round already in the database.
+# The stage lets the reviewer (and later the code) tell a new round from an
+# update on one; the Financing table says whether that round is on file.
+FINANCING_STAGES = {
+    'new': 'The first announcement of a financing: the company announces, launches, arranges or proposes it.',
+    'update': 'A later step of a financing announced earlier: upsizing, repricing, amending, extending, '
+              'pricing, closing a tranche, final closing, receipt of proceeds, or finder\'s fee disclosure.',
+    'none': 'No financing is involved.',
+}
+
+FINANCING_STAGE_INSTRUCTIONS = (
+    "Is `headline` (together with `body` when present) the first announcement of a financing, or a "
+    "later update on a financing that was announced earlier? Choose `none` when no financing is involved."
+)
+
+
+def questions():
+    """Fresh question objects each call; the SDK types are cheap to build."""
+    from typesafe_sdk import Choice, Noul
+    return {
+        'is_financing': Noul(instructions=IS_FINANCING_INSTRUCTIONS),
+        'financing_type': Choice(instructions=FINANCING_TYPE_INSTRUCTIONS, criteria=dict(FINANCING_TYPES)),
+        'stage': Choice(instructions=FINANCING_STAGE_INSTRUCTIONS, criteria=dict(FINANCING_STAGES)),
+    }
+
+
+def build_state(title: str, body: str = '', company_name: str = '') -> dict:
+    state = {'company': (company_name or '').strip() or 'the company', 'headline': (title or '').strip()}
+    body = (body or '').strip()
+    if body:
+        state['body'] = body[:MAX_BODY_CHARS]
+    return state
+
+
+@dataclass
+class FinancingAssessment:
+    probability: float          # is_financing Noul, 0..1
+    financing_type: str         # key of FINANCING_TYPES
+    type_confidence: float      # peakedness of the Choice distribution, 0..1
+    model: str                  # versioned model id the API reported
+    input_tokens: int
+    stage: str = 'none'         # key of FINANCING_STAGES
+    stage_confidence: float = 0.0
+
+
+def assess(title: str, body: str = '', company_name: str = '') -> Optional[FinancingAssessment]:
+    """Ask Jev about one release. None when Jev is off or the call failed."""
+    if not (title or '').strip():
+        return None
+    response = jev.ask(build_state(title, body, company_name), questions(), purpose='financing')
+    if response is None:
+        return None
+    try:
+        noul = response.answers['is_financing']
+        choice = response.answers['financing_type']
+        stage = response.answers['stage']
+        return FinancingAssessment(
+            probability=float(noul.noul),
+            financing_type=str(choice.choice),
+            type_confidence=float(choice.confidence),
+            model=str(response.model),
+            input_tokens=int(getattr(response.usage, 'input_tokens', 0) or 0),
+            stage=str(stage.choice),
+            stage_confidence=float(stage.confidence),
+        )
+    except (KeyError, AttributeError, TypeError, ValueError) as exc:
+        jev.logger.warning("Jev financing answer unreadable: %s: %s", type(exc).__name__, exc)
+        return None
+
+
+def thresholds() -> tuple[float, float]:
+    conf = getattr(settings, 'JEV', {})
+    return (
+        float(conf.get('FINANCING_FLAG_THRESHOLD', 0.60)),
+        float(conf.get('FINANCING_SUPPRESS_THRESHOLD', 0.20)),
+    )
+
+
+def decide(assessment: Optional[FinancingAssessment], keywords: list) -> tuple[bool, str, str]:
+    """
+    (should_flag, detection_source, reason).
+
+    detection_source is what NewsReleaseFlag.detection_source stores:
+    'keywords' (Jev absent or unsure), 'jev' (no keyword hit), 'both'.
+    """
+    has_keywords = bool(keywords)
+    if assessment is None:
+        return (has_keywords, 'keywords', 'jev unavailable' if has_keywords else 'no keywords')
+
+    flag_at, suppress_below = thresholds()
+    p = assessment.probability
+    if p >= flag_at:
+        return (True, 'both' if has_keywords else 'jev', f'p={p:.2f} >= {flag_at:.2f}')
+    if has_keywords:
+        if p >= suppress_below:
+            return (True, 'keywords', f'keyword hit, p={p:.2f} unsure')
+        return (False, 'keywords', f'keyword hit suppressed, p={p:.2f} < {suppress_below:.2f}')
+    return (False, 'jev', f'p={p:.2f}')
+
+
+def flag_defaults(assessment: Optional[FinancingAssessment], keywords: list, source: str) -> dict:
+    """Defaults dict for NewsReleaseFlag.objects.get_or_create."""
+    defaults = {
+        'detected_keywords': list(keywords),
+        'status': 'pending',
+        'detection_source': source,
+    }
+    if assessment is not None:
+        defaults.update({
+            'jev_probability': round(assessment.probability, 4),
+            'jev_financing_type': assessment.financing_type,
+            'jev_stage': assessment.stage,
+            'jev_model': assessment.model[:60],
+        })
+    return defaults
+
+
+def recent_financing(company, release_date, days: int = 120):
+    """
+    The company's most recent Financing announced within `days` before the
+    release (or up to 14 days after, for closings recorded ahead of the
+    scrape). None when there is none. What a 'update' stage is an update on.
+    """
+    from datetime import timedelta
+    from core.models import Financing
+    if not release_date:
+        return None
+    return (Financing.objects
+            .filter(company=company, is_deleted=False,
+                    announced_date__range=(release_date - timedelta(days=days), release_date + timedelta(days=14)))
+            .order_by('-announced_date').first())

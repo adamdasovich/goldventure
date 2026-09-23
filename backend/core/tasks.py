@@ -236,6 +236,71 @@ def _maybe_flag_report(news_release_obj, company, title, url, release_date, is_n
         logger.info(f"   Flagged technical-report news: {title[:60]}...")
         logger.info(f"     Keywords: {', '.join(detected)}")
 
+
+def _maybe_flag_financing(news_release_obj, company, title, url, release_date, is_new_company):
+    """
+    Flag a newly created news release for financing review.
+
+    Every release inside the flag window is put to the Jev decision model
+    (core/financing_decisions.py) with the title keyword hit as a second
+    signal; `decide()` owns the threshold logic and the fallback to the
+    keyword path when Jev is unavailable. Age and dismissed-similarity checks
+    run first so no call is spent on a release that could never be flagged.
+    Returns the NewsReleaseFlag, or None.
+    """
+    from datetime import timedelta
+    from core.models import NewsReleaseFlag, DismissedNewsURL
+    from core.financing_decisions import assess, decide, flag_defaults
+
+    if not release_date:
+        return None
+
+    title_lower = (title or '').lower()
+    detected_keywords = [kw for kw in ALL_FINANCING_KEYWORDS if kw in title_lower]
+
+    # For NEW companies (onboarding): 90-day rule to show recent financing
+    # history. For EXISTING companies: 7-day rule so old news is not re-flagged.
+    cutoff_days = NEWS_FLAG_DAYS_ONBOARDING if is_new_company else NEWS_FLAG_DAYS_DAILY
+    cutoff_date = timezone.localtime().date() - timedelta(days=cutoff_days)
+    if release_date < cutoff_date:
+        if detected_keywords:
+            logger.info(f"  [SKIP] Old news (not flagging): {title[:50]}... (date: {release_date})")
+        return None
+
+    is_similar, _matched = DismissedNewsURL.is_similar_to_dismissed(
+        company=company,
+        url=url,
+        title=title,
+        similarity_threshold=NEWS_SIMILARITY_THRESHOLD,
+    )
+    if is_similar:
+        logger.info(f"  [SKIP] Similar to previously dismissed: {title[:50]}...")
+        return None
+
+    assessment = assess(title=title, company_name=company.name)
+    should_flag, source, reason = decide(assessment, detected_keywords)
+    if not should_flag:
+        if detected_keywords:
+            logger.info(f"  [SKIP financing] {reason}: {title[:60]}...")
+        return None
+
+    flag, flag_created = NewsReleaseFlag.objects.get_or_create(
+        news_release=news_release_obj,
+        defaults=flag_defaults(assessment, detected_keywords, source),
+    )
+    if not flag_created:
+        return flag
+
+    logger.info(f"   Flagged financing-related news ({source}, {reason}): {title[:60]}...")
+    if detected_keywords:
+        logger.info(f"     Keywords: {', '.join(detected_keywords)}")
+    try:
+        from core.notifications import send_financing_flag_notification
+        send_financing_flag_notification(flag, company, news_release_obj)
+    except Exception as e:
+        logger.warning(f"Notification error: {str(e)}")
+    return flag
+
 # News scraping configuration
 NEWS_SCRAPE_MONTHS_ONBOARDING = 48  # Months to look back for new companies
 NEWS_SCRAPE_MONTHS_DAILY = 3  # Months to look back for daily scrapes
@@ -681,55 +746,19 @@ def scrape_company_news_task(self, company_id):
                 except Exception as e:
                     logger.warning(f"Report-flag detection error for {title[:50]}: {e}")
 
-                # FINANCING DETECTION: Check for financing keywords in title
-                # Uses centralized constants from top of file
-                title_lower = title.lower()
-                detected_keywords = [kw for kw in ALL_FINANCING_KEYWORDS if kw in title_lower]
-
-                # If financing keywords detected, create flag for superuser review
-                # For NEW companies (onboarding): use 90-day rule to show recent financing history
-                # For EXISTING companies: use 7-day rule to avoid re-flagging old news daily
-                if detected_keywords and release_date:
-                    from core.models import NewsReleaseFlag, DismissedNewsURL
-                    from datetime import timedelta
-
-                    # Use different cutoff based on whether this is a new company
-                    cutoff_days = NEWS_FLAG_DAYS_ONBOARDING if is_new_company else NEWS_FLAG_DAYS_DAILY
-                    cutoff_date = timezone.localtime().date() - timedelta(days=cutoff_days)
-                    if release_date < cutoff_date:
-                        logger.info(f"  [SKIP] Old news (not flagging): {title[:50]}... (date: {release_date})")
-                        continue
-
-                    # Check if URL or title is similar to a previously dismissed news
-                    is_similar, matched_dismissed = DismissedNewsURL.is_similar_to_dismissed(
+                # FINANCING DETECTION: Jev decision model + title keywords,
+                # see _maybe_flag_financing / core/financing_decisions.py
+                try:
+                    _maybe_flag_financing(
+                        news_release_obj=obj,
                         company=company,
-                        url=url,
                         title=title,
-                        similarity_threshold=NEWS_SIMILARITY_THRESHOLD
+                        url=url,
+                        release_date=release_date,
+                        is_new_company=is_new_company,
                     )
-                    if is_similar:
-                        logger.info(f"  [SKIP] Similar to previously dismissed: {title[:50]}...")
-                        continue
-
-                    # Only create flag if one doesn't already exist
-                    flag, flag_created = NewsReleaseFlag.objects.get_or_create(
-                        news_release=obj,
-                        defaults={
-                            'detected_keywords': detected_keywords,
-                            'status': 'pending'
-                        }
-                    )
-
-                    logger.info(f"   Flagged financing-related news: {title[:60]}...")
-                    logger.info(f"     Keywords: {', '.join(detected_keywords)}")
-
-                    # Send email notification for new flags only
-                    if flag_created:
-                        try:
-                            from core.notifications import send_financing_flag_notification
-                            send_financing_flag_notification(flag, company, obj)
-                        except Exception as e:
-                            logger.warning(f"Failed to send financing flag notification: {str(e)}")
+                except Exception as e:
+                    logger.warning(f"Financing-flag detection error for {title[:50]}: {e}")
 
             else:
                 updated_count += 1
@@ -1277,45 +1306,19 @@ def scrape_single_company_news_task(self, company_id: int):
                 except Exception as e:
                     logger.warning(f"Report-flag detection error for {title[:50]}: {e}")
 
-                # Check for financing keywords and flag
-                # Uses centralized constants from top of file (ALL_FINANCING_KEYWORDS)
-                title_lower = title.lower()
-                detected_keywords = [kw for kw in ALL_FINANCING_KEYWORDS if kw in title_lower]
-
-                # Only flag recent news (within NEWS_FLAG_DAYS_DAILY) - older news is not actionable
-                if detected_keywords and release_date:
-                    from core.models import NewsReleaseFlag, DismissedNewsURL
-                    from datetime import timedelta
-
-                    # Only flag news releases within the configured days
-                    cutoff_date = timezone.localtime().date() - timedelta(days=NEWS_FLAG_DAYS_DAILY)
-                    if release_date < cutoff_date:
-                        logger.info(f"  [SKIP] Old news (not flagging): {title[:50]}...")
-                    else:
-                        # Check if URL or title is similar to previously dismissed - never re-flag
-                        is_similar, matched_dismissed = DismissedNewsURL.is_similar_to_dismissed(
-                            company=company,
-                            url=url,
-                            title=title,
-                            similarity_threshold=NEWS_SIMILARITY_THRESHOLD
-                        )
-                        if is_similar:
-                            logger.info(f"  [SKIP] Similar to dismissed: {title[:50]}...")
-                        else:
-                            flag, flag_created = NewsReleaseFlag.objects.get_or_create(
-                                news_release=obj,
-                                defaults={
-                                    'detected_keywords': detected_keywords,
-                                    'status': 'pending'
-                                }
-                            )
-                            if flag_created:
-                                logger.info(f"  [FLAG] Flagged: {title[:50]}...")
-                                try:
-                                    from core.notifications import send_financing_flag_notification
-                                    send_financing_flag_notification(flag, company, obj)
-                                except Exception as e:
-                                    logger.warning(f"Notification error: {str(e)}")
+                # FINANCING DETECTION: Jev decision model + title keywords,
+                # see _maybe_flag_financing / core/financing_decisions.py
+                try:
+                    _maybe_flag_financing(
+                        news_release_obj=obj,
+                        company=company,
+                        title=title,
+                        url=url,
+                        release_date=release_date,
+                        is_new_company=False,
+                    )
+                except Exception as e:
+                    logger.warning(f"Financing-flag detection error for {title[:50]}: {e}")
             else:
                 updated_count += 1
 

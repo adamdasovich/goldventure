@@ -1478,8 +1478,9 @@ class NormalizeExchangeTests(TestCase):
 # ONBOARDING HELPER TESTS
 # ============================================================================
 
+@override_settings(TYPESAFE_API_KEY='')
 class CreateFinancingFlagTests(TestCase):
-    """Tests for _create_financing_flag helper."""
+    """Tests for _create_financing_flag helper (Jev off: keyword path)."""
 
     def test_no_flag_without_keywords(self):
         from core.views.onboarding import _create_financing_flag
@@ -1568,3 +1569,72 @@ class WebSocketRateLimitTests(TestCase):
             return await _cache_rate_limit(user_id=998, scope='test_block', limit=10)
 
         self.assertFalse(asyncio.run(exercise()))
+
+
+class FinancingDecisionTests(TestCase):
+    """core/financing_decisions.decide(): thresholds combine Jev with keywords."""
+
+    def _a(self, p, kind='private_placement'):
+        from core.financing_decisions import FinancingAssessment
+        return FinancingAssessment(probability=p, financing_type=kind, type_confidence=0.9,
+                                   model='typesafe/jev-1.13-test', input_tokens=120)
+
+    @override_settings(JEV={'FINANCING_FLAG_THRESHOLD': 0.6, 'FINANCING_SUPPRESS_THRESHOLD': 0.2})
+    def test_jev_unavailable_falls_back_to_keywords(self):
+        from core.financing_decisions import decide
+        self.assertEqual(decide(None, ['offering'])[:2], (True, 'keywords'))
+        self.assertEqual(decide(None, [])[:2], (False, 'keywords'))
+
+    @override_settings(JEV={'FINANCING_FLAG_THRESHOLD': 0.6, 'FINANCING_SUPPRESS_THRESHOLD': 0.2})
+    def test_high_probability_flags_without_keywords(self):
+        from core.financing_decisions import decide
+        self.assertEqual(decide(self._a(0.95), [])[:2], (True, 'jev'))
+        self.assertEqual(decide(self._a(0.95), ['financing'])[:2], (True, 'both'))
+
+    @override_settings(JEV={'FINANCING_FLAG_THRESHOLD': 0.6, 'FINANCING_SUPPRESS_THRESHOLD': 0.2})
+    def test_keyword_hit_kept_when_jev_unsure_suppressed_when_jev_sure(self):
+        from core.financing_decisions import decide
+        self.assertEqual(decide(self._a(0.4), ['warrant'])[:2], (True, 'keywords'))
+        should_flag, source, reason = decide(self._a(0.05), ['warrant'])
+        self.assertFalse(should_flag)
+        self.assertIn('suppressed', reason)
+
+    @override_settings(JEV={'FINANCING_FLAG_THRESHOLD': 0.6, 'FINANCING_SUPPRESS_THRESHOLD': 0.2})
+    def test_low_probability_no_keywords_no_flag(self):
+        from core.financing_decisions import decide
+        self.assertFalse(decide(self._a(0.3), [])[0])
+
+    def test_flag_defaults_carry_jev_verdict(self):
+        from core.financing_decisions import flag_defaults
+        d = flag_defaults(self._a(0.8765, 'bought_deal'), ['bought deal'], 'both')
+        self.assertEqual(d['detection_source'], 'both')
+        self.assertEqual(d['jev_probability'], 0.8765)
+        self.assertEqual(d['jev_financing_type'], 'bought_deal')
+        self.assertEqual(d['jev_stage'], 'none')
+        self.assertEqual(d['status'], 'pending')
+        self.assertNotIn('jev_probability', flag_defaults(None, ['offering'], 'keywords'))
+
+    def test_build_state_omits_empty_body_and_caps_it(self):
+        from core.financing_decisions import build_state, MAX_BODY_CHARS
+        self.assertEqual(build_state('  Closes Placement ', '', 'Aurora Gold'),
+                         {'company': 'Aurora Gold', 'headline': 'Closes Placement'})
+        state = build_state('T', 'x' * (MAX_BODY_CHARS + 50), '')
+        self.assertEqual(len(state['body']), MAX_BODY_CHARS)
+        self.assertEqual(state['company'], 'the company')
+
+    @override_settings(TYPESAFE_API_KEY='')
+    def test_assess_returns_none_when_jev_disabled(self):
+        from core.financing_decisions import assess
+        self.assertIsNone(assess('Announces Private Placement', company_name='X'))
+
+    def test_assess_reads_sdk_answers(self):
+        from core.financing_decisions import assess
+        noul = MagicMock(noul=0.91)
+        choice = MagicMock(choice='flow_through', confidence=0.77)
+        stage = MagicMock(choice='new', confidence=0.85)
+        response = MagicMock(answers={'is_financing': noul, 'financing_type': choice, 'stage': stage},
+                             model='typesafe/jev-1.13-test', usage=MagicMock(input_tokens=133))
+        with patch('core.financing_decisions.jev.ask', return_value=response):
+            a = assess('Announces Flow-Through Financing', company_name='X')
+        self.assertEqual((a.probability, a.financing_type, a.type_confidence, a.input_tokens, a.stage),
+                         (0.91, 'flow_through', 0.77, 133, 'new'))

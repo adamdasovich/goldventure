@@ -48,6 +48,7 @@ _SCRUB_VIA_SETTINGS = (
     'STRIPE_PLATFORM_WEBHOOK_SECRET',
     'ANTHROPIC_API_KEY',              # core/claude_validator.py reads settings first
     'VOYAGE_API_KEY',                 # mcp_servers/embeddings.py._voyage_api_key()
+    'TYPESAFE_API_KEY',               # core/jev.py builds the client from settings
     'EMAIL_HOST_PASSWORD',            # core/email_service.py reads settings first
     'AWS_ACCESS_KEY_ID',
     'AWS_SECRET_ACCESS_KEY',
