@@ -360,13 +360,15 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
 
     @staticmethod
     def _latest_doc(obj, doc_type):
+        # is_latest decides: update_document_link sets it on the link an
+        # editor chose and clears it on every other row of that type, so the
+        # chosen link wins regardless of dates. Scraped rows all default to
+        # True, so among themselves the date keys still decide.
         # nulls_last: Postgres puts NULL first on '-year', so an undated
-        # scraped document was outranking every dated one. publication_date
-        # comes first: the scraper never fills it, a link entered by hand on
-        # the company page (update_document_link) is dated that day, and it
-        # must keep winning over whatever the next crawl adds.
+        # scraped document was outranking every dated one.
         from django.db.models import F
         return obj.scraped_documents.filter(document_type=doc_type).order_by(
+            '-is_latest',
             F('publication_date').desc(nulls_last=True),
             F('year').desc(nulls_last=True), '-created_at'
         ).first()

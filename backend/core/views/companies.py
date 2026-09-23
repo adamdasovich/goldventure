@@ -297,10 +297,12 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         {"document_type": "presentation" | "fact_sheet", "url": "https://..."}
 
         Same editors as update_description: superusers and approved
-        representatives of a subscribed company. The header reads the newest
-        CompanyDocument of each type, so the link is stored as one, dated
-        today: a hand-entered link then outranks anything the scraper found
-        or finds later, until a newer dated document turns up.
+        representatives of a subscribed company. The header shows the
+        CompanyDocument of each type with is_latest set (ties broken by
+        date), so the link is stored as one with is_latest=True and every
+        other row of that type cleared. The lookup is by URL AND type: the
+        same URL may legitimately be filed under another type (a technical
+        report pasted as the fact sheet), and that row must be left alone.
         """
         from django.core.validators import URLValidator
         from django.core.exceptions import ValidationError
@@ -358,19 +360,26 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             return Response({'error': f'URL rejected: {reason}'}, status=status.HTTP_400_BAD_REQUEST)
 
         today = timezone.localdate()
-        CompanyDocument.objects.filter(
-            company=company, document_type=document_type
-        ).update(is_latest=False)
-        CompanyDocument.objects.update_or_create(
-            company=company, source_url=url,
-            defaults={
-                'document_type': document_type,
-                'title': f'{company.name} {labels[document_type]}',
-                'publication_date': today,
-                'year': today.year,
-                'is_latest': True,
-            }
-        )
+        rows = CompanyDocument.objects.filter(company=company, document_type=document_type)
+        rows.update(is_latest=False)
+        # No unique constraint on (company, source_url), so a scraped
+        # duplicate must not turn into MultipleObjectsReturned here.
+        doc = rows.filter(source_url=url).order_by('-created_at').first()
+        if doc is None:
+            CompanyDocument.objects.create(
+                company=company,
+                document_type=document_type,
+                source_url=url,
+                title=f'{company.name} {labels[document_type]}',
+                publication_date=today,
+                year=today.year,
+                is_latest=True,
+            )
+        else:
+            doc.publication_date = today
+            doc.year = today.year
+            doc.is_latest = True
+            doc.save(update_fields=['publication_date', 'year', 'is_latest', 'updated_at'])
 
         return Response({
             'success': True,
