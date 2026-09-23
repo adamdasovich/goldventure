@@ -180,6 +180,8 @@ _DATE_ISO = re.compile(r'(?<!\d)((?:19|20)\d{2})[._-]?(0[1-9]|1[0-2])[._-]?(0[1-
 _DATE_DMY_SHORT = re.compile(
     rf'(?<!\d)(\d{{1,2}})[\s._-]*{_MONTH_NAME}[\s._-]*(\d{{2}})(?!\d)', re.IGNORECASE,
 )
+# "09292021" — eight digits, month first (North American filenames).
+_DATE_MDY_DIGITS = re.compile(r'(?<!\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])((?:19|20)\d{2})(?!\d)')
 
 # Canadian interims are titled for the quarter AND the year to date — "three
 # and six months ended June 30" is Q2 — so the number that names the period
@@ -266,6 +268,9 @@ def _dates_in(text: str):
     for m in _DATE_DMY_SHORT.finditer(text):
         found.append((m.start(), _plausible(_safe_date(
             2000 + int(m.group(3)), _MONTHS.get(m.group(2).lower(), 0), int(m.group(1))))))
+    for m in _DATE_MDY_DIGITS.finditer(text):
+        found.append((m.start(), _plausible(_safe_date(
+            int(m.group(3)), int(m.group(1)), int(m.group(2))))))
     return [d for _, d in sorted(found, key=lambda t: t[0]) if d]
 
 
@@ -324,22 +329,33 @@ def fiscal_position(period_end: date, fye_month: Optional[int]) -> Tuple[int, Op
 def _period_signals(text: str) -> Dict:
     """What one string says about the period, before any combination."""
     sig = {'period_end': None, 'quarter': None, 'year_from_quarter': None,
-           'fiscal_year_label': None, 'bare_year': None, 'posting_date': None, 'reasons': []}
+           'fiscal_year_label': None, 'bare_year': None, 'posting_date': None,
+           'distinct_quarters': 0, 'reasons': []}
     if not text:
         return sig
     lowered = text.lower()
 
+    period_end = parse_period_end(text)
+
+    # "three and six months ended June 30, 2026" names the period; "compared
+    # with the year ended December 31, 2025" further down is a comparative.
+    # A phrase counts only when the date right after it is the period end
+    # (or when it carries no date at all).
+    def _phrase_applies(match) -> bool:
+        after = parse_period_end(text[match.end():match.end() + 60])
+        return after is None or period_end is None or after == period_end
+
     months_ended = None
     m = _MONTHS_ENDED.search(lowered)
-    if m:
+    if m and _phrase_applies(m):
         token = m.group(1)
         months_ended = _WORD_TO_INT.get(token) or int(token)
         sig['reasons'].append(f'{months_ended} months ended')
-    elif _YEAR_ENDED.search(lowered):
-        months_ended = 12
-        sig['reasons'].append('year ended')
-
-    period_end = parse_period_end(text)
+    else:
+        y = _YEAR_ENDED.search(lowered)
+        if y and _phrase_applies(y):
+            months_ended = 12
+            sig['reasons'].append('year ended')
     if period_end:
         sig['period_end'] = period_end
         sig['reasons'].append(f'period end {period_end.isoformat()}')
@@ -349,6 +365,7 @@ def _period_signals(text: str) -> Dict:
     parsed = [_quarter_and_year(m) for m in _QUARTER.finditer(lowered)]
     parsed = [(q, y) for q, y in parsed if q]
     with_year = [(q, y) for q, y in parsed if y and _year_ok(y)]
+    sig['distinct_quarters'] = len({q for q, _ in parsed})
     if with_year:
         sig['quarter'], sig['year_from_quarter'] = with_year[0]
     elif parsed:
@@ -405,6 +422,11 @@ def parse_period(text: str, fye_month: Optional[int] = None,
 
     out['reasons'].extend(own['reasons'])
     period_end = pick('period_end')
+    # A row that names several quarters is the whole listing, not this
+    # link's row; its quarter label is noise.
+    if ctx['distinct_quarters'] > 1:
+        ctx['quarter'] = None
+        ctx['year_from_quarter'] = None
     quarter = pick('quarter')
     year_from_quarter = own['year_from_quarter'] if own['quarter'] else ctx['year_from_quarter']
     fiscal_year = pick('fiscal_year_label')

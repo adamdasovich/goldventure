@@ -12,6 +12,8 @@ Run on the server (the local venv is broken as of 2026-09-16):
 """
 
 from datetime import date
+
+NL = chr(10)
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -107,6 +109,24 @@ class PeriodParsingTests(SimpleTestCase):
                          (date(2019, 8, 31), 2, 2020, True))
         # Without a year-end nothing is inferred.
         self.assertIsNone(parse_period('mda20190928.pdf')['period_end'])
+
+    def test_listing_context_quarters_are_ignored(self):
+        v = classify_candidate('Financial Statement',
+                               'https://cdn.example.com/69f39950_Mar272020Financials.pdf',
+                               context='Financials | Q1 Financial Statement MD&A Q2 Financial Statement MD&A Q3',
+                               fye_month=2, fye_day=28)
+        self.assertEqual((v['period_end'], v['fiscal_quarter'], v['fiscal_year']),
+                         (date(2020, 2, 29), 4, 2020))
+        v = classify_candidate('Financial Statement', 'https://cdn.example.com/09292021blackrock-fs.pdf',
+                               context='Financials | Q1 Financial Statement MD&A Q2 Financial Statement',
+                               fye_month=2)
+        self.assertEqual((v['period_end'], v['fiscal_quarter']), (date(2021, 8, 31), 2))
+
+    def test_comparative_year_ended_is_not_the_period(self):
+        cover = ("This MD&A should be read with the interim financial statements for the financial "
+                 "period ended March 31, 2026, compared with the year ended December 31, 2025.")
+        p = parse_period(cover, fye_month=12)
+        self.assertEqual((p['period_end'], p['fiscal_quarter']), (date(2026, 3, 31), 1))
 
     def test_fs_with_periods_is_statements(self):
         v = classify_candidate('Q2 F.S.', 'https://x.com/2025MarFS.pdf', context='| Q2 MD&A Q2 F.S.', fye_month=9)
@@ -414,6 +434,18 @@ class SectionClassifierTests(SimpleTestCase):
         ]
         m = section_map(classify_chunks(chunks, 'interim_fs'))
         self.assertEqual([m[0], m[1], m[2]], ['balance_sheet', 'balance_sheet', 'income_statement'])
+
+    def test_cash_flow_table_under_a_continued_income_heading(self):
+        chunks = [
+            (0, '', '## Statements of Loss and Comprehensive Loss' + NL + '| Net loss | (900) |' + NL
+                    + '| Comprehensive loss | (900) |' + NL + '| Loss per share | (0.01) |'),
+            (1, '', '## Statements of Loss and Comprehensive Loss (continued)' + NL
+                    + '| Cash (used in) provided by: | |' + NL + '| Operating activities | (500) |' + NL
+                    + '| Investing activities | (100) |' + NL + '| Financing activities | 700 |' + NL
+                    + '| Net increase in cash | 100 |'),
+        ]
+        m = section_map(classify_chunks(chunks, 'interim_fs'))
+        self.assertEqual([m[0], m[1]], ['income_statement', 'cash_flow'])
 
     def test_prose_naming_a_statement_is_not_a_heading(self):
         self.assertIsNone(classify_heading(

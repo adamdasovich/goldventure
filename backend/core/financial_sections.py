@@ -339,7 +339,8 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
         # A '(continued)' heading is the chunker repeating the heading it
         # split under, not a section starting here; whatever the previous
         # chunk turned out to be governs this one too.
-        if found and found[0][2].lower().rstrip().endswith('(continued)') and current_type:
+        first_is_continued = bool(found and found[0][2].lower().rstrip().endswith('(continued)'))
+        if first_is_continued and current_type:
             found[0] = (found[0][0], current_type, current_heading)
 
         # What section does THIS chunk belong to?
@@ -366,7 +367,8 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
         # a balance sheet whose title was an image lands in the notice's
         # chunk, table and all.
         opens_with_heading = bool(found and found[0][0] <= early_cut
-                                  and found[0][1] not in ('auditor_report', 'front_matter'))
+                                  and found[0][1] not in ('auditor_report', 'front_matter')
+                                  and not first_is_continued)
         if (not is_mda_doc and not opens_with_heading and chunk_type != 'notes'
                 and current_type != 'notes'):
             by_table = statement_from_table(text)

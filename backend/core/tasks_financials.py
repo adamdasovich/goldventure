@@ -744,7 +744,8 @@ def _learn_period_from_text(fd, chunks) -> None:
     if fd.period_end != p['period_end'] and (fd.period_end is None or fd.period_end_inferred):
         fd.period_end, fd.period_end_inferred = p['period_end'], False
         changed += ['period_end', 'period_end_inferred']
-    if p['fiscal_quarter'] and fd.fiscal_quarter != p['fiscal_quarter']:
+    quarter_fits_kind = (p['fiscal_quarter'] == 4) == (fd.doc_kind in ANNUAL_CALENDAR_KINDS)
+    if p['fiscal_quarter'] and fd.fiscal_quarter != p['fiscal_quarter'] and quarter_fits_kind:
         fd.fiscal_quarter = p['fiscal_quarter']
         changed.append('fiscal_quarter')
     if p['fiscal_year'] and fd.fiscal_year != p['fiscal_year']:
