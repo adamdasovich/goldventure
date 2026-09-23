@@ -134,7 +134,63 @@ _QUALIFIER_SPLIT = re.compile(
 )
 
 # A numbered note title: '12. Related party transactions', '3 - Exploration'.
-_NOTE_HEADING = re.compile(r'^\s*(?:#{1,6}\s*)?(\d{1,2})\s*[.:\-–)]\s*([A-Za-z][^\n]{2,120})$')
+_NOTE_HEADING = re.compile(
+    r'^\s*(?:#{1,6}\s*)?(?:(\d{1,2})\s*[.:\-–)]\s*|(\d{1,2}\.\d{1,2})\s+)([A-Za-z][^\n]{2,120})$'
+)
+# Line items and prose that name a statement, sorted by which statement they
+# belong to. Docling drops a statement title that was set as an image (1911
+# Gold's cash-flow and balance-sheet pages arrive as '## 1911 Gold Corporation'
+# plus '<!-- image -->' and then the table), so the table's own rows are the
+# fallback evidence. Two distinct hits are required.
+_STATEMENT_ROW_MARKERS: List[Tuple[str, re.Pattern]] = [
+    ('cash_flow', re.compile(
+        r'operating\s+activities|investing\s+activities|financing\s+activities|'
+        r'cash\s+flows?\s+(?:from|used|provided)|net\s+(?:increase|decrease|change)\s+in\s+cash|'
+        r'cash,?\s+(?:beginning|end)\s+of\s+(?:the\s+)?(?:period|year)',
+        re.IGNORECASE)),
+    ('balance_sheet', re.compile(
+        r'total\s+assets|total\s+liabilities|total\s+(?:current\s+)?(?:assets|liabilities)|'
+        r'current\s+assets|current\s+liabilities|non-?current\s+(?:assets|liabilities)|'
+        r"total\s+(?:shareholders'?|stockholders'?)?\s*(?:equity|deficiency)|"
+        r'total\s+liabilities\s+and',
+        re.IGNORECASE)),
+    ('income_statement', re.compile(
+        r'net\s+(?:loss|income)(?:\s+and\s+comprehensive)?|(?:loss|income)\s+per\s+share|'
+        r'comprehensive\s+(?:loss|income)|total\s+(?:expenses|operating\s+expenses)|'
+        r'(?:loss|income)\s+before|weighted\s+average\s+number',
+        re.IGNORECASE)),
+    ('equity_changes', re.compile(
+        r'number\s+of\s+(?:common\s+)?shares|balance,?\s+(?:beginning|as\s+at|at)|'
+        r'share-?based\s+payment\s+(?:and\s+warrant\s+)?reserve|'
+        r'(?:shares?\s+issued|issued\s+for|exercise\s+of)\s+',
+        re.IGNORECASE)),
+]
+_STATEMENT_TYPES = frozenset(t for t, _ in _STATEMENT_ROW_MARKERS)
+
+
+def statement_from_table(text: str) -> Optional[str]:
+    """
+    Which statement a chunk's table rows belong to, or None.
+
+    Only table rows are read (lines starting with '|'), at least three of
+    them, and the winning statement needs two distinct marker hits with a
+    clear lead — the equity statement shares 'net loss' with the income
+    statement, and the notes are never consulted (the caller keeps this out
+    of the notes regime).
+    """
+    rows = [l for l in (text or '').split('\n') if l.lstrip().startswith('|')]
+    if len(rows) < 3:
+        return None
+    joined = '\n'.join(rows).lower()
+    scores = []
+    for section_type, pattern in _STATEMENT_ROW_MARKERS:
+        hits = {m.group(0).lower() for m in pattern.finditer(joined)}
+        scores.append((len(hits), section_type))
+    scores.sort(reverse=True)
+    best, runner = scores[0], scores[1]
+    if best[0] >= 2 and best[0] > runner[0]:
+        return best[1]
+    return None
 # Markdown heading line, or an inline '## heading' marker left by the old
 # newline-collapsing chunker.
 _MD_HEADING_LINE = re.compile(r'^\s*#{1,6}\s+(.+?)\s*$')
@@ -153,14 +209,15 @@ def _candidate_lines(text: str) -> List[Tuple[int, str]]:
         for line in text.split('\n'):
             stripped = line.strip()
             if stripped and len(stripped) <= MAX_HEADING_LEN and _heading_shaped(stripped):
-                m = _MD_HEADING_LINE.match(line)
-                out.append((pos, m.group(1) if m else stripped))
+                # Keep the '#' marker: classify_heading treats a markdown
+                # heading more generously than a bare line.
+                out.append((pos, stripped))
             pos += len(line) + 1
     else:
         for m in _INLINE_HEADING.finditer(text):
             line = m.group(1).split('|', 1)[0].strip()
             if _heading_shaped(line):
-                out.append((m.start(), line))
+                out.append((m.start(), '## ' + line))
     return out
 
 
@@ -192,9 +249,19 @@ def classify_heading(heading: str, in_statements: bool = False) -> Optional[Tupl
         return None
     low = h.lower()
 
+    is_md_heading = heading.lstrip().startswith('#')
     for section_type, pattern in _FS_PATTERNS:
-        if pattern.search(low):
-            return section_type, h
+        m = pattern.search(low)
+        if not m:
+            continue
+        # A statement title is a heading or opens the line; prose that
+        # mentions a statement ('...were recognized on the Statement of
+        # Financial Position.') ends with a period and names it late.
+        if h.endswith('.') and not is_md_heading:
+            continue
+        if m.start() > 70 and not is_md_heading:
+            continue
+        return section_type, h
     if _MDA_INTRO.search(low):
         return 'mda_overview', h
     if in_statements:
@@ -284,6 +351,19 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
             # An MD&A that opens without a recognised heading is still MD&A.
             if is_mda_doc and index > 0:
                 chunk_type = 'mda_overview'
+
+        # A statement whose title Docling lost (set as an image) arrives
+        # with a company-name heading or none and inherits its neighbour.
+        # Before the notes begin, let the table's own rows say which
+        # statement it is. Only when no recognised heading opens this chunk.
+        opens_with_heading = bool(found and found[0][0] <= early_cut)
+        if (not is_mda_doc and not opens_with_heading and chunk_type != 'notes'
+                and current_type != 'notes'):
+            by_table = statement_from_table(text)
+            if by_table and by_table != chunk_type:
+                chunk_type = by_table
+                chunk_heading = (section_title or f'{by_table} (from table rows)')[:300]
+                current_type, current_heading = chunk_type, chunk_heading
         _open(chunk_type, chunk_heading, index)
 
         # A heading later in the chunk governs what follows.

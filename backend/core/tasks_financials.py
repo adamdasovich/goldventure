@@ -721,6 +721,52 @@ def _revert_document(fd, reason: str, collection=None):
             logger.warning(f"[FIN-FINALIZE] Could not remove {len(chroma_ids)} vectors: {e}")
 
 
+def _learn_period_from_text(fd, chunks) -> None:
+    """
+    Read the period from the filing's own cover — 'for the three and six
+    months ended June 30, 2026' — which outranks whatever the link said.
+    Fills a missing or inferred period end, the quarter and the year, and
+    teaches the company's year-end from an annual filing when it is still
+    unknown (1911 Gold's page carries no dates at all; its statements do).
+    """
+    from .financial_quirks import candidate_flags, merge_flags, needs_review, row_as_verdict
+    from .models import FinancialHuntState
+    from mcp_servers.financial_hunter import parse_period
+
+    cover = ' '.join((c[2] or '') for c in chunks[:3])[:4000]
+    state = FinancialHuntState.objects.filter(company_id=fd.company_id).first()
+    fye_month = state.fiscal_year_end_month if state else None
+    fye_day = state.fiscal_year_end_day if state else None
+    p = parse_period(cover, fye_month, fye_day)
+    if not p['period_end'] or p['inferred']:
+        return
+    changed = []
+    if fd.period_end != p['period_end'] and (fd.period_end is None or fd.period_end_inferred):
+        fd.period_end, fd.period_end_inferred = p['period_end'], False
+        changed += ['period_end', 'period_end_inferred']
+    if p['fiscal_quarter'] and fd.fiscal_quarter != p['fiscal_quarter']:
+        fd.fiscal_quarter = p['fiscal_quarter']
+        changed.append('fiscal_quarter')
+    if p['fiscal_year'] and fd.fiscal_year != p['fiscal_year']:
+        fd.fiscal_year = p['fiscal_year']
+        changed.append('fiscal_year')
+    if changed:
+        kept = [f for f in (fd.review_flags or []) if f in ('sections_incomplete', 'mostly_unclassified',
+                                                            'duplicate_period', 'year_end_conflict')]
+        fd.review_flags = merge_flags(candidate_flags(row_as_verdict(fd)), kept)
+        fd.needs_review = needs_review(fd.review_flags)
+        fd.save(update_fields=changed + ['review_flags', 'needs_review', 'updated_at'])
+        logger.info(f"[FIN-FINALIZE] Document {fd.document_id}: period read from the text "
+                    f"({', '.join(changed)}): {fd.period_label} {fd.period_end}")
+    if (state is not None and not state.fiscal_year_end_month
+            and fd.doc_kind in ANNUAL_CALENDAR_KINDS and fd.period_end):
+        state.fiscal_year_end_month = fd.period_end.month
+        state.fiscal_year_end_day = fd.period_end.day
+        state.save(update_fields=['fiscal_year_end_month', 'fiscal_year_end_day', 'updated_at'])
+        logger.info(f"[FIN-FINALIZE] {fd.company.name}: fiscal year-end learned from the "
+                    f"annual statements as {fd.period_end.month}/{fd.period_end.day}")
+
+
 def finalize_one(fd, collection, cfg, dry_run=False) -> str:
     """Classify, audit, title and index one document. Returns an outcome tag."""
     from .financial_quirks import merge_flags, needs_review, section_flags
@@ -738,6 +784,8 @@ def finalize_one(fd, collection, cfg, dry_run=False) -> str:
 
     ranges = classify_chunks(chunks, fd.doc_kind)
     ok, reason = document_looks_financial(fd.doc_kind, [c[2] for c in chunks], ranges)
+    if ok and not dry_run:
+        _learn_period_from_text(fd, chunks)
     if not ok:
         logger.warning(f"[FIN-FINALIZE] Document {doc.id} ({fd.doc_kind}, {len(chunks)} chunks) "
                        f"{reason}: {chunks[0][2][:80]!r}")

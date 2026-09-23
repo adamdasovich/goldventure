@@ -26,7 +26,8 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 # recorded for the report but do not by themselves ask for a human.
 FLAG_DESCRIPTIONS: Dict[str, Tuple[bool, str]] = {
     'period_unknown': (True, 'no fiscal year could be read from the link, filename or context'),
-    'quarter_unknown': (True, 'an interim filing whose quarter could not be read'),
+    'quarter_unknown': (True, 'an interim filing with neither a quarter nor a period end'),
+    'quarter_unresolved': (False, 'period end known; the quarter number waits on the year-end'),
     'future_period': (True, 'the period lies in the future'),
     'duplicate_period': (True, 'another row of this company has the same kind, year and quarter'),
     'year_end_conflict': (True, "this annual filing's period end disagrees with the learned year-end"),
@@ -63,7 +64,7 @@ def candidate_flags(verdict: Dict, today: Optional[date] = None) -> List[str]:
     if fiscal_year is None:
         flags.append('period_unknown')
     if kind in INTERIM_KINDS and quarter is None:
-        flags.append('quarter_unknown')
+        flags.append('quarter_unknown' if period_end is None else 'quarter_unresolved')
     if (fiscal_year and fiscal_year > today.year + 1) or (
             period_end and period_end > today + timedelta(days=FUTURE_GRACE_DAYS)):
         flags.append('future_period')

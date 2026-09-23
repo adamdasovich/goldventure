@@ -114,7 +114,7 @@ _KIND_FS = re.compile(
     r'financial\s+statements?|'
     r'consolidated\s+statements?|'
     r'(?<![a-z])(?:interim|annual|audited|unaudited)\s+(?:condensed\s+)?(?:consolidated\s+)?statements?|'
-    r'(?<![a-z0-9])f/?s(?![a-z0-9])|'
+    r'(?<![a-z0-9])f\.?\s?/?s\.?(?![a-z0-9])|'
     r'(?<![a-z])fin(?:ancial)?[\s_-]*stmts?(?![a-z])|'
     r'(?<![a-z])financials(?![a-z])',
     re.IGNORECASE,
@@ -195,10 +195,11 @@ _YEAR_ENDED = re.compile(r'(?<![a-z])years?[\s-]+end(?:ed|ing)?(?![a-z])', re.IG
 # per-year table layout, where the year is read separately from the row).
 _QUARTER = re.compile(
     r'(?<![a-z0-9])q(?P<qa>[1-4])[\s._-]*(?:fy)?[\s._-]*(?P<ya>(?:19|20)\d{2})(?!\d)|'
-    r'(?<!\d)(?P<yb>(?:19|20)\d{2})[\s._-]*(?:fy)?[\s._-]*q(?P<qb>[1-4])(?![a-z0-9])|'
+    r'(?<!\d)(?P<yb>(?:19|20)\d{2})[\s._-]*(?:fy)?[\s._-]*q(?P<qb>[1-4])(?![0-9])|'
+    r'(?<![a-z0-9])f(?:y)?(?P<yf>\d{2})[\s._-]*q(?P<qf>[1-4])(?![0-9])|'
     r'(?<![a-z])(?P<qw>first|second|third|fourth)\s+quarter'
     r'(?:\s+(?:of\s+)?(?:fiscal\s+)?(?P<yw>(?:19|20)\d{2}))?|'
-    r'(?<![a-z0-9])q(?P<qc>[1-4])(?![a-z0-9])',
+    r'(?<![a-z0-9])q(?P<qc>[1-4])(?![0-9])',
     re.IGNORECASE,
 )
 
@@ -209,6 +210,8 @@ def _quarter_and_year(m) -> Tuple[Optional[int], Optional[int]]:
         return int(g['qa']), int(g['ya'])
     if g.get('qb'):
         return int(g['qb']), int(g['yb'])
+    if g.get('qf'):
+        return int(g['qf']), 2000 + int(g['yf'])
     if g.get('qw'):
         return _WORD_TO_INT.get(g['qw'].lower()), int(g['yw']) if g.get('yw') else None
     if g.get('qc'):
@@ -287,6 +290,20 @@ def month_end(y: int, m: int) -> date:
     return date(y, m, calendar.monthrange(y, m)[1])
 
 
+def last_quarter_end_before(day: date, fye_month: int) -> date:
+    """The latest fiscal quarter-end strictly before `day`."""
+    quarter_months = {(fye_month + 3 * k - 1) % 12 + 1 for k in range(4)}
+    y, m = day.year, day.month
+    for _ in range(13):
+        candidate = month_end(y, m)
+        if m in quarter_months and candidate < day:
+            return candidate
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    return month_end(day.year, fye_month)
+
+
 def fiscal_position(period_end: date, fye_month: Optional[int]) -> Tuple[int, Optional[int]]:
     """
     (fiscal_year, quarter) for a period end, given the year-end month.
@@ -307,7 +324,7 @@ def fiscal_position(period_end: date, fye_month: Optional[int]) -> Tuple[int, Op
 def _period_signals(text: str) -> Dict:
     """What one string says about the period, before any combination."""
     sig = {'period_end': None, 'quarter': None, 'year_from_quarter': None,
-           'fiscal_year_label': None, 'bare_year': None, 'reasons': []}
+           'fiscal_year_label': None, 'bare_year': None, 'posting_date': None, 'reasons': []}
     if not text:
         return sig
     lowered = text.lower()
@@ -351,6 +368,9 @@ def _period_signals(text: str) -> Dict:
 
     sig['bare_year'] = next((int(m.group(1)) for m in _BARE_YEAR.finditer(lowered)
                              if _year_ok(int(m.group(1)))), None)
+    # A full date that is not a month-end is when the file was posted or
+    # signed ('mda20190928.pdf', 'Mar272020MDA.pdf').
+    sig['posting_date'] = next((d for d in _dates_in(text) if not _is_month_end(d)), None)
     return sig
 
 
@@ -419,6 +439,15 @@ def parse_period(text: str, fye_month: Optional[int] = None,
             out['period_end'] = month_end(end_year, end_month)
             out['inferred'] = True
             out['reasons'].append('period end inferred from quarter and year-end')
+        elif fye_month and own['posting_date'] and not quarter:
+            # Files named by their posting date: the filing covers the last
+            # fiscal quarter that closed before it was posted.
+            posted = own['posting_date']
+            pe = last_quarter_end_before(posted, fye_month)
+            fiscal_year, quarter = fiscal_position(pe, fye_month)
+            out['period_end'] = pe
+            out['inferred'] = True
+            out['reasons'].append(f'period end inferred from posting date {posted.isoformat()}')
 
     out['fiscal_year'] = fiscal_year
     out['fiscal_quarter'] = quarter

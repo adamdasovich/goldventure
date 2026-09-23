@@ -94,6 +94,24 @@ class PeriodParsingTests(SimpleTestCase):
         p = parse_period('Financial Statements May 29, 2026')
         self.assertEqual((p['period_end'], p['fiscal_year']), (None, 2026))
 
+    def test_quarter_glued_to_letters_and_fiscal_short_label(self):
+        p = parse_period('Interim Consolidated Financial Statement 2015_Q3ammifs.pdf', fye_month=12)
+        self.assertEqual((p['fiscal_year'], p['fiscal_quarter']), (2015, 3))
+        p = parse_period('Financial Statement F24Q2-Final.pdf', fye_month=2)
+        self.assertEqual((p['fiscal_year'], p['fiscal_quarter'], p['period_end']),
+                         (2024, 2, date(2023, 8, 31)))
+
+    def test_posting_date_infers_the_period(self):
+        p = parse_period('Management Discussion & Analysis mda20190928.pdf', fye_month=2)
+        self.assertEqual((p['period_end'], p['fiscal_quarter'], p['fiscal_year'], p['inferred']),
+                         (date(2019, 8, 31), 2, 2020, True))
+        # Without a year-end nothing is inferred.
+        self.assertIsNone(parse_period('mda20190928.pdf')['period_end'])
+
+    def test_fs_with_periods_is_statements(self):
+        v = classify_candidate('Q2 F.S.', 'https://x.com/2025MarFS.pdf', context='| Q2 MD&A Q2 F.S.', fye_month=9)
+        self.assertEqual(v['kind'], 'interim_fs')
+
     def test_fiscal_position_named_for_year_end_calendar_year(self):
         self.assertEqual(fiscal_position(date(2025, 12, 31), 9), (2026, 1))
         self.assertEqual(fiscal_position(date(2026, 9, 30), 9), (2026, 4))
@@ -364,6 +382,32 @@ class SectionClassifierTests(SimpleTestCase):
         ranges = classify_chunks(legacy, 'annual_fs')
         self.assertEqual(ranges[0]['section_type'], 'balance_sheet')
         self.assertEqual(ranges[0]['heading'], 'Consolidated Statements of Financial Position')
+
+    def test_statement_title_lost_to_an_image(self):
+        from core.financial_sections import statement_from_table
+        chunks = [
+            (0, '', 'ACME\n## Condensed Interim Statements of Financial Position\n| Assets | |\n'
+                    '| Total assets | 5,000 |\n| Total liabilities | 1,000 |\n| Total equity | 4,000 |'),
+            (1, '', '## ACME Gold Corporation\n<!-- image -->\n| | Note | 2026 | 2025 |\n'
+                    '| Operating activities | | | |\n| Net loss | | (900) | (700) |\n'
+                    '| Cash flows from investing activities | | | |\n| Financing activities | | | |\n'
+                    '| Net increase in cash | | 10 | 20 |'),
+            (2, '', '## ACME Gold Corporation\n| | Number of common shares | Share capital | Deficit |\n'
+                    '| Balance, beginning of period | 100 | 900 | (50) |\n| Shares issued for cash | 10 | 90 | |\n'
+                    '| Balance, end of period | 110 | 990 | (60) |'),
+            (3, '', '## 1. Nature of Operations\nACME explores.\n| Total assets by segment | 5,000 |\n'
+                    '| Total liabilities | 1,000 |\n| Operating activities | |\n| Financing activities | |'),
+        ]
+        types = [r['section_type'] for r in classify_chunks(chunks, 'interim_fs')]
+        self.assertEqual(types, ['balance_sheet', 'cash_flow', 'equity_changes', 'notes'])
+        self.assertIsNone(statement_from_table('| one row |'))
+
+    def test_prose_naming_a_statement_is_not_a_heading(self):
+        self.assertIsNone(classify_heading(
+            'In connection with the financing, deferred share issuance costs of $133 were '
+            'recognized on the Statement of Financial Position.'))
+        self.assertEqual(classify_heading('## 7.0 New and amended accounting policies', in_statements=True)[0],
+                         'notes')
 
     def test_period_qualified_headings(self):
         self.assertEqual(classify_heading('Results of Operations – Three Months Ended June 30, 2026')[0],
