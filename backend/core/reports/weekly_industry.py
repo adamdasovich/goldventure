@@ -21,6 +21,8 @@ from typing import Any
 from django.db.models import Avg, Count, Sum, Q
 from django.utils import timezone
 
+from core.reports.financial_filings import get_financial_filings
+
 from core.models import (
     Company,
     CommodityPrice,
@@ -987,5 +989,6 @@ def collect_weekly_data(week_ending: date) -> dict[str, Any]:
         'warrant_radar': get_warrant_radar(week_ending),
         'reports_due': get_reports_due(week_ending),
         'release_mix': get_release_mix(week_ending),
+        'financial_filings': get_financial_filings(week_ending),
         'previous_week': get_previous_week(week_ending),
     }

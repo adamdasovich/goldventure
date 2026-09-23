@@ -111,6 +111,51 @@ interface Development {
     date?: string;
   } | null;
 }
+interface Filing {
+  company_id: number;
+  company_name: string;
+  ticker: string;
+  slug?: string;
+  fiscal_year: number | null;
+  fiscal_quarter: number | null;
+  period_end: string | null;
+  // The statements and the MD&A for one period, as separate documents.
+  filings: {
+    financial_document_id: number;
+    doc_kind: string;
+    includes_mda: boolean;
+    status: string;
+    url: string;
+  }[];
+  cash: number | null;
+  total_current_assets: number | null;
+  total_current_liabilities: number | null;
+  working_capital: number | null;
+  currency: string | null;
+  material_uncertainty: boolean | null;
+}
+interface FilingDue {
+  company_id: number;
+  company_name: string;
+  ticker: string;
+  slug?: string;
+  period_end: string | null;
+  deadline: string;
+  days_left: number;
+  overdue: boolean;
+  is_annual: boolean;
+}
+const kindLabel = (k: string) =>
+  ({
+    annual_fs: "Annual statements",
+    interim_fs: "Interim statements",
+    annual_mda: "Annual MD&A",
+    interim_mda: "Interim MD&A",
+    annual_report: "Annual report",
+    aif: "AIF",
+    other_financial: "Financial document",
+  })[k] || label(k);
+
 export interface WeeklyData {
   week_ending: string;
   window_start: string;
@@ -122,6 +167,7 @@ export interface WeeklyData {
     executive_summary?: string;
     development_glosses?: { rank: number; gloss: string }[];
     theme_note?: string | null;
+    filings_note?: string | null;
   };
   coverage?: { companies: number; priced: number };
   breadth?: {
@@ -227,6 +273,22 @@ export interface WeeklyData {
     days_left: number;
     hunt_status: string;
   }[];
+  financial_filings?: {
+    count: number;
+    documents?: number;
+    companies: number;
+    by_kind: Record<string, number>;
+    material_uncertainty_count: number;
+    prior4_weekly_avg: number;
+    items: Filing[];
+    due: FilingDue[];
+    overdue_count: number;
+    coverage: {
+      companies_hunted: number;
+      documents_catalogued: number;
+      documents_processed: number;
+    };
+  };
   release_mix?: {
     this_week: Record<string, number>;
     prior4_weekly_avg: Record<string, number>;
@@ -548,6 +610,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
     return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
   };
   const closing = data.open_financings?.items || [];
+  const ff = data.financial_filings;
   const radar = data.warrant_radar;
   const corp = mats.filter(
     (r) => r.release_type === "acquisition" || r.release_type === "management",
@@ -596,6 +659,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             ["developments", "Developments"],
             ["market", "Market"],
             ["capital", "Capital"],
+            ["filings", "Filings"],
             ["drilling", "Drilling"],
             ["ahead", "Week ahead"],
             ["corporate", "Corporate"],
@@ -1203,6 +1267,204 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
               {f.pending_review_flag_count} flagged release
               {f.pending_review_flag_count === 1 ? "" : "s"} still awaiting
               review, so totals are a floor.
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* financial filings */}
+      {ff && (ff.items.length > 0 || ff.due.length > 0) && (
+        <section id="filings" className="mt-9 scroll-mt-14">
+          <SectionHead
+            title="Financial filings"
+            isNew
+            sub={`${ff.count} current-period filing${ff.count === 1 ? "" : "s"} from ${ff.companies} compan${ff.companies === 1 ? "y" : "ies"} · ${ff.coverage.companies_hunted} companies tracked for filings`}
+          />
+          <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+            <Card>
+              <h3 className="font-semibold">Filed this week</h3>
+              <p className="mb-2 mt-0.5 text-xs text-slate-500">
+                Statements and MD&amp;A first seen in the window. Cash and
+                working capital are read from the balance sheet of processed
+                statements; a material-uncertainty flag means the auditor or the
+                notes cast doubt on going concern.
+              </p>
+              {ff.items.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr>
+                        {[
+                          "Company",
+                          "Filing",
+                          "Period",
+                          "Cash",
+                          "Working capital",
+                          "",
+                        ].map((h, i) => (
+                          <th
+                            key={h || "flag"}
+                            className={`px-2 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 ${[3, 4].includes(i) ? "text-right" : "text-left"}`}
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ff.items.map((x) => (
+                        <tr
+                          key={`${x.company_id}-${x.period_end}`}
+                          className="border-b border-slate-200"
+                        >
+                          <td className="px-2 py-2">
+                            <Co
+                              id={x.company_id}
+                              slug={x.slug}
+                              name={x.company_name}
+                            />
+                            <Ticker t={x.ticker} />
+                          </td>
+                          <td className="px-2 py-2">
+                            {x.filings.map((doc, i) => (
+                              <span key={doc.financial_document_id}>
+                                {i > 0 && (
+                                  <span className="text-slate-400"> + </span>
+                                )}
+                                <a
+                                  href={doc.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-gold-800 hover:underline"
+                                >
+                                  {kindLabel(doc.doc_kind)}
+                                </a>
+                                {doc.includes_mda && (
+                                  <span className="text-xs text-slate-500">
+                                    {" "}
+                                    (incl. MD&amp;A)
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                            {x.filings.some(
+                              (d) => d.status !== "processed",
+                            ) && (
+                              <div className="text-xs text-slate-400">
+                                not yet processed
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2">
+                            {x.fiscal_quarter && x.fiscal_quarter < 4
+                              ? `Q${x.fiscal_quarter} `
+                              : x.fiscal_quarter === 4
+                                ? "FY "
+                                : ""}
+                            {x.fiscal_year ?? ""}
+                            {x.period_end && (
+                              <div className="text-xs text-slate-500">
+                                to {fmtDate(x.period_end)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            {x.cash != null ? (
+                              money(x.cash)
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                            {x.currency && x.cash != null && (
+                              <div className="text-xs text-slate-500">
+                                {x.currency}
+                              </div>
+                            )}
+                          </td>
+                          <td
+                            className={`px-2 py-2 text-right ${x.working_capital != null && x.working_capital < 0 ? "text-red-700" : ""}`}
+                          >
+                            {x.working_capital != null ? (
+                              x.working_capital < 0 ? (
+                                `(${money(-x.working_capital)})`
+                              ) : (
+                                money(x.working_capital)
+                              )
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2">
+                            {x.material_uncertainty && (
+                              <Pill kind="neg">going-concern doubt</Pill>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="text-slate-500">
+                  No current-period filings this week.
+                </p>
+              )}
+              {ff.material_uncertainty_count > 0 && (
+                <p className="mt-2 text-xs text-slate-600">
+                  {ff.material_uncertainty_count} of the processed filings carry
+                  material-uncertainty language about going concern.
+                </p>
+              )}
+            </Card>
+            <Card>
+              <h3 className="font-semibold">Filings due</h3>
+              <p className="mb-2 mt-0.5 text-xs text-slate-500">
+                NI 51-102 deadlines within 30 days: 120 days after year-end for
+                annual statements, 60 after quarter-end for interims.
+              </p>
+              {ff.due.length > 0 ? (
+                <div className="grid grid-cols-[64px_1fr] gap-x-3">
+                  {ff.due.map((d) => (
+                    <div key={d.company_id} className="contents">
+                      <div
+                        className={`font-display border-t border-slate-200 py-2 ${d.overdue ? "text-red-700" : "text-gold-700"}`}
+                      >
+                        {fmtDate(d.deadline)}
+                      </div>
+                      <div className="border-t border-slate-200 py-2">
+                        <Co
+                          id={d.company_id}
+                          slug={d.slug}
+                          name={d.company_name}
+                        />
+                        <Ticker t={d.ticker} /> ·{" "}
+                        {d.is_annual ? "annual" : "interim"} to{" "}
+                        {fmtDate(d.period_end)}{" "}
+                        {d.overdue ? (
+                          <Pill kind="neg">{-d.days_left} days overdue</Pill>
+                        ) : (
+                          <Pill>{d.days_left} days left</Pill>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-slate-500">
+                  No deadlines in the next 30 days.
+                </p>
+              )}
+              {ff.overdue_count > 0 && (
+                <p className="mt-2 text-xs text-amber-800">
+                  {ff.overdue_count} compan
+                  {ff.overdue_count === 1 ? "y is" : "ies are"} past a filing
+                  deadline with nothing found on their site yet.
+                </p>
+              )}
+            </Card>
+          </div>
+          {narrative.filings_note && (
+            <p className="font-display mt-3 max-w-[80ch] text-base text-slate-800">
+              {narrative.filings_note}
             </p>
           )}
         </section>

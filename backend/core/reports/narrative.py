@@ -63,6 +63,20 @@ def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
             'by_commodity': data.get('financings', {}).get('by_commodity', []),
         },
         'technical_reports_count': len(data.get('technical_reports', [])),
+        'financial_filings': {
+            'count': (data.get('financial_filings') or {}).get('count', 0),
+            'companies': (data.get('financial_filings') or {}).get('companies', 0),
+            'material_uncertainty_count': (data.get('financial_filings') or {}).get('material_uncertainty_count', 0),
+            'due_within_30_days': len((data.get('financial_filings') or {}).get('due', [])),
+            'overdue': (data.get('financial_filings') or {}).get('overdue_count', 0),
+            'flagged_companies': [
+                {'ticker': f.get('ticker'), 'company_name': f.get('company_name'),
+                 'cash': f.get('cash'), 'working_capital': f.get('working_capital'),
+                 'currency': f.get('currency')}
+                for f in (data.get('financial_filings') or {}).get('items', [])
+                if f.get('material_uncertainty')
+            ][:5],
+        },
         'material_releases_count': len(data.get('material_releases', [])),
         'emerging_themes': [
             {'token': t['token'], 'count_this_week': t['count_this_week'],
@@ -93,7 +107,8 @@ Generate a JSON response with EXACTLY this shape:
     {{"rank": 1, "gloss": "<one sentence explaining why this company moved, citing its catalyst>"}},
     ...
   ],
-  "theme_note": "<one optional sentence on the strongest emerging theme, or null if none stand out>"
+  "theme_note": "<one optional sentence on the strongest emerging theme, or null if none stand out>",
+  "filings_note": "<one optional sentence on the week's financial filings: how many companies filed statements, and any whose auditor flagged a material uncertainty about going concern, naming them with their cash position if provided; null if no filings>"
 }}
 
 Rules:
@@ -161,6 +176,7 @@ def generate_narrative(data: dict[str, Any]) -> dict[str, Any]:
                 for g in parsed.get('development_glosses', []) or []
             ],
             'theme_note': (parsed.get('theme_note') or None),
+            'filings_note': (parsed.get('filings_note') or None),
         }
 
     except json.JSONDecodeError as e:
