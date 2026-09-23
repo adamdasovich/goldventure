@@ -1134,6 +1134,25 @@ export default function DashboardPage() {
                   </Button>
                   <Button
                     variant="secondary"
+                    onClick={() => router.push("/admin/financial-documents")}
+                  >
+                    <svg
+                      className="w-4 h-4 mr-2 inline"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M9 7h6m0 10v-3m-3 3v-6m-3 6v-1m9-13H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2z"
+                      />
+                    </svg>
+                    Processed Financial Filings
+                  </Button>
+                  <Button
+                    variant="secondary"
                     onClick={() =>
                       window.open(
                         `${ADMIN_BASE_URL}/admin/core/documentprocessingjob/`,

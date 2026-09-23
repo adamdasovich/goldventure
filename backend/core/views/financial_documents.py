@@ -203,18 +203,27 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
         if not request.user.is_superuser:
             return self._denied()
         qs = FinancialDocument.objects.select_related('company', 'processing_job')
+        status_value = request.query_params.get('status')
         for key in ('status', 'doc_kind'):
             value = request.query_params.get(key)
             if value:
                 qs = qs.filter(**{key: value})
+        if request.query_params.get('needs_review') == '1':
+            qs = qs.filter(needs_review=True)
         fiscal_year = _int_param(request.query_params, 'fiscal_year')
         if fiscal_year is not None:
             qs = qs.filter(fiscal_year=fiscal_year)
         company = _int_param(request.query_params, 'company')
         if company is not None:
             qs = qs.filter(company_id=company)
+        name = (request.query_params.get('q') or '').strip()
+        if name:
+            qs = qs.filter(company__name__icontains=name)
         limit = _int_param(request.query_params, 'limit', 100, 1, 1000)
-        qs = qs.order_by('-updated_at')[:limit]
+        # Processed filings read best newest-processed first; everything
+        # else by last change.
+        order = '-processed_at' if status_value == 'processed' else '-updated_at'
+        qs = qs.order_by(order, '-id')[:limit]
         return Response(FinancialDocumentSerializer(qs, many=True).data)
 
     @action(detail=True, methods=['post'])
