@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import {
   companyAPI,
   companyPlanAPI,
@@ -23,6 +24,7 @@ import {
   companyResourceAPI,
   financingAPI,
   type Company,
+  type HeaderDocumentType,
   type Project,
   type NewsReleasesResponse,
 } from "@/lib/api";
@@ -200,6 +202,13 @@ export default function CompanyDetailClient({
   const [editedDescription, setEditedDescription] = useState("");
   const [savingDescription, setSavingDescription] = useState(false);
   const [descriptionError, setDescriptionError] = useState<string | null>(null);
+
+  // Presentation / Fact Sheet link editor (header buttons)
+  const [editingDocLink, setEditingDocLink] =
+    useState<HeaderDocumentType | null>(null);
+  const [docLinkValue, setDocLinkValue] = useState("");
+  const [savingDocLink, setSavingDocLink] = useState(false);
+  const [docLinkError, setDocLinkError] = useState<string | null>(null);
 
   // Project management states (superuser only)
   const [showAddProject, setShowAddProject] = useState(false);
@@ -652,6 +661,63 @@ export default function CompanyDetailClient({
       );
     } finally {
       setSavingDescription(false);
+    }
+  };
+
+  const HEADER_DOC_LABELS: Record<HeaderDocumentType, string> = {
+    presentation: "Presentation",
+    fact_sheet: "Fact Sheet",
+  };
+
+  const handleEditDocLink = (documentType: HeaderDocumentType) => {
+    if (!company) return;
+    setDocLinkValue(
+      (documentType === "presentation"
+        ? company.presentation_url
+        : company.fact_sheet_url) || "",
+    );
+    setDocLinkError(null);
+    setEditingDocLink(documentType);
+  };
+
+  const handleCancelEditDocLink = () => {
+    setEditingDocLink(null);
+    setDocLinkValue("");
+    setDocLinkError(null);
+  };
+
+  const handleSaveDocLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accessToken || !company || !editingDocLink) return;
+
+    setSavingDocLink(true);
+    setDocLinkError(null);
+
+    try {
+      const result = await companyAPI.updateDocumentLink(
+        parseInt(companyId),
+        editingDocLink,
+        docLinkValue.trim(),
+        accessToken,
+      );
+
+      if (result.success) {
+        setCompany({
+          ...company,
+          [editingDocLink === "presentation"
+            ? "presentation_url"
+            : "fact_sheet_url"]: result.url,
+        });
+        setEditingDocLink(null);
+        setDocLinkValue("");
+      }
+    } catch (err) {
+      console.error("Failed to save document link:", err);
+      setDocLinkError(
+        err instanceof Error ? err.message : "Failed to save link",
+      );
+    } finally {
+      setSavingDocLink(false);
     }
   };
 
@@ -1298,52 +1364,118 @@ export default function CompanyDetailClient({
                   )}
                 </div>
                 <div className="flex items-center gap-3">
-                  {company.presentation_url && (
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        window.open(company.presentation_url!, "_blank")
-                      }
-                    >
-                      <svg
-                        className="w-4 h-4 mr-2"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
+                  {company.presentation_url ? (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          window.open(company.presentation_url!, "_blank")
+                        }
                       >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"
-                        />
-                      </svg>
-                      Presentation
-                    </Button>
-                  )}
-                  {company.fact_sheet_url && (
+                        <svg
+                          className="w-4 h-4 mr-2"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"
+                          />
+                        </svg>
+                        Presentation
+                      </Button>
+                      {canEditCompany && (
+                        <button
+                          type="button"
+                          onClick={() => handleEditDocLink("presentation")}
+                          className="p-2 text-slate-400 hover:text-gold-400 hover:bg-slate-700/50 rounded-lg transition-colors"
+                          title="Change presentation link"
+                          aria-label="Change presentation link"
+                        >
+                          <svg
+                            className="w-4 h-4"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                            />
+                          </svg>
+                        </button>
+                      )}
+                    </div>
+                  ) : canEditCompany ? (
                     <Button
-                      variant="secondary"
-                      onClick={() =>
-                        window.open(company.fact_sheet_url!, "_blank")
-                      }
+                      variant="ghost"
+                      onClick={() => handleEditDocLink("presentation")}
+                      className="border border-dashed border-slate-600"
                     >
-                      <svg
-                        className="w-4 h-4 mr-2"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                        />
-                      </svg>
-                      Fact Sheet
+                      + Add Presentation
                     </Button>
-                  )}
+                  ) : null}
+                  {company.fact_sheet_url ? (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          window.open(company.fact_sheet_url!, "_blank")
+                        }
+                      >
+                        <svg
+                          className="w-4 h-4 mr-2"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                          />
+                        </svg>
+                        Fact Sheet
+                      </Button>
+                      {canEditCompany && (
+                        <button
+                          type="button"
+                          onClick={() => handleEditDocLink("fact_sheet")}
+                          className="p-2 text-slate-400 hover:text-gold-400 hover:bg-slate-700/50 rounded-lg transition-colors"
+                          title="Change fact sheet link"
+                          aria-label="Change fact sheet link"
+                        >
+                          <svg
+                            className="w-4 h-4"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                            />
+                          </svg>
+                        </button>
+                      )}
+                    </div>
+                  ) : canEditCompany ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => handleEditDocLink("fact_sheet")}
+                      className="border border-dashed border-slate-600"
+                    >
+                      + Add Fact Sheet
+                    </Button>
+                  ) : null}
                   {company.technical_report_url && (
                     <Button
                       variant="secondary"
@@ -1390,6 +1522,69 @@ export default function CompanyDetailClient({
                   )}
                 </div>
               </div>
+
+              {editingDocLink && (
+                <Modal
+                  onClose={handleCancelEditDocLink}
+                  size="lg"
+                  labelledBy="edit-doc-link-title"
+                >
+                  <form onSubmit={handleSaveDocLink} className="p-6">
+                    <h2
+                      id="edit-doc-link-title"
+                      className="font-display text-xl font-semibold text-gold-400"
+                    >
+                      {HEADER_DOC_LABELS[editingDocLink]} link
+                    </h2>
+                    <p className="mt-1 mb-6 text-sm text-slate-400">
+                      Paste the full URL of the current{" "}
+                      {HEADER_DOC_LABELS[editingDocLink].toLowerCase()}. It
+                      opens from the button at the top of this page.
+                    </p>
+
+                    {docLinkError && (
+                      <p className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                        {docLinkError}
+                      </p>
+                    )}
+
+                    <label
+                      htmlFor="edit-doc-link-url"
+                      className="block mb-2 text-sm font-medium text-slate-300"
+                    >
+                      URL
+                    </label>
+                    <input
+                      id="edit-doc-link-url"
+                      type="url"
+                      required
+                      autoFocus
+                      value={docLinkValue}
+                      onChange={(e) => setDocLinkValue(e.target.value)}
+                      placeholder="https://www.example.com/investors/presentation.pdf"
+                      className="w-full px-4 py-2.5 glass-light rounded-[var(--radius-sm)] border border-slate-600 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-gold-500"
+                    />
+
+                    <div className="flex justify-end gap-2 mt-6">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={handleCancelEditDocLink}
+                        disabled={savingDocLink}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        disabled={savingDocLink || !docLinkValue.trim()}
+                      >
+                        {savingDocLink ? "Saving..." : "Save"}
+                      </Button>
+                    </div>
+                  </form>
+                </Modal>
+              )}
 
               {/* Quick Stats - Now showing Stock Data */}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-8">

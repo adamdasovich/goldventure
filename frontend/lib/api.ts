@@ -250,11 +250,33 @@ export const companyAPI = {
       },
     ),
 
+  /** Set the Presentation / Fact Sheet link in the company header. */
+  updateDocumentLink: (
+    companyId: number,
+    documentType: HeaderDocumentType,
+    url: string,
+    accessToken: string,
+  ) =>
+    apiFetch<{
+      success: boolean;
+      document_type: HeaderDocumentType;
+      url: string;
+      message: string;
+    }>(`/companies/${companyId}/update_document_link/`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ document_type: documentType, url }),
+    }),
+
   canEdit: (companyId: number, accessToken?: string) =>
     apiFetch<CompanyEditAccess>(`/companies/${companyId}/can_edit/`, {
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
     }),
 };
+
+export type HeaderDocumentType = "presentation" | "fact_sheet";
 
 /** Who may edit a company page, as the server decides it. Never derive this
  *  from user.company_id on the client: editing also needs the company to hold

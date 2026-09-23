@@ -361,9 +361,13 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
     @staticmethod
     def _latest_doc(obj, doc_type):
         # nulls_last: Postgres puts NULL first on '-year', so an undated
-        # scraped document was outranking every dated one
+        # scraped document was outranking every dated one. publication_date
+        # comes first: the scraper never fills it, a link entered by hand on
+        # the company page (update_document_link) is dated that day, and it
+        # must keep winning over whatever the next crawl adds.
         from django.db.models import F
         return obj.scraped_documents.filter(document_type=doc_type).order_by(
+            F('publication_date').desc(nulls_last=True),
             F('year').desc(nulls_last=True), '-created_at'
         ).first()
 

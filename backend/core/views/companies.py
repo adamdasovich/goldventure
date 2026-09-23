@@ -288,6 +288,97 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             'message': 'Company description updated successfully.'
         })
 
+    @action(detail=True, methods=['patch'], permission_classes=[IsAuthenticated])
+    def update_document_link(self, request, pk=None):
+        """
+        Set the Presentation or Fact Sheet link shown in the company header.
+
+        PATCH /api/companies/{id}/update_document_link/
+        {"document_type": "presentation" | "fact_sheet", "url": "https://..."}
+
+        Same editors as update_description: superusers and approved
+        representatives of a subscribed company. The header reads the newest
+        CompanyDocument of each type, so the link is stored as one, dated
+        today: a hand-entered link then outranks anything the scraper found
+        or finds later, until a newer dated document turns up.
+        """
+        from django.core.validators import URLValidator
+        from django.core.exceptions import ValidationError
+        from django.utils import timezone
+        from ..company_access import access_state
+        from ..models import CompanyDocument
+        from ..security_utils import is_safe_url
+
+        company = self.get_object()
+        state = access_state(request.user, company)
+
+        if not state['can_edit']:
+            if state['requires_subscription']:
+                return Response(
+                    {
+                        'error': 'subscription_required',
+                        'detail': (
+                            f'{company.name} needs an active company subscription '
+                            f'before its page can be edited.'
+                        ),
+                        'requires_subscription': True,
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            return Response(
+                {'error': 'You do not have permission to edit this company.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        labels = {'presentation': 'Corporate Presentation', 'fact_sheet': 'Fact Sheet'}
+        document_type = request.data.get('document_type')
+        if document_type not in labels:
+            return Response(
+                {'error': 'document_type must be "presentation" or "fact_sheet".'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        url = (request.data.get('url') or '').strip()
+        if not url:
+            return Response({'error': 'A URL is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(url) > 200:
+            return Response(
+                {'error': 'URL is too long (200 characters maximum).'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        try:
+            URLValidator(schemes=['http', 'https'])(url)
+        except ValidationError:
+            return Response(
+                {'error': 'Enter a full URL starting with http:// or https://.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        safe, reason = is_safe_url(url)
+        if not safe:
+            return Response({'error': f'URL rejected: {reason}'}, status=status.HTTP_400_BAD_REQUEST)
+
+        today = timezone.localdate()
+        CompanyDocument.objects.filter(
+            company=company, document_type=document_type
+        ).update(is_latest=False)
+        CompanyDocument.objects.update_or_create(
+            company=company, source_url=url,
+            defaults={
+                'document_type': document_type,
+                'title': f'{company.name} {labels[document_type]}',
+                'publication_date': today,
+                'year': today.year,
+                'is_latest': True,
+            }
+        )
+
+        return Response({
+            'success': True,
+            'document_type': document_type,
+            'url': url,
+            'message': f'{labels[document_type]} link updated.',
+        })
+
     @action(detail=True, methods=['get'])
     def can_edit(self, request, pk=None):
         """
