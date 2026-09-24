@@ -267,13 +267,16 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
             stats['covered'] += 1
             return requests_made
         window_start = timezone.localdate(now) - timedelta(days=int(months * 30.44))
-        if already and (state.latest_transaction_date is None
-                        or state.latest_transaction_date < window_start):
+        latest = (state.latest_transaction_date
+                  or InsiderFiling.objects.filter(company=company)
+                  .aggregate(m=Max('transaction_date'))['m'])
+        if already and latest and latest < window_start:
             # Dormant issuer: everything on record predates the window, so
             # an empty full-window answer is what TMX should say.
             state.status = 'covered'
+            state.latest_transaction_date = latest
             state.last_result = (f"{state.tmx_symbol}: dormant, last filing "
-                                 f"{state.latest_transaction_date}, nothing in the last {months} months")
+                                 f"{latest}, nothing in the last {months} months")
             state.next_fetch_at = now + timedelta(days=cfg['REFRESH_DAYS'])
             stats['covered'] += 1
             return requests_made
@@ -346,10 +349,15 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
         logger.warning(f"[INSIDERS] Another fetch holds {LOCK_KEY} (task {cache.get(LOCK_KEY)}); skipping")
         return {'status': 'locked'}
 
-    now = timezone.now()
-    limit = limit or cfg['MAX_COMPANIES_PER_RUN']
-    companies = _select_companies(now, company_ids, limit)
-    run = InsiderFetchRun.objects.create(dry_run=dry_run, companies_selected=len(companies))
+    try:
+        now = timezone.now()
+        limit = limit or cfg['MAX_COMPANIES_PER_RUN']
+        companies = _select_companies(now, company_ids, limit)
+        run = InsiderFetchRun.objects.create(dry_run=dry_run, companies_selected=len(companies))
+    except Exception:
+        # Nothing is running; do not hold the lock for LOCK_TTL.
+        cache.delete(LOCK_KEY)
+        raise
     failure_streak = 0
     stats = {'run_id': run.id, 'selected': len(companies), 'fetched': 0, 'requests': 0,
              'covered': 0, 'no_data': 0, 'no_symbol': 0, 'errors': 0, 'new': 0, 'updated': 0}
@@ -367,6 +375,7 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
             was_disabled = state.status == 'disabled'
             if was_disabled and not company_ids:
                 continue
+            stats['transport_failed'] = False
             try:
                 made = fetch_company(company, state, cfg, session, dry_run, stats, timezone.now())
                 stats['requests'] += made
