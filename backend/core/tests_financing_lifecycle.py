@@ -637,3 +637,67 @@ class ExtractionTaskTests(LifecycleBase):
         with patch.object(extraction, 'extract_for_flag', side_effect=extraction.ExtractionError('No release text available')):
             out = tasks_financing.extract_financing_terms_task.apply(args=(flag.id,)).get()
         self.assertIn('error', out)
+
+
+class SecondReviewFixTests(LifecycleBase):
+    def test_task_rereads_a_cached_title_only_result_when_browser_allowed(self):
+        from unittest.mock import patch
+        from core import tasks_financing
+        from core import financing_extraction as extraction
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            flag = self.flag('Test Corp Announces Private Placement')
+        flag.extracted_terms = {'stage': 'other', 'confidence': 0.3, 'source': 'summary', 'raw': {}}
+        flag.save(update_fields=['extracted_terms'])
+        with patch.object(extraction, 'extract_for_flag', return_value=({'stage': 'announcement', 'confidence': 0.9, 'source': 'browser'}, False)) as ext:
+            tasks_financing.extract_financing_terms_task.apply(args=(flag.id,)).get()
+        self.assertTrue(ext.call_args.kwargs['refresh'])
+        self.assertTrue(ext.call_args.kwargs['allow_browser'])
+
+    def test_stored_challenge_text_is_replaced_by_a_real_fetch(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        flag = self.flag('Test Corp Announces Private Placement')
+        flag.news_release.full_text = 'Just a moment... checking your browser'
+        flag.news_release.save(update_fields=['full_text'])
+        body = 'Test Corp announces a private placement of units at $0.10. ' * 20
+        with patch.object(extraction, 'fetch_release_text', return_value=body):
+            text, source = extraction.release_text(flag)
+        self.assertEqual(source, 'fetched')
+        flag.news_release.refresh_from_db()
+        self.assertTrue(flag.news_release.full_text.startswith('Test Corp'))
+
+    def test_short_stored_body_survives_into_the_fallback(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        flag = self.flag('Test Corp Closes Placement')
+        flag.news_release.full_text = 'Closed 2,000,000 units at $0.10 with one-half warrant at $0.15.'
+        flag.news_release.save(update_fields=['full_text'])
+        with patch.object(extraction, 'fetch_release_text', side_effect=extraction.ExtractionError('404')):
+            text, source = extraction.release_text(flag)
+        self.assertEqual(source, 'summary')
+        self.assertIn('2,000,000 units', text)
+
+    def test_cookie_banner_is_not_a_challenge(self):
+        from core.financing_extraction import looks_like_challenge
+        page = 'This site uses cookies. Please enable cookies to continue. Security check passed.\n' + ('Test Corp announces a private placement. ' * 60)
+        self.assertFalse(looks_like_challenge(page))
+        self.assertTrue(looks_like_challenge('Just a moment...\nEnable JavaScript and cookies to continue'))
+
+    def test_daily_cap_stops_automatic_enqueues(self):
+        from unittest.mock import patch
+        from django.core.cache import cache
+        from core import tasks_financing
+        # A test-only key: the shared Redis cache also holds production's counter.
+        from django.utils import timezone
+        key = f'test_financing_extraction_auto:{timezone.localdate().isoformat()}'
+        cache.delete(key)
+        try:
+            with patch.object(tasks_financing, 'CAP_KEY_PREFIX', 'test_financing_extraction_auto'), \
+                 patch.dict('os.environ', {'FINANCING_EXTRACTION_DAILY_CAP': '2'}), \
+                 patch.object(tasks_financing.extract_financing_terms_task, 'delay') as delay, \
+                 self.captureOnCommitCallbacks(execute=True):
+                for i in range(4):
+                    self.flag(f'Test Corp Announces Private Placement {i}')
+            self.assertEqual(delay.call_count, 2)
+        finally:
+            cache.delete(key)

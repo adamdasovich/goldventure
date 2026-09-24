@@ -238,16 +238,22 @@ def html_to_text(html) -> str:
 # release. Same list the onboarding verifier uses, plus the openresty one
 # seen on boldventuresinc.com.
 CHALLENGE_MARKERS = (
-    'just a moment', 'one moment', 'please wait', 'checking your browser',
+    'just a moment', 'checking your browser', 'request is being verified',
     'being verified', 'ddos protection', 'attention required', 'robot challenge',
-    'checking the site connection', 'enable cookies', 'security check',
-    'verify you are human',
+    'checking the site connection', 'verify you are human', 'cf-chl',
+    'challenge-platform',
 )
+# Deliberately NOT in the list: 'please wait', 'enable cookies', 'security
+# check', 'one moment'. A cookie banner or a loading placeholder at the top
+# of a normal release page says those too, and a false positive throws away
+# good text and sends the page through a 20 s browser round-trip.
 
 
 def looks_like_challenge(text: str) -> bool:
-    head = (text or '')[:600].lower()
-    return any(m in head for m in CHALLENGE_MARKERS)
+    """A bot-challenge page is short and says so at the top; a release that
+    mentions a marker in passing further down is not one."""
+    head = (text or '')[:400].lower()
+    return any(m in head for m in CHALLENGE_MARKERS) and len((text or '').strip()) < 2000
 
 
 def fetch_release_text_browser(url: str) -> str:
@@ -304,10 +310,17 @@ def fetch_release_text_browser(url: str) -> str:
 
 def _store_full_text(release, text: str) -> None:
     """Persist a fetched body so the Jev decision, the RAG embedding job
-    and any re-extraction reuse it instead of fetching again."""
-    if len(text) >= MIN_STORED_TEXT and not (release.full_text or '').strip():
-        release.full_text = text[:MAX_TEXT_CHARS]
-        release.save(update_fields=['full_text'])
+    and any re-extraction reuse it instead of fetching again.
+
+    Replaces stored text that is empty, too short to be a release, or a
+    challenge page an earlier crawl saved; a real stored body is kept."""
+    if len(text) < MIN_STORED_TEXT:
+        return
+    existing = (release.full_text or '').strip()
+    if existing and len(existing) >= MIN_STORED_TEXT and not looks_like_challenge(existing):
+        return
+    release.full_text = text[:MAX_TEXT_CHARS]
+    release.save(update_fields=['full_text'])
 
 
 def release_text(flag: NewsReleaseFlag, allow_browser: bool = False) -> tuple[str, str]:
@@ -341,7 +354,10 @@ def release_text(flag: NewsReleaseFlag, allow_browser: bool = False) -> tuple[st
         except ExtractionError as exc:
             logger.warning('Browser fetch failed for release %s (flag %s): %s', release.url, flag.id, exc)
 
-    fallback = '\n\n'.join(p for p in (release.title, release.summary) if p)
+    # Whatever is left: the title, the summary, and a stored body too short
+    # to trust on its own (a two-line notice still names units and a price).
+    short_stored = stored if stored and not looks_like_challenge(stored) else ''
+    fallback = '\n\n'.join(p for p in (release.title, release.summary, short_stored) if p)
     if not fallback.strip():
         raise ExtractionError('No release text available')
     return fallback[:MAX_TEXT_CHARS], 'summary'

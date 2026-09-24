@@ -32,6 +32,39 @@ def auto_extraction_enabled() -> bool:
     return os.getenv('FINANCING_EXTRACTION_AUTO', '1').strip().lower() not in ('0', 'false', 'no', '')
 
 
+def daily_cap() -> int:
+    """Most automatic extractions per calendar day. A backfill or a large
+    onboarding can create hundreds of flags at once; past the cap they wait
+    for the management command, which prints its cost before running."""
+    try:
+        return int(os.getenv('FINANCING_EXTRACTION_DAILY_CAP', '60'))
+    except ValueError:
+        return 60
+
+
+CAP_KEY_PREFIX = 'financing_extraction_auto'
+
+
+def _under_daily_cap() -> bool:
+    from django.core.cache import cache
+    from django.utils import timezone
+
+    key = f'{CAP_KEY_PREFIX}:{timezone.localdate().isoformat()}'
+    try:
+        cache.add(key, 0, timeout=2 * 86400)
+        count = cache.incr(key)
+    except Exception:  # cache down: do not let counting stop the read
+        return True
+    if count > daily_cap():
+        if count == daily_cap() + 1:
+            logger.warning(
+                'Automatic financing extraction hit its daily cap (%d); further flags today '
+                'wait for `manage.py extract_financing_terms --apply`', daily_cap(),
+            )
+        return False
+    return True
+
+
 @shared_task(
     name='core.tasks_financing.extract_financing_terms_task',
     queue='interactive',
@@ -49,6 +82,12 @@ def extract_financing_terms_task(self, flag_id: int, refresh: bool = False, allo
     if flag is None:
         logger.info('Flag %s vanished before extraction', flag_id)
         return {'flag_id': flag_id, 'skipped': 'missing'}
+    # The wizard may have read the flag first, without a browser, and cached
+    # a title-only result. This task exists to do better than that, so a
+    # cached summary read is re-done when the browser is allowed.
+    cached_source = (flag.extracted_terms or {}).get('source')
+    if allow_browser and cached_source == 'summary':
+        refresh = True
     try:
         terms, cached = extraction.extract_for_flag(flag, refresh=refresh, allow_browser=allow_browser)
     except extraction.ExtractionError as exc:
@@ -74,6 +113,8 @@ def enqueue_extraction_for_new_flag(sender, instance, created, raw=False, **kwar
     if not created or raw or not auto_extraction_enabled():
         return
     if instance.extracted_terms:
+        return
+    if not _under_daily_cap():
         return
     flag_id = instance.id
     transaction.on_commit(lambda: extract_financing_terms_task.delay(flag_id))
