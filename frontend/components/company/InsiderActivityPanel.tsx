@@ -81,8 +81,12 @@ export default function InsiderActivityPanel({
   }, [companyId, accessToken, category]);
 
   const prefix = currencyPrefix(data?.summary.currencies);
-  const win = data?.summary.windows?.[windowKey] ?? null;
   const locked = Boolean(data?.is_locked);
+  // Below Prospector only the 30-day window survives; show it whatever is
+  // selected, so the teaser counts the backend kept are the ones on screen.
+  const effectiveWindow =
+    locked && !data?.summary.windows?.[windowKey] ? "30" : windowKey;
+  const win = data?.summary.windows?.[effectiveWindow] ?? null;
   const lockedRows = data?.locked_count ?? 0;
 
   const visibleFilings = useMemo(() => data?.filings ?? [], [data]);
@@ -111,14 +115,17 @@ export default function InsiderActivityPanel({
               key={w.key}
               type="button"
               onClick={() => setWindowKey(w.key)}
-              aria-pressed={windowKey === w.key}
+              aria-pressed={effectiveWindow === w.key}
               className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
-                windowKey === w.key
+                effectiveWindow === w.key
                   ? "bg-gold-500/15 text-gold-300 border-gold-500/40"
                   : "text-slate-400 border-slate-700 hover:text-slate-200 hover:bg-slate-800/60"
               }`}
             >
               {w.label}
+              {locked && w.key !== "30" && (
+                <span className="ml-1 text-[10px] uppercase text-slate-500">locked</span>
+              )}
             </button>
           ))}
         </div>

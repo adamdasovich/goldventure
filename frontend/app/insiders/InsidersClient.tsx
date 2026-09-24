@@ -83,12 +83,16 @@ export default function InsidersClient() {
   }, [days, exchange, accessToken, authLoading]);
 
   const locked = Boolean(data?.is_locked);
-  const buyers = (data?.results ?? []).filter(
-    (r) => r.is_locked || (num(r.net_value) ?? 0) >= 0,
-  );
-  const sellers = (data?.results ?? [])
-    .filter((r) => !r.is_locked && (num(r.net_value) ?? 0) < 0)
-    .reverse();
+  const results = data?.results ?? [];
+  const netOf = (r: InsiderBoardRow) => num(r.net_value) ?? 0;
+  // The API returns net buyers then net sellers; sort each side explicitly
+  // so the display never depends on that order.
+  const buyers = results
+    .filter((r) => r.is_locked || netOf(r) >= 0)
+    .sort((a, b) => netOf(b) - netOf(a));
+  const sellers = results
+    .filter((r) => !r.is_locked && netOf(r) < 0)
+    .sort((a, b) => netOf(a) - netOf(b));
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-10">

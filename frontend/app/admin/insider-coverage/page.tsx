@@ -39,6 +39,7 @@ interface CoverageReport {
   never_fetched: number;
   not_covered: CoverageRow[];
   errors: CoverageRow[];
+  disabled: CoverageRow[];
   pending: CoverageRow[];
 }
 
@@ -338,6 +339,21 @@ export default function InsiderCoveragePage() {
           </h2>
           <CoverageTable
             rows={coverage.errors}
+            busy={busy}
+            onFetch={fetchNow}
+            onOverride={setOverride}
+            onState={setState}
+          />
+        </section>
+      )}
+
+      {coverage && coverage.disabled.length > 0 && (
+        <section className="mb-10">
+          <h2 className="text-lg font-semibold text-slate-400 mb-3">
+            Disabled ({coverage.disabled.length})
+          </h2>
+          <CoverageTable
+            rows={coverage.disabled}
             busy={busy}
             onFetch={fetchNow}
             onOverride={setOverride}

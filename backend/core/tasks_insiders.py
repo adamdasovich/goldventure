@@ -128,7 +128,7 @@ def _upsert_filings(company, rows: List[Dict], dry_run: bool) -> Dict:
             continue
         tx_id = fields.pop('tmx_transaction_id')
         _, created = InsiderFiling.objects.update_or_create(
-            tmx_transaction_id=tx_id, defaults={'company': company, **fields})
+            company=company, tmx_transaction_id=tx_id, defaults=fields)
         out['new' if created else 'updated'] += 1
     return out
 
@@ -270,7 +270,12 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
     session = requests.Session()
     try:
         for company in companies:
-            state, _ = InsiderCoverageState.objects.get_or_create(company=company)
+            if dry_run:
+                # Never persisted: a dry run must not create pending rows.
+                state = (InsiderCoverageState.objects.filter(company=company).first()
+                         or InsiderCoverageState(company=company))
+            else:
+                state, _ = InsiderCoverageState.objects.get_or_create(company=company)
             if state.status == 'disabled' and not company_ids:
                 continue
             try:
@@ -371,17 +376,24 @@ def company_insider_summary(company_id: int, today=None) -> Dict:
     }
 
 
-def recent_insider_activity(days: int = 30, limit: int = 50, min_value: Decimal = Decimal(0)) -> List[Dict]:
+def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '') -> List[Dict]:
     """
     Cross-company board: open-market common-share buying and selling per
-    company over the window, biggest net buyers first.
+    company over the window. Returns up to `limit` net buyers (biggest
+    first) followed by up to `limit` net sellers (biggest first), so neither
+    end of the table is lost to the other. Filter by exchange before the
+    cut, not after.
     """
     from .models import InsiderFiling
     since = timezone.localdate() - timedelta(days=days)
-    rows = (InsiderFiling.objects
-            .filter(category='open_market', security_designation__istartswith='common',
-                    transaction_date__gte=since,
-                    company__is_active=True, company__is_deleted=False)
+    qs = (InsiderFiling.objects
+          .filter(category='open_market', security_designation__istartswith='common',
+                  transaction_date__gte=since,
+                  company__is_active=True, company__is_deleted=False))
+    if exchange:
+        qs = qs.filter(company__exchange=exchange)
+    # order_by() clears any ordering so nothing extra lands in GROUP BY.
+    rows = (qs.order_by()
             .values('company_id', 'company__name', 'company__slug', 'company__ticker_symbol',
                     'company__exchange')
             .annotate(
@@ -400,8 +412,6 @@ def recent_insider_activity(days: int = 30, limit: int = 50, min_value: Decimal 
         bv = r['buy_value'] or Decimal(0)
         sv = r['sell_value'] or Decimal(0)
         net = bv - sv
-        if min_value and abs(net) < min_value:
-            continue
         out.append({
             'company_id': r['company_id'],
             'company_name': r['company__name'],
@@ -415,8 +425,11 @@ def recent_insider_activity(days: int = 30, limit: int = 50, min_value: Decimal 
             'buyers': r['buyers'], 'sellers': r['sellers'],
             'last_transaction_date': r['last_date'],
         })
-    out.sort(key=lambda r: (r['net_value'], r['buy_value']), reverse=True)
-    return out[:limit]
+    buyers = sorted((r for r in out if r['net_value'] >= 0),
+                    key=lambda r: (r['net_value'], r['buy_value']), reverse=True)
+    sellers = sorted((r for r in out if r['net_value'] < 0),
+                     key=lambda r: (r['net_value'], -r['sell_value']))
+    return buyers[:limit] + sellers[:limit]
 
 
 def coverage_report() -> Dict:
@@ -431,7 +444,10 @@ def coverage_report() -> Dict:
               .filter(company__in=listed)
               .select_related('company')
               .order_by('company__exchange', 'company__name'))
-    by_status = dict(states.values_list('status').annotate(n=Count('id')))
+    # Counted on an unordered queryset: order_by columns join the GROUP BY
+    # and would make every company its own group.
+    by_status = dict(InsiderCoverageState.objects.filter(company__in=listed)
+                     .order_by().values_list('status').annotate(n=Count('id')))
     never = listed.filter(insider_coverage__isnull=True).order_by('exchange', 'name')
 
     def row(company, state=None):
@@ -455,11 +471,13 @@ def coverage_report() -> Dict:
 
     not_covered = [row(s.company, s) for s in states if s.status in ('no_data', 'no_symbol')]
     errors = [row(s.company, s) for s in states if s.status == 'error']
+    disabled = [row(s.company, s) for s in states if s.status == 'disabled']
     return {
         'listed_companies': listed.count(),
         'by_status': by_status,
         'never_fetched': never.count(),
         'not_covered': not_covered,
         'errors': errors,
+        'disabled': disabled,
         'pending': [row(c) for c in never[:200]],
     }

@@ -1265,7 +1265,7 @@ class InsiderFilingAdmin(admin.ModelAdmin):
     list_display = ["id", "_company", "transaction_date", "insider_name", "relationship",
                     "category", "security_designation", "amount", "unit_price", "market_value"]
     list_filter = ["category", "price_currency", "ownership_type", "is_amendment"]
-    search_fields = ["company__name", "insider_name", "insider_number", "tmx_transaction_id"]
+    search_fields = ["company__name", "insider_name", "insider_number"]
     readonly_fields = [f.name for f in InsiderFiling._meta.fields]
     list_select_related = ["company"]
     raw_id_fields = ["company"]

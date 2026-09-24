@@ -116,10 +116,8 @@ def insider_activity_board(request):
 
     days = _int_param(request.query_params, 'days', 30, 7, 365)
     limit = _int_param(request.query_params, 'limit', 50, 1, 200)
-    rows = recent_insider_activity(days=days, limit=limit)
-    exchange = request.query_params.get('exchange')
-    if exchange:
-        rows = [r for r in rows if r['exchange'] == exchange]
+    exchange = (request.query_params.get('exchange') or '').strip().lower()
+    rows = recent_insider_activity(days=days, limit=limit, exchange=exchange)
     covered = InsiderCoverageState.objects.filter(status='covered').count()
     latest_run = InsiderFetchRun.objects.filter(status='completed').first()
     return Response({
@@ -149,8 +147,10 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
         from core.tasks_insiders import due_states, listed_companies, pipeline_config
 
         now = timezone.now()
-        by_status = dict(InsiderCoverageState.objects.values_list('status').annotate(n=Count('id')))
-        by_category = dict(InsiderFiling.objects.values_list('category').annotate(n=Count('id')))
+        by_status = dict(InsiderCoverageState.objects.order_by()
+                         .values_list('status').annotate(n=Count('id')))
+        by_category = dict(InsiderFiling.objects.order_by()
+                           .values_list('category').annotate(n=Count('id')))
         return Response({
             'listed_companies': listed_companies().count(),
             'never_fetched': listed_companies().filter(insider_coverage__isnull=True).count(),
@@ -203,7 +203,7 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
         """POST .../fetch-now/ {"company_ids": [1, 2], "months": 36, "dry_run": false}"""
         if not request.user.is_superuser:
             return self._denied()
-        from core.tasks_insiders import fetch_insider_filings_task
+        from core.tasks_insiders import fetch_insider_filings_task, listed_companies
         company_ids = request.data.get('company_ids') or []
         if not isinstance(company_ids, list) or not all(isinstance(i, int) for i in company_ids):
             return Response({'error': 'company_ids must be a list of integers'},
@@ -211,6 +211,15 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
         if len(company_ids) > 50:
             return Response({'error': 'At most 50 companies per manual fetch'},
                             status=status.HTTP_400_BAD_REQUEST)
+        if company_ids:
+            # The task only visits listed companies; say so here instead of
+            # reporting a dispatch that will select nothing.
+            listed_ids = set(listed_companies().filter(id__in=company_ids).values_list('id', flat=True))
+            missing = [i for i in company_ids if i not in listed_ids]
+            if missing:
+                return Response({'error': 'Only active public companies with a ticker are fetched; '
+                                          'these are not: ' + ', '.join(map(str, missing)),
+                                 'company_ids': missing}, status=status.HTTP_400_BAD_REQUEST)
         months = request.data.get('months')
         if months is not None and (not isinstance(months, int) or not 1 <= months <= 120):
             return Response({'error': 'months must be 1-120'}, status=status.HTTP_400_BAD_REQUEST)

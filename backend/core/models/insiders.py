@@ -25,7 +25,10 @@ class InsiderFiling(models.Model):
     """One SEDI transaction as reported by TMX Money."""
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='insider_filings')
-    tmx_transaction_id = models.BigIntegerField(unique=True)
+    # Unique per company, not globally: two directory rows that resolve to
+    # the same TMX symbol (a duplicate onboarding) each keep their own copy
+    # instead of stealing the rows from each other every night.
+    tmx_transaction_id = models.BigIntegerField(db_index=True)
 
     issuer_number = models.CharField(max_length=12, blank=True, default='')
     insider_number = models.CharField(max_length=20, blank=True, default='', db_index=True)
@@ -61,6 +64,9 @@ class InsiderFiling(models.Model):
     class Meta:
         db_table = 'insider_filings'
         ordering = ['-transaction_date', '-tmx_transaction_id']
+        constraints = [
+            models.UniqueConstraint(fields=['company', 'tmx_transaction_id'], name='insfil_company_tx_uniq'),
+        ]
         indexes = [
             models.Index(fields=['company', 'transaction_date'], name='insfil_company_date_idx'),
             models.Index(fields=['category', 'transaction_date'], name='insfil_category_date_idx'),

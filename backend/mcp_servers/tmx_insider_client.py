@@ -175,7 +175,11 @@ def _dec(value, places: Optional[int] = None) -> Optional[Decimal]:
     except (InvalidOperation, ValueError):
         return None
     if places is not None:
-        d = d.quantize(Decimal(1).scaleb(-places))
+        try:
+            d = d.quantize(Decimal(1).scaleb(-places))
+        except InvalidOperation:
+            # Beyond the 28-digit context: junk, not a number to store.
+            return None
     return d
 
 
