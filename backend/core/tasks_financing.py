@@ -43,6 +43,24 @@ def daily_cap() -> int:
 
 
 CAP_KEY_PREFIX = 'financing_extraction_auto'
+BROWSER_LOCK_KEY = 'financing_extraction_browser_lock'
+BROWSER_LOCK_TTL = 480  # matches the task's hard time limit
+
+
+def _acquire_browser_lock() -> bool:
+    from django.core.cache import cache
+    try:
+        return bool(cache.add(BROWSER_LOCK_KEY, 1, timeout=BROWSER_LOCK_TTL))
+    except Exception:
+        return True  # cache down: run rather than stall
+
+
+def _release_browser_lock() -> None:
+    from django.core.cache import cache
+    try:
+        cache.delete(BROWSER_LOCK_KEY)
+    except Exception:
+        pass
 
 
 def _under_daily_cap() -> bool:
@@ -88,6 +106,15 @@ def extract_financing_terms_task(self, flag_id: int, refresh: bool = False, allo
     cached_source = (flag.extracted_terms or {}).get('source')
     if allow_browser and cached_source == 'summary':
         refresh = True
+
+    # One Chromium at a time on this worker. Two extraction browsers next to
+    # an onboarding crawl would push the 900 MB interactive unit past
+    # MemoryMax; a held lock means come back in two minutes, not skip.
+    lock_held = False
+    if allow_browser:
+        lock_held = _acquire_browser_lock()
+        if not lock_held:
+            raise self.retry(countdown=120, max_retries=10)
     try:
         terms, cached = extraction.extract_for_flag(flag, refresh=refresh, allow_browser=allow_browser)
     except extraction.ExtractionError as exc:
@@ -98,6 +125,9 @@ def extract_financing_terms_task(self, flag_id: int, refresh: bool = False, allo
             raise self.retry(exc=exc)
         logger.warning('Extraction gave up on flag %s: %s', flag_id, message)
         return {'flag_id': flag_id, 'error': message}
+    finally:
+        if lock_held:
+            _release_browser_lock()
     return {
         'flag_id': flag_id,
         'cached': cached,

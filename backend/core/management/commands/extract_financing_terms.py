@@ -52,11 +52,14 @@ class Command(BaseCommand):
             qs = qs.filter(id__in=opts['flag'])
         else:
             qs = qs.filter(status=opts['status'])
-            if opts['title_only']:
-                opts['refresh'] = True
-                qs = qs.filter(extracted_terms__source='summary')
-            elif not opts['refresh']:
-                qs = qs.filter(extracted_terms__isnull=True)
+        # --title-only narrows to cached title-only reads and always re-runs
+        # them, with or without --flag; otherwise the operator would see
+        # cached results printed as if they had been redone.
+        if opts['title_only']:
+            opts['refresh'] = True
+            qs = qs.filter(extracted_terms__source='summary')
+        elif not opts['flag'] and not opts['refresh']:
+            qs = qs.filter(extracted_terms__isnull=True)
         flags = list(qs[: opts['limit']])
 
         self.stdout.write(f'{len(flags)} flag(s) to extract (model {extraction.EXTRACTION_MODEL}); '

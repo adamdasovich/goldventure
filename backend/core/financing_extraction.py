@@ -273,39 +273,63 @@ def fetch_release_text_browser(url: str) -> str:
     if not ok:
         raise ExtractionError(f'Refusing to fetch {url}: {reason}')
 
-    async def _run():
-        from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
-
-        async with AsyncWebCrawler(config=BrowserConfig(headless=True, verbose=False)) as crawler:
-            result = await crawler.arun(url=url, config=CrawlerRunConfig(
-                cache_mode='bypass', delay_before_return_html=5.0,
-                page_timeout=60000, wait_until='domcontentloaded',
-            ))
-            html = result.html if result else ''
-            if looks_like_challenge(html_to_text(html)):
-                # Cloudflare clears the challenge after a few seconds; wait
-                # for the network to settle and read again.
-                await asyncio.sleep(8)
-                result = await crawler.arun(url=url, config=CrawlerRunConfig(
-                    cache_mode='bypass', delay_before_return_html=12.0,
-                    page_timeout=120000, wait_until='networkidle',
-                ))
-                html = result.html if result else ''
-            final_url = getattr(result, 'url', None) or url
-            return html, final_url
-
     try:
-        html, final_url = asyncio.run(_run())
+        crawl = asyncio.run(_browser_crawl(url))
     except Exception as exc:  # crawl4ai raises a mix of its own and Playwright errors
         raise ExtractionError(f'Browser fetch failed: {exc}') from exc
+
+    # The browser follows redirects itself. crawl4ai reports the landing
+    # page in `redirected_url` (its `url` is what was asked for), so that is
+    # the one to check before anything from it is stored or sent on.
+    final_url = crawl['final_url'] or url
     if final_url != url:
         ok, reason = is_safe_url(final_url)
         if not ok:
             raise ExtractionError(f'Browser landed on {final_url}: {reason}')
-    text = html_to_text(html)
+    # A themed 404 or a 5xx renders as a full page; without this check it
+    # would be saved as the release and never replaced.
+    if not crawl['success']:
+        raise ExtractionError(f'Browser fetch failed: {crawl["error"] or "no result"}')
+    status = crawl['status_code']
+    if status is not None and not (200 <= int(status) < 300):
+        raise ExtractionError(f'Browser fetch returned HTTP {status}')
+    text = html_to_text(crawl['html'])
     if looks_like_challenge(text):
         raise ExtractionError('Bot challenge did not clear')
     return text
+
+
+async def _browser_crawl(url: str) -> dict:
+    """One crawl4ai session: html, landing url, status, success. Kept apart
+    from the checks so tests can stand in for the browser."""
+    import asyncio
+    from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
+
+    def _pack(result):
+        return {
+            'html': (result.html if result else '') or '',
+            'final_url': (getattr(result, 'redirected_url', None) or getattr(result, 'url', None)) if result else None,
+            'status_code': getattr(result, 'status_code', None) if result else None,
+            'success': bool(getattr(result, 'success', False)) if result else False,
+            'error': getattr(result, 'error_message', '') if result else 'no result',
+        }
+
+    async with AsyncWebCrawler(config=BrowserConfig(headless=True, verbose=False)) as crawler:
+        result = await crawler.arun(url=url, config=CrawlerRunConfig(
+            cache_mode='bypass', delay_before_return_html=5.0,
+            page_timeout=60000, wait_until='domcontentloaded',
+        ))
+        packed = _pack(result)
+        if packed['success'] and looks_like_challenge(html_to_text(packed['html'])):
+            # Cloudflare clears the challenge after a few seconds; wait for
+            # the network to settle and read again.
+            await asyncio.sleep(8)
+            result = await crawler.arun(url=url, config=CrawlerRunConfig(
+                cache_mode='bypass', delay_before_return_html=12.0,
+                page_timeout=120000, wait_until='networkidle',
+            ))
+            packed = _pack(result)
+        return packed
 
 
 def _store_full_text(release, text: str) -> None:

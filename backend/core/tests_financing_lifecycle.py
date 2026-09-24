@@ -701,3 +701,88 @@ class SecondReviewFixTests(LifecycleBase):
             self.assertEqual(delay.call_count, 2)
         finally:
             cache.delete(key)
+
+
+class BrowserFetchTests(TestCase):
+    """fetch_release_text_browser checks the LANDING url and the status."""
+
+    def _crawl(self, **over):
+        packed = {'html': '<html><body><p>' + ('Test Corp closes its placement. ' * 40) + '</p></body></html>',
+                  'final_url': None, 'status_code': 200, 'success': True, 'error': ''}
+        packed.update(over)
+        async def fake(url):
+            return packed
+        return fake
+
+    def test_redirect_to_private_host_is_refused(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        with patch.object(extraction, '_browser_crawl', self._crawl(final_url='http://169.254.169.254/latest/meta-data/')):
+            with self.assertRaises(extraction.ExtractionError) as ctx:
+                extraction.fetch_release_text_browser('https://example.com/news/1')
+        self.assertIn('landed on', str(ctx.exception))
+
+    def test_error_status_is_not_a_release(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        with patch.object(extraction, '_browser_crawl', self._crawl(status_code=404)):
+            with self.assertRaises(extraction.ExtractionError) as ctx:
+                extraction.fetch_release_text_browser('https://example.com/news/gone')
+        self.assertIn('404', str(ctx.exception))
+        with patch.object(extraction, '_browser_crawl', self._crawl(success=False, error='timeout')):
+            with self.assertRaises(extraction.ExtractionError):
+                extraction.fetch_release_text_browser('https://example.com/news/slow')
+
+    def test_good_page_returns_text(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        with patch.object(extraction, '_browser_crawl', self._crawl(final_url='https://example.com/news/1/')):
+            text = extraction.fetch_release_text_browser('https://example.com/news/1')
+        self.assertIn('closes its placement', text)
+
+
+class BrowserLockAndCommandTests(LifecycleBase):
+    def test_second_browser_task_waits_for_the_lock(self):
+        from unittest.mock import patch
+        from django.core.cache import cache
+        from celery.exceptions import Retry
+        from core import tasks_financing
+        from core import financing_extraction as extraction
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            flag = self.flag('Test Corp Announces Private Placement')
+        cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+        try:
+            self.assertTrue(tasks_financing._acquire_browser_lock())  # someone else holds it
+            with patch.object(extraction, 'extract_for_flag') as ext:
+                with self.assertRaises(Retry):
+                    tasks_financing.extract_financing_terms_task.apply(args=(flag.id,), throw=True).get()
+                ext.assert_not_called()
+        finally:
+            cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+        # Lock free: runs and releases it afterwards.
+        with patch.object(extraction, 'extract_for_flag', return_value=({'stage': 'announcement', 'confidence': 0.9, 'source': 'browser'}, False)):
+            tasks_financing.extract_financing_terms_task.apply(args=(flag.id,)).get()
+        self.assertTrue(tasks_financing._acquire_browser_lock())
+        cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+
+    def test_title_only_with_flag_ids_still_refreshes(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from django.core.management import call_command
+        from core import tasks_financing
+        from core import financing_extraction as extraction
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            summary_flag = self.flag('Test Corp Announces Private Placement')
+            good_flag = self.flag('Test Corp Closes Private Placement')
+        summary_flag.extracted_terms = {'stage': 'other', 'confidence': 0.3, 'source': 'summary', 'raw': {}}
+        summary_flag.save(update_fields=['extracted_terms'])
+        good_flag.extracted_terms = {'stage': 'final_closing', 'confidence': 0.9, 'source': 'fetched', 'raw': {}}
+        good_flag.save(update_fields=['extracted_terms'])
+        terms = {'stage': 'announcement', 'confidence': 0.9, 'source': 'browser', 'total_amount': '1.00', 'warnings': []}
+        with patch.object(extraction, 'extract_for_flag', return_value=(terms, False)) as ext:
+            call_command('extract_financing_terms', '--apply', '--title-only', '--browser',
+                         '--flag', str(summary_flag.id), '--flag', str(good_flag.id), stdout=StringIO())
+        self.assertEqual(ext.call_count, 1)  # the good one is not a title-only read
+        self.assertEqual(ext.call_args.args[0].id, summary_flag.id)
+        self.assertTrue(ext.call_args.kwargs['refresh'])
+        self.assertTrue(ext.call_args.kwargs['allow_browser'])
