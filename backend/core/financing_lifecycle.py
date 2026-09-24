@@ -214,12 +214,16 @@ def _write_structures(financing: Financing, structures: list[StructureInput]) ->
     """Replace the round's structures with `structures` and refresh the flat columns."""
     financing.structures.all().delete()
     for i, s in enumerate(structures):
+        # A priced structure always gets a count, whichever path built it.
+        count = s.securities_count
+        if count is None and s.price:
+            count = int(s.amount / s.price)
         FinancingStructure.objects.create(
             financing=financing,
             kind=s.kind,
             amount=s.amount,
             price=s.price,
-            securities_count=s.securities_count,
+            securities_count=count,
             warrants_per_unit=s.warrants_per_unit if s.is_units else None,
             warrant_strike_price=s.warrant_strike_price if s.is_units else None,
             warrant_expiry_date=s.warrant_expiry_date if s.is_units else None,
@@ -250,20 +254,23 @@ def _bust_hero_cache():
     cache.delete('hero_section_data')
 
 
+def _money(value) -> Optional[str]:
+    # Two decimals whether the Decimal came from the DB or from the request.
+    return None if value is None else f'{Decimal(value):.2f}'
+
+
 def snapshot(financing: Financing) -> dict:
     """The announced terms, for announced-vs-closed comparison."""
     return {
-        'amount': str(financing.amount_raised_usd),
-        'amount_closed_to_date': (
-            str(financing.amount_closed_to_date) if financing.amount_closed_to_date is not None else None
-        ),
+        'amount': _money(financing.amount_raised_usd),
+        'amount_closed_to_date': _money(financing.amount_closed_to_date),
         'announced_date': financing.announced_date.isoformat() if financing.announced_date else None,
         'closing_date': financing.closing_date.isoformat() if financing.closing_date else None,
         'is_life': financing.is_life,
         'structures': [
             {
                 'kind': s.kind,
-                'amount': str(s.amount),
+                'amount': _money(s.amount),
                 'price': str(s.price) if s.price is not None else None,
                 'securities_count': s.securities_count,
                 'warrants_per_unit': str(s.warrants_per_unit) if s.warrants_per_unit is not None else None,
