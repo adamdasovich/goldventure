@@ -53,13 +53,20 @@ class InsiderFilingQuerySet(models.QuerySet):
         """Equity shares: common, ordinary, subordinate / multiple voting, Class A."""
         return self.filter(EQUITY_DESIGNATION)
 
+    def by_people(self):
+        """Filed by a person or holder, not by the issuer about itself. An
+        issuer's own trades (buybacks filed under the public-market code)
+        are corporate actions, not insider conviction."""
+        return self.exclude(relationship='Issuer')
+
     def signal(self):
-        """Open-market trades of common shares: the buys and sells we sum."""
-        return self.filter(category='open_market').common_shares()
+        """Open-market trades of equity shares: the buys and sells we sum."""
+        return self.filter(category='open_market').common_shares().by_people()
 
     def placements(self):
-        """Insiders taking up a financing (prospectus / exemption / private)."""
-        return self.filter(category='private', amount__gt=0).common_shares()
+        """Insiders — including 10% holders — taking up a financing
+        (prospectus / exemption / private)."""
+        return self.filter(category='private', amount__gt=0).common_shares().by_people()
 
 
 class InsiderFiling(models.Model):
