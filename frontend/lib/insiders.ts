@@ -143,12 +143,6 @@ export const CATEGORY_FILTERS: { key: string; label: string }[] = [
   { key: "buyback", label: "Buybacks" },
 ];
 
-export const EXCHANGE_LABELS: Record<string, string> = {
-  tsx: "TSX",
-  tsxv: "TSX-V",
-  cse: "CSE",
-};
-
 export function num(v: string | number | null | undefined): number | null {
   if (v === null || v === undefined || v === "") return null;
   const n = typeof v === "number" ? v : Number(v);
@@ -157,6 +151,14 @@ export function num(v: string | number | null | undefined): number | null {
 
 /** Totals are always Canadian dollars; "C$" is the only prefix they take. */
 export const CAD = "C$";
+
+/** Prefix for a single filing's own currency: C$, US$, or the ISO code. */
+export function moneyPrefix(currency?: string | null): string {
+  const c = (currency || "").toUpperCase();
+  if (!c || c === "CAD") return CAD;
+  if (c === "USD") return "US$";
+  return `${c} `;
+}
 
 export function formatMoney(
   v: string | number | null | undefined,
@@ -199,12 +201,7 @@ export function formatPrice(
 ): string {
   const n = num(v);
   if (n === null) return "—";
-  const p =
-    currency === "USD"
-      ? "US$"
-      : currency && currency !== "CAD"
-        ? `${currency} `
-        : "C$";
+  const p = moneyPrefix(currency);
   return `${p}${n.toLocaleString("en-CA", {
     minimumFractionDigits: 2,
     maximumFractionDigits: n < 1 ? 4 : 2,

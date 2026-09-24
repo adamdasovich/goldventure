@@ -14,7 +14,8 @@ import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { companyHref } from "@/lib/companyUrl";
-import { EXCHANGE_LABELS, formatDate } from "@/lib/insiders";
+import { exchangeLabel } from "@/lib/companySeo";
+import { formatDate } from "@/lib/insiders";
 
 interface CoverageRow {
   company_id: number;
@@ -312,7 +313,7 @@ export default function InsiderCoveragePage() {
                   key={m}
                   active={marketFilter === m}
                   onClick={() => setMarketFilter(m)}
-                  label={EXCHANGE_LABELS[m] || m.toUpperCase() || "—"}
+                  label={exchangeLabel(m) || "—"}
                 />
               ))}
             </div>
@@ -548,10 +549,7 @@ function CoverageTable({
           {rows.map((r) => (
             <tr key={r.company_id}>
               <td className="px-3 py-2 text-slate-200 whitespace-nowrap">
-                {r.exchange_label ||
-                  EXCHANGE_LABELS[r.exchange] ||
-                  r.exchange?.toUpperCase() ||
-                  "—"}
+                {r.exchange_label || exchangeLabel(r.exchange) || "—"}
               </td>
               <td className="px-3 py-2 font-mono text-slate-300">
                 {r.ticker_symbol || "—"}

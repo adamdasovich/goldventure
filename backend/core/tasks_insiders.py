@@ -61,7 +61,19 @@ DEFAULT_CONFIG = {
     'REFRESH_DAYS': 1,
     'NO_DATA_RECHECK_DAYS': 7,
     'ERROR_RETRY_HOURS': 12,
+    # Every Nth visit to a covered company asks the full window again, so a
+    # late filing or amendment for an old trade (outside the refresh
+    # window) is still picked up and a moved symbol is noticed.
+    'FULL_WINDOW_EVERY_VISITS': 7,
+    # A run stops after this many companies in a row fail at transport
+    # level (outage, block): the rest keep their schedule for next time.
+    'MAX_CONSECUTIVE_FAILURES': 5,
 }
+
+# One fetch at a time: the beat run and the admin "run now" button must not
+# both walk the due set. Same cache.add pattern as the news batch.
+LOCK_KEY = 'insider_fetch_lock'
+LOCK_TTL = 3600
 
 
 def pipeline_config() -> Dict:
@@ -176,12 +188,13 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
     from .models import InsiderFiling
 
     already = bool(state.filings_count or InsiderFiling.objects.filter(company=company).exists())
-    # Covered companies get the short window; every seventh empty refresh in
-    # a row asks for the full history again, against the ticker-derived
-    # symbols, so a renamed or moved issuer is caught without paying the
-    # full window nightly.
+    state.fetch_attempts += 1
+    # Covered companies get the short window; every Nth visit asks the full
+    # history again against the ticker-derived symbols, whether or not the
+    # refreshes were empty, so old-dated amendments land and a renamed or
+    # moved issuer is noticed without paying the full window nightly.
     full_window = (not already or state.status != 'covered'
-                   or (state.consecutive_empty + 1) % 7 == 0)
+                   or state.fetch_attempts % cfg['FULL_WINDOW_EVERY_VISITS'] == 0)
     candidates = tmx_symbol_candidates(company.ticker_symbol, company.exchange)
     if state.symbol_override:
         symbols = [state.symbol_override]
@@ -195,8 +208,8 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
         symbols = list(candidates)
         if state.tmx_symbol and state.tmx_symbol not in symbols:
             symbols.append(state.tmx_symbol)
-    state.fetch_attempts += 1
     state.last_fetch_at = now
+    stats['transport_failed'] = False
     if not symbols:
         state.status = 'no_symbol'
         state.tmx_symbol = ''
@@ -211,26 +224,28 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
     requests_made = 0
     rows: List[Dict] = []
     answered = ''
-    replied = False   # some candidate came back cleanly, even if empty
+    failed = 0        # candidates that never answered
     last_error = ''
     for symbol in symbols:
         requests_made += 1
         try:
             rows = fetch_insider_transactions(symbol, months, session=session)
         except TMXInsiderError as exc:
+            failed += 1
             last_error = str(exc)
             logger.warning(f"[INSIDERS] {company.name}: {exc}")
             time.sleep(cfg['REQUEST_DELAY_S'])
             continue
-        replied = True
         if rows:
             answered = symbol
             break
         # Empty: try the other spelling before concluding no_data.
         time.sleep(cfg['REQUEST_DELAY_S'])
 
-    if not replied:
-        # Every candidate failed at transport level: not a coverage verdict.
+    if not rows and failed:
+        # A spelling that never answered may be the right one: no verdict
+        # until every candidate has replied cleanly.
+        stats['transport_failed'] = True
         state.status = 'error'
         state.last_error = last_error[:2000]
         state.last_result = 'request failed'
@@ -251,10 +266,22 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
             state.next_fetch_at = now + timedelta(days=cfg['REFRESH_DAYS'])
             stats['covered'] += 1
             return requests_made
+        window_start = timezone.localdate(now) - timedelta(days=int(months * 30.44))
+        if already and (state.latest_transaction_date is None
+                        or state.latest_transaction_date < window_start):
+            # Dormant issuer: everything on record predates the window, so
+            # an empty full-window answer is what TMX should say.
+            state.status = 'covered'
+            state.last_result = (f"{state.tmx_symbol}: dormant, last filing "
+                                 f"{state.latest_transaction_date}, nothing in the last {months} months")
+            state.next_fetch_at = now + timedelta(days=cfg['REFRESH_DAYS'])
+            stats['covered'] += 1
+            return requests_made
         if already:
             # Filings never disappear from SEDI, so a full-window empty
-            # answer for a company that had filings means TMX no longer
-            # knows this symbol: the ticker changed or the listing moved.
+            # answer for a company with filings inside that window means
+            # TMX no longer knows this symbol: the ticker changed or the
+            # listing moved.
             state.status = 'no_data'
             state.last_result = (f"previously covered; TMX now returns nothing for "
                                  f"{' / '.join(symbols)} over {months} months (ticker changed?)")
@@ -314,10 +341,16 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
         logger.info("[INSIDERS] Disabled by INSIDER_PIPELINE['ENABLED']; nothing to do")
         return {'status': 'disabled'}
 
+    from django.core.cache import cache
+    if not cache.add(LOCK_KEY, self.request.id or 'manual', timeout=LOCK_TTL):
+        logger.warning(f"[INSIDERS] Another fetch holds {LOCK_KEY} (task {cache.get(LOCK_KEY)}); skipping")
+        return {'status': 'locked'}
+
     now = timezone.now()
     limit = limit or cfg['MAX_COMPANIES_PER_RUN']
     companies = _select_companies(now, company_ids, limit)
     run = InsiderFetchRun.objects.create(dry_run=dry_run, companies_selected=len(companies))
+    failure_streak = 0
     stats = {'run_id': run.id, 'selected': len(companies), 'fetched': 0, 'requests': 0,
              'covered': 0, 'no_data': 0, 'no_symbol': 0, 'errors': 0, 'new': 0, 'updated': 0}
     logger.info(f"[INSIDERS] Run {run.id}: {len(companies)} company(ies)"
@@ -354,8 +387,19 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
                 state.next_fetch_at = None
             if not dry_run:
                 state.save()
+            failure_streak = failure_streak + 1 if stats.get('transport_failed') else 0
+            if failure_streak >= cfg['MAX_CONSECUTIVE_FAILURES']:
+                # An outage or a block, not five unlucky companies. Stop;
+                # the rest keep their schedule and are visited next run.
+                run.status = 'failed'
+                run.error_message = (f"stopped after {failure_streak} consecutive transport failures: "
+                                     f"{state.last_error[:300]}")
+                stats['stopped_for_failures'] = True
+                logger.error(f"[INSIDERS] Run {run.id}: {run.error_message}")
+                break
             time.sleep(cfg['REQUEST_DELAY_S'])
-        run.status = 'completed'
+        else:
+            run.status = 'completed'
     except SoftTimeLimitExceeded:
         run.status = 'failed'
         run.error_message = 'soft time limit'
@@ -366,6 +410,7 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
         logger.exception(f"[INSIDERS] Run {run.id} failed: {exc}")
     finally:
         session.close()
+        cache.delete(LOCK_KEY)
         run.finished_at = timezone.now()
         run.companies_fetched = stats['fetched']
         run.requests_made = stats['requests']

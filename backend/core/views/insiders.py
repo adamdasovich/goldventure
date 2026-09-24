@@ -35,7 +35,7 @@ from core.serializers.insiders import (
     InsiderFilingSerializer,
 )
 
-from .financial_documents import _int_param
+from .query_params import int_param
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +87,7 @@ def company_insider_activity(request, company_id):
         qs = qs.filter(category=category)
     if request.query_params.get('common') == '1':
         qs = qs.common_shares()
-    limit = _int_param(request.query_params, 'limit', 100, 1, FILINGS_PAGE_MAX)
+    limit = int_param(request.query_params, 'limit', 100, 1, FILINGS_PAGE_MAX)
     filings = list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
 
     return Response({
@@ -118,8 +118,8 @@ def insider_activity_board(request):
     """
     from core.tasks_insiders import recent_insider_activity
 
-    days = _int_param(request.query_params, 'days', 30, 7, 365)
-    limit = _int_param(request.query_params, 'limit', 50, 1, 200)
+    days = int_param(request.query_params, 'days', 30, 7, 365)
+    limit = int_param(request.query_params, 'limit', 50, 1, 200)
     exchange = (request.query_params.get('exchange') or '').strip().lower()
     board = recent_insider_activity(days=days, limit=limit, exchange=exchange)
     covered = (InsiderCoverageState.objects
@@ -195,7 +195,7 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
         search = request.query_params.get('q')
         if search:
             qs = qs.filter(company__name__icontains=search)
-        limit = _int_param(request.query_params, 'limit', 200, 1, 1000)
+        limit = int_param(request.query_params, 'limit', 200, 1, 1000)
         qs = qs.order_by('company__exchange', 'company__name')[:limit]
         return Response(InsiderCoverageStateSerializer(qs, many=True).data)
 
@@ -204,7 +204,7 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
         """GET .../runs/?limit=30"""
         if not request.user.is_superuser:
             return self._denied()
-        limit = _int_param(request.query_params, 'limit', 30, 1, 500)
+        limit = int_param(request.query_params, 'limit', 30, 1, 500)
         return Response(InsiderFetchRunSerializer(InsiderFetchRun.objects.all()[:limit], many=True).data)
 
     @action(detail=False, methods=['post'], url_path='fetch-now')
@@ -212,7 +212,11 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
         """POST .../fetch-now/ {"company_ids": [1, 2], "months": 36, "dry_run": false}"""
         if not request.user.is_superuser:
             return self._denied()
-        from core.tasks_insiders import fetch_insider_filings_task, listed_companies
+        from django.core.cache import cache
+        from core.tasks_insiders import LOCK_KEY, fetch_insider_filings_task, listed_companies
+        if cache.get(LOCK_KEY):
+            return Response({'error': 'An insider fetch is already running; try again when it finishes'},
+                            status=status.HTTP_409_CONFLICT)
         company_ids = request.data.get('company_ids') or []
         if not isinstance(company_ids, list) or not all(isinstance(i, int) for i in company_ids):
             return Response({'error': 'company_ids must be a list of integers'},

@@ -41,20 +41,7 @@ from core.serializers.financials import (
 logger = logging.getLogger(__name__)
 
 
-def _int_param(params, name, default=None, lo=None, hi=None):
-    """An integer query parameter, or a 400 — never a 500 from int()."""
-    raw = params.get(name)
-    if raw in (None, ''):
-        return default
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        raise ValidationError({name: 'must be an integer'})
-    if lo is not None:
-        value = max(lo, value)
-    if hi is not None:
-        value = min(hi, value)
-    return value
+from .query_params import int_param as _int_param  # noqa: E402
 
 
 def _flag_counts():

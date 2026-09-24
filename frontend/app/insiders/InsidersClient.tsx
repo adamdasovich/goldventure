@@ -13,9 +13,9 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { exchangeLabel } from "@/lib/companySeo";
 import { companyHref } from "@/lib/companyUrl";
 import {
-  EXCHANGE_LABELS,
   foreignNote,
   formatDate,
   formatMoney,
@@ -253,7 +253,7 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
     slug: r.company_slug,
     name: r.company_name,
   });
-  const market = EXCHANGE_LABELS[r.exchange] || r.exchange?.toUpperCase() || "";
+  const market = exchangeLabel(r.exchange);
   if (r.is_locked) {
     return (
       <tr className="opacity-70">

@@ -24,6 +24,7 @@ import {
   formatMoney,
   formatPrice,
   formatUnits,
+  moneyPrefix,
   num,
   shortRelationship,
   type CompanyInsiderActivity,
@@ -457,11 +458,7 @@ function FilingRow({ f }: { f: InsiderFiling }) {
         {formatPrice(f.unit_price, f.price_currency)}
       </td>
       <td className="px-3 py-2 text-right whitespace-nowrap font-mono text-slate-200">
-        {formatMoney(
-          f.market_value,
-          f.price_currency === "USD" ? "US$" : "C$",
-          false,
-        )}
+        {formatMoney(f.market_value, moneyPrefix(f.price_currency), false)}
       </td>
       <td className="px-3 py-2 text-right whitespace-nowrap font-mono text-slate-400">
         {formatUnits(f.balance_after)}

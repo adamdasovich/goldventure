@@ -79,7 +79,8 @@ anyway; `covered` rows nightly with a 3-month window; first contact asks for
 ```bash
 cd /var/www/goldventure && git pull
 cd backend && source venv/bin/activate && python manage.py migrate   # 0087, 0088
-systemctl restart celery-worker celery-beat && systemctl reload gunicorn
+systemctl restart celery-worker celery-scrape celery-interactive celery-beat   # all import core/tasks.py
+systemctl reload gunicorn
 python manage.py shell -c "from core.tasks_insiders import fetch_insider_filings_task as t; t.delay()"   # first backfill, ~5 min
 python manage.py insider_coverage
 cd ../frontend && ./deploy.sh
