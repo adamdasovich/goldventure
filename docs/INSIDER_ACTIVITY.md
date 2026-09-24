@@ -26,7 +26,7 @@ companies are the **coverage list** (below).
 | Layer    | File                                                                                                                                                                                                                         |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Client   | `backend/mcp_servers/tmx_insider_client.py` — request, symbol candidates, `normalise_row`, `TMX_TYPE_CATEGORY` (TMX's own codes, not SEDI's)                                                                                 |
-| Models   | `backend/core/models/insiders.py` — `InsiderFiling` (unique on `tmx_transaction_id`), `InsiderCoverageState` (per company: `covered` / `no_data` / `no_symbol` / `error` / `disabled`, `symbol_override`), `InsiderFetchRun` |
+| Models   | `backend/core/models/insiders.py` — `InsiderFiling` (unique per company + `tmx_transaction_id`; `.signal()` / `.placements()` querysets), `InsiderCoverageState` (per company: `covered` / `no_data` / `no_symbol` / `error` / `disabled`, `symbol_override`), `InsiderFetchRun` |
 | Task     | `backend/core/tasks_insiders.py` — `fetch_insider_filings_task`, beat `fetch-insider-filings-daily` at 21:30 ET on the `default` queue; read helpers `company_insider_summary`, `recent_insider_activity`, `coverage_report` |
 | Config   | `INSIDER_PIPELINE` in `config/settings.py` (`INSIDER_PIPELINE_ENABLED`, `INSIDER_MAX_COMPANIES_PER_RUN`)                                                                                                                     |
 | API      | `GET /api/companies/<id>/insider-activity/`, `GET /api/insiders/recent/?days=30`, `/api/admin/insider-pipeline/` (`coverage/`, `states/`, `runs/`, `fetch-now/`, `state/`) — `backend/core/views/insiders.py`                |
@@ -53,7 +53,7 @@ companies are the **coverage list** (below).
 
 ## Gating
 
-`@tier_gated(stub=('filings',))` / `stub=('results',)` from
+`@tier_gated(stub=('filings',))` / `stub=('buyers', 'sellers')` from
 `core/entitlements.py`: below Prospector the first `FREE_PREVIEW_COUNT` rows
 survive, the rest are reduced to identity fields with `is_locked`. The company
 view also nulls the 90-day and 1-year windows and the values in the 30-day
@@ -78,7 +78,7 @@ anyway; `covered` rows nightly with a 3-month window; first contact asks for
 
 ```bash
 cd /var/www/goldventure && git pull
-cd backend && source venv/bin/activate && python manage.py migrate   # 0087
+cd backend && source venv/bin/activate && python manage.py migrate   # 0087, 0088
 systemctl restart celery-worker celery-beat && systemctl reload gunicorn
 python manage.py shell -c "from core.tasks_insiders import fetch_insider_filings_task as t; t.delay()"   # first backfill, ~5 min
 python manage.py insider_coverage
