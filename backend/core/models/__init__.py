@@ -54,6 +54,11 @@ from .financials import (  # noqa: F401
     FinancialDocumentSection,
     FinancialPipelineRun,
 )
+from .insiders import (  # noqa: F401
+    InsiderFiling,
+    InsiderCoverageState,
+    InsiderFetchRun,
+)
 from .community import (  # noqa: F401
     InvestorCommunication,
     CompanyMetrics,

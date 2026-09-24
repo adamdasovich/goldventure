@@ -1,0 +1,170 @@
+"""
+Insider activity: SEDI insider filings per company, sourced from TMX Money.
+
+  InsiderFiling          one SEDI transaction (a buy, sell, grant, exercise…)
+                         keyed on TMX's transaction id. Re-fetched rows
+                         overwrite in place, so amendments land on the same
+                         row.
+  InsiderCoverageState   per company: which TMX symbol answered, whether TMX
+                         has any filings for it, when to ask again. The
+                         `no_data` and `no_symbol` rows are the "companies
+                         TMX Money does not cover" list.
+  InsiderFetchRun        one execution of the nightly fetch.
+
+Fetcher: mcp_servers/tmx_insider_client.py. Task: core/tasks_insiders.py.
+"""
+
+from django.db import models
+
+from mcp_servers.tmx_insider_client import CATEGORY_CHOICES
+
+from .users import Company
+
+
+class InsiderFiling(models.Model):
+    """One SEDI transaction as reported by TMX Money."""
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='insider_filings')
+    tmx_transaction_id = models.BigIntegerField(unique=True)
+
+    issuer_number = models.CharField(max_length=12, blank=True, default='')
+    insider_number = models.CharField(max_length=20, blank=True, default='', db_index=True)
+    insider_name = models.CharField(max_length=200, blank=True, default='')
+    relationship = models.CharField(max_length=120, blank=True, default='')
+    # Direct / Indirect / Combo
+    ownership_type = models.CharField(max_length=20, blank=True, default='')
+
+    transaction_date = models.DateField(db_index=True)
+    filing_date = models.DateField(null=True, blank=True)
+
+    # TMX's own code and its label; `category` is our coarse grouping.
+    tmx_type_code = models.PositiveSmallIntegerField(default=0)
+    transaction_type = models.CharField(max_length=120, blank=True, default='')
+    category = models.CharField(max_length=16, choices=CATEGORY_CHOICES, default='other')
+
+    security_designation = models.CharField(max_length=200, blank=True, default='')
+    underlying_security = models.CharField(max_length=200, blank=True, default='')
+
+    # Signed: positive acquired, negative disposed.
+    amount = models.DecimalField(max_digits=20, decimal_places=4, default=0)
+    unit_price = models.DecimalField(max_digits=18, decimal_places=6, null=True, blank=True)
+    price_currency = models.CharField(max_length=3, blank=True, default='')
+    # Magnitude (never signed); abs(amount) * unit_price when TMX gives none.
+    market_value = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
+    balance_after = models.DecimalField(max_digits=20, decimal_places=4, null=True, blank=True)
+    is_amendment = models.BooleanField(default=False)
+
+    raw = models.JSONField(default=dict, blank=True)
+    first_seen_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'insider_filings'
+        ordering = ['-transaction_date', '-tmx_transaction_id']
+        indexes = [
+            models.Index(fields=['company', 'transaction_date'], name='insfil_company_date_idx'),
+            models.Index(fields=['category', 'transaction_date'], name='insfil_category_date_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.company_id} {self.transaction_date} {self.insider_name} {self.amount}"
+
+    @property
+    def is_acquisition(self) -> bool:
+        return self.amount > 0
+
+    @property
+    def is_common_shares(self) -> bool:
+        return self.security_designation.strip().lower().startswith('common')
+
+
+class InsiderCoverageState(models.Model):
+    """Per-company fetch state, and the coverage verdict."""
+
+    #   pending    never asked
+    #   covered    TMX returned filings for the symbol
+    #   no_data    TMX answered but knows no filings (the "not covered" list)
+    #   no_symbol  company has no ticker, or is not on TSX / TSX-V / CSE
+    #   error      the last request failed; retried next run
+    #   disabled   switched off by a superuser
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('covered', 'Covered'),
+        ('no_data', 'No data on TMX'),
+        ('no_symbol', 'No TMX symbol'),
+        ('error', 'Error'),
+        ('disabled', 'Disabled'),
+    ]
+
+    company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='insider_coverage')
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending', db_index=True)
+    # The symbol that answered (e.g. "GTCH:CNX"), or the last one tried.
+    tmx_symbol = models.CharField(max_length=24, blank=True, default='')
+    # Set by a superuser to override the ticker-derived symbol.
+    symbol_override = models.CharField(max_length=24, blank=True, default='')
+
+    fetch_attempts = models.PositiveIntegerField(default=0)
+    consecutive_empty = models.PositiveSmallIntegerField(default=0)
+    last_fetch_at = models.DateTimeField(null=True, blank=True)
+    next_fetch_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Months requested on the last successful fetch (36 on first contact,
+    # then the short refresh window).
+    last_window_months = models.PositiveSmallIntegerField(default=0)
+
+    filings_count = models.PositiveIntegerField(default=0)
+    latest_transaction_date = models.DateField(null=True, blank=True)
+    latest_filing_date = models.DateField(null=True, blank=True)
+    last_result = models.CharField(max_length=300, blank=True, default='')
+    last_error = models.TextField(blank=True, default='')
+    notes = models.TextField(blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'insider_coverage_states'
+        indexes = [
+            models.Index(fields=['status', 'next_fetch_at'], name='inscov_status_next_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.company_id}: {self.status} {self.tmx_symbol} next={self.next_fetch_at}"
+
+
+class InsiderFetchRun(models.Model):
+    """One execution of the insider fetch."""
+
+    STATUS_CHOICES = [
+        ('running', 'Running'),
+        ('completed', 'Completed'),
+        ('failed', 'Failed'),
+    ]
+
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='running')
+    dry_run = models.BooleanField(default=False)
+
+    companies_selected = models.PositiveIntegerField(default=0)
+    companies_fetched = models.PositiveIntegerField(default=0)
+    requests_made = models.PositiveIntegerField(default=0)
+    filings_new = models.PositiveIntegerField(default=0)
+    filings_updated = models.PositiveIntegerField(default=0)
+    companies_covered = models.PositiveIntegerField(default=0)
+    companies_no_data = models.PositiveIntegerField(default=0)
+    companies_no_symbol = models.PositiveIntegerField(default=0)
+    errors = models.PositiveIntegerField(default=0)
+
+    stats = models.JSONField(default=dict, blank=True)
+    error_message = models.TextField(blank=True, default='')
+
+    class Meta:
+        db_table = 'insider_fetch_runs'
+        ordering = ['-started_at']
+
+    def __str__(self):
+        return f"insider run {self.id} {self.status} {self.started_at:%Y-%m-%d %H:%M}"
+
+    @property
+    def duration_seconds(self):
+        if self.finished_at:
+            return int((self.finished_at - self.started_at).total_seconds())
+        return None

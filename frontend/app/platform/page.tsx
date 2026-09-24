@@ -174,6 +174,7 @@ export default async function PlatformPage() {
               { href: "/companies", label: "Browse the companies" },
               { href: "/news", label: "This week's press releases" },
               { href: "/open-financings", label: "See open financings" },
+              { href: "/insiders", label: "Who is buying their own stock" },
               { href: "/investor-tools", label: "Try the investor tools" },
               { href: "/guides", label: "New to mining? Start here" },
             ].map((l) => (

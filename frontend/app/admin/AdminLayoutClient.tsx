@@ -44,6 +44,11 @@ const adminNavItems = [
     icon: "M9 7h6m0 10v-3m-3 3v-6m-3 6v-1m9-13H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2z",
   },
   {
+    href: "/admin/insider-coverage",
+    label: "Insider Coverage",
+    icon: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z",
+  },
+  {
     href: "/admin/company-access",
     label: "Company Access",
     icon: "M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4",

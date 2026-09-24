@@ -1251,3 +1251,59 @@ class FinancialPipelineRunAdmin(admin.ModelAdmin):
                     "documents_queued", "mem_available_min_mb", "load1_max", "resource_waits_seconds"]
     list_filter = ["status", "dry_run"]
     readonly_fields = [f.name for f in FinancialPipelineRun._meta.fields]
+
+
+# ---------------------------------------------------------------------------
+# Insider activity (core/tasks_insiders.py)
+# ---------------------------------------------------------------------------
+
+from .models import InsiderCoverageState, InsiderFetchRun, InsiderFiling
+
+
+@admin.register(InsiderFiling)
+class InsiderFilingAdmin(admin.ModelAdmin):
+    list_display = ["id", "_company", "transaction_date", "insider_name", "relationship",
+                    "category", "security_designation", "amount", "unit_price", "market_value"]
+    list_filter = ["category", "price_currency", "ownership_type", "is_amendment"]
+    search_fields = ["company__name", "insider_name", "insider_number", "tmx_transaction_id"]
+    readonly_fields = [f.name for f in InsiderFiling._meta.fields]
+    list_select_related = ["company"]
+    raw_id_fields = ["company"]
+    date_hierarchy = "transaction_date"
+
+    def _company(self, obj):
+        return obj.company.name
+    _company.short_description = "Company"
+
+
+@admin.register(InsiderCoverageState)
+class InsiderCoverageStateAdmin(admin.ModelAdmin):
+    list_display = ["id", "_company", "_exchange", "_ticker", "status", "tmx_symbol",
+                    "symbol_override", "filings_count", "latest_transaction_date", "next_fetch_at"]
+    list_filter = ["status", "company__exchange"]
+    search_fields = ["company__name", "company__ticker_symbol", "tmx_symbol"]
+    readonly_fields = ["fetch_attempts", "consecutive_empty", "last_fetch_at", "last_window_months",
+                       "filings_count", "latest_transaction_date", "latest_filing_date",
+                       "last_result", "last_error", "updated_at"]
+    list_select_related = ["company"]
+    raw_id_fields = ["company"]
+
+    def _company(self, obj):
+        return obj.company.name
+    _company.short_description = "Company"
+
+    def _exchange(self, obj):
+        return obj.company.get_exchange_display() if obj.company.exchange else "-"
+    _exchange.short_description = "Market"
+
+    def _ticker(self, obj):
+        return obj.company.ticker_symbol
+    _ticker.short_description = "Ticker"
+
+
+@admin.register(InsiderFetchRun)
+class InsiderFetchRunAdmin(admin.ModelAdmin):
+    list_display = ["id", "started_at", "status", "companies_fetched", "requests_made",
+                    "filings_new", "filings_updated", "companies_covered", "companies_no_data", "errors"]
+    list_filter = ["status", "dry_run"]
+    readonly_fields = [f.name for f in InsiderFetchRun._meta.fields]

@@ -69,6 +69,10 @@ router.register(r'document-queue', views.DocumentQueueViewSet, basename='documen
 router.register(r'financial-documents', views.FinancialDocumentViewSet, basename='financial-document')
 router.register(r'admin/financial-pipeline', views.FinancialPipelineViewSet, basename='financial-pipeline')
 
+# Insider activity (SEDI via TMX Money): superuser pipeline admin — status,
+# coverage (companies TMX does not answer for), runs, fetch-now, state edits.
+router.register(r'admin/insider-pipeline', views.InsiderPipelineViewSet, basename='insider-pipeline')
+
 urlpatterns = [
     # Authentication endpoints
     path('auth/register/', views.register_user, name='register_user'),
@@ -88,6 +92,9 @@ urlpatterns = [
 
     # Stock Quote endpoint
     path('companies/<int:company_id>/stock-quote/', views.stock_quote, name='stock_quote'),
+    # Insider activity: Prospector feature, teaser below that tier (free in beta).
+    path('companies/<int:company_id>/insider-activity/', views.company_insider_activity, name='company_insider_activity'),
+    path('insiders/recent/', views.insider_activity_board, name='insider_activity_board'),
 
     # Market data endpoints
     path('market/top-movers/', views.top_movers, name='top_movers'),

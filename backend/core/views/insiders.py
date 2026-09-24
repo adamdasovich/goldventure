@@ -1,0 +1,256 @@
+"""
+Insider activity API (SEDI filings via TMX Money).
+
+  company_insider_activity   GET /api/companies/<id>/insider-activity/
+                             The profile tab: buying vs selling over 30/90/
+                             365 days, placement participation, and the
+                             filings. Prospector feature: below that tier
+                             the windows are redacted and only the first
+                             FREE_PREVIEW_COUNT filings survive intact.
+                             Free for everyone while BETA_FREE_ACCESS is on
+                             (resolve_effective_tier short-circuits).
+  insider_activity_board     GET /api/insiders/recent/?days=30
+                             Cross-company: biggest net open-market buyers
+                             and sellers. Same gate; rows past the preview
+                             keep only the company identity.
+  InsiderPipelineViewSet     superuser: status, coverage (the companies TMX
+                             does not answer for, with their market), run
+                             history, fetch-now, per-company state edits.
+"""
+
+import logging
+
+from django.db.models import Count
+from django.utils import timezone
+from rest_framework import status, viewsets
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+
+from core.entitlements import FREE_PREVIEW_COUNT, meets_tier, resolve_effective_tier, tier_gated
+from core.models import Company, InsiderCoverageState, InsiderFetchRun, InsiderFiling
+from core.serializers.insiders import (
+    InsiderCoverageStateSerializer,
+    InsiderFetchRunSerializer,
+    InsiderFilingSerializer,
+)
+
+from .financial_documents import _int_param
+
+logger = logging.getLogger(__name__)
+
+FILINGS_PAGE_MAX = 500
+
+
+def _locked_windows(windows):
+    """Keep the 30-day buy/sell counts as a teaser; null everything else."""
+    out = {}
+    for days, w in (windows or {}).items():
+        if days == '30':
+            out[days] = {
+                'buys': {'count': w['buys']['count'], 'units': None, 'value': None, 'insiders': None},
+                'sells': {'count': w['sells']['count'], 'units': None, 'value': None, 'insiders': None},
+                'net_units': None, 'net_value': None,
+                'placements': {'count': w['placements']['count'], 'value': None, 'insiders': None},
+            }
+        else:
+            out[days] = None
+    return out
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@tier_gated(stub=('filings',))
+def company_insider_activity(request, company_id):
+    """
+    GET /api/companies/<id>/insider-activity/?limit=100&category=open_market
+    """
+    from core.tasks_insiders import company_insider_summary
+
+    company = (Company.objects.filter(pk=company_id, is_deleted=False)
+               .only('id', 'name', 'slug', 'ticker_symbol', 'exchange').first())
+    if not company:
+        return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    coverage = InsiderCoverageState.objects.filter(company=company).first()
+    summary = company_insider_summary(company.id)
+    entitled = meets_tier(request.user)
+    if not entitled:
+        summary['windows'] = _locked_windows(summary['windows'])
+
+    qs = InsiderFiling.objects.filter(company=company)
+    category = request.query_params.get('category')
+    if category:
+        qs = qs.filter(category=category)
+    if request.query_params.get('common') == '1':
+        qs = qs.filter(security_designation__istartswith='common')
+    limit = _int_param(request.query_params, 'limit', 100, 1, FILINGS_PAGE_MAX)
+    filings = list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
+
+    return Response({
+        'company': {'id': company.id, 'name': company.name, 'slug': company.slug,
+                    'ticker_symbol': company.ticker_symbol, 'exchange': company.exchange},
+        'coverage': {
+            'status': coverage.status if coverage else 'pending',
+            'tmx_symbol': coverage.tmx_symbol if coverage else '',
+            'last_fetch_at': coverage.last_fetch_at if coverage else None,
+            'latest_filing_date': coverage.latest_filing_date if coverage else None,
+        },
+        'summary': summary,
+        'filings': InsiderFilingSerializer(filings, many=True).data,
+        'total_filings': qs.count(),
+        'user_tier': resolve_effective_tier(request.user),
+        'source': {'name': 'SEDI via TMX Money', 'url': 'https://www.sedi.ca/'},
+    })
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@tier_gated(stub=('results',))
+def insider_activity_board(request):
+    """
+    GET /api/insiders/recent/?days=30&limit=50&exchange=tsxv
+    Open-market common-share buying and selling per company, net buyers first.
+    """
+    from core.tasks_insiders import recent_insider_activity
+
+    days = _int_param(request.query_params, 'days', 30, 7, 365)
+    limit = _int_param(request.query_params, 'limit', 50, 1, 200)
+    rows = recent_insider_activity(days=days, limit=limit)
+    exchange = request.query_params.get('exchange')
+    if exchange:
+        rows = [r for r in rows if r['exchange'] == exchange]
+    covered = InsiderCoverageState.objects.filter(status='covered').count()
+    latest_run = InsiderFetchRun.objects.filter(status='completed').first()
+    return Response({
+        'days': days,
+        'count': len(rows),
+        'companies_covered': covered,
+        'as_of': latest_run.finished_at if latest_run else None,
+        'results': rows,
+        'user_tier': resolve_effective_tier(request.user),
+        'preview_count': FREE_PREVIEW_COUNT,
+        'source': {'name': 'SEDI via TMX Money', 'url': 'https://www.sedi.ca/'},
+    })
+
+
+class InsiderPipelineViewSet(viewsets.ViewSet):
+    """Superuser-only pipeline administration."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _denied(self):
+        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+
+    def list(self, request):
+        """GET /api/admin/insider-pipeline/ — the status board."""
+        if not request.user.is_superuser:
+            return self._denied()
+        from core.tasks_insiders import due_states, listed_companies, pipeline_config
+
+        now = timezone.now()
+        by_status = dict(InsiderCoverageState.objects.values_list('status').annotate(n=Count('id')))
+        by_category = dict(InsiderFiling.objects.values_list('category').annotate(n=Count('id')))
+        return Response({
+            'listed_companies': listed_companies().count(),
+            'never_fetched': listed_companies().filter(insider_coverage__isnull=True).count(),
+            'coverage_by_status': by_status,
+            'companies_due_now': due_states(now).count(),
+            'filings_total': InsiderFiling.objects.count(),
+            'filings_by_category': by_category,
+            'companies_with_filings': InsiderFiling.objects.values('company').distinct().count(),
+            'recent_runs': InsiderFetchRunSerializer(InsiderFetchRun.objects.all()[:10], many=True).data,
+            'config': pipeline_config(),
+        })
+
+    @action(detail=False, methods=['get'])
+    def coverage(self, request):
+        """GET .../coverage/ — the companies TMX Money does not answer for, with market."""
+        if not request.user.is_superuser:
+            return self._denied()
+        from core.tasks_insiders import coverage_report
+        return Response(coverage_report())
+
+    @action(detail=False, methods=['get'])
+    def states(self, request):
+        """GET .../states/?status=no_data&q=gold&limit=200"""
+        if not request.user.is_superuser:
+            return self._denied()
+        qs = InsiderCoverageState.objects.select_related('company')
+        state = request.query_params.get('status')
+        if state:
+            qs = qs.filter(status=state)
+        exchange = request.query_params.get('exchange')
+        if exchange:
+            qs = qs.filter(company__exchange=exchange)
+        search = request.query_params.get('q')
+        if search:
+            qs = qs.filter(company__name__icontains=search)
+        limit = _int_param(request.query_params, 'limit', 200, 1, 1000)
+        qs = qs.order_by('company__exchange', 'company__name')[:limit]
+        return Response(InsiderCoverageStateSerializer(qs, many=True).data)
+
+    @action(detail=False, methods=['get'])
+    def runs(self, request):
+        """GET .../runs/?limit=30"""
+        if not request.user.is_superuser:
+            return self._denied()
+        limit = _int_param(request.query_params, 'limit', 30, 1, 500)
+        return Response(InsiderFetchRunSerializer(InsiderFetchRun.objects.all()[:limit], many=True).data)
+
+    @action(detail=False, methods=['post'], url_path='fetch-now')
+    def fetch_now(self, request):
+        """POST .../fetch-now/ {"company_ids": [1, 2], "months": 36, "dry_run": false}"""
+        if not request.user.is_superuser:
+            return self._denied()
+        from core.tasks_insiders import fetch_insider_filings_task
+        company_ids = request.data.get('company_ids') or []
+        if not isinstance(company_ids, list) or not all(isinstance(i, int) for i in company_ids):
+            return Response({'error': 'company_ids must be a list of integers'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if len(company_ids) > 50:
+            return Response({'error': 'At most 50 companies per manual fetch'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        months = request.data.get('months')
+        if months is not None and (not isinstance(months, int) or not 1 <= months <= 120):
+            return Response({'error': 'months must be 1-120'}, status=status.HTTP_400_BAD_REQUEST)
+        dry_run = bool(request.data.get('dry_run', False))
+        task = fetch_insider_filings_task.delay(company_ids=company_ids or None,
+                                                limit=len(company_ids) or None,
+                                                months=months, dry_run=dry_run)
+        logger.info(f"[INSIDERS-ADMIN] {request.user.username} dispatched an insider fetch "
+                    f"for {company_ids or 'the due set'} (task {task.id})")
+        return Response({'task_id': task.id, 'company_ids': company_ids, 'months': months,
+                         'dry_run': dry_run})
+
+    @action(detail=False, methods=['post'], url_path='state')
+    def set_state(self, request):
+        """
+        POST .../state/ {"company_id": 1, "status": "disabled"|"pending",
+                         "symbol_override": "ABC:CNX", "notes": "..."}
+        Setting a symbol override or re-enabling makes the company due now.
+        """
+        if not request.user.is_superuser:
+            return self._denied()
+        company_id = request.data.get('company_id')
+        if not isinstance(company_id, int):
+            return Response({'error': 'company_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+        if not Company.objects.filter(pk=company_id).exists():
+            return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+        state, _ = InsiderCoverageState.objects.get_or_create(company_id=company_id)
+        new_status = request.data.get('status')
+        if new_status:
+            if new_status not in dict(InsiderCoverageState.STATUS_CHOICES):
+                return Response({'error': 'invalid status'}, status=status.HTTP_400_BAD_REQUEST)
+            state.status = new_status
+            state.next_fetch_at = None if new_status == 'disabled' else timezone.now()
+            state.consecutive_empty = 0
+        if 'symbol_override' in request.data:
+            state.symbol_override = (request.data.get('symbol_override') or '').strip().upper()[:24]
+            if state.status != 'disabled':
+                state.status = 'pending'
+                state.next_fetch_at = timezone.now()
+        if 'notes' in request.data:
+            state.notes = (request.data.get('notes') or '')[:2000]
+        state.save()
+        return Response(InsiderCoverageStateSerializer(state).data)

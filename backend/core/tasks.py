@@ -3923,3 +3923,5 @@ def import_guides_task(self):
 # here is what registers them with Celery: autodiscovery only imports
 # core.tasks, and the task names are core.tasks_financials.*.
 from . import tasks_financials  # noqa: E402,F401
+# Insider-activity pipeline (core/tasks_insiders.py), same arrangement.
+from . import tasks_insiders  # noqa: E402,F401

@@ -14,6 +14,7 @@ const LINKS = [
   // 17 of the site's server-rendered routes and most of what search traffic
   // lands on.
   { href: "/open-financings", label: "Open Financings" },
+  { href: "/insiders", label: "Insiders" },
   { href: "/financial-hub", label: "Financial Hub" },
 ];
 

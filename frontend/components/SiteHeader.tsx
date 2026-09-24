@@ -42,6 +42,11 @@ export const TOOLS_MENU: ToolsLink[] = [
   },
   { href: "/metals", label: "Metals Prices", desc: "Live gold, silver & more" },
   {
+    href: "/insiders",
+    label: "Insider Activity",
+    desc: "Who is buying their own stock",
+  },
+  {
     href: "/closed-financings",
     label: "Financing Tracker",
     desc: "Private placements & deals",

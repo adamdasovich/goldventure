@@ -1,0 +1,469 @@
+"use client";
+
+/**
+ * Insider Activity tab on the company profile: SEDI filings via TMX Money.
+ *
+ * Self-contained — fetches /api/companies/<id>/insider-activity/ with the
+ * signed-in user's token so the backend can apply the Prospector gate. The
+ * locked control is shown to everyone (house rule, see
+ * ExportCompaniesButton); the server redacts independently, and this
+ * component renders whatever survived: 30-day counts, the first few filings,
+ * and an unlock banner for the rest. Free during the beta.
+ */
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
+import {
+  CATEGORY_FILTERS,
+  WINDOW_OPTIONS,
+  currencyPrefix,
+  formatDate,
+  formatMoney,
+  formatPrice,
+  formatUnits,
+  num,
+  shortRelationship,
+  type CompanyInsiderActivity,
+  type InsiderFiling,
+} from "@/lib/insiders";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+
+interface Props {
+  companyId: string | number;
+  companyName: string;
+  accessToken?: string | null;
+}
+
+export default function InsiderActivityPanel({
+  companyId,
+  companyName,
+  accessToken,
+}: Props) {
+  const [data, setData] = useState<CompanyInsiderActivity | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [windowKey, setWindowKey] = useState("90");
+  const [category, setCategory] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const run = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({ limit: "200" });
+        if (category) params.set("category", category);
+        const res = await fetch(
+          `${API_URL}/companies/${companyId}/insider-activity/?${params.toString()}`,
+          {
+            signal: controller.signal,
+            cache: "no-store",
+            headers: accessToken
+              ? { Authorization: `Bearer ${accessToken}` }
+              : undefined,
+          },
+        );
+        if (controller.signal.aborted) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setData((await res.json()) as CompanyInsiderActivity);
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        setError("Insider filings could not be loaded right now.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    run();
+    return () => controller.abort();
+  }, [companyId, accessToken, category]);
+
+  const prefix = currencyPrefix(data?.summary.currencies);
+  const win = data?.summary.windows?.[windowKey] ?? null;
+  const locked = Boolean(data?.is_locked);
+  const lockedRows = data?.locked_count ?? 0;
+
+  const visibleFilings = useMemo(() => data?.filings ?? [], [data]);
+
+  return (
+    <div
+      id="tab-panel-insiders"
+      role="tabpanel"
+      aria-labelledby="tab-insiders"
+      className="mb-12"
+    >
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-6">
+        <div>
+          <h2 className="text-3xl font-bold text-gold-400 mb-2">
+            Insider Activity
+          </h2>
+          <p className="text-slate-400">
+            What {companyName}&apos;s directors, officers and 10% holders filed
+            on SEDI: open-market buys and sells, placement participation, grants
+            and exercises.
+          </p>
+        </div>
+        <div className="flex gap-1" role="group" aria-label="Summary window">
+          {WINDOW_OPTIONS.map((w) => (
+            <button
+              key={w.key}
+              type="button"
+              onClick={() => setWindowKey(w.key)}
+              aria-pressed={windowKey === w.key}
+              className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
+                windowKey === w.key
+                  ? "bg-gold-500/15 text-gold-300 border-gold-500/40"
+                  : "text-slate-400 border-slate-700 hover:text-slate-200 hover:bg-slate-800/60"
+              }`}
+            >
+              {w.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading && (
+        <p className="text-slate-400 py-8 text-center">
+          Loading insider filings…
+        </p>
+      )}
+      {error && <p className="text-red-300 py-8 text-center">{error}</p>}
+
+      {data && !loading && (
+        <>
+          <CoverageNote data={data} />
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+            <Tile
+              label="Insider buys"
+              tone="text-emerald-300"
+              main={win ? `${win.buys.count ?? 0}` : "—"}
+              sub={
+                win && !locked
+                  ? `${formatMoney(win.buys.value, prefix)} · ${win.buys.insiders ?? 0} insider${(win.buys.insiders ?? 0) === 1 ? "" : "s"}`
+                  : locked
+                    ? "value locked"
+                    : ""
+              }
+              hint="Open-market purchases of common shares"
+            />
+            <Tile
+              label="Insider sells"
+              tone="text-rose-300"
+              main={win ? `${win.sells.count ?? 0}` : "—"}
+              sub={
+                win && !locked
+                  ? `${formatMoney(win.sells.value, prefix)} · ${win.sells.insiders ?? 0} insider${(win.sells.insiders ?? 0) === 1 ? "" : "s"}`
+                  : locked
+                    ? "value locked"
+                    : ""
+              }
+              hint="Open-market sales of common shares"
+            />
+            <Tile
+              label="Net"
+              tone={netTone(win?.net_value)}
+              main={
+                win && !locked
+                  ? formatMoney(win.net_value, prefix)
+                  : locked
+                    ? "•••"
+                    : "—"
+              }
+              sub={
+                win && !locked
+                  ? `${formatUnits(win.net_units, true)} shares`
+                  : ""
+              }
+              hint="Buys minus sells, open market only"
+            />
+            <Tile
+              label="Placements"
+              tone="text-gold-300"
+              main={win ? `${win.placements.count ?? 0}` : "—"}
+              sub={
+                win && !locked
+                  ? formatMoney(win.placements.value, prefix)
+                  : locked
+                    ? "value locked"
+                    : ""
+              }
+              hint="Insider participation in private placements"
+            />
+          </div>
+
+          {locked && <UnlockBanner lockedRows={lockedRows} />}
+
+          <div
+            className="flex flex-wrap gap-1 mb-3"
+            role="group"
+            aria-label="Filing type"
+          >
+            {CATEGORY_FILTERS.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                onClick={() => setCategory(c.key)}
+                aria-pressed={category === c.key}
+                className={`px-3 py-1 text-xs rounded-full border transition-colors ${
+                  category === c.key
+                    ? "bg-slate-700 text-slate-100 border-slate-500"
+                    : "text-slate-400 border-slate-700 hover:text-slate-200"
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <FilingsTable filings={visibleFilings} />
+
+          <p className="text-xs text-slate-500 mt-4">
+            {data.total_filings.toLocaleString()} filing
+            {data.total_filings === 1 ? "" : "s"} on record
+            {data.summary.latest_transaction_date
+              ? `, latest trade ${formatDate(data.summary.latest_transaction_date)}`
+              : ""}
+            . Source: SEDI filings as published by TMX Money
+            {data.coverage.last_fetch_at
+              ? `, refreshed ${formatDate(data.coverage.last_fetch_at)}`
+              : ""}
+            . Official record:{" "}
+            <a
+              href={data.source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-gold-400 hover:underline"
+            >
+              sedi.ca
+            </a>
+            . Insiders have five calendar days to file after a trade.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function netTone(v: string | number | null | undefined): string {
+  const n = num(v);
+  if (n === null || n === 0) return "text-slate-100";
+  return n > 0 ? "text-emerald-300" : "text-rose-300";
+}
+
+function Tile({
+  label,
+  main,
+  sub,
+  hint,
+  tone,
+}: {
+  label: string;
+  main: string;
+  sub: string;
+  hint: string;
+  tone: string;
+}) {
+  return (
+    <div
+      className="bg-slate-800/50 border border-slate-700 rounded-lg p-4"
+      title={hint}
+    >
+      <div className="text-xs uppercase tracking-wide text-slate-500">
+        {label}
+      </div>
+      <div className={`text-2xl font-semibold ${tone}`}>{main}</div>
+      <div className="text-xs text-slate-500 min-h-[1rem]">{sub}</div>
+    </div>
+  );
+}
+
+function CoverageNote({ data }: { data: CompanyInsiderActivity }) {
+  const s = data.coverage.status;
+  if (s === "covered" || data.total_filings > 0) return null;
+  const text =
+    s === "no_symbol"
+      ? "This company is not quoted on TSX, TSX-V or CSE, so TMX Money carries no SEDI filings for it."
+      : s === "no_data"
+        ? "TMX Money returns no insider filings for this ticker. That usually means the issuer renamed or moved boards; the filings still exist on SEDI under the issuer's profile."
+        : s === "pending"
+          ? "Insider filings for this company have not been collected yet. They are refreshed nightly."
+          : "Insider filings for this company could not be refreshed on the last attempt.";
+  return (
+    <div className="mb-6 rounded-lg border border-slate-700 bg-slate-800/40 p-4 text-sm text-slate-300">
+      {text}{" "}
+      <a
+        href="https://www.sedi.ca/"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-gold-400 hover:underline"
+      >
+        Search SEDI directly →
+      </a>
+    </div>
+  );
+}
+
+function UnlockBanner({ lockedRows }: { lockedRows: number }) {
+  return (
+    <div className="mb-6 rounded-lg border border-gold-500/40 bg-gradient-to-r from-gold-500/10 via-copper-500/10 to-gold-500/10 p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <h3 className="text-lg font-semibold text-white mb-1">
+          {lockedRows > 0
+            ? `${lockedRows} more filing${lockedRows === 1 ? "" : "s"}, dollar values and the 90-day and 1-year windows`
+            : "Dollar values and the 90-day and 1-year windows"}{" "}
+          <span className="text-gold-400">
+            {BETA_FREE_ACCESS
+              ? "are free with an account during the beta"
+              : "are part of Prospector"}
+          </span>
+        </h3>
+        <p className="text-sm text-slate-400">
+          See who bought, at what price, and how their holdings changed, for
+          every company on the platform.
+        </p>
+      </div>
+      <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
+        <Button variant="primary" size="lg" className="whitespace-nowrap">
+          {BETA_FREE_ACCESS ? "Create a free account →" : "Upgrade →"}
+        </Button>
+      </Link>
+    </div>
+  );
+}
+
+function FilingsTable({ filings }: { filings: InsiderFiling[] }) {
+  if (filings.length === 0) {
+    return (
+      <div className="rounded-lg border border-slate-700 bg-slate-800/30 p-8 text-center text-slate-400">
+        No filings match this filter.
+      </div>
+    );
+  }
+  return (
+    <div className="overflow-x-auto rounded-lg border border-slate-700">
+      <table className="min-w-full text-sm">
+        <thead className="bg-slate-800/70 text-xs uppercase tracking-wide text-slate-400">
+          <tr>
+            <th className="px-3 py-2 text-left">Trade date</th>
+            <th className="px-3 py-2 text-left">Insider</th>
+            <th className="px-3 py-2 text-left">Transaction</th>
+            <th className="px-3 py-2 text-left">Security</th>
+            <th className="px-3 py-2 text-right">Units</th>
+            <th className="px-3 py-2 text-right">Price</th>
+            <th className="px-3 py-2 text-right">Value</th>
+            <th className="px-3 py-2 text-right">Balance after</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-800">
+          {filings.map((f) =>
+            f.is_locked ? (
+              <LockedRow key={f.id} />
+            ) : (
+              <FilingRow key={f.id} f={f} />
+            ),
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function FilingRow({ f }: { f: InsiderFiling }) {
+  const amount = num(f.amount) ?? 0;
+  const tone =
+    amount > 0
+      ? "text-emerald-300"
+      : amount < 0
+        ? "text-rose-300"
+        : "text-slate-300";
+  const isSignal = f.category === "open_market";
+  return (
+    <tr className={isSignal ? "bg-slate-800/20" : ""}>
+      <td className="px-3 py-2 whitespace-nowrap text-slate-300">
+        {formatDate(f.transaction_date)}
+        {f.is_amendment && (
+          <span
+            className="ml-1 text-[10px] uppercase text-amber-300"
+            title="Amended filing"
+          >
+            amend
+          </span>
+        )}
+      </td>
+      <td className="px-3 py-2">
+        <div className="text-slate-100">{f.insider_name}</div>
+        <div className="text-xs text-slate-500">
+          {shortRelationship(f.relationship)}
+          {f.ownership_type && f.ownership_type !== "Direct"
+            ? ` · ${f.ownership_type.toLowerCase()}`
+            : ""}
+        </div>
+      </td>
+      <td className="px-3 py-2">
+        <span
+          className={`inline-block rounded px-1.5 py-0.5 text-xs ${
+            isSignal
+              ? "bg-gold-500/15 text-gold-300"
+              : "bg-slate-700/60 text-slate-300"
+          }`}
+        >
+          {f.category_label || f.transaction_type}
+        </span>
+        {isSignal && (
+          <span className={`ml-2 text-xs font-medium ${tone}`}>
+            {amount > 0 ? "Buy" : "Sell"}
+          </span>
+        )}
+      </td>
+      <td
+        className="px-3 py-2 text-slate-300 max-w-[14rem] truncate"
+        title={f.security_designation || ""}
+      >
+        {f.security_designation}
+      </td>
+      <td
+        className={`px-3 py-2 text-right whitespace-nowrap font-mono ${tone}`}
+      >
+        {formatUnits(f.amount, true)}
+      </td>
+      <td className="px-3 py-2 text-right whitespace-nowrap font-mono text-slate-300">
+        {formatPrice(f.unit_price, f.price_currency)}
+      </td>
+      <td className="px-3 py-2 text-right whitespace-nowrap font-mono text-slate-200">
+        {formatMoney(
+          f.market_value,
+          f.price_currency === "USD" ? "US$" : "C$",
+          false,
+        )}
+      </td>
+      <td className="px-3 py-2 text-right whitespace-nowrap font-mono text-slate-400">
+        {formatUnits(f.balance_after)}
+      </td>
+    </tr>
+  );
+}
+
+function LockedRow() {
+  return (
+    <tr className="opacity-70">
+      <td className="px-3 py-2 text-slate-500">•••• •• ••</td>
+      <td className="px-3 py-2">
+        <div className="h-3 w-28 rounded bg-slate-700/70" />
+        <div className="mt-1 h-2 w-16 rounded bg-slate-800" />
+      </td>
+      <td className="px-3 py-2">
+        <div className="h-4 w-20 rounded bg-slate-700/70" />
+      </td>
+      <td className="px-3 py-2">
+        <div className="h-3 w-24 rounded bg-slate-700/70" />
+      </td>
+      <td className="px-3 py-2 text-right text-slate-500">•••</td>
+      <td className="px-3 py-2 text-right text-slate-500">•••</td>
+      <td className="px-3 py-2 text-right text-slate-500">•••</td>
+      <td className="px-3 py-2 text-right text-slate-500">•••</td>
+    </tr>
+  );
+}

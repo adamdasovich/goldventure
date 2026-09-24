@@ -39,6 +39,11 @@ from .financials import (  # noqa: F401
     FinancialHuntStateSerializer,
     FinancialPipelineRunSerializer,
 )
+from .insiders import (  # noqa: F401
+    InsiderFilingSerializer,
+    InsiderCoverageStateSerializer,
+    InsiderFetchRunSerializer,
+)
 from .financial_hub import (  # noqa: F401
     EducationalModuleSerializer,
     ModuleCompletionSerializer,

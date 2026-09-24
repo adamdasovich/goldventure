@@ -162,6 +162,11 @@ from .financial_documents import (  # noqa: F401
     FinancialDocumentViewSet,
     FinancialPipelineViewSet,
 )
+from .insiders import (  # noqa: F401
+    company_insider_activity,
+    insider_activity_board,
+    InsiderPipelineViewSet,
+)
 from .investor_tools import (  # noqa: F401
     grade_ranker,
     peer_comparison,

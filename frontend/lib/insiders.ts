@@ -1,0 +1,192 @@
+/**
+ * Insider activity (SEDI filings via TMX Money): API shapes and formatters
+ * shared by the company profile tab, the /insiders board and the admin
+ * coverage page.
+ *
+ * Gating: both public endpoints are Prospector features. Below that tier the
+ * backend redacts the summary windows (30-day counts survive as a teaser) and
+ * stubs every filing / board row past `preview_count` down to its identity
+ * fields with `is_locked: true`. During the beta every signed-in user is
+ * Prospector, so nothing is locked; the UI still renders the locked state
+ * from the payload so lifting the beta needs no frontend change.
+ */
+
+export interface InsiderFiling {
+  id: number;
+  company?: number;
+  tmx_transaction_id?: number | null;
+  insider_name: string | null;
+  insider_number?: string | null;
+  relationship: string | null;
+  ownership_type: string | null;
+  transaction_date: string | null;
+  filing_date: string | null;
+  transaction_type: string | null;
+  category: string | null;
+  category_label: string | null;
+  security_designation: string | null;
+  underlying_security: string | null;
+  amount: string | null;
+  unit_price: string | null;
+  price_currency: string | null;
+  market_value: string | null;
+  balance_after: string | null;
+  is_amendment: boolean | null;
+  is_acquisition: boolean | null;
+  is_locked?: boolean;
+}
+
+export interface InsiderSide {
+  count: number | null;
+  units: string | number | null;
+  value: string | number | null;
+  insiders: number | null;
+}
+
+export interface InsiderWindow {
+  buys: InsiderSide;
+  sells: InsiderSide;
+  net_units: string | number | null;
+  net_value: string | number | null;
+  placements: { count: number | null; value: string | number | null; insiders: number | null };
+}
+
+export interface InsiderSummary {
+  filings_count: number;
+  latest_transaction_date: string | null;
+  currencies: string[];
+  windows: Record<string, InsiderWindow | null>;
+}
+
+export interface CompanyInsiderActivity {
+  company: { id: number; name: string; slug: string; ticker_symbol: string; exchange: string };
+  coverage: {
+    status: "pending" | "covered" | "no_data" | "no_symbol" | "error" | "disabled";
+    tmx_symbol: string;
+    last_fetch_at: string | null;
+    latest_filing_date: string | null;
+  };
+  summary: InsiderSummary;
+  filings: InsiderFiling[];
+  total_filings: number;
+  user_tier: string;
+  source: { name: string; url: string };
+  is_locked?: boolean;
+  required_tier?: string;
+  preview_count?: number;
+  locked_count?: number;
+}
+
+export interface InsiderBoardRow {
+  company_id: number;
+  company_name: string;
+  company_slug: string;
+  ticker_symbol: string;
+  exchange: string;
+  buy_count: number | null;
+  sell_count: number | null;
+  buy_units: string | number | null;
+  sell_units: string | number | null;
+  buy_value: string | number | null;
+  sell_value: string | number | null;
+  net_value: string | number | null;
+  buyers: number | null;
+  sellers: number | null;
+  last_transaction_date: string | null;
+  is_locked?: boolean;
+}
+
+export interface InsiderBoard {
+  days: number;
+  count: number;
+  companies_covered: number;
+  as_of: string | null;
+  results: InsiderBoardRow[];
+  user_tier: string;
+  preview_count: number;
+  source: { name: string; url: string };
+  is_locked?: boolean;
+  locked_count?: number;
+}
+
+export const WINDOW_OPTIONS: { key: string; label: string }[] = [
+  { key: "30", label: "30 days" },
+  { key: "90", label: "90 days" },
+  { key: "365", label: "1 year" },
+];
+
+export const CATEGORY_FILTERS: { key: string; label: string }[] = [
+  { key: "", label: "All filings" },
+  { key: "open_market", label: "Open market" },
+  { key: "private", label: "Placements" },
+  { key: "grant", label: "Grants" },
+  { key: "exercise", label: "Exercises" },
+  { key: "buyback", label: "Buybacks" },
+];
+
+export const EXCHANGE_LABELS: Record<string, string> = {
+  tsx: "TSX",
+  tsxv: "TSX-V",
+  cse: "CSE",
+};
+
+export function num(v: string | number | null | undefined): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** "C$" for CAD-only data, "US$" for USD-only, "$" when mixed or unknown. */
+export function currencyPrefix(currencies: string[] | undefined): string {
+  if (!currencies || currencies.length === 0) return "$";
+  if (currencies.length === 1 && currencies[0] === "CAD") return "C$";
+  if (currencies.length === 1 && currencies[0] === "USD") return "US$";
+  return "$";
+}
+
+export function formatMoney(
+  v: string | number | null | undefined,
+  prefix = "C$",
+  compact = true,
+): string {
+  const n = num(v);
+  if (n === null) return "—";
+  const sign = n < 0 ? "−" : "";
+  const abs = Math.abs(n);
+  if (compact && abs >= 1_000_000) return `${sign}${prefix}${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2)}M`;
+  if (compact && abs >= 10_000) return `${sign}${prefix}${(abs / 1_000).toFixed(0)}K`;
+  return `${sign}${prefix}${abs.toLocaleString("en-CA", { maximumFractionDigits: abs < 100 ? 2 : 0 })}`;
+}
+
+export function formatUnits(v: string | number | null | undefined, signed = false): string {
+  const n = num(v);
+  if (n === null) return "—";
+  const s = Math.abs(n).toLocaleString("en-CA", { maximumFractionDigits: 0 });
+  if (!signed) return s;
+  return n > 0 ? `+${s}` : n < 0 ? `−${s}` : s;
+}
+
+export function formatPrice(v: string | number | null | undefined, currency?: string | null): string {
+  const n = num(v);
+  if (n === null) return "—";
+  const p = currency === "USD" ? "US$" : "C$";
+  return `${p}${n.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 })}`;
+}
+
+export function formatDate(v: string | null | undefined): string {
+  if (!v) return "—";
+  const d = new Date(v.length === 10 ? `${v}T00:00:00` : v);
+  if (Number.isNaN(d.getTime())) return v;
+  return d.toLocaleDateString("en-CA", { year: "numeric", month: "short", day: "numeric" });
+}
+
+/** "Director of Issuer" -> "Director"; keeps anything unfamiliar as-is. */
+export function shortRelationship(rel: string | null | undefined): string {
+  if (!rel) return "";
+  return rel
+    .replace(/ of Issuer$/i, "")
+    .replace(/^Senior Officer$/i, "Officer")
+    .replace(/^10% Security Holder$/i, "10% holder")
+    .replace(/^Deemed Insider - 6 Months before becoming Insider$/i, "Deemed insider")
+    .replace(/^Director or Senior Officer of 10% Security Holder$/i, "Officer of 10% holder");
+}

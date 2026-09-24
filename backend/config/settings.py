@@ -545,6 +545,9 @@ CELERY_TASK_ROUTES = {
     # the 850M default worker.
     'core.tasks_financials.hunt_financial_documents_task':     {'queue': 'scrape'},
     'core.tasks_financials.finalize_financial_documents_task': {'queue': 'scrape'},
+    # Insider-activity fetch (core/tasks_insiders.py): ~200 small JSON
+    # requests to TMX Money, no browser, so the default worker carries it.
+    'core.tasks_insiders.fetch_insider_filings_task':          {'queue': 'default'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from
@@ -767,6 +770,14 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': crontab(minute='*/30'),
     },
 
+    # SEDI insider filings via TMX Money, one request per listed company.
+    # 9:30 PM ET: the day's filings (SEDI's deadline is 5 days after the
+    # trade, most land the same afternoon) are on TMX by the evening.
+    'fetch-insider-filings-daily': {
+        'task': 'core.tasks_insiders.fetch_insider_filings_task',
+        'schedule': crontab(hour=21, minute=30),  # 9:30 PM ET
+    },
+
     'reconcile-chroma-index-hourly': {
         'task': 'core.tasks.reconcile_chroma_index_task',
         'schedule': crontab(minute=20),
@@ -864,6 +875,21 @@ FINANCIAL_PIPELINE = {
     'MAX_MEMORY_PSI_SOME_AVG60': 20.0,
     'RESOURCE_WAIT_MAX_S': 180,
     'RESOURCE_WAIT_POLL_S': 15,
+}
+
+# ----------------------------------------------------------------------------
+# Insider-activity pipeline (core/tasks_insiders.py) — SEDI filings via the
+# TMX Money GraphQL endpoint. Read by pipeline_config().
+# ----------------------------------------------------------------------------
+INSIDER_PIPELINE = {
+    'ENABLED': os.environ.get('INSIDER_PIPELINE_ENABLED', 'true').lower() == 'true',
+    'MAX_COMPANIES_PER_RUN': int(os.environ.get('INSIDER_MAX_COMPANIES_PER_RUN', '600')),
+    'INITIAL_MONTHS': 36,
+    'REFRESH_MONTHS': 3,
+    'REQUEST_DELAY_S': 1.0,
+    'REFRESH_DAYS': 1,
+    'NO_DATA_RECHECK_DAYS': 7,
+    'ERROR_RETRY_HOURS': 12,
 }
 
 LOGGING = {

@@ -308,6 +308,20 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
 
 ---
 
+## Insider Activity (SEDI via TMX Money)
+
+Prospector feature (free in beta): insider buys/sells per company on the
+profile's Insiders tab and the `/insiders` board. Source is TMX Money's
+anonymous GraphQL `getInsiderTransactions`, chosen 2026-09-24 knowing its
+terms are non-commercial; the licence-clean routes (ASC reseller feed, TMX
+Datalinx) are in `docs/INSIDER_ACTIVITY.md`. TMX is symbol-keyed and misses
+renamed / graduated issuers — `/admin/insider-coverage` and
+`manage.py insider_coverage` list those with their market; fix with
+`symbol_override`. Models `core/models/insiders.py`, task
+`core/tasks_insiders.py`, client `mcp_servers/tmx_insider_client.py`.
+
+---
+
 ## Company Onboarding & Verification
 
 Single button click: scrape website → save to DB → scrape news → Claude-powered verification.
@@ -329,6 +343,7 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 | `hunt_technical_reports_task`                        | 4 AM ET (chains discovery)          |
 | `tasks_financials.hunt_financial_documents_task`     | 4:05 AM ET (shares the GPU droplet) |
 | `tasks_financials.finalize_financial_documents_task` | Every 30 min                        |
+| `tasks_insiders.fetch_insider_filings_task`          | 9:30 PM ET (`default` queue)        |
 
 ### Celery Workers — three queues, one worker each
 
@@ -386,6 +401,7 @@ journalctl -u celery-scrape -n 50 --no-pager     # output goes to journald
 | `Financing`                             | Investment rounds                           |
 | `ScrapingJob` / `DocumentProcessingJob` | Job tracking                                |
 | `NewsArticle` / `NewsScrapeJob`         | Industry news (homepage)                    |
+| `InsiderFiling` / `InsiderCoverageState` | SEDI insider trades via TMX Money; coverage gaps per company |
 
 ---
 

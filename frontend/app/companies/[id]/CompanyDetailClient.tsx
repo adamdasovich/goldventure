@@ -42,6 +42,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import type { CompanyResource, CompanyAccessRequest } from "@/types/api";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import InsiderActivityPanel from "@/components/company/InsiderActivityPanel";
 
 interface StockQuote {
   ticker: string;
@@ -65,6 +66,7 @@ const TAB_IDS = [
   "events",
   "news",
   "financings",
+  "insiders",
   "resources",
   "forum",
 ] as const;
@@ -1676,6 +1678,7 @@ export default function CompanyDetailClient({
                     { id: "events", label: "Events" },
                     { id: "news", label: "News" },
                     { id: "financings", label: "Financings" },
+                    { id: "insiders", label: "Insiders" },
                     { id: "resources", label: "Resources" },
                     { id: "forum", label: "Community Forum" },
                   ] as { id: TabId; label: string }[]
@@ -3037,6 +3040,17 @@ export default function CompanyDetailClient({
               {/* Financings Section — Financings tab. Renders the full
                   financings list from the already-fetched `financings` state
                   so no extra round-trip is needed when switching tabs. */}
+              {/* Insider Activity — SEDI filings via TMX Money. The panel
+                  fetches for itself with the signed-in token so the backend's
+                  Prospector gate applies (free during the beta). */}
+              {activeTab === "insiders" && (
+                <InsiderActivityPanel
+                  companyId={companyId}
+                  companyName={company?.name || "this company"}
+                  accessToken={accessToken}
+                />
+              )}
+
               {activeTab === "financings" && (
                 <div
                   id="tab-panel-financings"

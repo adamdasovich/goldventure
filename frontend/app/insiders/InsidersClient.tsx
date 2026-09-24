@@ -1,0 +1,347 @@
+"use client";
+
+/**
+ * /insiders — who is buying their own stock. Open-market common-share buys
+ * and sells per company from SEDI filings (via TMX Money), biggest net buyers
+ * first. Prospector feature; the backend stubs rows past the preview to the
+ * company identity and this renders them locked. Free during the beta.
+ */
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/Button";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { companyHref } from "@/lib/companyUrl";
+import {
+  EXCHANGE_LABELS,
+  formatDate,
+  formatMoney,
+  formatUnits,
+  num,
+  type InsiderBoard,
+  type InsiderBoardRow,
+} from "@/lib/insiders";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+
+const DAY_OPTIONS = [
+  { key: 30, label: "30 days" },
+  { key: 90, label: "90 days" },
+  { key: 365, label: "1 year" },
+];
+
+const EXCHANGE_OPTIONS = [
+  { key: "", label: "All markets" },
+  { key: "tsx", label: "TSX" },
+  { key: "tsxv", label: "TSX-V" },
+  { key: "cse", label: "CSE" },
+];
+
+export default function InsidersClient() {
+  const { accessToken, isLoading: authLoading } = useAuth();
+  const [days, setDays] = useState(30);
+  const [exchange, setExchange] = useState("");
+  const [data, setData] = useState<InsiderBoard | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (authLoading) return;
+    const controller = new AbortController();
+    const run = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({
+          days: String(days),
+          limit: "100",
+        });
+        if (exchange) params.set("exchange", exchange);
+        const res = await fetch(
+          `${API_URL}/insiders/recent/?${params.toString()}`,
+          {
+            signal: controller.signal,
+            cache: "no-store",
+            headers: accessToken
+              ? { Authorization: `Bearer ${accessToken}` }
+              : undefined,
+          },
+        );
+        if (controller.signal.aborted) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setData((await res.json()) as InsiderBoard);
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        setError("Insider activity could not be loaded right now.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    run();
+    return () => controller.abort();
+  }, [days, exchange, accessToken, authLoading]);
+
+  const locked = Boolean(data?.is_locked);
+  const buyers = (data?.results ?? []).filter(
+    (r) => r.is_locked || (num(r.net_value) ?? 0) >= 0,
+  );
+  const sellers = (data?.results ?? [])
+    .filter((r) => !r.is_locked && (num(r.net_value) ?? 0) < 0)
+    .reverse();
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 py-10">
+      <div className="mb-8">
+        <h1 className="text-4xl font-bold text-gold-400 mb-3">
+          Insider Buying &amp; Selling
+        </h1>
+        <p className="text-slate-400 max-w-3xl">
+          Directors, officers and 10% holders must report their trades on SEDI
+          within five days. This board sums their open-market purchases and
+          sales of common shares per company, so you can see where the people
+          who know the ground best are putting their own money. Grants, option
+          exercises and plan purchases are left out.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 mb-6">
+        <div className="flex gap-1" role="group" aria-label="Window">
+          {DAY_OPTIONS.map((d) => (
+            <button
+              key={d.key}
+              type="button"
+              onClick={() => setDays(d.key)}
+              aria-pressed={days === d.key}
+              className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
+                days === d.key
+                  ? "bg-gold-500/15 text-gold-300 border-gold-500/40"
+                  : "text-slate-400 border-slate-700 hover:text-slate-200 hover:bg-slate-800/60"
+              }`}
+            >
+              {d.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-1 sm:ml-4" role="group" aria-label="Market">
+          {EXCHANGE_OPTIONS.map((e) => (
+            <button
+              key={e.key}
+              type="button"
+              onClick={() => setExchange(e.key)}
+              aria-pressed={exchange === e.key}
+              className={`px-3 py-1 text-xs rounded-full border transition-colors ${
+                exchange === e.key
+                  ? "bg-slate-700 text-slate-100 border-slate-500"
+                  : "text-slate-400 border-slate-700 hover:text-slate-200"
+              }`}
+            >
+              {e.label}
+            </button>
+          ))}
+        </div>
+        {data && (
+          <span className="text-xs text-slate-500 sm:ml-auto">
+            {data.companies_covered} companies covered
+            {data.as_of ? ` · refreshed ${formatDate(data.as_of)}` : ""}
+          </span>
+        )}
+      </div>
+
+      {loading && (
+        <p className="text-slate-400 py-12 text-center">
+          Loading insider activity…
+        </p>
+      )}
+      {error && <p className="text-red-300 py-12 text-center">{error}</p>}
+
+      {data && !loading && (
+        <>
+          {locked && <UnlockBanner lockedCount={data.locked_count ?? 0} />}
+
+          <Section
+            title="Net buyers"
+            tone="text-emerald-300"
+            rows={buyers}
+            emptyText="No net insider buying in this window."
+          />
+          {sellers.length > 0 && (
+            <Section
+              title="Net sellers"
+              tone="text-rose-300"
+              rows={sellers}
+              emptyText=""
+            />
+          )}
+
+          <p className="text-xs text-slate-500 mt-6">
+            Values are the market value TMX Money reports for each filing, in
+            the filing&apos;s currency (almost always Canadian dollars).
+            Official record:{" "}
+            <a
+              href={data.source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-gold-400 hover:underline"
+            >
+              sedi.ca
+            </a>
+            . A company missing here either had no open-market insider trades in
+            the window or is not carried by TMX Money for its current ticker.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Section({
+  title,
+  tone,
+  rows,
+  emptyText,
+}: {
+  title: string;
+  tone: string;
+  rows: InsiderBoardRow[];
+  emptyText: string;
+}) {
+  return (
+    <section className="mb-10">
+      <h2 className={`text-xl font-semibold mb-3 ${tone}`}>{title}</h2>
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-slate-700 bg-slate-800/30 p-8 text-center text-slate-400">
+          {emptyText}
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-slate-700">
+          <table className="min-w-full text-sm">
+            <thead className="bg-slate-800/70 text-xs uppercase tracking-wide text-slate-400">
+              <tr>
+                <th className="px-3 py-2 text-left">Company</th>
+                <th className="px-3 py-2 text-left">Market</th>
+                <th className="px-3 py-2 text-right">Buys</th>
+                <th className="px-3 py-2 text-right">Bought</th>
+                <th className="px-3 py-2 text-right">Sells</th>
+                <th className="px-3 py-2 text-right">Sold</th>
+                <th className="px-3 py-2 text-right">Net</th>
+                <th className="px-3 py-2 text-right">Insiders</th>
+                <th className="px-3 py-2 text-right">Last trade</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800">
+              {rows.map((r) => (
+                <BoardRow key={r.company_id} r={r} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function BoardRow({ r }: { r: InsiderBoardRow }) {
+  const href = companyHref({
+    id: r.company_id,
+    slug: r.company_slug,
+    name: r.company_name,
+  });
+  const market = EXCHANGE_LABELS[r.exchange] || r.exchange?.toUpperCase() || "";
+  if (r.is_locked) {
+    return (
+      <tr className="opacity-70">
+        <td className="px-3 py-2">
+          <Link href={href} className="text-slate-200 hover:text-gold-300">
+            {r.company_name}
+          </Link>
+          {r.ticker_symbol && (
+            <span className="ml-2 text-xs text-slate-500">
+              {r.ticker_symbol}
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-2 text-slate-400">{market}</td>
+        {Array.from({ length: 7 }).map((_, i) => (
+          <td key={i} className="px-3 py-2 text-right text-slate-500">
+            •••
+          </td>
+        ))}
+      </tr>
+    );
+  }
+  const net = num(r.net_value) ?? 0;
+  return (
+    <tr>
+      <td className="px-3 py-2">
+        <Link
+          href={href}
+          className="text-slate-100 hover:text-gold-300 font-medium"
+        >
+          {r.company_name}
+        </Link>
+        {r.ticker_symbol && (
+          <span className="ml-2 text-xs text-slate-500">{r.ticker_symbol}</span>
+        )}
+      </td>
+      <td className="px-3 py-2 text-slate-400">{market}</td>
+      <td className="px-3 py-2 text-right font-mono text-emerald-300">
+        {r.buy_count ?? 0}
+      </td>
+      <td
+        className="px-3 py-2 text-right font-mono text-slate-200"
+        title={`${formatUnits(r.buy_units)} shares`}
+      >
+        {formatMoney(r.buy_value)}
+      </td>
+      <td className="px-3 py-2 text-right font-mono text-rose-300">
+        {r.sell_count ?? 0}
+      </td>
+      <td
+        className="px-3 py-2 text-right font-mono text-slate-200"
+        title={`${formatUnits(r.sell_units)} shares`}
+      >
+        {formatMoney(r.sell_value)}
+      </td>
+      <td
+        className={`px-3 py-2 text-right font-mono font-semibold ${net > 0 ? "text-emerald-300" : net < 0 ? "text-rose-300" : "text-slate-200"}`}
+      >
+        {formatMoney(r.net_value)}
+      </td>
+      <td className="px-3 py-2 text-right font-mono text-slate-300">
+        {(r.buyers ?? 0) + (r.sellers ?? 0)}
+      </td>
+      <td className="px-3 py-2 text-right text-slate-400 whitespace-nowrap">
+        {formatDate(r.last_transaction_date)}
+      </td>
+    </tr>
+  );
+}
+
+function UnlockBanner({ lockedCount }: { lockedCount: number }) {
+  return (
+    <div className="mb-8 rounded-lg border border-gold-500/40 bg-gradient-to-r from-gold-500/10 via-copper-500/10 to-gold-500/10 p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <h3 className="text-lg font-semibold text-white mb-1">
+          {lockedCount > 0
+            ? `${lockedCount} more compan${lockedCount === 1 ? "y" : "ies"} with insider trades`
+            : "The full insider board"}{" "}
+          <span className="text-gold-400">
+            {BETA_FREE_ACCESS
+              ? "free with an account during the beta"
+              : "unlock with Prospector"}
+          </span>
+        </h3>
+        <p className="text-sm text-slate-400">
+          Every company&apos;s buys, sells and net insider dollars, plus the
+          filing-level detail on each profile.
+        </p>
+      </div>
+      <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
+        <Button variant="primary" size="lg" className="whitespace-nowrap">
+          {BETA_FREE_ACCESS ? "Create a free account →" : "Upgrade →"}
+        </Button>
+      </Link>
+    </div>
+  );
+}
