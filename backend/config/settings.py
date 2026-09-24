@@ -881,15 +881,12 @@ FINANCIAL_PIPELINE = {
 # Insider-activity pipeline (core/tasks_insiders.py) — SEDI filings via the
 # TMX Money GraphQL endpoint. Read by pipeline_config().
 # ----------------------------------------------------------------------------
+# Only the environment-driven knobs live here; every other default (history
+# windows, request pacing, recheck intervals) is DEFAULT_CONFIG in
+# core/tasks_insiders.py, next to the reasoning, and merges under these.
 INSIDER_PIPELINE = {
     'ENABLED': os.environ.get('INSIDER_PIPELINE_ENABLED', 'true').lower() == 'true',
     'MAX_COMPANIES_PER_RUN': int(os.environ.get('INSIDER_MAX_COMPANIES_PER_RUN', '600')),
-    'INITIAL_MONTHS': 36,
-    'REFRESH_MONTHS': 3,
-    'REQUEST_DELAY_S': 1.0,
-    'REFRESH_DAYS': 1,
-    'NO_DATA_RECHECK_DAYS': 7,
-    'ERROR_RETRY_HOURS': 12,
 }
 
 LOGGING = {

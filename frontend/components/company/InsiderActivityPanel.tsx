@@ -14,6 +14,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { useAuth } from "@/contexts/AuthContext";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import {
   CATEGORY_FILTERS,
@@ -34,14 +35,13 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 interface Props {
   companyId: string | number;
   companyName: string;
-  accessToken?: string | null;
 }
 
-export default function InsiderActivityPanel({
-  companyId,
-  companyName,
-  accessToken,
-}: Props) {
+export default function InsiderActivityPanel({ companyId, companyName }: Props) {
+  // Read auth here rather than through props: AuthContext restores the
+  // token from localStorage in a mount effect, and a request sent before
+  // that lands would draw the anonymous teaser for a signed-in user.
+  const { accessToken, isLoading: authLoading } = useAuth();
   const [data, setData] = useState<CompanyInsiderActivity | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +49,7 @@ export default function InsiderActivityPanel({
   const [category, setCategory] = useState("");
 
   useEffect(() => {
+    if (authLoading) return;
     const controller = new AbortController();
     const run = async () => {
       setLoading(true);
@@ -78,7 +79,7 @@ export default function InsiderActivityPanel({
     };
     run();
     return () => controller.abort();
-  }, [companyId, accessToken, category]);
+  }, [companyId, accessToken, authLoading, category]);
 
   const locked = Boolean(data?.is_locked);
   // Below Prospector only the 30-day window survives; show it whatever is

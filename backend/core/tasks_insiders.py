@@ -110,15 +110,41 @@ def _select_companies(now, company_ids: Optional[List[int]], limit: int) -> List
 # Per-company fetch
 # ---------------------------------------------------------------------------
 
+_UPSERT_FIELDS = [
+    'issuer_number', 'insider_number', 'insider_name', 'relationship', 'ownership_type',
+    'transaction_date', 'filing_date', 'tmx_type_code', 'transaction_type', 'category',
+    'security_designation', 'underlying_security', 'amount', 'unit_price', 'price_currency',
+    'market_value', 'balance_after', 'is_amendment', 'raw', 'updated_at',
+]
+
+
 def _upsert_filings(company, rows: List[Dict], dry_run: bool) -> Dict:
-    """Write the normalised rows; returns counts and the latest dates seen."""
+    """
+    Write the normalised rows in one statement; returns counts and the
+    latest dates seen. Rows whose TMX payload is byte-for-byte what we
+    already hold are left alone, so a full-window re-ask of a quiet company
+    is one SELECT and no writes rather than hundreds of UPDATEs.
+    """
     from .models import InsiderFiling
-    out = {'new': 0, 'updated': 0, 'skipped': 0, 'latest_tx': None, 'latest_filing': None}
+    out = {'new': 0, 'updated': 0, 'unchanged': 0, 'skipped': 0,
+           'latest_tx': None, 'latest_filing': None}
+    existing = {}
+    if not dry_run:
+        existing = dict(InsiderFiling.objects.filter(company=company)
+                        .values_list('tmx_transaction_id', 'raw'))
+    # The same transaction can appear twice in one payload (a derivative
+    # row and its underlying); the last copy wins. Collapse first, then
+    # compare, or the first copy would be judged "changed" against the
+    # stored last copy and the row would flip every night.
+    latest: Dict[int, Dict] = {}
     for row in rows:
         fields = normalise_row(row)
         if fields is None:
             out['skipped'] += 1
             continue
+        latest[fields['tmx_transaction_id']] = fields
+    pending: List[InsiderFiling] = []
+    for tx_id, fields in latest.items():
         if out['latest_tx'] is None or fields['transaction_date'] > out['latest_tx']:
             out['latest_tx'] = fields['transaction_date']
         fd = fields['filing_date']
@@ -126,10 +152,19 @@ def _upsert_filings(company, rows: List[Dict], dry_run: bool) -> Dict:
             out['latest_filing'] = fd
         if dry_run:
             continue
-        tx_id = fields.pop('tmx_transaction_id')
-        _, created = InsiderFiling.objects.update_or_create(
-            company=company, tmx_transaction_id=tx_id, defaults=fields)
-        out['new' if created else 'updated'] += 1
+        if tx_id in existing:
+            if existing[tx_id] == fields['raw']:
+                out['unchanged'] += 1
+                continue
+            out['updated'] += 1
+        else:
+            out['new'] += 1
+        pending.append(InsiderFiling(company=company, **fields))
+    if pending:
+        InsiderFiling.objects.bulk_create(
+            pending, batch_size=500,
+            update_conflicts=True, unique_fields=['company', 'tmx_transaction_id'],
+            update_fields=_UPSERT_FIELDS)
     return out
 
 
@@ -176,6 +211,7 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
     requests_made = 0
     rows: List[Dict] = []
     answered = ''
+    replied = False   # some candidate came back cleanly, even if empty
     last_error = ''
     for symbol in symbols:
         requests_made += 1
@@ -186,13 +222,14 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
             logger.warning(f"[INSIDERS] {company.name}: {exc}")
             time.sleep(cfg['REQUEST_DELAY_S'])
             continue
+        replied = True
         if rows:
             answered = symbol
             break
         # Empty: try the other spelling before concluding no_data.
         time.sleep(cfg['REQUEST_DELAY_S'])
 
-    if not rows and last_error and not answered:
+    if not replied:
         # Every candidate failed at transport level: not a coverage verdict.
         state.status = 'error'
         state.last_error = last_error[:2000]
@@ -243,7 +280,8 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
         state.latest_transaction_date = written['latest_tx'] or state.latest_transaction_date
         state.latest_filing_date = written['latest_filing'] or state.latest_filing_date
     state.last_result = (f"{answered}: {len(rows)} row(s) over {months} months, "
-                         f"{written['new']} new, {written['updated']} updated")
+                         f"{written['new']} new, {written['updated']} updated, "
+                         f"{written['unchanged']} unchanged")
     state.next_fetch_at = now + timedelta(days=cfg['REFRESH_DAYS'])
     stats['covered'] += 1
     stats['new'] += written['new']
@@ -300,11 +338,6 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
                 made = fetch_company(company, state, cfg, session, dry_run, stats, timezone.now())
                 stats['requests'] += made
                 stats['fetched'] += 1
-                if was_disabled:
-                    # An explicit fetch reads the filings; it does not
-                    # re-enable the nightly visit.
-                    state.status = 'disabled'
-                    state.next_fetch_at = None
             except SoftTimeLimitExceeded:
                 raise
             except Exception as exc:  # noqa: BLE001 - one company must not end the run
@@ -314,6 +347,11 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
                 state.last_result = 'unexpected error'
                 state.next_fetch_at = timezone.now() + timedelta(hours=cfg['ERROR_RETRY_HOURS'])
                 stats['errors'] += 1
+            if was_disabled:
+                # An explicit fetch reads the filings; it does not re-enable
+                # the nightly visit, whichever way the fetch went.
+                state.status = 'disabled'
+                state.next_fetch_at = None
             if not dry_run:
                 state.save()
             time.sleep(cfg['REQUEST_DELAY_S'])
@@ -515,6 +553,10 @@ def coverage_report() -> Dict:
     not_covered = [row(s.company, s) for s in states if s.status in ('no_data', 'no_symbol')]
     errors = [row(s.company, s) for s in states if s.status == 'error']
     disabled = [row(s.company, s) for s in states if s.status == 'disabled']
+    # Pending = a state row waiting for its next visit (a symbol override or
+    # re-enable puts a company here) plus companies never visited at all.
+    pending = [row(s.company, s) for s in states if s.status == 'pending']
+    pending += [row(c) for c in never[:200]]
     return {
         'listed_companies': listed.count(),
         'by_status': by_status,
@@ -522,5 +564,5 @@ def coverage_report() -> Dict:
         'not_covered': not_covered,
         'errors': errors,
         'disabled': disabled,
-        'pending': [row(c) for c in never[:200]],
+        'pending': pending,
     }

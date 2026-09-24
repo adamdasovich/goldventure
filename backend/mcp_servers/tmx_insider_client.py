@@ -186,6 +186,13 @@ def _dec(value, places: Optional[int] = None) -> Optional[Decimal]:
     return d
 
 
+def _s(value, n: int) -> str:
+    """A trimmed string whatever JSON type TMX used (None, number, string)."""
+    if value is None:
+        return ''
+    return str(value)[:n]
+
+
 def _int(value) -> int:
     try:
         return int(value)
@@ -229,21 +236,21 @@ def normalise_row(row: Dict) -> Optional[Dict]:
         market_value = (abs(amount) * unit_price).quantize(Decimal('0.01'))
     return {
         'tmx_transaction_id': tx_id,
-        'issuer_number': (row.get('issuernumber') or '')[:12],
-        'insider_number': (row.get('insiderNumber') or '')[:20],
-        'insider_name': (row.get('filer') or '')[:200],
-        'relationship': (row.get('relationship') or '')[:120],
-        'ownership_type': (row.get('amounttype') or '')[:20],
+        'issuer_number': _s(row.get('issuernumber'), 12),
+        'insider_number': _s(row.get('insiderNumber'), 20),
+        'insider_name': _s(row.get('filer'), 200),
+        'relationship': _s(row.get('relationship'), 120),
+        'ownership_type': _s(row.get('amounttype'), 20),
         'transaction_date': tx_date,
         'filing_date': _date(row.get('filingdate') or row.get('closingdate')),
         'tmx_type_code': code,
-        'transaction_type': (row.get('type') or '')[:120],
+        'transaction_type': _s(row.get('type'), 120),
         'category': TMX_TYPE_CATEGORY.get(code, 'other'),
-        'security_designation': (row.get('securitydesignation') or '')[:200],
-        'underlying_security': (row.get('underlyingsecuritydesignation') or '')[:200],
+        'security_designation': _s(row.get('securitydesignation'), 200),
+        'underlying_security': _s(row.get('underlyingsecuritydesignation'), 200),
         'amount': amount if amount is not None else Decimal('0'),
         'unit_price': unit_price,
-        'price_currency': (row.get('pricefromcurrency') or '')[:3],
+        'price_currency': _s(row.get('pricefromcurrency'), 3).upper(),
         'market_value': market_value,
         'balance_after': _dec(row.get('amountowned'), 4),
         'is_amendment': _int(row.get('amendmentnumber')) > 0,

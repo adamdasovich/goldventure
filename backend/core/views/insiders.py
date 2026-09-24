@@ -154,7 +154,9 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
         from core.tasks_insiders import due_states, listed_companies, pipeline_config
 
         now = timezone.now()
-        by_status = dict(InsiderCoverageState.objects.order_by()
+        # Same population as coverage_report, so the tiles add up to the tables.
+        by_status = dict(InsiderCoverageState.objects
+                         .filter(company__in=listed_companies()).order_by()
                          .values_list('status').annotate(n=Count('id')))
         by_category = dict(InsiderFiling.objects.order_by()
                            .values_list('category').annotate(n=Count('id')))

@@ -3047,7 +3047,6 @@ export default function CompanyDetailClient({
                 <InsiderActivityPanel
                   companyId={companyId}
                   companyName={company?.name || "this company"}
-                  accessToken={accessToken}
                 />
               )}
 

@@ -13,6 +13,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import { companyHref } from "@/lib/companyUrl";
 import { EXCHANGE_LABELS, formatDate } from "@/lib/insiders";
 
 interface CoverageRow {
@@ -347,6 +348,25 @@ export default function InsiderCoveragePage() {
         </section>
       )}
 
+      {coverage && coverage.pending.length > 0 && (
+        <section className="mb-10">
+          <h2 className="text-lg font-semibold text-blue-300 mb-3">
+            Waiting for the next run ({coverage.pending.length})
+          </h2>
+          <p className="text-sm text-slate-400 mb-3">
+            A symbol override or re-enable lands here until the nightly run,
+            or until you press Fetch.
+          </p>
+          <CoverageTable
+            rows={coverage.pending}
+            busy={busy}
+            onFetch={fetchNow}
+            onOverride={setOverride}
+            onState={setState}
+          />
+        </section>
+      )}
+
       {coverage && coverage.disabled.length > 0 && (
         <section className="mb-10">
           <h2 className="text-lg font-semibold text-slate-400 mb-3">
@@ -538,7 +558,7 @@ function CoverageTable({
               </td>
               <td className="px-3 py-2">
                 <Link
-                  href={`/companies/${r.company_id}-${r.company_slug}?tab=insiders`}
+                  href={`${companyHref({ id: r.company_id, slug: r.company_slug, name: r.company_name })}?tab=insiders`}
                   className="text-slate-100 hover:text-gold-300"
                 >
                   {r.company_name}
