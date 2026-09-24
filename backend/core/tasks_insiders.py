@@ -142,8 +142,11 @@ def _upsert_filings(company, rows: List[Dict], dry_run: bool) -> Dict:
            'latest_tx': None, 'latest_filing': None}
     existing = {}
     if not dry_run:
-        existing = dict(InsiderFiling.objects.filter(company=company)
-                        .values_list('tmx_transaction_id', 'raw'))
+        # Payload AND category: a change to TMX_TYPE_CATEGORY must reach
+        # stored rows on their next full-window visit, not only new ones.
+        existing = {tx: (raw, cat) for tx, raw, cat in
+                    InsiderFiling.objects.filter(company=company)
+                    .values_list('tmx_transaction_id', 'raw', 'category')}
     # The same transaction can appear twice in one payload (a derivative
     # row and its underlying); the last copy wins. Collapse first, then
     # compare, or the first copy would be judged "changed" against the
@@ -165,7 +168,7 @@ def _upsert_filings(company, rows: List[Dict], dry_run: bool) -> Dict:
         if dry_run:
             continue
         if tx_id in existing:
-            if existing[tx_id] == fields['raw']:
+            if existing[tx_id] == (fields['raw'], fields['category']):
                 out['unchanged'] += 1
                 continue
             out['updated'] += 1
@@ -346,7 +349,13 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
 
     from django.core.cache import cache
     if not cache.add(LOCK_KEY, self.request.id or 'manual', timeout=LOCK_TTL):
-        logger.warning(f"[INSIDERS] Another fetch holds {LOCK_KEY} (task {cache.get(LOCK_KEY)}); skipping")
+        holder = cache.get(LOCK_KEY)
+        if company_ids and not self.request.called_directly:
+            # An admin asked for these companies: wait for the running fetch
+            # rather than report "dispatched" and do nothing.
+            logger.info(f"[INSIDERS] {LOCK_KEY} held by {holder}; retrying explicit fetch in 60s")
+            raise self.retry(countdown=60, max_retries=60)
+        logger.warning(f"[INSIDERS] Another fetch holds {LOCK_KEY} (task {holder}); skipping")
         return {'status': 'locked'}
 
     try:
@@ -539,6 +548,7 @@ def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '')
                 foreign_count=Count('id', filter=~CAD),
                 buyers=Count('insider_number', distinct=True, filter=Q(amount__gt=0)),
                 sellers=Count('insider_number', distinct=True, filter=Q(amount__lt=0)),
+                insiders=Count('insider_number', distinct=True),
                 last_date=Max('transaction_date'),
             ))
     out = []
@@ -557,6 +567,8 @@ def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '')
             'sell_units': -(r['sell_units'] or Decimal(0)),
             'buy_value': bv, 'sell_value': sv, 'net_value': net,
             'buyers': r['buyers'], 'sellers': r['sellers'],
+            # Distinct people, not buyers + sellers (one person can be both).
+            'insiders': r['insiders'],
             'foreign_count': r['foreign_count'],
             'last_transaction_date': r['last_date'],
         })

@@ -30,7 +30,7 @@ companies are the **coverage list** (below).
 | Task     | `backend/core/tasks_insiders.py` — `fetch_insider_filings_task`, beat `fetch-insider-filings-daily` at 21:30 ET on the `default` queue; read helpers `company_insider_summary`, `recent_insider_activity`, `coverage_report` |
 | Config   | `INSIDER_PIPELINE` in `config/settings.py` (`INSIDER_PIPELINE_ENABLED`, `INSIDER_MAX_COMPANIES_PER_RUN`)                                                                                                                     |
 | API      | `GET /api/companies/<id>/insider-activity/`, `GET /api/insiders/recent/?days=30`, `/api/admin/insider-pipeline/` (`coverage/`, `states/`, `runs/`, `fetch-now/`, `state/`) — `backend/core/views/insiders.py`                |
-| Command  | `python manage.py insider_coverage [--all] [--runs N]`                                                                                                                                                                       |
+| Command  | `python manage.py insider_coverage [--all] [--runs N]`; `python manage.py reclassify_insider_filings [--apply]` after a change to `TMX_TYPE_CATEGORY`                                                                                                                                                                       |
 | Frontend | `components/company/InsiderActivityPanel.tsx` (profile tab `?tab=insiders`), `app/insiders/`, `app/admin/insider-coverage/`, shared types in `lib/insiders.ts`                                                               |
 
 ## What the numbers mean

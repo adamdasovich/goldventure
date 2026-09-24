@@ -15,8 +15,19 @@ Fetcher: mcp_servers/tmx_insider_client.py. Task: core/tasks_insiders.py.
 """
 
 from django.db import models
+from django.db.models import Q
 
 from mcp_servers.tmx_insider_client import CATEGORY_CHOICES
+
+# The share classes an open-market trade counts on. Options, warrants,
+# rights, units and share-unit plans are excluded by not matching.
+EQUITY_DESIGNATION = (
+    Q(security_designation__istartswith='common')
+    | Q(security_designation__istartswith='ordinary')
+    | Q(security_designation__icontains='subordinate voting')
+    | Q(security_designation__icontains='multiple voting')
+    | Q(security_designation__iregex=r'^class [a-z] ')
+)
 
 from .users import Company
 
@@ -25,7 +36,8 @@ class InsiderFilingQuerySet(models.QuerySet):
     """The one definition of what counts as a signal, shared by every reader."""
 
     def common_shares(self):
-        return self.filter(security_designation__istartswith='common')
+        """Equity shares: common, ordinary, subordinate / multiple voting, Class A."""
+        return self.filter(EQUITY_DESIGNATION)
 
     def signal(self):
         """Open-market trades of common shares: the buys and sells we sum."""

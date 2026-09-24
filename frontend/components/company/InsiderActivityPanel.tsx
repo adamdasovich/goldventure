@@ -11,15 +11,14 @@
  * and an unlock banner for the rest. Free during the beta.
  */
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Button } from "@/components/ui/Button";
+import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
 import { useAuth } from "@/contexts/AuthContext";
-import { BETA_FREE_ACCESS } from "@/lib/beta";
 import {
   CATEGORY_FILTERS,
   WINDOW_OPTIONS,
   foreignNote,
+  fetchInsiderJson,
   formatDate,
   formatMoney,
   formatPrice,
@@ -30,8 +29,6 @@ import {
   type CompanyInsiderActivity,
   type InsiderFiling,
 } from "@/lib/insiders";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 interface Props {
   companyId: string | number;
@@ -58,19 +55,13 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
       try {
         const params = new URLSearchParams({ limit: "200" });
         if (category) params.set("category", category);
-        const res = await fetch(
-          `${API_URL}/companies/${companyId}/insider-activity/?${params.toString()}`,
-          {
-            signal: controller.signal,
-            cache: "no-store",
-            headers: accessToken
-              ? { Authorization: `Bearer ${accessToken}` }
-              : undefined,
-          },
+        const payload = await fetchInsiderJson<CompanyInsiderActivity>(
+          `/companies/${companyId}/insider-activity/?${params.toString()}`,
+          accessToken,
+          controller.signal,
         );
         if (controller.signal.aborted) return;
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setData((await res.json()) as CompanyInsiderActivity);
+        setData(payload);
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
         setError("Insider filings could not be loaded right now.");
@@ -219,7 +210,16 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
               </p>
             )}
 
-          {locked && <UnlockBanner lockedRows={lockedRows} />}
+          {locked && (
+            <InsiderUnlockBanner
+              heading={
+                lockedRows > 0
+                  ? `${lockedRows} more filing${lockedRows === 1 ? "" : "s"}, dollar values and the 90-day and 1-year windows`
+                  : "Dollar values and the 90-day and 1-year windows"
+              }
+              body="See who bought, at what price, and how their holdings changed, for every company on the platform."
+            />
+          )}
 
           <div
             className="flex flex-wrap gap-1 mb-3"
@@ -246,8 +246,9 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
           <FilingsTable filings={visibleFilings} />
 
           <p className="text-xs text-slate-500 mt-4">
-            {data.total_filings.toLocaleString()} filing
-            {data.total_filings === 1 ? "" : "s"} on record
+            {category && data.matching_filings !== undefined
+              ? `${data.matching_filings.toLocaleString()} of ${data.total_filings.toLocaleString()} filings match this filter`
+              : `${data.total_filings.toLocaleString()} filing${data.total_filings === 1 ? "" : "s"} on record`}
             {data.summary.latest_transaction_date
               ? `, latest trade ${formatDate(data.summary.latest_transaction_date)}`
               : ""}
@@ -331,33 +332,6 @@ function CoverageNote({ data }: { data: CompanyInsiderActivity }) {
   );
 }
 
-function UnlockBanner({ lockedRows }: { lockedRows: number }) {
-  return (
-    <div className="mb-6 rounded-lg border border-gold-500/40 bg-gradient-to-r from-gold-500/10 via-copper-500/10 to-gold-500/10 p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-      <div>
-        <h3 className="text-lg font-semibold text-white mb-1">
-          {lockedRows > 0
-            ? `${lockedRows} more filing${lockedRows === 1 ? "" : "s"}, dollar values and the 90-day and 1-year windows`
-            : "Dollar values and the 90-day and 1-year windows"}{" "}
-          <span className="text-gold-400">
-            {BETA_FREE_ACCESS
-              ? "are free with an account during the beta"
-              : "are part of Prospector"}
-          </span>
-        </h3>
-        <p className="text-sm text-slate-400">
-          See who bought, at what price, and how their holdings changed, for
-          every company on the platform.
-        </p>
-      </div>
-      <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
-        <Button variant="primary" size="lg" className="whitespace-nowrap">
-          {BETA_FREE_ACCESS ? "Create a free account →" : "Upgrade →"}
-        </Button>
-      </Link>
-    </div>
-  );
-}
 
 function FilingsTable({ filings }: { filings: InsiderFiling[] }) {
   if (filings.length === 0) {

@@ -11,11 +11,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
-import { Button } from "@/components/ui/Button";
-import { BETA_FREE_ACCESS } from "@/lib/beta";
+import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
 import { exchangeLabel } from "@/lib/companySeo";
 import { companyHref } from "@/lib/companyUrl";
 import {
+  fetchInsiderJson,
   foreignNote,
   formatDate,
   formatMoney,
@@ -24,8 +24,6 @@ import {
   type InsiderBoard,
   type InsiderBoardRow,
 } from "@/lib/insiders";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 const DAY_OPTIONS = [
   { key: 30, label: "30 days" },
@@ -62,19 +60,13 @@ export default function InsidersClient() {
           limit: "100",
         });
         if (exchange) params.set("exchange", exchange);
-        const res = await fetch(
-          `${API_URL}/insiders/recent/?${params.toString()}`,
-          {
-            signal: controller.signal,
-            cache: "no-store",
-            headers: accessToken
-              ? { Authorization: `Bearer ${accessToken}` }
-              : undefined,
-          },
+        const payload = await fetchInsiderJson<InsiderBoard>(
+          `/insiders/recent/?${params.toString()}`,
+          accessToken,
+          controller.signal,
         );
         if (controller.signal.aborted) return;
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setData((await res.json()) as InsiderBoard);
+        setData(payload);
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
         setError("Insider activity could not be loaded right now.");
@@ -165,7 +157,17 @@ export default function InsidersClient() {
 
       {data && !loading && (
         <>
-          {locked && <UnlockBanner lockedCount={data.locked_count ?? 0} />}
+          {locked && (
+            <InsiderUnlockBanner
+              className="mb-8"
+              heading={
+                (data.locked_count ?? 0) > 0
+                  ? `${data.locked_count} more compan${data.locked_count === 1 ? "y" : "ies"} with insider trades`
+                  : "The full insider board"
+              }
+              body="Every company's buys, sells and net insider dollars, plus the filing-level detail on each profile."
+            />
+          )}
 
           <Section
             title="Net buyers"
@@ -330,7 +332,7 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
         {formatMoney(r.net_value)}
       </td>
       <td className="px-3 py-2 text-right font-mono text-slate-300">
-        {(r.buyers ?? 0) + (r.sellers ?? 0)}
+        {r.insiders ?? (r.buyers ?? 0) + (r.sellers ?? 0)}
       </td>
       <td className="px-3 py-2 text-right text-slate-400 whitespace-nowrap">
         {formatDate(r.last_transaction_date)}
@@ -339,30 +341,3 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
   );
 }
 
-function UnlockBanner({ lockedCount }: { lockedCount: number }) {
-  return (
-    <div className="mb-8 rounded-lg border border-gold-500/40 bg-gradient-to-r from-gold-500/10 via-copper-500/10 to-gold-500/10 p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-      <div>
-        <h3 className="text-lg font-semibold text-white mb-1">
-          {lockedCount > 0
-            ? `${lockedCount} more compan${lockedCount === 1 ? "y" : "ies"} with insider trades`
-            : "The full insider board"}{" "}
-          <span className="text-gold-400">
-            {BETA_FREE_ACCESS
-              ? "free with an account during the beta"
-              : "unlock with Prospector"}
-          </span>
-        </h3>
-        <p className="text-sm text-slate-400">
-          Every company&apos;s buys, sells and net insider dollars, plus the
-          filing-level detail on each profile.
-        </p>
-      </div>
-      <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
-        <Button variant="primary" size="lg" className="whitespace-nowrap">
-          {BETA_FREE_ACCESS ? "Create a free account →" : "Upgrade →"}
-        </Button>
-      </Link>
-    </div>
-  );
-}

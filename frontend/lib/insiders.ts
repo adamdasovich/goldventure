@@ -85,7 +85,10 @@ export interface CompanyInsiderActivity {
   };
   summary: InsiderSummary;
   filings: InsiderFiling[];
+  /** On record for the company, whatever filter is applied. */
   total_filings: number;
+  /** What the current category filter left. */
+  matching_filings?: number;
   user_tier: string;
   source: { name: string; url: string };
   is_locked?: boolean;
@@ -109,6 +112,8 @@ export interface InsiderBoardRow {
   net_value: string | number | null;
   buyers: number | null;
   sellers: number | null;
+  /** Distinct people; a person who both bought and sold counts once. */
+  insiders: number | null;
   foreign_count: number | null;
   last_transaction_date: string | null;
   is_locked?: boolean;
@@ -126,6 +131,27 @@ export interface InsiderBoard {
   source: { name: string; url: string };
   is_locked?: boolean;
   locked_count?: number;
+}
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+
+/**
+ * One fetch for both insider surfaces: no-store, the signed-in token when
+ * there is one (so the backend can apply the Prospector gate), and an
+ * Error on any non-2xx.
+ */
+export async function fetchInsiderJson<T>(
+  path: string,
+  accessToken: string | null | undefined,
+  signal: AbortSignal,
+): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    signal,
+    cache: "no-store",
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as T;
 }
 
 export const WINDOW_OPTIONS: { key: string; label: string }[] = [

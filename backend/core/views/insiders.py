@@ -81,7 +81,8 @@ def company_insider_activity(request, company_id):
     if not entitled:
         summary['windows'] = _locked_windows(summary['windows'])
 
-    qs = InsiderFiling.objects.filter(company=company)
+    base = InsiderFiling.objects.filter(company=company)
+    qs = base
     category = request.query_params.get('category')
     if category:
         qs = qs.filter(category=category)
@@ -101,7 +102,9 @@ def company_insider_activity(request, company_id):
         },
         'summary': summary,
         'filings': InsiderFilingSerializer(filings, many=True).data,
-        'total_filings': qs.count(),
+        # On record for the company; `matching_filings` is what the filter left.
+        'total_filings': base.count(),
+        'matching_filings': qs.count(),
         'user_tier': resolve_effective_tier(request.user),
         'source': {'name': 'SEDI via TMX Money', 'url': 'https://www.sedi.ca/'},
     })
