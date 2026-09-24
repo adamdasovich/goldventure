@@ -419,6 +419,12 @@ def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False) -> tuple[dict
     text, source = release_text(flag)
     raw, model = _call_claude(text, release.title or '', release.company.name, release.release_date)
     terms = normalise(raw, release.release_date)
+    if source == 'summary':
+        # The page could not be read (a Cloudflare challenge, a dead link,
+        # a newsletter behind a wall): the model saw the title and summary
+        # only, so every figure here is a guess at best.
+        terms['warnings'].insert(0, 'release text unavailable; read from the title/summary only')
+        terms['confidence'] = min(terms['confidence'], 0.3)
     terms['source'] = source
     terms['model'] = model
     terms['extracted_at'] = timezone.now().isoformat()
