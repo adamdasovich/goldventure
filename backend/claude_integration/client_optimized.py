@@ -115,6 +115,9 @@ class OptimizedClaudeClient:
             elif server_type == "insights":
                 from mcp_servers.insights_tools import InsightsToolsServer
                 self._servers[server_type] = InsightsToolsServer(self.company_id, self.user)
+            elif server_type == "insiders":
+                from mcp_servers.insiders_tools import InsidersToolsServer
+                self._servers[server_type] = InsidersToolsServer(self.company_id, self.user)
             elif server_type == "news_release":
                 from mcp_servers.news_release_server import NewsReleaseServer
                 self._servers[server_type] = NewsReleaseServer(self.company_id, self.user)

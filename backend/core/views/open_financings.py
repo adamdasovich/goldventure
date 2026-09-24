@@ -27,18 +27,19 @@ logger = logging.getLogger(__name__)
 FREE_PREVIEW_COUNT = 5
 
 
-def _full_row(financing) -> dict:
+def _full_row(financing, participation=None) -> dict:
     # Shared with /closed-financings: one serializer, same keys on both pages.
     from ..serializers import FinancingRowSerializer
-    row = FinancingRowSerializer(financing).data
+    context = {'insider_participation': participation} if participation is not None else {}
+    row = FinancingRowSerializer(financing, context=context).data
     row['company_id'] = financing.company_id
     return row
 
 
-def _locked_row(financing) -> dict:
+def _locked_row(financing, participation=None) -> dict:
     """A redacted row for free users — only company identity + type leaks."""
     from ..serializers import FinancingRowSerializer
-    return FinancingRowSerializer.locked(_full_row(financing))
+    return FinancingRowSerializer.locked(_full_row(financing, participation))
 
 
 @api_view(['GET'])
@@ -89,16 +90,20 @@ def open_financings_list(request):
     else:
         queryset = queryset.order_by('-announced_date')
 
-    total_count = queryset.count()
+    from ..insider_signals import participation_by_financing
+    # Materialize once: the count, the insider take-up (one query for the
+    # whole page) and the rows all read the same list.
+    all_financings = list(queryset)
+    total_count = len(all_financings)
+    participation = participation_by_financing(all_financings)
 
     if is_paid:
-        rows = [_full_row(f) for f in queryset]
+        rows = [_full_row(f, participation) for f in all_financings]
     else:
-        # Materialize once, then split into preview + locked stubs.
-        all_financings = list(queryset)
         preview = all_financings[:FREE_PREVIEW_COUNT]
         locked = all_financings[FREE_PREVIEW_COUNT:]
-        rows = [_full_row(f) for f in preview] + [_locked_row(f) for f in locked]
+        rows = ([_full_row(f, participation) for f in preview]
+                + [_locked_row(f, participation) for f in locked])
 
     financing_types = [
         {'value': ft[0], 'label': ft[1]}

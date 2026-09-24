@@ -404,6 +404,15 @@ def peer_comparison(request):
             'flagship_stage': projects.filter(is_flagship=True).values_list('project_stage', flat=True).first(),
         })
 
+    # Insider net over 90 days (open market, CAD), one grouped query.
+    from ..insider_signals import net_by_company
+    insider = net_by_company([r['company_id'] for r in results])
+    for r in results:
+        a = insider.get(r['company_id'])
+        r['insider_net_90d'] = float(a['net_value']) if a else None
+        r['insider_direction'] = a['direction'] if a else None
+        r['insider_buyers_90d'] = a['insiders'] if a else None
+
     # Sort by market cap descending
     results.sort(key=lambda x: x['market_cap_usd'] or 0, reverse=True)
 
@@ -803,6 +812,20 @@ def catalyst_calendar(request):
             cd['avg_days_between'] = round(span / (cd['count'] - 1), 1) if span > 0 else None
         else:
             cd['avg_days_between'] = None
+
+    # Insider filings as dated events beside the releases.
+    from ..insider_signals import counts_in_window, filing_json, filings_in_window
+    _ids = list(company_data.keys())
+    _start, _end = timezone.now().date() - timedelta(days=days), timezone.now().date()
+    insider_events = filings_in_window(_ids, _start, _end, per_company=5)
+    insider_counts = counts_in_window(_ids, _start, _end)
+    for cid, cd in company_data.items():
+        counts = insider_counts.get(cid) or {'count': 0, 'buys': 0, 'sells': 0, 'placements': 0}
+        cd['insider_trades'] = counts['count']
+        cd['insider_buys'] = counts['buys']
+        cd['insider_sells'] = counts['sells']
+        cd['insider_placements'] = counts['placements']
+        cd['insider_events'] = [filing_json(e) for e in insider_events.get(cid, [])]
 
     companies_list = sorted(company_data.values(), key=lambda x: x['count'], reverse=True)
 
@@ -1302,9 +1325,13 @@ def dilution_tracker(request):
         return Response({'error': 'Company not found'}, status=404)
 
     today = timezone.now().date()
-    financings = Financing.objects.filter(
+    financings = list(Financing.objects.filter(
         company=company, is_deleted=False
-    ).order_by('announced_date')
+    ).order_by('announced_date'))
+
+    # Insider take-up of each round (SEDI placement filings), one query.
+    from ..insider_signals import participation_by_financing, participation_json
+    participation = participation_by_financing(financings)
 
     rows = []
     cumulative_shares = 0
@@ -1341,6 +1368,7 @@ def dilution_tracker(request):
                 f.warrant_expiry_date.isoformat() if f.warrant_expiry_date else None
             ),
             'warrant_active': warrant_active,
+            'insider_participation': participation_json(participation.get(f.id)),
         })
 
     shares_outstanding = company.shares_outstanding
@@ -1362,6 +1390,7 @@ def dilution_tracker(request):
             'total_capital_raised_usd': round(total_raised, 0),
             'issued_shares_pct_of_current': issued_pct,
             'active_warrant_tranches': active_warrant_tranches,
+            'rounds_with_insider_participation': sum(1 for r in rows if r['insider_participation']),
         },
         'financings': rows,
     }
@@ -1438,6 +1467,15 @@ def unusual_activity(request):
         'volume_multiple': multiple,
     }
 
+    # Insider trades over the window: a spike is often an insider buying or
+    # selling, and SEDI gives them five days to file, so match on ±5 days.
+    from ..insider_signals import filing_json, filings_in_window
+    today = timezone.now().date()
+    insider_rows = filings_in_window(
+        [company.id], today - timedelta(days=days + 5), today, categories=('open_market',),
+        per_company=200,
+    ).get(company.id, [])
+
     if len(history) < trail + 5:
         data = {
             **base,
@@ -1483,13 +1521,16 @@ def unusual_activity(request):
             related = [
                 n for n in news if abs((n.release_date - day.date).days) <= 2
             ]
+            related_insiders = [
+                f for f in insider_rows if -5 <= (f['date'] - day.date).days <= 5
+            ]
             flagged_days.append({
                 'date': day.date.isoformat(),
                 'volume': day.volume,
                 'trailing_avg_volume': int(avg),
                 'volume_ratio': round(ratio, 1),
                 'price_change_pct': float(day.change_percent or 0),
-                'explained': bool(related),
+                'explained': bool(related or related_insiders),
                 'related_news': [
                     {
                         'title': n.title,
@@ -1499,6 +1540,7 @@ def unusual_activity(request):
                     }
                     for n in related[:3]
                 ],
+                'related_insiders': [filing_json(f) for f in related_insiders[:3]],
             })
 
     flagged_days.sort(key=lambda d: d['volume_ratio'], reverse=True)
@@ -1511,6 +1553,7 @@ def unusual_activity(request):
             'trading_days': len(series),
             'unusual_days': len(flagged_days),
             'unexplained_days': sum(1 for d in flagged_days if not d['explained']),
+            'insider_days': sum(1 for d in flagged_days if d['related_insiders']),
         },
     }
     cache.set(cached_key, data, 600)

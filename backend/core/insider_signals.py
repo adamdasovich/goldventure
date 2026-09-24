@@ -1,0 +1,362 @@
+"""
+Insider-activity signals for the surfaces outside the insider pages: the
+company directory, the daily briefing, the weekly report, the investor
+tools, the financing pages, the CSV export and the assistant.
+
+Everything here is a grouped query over InsiderFiling for a SET of companies
+(never one query per company) and returns plain dicts of Decimals / dates
+that DRF, the report renderer and JSON all accept.
+
+Definitions match core/tasks_insiders.py: a "signal" trade is an open-market
+trade of equity shares; a "placement" is an insider taking up a financing;
+dollar figures are Canadian dollars only, with other currencies counted in
+`foreign_count`.
+"""
+
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Dict, Iterable, List, Optional
+
+from django.db.models import Count, F, Max, Q, Sum, Window
+from django.db.models.functions import RowNumber
+from django.utils import timezone
+
+from .models import Financing, InsiderFiling
+from .tasks_insiders import CAD
+
+ZERO = Decimal('0')
+DEFAULT_WINDOW_DAYS = 90
+# How far a placement filing may sit from the round it belongs to. Insiders
+# file within five days of the closing, which can trail the announcement by
+# months; the announcement itself is the earliest an allocation exists.
+PLACEMENT_BEFORE_DAYS = 7
+PLACEMENT_AFTER_DAYS = 45
+PLACEMENT_MAX_SPAN_DAYS = 150
+# A filing priced within this band of the round's price is that round's.
+PLACEMENT_PRICE_TOLERANCE = Decimal('0.15')
+
+
+def to_float(v):
+    """Decimal -> float, everything else untouched. The one JSON coercion."""
+    return float(v) if isinstance(v, Decimal) else v
+
+
+_f = to_float
+
+
+def format_cad(value) -> str:
+    """C$1.2M / C$340K / C$850 — the one CAD formatter for report text."""
+    v = float(value or 0)
+    sign = '−' if v < 0 else ''
+    v = abs(v)
+    if v >= 1e6:
+        return f'{sign}C${v / 1e6:,.1f}M'
+    if v >= 1e3:
+        return f'{sign}C${v / 1e3:,.0f}K'
+    return f'{sign}C${v:,.0f}'
+
+
+def participation_json(p: Optional[Dict]) -> Optional[Dict]:
+    """A participation_by_financing entry as an API row shows it."""
+    if not p:
+        return None
+    return {
+        'value': _f(p['value']), 'units': _f(p['units']), 'insiders': p['insiders'],
+        'filings': p['filings'], 'share_of_round': _f(p['share_of_round']),
+        'foreign_count': p['foreign_count'],
+        'first_date': p['first_date'].isoformat(), 'last_date': p['last_date'].isoformat(),
+    }
+
+
+def activity_json(a: Optional[Dict]) -> Optional[Dict]:
+    """A net_by_company entry with floats and ISO dates."""
+    if not a:
+        return None
+    out = {k: _f(v) for k, v in a.items()}
+    out['last_trade'] = a['last_trade'].isoformat() if a.get('last_trade') else None
+    return out
+
+
+def filing_json(f: Dict) -> Dict:
+    """A compact() row with floats and ISO dates."""
+    out = {k: _f(v) for k, v in f.items()}
+    out['date'] = f['date'].isoformat() if f.get('date') else None
+    out['filing_date'] = f['filing_date'].isoformat() if f.get('filing_date') else None
+    return out
+
+
+def _direction(net: Decimal, buys: int, sells: int) -> Optional[str]:
+    """By CAD net when there is one; by trade counts when the dollars are
+    all foreign (a US-priced line) or cancel out."""
+    if not buys and not sells:
+        return None
+    if net > 0:
+        return 'buying'
+    if net < 0:
+        return 'selling'
+    if buys and not sells:
+        return 'buying'
+    if sells and not buys:
+        return 'selling'
+    return 'mixed'
+
+
+def net_by_company(company_ids: Iterable[int], days: int = DEFAULT_WINDOW_DAYS,
+                   today: Optional[date] = None) -> Dict[int, Dict]:
+    """
+    Open-market buying vs selling per company over the trailing window, one
+    query. Companies with no signal trades in the window are absent.
+
+    {company_id: {'days', 'buy_count', 'sell_count', 'buy_value', 'sell_value',
+                  'net_value', 'insiders', 'foreign_count', 'last_trade',
+                  'direction': 'buying' | 'selling' | 'mixed'}}
+    """
+    ids = list(company_ids)
+    if not ids:
+        return {}
+    today = today or timezone.localdate()
+    since = today - timedelta(days=days)
+    rows = (InsiderFiling.objects.signal()
+            .filter(company_id__in=ids, transaction_date__gte=since)
+            .order_by()
+            .values('company_id')
+            .annotate(
+                buy_count=Count('id', filter=Q(amount__gt=0)),
+                sell_count=Count('id', filter=Q(amount__lt=0)),
+                buy_value=Sum('market_value', filter=Q(amount__gt=0) & CAD),
+                sell_value=Sum('market_value', filter=Q(amount__lt=0) & CAD),
+                insiders=Count('insider_number', distinct=True),
+                foreign_count=Count('id', filter=~CAD),
+                last_trade=Max('transaction_date'),
+            ))
+    out = {}
+    for r in rows:
+        bv = r['buy_value'] or ZERO
+        sv = r['sell_value'] or ZERO
+        net = bv - sv
+        out[r['company_id']] = {
+            'days': days,
+            'buy_count': r['buy_count'], 'sell_count': r['sell_count'],
+            'buy_value': bv, 'sell_value': sv, 'net_value': net,
+            'insiders': r['insiders'], 'foreign_count': r['foreign_count'],
+            'last_trade': r['last_trade'],
+            'direction': _direction(net, r['buy_count'], r['sell_count']),
+        }
+    return out
+
+
+def attach_insider_activity(companies: Iterable, days: int = DEFAULT_WINDOW_DAYS) -> None:
+    """Set `_insider_activity` on each Company object (None when quiet)."""
+    companies = list(companies)
+    by_id = net_by_company([c.id for c in companies], days=days)
+    for c in companies:
+        c._insider_activity = by_id.get(c.id)
+
+
+def compact(f: InsiderFiling) -> Dict:
+    """A filing as the briefing, tools and assistant show it."""
+    return {
+        'id': f.id,
+        'company_id': f.company_id,
+        'date': f.transaction_date,
+        'filing_date': f.filing_date,
+        'insider': f.insider_name,
+        'relationship': f.relationship,
+        'category': f.category,
+        'transaction_type': f.transaction_type,
+        'security': f.security_designation,
+        'units': f.amount,
+        'unit_price': f.unit_price,
+        'currency': f.price_currency or 'CAD',
+        'value': f.market_value,
+        'is_buy': f.amount > 0,
+    }
+
+
+def filings_in_window(company_ids: Iterable[int], start: date, end: date,
+                      categories: Iterable[str] = ('open_market', 'private'),
+                      equity_only: bool = True, per_company: int = 20) -> Dict[int, List[Dict]]:
+    """
+    Filings dated inside [start, end] per company, newest first, capped per
+    company. {company_id: [compact(...)]}; companies with none are absent.
+    """
+    ids = list(company_ids)
+    if not ids:
+        return {}
+    qs = _window_qs(ids, start, end, categories, equity_only)
+    # Newest `per_company` rows per company, cut in the database: a window
+    # rank rather than fetching every filing for the whole directory.
+    ranked = (qs.annotate(rank=Window(RowNumber(), partition_by=[F('company_id')],
+                                      order_by=[F('transaction_date').desc(), F('tmx_transaction_id').desc()]))
+              .filter(rank__lte=per_company)
+              .order_by('-transaction_date', '-tmx_transaction_id'))
+    out: Dict[int, List[Dict]] = defaultdict(list)
+    for f in ranked:
+        out[f.company_id].append(compact(f))
+    return dict(out)
+
+
+def _window_qs(ids, start, end, categories, equity_only):
+    cats = list(categories)
+    qs = InsiderFiling.objects.filter(company_id__in=ids, transaction_date__gte=start,
+                                      transaction_date__lte=end, category__in=cats)
+    if 'private' in cats:
+        # A "placement" is an insider ACQUIRING under a prospectus, an
+        # exemption or privately; a private disposition is a sale.
+        qs = qs.filter(~Q(category='private') | Q(amount__gt=0))
+    if equity_only:
+        qs = qs.common_shares()
+    return qs
+
+
+def counts_in_window(company_ids: Iterable[int], start: date, end: date,
+                     categories: Iterable[str] = ('open_market', 'private'),
+                     equity_only: bool = True) -> Dict[int, Dict]:
+    """Uncapped per-company counts for the same selection as filings_in_window."""
+    ids = list(company_ids)
+    if not ids:
+        return {}
+    rows = (_window_qs(ids, start, end, categories, equity_only)
+            .order_by().values('company_id')
+            .annotate(count=Count('id'),
+                      buys=Count('id', filter=Q(category='open_market', amount__gt=0)),
+                      sells=Count('id', filter=Q(category='open_market', amount__lt=0)),
+                      placements=Count('id', filter=Q(category='private'))))
+    return {r['company_id']: {'count': r['count'], 'buys': r['buys'], 'sells': r['sells'],
+                              'placements': r['placements']} for r in rows}
+
+
+def _round_window(fin: Financing):
+    start = fin.announced_date - timedelta(days=PLACEMENT_BEFORE_DAYS)
+    close = fin.closing_date or (fin.announced_date + timedelta(days=PLACEMENT_MAX_SPAN_DAYS))
+    end = min(close + timedelta(days=PLACEMENT_AFTER_DAYS),
+              fin.announced_date + timedelta(days=PLACEMENT_MAX_SPAN_DAYS + PLACEMENT_AFTER_DAYS))
+    return start, end
+
+
+def _price_matches(fin: Financing, unit_price) -> bool:
+    if not fin.price_per_share or not unit_price:
+        return True   # nothing to compare: date decides
+    ref = Decimal(fin.price_per_share)
+    return abs(Decimal(unit_price) - ref) <= ref * PLACEMENT_PRICE_TOLERANCE
+
+
+def participation_by_financing(financings: Iterable[Financing]) -> Dict[int, Dict]:
+    """
+    Insider take-up per round: placement filings (an insider acquiring
+    equity under a prospectus, a prospectus exemption or privately) for the
+    round's company, dated from a week before the announcement to 45 days
+    after the closing, and priced within 15% of the round when both prices
+    are known. One query for the whole set.
+
+    {financing_id: {'value', 'units', 'insiders', 'filings', 'share_of_round',
+                    'foreign_count'}} — rounds with no take-up are absent.
+    """
+    fins = [f for f in financings if f.announced_date]
+    if not fins:
+        return {}
+    company_ids = {f.company_id for f in fins}
+    lo = min(_round_window(f)[0] for f in fins)
+    hi = max(_round_window(f)[1] for f in fins)
+    filings = list(InsiderFiling.objects.placements()
+                   .filter(company_id__in=company_ids, transaction_date__gte=lo, transaction_date__lte=hi)
+                   .order_by('transaction_date'))
+    by_company: Dict[int, List[InsiderFiling]] = defaultdict(list)
+    for f in filings:
+        by_company[f.company_id].append(f)
+
+    out: Dict[int, Dict] = {}
+    for fin in fins:
+        start, end = _round_window(fin)
+        matched = [f for f in by_company.get(fin.company_id, [])
+                   if start <= f.transaction_date <= end and _price_matches(fin, f.unit_price)]
+        if not matched:
+            continue
+        value = sum((f.market_value or ZERO) for f in matched if (f.price_currency or 'CAD') == 'CAD')
+        units = sum(f.amount for f in matched)
+        foreign = sum(1 for f in matched if (f.price_currency or 'CAD') != 'CAD')
+        insiders = len({f.insider_number for f in matched})
+        share = None
+        if fin.amount_raised_usd and fin.amount_raised_usd > 0 and value:
+            share = (Decimal(value) / Decimal(fin.amount_raised_usd)).quantize(Decimal('0.001'))
+            if share > 1:
+                share = Decimal('1')
+        out[fin.id] = {
+            'value': value, 'units': units, 'insiders': insiders, 'filings': len(matched),
+            'share_of_round': share, 'foreign_count': foreign,
+            'first_date': matched[0].transaction_date, 'last_date': matched[-1].transaction_date,
+        }
+    return out
+
+
+def cluster_buys(since_days: int = 30, window_days: int = 10, min_insiders: int = 2,
+                 today: Optional[date] = None) -> List[Dict]:
+    """
+    Companies where `min_insiders` distinct insiders bought on the open
+    market within any `window_days` span that ends inside the last
+    `since_days`. Biggest cluster value first.
+    """
+    today = today or timezone.localdate()
+    since = today - timedelta(days=since_days + window_days)
+    buys = (InsiderFiling.objects.signal()
+            .filter(amount__gt=0, transaction_date__gte=since)
+            .select_related('company')
+            .order_by('company_id', 'transaction_date'))
+    by_company: Dict[int, List[InsiderFiling]] = defaultdict(list)
+    for f in buys:
+        by_company[f.company_id].append(f)
+    out = []
+    cutoff = today - timedelta(days=since_days)
+    for cid, rows in by_company.items():
+        best = None
+        for i, first in enumerate(rows):
+            end = first.transaction_date + timedelta(days=window_days)
+            span = [r for r in rows[i:] if r.transaction_date <= end]
+            people = {r.insider_number for r in span}
+            if len(people) < min_insiders or span[-1].transaction_date < cutoff:
+                continue
+            value = sum((r.market_value or ZERO) for r in span if (r.price_currency or 'CAD') == 'CAD')
+            if best is None or value > best['value']:
+                best = {
+                    'company_id': cid, 'company_name': rows[0].company.name,
+                    'company_slug': rows[0].company.slug, 'ticker_symbol': rows[0].company.ticker_symbol,
+                    'exchange': rows[0].company.exchange,
+                    'insiders': len(people), 'filings': len(span), 'value': value,
+                    'first_date': span[0].transaction_date, 'last_date': span[-1].transaction_date,
+                    'names': sorted({r.insider_name for r in span})[:6],
+                }
+        if best:
+            out.append(best)
+    out.sort(key=lambda r: (r['value'], r['insiders']), reverse=True)
+    return out
+
+
+def top_movers(start: date, end: date, limit: int = 8) -> Dict[str, List[Dict]]:
+    """Net buyers and sellers between two dates, for the weekly report."""
+    rows = (InsiderFiling.objects.signal()
+            .filter(transaction_date__gte=start, transaction_date__lte=end,
+                    company__is_active=True, company__is_deleted=False)
+            .order_by()
+            .values('company_id', 'company__name', 'company__slug', 'company__ticker_symbol', 'company__exchange')
+            .annotate(
+                buy_count=Count('id', filter=Q(amount__gt=0)),
+                sell_count=Count('id', filter=Q(amount__lt=0)),
+                buy_value=Sum('market_value', filter=Q(amount__gt=0) & CAD),
+                sell_value=Sum('market_value', filter=Q(amount__lt=0) & CAD),
+                insiders=Count('insider_number', distinct=True),
+            ))
+    items = []
+    for r in rows:
+        bv, sv = r['buy_value'] or ZERO, r['sell_value'] or ZERO
+        items.append({
+            'company_id': r['company_id'], 'company_name': r['company__name'],
+            'company_slug': r['company__slug'], 'ticker_symbol': r['company__ticker_symbol'],
+            'exchange': r['company__exchange'],
+            'buy_count': r['buy_count'], 'sell_count': r['sell_count'],
+            'buy_value': bv, 'sell_value': sv, 'net_value': bv - sv, 'insiders': r['insiders'],
+        })
+    buyers = sorted((i for i in items if i['net_value'] > 0), key=lambda i: i['net_value'], reverse=True)
+    sellers = sorted((i for i in items if i['net_value'] < 0), key=lambda i: i['net_value'])
+    return {'buyers': buyers[:limit], 'sellers': sellers[:limit], 'companies_active': len(items),
+            'buyer_count': len(buyers), 'seller_count': len(sellers)}

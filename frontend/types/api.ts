@@ -18,6 +18,8 @@ export interface Company {
   fact_sheet_url?: string | null;
   technical_report_url?: string | null;
   logo_url?: string | null;
+  /** 90-day open-market insider summary (list endpoint only); null when quiet. */
+  insider_activity?: import("@/lib/insiders").InsiderActivitySummary | null;
 }
 
 // Project Types

@@ -52,6 +52,14 @@ COUNT_COLUMNS = [
     ('closed_financing_count', 'Closed Financings'),
 ]
 
+# Open-market insider trading over the trailing 90 days (SEDI via TMX Money),
+# Canadian dollars; blank when the company had no such trade.
+INSIDER_COLUMNS = [
+    ('net_value', 'Insider Net 90d (CAD)'),
+    ('last_trade', 'Last Insider Trade'),
+]
+CHUNK = 200
+
 
 class _Echo:
     """File-like object whose write() returns the value, for csv + streaming."""
@@ -60,19 +68,40 @@ class _Echo:
         return value
 
 
+def _chunks(iterable, size):
+    batch = []
+    for item in iterable:
+        batch.append(item)
+        if len(batch) >= size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
 def _rows(queryset):
+    from core.insider_signals import net_by_company
+
     writer = csv.writer(_Echo())
-    header = [label for _, label in COLUMNS] + [label for _, label in COUNT_COLUMNS]
+    header = ([label for _, label in COLUMNS] + [label for _, label in COUNT_COLUMNS]
+              + [label for _, label in INSIDER_COLUMNS])
     yield writer.writerow(header)
 
-    for company in queryset.iterator(chunk_size=200):
-        row = []
-        for field, _ in COLUMNS:
-            value = getattr(company, field, '')
-            row.append('' if value is None else value)
-        for field, _ in COUNT_COLUMNS:
-            row.append(getattr(company, field, 0))
-        yield writer.writerow(row)
+    for batch in _chunks(queryset.iterator(chunk_size=CHUNK), CHUNK):
+        # One grouped query per chunk, not one per company.
+        insider = net_by_company([c.id for c in batch])
+        for company in batch:
+            row = []
+            for field, _ in COLUMNS:
+                value = getattr(company, field, '')
+                row.append('' if value is None else value)
+            for field, _ in COUNT_COLUMNS:
+                row.append(getattr(company, field, 0))
+            activity = insider.get(company.id) or {}
+            for field, _ in INSIDER_COLUMNS:
+                value = activity.get(field)
+                row.append('' if value is None else value)
+            yield writer.writerow(row)
 
 
 @api_view(['GET'])

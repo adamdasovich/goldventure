@@ -579,7 +579,12 @@ export default function JuniorMiningNewslettersGuide() {
                   file material change reports, financial statements, management
                   discussion and analysis, technical reports and early warning
                   reports within days of the event. EDGAR does the same for US
-                  filers, and SEDI records insider trades. A filing is what the
+                  filers, and SEDI records insider trades (summed per company on
+                  our{" "}
+                  <Link href="/insiders" className="text-gold-400 hover:underline">
+                    insider activity board
+                  </Link>
+                  ). A filing is what the
                   company is legally accountable for; a press release is what it
                   wants you to notice.
                 </li>

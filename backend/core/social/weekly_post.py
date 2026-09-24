@@ -91,11 +91,25 @@ def compose_weekly_post(week_ending: date, snapshot: dict) -> str:
     commodity = _top_commodity(financings)
     gold = _gold_move(snapshot.get("metals") or [])
 
+    insiders = snapshot.get("insider_activity") or {}
+    buyers = insiders.get("buyers") or []
+    insider_clause = ""
+    if buyers:
+        top = buyers[0]
+        # The full count, not the length of the top-8 list.
+        n = int(insiders.get("buyer_count") or len(buyers))
+        insider_clause = (
+            f"insiders net buyers at {n} compan{'y' if n == 1 else 'ies'}"
+            + (f", {top['ticker']} led" if top.get("ticker") else "")
+        )
+
     parts = []
     if count:
         raised = f", {total} raised" if total else ""
         led = f", {commodity} led" if commodity else ""
         parts.append(f"{count} financing{'s' if count != 1 else ''}{raised}{led}")
+    if insider_clause:
+        parts.append(insider_clause)
     if gold:
         parts.append(gold)
 
@@ -110,7 +124,9 @@ def compose_weekly_post(week_ending: date, snapshot: dict) -> str:
         return len(s) - len(report_url(week_ending)) + 23
 
     if visible_len(text) > MAX_POST_CHARS:
-        # Drop the gold clause first, then the commodity.
+        # Drop the insider clause first, then gold, then the commodity.
+        if insider_clause and len(parts) > 1:
+            return compose_weekly_post(week_ending, {**snapshot, "insider_activity": {}})
         if gold and len(parts) > 1:
             return compose_weekly_post(week_ending, {**snapshot, "metals": []})
         text = f"{lead}. Full report: {report_url(week_ending)}"

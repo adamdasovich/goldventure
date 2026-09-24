@@ -74,6 +74,33 @@ ticker TMX quotes it under, then "Fetch". `no_data` rows are re-asked weekly
 anyway; `covered` rows nightly with a 3-month window; first contact asks for
 36 months.
 
+## Where the data surfaces
+
+Every integration reads `core/insider_signals.py`: grouped queries over a set of
+companies (`net_by_company`, `filings_in_window`, `participation_by_financing`,
+`cluster_buys`, `top_movers`), never one query per company.
+
+| Surface | What it shows | Where |
+| --- | --- | --- |
+| Company profile, Quick Stats | "Insiders" tile: 90-day net (entitled) or 30-day buys/sells; opens the Insiders tab | `components/company/InsiderQuickStat.tsx` |
+| Company profile (SSR key facts) | "Insider trades (30 days)" row | `(profile)/page.tsx` fetches `?summary=1`; `CompanyProfileContent.tsx` |
+| Company directory | "Insiders 90d" badge column and card row | `CompanySerializer.insider_activity` (attached per page in `CompanyViewSet.paginate_queryset`); `InsiderActivityBadge.tsx` |
+| Daily briefing | Insider buy/sell/placement chips per watchlist company, stat strip, headline lead, AI facts | `views/dashboard.py build_briefing`; `DailyBriefing.tsx` |
+| Weekly report | "Insider activity" section: net buyers, net sellers, cluster buys, placements; PDF and web; X post clause | `core/reports/insider_activity.py`, `render.py`, `WeeklyReport.tsx`, `social/weekly_post.py` |
+| Unusual Activity Detector | Insider trades within ±5 days of a volume spike, counted as an explanation | `investor_tools.unusual_activity` `related_insiders` |
+| Dilution Tracker, Warrant Overhang Radar | Insider take-up per round | `insider_participation` on rows / tranches |
+| Peer Comparison | "Insider Net 90d" metric row | `insider_net_90d`, `insider_direction` |
+| News Catalyst Calendar | "Insider trades" column with the events | `insider_trades`, `insider_events` |
+| Open and closed financings | "Insiders took C$X (N% of the round, M insiders)" | `FinancingRowSerializer.insider_participation` (context map from the view) |
+| CSV export | "Insider Net 90d (CAD)", "Last Insider Trade" | `views/exports.py` |
+| Assistant | `insiders_company_summary`, `insiders_recent_buying`, `insiders_search_insider` | `mcp_servers/insiders_tools.py`, registry prefix `insiders_` |
+| Guides | Newsletter guide links the SEDI mention to `/insiders` | |
+
+Placement take-up matches an insider's placement filing to a round by company,
+a date window (a week before the announcement to 45 days after the closing,
+capped at ~6 months) and, when both prices are known, a price within 15% of
+the round's. It is an inference, labelled as such in the UI.
+
 ## Deploy
 
 ```bash

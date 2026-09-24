@@ -1,6 +1,11 @@
 "use client";
 
 import { Fragment, useState, useEffect, useMemo } from "react";
+import {
+  formatMoney,
+  participationLabel,
+  type InsiderParticipation,
+} from "@/lib/insiders";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
 
@@ -25,6 +30,7 @@ interface Tranche {
   est_warrants: number;
   est_proceeds: number;
   est_dilution_pct: number | null;
+  insider_participation?: InsiderParticipation | null;
 }
 
 interface CompanyRow {
@@ -453,8 +459,14 @@ export default function WarrantRadarClient() {
                                           <th className="text-right py-2 pr-3">
                                             Status
                                           </th>
-                                          <th className="text-right py-2">
+                                          <th className="text-right py-2 pr-3">
                                             Expires
+                                          </th>
+                                          <th
+                                            className="text-right py-2"
+                                            title="Insider take-up of the round (SEDI placement filings)"
+                                          >
+                                            Insiders
                                           </th>
                                         </tr>
                                       </thead>
@@ -501,8 +513,16 @@ export default function WarrantRadarClient() {
                                                 </span>
                                               )}
                                             </td>
-                                            <td className="py-2 text-right text-slate-400 whitespace-nowrap">
+                                            <td className="py-2 pr-3 text-right text-slate-400 whitespace-nowrap">
                                               {fmtDate(t.expiry_date)}
+                                            </td>
+                                            <td
+                                              className="py-2 text-right text-gold-300 whitespace-nowrap"
+                                              title={participationLabel(t.insider_participation)}
+                                            >
+                                              {t.insider_participation
+                                                ? `${formatMoney(t.insider_participation.value)} · ${t.insider_participation.insiders}`
+                                                : "—"}
                                             </td>
                                           </tr>
                                         ))}

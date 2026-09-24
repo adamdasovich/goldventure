@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/Card";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { UpgradeCtaButton } from "@/components/UpgradeCta";
+import { participationLabel, type InsiderParticipation } from "@/lib/insiders";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
@@ -36,6 +37,7 @@ interface OpenFinancing {
   press_release_url: string | null;
   notes: string | null;
   is_locked: boolean;
+  insider_participation?: InsiderParticipation | null;
 }
 
 export interface OpenFinancingsResponse {
@@ -941,6 +943,14 @@ function OpenFinancingCard({
                   <span className="text-white">
                     {formatDate(financing.announced_date)}
                   </span>
+                </div>
+              )}
+              {financing.insider_participation && (
+                <div
+                  className="text-gold-300"
+                  title="From SEDI placement filings; Canadian dollars"
+                >
+                  {participationLabel(financing.insider_participation)}
                 </div>
               )}
             </div>

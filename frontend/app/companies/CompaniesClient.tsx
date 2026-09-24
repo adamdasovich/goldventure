@@ -10,6 +10,7 @@ import {
   CardContent,
 } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import InsiderActivityBadge from "@/components/insiders/InsiderActivityBadge";
 import { Button } from "@/components/ui/Button";
 import { companyAPI, type Company } from "@/lib/api";
 import SiteHeader from "@/components/SiteHeader";
@@ -585,6 +586,12 @@ export default function CompaniesClient({
                           {company.project_count || 0}
                         </span>
                       </div>
+                      {company.insider_activity?.direction && (
+                        <div className="mt-2 flex items-center justify-between text-sm">
+                          <span className="text-slate-400">Insiders 90d</span>
+                          <InsiderActivityBadge activity={company.insider_activity} />
+                        </div>
+                      )}
                       <div className="mt-3 pt-3 border-t border-slate-700 flex items-center justify-between">
                         {company.website && (
                           <a
@@ -691,6 +698,12 @@ export default function CompaniesClient({
                         <th className="text-left py-4 px-6 text-sm font-semibold text-gold-400">
                           Projects
                         </th>
+                        <th
+                          className="text-left py-4 px-6 text-sm font-semibold text-gold-400"
+                          title="Open-market insider buying vs selling, last 90 days (SEDI)"
+                        >
+                          Insiders 90d
+                        </th>
                         <th className="text-left py-4 px-6 text-sm font-semibold text-gold-400">
                           Website
                         </th>
@@ -735,6 +748,9 @@ export default function CompaniesClient({
                             </td>
                             <td className="py-4 px-6 text-slate-300">
                               {company.project_count || 0}
+                            </td>
+                            <td className="py-4 px-6">
+                              <InsiderActivityBadge activity={company.insider_activity} />
                             </td>
                             <td className="py-4 px-6">
                               {company.website ? (

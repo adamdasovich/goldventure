@@ -42,6 +42,7 @@ class CompanySerializer(serializers.ModelSerializer):
     project_count = serializers.SerializerMethodField()
     latest_news_date = serializers.SerializerMethodField()
     news_count = serializers.SerializerMethodField()
+    insider_activity = serializers.SerializerMethodField()
 
     class Meta:
         model = Company
@@ -59,6 +60,7 @@ class CompanySerializer(serializers.ModelSerializer):
             'approval_status', 'company_size', 'industry', 'contact_email',
             'brief_description', 'is_user_submitted',
             'created_at', 'updated_at', 'project_count', 'latest_news_date', 'news_count',
+            'insider_activity',
         ]
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score']
         extra_kwargs = {
@@ -72,6 +74,15 @@ class CompanySerializer(serializers.ModelSerializer):
         if hasattr(obj, '_project_count'):
             return obj._project_count
         return obj.projects.filter(is_active=True).count()
+
+    def get_insider_activity(self, obj):
+        """90-day open-market insider buying vs selling, or None when quiet.
+
+        Attached per page by CompanyViewSet.paginate_queryset (one grouped
+        query); absent on other paths so a detail read costs nothing extra.
+        """
+        from core.insider_signals import activity_json
+        return activity_json(getattr(obj, '_insider_activity', None))
 
     def get_latest_news_date(self, obj):
         """Date of the most recent press release, or None.
@@ -338,12 +349,13 @@ class FinancingRowSerializer(FinancingSerializer):
     source_news_title = serializers.SerializerMethodField()
     source_news_date = serializers.SerializerMethodField()
     is_locked = serializers.SerializerMethodField()
+    insider_participation = serializers.SerializerMethodField()
 
     class Meta(FinancingSerializer.Meta):
         fields = FinancingSerializer.Meta.fields + [
             'company_slug', 'company_ticker', 'company_exchange', 'company_logo_url',
             'closed_by', 'source_news_url', 'source_news_title', 'source_news_date',
-            'is_locked',
+            'is_locked', 'insider_participation',
         ]
 
     def _release(self, obj):
@@ -370,6 +382,16 @@ class FinancingRowSerializer(FinancingSerializer):
     def get_is_locked(self, obj):
         return False
 
+    def get_insider_participation(self, obj):
+        """Insider take-up of this round (SEDI placement filings), or None.
+
+        The view computes participation_by_financing() once for the page and
+        passes the map in the context; without it the field is None.
+        """
+        from core.insider_signals import participation_json
+        mapping = self.context.get('insider_participation')
+        return participation_json(mapping.get(obj.id)) if mapping else None
+
     # Everything a free user may not see on /open-financings. Company
     # identity and type stay, so the teaser can still name the round.
     LOCKED_FIELDS = (
@@ -378,7 +400,7 @@ class FinancingRowSerializer(FinancingSerializer):
         'warrant_strike_price', 'warrant_expiry_date', 'structures', 'amendments',
         'announced_date', 'closing_date', 'lead_agent', 'use_of_proceeds',
         'press_release_url', 'notes', 'source_news_url', 'source_news_title',
-        'source_news_date', 'closed_by', 'closed_at',
+        'source_news_date', 'closed_by', 'closed_at', 'insider_participation',
     )
 
     @classmethod

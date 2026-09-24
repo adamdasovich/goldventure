@@ -3,6 +3,11 @@
 import { useState, useEffect, useMemo } from "react";
 import { toolsAPI } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
+import {
+  formatMoney,
+  participationLabel,
+  type InsiderParticipation,
+} from "@/lib/insiders";
 import CompanyActions from "@/components/ui/CompanyActions";
 import ExportButton from "@/components/ui/ExportButton";
 
@@ -28,6 +33,7 @@ interface FinancingRow {
   warrant_strike_price: number | null;
   warrant_expiry_date: string | null;
   warrant_active: boolean;
+  insider_participation?: InsiderParticipation | null;
 }
 
 interface DilutionSummary {
@@ -37,6 +43,7 @@ interface DilutionSummary {
   total_capital_raised_usd: number;
   issued_shares_pct_of_current: number | null;
   active_warrant_tranches: number;
+  rounds_with_insider_participation?: number;
 }
 
 interface DilutionData {
@@ -384,7 +391,13 @@ export default function DilutionTrackerClient() {
                         <th className="text-right pb-2 pr-4">Shares Issued</th>
                         <th className="text-right pb-2 pr-4">Price/sh</th>
                         <th className="text-right pb-2 pr-4">Cumulative</th>
-                        <th className="text-left pb-2">Warrants</th>
+                        <th className="text-left pb-2 pr-4">Warrants</th>
+                        <th
+                          className="text-left pb-2"
+                          title="Insiders taking up the round, from SEDI placement filings"
+                        >
+                          Insiders
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -422,6 +435,21 @@ export default function DilutionTrackerClient() {
                                 {f.warrant_strike_price != null &&
                                   ` @ $${f.warrant_strike_price.toFixed(2)}`}
                               </Badge>
+                            ) : (
+                              <span className="text-slate-600">—</span>
+                            )}
+                          </td>
+                          <td className="py-2 pl-4 text-xs">
+                            {f.insider_participation ? (
+                              <span
+                                className="text-gold-300"
+                                title={participationLabel(f.insider_participation)}
+                              >
+                                {formatMoney(f.insider_participation.value)}
+                                {f.insider_participation.share_of_round != null &&
+                                  ` · ${Math.round(f.insider_participation.share_of_round * 100)}%`}
+                                {` · ${f.insider_participation.insiders}`}
+                              </span>
                             ) : (
                               <span className="text-slate-600">—</span>
                             )}

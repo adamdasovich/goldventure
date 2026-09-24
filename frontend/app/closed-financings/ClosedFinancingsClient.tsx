@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { participationLabel, type InsiderParticipation } from "@/lib/insiders";
 import Link from "next/link";
 import {
   Card,
@@ -47,6 +48,7 @@ interface ClosedFinancing {
   use_of_proceeds: string;
   lead_agent: string;
   notes: string;
+  insider_participation?: InsiderParticipation | null;
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -660,6 +662,14 @@ export default function ClosedFinancingsClient() {
                               <span className="text-white">
                                 {formatDate(financing.closing_date)}
                               </span>
+                            </div>
+                          )}
+                          {financing.insider_participation && (
+                            <div
+                              className="text-gold-300"
+                              title="From SEDI placement filings; Canadian dollars"
+                            >
+                              {participationLabel(financing.insider_participation)}
                             </div>
                           )}
                         </div>

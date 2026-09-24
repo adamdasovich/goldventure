@@ -219,6 +219,14 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
         return queryset.order_by('name')
 
+    def paginate_queryset(self, queryset):
+        page = super().paginate_queryset(queryset)
+        if page and self.action == 'list':
+            # The directory's insider badge: one grouped query for the page.
+            from core.insider_signals import attach_insider_activity
+            attach_insider_activity(page)
+        return page
+
     @action(detail=True, methods=['get'])
     def projects(self, request, pk=None):
         """Get all projects for a company"""

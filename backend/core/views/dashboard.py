@@ -92,7 +92,15 @@ def _build_headline(blocks, stats, company_count):
 
     parts = []
 
-    # Lead with the strongest signal.
+    # Insiders paying market price with their own cash lead everything.
+    buyer = stats.get('top_insider_buyer')
+    if buyer:
+        parts.append(
+            f"Insiders at {buyer['ticker']} were net buyers of C${buyer['value']:,.0f} "
+            f"of stock on the open market this week."
+        )
+
+    # Then the strongest price signal.
     if top_gainer and top_gainer['change_pct'] >= 3:
         parts.append(
             f"{top_gainer['ticker']} led your watchlist, "
@@ -156,6 +164,14 @@ def _generate_ai_briefing(blocks, stats, company_count):
         f"{stats['financing_count']} financings, "
         f"{stats['document_count']} new technical reports."
     )
+    if stats.get('insider_buy_count') or stats.get('insider_sell_count'):
+        facts.append(
+            f"Insider trades (SEDI, open market): {stats['insider_buy_count']} buys, "
+            f"{stats['insider_sell_count']} sells, net C${stats['insider_net_value']:,.0f}."
+        )
+        buyer = stats.get('top_insider_buyer')
+        if buyer:
+            facts.append(f"Biggest net insider buying: {buyer['ticker']} (C${buyer['value']:,.0f} net).")
     headlines = []
     for c in blocks:
         for n in c['news']:
@@ -273,6 +289,14 @@ def build_briefing(user):
     cutoff = today - timedelta(days=BRIEFING_WINDOW_DAYS)
     blocks = []
 
+    # Insider filings for the whole watchlist in one query: open-market
+    # trades and placement take-up inside the window (SEDI via TMX Money).
+    from ..insider_signals import filing_json, filings_in_window
+    window_start = timezone.localdate() - timedelta(days=BRIEFING_WINDOW_DAYS)
+    insider_by_company = filings_in_window(
+        [c.id for c in companies], window_start, timezone.localdate(), per_company=6,
+    )
+
     for company in companies:
         # --- price move over the window ---
         history = list(
@@ -325,18 +349,38 @@ def build_briefing(user):
             'date': d.document_date.isoformat() if d.document_date else None,
         } for d in documents]
 
+        # --- insider trades in the window ---
+        insider_rows = insider_by_company.get(company.id, [])
+        insider_buys = [r for r in insider_rows if r['is_buy'] and r['category'] == 'open_market']
+        insider_sells = [r for r in insider_rows if not r['is_buy'] and r['category'] == 'open_market']
+        insider_placements = [r for r in insider_rows if r['category'] == 'private']
+        cad = lambda rows: float(sum((r['value'] or 0) for r in rows if r['currency'] == 'CAD'))  # noqa: E731
+        insider = {
+            'items': [filing_json(r) for r in insider_rows[:4]],
+            'buy_count': len(insider_buys),
+            'sell_count': len(insider_sells),
+            'placement_count': len(insider_placements),
+            'buy_value': cad(insider_buys),
+            'sell_value': cad(insider_sells),
+            'net_value': cad(insider_buys) - cad(insider_sells),
+        }
+
         move = price['change_pct'] if price and price['change_pct'] is not None else 0.0
         has_activity = bool(
-            news_items or financing_items or document_items
+            news_items or financing_items or document_items or insider_rows
             or abs(move) >= NOTABLE_MOVE_PCT
         )
 
-        # Activity score drives card ordering — most interesting first.
+        # Activity score drives card ordering — most interesting first. An
+        # insider buying with their own cash outranks a routine release.
         score = (
             len(news_items) * 3
             + len(financing_items) * 5
             + len(document_items) * 2
             + sum(4 for n in news_items if n['is_material'])
+            + len(insider_buys) * 4
+            + len(insider_placements) * 3
+            + len(insider_sells) * 2
             + min(abs(move), 30)
         )
 
@@ -347,6 +391,7 @@ def build_briefing(user):
             'news': news_items,
             'financings': financing_items,
             'documents': document_items,
+            'insider': insider,
             'activity_score': round(score, 1),
             'has_activity': has_activity,
         })
@@ -384,6 +429,18 @@ def build_briefing(user):
         'news_count': sum(len(b['news']) for b in blocks),
         'financing_count': sum(len(b['financings']) for b in blocks),
         'document_count': sum(len(b['documents']) for b in blocks),
+        'insider_buy_count': sum(b['insider']['buy_count'] for b in blocks),
+        'insider_sell_count': sum(b['insider']['sell_count'] for b in blocks),
+        'insider_net_value': round(sum(b['insider']['net_value'] for b in blocks), 2),
+        # The biggest NET buyer: a company whose insiders also dumped stock
+        # is not the one to lead the headline with.
+        'top_insider_buyer': next(
+            ({'ticker': b['ticker'], 'name': b['name'], 'value': b['insider']['net_value'],
+              'buy_count': b['insider']['buy_count']}
+             for b in sorted(blocks, key=lambda x: x['insider']['net_value'], reverse=True)
+             if b['insider']['buy_count'] > 0 and b['insider']['net_value'] > 0),
+            None,
+        ),
         'active_company_count': sum(1 for b in blocks if b['has_activity']),
         'top_gainer': (
             _mover(top_gainer)

@@ -175,10 +175,14 @@ def closed_financings_list(request):
 
     # One serializer shared with /open-financings (FinancingRowSerializer):
     # the two hand-built dicts that lived here and there had drifted apart.
+    from ..insider_signals import participation_by_financing
     from ..serializers import FinancingRowSerializer
+    financings = list(queryset)
+    # Insider take-up per round, one query for the page.
+    context = {'insider_participation': participation_by_financing(financings)}
     data = []
-    for financing in queryset:
-        row = FinancingRowSerializer(financing).data
+    for financing in financings:
+        row = FinancingRowSerializer(financing, context=context).data
         row['company_id'] = financing.company_id
         data.append(row)
 

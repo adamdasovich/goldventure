@@ -67,6 +67,7 @@ def _locked_windows(windows):
 def company_insider_activity(request, company_id):
     """
     GET /api/companies/<id>/insider-activity/?limit=100&category=open_market
+    GET /api/companies/<id>/insider-activity/?summary=1   (no filings; the Overview row)
     """
     from core.tasks_insiders import company_insider_summary
 
@@ -89,7 +90,8 @@ def company_insider_activity(request, company_id):
     if request.query_params.get('common') == '1':
         qs = qs.common_shares()
     limit = int_param(request.query_params, 'limit', 100, 1, FILINGS_PAGE_MAX)
-    filings = list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
+    summary_only = request.query_params.get('summary') == '1'
+    filings = [] if summary_only else list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
     total = base.count()
 
     return Response({

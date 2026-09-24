@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import { formatMoney } from "@/lib/insiders";
 import CompanyMultiPicker from "@/components/ui/CompanyMultiPicker";
 import type { PickableCompany } from "@/components/ui/CompanyPicker";
 import ExportButton from "@/components/ui/ExportButton";
@@ -29,6 +30,9 @@ interface Peer {
   total_financing_usd: number | null;
   project_count: number | null;
   flagship_stage: string | null;
+  insider_net_90d?: number | null;
+  insider_direction?: "buying" | "selling" | "mixed" | null;
+  insider_buyers_90d?: number | null;
 }
 
 interface PeerComparisonResponse {
@@ -73,6 +77,12 @@ const fmt = {
   text: (v: unknown) => (v != null && v !== "" ? String(v) : "--"),
   int: (v: unknown) => (v != null ? String(Math.round(Number(v))) : "--"),
   grade: (v: unknown) => (v != null ? `${Number(v).toFixed(2)} g/t` : "--"),
+  cadSigned: (v: unknown) => {
+    if (v == null) return "--";
+    const n = Number(v);
+    const body = formatMoney(Math.abs(n));
+    return n > 0 ? `+${body}` : n < 0 ? `−${body}` : body;
+  },
 };
 
 const METRICS: MetricRow[] = [
@@ -104,6 +114,12 @@ const METRICS: MetricRow[] = [
     label: "Total Financing",
     key: "total_financing_usd",
     format: fmt.usdShort,
+    bestFn: "max",
+  },
+  {
+    label: "Insider Net 90d",
+    key: "insider_net_90d",
+    format: fmt.cadSigned,
     bestFn: "max",
   },
   {

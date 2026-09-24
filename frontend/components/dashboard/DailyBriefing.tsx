@@ -32,6 +32,25 @@ interface DocItem {
   type: string;
   date: string | null;
 }
+interface InsiderItem {
+  date: string | null;
+  insider: string;
+  relationship: string;
+  category: string;
+  is_buy: boolean;
+  value: number | null;
+  units: number | null;
+  currency: string;
+}
+interface InsiderBlock {
+  items: InsiderItem[];
+  buy_count: number;
+  sell_count: number;
+  placement_count: number;
+  buy_value: number;
+  sell_value: number;
+  net_value: number;
+}
 interface CompanyBlock {
   company_id: number;
   name: string;
@@ -40,6 +59,7 @@ interface CompanyBlock {
   news: NewsItem[];
   financings: FinancingItem[];
   documents: DocItem[];
+  insider?: InsiderBlock;
   activity_score: number;
   has_activity: boolean;
 }
@@ -55,6 +75,10 @@ interface Stats {
   news_count: number;
   financing_count: number;
   document_count: number;
+  insider_buy_count?: number;
+  insider_sell_count?: number;
+  insider_net_value?: number;
+  top_insider_buyer?: { ticker: string; name: string; value: number; buy_count: number } | null;
   active_company_count: number;
   top_gainer: Mover | null;
   top_loser: Mover | null;
@@ -318,9 +342,27 @@ function CompanyCard({ company }: { company: CompanyBlock }) {
         </ul>
       )}
 
-      {/* financings + documents */}
-      {(company.financings.length > 0 || company.documents.length > 0) && (
+      {/* financings + documents + insider trades */}
+      {(company.financings.length > 0 ||
+        company.documents.length > 0 ||
+        (company.insider?.items.length ?? 0) > 0) && (
         <div className="mt-3 flex flex-wrap gap-2">
+          {(company.insider?.items ?? []).slice(0, 3).map((t, i) => (
+            <span
+              key={`i${i}`}
+              className={`text-xs px-2 py-1 rounded-md border ${
+                t.category === "private"
+                  ? "bg-gold-500/10 border-gold-500/30 text-gold-300"
+                  : t.is_buy
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                    : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+              }`}
+              title={`${t.insider} · ${t.relationship}${t.date ? ` · ${t.date}` : ""}`}
+            >
+              {t.category === "private" ? "Insider placement" : t.is_buy ? "Insider buy" : "Insider sell"}
+              {t.value ? ` · ${fmtMoney(t.value)}` : ""}
+            </span>
+          ))}
           {company.financings.map((f, i) => (
             <span
               key={`f${i}`}
@@ -531,6 +573,22 @@ export default function DailyBriefing() {
                   briefing.stats.document_count > 1 ? "s" : ""
                 }`}
                 tone="neutral"
+              />
+            )}
+            {(briefing.stats.insider_buy_count ?? 0) > 0 && (
+              <Stat
+                label={`${briefing.stats.insider_buy_count} insider buy${
+                  (briefing.stats.insider_buy_count ?? 0) > 1 ? "s" : ""
+                }`}
+                tone="up"
+              />
+            )}
+            {(briefing.stats.insider_sell_count ?? 0) > 0 && (
+              <Stat
+                label={`${briefing.stats.insider_sell_count} insider sell${
+                  (briefing.stats.insider_sell_count ?? 0) > 1 ? "s" : ""
+                }`}
+                tone="down"
               />
             )}
             <span className="text-xs text-slate-500 self-center ml-1">

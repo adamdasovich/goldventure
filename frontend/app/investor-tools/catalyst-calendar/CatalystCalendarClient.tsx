@@ -18,6 +18,15 @@ interface Release {
   url: string;
 }
 
+interface InsiderEventLite {
+  date: string | null;
+  insider: string;
+  relationship: string;
+  category: string;
+  is_buy: boolean;
+  value: number | null;
+}
+
 interface CompanyActivity {
   company_id: number;
   company_name: string;
@@ -27,6 +36,11 @@ interface CompanyActivity {
   latest_date: string;
   days_since_last: number;
   avg_days_between: number;
+  insider_trades?: number;
+  insider_buys?: number;
+  insider_sells?: number;
+  insider_placements?: number;
+  insider_events?: InsiderEventLite[];
 }
 
 interface WeeklyVolume {
@@ -480,6 +494,12 @@ export default function CatalystCalendarClient() {
                     <th className="text-center py-3 px-2 text-slate-500 font-medium text-xs uppercase tracking-wider hidden lg:table-cell">
                       Avg Gap
                     </th>
+                    <th
+                      className="text-center py-3 px-2 text-slate-500 font-medium text-xs uppercase tracking-wider"
+                      title="Open-market insider trades and placement take-ups filed on SEDI in the period"
+                    >
+                      Insider trades
+                    </th>
                     <th className="text-left py-3 px-2 text-slate-500 font-medium text-xs uppercase tracking-wider hidden xl:table-cell">
                       Recent Releases
                     </th>
@@ -546,6 +566,29 @@ export default function CatalystCalendarClient() {
                               ? `${c.avg_days_between.toFixed(0)}d`
                               : "--"}
                           </span>
+                        </td>
+
+                        {/* Insider trades in the period */}
+                        <td className="py-3 px-2 text-center">
+                          {c.insider_trades ? (
+                            <span
+                              className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                                (c.insider_buys ?? 0) + (c.insider_placements ?? 0) >= (c.insider_sells ?? 0)
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : "bg-rose-500/15 text-rose-300"
+                              }`}
+                              title={(c.insider_events ?? [])
+                                .map(
+                                  (e) =>
+                                    `${e.date ?? ""} ${e.category === "private" ? "placement" : e.is_buy ? "buy" : "sell"} · ${e.insider}`,
+                                )
+                                .join("\n")}
+                            >
+                              {c.insider_trades}
+                            </span>
+                          ) : (
+                            <span className="text-slate-600 text-xs">—</span>
+                          )}
                         </td>
 
                         {/* Expandable Releases */}

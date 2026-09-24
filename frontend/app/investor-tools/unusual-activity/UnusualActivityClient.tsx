@@ -30,6 +30,17 @@ interface RelatedNews {
   url: string;
 }
 
+interface RelatedInsider {
+  date: string | null;
+  insider: string;
+  relationship: string;
+  is_buy: boolean;
+  units: number | null;
+  unit_price: number | null;
+  value: number | null;
+  currency: string;
+}
+
 interface FlaggedDay {
   date: string;
   volume: number;
@@ -38,6 +49,7 @@ interface FlaggedDay {
   price_change_pct: number;
   explained: boolean;
   related_news: RelatedNews[];
+  related_insiders?: RelatedInsider[];
 }
 
 interface ActivityData {
@@ -51,6 +63,7 @@ interface ActivityData {
     trading_days: number;
     unusual_days: number;
     unexplained_days: number;
+    insider_days?: number;
   };
   message?: string;
 }
@@ -417,7 +430,7 @@ export default function UnusualActivityClient() {
                           <th className="text-right pb-2 pr-4">vs Avg</th>
                           <th className="text-right pb-2 pr-4">Price Move</th>
                           <th className="text-left pb-2">
-                            News Context (±2 days)
+                            News (±2 days) &amp; insider trades (±5 days)
                           </th>
                         </tr>
                       </thead>
@@ -447,6 +460,22 @@ export default function UnusualActivityClient() {
                             <td className="py-2.5">
                               {d.explained ? (
                                 <div className="space-y-1">
+                                  {(d.related_insiders ?? []).map((t, i) => (
+                                    <div
+                                      key={`i${i}`}
+                                      className={`text-xs ${t.is_buy ? "text-emerald-300" : "text-rose-300"}`}
+                                      title={t.relationship}
+                                    >
+                                      Insider {t.is_buy ? "buy" : "sell"}: {t.insider}
+                                      {t.units != null
+                                        ? ` · ${Math.abs(t.units).toLocaleString()} sh`
+                                        : ""}
+                                      {t.unit_price != null ? ` @ $${Number(t.unit_price).toFixed(2)}` : ""}
+                                      {t.date ? (
+                                        <span className="text-slate-600 ml-1">({t.date})</span>
+                                      ) : null}
+                                    </div>
+                                  ))}
                                   {d.related_news.map((n, i) => (
                                     <div key={i} className="text-xs">
                                       {n.url ? (

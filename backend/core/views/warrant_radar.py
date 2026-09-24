@@ -74,6 +74,9 @@ def _latest_prices(company_ids):
 
 def _build_tranches(financings, coverage, today):
     """Expand financings into priced warrant tranches against the latest close."""
+    from core.insider_signals import participation_by_financing, participation_json
+    # Insider take-up of each round, one query for the whole set.
+    participation = participation_by_financing(financings)
     prices = _latest_prices([f.company_id for f in financings])
     tranches = []
 
@@ -90,6 +93,7 @@ def _build_tranches(financings, coverage, today):
 
         tranches.append({
             'financing_id': fin.id,
+            'insider_participation': participation_json(participation.get(fin.id)),
             'company_id': fin.company_id,
             'company_name': fin.company.name,
             'ticker': fin.company.ticker_symbol,

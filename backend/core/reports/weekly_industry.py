@@ -22,6 +22,7 @@ from django.db.models import Avg, Count, Sum, Q
 from django.utils import timezone
 
 from core.reports.financial_filings import get_financial_filings
+from core.reports.insider_activity import get_insider_activity
 
 from core.models import (
     Company,
@@ -990,5 +991,6 @@ def collect_weekly_data(week_ending: date) -> dict[str, Any]:
         'reports_due': get_reports_due(week_ending),
         'release_mix': get_release_mix(week_ending),
         'financial_filings': get_financial_filings(week_ending),
+        'insider_activity': get_insider_activity(week_ending),
         'previous_week': get_previous_week(week_ending),
     }

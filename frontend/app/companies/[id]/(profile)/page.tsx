@@ -44,11 +44,15 @@ export default async function CompanyDetailPage({ params }: Props) {
   // recoverable; a 404 on a listed company is not, until someone notices.
   // Only an API 404 means the company is gone.
   const opts = { next: { revalidate: 3600 } };
-  const [companyRes, projectsRes, newsRes, resourcesRes] = await Promise.all([
+  const [companyRes, projectsRes, newsRes, resourcesRes, insiderRes] = await Promise.all([
     fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/`, opts),
     fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/projects/`, opts),
     fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/news-releases/`, opts),
     fetchWithRetry(`${API_BASE_URL}/resources/?company=${numericId}&page_size=200`, opts),
+    // Anonymous, so the tier gate leaves the 30-day counts: enough for a key
+    // fact. Optional, so no retry: a failure must not hold the page for the
+    // retry pause the other four are allowed.
+    fetch(`${API_BASE_URL}/companies/${numericId}/insider-activity/?summary=1`, opts).catch(() => null),
   ]);
 
   if (!companyRes) {
@@ -60,6 +64,22 @@ export default async function CompanyDetailPage({ params }: Props) {
   }
 
   const company = await companyRes.json();
+  let insiderSummary: { buys: number; sells: number; latest: string | null } | null = null;
+  try {
+    if (insiderRes?.ok) {
+      const ins = await insiderRes.json();
+      const w30 = ins?.summary?.windows?.["30"];
+      if (w30 && (ins.total_filings ?? 0) > 0) {
+        insiderSummary = {
+          buys: w30.buys?.count ?? 0,
+          sells: w30.sells?.count ?? 0,
+          latest: ins.summary?.latest_transaction_date ?? null,
+        };
+      }
+    }
+  } catch {
+    insiderSummary = null;
+  }
   const projects = projectsRes?.ok ? await projectsRes.json() : [];
   const projectList: any[] = Array.isArray(projects)
     ? projects
@@ -121,6 +141,7 @@ export default async function CompanyDetailPage({ params }: Props) {
         news={news}
         resources={resources}
         related={related}
+        insiderSummary={insiderSummary}
       />
     </>
   );

@@ -12,6 +12,7 @@
  */
 
 import Link from "next/link";
+import { formatMoney } from "@/lib/insiders";
 import { useMemo, useState } from "react";
 
 // ---------------------------------------------------------------------------
@@ -134,6 +135,45 @@ interface Filing {
   currency: string | null;
   material_uncertainty: boolean | null;
 }
+interface InsiderMover {
+  company_id: number;
+  company_name: string;
+  slug?: string | null;
+  ticker?: string | null;
+  exchange?: string | null;
+  buy_count: number;
+  sell_count: number;
+  buy_value: number | null;
+  sell_value: number | null;
+  net_value: number | null;
+  insiders: number;
+}
+interface InsiderCluster {
+  company_id: number;
+  company_name: string;
+  slug?: string | null;
+  ticker?: string | null;
+  insiders: number;
+  filings: number;
+  value: number | null;
+  first_date: string | null;
+  last_date: string | null;
+  names: string[];
+}
+interface InsiderPlacement {
+  financing_id: number;
+  company_id: number;
+  company_name: string;
+  slug?: string | null;
+  ticker?: string | null;
+  financing_type: string;
+  announced_date: string | null;
+  amount: number | null;
+  insider_value: number | null;
+  insiders: number;
+  share_of_round: number | null;
+}
+const cad = (v: number | null | undefined) => formatMoney(v);
 interface FilingDue {
   company_id: number;
   company_name: string;
@@ -273,6 +313,22 @@ export interface WeeklyData {
     days_left: number;
     hunt_status: string;
   }[];
+  insider_activity?: {
+    window_start: string;
+    window_end: string;
+    buy_count: number;
+    sell_count: number;
+    buy_value: number;
+    sell_value: number;
+    net_value: number;
+    companies_active: number;
+    insiders_active: number;
+    buyers: InsiderMover[];
+    sellers: InsiderMover[];
+    cluster_buys: InsiderCluster[];
+    placements: InsiderPlacement[];
+    coverage: { companies_covered: number };
+  };
   financial_filings?: {
     count: number;
     documents?: number;
@@ -611,6 +667,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
   };
   const closing = data.open_financings?.items || [];
   const ff = data.financial_filings;
+  const ia = data.insider_activity;
   const radar = data.warrant_radar;
   const corp = mats.filter(
     (r) => r.release_type === "acquisition" || r.release_type === "management",
@@ -1269,6 +1326,110 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
               review, so totals are a floor.
             </p>
           )}
+        </section>
+      )}
+
+      {/* insider activity */}
+      {ia && (ia.buyers.length > 0 || ia.sellers.length > 0) && (
+        <section id="insiders" className="mt-9 scroll-mt-14">
+          <SectionHead
+            title="Insider activity"
+            isNew
+            sub={`${cad(ia.buy_value)} bought and ${cad(ia.sell_value)} sold on the open market by ${ia.insiders_active} insider${ia.insiders_active === 1 ? "" : "s"} at ${ia.companies_active} compan${ia.companies_active === 1 ? "y" : "ies"} · ${ia.coverage.companies_covered} companies covered`}
+          />
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <h3 className="font-semibold">Net buyers</h3>
+              <p className="mb-2 mt-0.5 text-xs text-slate-500">
+                Directors, officers and 10% holders paying market price with
+                their own cash (SEDI filings). Grants, exercises and plan
+                purchases are excluded. Canadian dollars.
+              </p>
+              {ia.buyers.length > 0 ? (
+                <table className="w-full border-collapse">
+                  <tbody>
+                    {ia.buyers.map((b) => (
+                      <tr key={b.company_id} className="border-t border-slate-100">
+                        <td className="py-1.5 pr-2">
+                          <Co id={b.company_id} slug={b.slug} name={b.company_name} />
+                          <Ticker t={b.ticker} />
+                        </td>
+                        <td className="py-1.5 pr-2 text-right text-xs text-slate-500 whitespace-nowrap">
+                          {b.buy_count} buy{b.buy_count === 1 ? "" : "s"} · {b.insiders} insider{b.insiders === 1 ? "" : "s"}
+                        </td>
+                        <td className="py-1.5 text-right font-semibold tabular-nums text-emerald-700 whitespace-nowrap">
+                          +{cad(b.net_value)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="text-sm text-slate-500">No net insider buying this week.</p>
+              )}
+              {ia.cluster_buys.length > 0 && (
+                <p className="mt-3 text-xs text-slate-600">
+                  <span className="font-semibold">Cluster buying: </span>
+                  {ia.cluster_buys.map((c, i) => (
+                    <span key={c.company_id}>
+                      {i > 0 ? "; " : ""}
+                      <Co id={c.company_id} slug={c.slug} name={c.company_name} /> ({c.insiders} insiders, {cad(c.value)})
+                    </span>
+                  ))}
+                  .
+                </p>
+              )}
+            </Card>
+            <Card>
+              <h3 className="font-semibold">Net sellers</h3>
+              <p className="mb-2 mt-0.5 text-xs text-slate-500">
+                Open-market sales; option exercises followed by a sale count
+                only for the sale.
+              </p>
+              {ia.sellers.length > 0 ? (
+                <table className="w-full border-collapse">
+                  <tbody>
+                    {ia.sellers.map((s) => (
+                      <tr key={s.company_id} className="border-t border-slate-100">
+                        <td className="py-1.5 pr-2">
+                          <Co id={s.company_id} slug={s.slug} name={s.company_name} />
+                          <Ticker t={s.ticker} />
+                        </td>
+                        <td className="py-1.5 pr-2 text-right text-xs text-slate-500 whitespace-nowrap">
+                          {s.sell_count} sell{s.sell_count === 1 ? "" : "s"} · {s.insiders} insider{s.insiders === 1 ? "" : "s"}
+                        </td>
+                        <td className="py-1.5 text-right font-semibold tabular-nums text-red-700 whitespace-nowrap">
+                          −{cad(Math.abs(s.net_value ?? 0))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="text-sm text-slate-500">No net insider selling this week.</p>
+              )}
+              {ia.placements.length > 0 && (
+                <p className="mt-3 text-xs text-slate-600">
+                  <span className="font-semibold">Insiders in placements: </span>
+                  {ia.placements.map((p, i) => (
+                    <span key={p.financing_id}>
+                      {i > 0 ? "; " : ""}
+                      <Co id={p.company_id} slug={p.slug} name={p.company_name} /> {cad(p.insider_value)}
+                      {p.share_of_round != null ? ` (${Math.round(p.share_of_round * 100)}% of the round)` : ""}
+                    </span>
+                  ))}
+                  .
+                </p>
+              )}
+              <p className="mt-3 text-xs text-slate-500">
+                Source: SEDI filings as published by TMX Money. Full board at{" "}
+                <Link href="/insiders" className="text-gold-700 hover:underline">
+                  /insiders
+                </Link>
+                .
+              </p>
+            </Card>
+          </div>
         </section>
       )}
 

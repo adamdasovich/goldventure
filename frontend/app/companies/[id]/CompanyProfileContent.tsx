@@ -398,12 +398,15 @@ export default function CompanyProfileContent({
   news,
   resources = [],
   related,
+  insiderSummary,
 }: {
   company: Company;
   projects: Project[];
   news: NewsItem[];
   resources?: ResourceRow[];
   related?: RelatedCompanies;
+  /** 30-day open-market insider trade counts from SEDI, when filings exist. */
+  insiderSummary?: { buys: number; sells: number; latest: string | null } | null;
 }) {
   const financings = company.financings || [];
   const summary = buildSummary(company, projects, financings, news);
@@ -455,6 +458,12 @@ export default function CompanyProfileContent({
   if (hq) facts.push(["Head office", hq]);
   if (financings.length)
     facts.push(["Financings on record", String(financings.length)]);
+  if (insiderSummary)
+    facts.push([
+      "Insider trades (30 days)",
+      `${insiderSummary.buys} buy${insiderSummary.buys === 1 ? "" : "s"}, ${insiderSummary.sells} sell${insiderSummary.sells === 1 ? "" : "s"} on the open market` +
+        (insiderSummary.latest ? ` · last filing ${insiderSummary.latest}` : ""),
+    ]);
 
   // Resource rows in display order: by project, reserves before resources,
   // then confidence. Columns only appear when at least one row fills them.

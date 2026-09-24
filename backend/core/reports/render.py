@@ -15,6 +15,8 @@ from typing import Any
 
 from django.template.loader import render_to_string
 from django.utils import timezone
+
+from core.insider_signals import format_cad
 from django.utils.html import escape
 
 
@@ -197,6 +199,53 @@ def _render_financings_html(financings: dict) -> str:
     return ''.join(parts)
 
 
+def _render_insiders_html(section: dict) -> str:
+    """Insider activity: net buyers, net sellers, cluster buys."""
+    if not section:
+        return ''
+    buyers = section.get('buyers') or []
+    sellers = section.get('sellers') or []
+    clusters = section.get('cluster_buys') or []
+    if not (buyers or sellers):
+        return '<div class="fin-summary">No open-market insider trades filed this week.</div>'
+
+    parts = [
+        f'<div class="fin-summary">'
+        f'<strong>{format_cad(section.get("buy_value"))}</strong> bought, '
+        f'<strong>{format_cad(section.get("sell_value"))}</strong> sold on the open market '
+        f'across {section.get("companies_active", 0)} companies.'
+        f'</div>'
+    ]
+
+    def rows(items, sign):
+        out = []
+        for it in items[:5]:
+            net = abs(float(it.get('net_value') or 0))
+            out.append(
+                f'<tr>'
+                f'<td class="label">{escape(it.get("company_name") or "")}'
+                f'{(" (" + escape(it["ticker"]) + ")") if it.get("ticker") else ""}</td>'
+                f'<td class="amt">{sign}{format_cad(net)}</td>'
+                f'</tr>'
+            )
+        return ''.join(out)
+
+    if buyers:
+        parts.append(f'<div class="pending-note"><strong>Net buyers</strong></div>'
+                     f'<table class="fin-bars">{rows(buyers, "+")}</table>')
+    if sellers:
+        parts.append(f'<div class="pending-note"><strong>Net sellers</strong></div>'
+                     f'<table class="fin-bars">{rows(sellers, "−")}</table>')
+    if clusters:
+        names = ', '.join(
+            f'{escape(c.get("company_name") or "")} ({c.get("insiders")} insiders)'
+            for c in clusters[:4]
+        )
+        parts.append(f'<div class="pending-note">Cluster buying: {names}.</div>')
+    parts.append('<div class="pending-note">SEDI filings via TMX Money; Canadian dollars.</div>')
+    return ''.join(parts)
+
+
 def _prepare_template_context(data: dict[str, Any]) -> dict[str, Any]:
     """Precompute every dynamic HTML fragment for the template."""
     narrative = data.get('narrative') or {}
@@ -221,6 +270,7 @@ def _prepare_template_context(data: dict[str, Any]) -> dict[str, Any]:
         ),
         'metals_rows_html': _render_metals_rows_html(data.get('metals', []) or []),
         'financings_html': _render_financings_html(data.get('financings', {}) or {}),
+        'insiders_html': _render_insiders_html(data.get('insider_activity', {}) or {}),
         'theme_html': (
             f'<div class="theme">{escape(theme_note)}</div>' if theme_note else ''
         ),

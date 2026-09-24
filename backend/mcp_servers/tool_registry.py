@@ -212,6 +212,27 @@ class ToolRegistry:
              "working capital", "going concern", "related party", "share data",
              "net loss", "cash position", "financial statements", "notes", "search"])
 
+        # Insider activity (SEDI via TMX Money) — mcp_servers/insiders_tools.py
+        self._register_metadata(
+            "insiders_company_summary", ToolCategory.MARKET,
+            "Insider buying vs selling at one company from SEDI filings: 30/90/365-day windows, "
+            "placement take-up, latest filings",
+            ["insider", "insiders", "SEDI", "insider buying", "insider selling", "management buying",
+             "directors buying", "insider trades", "insider activity", "open market"],
+        )
+        self._register_metadata(
+            "insiders_recent_buying", ToolCategory.MARKET,
+            "Companies whose insiders are net buyers or sellers on the open market over a window, "
+            "with cluster buys",
+            ["insider", "insiders", "SEDI", "insider buying", "cluster buying", "net buyers",
+             "net sellers", "who is buying", "insider board", "management buying"],
+        )
+        self._register_metadata(
+            "insiders_search_insider", ToolCategory.MARKET,
+            "One insider's filings across every company they are an insider of",
+            ["insider", "SEDI", "director", "officer", "person", "who is", "insider of",
+             "filings by", "bought", "sold"],
+        )
         self._register_metadata("reports_get_content", ToolCategory.DOCUMENTS,
             "Fetch full content or accessible URL for a stored report by document_id",
             ["NI 43-101", "report", "content", "fetch", "retrieve", "document",
@@ -414,6 +435,8 @@ class ToolRegistry:
             return cls.EXPLICIT_SERVERS[name]
         if name.startswith("industry_"):
             return "industry"
+        if name.startswith("insiders_"):
+            return "insiders"
         if name.startswith("insights_"):
             return "insights"
         if name.startswith("reports_"):
@@ -552,6 +575,9 @@ class ToolRegistry:
             elif server_type == "ni43101_reports":
                 from mcp_servers.ni43101_reports import NI43101ReportsServer
                 self._server_instances[cache_key] = NI43101ReportsServer(company_id, user)
+            elif server_type == "insiders":
+                from mcp_servers.insiders_tools import InsidersToolsServer
+                self._server_instances[cache_key] = InsidersToolsServer(company_id, user)
             elif server_type == "insights":
                 from mcp_servers.insights_tools import InsightsToolsServer
                 self._server_instances[cache_key] = InsightsToolsServer(company_id, user)

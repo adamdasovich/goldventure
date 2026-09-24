@@ -145,6 +145,57 @@ export function fetchInsiderJson<T>(path: string, signal: AbortSignal): Promise<
   return apiFetch<T>(path, { signal });
 }
 
+/** 90-day open-market summary attached to directory rows and peer tables. */
+export interface InsiderActivitySummary {
+  days: number;
+  buy_count: number;
+  sell_count: number;
+  buy_value: number | null;
+  sell_value: number | null;
+  net_value: number | null;
+  insiders: number;
+  foreign_count: number;
+  last_trade: string | null;
+  direction: "buying" | "selling" | "mixed" | null;
+}
+
+/** Insider take-up of one financing round (placement filings). */
+export interface InsiderParticipation {
+  value: number | null;
+  units: number | null;
+  insiders: number;
+  filings: number;
+  share_of_round: number | null;
+  foreign_count: number;
+  first_date: string;
+  last_date: string;
+}
+
+/** "Insiders took C$120K (12% of the round, 3 insiders)". */
+export function participationLabel(p: InsiderParticipation | null | undefined): string {
+  if (!p) return "";
+  const share = p.share_of_round != null ? `${Math.round(p.share_of_round * 100)}% of the round, ` : "";
+  return `Insiders took ${formatMoney(p.value)} (${share}${p.insiders} insider${p.insiders === 1 ? "" : "s"})`;
+}
+
+/** A compact filing as the briefing, tools and calendar list it. */
+export interface InsiderEvent {
+  id: number;
+  company_id: number;
+  date: string | null;
+  filing_date: string | null;
+  insider: string;
+  relationship: string;
+  category: string;
+  transaction_type: string;
+  security: string;
+  units: number | null;
+  unit_price: number | null;
+  currency: string;
+  value: number | null;
+  is_buy: boolean;
+}
+
 export const WINDOW_OPTIONS: { key: string; label: string }[] = [
   { key: "30", label: "30 days" },
   { key: "90", label: "90 days" },

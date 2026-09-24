@@ -43,6 +43,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import type { CompanyResource, CompanyAccessRequest } from "@/types/api";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import InsiderActivityPanel from "@/components/company/InsiderActivityPanel";
+import InsiderQuickStat from "@/components/company/InsiderQuickStat";
 
 interface StockQuote {
   ticker: string;
@@ -1589,7 +1590,7 @@ export default function CompanyDetailClient({
               )}
 
               {/* Quick Stats - Now showing Stock Data */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-8">
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mt-8">
                 <Card variant="glass-card">
                   <CardContent className="py-4">
                     <div className="text-sm text-slate-400 mb-1">
@@ -1657,6 +1658,11 @@ export default function CompanyDetailClient({
                     </div>
                   </CardContent>
                 </Card>
+                {/* SEDI insider trades; the tile opens the Insiders tab. */}
+                <InsiderQuickStat
+                  companyId={companyId}
+                  onOpen={() => setActiveTab("insiders")}
+                />
               </div>
             </div>
           </section>
