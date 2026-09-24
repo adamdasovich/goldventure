@@ -453,14 +453,8 @@ def normalise(raw: dict, release_date: Optional[date] = None) -> dict:
 # entry point
 # ---------------------------------------------------------------------------
 
-def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False) -> tuple[dict, bool]:
-    """(terms, cached). Runs Claude unless the flag already carries terms."""
-    if flag.extracted_terms and not refresh:
-        return flag.extracted_terms, True
-
-    release = flag.news_release
-    text, source = release_text(flag)
-    raw, model = _call_claude(text, release.title or '', release.company.name, release.release_date)
+def _finish(raw: dict, release, source: str, model: str, extracted_at: str) -> dict:
+    """Normalised terms plus the provenance the wizard and the queue show."""
     terms = normalise(raw, release.release_date)
     if source == 'summary':
         # The page could not be read (a Cloudflare challenge, a dead link,
@@ -470,9 +464,36 @@ def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False) -> tuple[dict
         terms['confidence'] = min(terms['confidence'], 0.3)
     terms['source'] = source
     terms['model'] = model
-    terms['extracted_at'] = timezone.now().isoformat()
-    # Keep Claude's own answer beside the normalised one, for calibration.
+    terms['extracted_at'] = extracted_at
+    # Keep Claude's own answer beside the normalised one, for calibration
+    # and so a normaliser fix can be replayed without another call.
     terms['raw'] = raw
+    return terms
+
+
+def renormalise_flag(flag: NewsReleaseFlag) -> Optional[dict]:
+    """Re-run normalise() over the cached raw answer. No API call. Returns
+    the new terms, or None if the flag has no cached raw answer."""
+    cached = flag.extracted_terms or {}
+    raw = cached.get('raw')
+    if not raw:
+        return None
+    terms = _finish(raw, flag.news_release, cached.get('source') or 'full_text',
+                    cached.get('model') or flag.extraction_model, cached.get('extracted_at') or '')
+    flag.extracted_terms = terms
+    flag.save(update_fields=['extracted_terms'])
+    return terms
+
+
+def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False) -> tuple[dict, bool]:
+    """(terms, cached). Runs Claude unless the flag already carries terms."""
+    if flag.extracted_terms and not refresh:
+        return flag.extracted_terms, True
+
+    release = flag.news_release
+    text, source = release_text(flag)
+    raw, model = _call_claude(text, release.title or '', release.company.name, release.release_date)
+    terms = _finish(raw, release, source, model, timezone.now().isoformat())
 
     flag.extracted_terms = terms
     flag.extracted_at = timezone.now()

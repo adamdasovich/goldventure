@@ -31,8 +31,14 @@ class Command(BaseCommand):
         parser.add_argument('--flag', type=int, action='append', help='Specific flag id(s)')
         parser.add_argument('--refresh', action='store_true', help='Re-run flags that already have terms')
         parser.add_argument('--status', default='pending', help="Flag status to process (default 'pending')")
+        parser.add_argument(
+            '--renormalise', action='store_true',
+            help='No API call: re-run normalise() over every cached raw answer (after a normaliser fix)',
+        )
 
     def handle(self, *args, **opts):
+        if opts['renormalise']:
+            return self.renormalise(opts)
         qs = NewsReleaseFlag.objects.select_related('news_release__company').order_by('-flagged_at')
         if opts['flag']:
             qs = qs.filter(id__in=opts['flag'])
@@ -65,3 +71,23 @@ class Command(BaseCommand):
                 f'conf {terms["confidence"]:.2f}{warn} ({time.monotonic() - t0:.1f}s{", cached" if cached else ""})'
             )
         self.stdout.write(self.style.SUCCESS(f'{done} extracted, {failed} failed'))
+
+    def renormalise(self, opts):
+        qs = NewsReleaseFlag.objects.filter(extracted_terms__isnull=False).select_related('news_release__company')
+        if opts['flag']:
+            qs = qs.filter(id__in=opts['flag'])
+        changed = same = skipped = 0
+        for flag in qs.iterator():
+            before = {k: v for k, v in (flag.extracted_terms or {}).items() if k != 'raw'}
+            terms = extraction.renormalise_flag(flag)
+            if terms is None:
+                skipped += 1
+                continue
+            after = {k: v for k, v in terms.items() if k != 'raw'}
+            if after == before:
+                same += 1
+            else:
+                changed += 1
+        self.stdout.write(self.style.SUCCESS(
+            f'renormalised: {changed} changed, {same} unchanged, {skipped} without a cached raw answer'
+        ))
