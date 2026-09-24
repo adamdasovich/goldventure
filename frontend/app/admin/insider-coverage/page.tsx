@@ -165,7 +165,9 @@ export default function InsiderCoveragePage() {
       );
       setNotice(
         row
-          ? `Fetch dispatched for ${row.company_name} (task ${data.task_id}). Reload in a minute.`
+          ? data.queued_behind_running
+            ? `A fetch is running; ${row.company_name} is queued behind it and will start when it finishes (task ${data.task_id}).`
+            : `Fetch dispatched for ${row.company_name} (task ${data.task_id}). Reload in a minute.`
           : `Fetch dispatched for the due set (task ${data.task_id}).`,
       );
     } catch (err) {

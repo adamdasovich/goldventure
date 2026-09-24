@@ -74,6 +74,10 @@ DEFAULT_CONFIG = {
 # both walk the due set. Same cache.add pattern as the news batch.
 LOCK_KEY = 'insider_fetch_lock'
 LOCK_TTL = 3600
+# An explicit fetch waits this many one-minute retries for the lock.
+LOCK_WAIT_MAX_RETRIES = 120
+# Bumped by reclassify_insider_filings so cached summaries are rebuilt.
+SUMMARY_CACHE_GEN_KEY = 'insider-summary-gen'
 
 
 def pipeline_config() -> Dict:
@@ -347,14 +351,24 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
         logger.info("[INSIDERS] Disabled by INSIDER_PIPELINE['ENABLED']; nothing to do")
         return {'status': 'disabled'}
 
+    from celery.exceptions import MaxRetriesExceededError
     from django.core.cache import cache
     if not cache.add(LOCK_KEY, self.request.id or 'manual', timeout=LOCK_TTL):
         holder = cache.get(LOCK_KEY)
         if company_ids and not self.request.called_directly:
             # An admin asked for these companies: wait for the running fetch
-            # rather than report "dispatched" and do nothing.
-            logger.info(f"[INSIDERS] {LOCK_KEY} held by {holder}; retrying explicit fetch in 60s")
-            raise self.retry(countdown=60, max_retries=60)
+            # rather than do nothing. Two hours covers a nightly run at its
+            # time limit; past that, leave a failed run row so the admin
+            # page shows what happened instead of a task id that went quiet.
+            try:
+                raise self.retry(countdown=60, max_retries=LOCK_WAIT_MAX_RETRIES)
+            except MaxRetriesExceededError:
+                InsiderFetchRun.objects.create(
+                    status='failed', finished_at=timezone.now(),
+                    companies_selected=len(company_ids),
+                    error_message=f'gave up waiting for the running fetch ({holder}) after '
+                                  f'{LOCK_WAIT_MAX_RETRIES} minutes')
+                return {'status': 'locked'}
         logger.warning(f"[INSIDERS] Another fetch holds {LOCK_KEY} (task {holder}); skipping")
         return {'status': 'locked'}
 
@@ -490,7 +504,9 @@ def company_insider_summary(company_id: int, today=None) -> Dict:
     # cached until the next fetch (key carries last_fetch_at) or tomorrow.
     fetched_at = (InsiderCoverageState.objects.filter(company_id=company_id)
                   .values_list('last_fetch_at', flat=True).first())
-    key = f"insider-summary:{company_id}:{today.isoformat()}:{fetched_at.timestamp() if fetched_at else 0}"
+    gen = cache.get(SUMMARY_CACHE_GEN_KEY, 0)
+    key = (f"insider-summary:{company_id}:{today.isoformat()}:"
+           f"{fetched_at.timestamp() if fetched_at else 0}:{gen}")
     cached = cache.get(key)
     if cached is not None:
         return cached
@@ -577,6 +593,14 @@ def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '')
     sellers = sorted((r for r in out if r['net_value'] < 0),
                      key=lambda r: (r['net_value'], -r['sell_value']))
     return {'buyers': buyers[:limit], 'sellers': sellers[:limit]}
+
+
+def invalidate_summary_cache() -> int:
+    """Make every cached company summary stale (after a reclassification)."""
+    from django.core.cache import cache
+    gen = int(cache.get(SUMMARY_CACHE_GEN_KEY, 0)) + 1
+    cache.set(SUMMARY_CACHE_GEN_KEY, gen, None)
+    return gen
 
 
 def coverage_report() -> Dict:

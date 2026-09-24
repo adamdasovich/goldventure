@@ -57,7 +57,6 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
         if (category) params.set("category", category);
         const payload = await fetchInsiderJson<CompanyInsiderActivity>(
           `/companies/${companyId}/insider-activity/?${params.toString()}`,
-          accessToken,
           controller.signal,
         );
         if (controller.signal.aborted) return;

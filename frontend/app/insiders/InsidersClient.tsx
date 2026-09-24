@@ -62,7 +62,6 @@ export default function InsidersClient() {
         if (exchange) params.set("exchange", exchange);
         const payload = await fetchInsiderJson<InsiderBoard>(
           `/insiders/recent/?${params.toString()}`,
-          accessToken,
           controller.signal,
         );
         if (controller.signal.aborted) return;
@@ -160,6 +159,7 @@ export default function InsidersClient() {
           {locked && (
             <InsiderUnlockBanner
               className="mb-8"
+              plural={(data.locked_count ?? 0) > 0}
               heading={
                 (data.locked_count ?? 0) > 0
                   ? `${data.locked_count} more compan${data.locked_count === 1 ? "y" : "ies"} with insider trades`

@@ -13,8 +13,10 @@ request to TMX.
 from collections import Counter
 
 from django.core.management.base import BaseCommand
+from django.utils import timezone
 
 from core.models import InsiderFiling
+from core.tasks_insiders import invalidate_summary_cache
 from mcp_servers.tmx_insider_client import TMX_TYPE_CATEGORY
 
 
@@ -27,18 +29,23 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         changes = Counter()
         pending = []
-        for f in InsiderFiling.objects.only('id', 'tmx_type_code', 'category').iterator(chunk_size=2000):
+        now = timezone.now()
+        for f in InsiderFiling.objects.only('id', 'tmx_type_code', 'category', 'updated_at').iterator(chunk_size=2000):
             new = TMX_TYPE_CATEGORY.get(f.tmx_type_code, 'other')
             if new != f.category:
                 changes[(f.tmx_type_code, f.category, new)] += 1
                 f.category = new
+                f.updated_at = now
                 pending.append(f)
                 if opts['apply'] and len(pending) >= 2000:
-                    InsiderFiling.objects.bulk_update(pending, ['category'])
+                    InsiderFiling.objects.bulk_update(pending, ['category', 'updated_at'])
                     pending = []
         if opts['apply'] and pending:
-            InsiderFiling.objects.bulk_update(pending, ['category'])
+            InsiderFiling.objects.bulk_update(pending, ['category', 'updated_at'])
         total = sum(changes.values())
+        if opts['apply'] and total:
+            gen = invalidate_summary_cache()
+            self.stdout.write(f'Cached company summaries invalidated (generation {gen}).')
         if not total:
             self.stdout.write(self.style.SUCCESS('Every row already matches the map.'))
             return

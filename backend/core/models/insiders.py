@@ -19,15 +19,29 @@ from django.db.models import Q
 
 from mcp_servers.tmx_insider_client import CATEGORY_CHOICES
 
-# The share classes an open-market trade counts on. Options, warrants,
-# rights, units and share-unit plans are excluded by not matching.
-EQUITY_DESIGNATION = (
+# The share classes an open-market trade counts on: the equity arm names
+# the classes, the derivative arm removes anything that only refers to one
+# ("Options to purchase Subordinate Voting Shares", "Common Share Purchase
+# Warrants", "Class A Preferred Shares", "Rights RSU").
+_EQUITY_CLASS = (
     Q(security_designation__istartswith='common')
     | Q(security_designation__istartswith='ordinary')
     | Q(security_designation__icontains='subordinate voting')
     | Q(security_designation__icontains='multiple voting')
     | Q(security_designation__iregex=r'^class [a-z] ')
 )
+_DERIVATIVE = (
+    Q(security_designation__icontains='option')
+    | Q(security_designation__icontains='warrant')
+    | Q(security_designation__icontains='right')
+    | Q(security_designation__icontains='unit')
+    | Q(security_designation__icontains='preferred')
+    | Q(security_designation__icontains='debenture')
+    | Q(security_designation__icontains='convertible')
+    | Q(security_designation__icontains='note')
+    | Q(security_designation__iregex=r'\b[dpr]su')
+)
+EQUITY_DESIGNATION = _EQUITY_CLASS & ~_DERIVATIVE
 
 from .users import Company
 

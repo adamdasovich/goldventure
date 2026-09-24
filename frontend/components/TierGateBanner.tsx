@@ -1,10 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useSyncExternalStore } from "react";
 
-import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import {
   clearTierGate,
@@ -14,6 +12,7 @@ import {
   subscribeTierGate,
 } from "@/lib/tierGate";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { UpgradeCtaButton } from "@/components/UpgradeCta";
 
 /**
  * Upgrade prompt for tier-gated investor tools.
@@ -106,11 +105,7 @@ export default function TierGateBanner() {
                 </p>
               </div>
             </div>
-            <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
-              <Button variant="primary" size="lg" className="whitespace-nowrap">
-                {BETA_FREE_ACCESS ? "Create a free account →" : "Upgrade →"}
-              </Button>
-            </Link>
+            <UpgradeCtaButton />
           </div>
 
           {shown.length > 0 && (

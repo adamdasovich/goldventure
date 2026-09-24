@@ -90,6 +90,7 @@ def company_insider_activity(request, company_id):
         qs = qs.common_shares()
     limit = int_param(request.query_params, 'limit', 100, 1, FILINGS_PAGE_MAX)
     filings = list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
+    total = base.count()
 
     return Response({
         'company': {'id': company.id, 'name': company.name, 'slug': company.slug,
@@ -103,8 +104,8 @@ def company_insider_activity(request, company_id):
         'summary': summary,
         'filings': InsiderFilingSerializer(filings, many=True).data,
         # On record for the company; `matching_filings` is what the filter left.
-        'total_filings': base.count(),
-        'matching_filings': qs.count(),
+        'total_filings': total,
+        'matching_filings': total if qs is base else qs.count(),
         'user_tier': resolve_effective_tier(request.user),
         'source': {'name': 'SEDI via TMX Money', 'url': 'https://www.sedi.ca/'},
     })
@@ -217,10 +218,13 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
             return self._denied()
         from django.core.cache import cache
         from core.tasks_insiders import LOCK_KEY, fetch_insider_filings_task, listed_companies
-        if cache.get(LOCK_KEY):
+        company_ids = request.data.get('company_ids') or []
+        running = cache.get(LOCK_KEY)
+        if running and not company_ids:
+            # A second walk of the due set has nothing to add; an explicit
+            # list is dispatched and waits for the lock in the task.
             return Response({'error': 'An insider fetch is already running; try again when it finishes'},
                             status=status.HTTP_409_CONFLICT)
-        company_ids = request.data.get('company_ids') or []
         if not isinstance(company_ids, list) or not all(isinstance(i, int) for i in company_ids):
             return Response({'error': 'company_ids must be a list of integers'},
                             status=status.HTTP_400_BAD_REQUEST)
@@ -244,9 +248,10 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
                                                 limit=len(company_ids) or None,
                                                 months=months, dry_run=dry_run)
         logger.info(f"[INSIDERS-ADMIN] {request.user.username} dispatched an insider fetch "
-                    f"for {company_ids or 'the due set'} (task {task.id})")
+                    f"for {company_ids or 'the due set'} (task {task.id})"
+                    f"{' behind the running fetch' if running else ''}")
         return Response({'task_id': task.id, 'company_ids': company_ids, 'months': months,
-                         'dry_run': dry_run})
+                         'dry_run': dry_run, 'queued_behind_running': bool(running)})
 
     @action(detail=False, methods=['post'], url_path='state')
     def set_state(self, request):

@@ -15,6 +15,8 @@
  * `foreign_count`, never added into a CAD total.
  */
 
+import { apiFetch } from "@/lib/api";
+
 export interface InsiderFiling {
   id: number;
   company?: number;
@@ -133,25 +135,14 @@ export interface InsiderBoard {
   locked_count?: number;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
-
 /**
- * One fetch for both insider surfaces: no-store, the signed-in token when
- * there is one (so the backend can apply the Prospector gate), and an
- * Error on any non-2xx.
+ * One fetch for both insider surfaces, through the site's apiFetch: the
+ * stored token is attached (so the backend can apply the Prospector gate),
+ * an expired token is refreshed or the call retried anonymously, and any
+ * non-2xx throws.
  */
-export async function fetchInsiderJson<T>(
-  path: string,
-  accessToken: string | null | undefined,
-  signal: AbortSignal,
-): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
-    signal,
-    cache: "no-store",
-    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as T;
+export function fetchInsiderJson<T>(path: string, signal: AbortSignal): Promise<T> {
+  return apiFetch<T>(path, { signal });
 }
 
 export const WINDOW_OPTIONS: { key: string; label: string }[] = [

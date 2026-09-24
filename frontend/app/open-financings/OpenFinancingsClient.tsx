@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/Card";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { UpgradeCtaButton } from "@/components/UpgradeCta";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
@@ -1074,11 +1075,7 @@ function LockedFinancingCard({ financing }: { financing: OpenFinancing }) {
           </div>
 
           <div className="flex flex-row lg:flex-col gap-2 lg:justify-start">
-            <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
-              <Button variant="primary" size="sm" className="w-full">
-                Unlock
-              </Button>
-            </Link>
+            <UpgradeCtaButton size="sm" className="w-full" label="Unlock" />
           </div>
         </div>
       </CardContent>
@@ -1127,11 +1124,7 @@ function UpgradeBanner({ lockedCount }: { lockedCount: number }) {
               </p>
             </div>
           </div>
-          <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"}>
-            <Button variant="primary" size="lg" className="whitespace-nowrap">
-              {BETA_FREE_ACCESS ? "Create a free account →" : "Upgrade →"}
-            </Button>
-          </Link>
+          <UpgradeCtaButton />
         </CardContent>
       </Card>
     </div>
