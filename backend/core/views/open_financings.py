@@ -28,62 +28,17 @@ FREE_PREVIEW_COUNT = 5
 
 
 def _full_row(financing) -> dict:
-    return {
-        'id': financing.id,
-        'company_id': financing.company.id,
-        'company_slug': financing.company.slug,
-        'company_name': financing.company.name,
-        'company_ticker': financing.company.ticker_symbol,
-        'company_exchange': financing.company.exchange,
-        'financing_type': financing.financing_type,
-        'financing_type_display': dict(Financing.FINANCING_TYPES).get(
-            financing.financing_type, financing.financing_type
-        ),
-        'status': financing.status,
-        'amount_raised_usd': str(financing.amount_raised_usd) if financing.amount_raised_usd else None,
-        'price_per_share': str(financing.price_per_share) if financing.price_per_share else None,
-        'shares_issued': financing.shares_issued,
-        'has_warrants': financing.has_warrants,
-        'warrant_strike_price': str(financing.warrant_strike_price) if financing.warrant_strike_price else None,
-        'warrant_expiry_date': financing.warrant_expiry_date.isoformat() if financing.warrant_expiry_date else None,
-        'announced_date': financing.announced_date.isoformat() if financing.announced_date else None,
-        'closing_date': financing.closing_date.isoformat() if financing.closing_date else None,
-        'lead_agent': financing.lead_agent,
-        'use_of_proceeds': financing.use_of_proceeds,
-        'press_release_url': financing.press_release_url,
-        'notes': financing.notes,
-        'is_locked': False,
-    }
+    # Shared with /closed-financings: one serializer, same keys on both pages.
+    from ..serializers import FinancingRowSerializer
+    row = FinancingRowSerializer(financing).data
+    row['company_id'] = financing.company_id
+    return row
 
 
 def _locked_row(financing) -> dict:
     """A redacted row for free users — only company identity + type leaks."""
-    return {
-        'id': financing.id,
-        'company_id': financing.company.id,
-        'company_slug': financing.company.slug,
-        'company_name': financing.company.name,
-        'company_ticker': financing.company.ticker_symbol,
-        'company_exchange': financing.company.exchange,
-        'financing_type': financing.financing_type,
-        'financing_type_display': dict(Financing.FINANCING_TYPES).get(
-            financing.financing_type, financing.financing_type
-        ),
-        'status': None,
-        'amount_raised_usd': None,
-        'price_per_share': None,
-        'shares_issued': None,
-        'has_warrants': None,
-        'warrant_strike_price': None,
-        'warrant_expiry_date': None,
-        'announced_date': None,
-        'closing_date': None,
-        'lead_agent': None,
-        'use_of_proceeds': None,
-        'press_release_url': None,
-        'notes': None,
-        'is_locked': True,
-    }
+    from ..serializers import FinancingRowSerializer
+    return FinancingRowSerializer.locked(_full_row(financing))
 
 
 @api_view(['GET'])
@@ -106,7 +61,11 @@ def open_financings_list(request):
     tier = resolve_effective_tier(request.user)
     is_paid = tier in PAID_TIERS
 
-    queryset = Financing.objects.filter(is_closed=False, is_deleted=False).select_related('company')
+    queryset = (
+        Financing.objects.filter(is_closed=False, is_deleted=False)
+        .select_related('company', 'closed_by', 'source_news_flag__news_release')
+        .prefetch_related('structures', 'amendments__source_news_flag__news_release', 'amendments__created_by')
+    )
 
     # Filters are paid-only. For free users we want a stable, predictable
     # preview ordered by recency so the teaser composition doesn't shift.

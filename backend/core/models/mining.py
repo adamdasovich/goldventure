@@ -210,11 +210,14 @@ class EconomicStudy(models.Model):
 
 class Financing(models.Model):
     """Capital raises, private placements, bought deals"""
+    # 'flow_through' was a type until migration 0085: a flow-through raise is a
+    # private placement (or bought deal) whose STRUCTURE is flow-through, and
+    # one round routinely sells hard-dollar and flow-through paper side by
+    # side. That is now FinancingStructure.kind; the type says how it is sold.
     FINANCING_TYPES = [
         ('private_placement', 'Private Placement'),
         ('bought_deal', 'Bought Deal'),
         ('rights_offering', 'Rights Offering'),
-        ('flow_through', 'Flow-Through Shares'),
         ('warrant_exercise', 'Warrant Exercise'),
         ('debt', 'Debt Financing'),
         ('royalty_stream', 'Royalty/Stream'),
@@ -228,9 +231,19 @@ class Financing(models.Model):
         ('cancelled', 'Cancelled'),
     ]
 
+    # Types that are sold as securities and therefore carry one or more
+    # FinancingStructure rows. Debt, royalties and warrant exercises do not.
+    EQUITY_TYPES = ('private_placement', 'bought_deal', 'rights_offering')
+
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='financings')
     financing_type = models.CharField(max_length=30, choices=FINANCING_TYPES)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES)
+    # Listed Issuer Financing Exemption (NI 45-106 s.5A): no hold period,
+    # offering document instead of a prospectus. Set by the review forms.
+    is_life = models.BooleanField(
+        default=False,
+        help_text='Sold under the Listed Issuer Financing Exemption (LIFE)',
+    )
 
     # Terms
     announced_date = models.DateField()
@@ -247,6 +260,25 @@ class Financing(models.Model):
         max_digits=15, decimal_places=2,
         help_text="Amount raised in the financing's native currency (usually CAD), despite the field name.",
     )
+    # The amount first announced. amount_raised_usd is the CURRENT headline
+    # total, rewritten by upsizes and by closing; the full history is in
+    # FinancingAmendment, this column is the cheap announced-vs-closed read.
+    original_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, blank=True,
+        help_text='Amount first announced, before any upsize or closing adjustment',
+    )
+    # A round that closes in tranches stays open (status 'closing') with the
+    # sum of the tranches closed so far here; the final closing sets
+    # is_closed. Null until a first tranche is recorded.
+    amount_closed_to_date = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, blank=True,
+        help_text='Sum of tranche closings recorded so far; null if none',
+    )
+    # price_per_share / shares_issued / has_warrants / warrant_* are the
+    # PRIMARY structure's terms, copied by sync_legacy_columns() so the many
+    # read-side consumers (weekly report, warrant radar, investor tools,
+    # notifications, assistant tools) keep working. Write the structures,
+    # not these columns.
     price_per_share = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
     shares_issued = models.BigIntegerField(null=True, blank=True)
 
@@ -327,6 +359,143 @@ class Financing(models.Model):
         if self.status != 'closed':
             self.status = 'closed'
         self.save()
+
+    @property
+    def is_open(self):
+        return not self.is_closed and not self.is_deleted
+
+    def primary_structure(self):
+        """The structure the legacy per-share columns mirror: first by sort_order."""
+        return self.structures.order_by('sort_order', 'id').first()
+
+    def sync_legacy_columns(self, save=True):
+        """Copy the primary structure's terms into the flat columns.
+
+        has_warrants is true if ANY structure is units, because the warrant
+        radar and the weekly report ask that question of the round, not of
+        one tranche. Price and count come from the primary structure only,
+        since a single column cannot hold two prices. A round with no
+        structures (debt, royalty, warrant exercise) is left as entered.
+        """
+        structures = list(self.structures.order_by('sort_order', 'id'))
+        if not structures:
+            return
+        primary = structures[0]
+        self.price_per_share = primary.price
+        self.shares_issued = primary.securities_count
+        units = [s for s in structures if s.is_units]
+        self.has_warrants = bool(units)
+        first_units = units[0] if units else None
+        self.warrant_strike_price = first_units.warrant_strike_price if first_units else None
+        self.warrant_expiry_date = first_units.warrant_expiry_date if first_units else None
+        if save:
+            self.save(update_fields=[
+                'price_per_share', 'shares_issued', 'has_warrants',
+                'warrant_strike_price', 'warrant_expiry_date', 'updated_at',
+            ])
+
+
+class FinancingStructure(models.Model):
+    """One class of security sold in a financing, with its own price and terms.
+
+    A junior's round often sells hard-dollar ("working capital") shares or
+    units next to flow-through shares or units at different prices, and a
+    second flow-through series at a third price is not unusual. Each is one
+    row here; Financing.amount_raised_usd is the sum of their amounts.
+    """
+    KINDS = [
+        ('wc_shares', 'Working Capital Shares'),
+        ('wc_units', 'Working Capital Units'),
+        ('ft_shares', 'Flow-Through Shares'),
+        ('ft_units', 'Flow-Through Units'),
+        ('ft_shares_s2', 'Flow-Through Shares - Series II'),
+        ('ft_units_s2', 'Flow-Through Units - Series II'),
+    ]
+    UNIT_KINDS = frozenset({'wc_units', 'ft_units', 'ft_units_s2'})
+    FLOW_THROUGH_KINDS = frozenset({'ft_shares', 'ft_units', 'ft_shares_s2', 'ft_units_s2'})
+
+    financing = models.ForeignKey(Financing, on_delete=models.CASCADE, related_name='structures')
+    kind = models.CharField(max_length=20, choices=KINDS)
+    amount = models.DecimalField(
+        max_digits=15, decimal_places=2,
+        help_text='Gross proceeds from this structure, same currency as the financing',
+    )
+    price = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+    securities_count = models.BigIntegerField(
+        null=True, blank=True, help_text='Shares or units issued under this structure',
+    )
+    # Units only
+    warrants_per_unit = models.DecimalField(
+        max_digits=4, decimal_places=2, null=True, blank=True,
+        help_text='0.5 for a half warrant, 1 for a full warrant',
+    )
+    warrant_strike_price = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+    warrant_expiry_date = models.DateField(null=True, blank=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'financing_structures'
+        ordering = ['sort_order', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['financing', 'kind'], name='uniq_financing_structure_kind'),
+        ]
+
+    def __str__(self):
+        return f'{self.get_kind_display()} {self.amount} @ {self.price}'
+
+    @property
+    def is_units(self):
+        return self.kind in self.UNIT_KINDS
+
+    @property
+    def is_flow_through(self):
+        return self.kind in self.FLOW_THROUGH_KINDS
+
+
+class FinancingAmendment(models.Model):
+    """A dated change to a financing after it was announced: the audit trail.
+
+    Upsizes and closings rewrite Financing.amount_raised_usd in place so the
+    round keeps one id (the flags, investment interests and agreements that
+    point at it stay attached); each rewrite leaves one of these behind with
+    the amount before and after and the release that caused it.
+    """
+    KINDS = [
+        ('upsize', 'Upsize'),
+        ('downsize', 'Downsize'),
+        ('reprice', 'Repricing'),
+        ('tranche', 'Tranche closing'),
+        ('close', 'Closing'),
+        ('extend', 'Extension'),
+        ('supersede', 'Superseded'),
+    ]
+
+    financing = models.ForeignKey(Financing, on_delete=models.CASCADE, related_name='amendments')
+    kind = models.CharField(max_length=12, choices=KINDS)
+    previous_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    new_amount = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    effective_date = models.DateField(help_text='Date of the release that announced the change')
+    source_news_flag = models.ForeignKey(
+        'NewsReleaseFlag', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='amendments',
+    )
+    press_release_url = models.URLField(max_length=500, blank=True)
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        'User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='financing_amendments',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'financing_amendments'
+        ordering = ['effective_date', 'id']
+
+    def __str__(self):
+        return f'{self.get_kind_display()} {self.previous_amount} -> {self.new_amount} on {self.effective_date}'
 
 
 

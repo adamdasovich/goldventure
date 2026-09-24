@@ -318,17 +318,17 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 
 ## Celery Beat Schedule
 
-| Task                                       | Schedule              |
-| ------------------------------------------ | --------------------- |
-| `scrape_all_companies_news_task`           | 7 AM ET               |
-| `scrape_mining_news_task`                  | 8 AM, 1 PM, 6 PM ET   |
-| `scrape_metals_prices_task`                | 9 AM, 4 PM ET         |
-| `fetch_stock_prices_task`                  | 4:30 PM ET (weekdays) |
-| `cleanup_stuck_jobs_task`                  | Every 15 min          |
-| `auto_discover_and_process_documents_task` | Monday 2 AM           |
-| `hunt_technical_reports_task`              | 4 AM ET (chains discovery) |
-| `tasks_financials.hunt_financial_documents_task` | 4:05 AM ET (shares the GPU droplet) |
-| `tasks_financials.finalize_financial_documents_task` | Every 30 min |
+| Task                                                 | Schedule                            |
+| ---------------------------------------------------- | ----------------------------------- |
+| `scrape_all_companies_news_task`                     | 7 AM ET                             |
+| `scrape_mining_news_task`                            | 8 AM, 1 PM, 6 PM ET                 |
+| `scrape_metals_prices_task`                          | 9 AM, 4 PM ET                       |
+| `fetch_stock_prices_task`                            | 4:30 PM ET (weekdays)               |
+| `cleanup_stuck_jobs_task`                            | Every 15 min                        |
+| `auto_discover_and_process_documents_task`           | Monday 2 AM                         |
+| `hunt_technical_reports_task`                        | 4 AM ET (chains discovery)          |
+| `tasks_financials.hunt_financial_documents_task`     | 4:05 AM ET (shares the GPU droplet) |
+| `tasks_financials.finalize_financial_documents_task` | Every 30 min                        |
 
 ### Celery Workers — three queues, one worker each
 
@@ -416,14 +416,15 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 
 ## File Quick Reference
 
-| Need to...                 | Look at...                                                                  |
-| -------------------------- | --------------------------------------------------------------------------- |
-| Add news scraping strategy | `mcp_servers/website_crawler.py` ~line 1640                                 |
-| Modify Celery schedule     | `config/settings.py` CELERY_BEAT_SCHEDULE                                   |
-| Add API endpoint           | `core/urls.py` + `core/views/<domain>.py`                                   |
-| Add database model         | `core/models/<domain>.py` + `core/models/__init__.py` (re-export)           |
-| Add serializer             | `core/serializers/<domain>.py` + `core/serializers/__init__.py` (re-export) |
-| Fix financing detection    | `core/tasks.py` ~lines 384, 810                                             |
+| Need to...                  | Look at...                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Add news scraping strategy  | `mcp_servers/website_crawler.py` ~line 1640                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Modify Celery schedule      | `config/settings.py` CELERY_BEAT_SCHEDULE                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Add API endpoint            | `core/urls.py` + `core/views/<domain>.py`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Add database model          | `core/models/<domain>.py` + `core/models/__init__.py` (re-export)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Add serializer              | `core/serializers/<domain>.py` + `core/serializers/__init__.py` (re-export)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Fix financing detection     | `core/tasks.py` ~lines 384, 810                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Financing forms / lifecycle | `core/financing_lifecycle.py` (announce → upsize → close, one transaction each), `frontend/components/financing/FinancingWizard.tsx` (both review forms, `mode` announce/close). Structures in `FinancingStructure`, history in `FinancingAmendment` (upsize / tranche / close); flat per-share columns mirror the primary structure via `sync_legacy_columns()`. Auto-fill from the release text: `core/financing_extraction.py` (Claude, cached on `NewsReleaseFlag.extracted_terms`; bulk via `manage.py extract_financing_terms`, billable). |
 
 ---
 

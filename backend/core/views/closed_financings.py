@@ -132,10 +132,10 @@ def closed_financings_list(request):
     # ====================================
 
     # Base queryset - only closed financings
-    queryset = Financing.objects.filter(is_closed=True, is_deleted=False).select_related(
-        'company',
-        'closed_by',
-        'source_news_flag__news_release'
+    queryset = (
+        Financing.objects.filter(is_closed=True, is_deleted=False)
+        .select_related('company', 'closed_by', 'source_news_flag__news_release')
+        .prefetch_related('structures', 'amendments__source_news_flag__news_release', 'amendments__created_by')
     )
 
     # Apply filters
@@ -173,52 +173,14 @@ def closed_financings_list(request):
 
     queryset = queryset.order_by(sort_field)
 
-    # Build response
+    # One serializer shared with /open-financings (FinancingRowSerializer):
+    # the two hand-built dicts that lived here and there had drifted apart.
+    from ..serializers import FinancingRowSerializer
     data = []
     for financing in queryset:
-        # Get source news release URL if available
-        source_news_url = None
-        source_news_title = None
-        source_news_date = None
-
-        if financing.source_news_flag and financing.source_news_flag.news_release:
-            source_news_url = financing.source_news_flag.news_release.url
-            source_news_title = financing.source_news_flag.news_release.title
-            source_news_date = financing.source_news_flag.news_release.release_date
-        elif financing.press_release_url:
-            source_news_url = financing.press_release_url
-
-        data.append({
-            'id': financing.id,
-            'company_id': financing.company.id,
-            'company_slug': financing.company.slug,
-            'company_name': financing.company.name,
-            'company_ticker': financing.company.ticker_symbol,
-            'company_exchange': financing.company.exchange,
-            'financing_type': financing.financing_type,
-            'financing_type_display': dict(Financing.FINANCING_TYPES).get(financing.financing_type, financing.financing_type),
-            'status': financing.status,
-            'amount_raised_usd': str(financing.amount_raised_usd) if financing.amount_raised_usd else None,
-            'price_per_share': str(financing.price_per_share) if financing.price_per_share else None,
-            'shares_issued': financing.shares_issued,
-            'has_warrants': financing.has_warrants,
-            'warrant_strike_price': str(financing.warrant_strike_price) if financing.warrant_strike_price else None,
-            'warrant_expiry_date': financing.warrant_expiry_date.isoformat() if financing.warrant_expiry_date else None,
-            'announced_date': financing.announced_date.isoformat() if financing.announced_date else None,
-            'closing_date': financing.closing_date.isoformat() if financing.closing_date else None,
-            'closed_at': financing.closed_at.isoformat() if financing.closed_at else None,
-            'closed_by': financing.closed_by.username if financing.closed_by else None,
-            'lead_agent': financing.lead_agent,
-            'use_of_proceeds': financing.use_of_proceeds,
-            'source_news_url': source_news_url,
-            'source_news_title': source_news_title,
-            'source_news_date': source_news_date.isoformat() if source_news_date else None,
-            'notes': financing.notes,
-            # The edit modal prefills from these; without press_release_url in
-            # the payload it prefilled "" and every save wiped the stored URL
-            'press_release_url': financing.press_release_url,
-            'company_logo_url': financing.company.logo_url or None,
-        })
+        row = FinancingRowSerializer(financing).data
+        row['company_id'] = financing.company_id
+        data.append(row)
 
     # Get available financing types for filter dropdown
     financing_types = [
@@ -239,195 +201,97 @@ def closed_financings_list(request):
 @permission_classes([IsAuthenticated])
 def create_closed_financing(request):
     """
-    Create a new closed financing directly (for adding historical/past financings).
+    Record a closed financing.
 
     POST /api/closed-financings/create/
-
-    Request Body:
     {
         "company_id": 123,
+        "closes_financing_id": 404,        // optional: the OPEN round this release closes
+        "supersede_ids": [386],            // optional: other open rounds this closing makes redundant
+        "source_news_flag_id": 456,        // optional: the flag being reviewed
         "financing_type": "private_placement",
+        "is_life": true,
         "amount_raised_usd": 5000000,
-        "price_per_share": 0.15,
-        "shares_issued": 33333333,
-        "has_warrants": true,
-        "warrant_strike_price": 0.20,
-        "warrant_expiry_date": "2026-01-15",
-        "announced_date": "2024-12-01",
-        "closing_date": "2024-12-15",
-        "lead_agent": "Agent Name",
-        "use_of_proceeds": "Exploration activities",
-        "press_release_url": "https://...",
-        "notes": "Optional notes",
-        "source_news_flag_id": 456  // Optional - links to news flag and triggers duplicate detection
+        "structures": [
+            {"kind": "wc_units", "amount": 3000000, "price": 0.15, "warrants_per_unit": 0.5,
+             "warrant_strike_price": 0.20, "warrant_expiry_date": "2028-01-15"},
+            {"kind": "ft_shares", "amount": 2000000, "price": 0.18}
+        ],
+        "announced_date": "2024-12-01", "closing_date": "2024-12-15",
+        "lead_agent": "...", "use_of_proceeds": "...", "press_release_url": "...", "notes": "..."
     }
 
-    When source_news_flag_id is provided:
-    - Links the new financing to the news flag
-    - Detects and removes duplicate 'announced' financing rounds for the same company
-    - Updates the news flag status to 'reviewed_financing'
+    With closes_financing_id the named open round is closed IN PLACE: every
+    field sent overwrites the announced term, the announced terms go on a
+    'close' amendment, and the response carries `comparison` (announced vs
+    closed). Without it a new row is created already closed (a round that
+    was never tracked while open). Nothing is soft-deleted unless it is
+    named in supersede_ids; the old ±30-day auto-delete is gone.
 
     Superuser access required.
     """
+    from core import financing_lifecycle as lifecycle
     from core.models import Financing, Company, NewsReleaseFlag
-    from django.utils import timezone
-    from decimal import Decimal
-    from datetime import timedelta
 
-    # Superuser check
     if not request.user.is_superuser:
         return Response(
             {'error': 'Only superusers can add closed financings'},
             status=status.HTTP_403_FORBIDDEN
         )
 
-    # Validate required fields
     company_id = request.data.get('company_id')
     if not company_id:
         return Response({'error': 'company_id is required'}, status=status.HTTP_400_BAD_REQUEST)
-
-    financing_type = request.data.get('financing_type')
-    if not financing_type:
-        return Response({'error': 'financing_type is required'}, status=status.HTTP_400_BAD_REQUEST)
-
-    amount_raised = request.data.get('amount_raised_usd')
-    if not amount_raised:
-        return Response({'error': 'amount_raised_usd is required'}, status=status.HTTP_400_BAD_REQUEST)
-
-    closing_date = request.data.get('closing_date')
-    if not closing_date:
-        return Response({'error': 'closing_date is required'}, status=status.HTTP_400_BAD_REQUEST)
-
-    # Get company
     try:
         company = Company.objects.get(id=company_id)
-    except Company.DoesNotExist:
+    except (Company.DoesNotExist, ValueError, TypeError):
         return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
 
+    target = None
+    closes_id = request.data.get('closes_financing_id')
+    if closes_id:
+        target = Financing.objects.filter(id=closes_id, is_deleted=False).first()
+        if target is None:
+            return Response({'error': 'closes_financing_id: financing not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    source_news_flag = None
+    flag_id = request.data.get('source_news_flag_id')
+    if flag_id:
+        source_news_flag = NewsReleaseFlag.objects.filter(id=flag_id).first()
+        if source_news_flag is None:
+            logger.warning(f"NewsReleaseFlag {flag_id} not found")
+
+    supersede_ids = request.data.get('supersede_ids') or []
+    if not isinstance(supersede_ids, list):
+        return Response({'error': 'supersede_ids must be a list'}, status=status.HTTP_400_BAD_REQUEST)
+
+    raw_structures = request.data.get('structures')
     try:
-        # Parse dates
-        from datetime import datetime
-        if isinstance(closing_date, str):
-            closing_date = datetime.strptime(closing_date, '%Y-%m-%d').date()
-
-        announced_date = request.data.get('announced_date')
-        if announced_date and isinstance(announced_date, str):
-            announced_date = datetime.strptime(announced_date, '%Y-%m-%d').date()
-        else:
-            announced_date = closing_date  # Default to closing date
-
-        warrant_expiry_date = request.data.get('warrant_expiry_date')
-        if warrant_expiry_date and isinstance(warrant_expiry_date, str):
-            warrant_expiry_date = datetime.strptime(warrant_expiry_date, '%Y-%m-%d').date()
-
-        # Check for source_news_flag_id to link and handle duplicates
-        source_news_flag_id = request.data.get('source_news_flag_id')
-        source_news_flag = None
-        duplicates_removed = 0
-
-        if source_news_flag_id:
-            try:
-                source_news_flag = NewsReleaseFlag.objects.get(id=source_news_flag_id)
-            except NewsReleaseFlag.DoesNotExist:
-                # Log warning but don't fail - the flag might have been deleted
-                logger.warning(f"NewsReleaseFlag {source_news_flag_id} not found")
-
-        # Parse the amount once — it arrives as a string, and formatting a raw
-        # string with :,.2f (as the flag note below does) raises ValueError
-        # AFTER the financing was already created
-        amount_decimal = Decimal(str(amount_raised))
-
-        from django.db import transaction
-        with transaction.atomic():
-            # Detect and remove duplicate financing rounds if this came from a news flag
-            # Look for 'announced' status financings for the same company within a date range
-            if source_news_flag:
-                # Define date range for duplicate detection (±30 days from closing date)
-                date_range_start = closing_date - timedelta(days=30)
-                date_range_end = closing_date + timedelta(days=30)
-
-                # Find potential duplicate financings (announced but not closed, same company, similar timeframe)
-                duplicate_financings = Financing.objects.filter(
-                    company=company,
-                    status='announced',  # Only look at announced (not yet closed) financings
-                    is_closed=False,
-                    is_deleted=False,
-                ).filter(
-                    # Match by announced_date OR closing_date within range
-                    announced_date__gte=date_range_start,
-                    announced_date__lte=date_range_end,
-                )
-
-                # Soft-delete duplicates: financial records are never hard
-                # deleted (model docstring), and hard deletes raised
-                # ProtectedError whenever an InvestmentInterest, agreement or
-                # transaction referenced the round (all PROTECT FKs)
-                duplicates_removed = duplicate_financings.count()
-                if duplicates_removed > 0:
-                    logger.info(f"Removing {duplicates_removed} duplicate announced financing(s) for {company.name}")
-                    for dup in duplicate_financings:
-                        dup.soft_delete(request.user)
-
-            # Create the financing
-            financing = Financing.objects.create(
-                company=company,
-                financing_type=financing_type,
-                status='closed',
-                amount_raised_usd=amount_decimal,
-                price_per_share=Decimal(str(request.data.get('price_per_share', 0))) if request.data.get('price_per_share') else None,
-                shares_issued=request.data.get('shares_issued'),
-                has_warrants=request.data.get('has_warrants', False),
-                warrant_strike_price=Decimal(str(request.data.get('warrant_strike_price', 0))) if request.data.get('warrant_strike_price') else None,
-                warrant_expiry_date=warrant_expiry_date,
-                announced_date=announced_date,
-                closing_date=closing_date,
-                lead_agent=request.data.get('lead_agent', ''),
-                use_of_proceeds=request.data.get('use_of_proceeds', ''),
-                press_release_url=request.data.get('press_release_url', ''),
-                notes=request.data.get('notes', ''),
-                # Mark as closed
-                is_closed=True,
-                closed_at=timezone.now(),
-                closed_by=request.user,
-                # Link to source news flag if provided
-                source_news_flag=source_news_flag,
-            )
-
-            # Update the news flag status if it was provided
-            if source_news_flag:
-                source_news_flag.status = 'reviewed_financing'
-                source_news_flag.reviewed_by = request.user
-                source_news_flag.reviewed_at = timezone.now()
-                source_news_flag.created_financing = financing
-                source_news_flag.review_notes = f'Closed financing created directly from flag (Amount: ${amount_decimal:,.2f})'
-                source_news_flag.save()
-
-        # Duplicate 'announced' financings may have been removed, and the new
-        # record is created as already-closed — either way, the homepage open
-        # count is now stale.
-        from django.core.cache import cache
-        cache.delete('hero_section_data')
-
-        return Response({
-            'message': 'Closed financing created successfully',
-            'financing': {
-                'id': financing.id,
-                'company_name': company.name,
-                'company_ticker': company.ticker_symbol,
-                'financing_type': financing.financing_type,
-                'amount_raised_usd': str(financing.amount_raised_usd),
-                'closing_date': financing.closing_date.isoformat() if financing.closing_date else None,
-            },
-            'duplicates_removed': duplicates_removed,
-            'news_flag_updated': source_news_flag is not None,
-        }, status=status.HTTP_201_CREATED)
-
+        structures = lifecycle.parse_structures(raw_structures) if raw_structures is not None else None
+        # A brand-new closed row must say what it sold; the type decides
+        # whether structures are needed, and validate() checks that.
+        if target is None and structures is None:
+            structures = []
+        financing, amendment, comparison = lifecycle.close(
+            target, company, request.data, structures, request.user,
+            source_flag=source_news_flag, supersede_ids=supersede_ids,
+        )
+    except lifecycle.FinancingError as exc:
+        return Response({'error': 'validation', 'detail': exc.errors}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
-        import traceback
-        error_details = traceback.format_exc()
-        logger.error(f"Error creating closed financing: {str(e)}\nTraceback: {error_details}")
-        logger.error(f"Request data: {request.data}")
+        logger.exception(f"Error creating closed financing: {e}; request data: {request.data}")
         return Response({'error': f'Failed to create financing: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    return Response({
+        'message': 'Financing closed' if target is not None else 'Closed financing created successfully',
+        'financing': FinancingSerializer(financing, context={'request': request}).data,
+        'closed_in_place': target is not None,
+        'comparison': comparison,
+        'amendment_id': amendment.id if amendment else None,
+        # Kept for older clients that print "(N duplicate round(s) removed)".
+        'duplicates_removed': len(comparison.get('superseded_ids') or []),
+        'news_flag_updated': source_news_flag is not None,
+    }, status=status.HTTP_201_CREATED)
 
 
 
@@ -490,7 +354,17 @@ def update_closed_financing(request, financing_id):
 
         # Update fields if provided
         if 'financing_type' in request.data:
+            valid_types = [choice[0] for choice in Financing.FINANCING_TYPES]
+            if request.data['financing_type'] not in valid_types:
+                # An unchecked string here is how a 'convertible' row got in.
+                return Response(
+                    {'error': f"Invalid financing_type. Expected one of: {', '.join(valid_types)}"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             financing.financing_type = request.data['financing_type']
+
+        if 'is_life' in request.data:
+            financing.is_life = bool(request.data['is_life'])
 
         if 'amount_raised_usd' in request.data:
             financing.amount_raised_usd = Decimal(str(request.data['amount_raised_usd']))
@@ -563,6 +437,21 @@ def update_closed_financing(request, financing_id):
             financing.is_closed = now_closed
 
         financing.save()
+
+        # Structures, when sent, replace the round's structures and refresh
+        # the flat per-share columns. The edit modals on the two public
+        # pages still send the flat columns only; those are kept as sent.
+        if 'structures' in request.data and request.data['structures'] is not None:
+            from core import financing_lifecycle as lifecycle
+            try:
+                structures = lifecycle.parse_structures(request.data['structures'])
+                lifecycle.validate(
+                    financing.financing_type, structures, financing.amount_raised_usd,
+                    financing.is_life, financing.announced_date, financing.closing_date,
+                )
+            except lifecycle.FinancingError as exc:
+                return Response({'error': 'validation', 'detail': exc.errors}, status=status.HTTP_400_BAD_REQUEST)
+            lifecycle._write_structures(financing, structures)
 
         return Response({
             'message': 'Financing updated successfully',

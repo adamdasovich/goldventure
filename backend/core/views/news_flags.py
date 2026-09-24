@@ -129,8 +129,11 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
             # The "Reviewed Financing" tab is a work queue of confirmed
             # financings that are still open. Once a financing is closed it
             # belongs on /closed-financings, so drop its flag from the queue.
+            # A soft-deleted (superseded) financing is not open either; its
+            # flag used to sit here forever with a live Close button.
             if status_filter == 'reviewed_financing':
                 queryset = queryset.exclude(created_financing__is_closed=True)
+                queryset = queryset.exclude(created_financing__is_deleted=True)
 
         return queryset
 
@@ -154,6 +157,12 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 'jev_probability': flag.jev_probability,
                 'jev_financing_type': flag.jev_financing_type,
                 'jev_stage': flag.jev_stage,
+                # Claude's read of the release, if it has been run (the form
+                # runs it on open; extract_financing_terms runs it in bulk).
+                'extracted_stage': (flag.extracted_terms or {}).get('stage'),
+                'extracted_confidence': (flag.extracted_terms or {}).get('confidence'),
+                'extracted_total_amount': (flag.extracted_terms or {}).get('total_amount'),
+                'extracted_at': flag.extracted_at,
                 'status': flag.status,
                 'flagged_at': flag.flagged_at,
                 'reviewed_by': flag.reviewed_by.username if flag.reviewed_by else None,
@@ -164,72 +173,35 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
 
         return Response(data)
 
-    @action(detail=True, methods=['post'], url_path='create-financing')
-    def create_financing(self, request, pk=None):
-        """
-        Create a Financing record from a flagged news release.
-        Marks the flag as 'reviewed_financing'.
-        """
-        from core.models import NewsReleaseFlag, Financing
-        from decimal import Decimal
-        from datetime import datetime
+    # The create-financing action that used to live here was dead: the queue
+    # posts to /api/financings/ with source_news_flag_id, and the lifecycle
+    # links the flag in that same transaction (core/financing_lifecycle.py).
 
+    @action(detail=True, methods=['post'], url_path='extract-financing')
+    def extract_financing(self, request, pk=None):
+        """Read the financing terms out of the flagged release with Claude.
+
+        POST /api/news-flags/{id}/extract-financing/   {"refresh": false}
+
+        Returns the normalised terms the review forms pre-fill from (see
+        core/financing_extraction.py). Cached on the flag; `refresh` re-runs
+        the model. Superusers only: each fresh call costs a few cents.
+        """
+        from core import financing_extraction as extraction
+
+        if not request.user.is_superuser:
+            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
         flag = self.get_object()
-
-        if flag.status != 'pending':
-            return Response(
-                {'error': 'This flag has already been reviewed'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Get financing details from request
-        financing_data = request.data
-
+        refresh = bool(request.data.get('refresh'))
         try:
-            # Parse announced date
-            announced_date = financing_data.get('announced_date')
-            if isinstance(announced_date, str):
-                announced_date = datetime.strptime(announced_date, '%Y-%m-%d').date()
-
-            # Create Financing record
-            financing = Financing.objects.create(
-                company=flag.news_release.company,
-                financing_type=financing_data.get('financing_type', 'private_placement'),
-                status=financing_data.get('status', 'announced'),
-                announced_date=announced_date or flag.news_release.release_date,
-                amount_raised_usd=Decimal(financing_data.get('amount_raised_usd', 0)),
-                price_per_share=Decimal(financing_data.get('price_per_share', 0)) if financing_data.get('price_per_share') else None,
-                shares_issued=financing_data.get('shares_issued'),
-                has_warrants=financing_data.get('has_warrants', False),
-                warrant_strike_price=Decimal(financing_data.get('warrant_strike_price', 0)) if financing_data.get('warrant_strike_price') else None,
-                use_of_proceeds=financing_data.get('use_of_proceeds', ''),
-                lead_agent=financing_data.get('lead_agent', ''),
-                press_release_url=flag.news_release.url,
-                notes=financing_data.get('notes', '')
-            )
-
-            # Mark flag as reviewed and link financing
-            flag.mark_as_financing(
-                reviewer=request.user,
-                financing_record=financing,
-                notes=financing_data.get('review_notes', 'Financing created from flagged news release')
-            )
-
-            # New open financing -> homepage teaser count is now stale.
-            cache.delete('hero_section_data')
-
-            return Response({
-                'message': 'Financing created successfully',
-                'financing_id': financing.id,
-                'flag_id': flag.id
-            }, status=status.HTTP_201_CREATED)
-
-        except Exception as e:
-            logger.error(f"Error creating financing from flag: {str(e)}")
-            return Response(
-                {'error': 'Failed to create financing. Please try again later.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+            terms, cached = extraction.extract_for_flag(flag, refresh=refresh)
+        except extraction.ExtractionError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        except Exception as exc:
+            logger.exception('Extraction failed for flag %s', flag.id)
+            return Response({'error': f'Extraction failed: {exc}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        public = {k: v for k, v in terms.items() if k != 'raw'}
+        return Response({'extraction': public, 'cached': cached, 'flag_id': flag.id})
 
     @action(detail=True, methods=['post'], url_path='dismiss')
     def dismiss_flag(self, request, pk=None):
@@ -383,40 +355,44 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        from core import financing_lifecycle as lifecycle
+
+        financing = flag.created_financing
+        if not financing.is_open:
+            return Response(
+                {'error': 'That financing is already closed'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         try:
-            financing = flag.created_financing
+            # Same path as the full closing form, with the announced terms
+            # kept: this button only supplies the date. It still leaves a
+            # 'close' amendment, so the audit trail is complete either way.
+            closing_date = request.data.get('closing_date') or flag.news_release.release_date
+            financing, amendment, _ = lifecycle.close(
+                financing, financing.company,
+                {'closing_date': closing_date},
+                structures=None, user=request.user,
+                # This flag is the one that produced the round; the flag that
+                # announced the closing, if any, is a separate pending flag.
+                source_flag=None,
+            )
 
-            # Update closing_date if provided
-            closing_date = request.data.get('closing_date')
-            if closing_date:
-                from datetime import datetime
-                if isinstance(closing_date, str):
-                    closing_date = datetime.strptime(closing_date, '%Y-%m-%d').date()
-                financing.closing_date = closing_date
-
-            # Mark financing as closed
-            financing.mark_as_closed(user=request.user)
-
-            # Link the source news flag
-            financing.source_news_flag = flag
-            financing.save()
-
-            # Update flag notes if provided
             notes = request.data.get('notes', '')
             if notes:
                 flag.review_notes = (flag.review_notes or '') + f'\n[Closed] {notes}'
-                flag.save()
-
-            # Financing left the open set -> homepage teaser count is now stale.
-            cache.delete('hero_section_data')
+                flag.save(update_fields=['review_notes'])
 
             return Response({
                 'message': 'Financing marked as closed successfully',
                 'financing_id': financing.id,
                 'flag_id': flag.id,
-                'closed_at': financing.closed_at.isoformat() if financing.closed_at else None
+                'closed_at': financing.closed_at.isoformat() if financing.closed_at else None,
+                'amendment_id': amendment.id if amendment else None,
             }, status=status.HTTP_200_OK)
 
+        except lifecycle.FinancingError as exc:
+            return Response({'error': 'validation', 'detail': exc.errors}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             logger.error(f"Error closing financing for flag {flag.id}: {str(e)}")
             return Response(

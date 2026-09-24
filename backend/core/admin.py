@@ -8,7 +8,8 @@ from django.http import HttpResponseForbidden
 from .security_utils import is_safe_document_url
 from .models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
-    Financing, Investor, InvestorPosition, MarketData, CommodityPrice,
+    Financing, FinancingStructure, FinancingAmendment,
+    Investor, InvestorPosition, MarketData, CommodityPrice,
     NewsRelease, Document, InvestorCommunication, CompanyMetrics,
     Watchlist, Alert, DocumentProcessingJob,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
@@ -71,12 +72,35 @@ class EconomicStudyAdmin(admin.ModelAdmin):
     search_fields = ['project__name']
 
 
+class FinancingStructureInline(admin.TabularInline):
+    model = FinancingStructure
+    extra = 0
+    fields = ['kind', 'amount', 'price', 'securities_count',
+              'warrants_per_unit', 'warrant_strike_price', 'warrant_expiry_date', 'sort_order']
+
+
+class FinancingAmendmentInline(admin.TabularInline):
+    model = FinancingAmendment
+    extra = 0
+    can_delete = False
+    fields = ['kind', 'previous_amount', 'new_amount', 'effective_date', 'source_news_flag', 'created_by', 'created_at']
+    readonly_fields = fields
+
+
 @admin.register(Financing)
 class FinancingAdmin(admin.ModelAdmin):
-    list_display = ['company', 'financing_type', 'amount_raised_usd', 'announced_date', 'status']
+    list_display = ['company', 'financing_type', 'amount_raised_usd', 'announced_date', 'status', 'is_life', 'is_closed']
     list_select_related = ['company']
-    list_filter = ['financing_type', 'status']
+    list_filter = ['financing_type', 'status', 'is_life', 'is_closed', 'is_deleted']
     search_fields = ['company__name']
+    inlines = [FinancingStructureInline, FinancingAmendmentInline]
+    # The flat per-share columns mirror the primary structure; edit the inline.
+    readonly_fields = ['price_per_share', 'shares_issued', 'has_warrants',
+                       'warrant_strike_price', 'warrant_expiry_date', 'original_amount']
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        form.instance.sync_legacy_columns(save=True)
 
 
 @admin.register(Investor)

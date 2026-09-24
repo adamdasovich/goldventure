@@ -5,6 +5,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { CreateFinancingModal } from "@/components/company/CreateFinancingModal";
 import { CreateClosedFinancingModal } from "@/components/company/CreateClosedFinancingModal";
+import {
+  STAGE_LABELS,
+  moneyLabel,
+  type ExtractionStage,
+} from "@/lib/financing";
 
 interface NewsReleaseFlag {
   id: number;
@@ -15,6 +20,12 @@ interface NewsReleaseFlag {
   news_url: string;
   news_date: string;
   detected_keywords: string[];
+  jev_financing_type?: string | null;
+  jev_stage?: string | null;
+  // Claude's read of the release, once extracted (on form open or in bulk)
+  extracted_stage?: ExtractionStage | null;
+  extracted_confidence?: number | null;
+  extracted_total_amount?: string | null;
   status: string;
   flagged_at: string;
   reviewed_by: string | null;
@@ -28,6 +39,11 @@ export default function NewsFlagsPage() {
   const [flags, setFlags] = useState<NewsReleaseFlag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Outcome of the last action, shown inline (the page used to alert()).
+  const [notice, setNotice] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("pending");
   // Queue tools: a text filter, grouping so one company's flags sit together
   // (a round is often announced, repriced and closed as separate releases),
@@ -105,7 +121,11 @@ export default function NewsFlagsPage() {
     });
 
   const selectAllShown = () =>
-    setSelected(new Set(visibleFlags.filter((f) => f.status === "pending").map((f) => f.id)));
+    setSelected(
+      new Set(
+        visibleFlags.filter((f) => f.status === "pending").map((f) => f.id),
+      ),
+    );
 
   // For every company that has a closing in view, select its other pending
   // flags: the announcement and any repricing/upsizing, which the closing
@@ -126,7 +146,12 @@ export default function NewsFlagsPage() {
 
   const handleBulkDismiss = async () => {
     if (selected.size === 0) return;
-    if (!confirm(`Dismiss ${selected.size} flag${selected.size === 1 ? "" : "s"} as false positives?`)) return;
+    if (
+      !confirm(
+        `Dismiss ${selected.size} flag${selected.size === 1 ? "" : "s"} as false positives?`,
+      )
+    )
+      return;
     try {
       setBulkBusy(true);
       const response = await fetch(
@@ -139,16 +164,21 @@ export default function NewsFlagsPage() {
           },
           body: JSON.stringify({
             flag_ids: Array.from(selected),
-            notes: "Superseded by a later release for the same round, or not a financing",
+            notes:
+              "Superseded by a later release for the same round, or not a financing",
           }),
         },
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Bulk dismiss failed");
+      setNotice({
+        kind: "ok",
+        text: `${data.dismissed ?? selected.size} flag(s) dismissed.`,
+      });
       setSelected(new Set());
       fetchFlags();
     } catch (err: any) {
-      alert(`Error: ${err.message}`);
+      setNotice({ kind: "error", text: err.message });
     } finally {
       setBulkBusy(false);
     }
@@ -164,37 +194,19 @@ export default function NewsFlagsPage() {
     setShowClosedFinancingModal(true);
   };
 
-  const handleFinancingCreated = async (financingId?: number) => {
-    // After financing is created via CreateFinancingModal, mark the flag as
-    // reviewed AND link the created financing so it can later be closed.
-    if (selectedFlag) {
-      try {
-        // Mark the flag as reviewed_financing and link the financing record
-        await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL}/news-flags/${selectedFlag.id}/mark-reviewed/`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
-            },
-            body: JSON.stringify({
-              notes: "Financing created from news flag",
-              financing_id: financingId,
-            }),
-          },
-        );
-      } catch (err) {
-        console.error("Failed to mark flag as reviewed:", err);
-      }
-    }
-
+  // The wizard sends source_news_flag_id with the financing, and the backend
+  // links flag and round in the same transaction — the second "mark
+  // reviewed" request that used to live here could fail on its own and
+  // leave a pending flag beside an unlinked round.
+  const handleFinancingCreated = (_financingId?: number, message?: string) => {
+    if (message) setNotice({ kind: "ok", text: message });
     setShowFinancingModal(false);
     setSelectedFlag(null);
     fetchFlags();
   };
 
-  const handleClosedFinancingCreated = () => {
+  const handleClosedFinancingCreated = (message?: string) => {
+    if (message) setNotice({ kind: "ok", text: message });
     setShowClosedFinancingModal(false);
     setSelectedFlag(null);
     fetchFlags();
@@ -232,13 +244,13 @@ export default function NewsFlagsPage() {
         throw new Error(errorData.error || "Failed to dismiss flag");
       }
 
-      alert("Flag dismissed successfully!");
+      setNotice({ kind: "ok", text: "Flag dismissed." });
       setShowDismissModal(false);
       setSelectedFlag(null);
       setDismissNotes("");
       fetchFlags();
     } catch (err: any) {
-      alert(`Error: ${err.message}`);
+      setNotice({ kind: "error", text: err.message });
     } finally {
       setSubmitting(false);
     }
@@ -269,15 +281,16 @@ export default function NewsFlagsPage() {
       }
 
       const data = await response.json();
-      alert(
-        `Financing closed successfully! ${data.financing?.company_name || ""}`,
-      );
+      setNotice({
+        kind: "ok",
+        text: `Financing #${data.financing_id} closed for ${selectedFlag.company_name}.`,
+      });
       setShowCloseFinancingModal(false);
       setSelectedFlag(null);
       setClosingDate("");
       fetchFlags();
     } catch (err: any) {
-      alert(`Error: ${err.message}`);
+      setNotice({ kind: "error", text: err.message });
     } finally {
       setSubmitting(false);
     }
@@ -357,7 +370,11 @@ export default function NewsFlagsPage() {
             <Button variant="secondary" size="sm" onClick={selectSuperseded}>
               Select announcements superseded by a closing
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setSelected(new Set())}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setSelected(new Set())}
+            >
               Clear
             </Button>
             <Button
@@ -369,6 +386,27 @@ export default function NewsFlagsPage() {
               {bulkBusy ? "Dismissing…" : `Dismiss selected (${selected.size})`}
             </Button>
           </div>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          role="status"
+          className={`mb-6 flex items-start justify-between gap-4 rounded-lg border p-4 text-sm ${
+            notice.kind === "ok"
+              ? "bg-emerald-900/30 border-emerald-700/50 text-emerald-300"
+              : "bg-red-500/10 border-red-500/50 text-red-400"
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-slate-400 hover:text-white"
+            aria-label="Dismiss notice"
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -402,134 +440,173 @@ export default function NewsFlagsPage() {
         <div className="space-y-4">
           {visibleFlags.map((flag, idx) => (
             <React.Fragment key={flag.id}>
-            {groupByCompany &&
-              (idx === 0 || visibleFlags[idx - 1].company_id !== flag.company_id) && (
-                <h2 className="text-sm uppercase tracking-wider text-slate-500 pt-4 first:pt-0">
-                  {flag.company_name} ·{" "}
-                  {visibleFlags.filter((f) => f.company_id === flag.company_id).length}
-                </h2>
-              )}
-            <div
-              className={`bg-slate-800/50 border rounded-lg p-6 ${selected.has(flag.id) ? "border-gold-500/60" : "border-slate-700"}`}
-            >
-              <div className="flex items-start justify-between mb-4">
-                {flag.status === "pending" && (
-                  <input
-                    type="checkbox"
-                    className="mt-1.5 mr-4"
-                    checked={selected.has(flag.id)}
-                    onChange={() => toggleSelected(flag.id)}
-                    aria-label={`Select ${flag.news_title}`}
-                  />
+              {groupByCompany &&
+                (idx === 0 ||
+                  visibleFlags[idx - 1].company_id !== flag.company_id) && (
+                  <h2 className="text-sm uppercase tracking-wider text-slate-500 pt-4 first:pt-0">
+                    {flag.company_name} ·{" "}
+                    {
+                      visibleFlags.filter(
+                        (f) => f.company_id === flag.company_id,
+                      ).length
+                    }
+                  </h2>
                 )}
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold text-slate-100 mb-1">
-                    {flag.company_name}
-                  </h3>
-                  <p className="text-slate-300 mb-2">{flag.news_title}</p>
-                  <div className="flex items-center gap-4 text-sm text-slate-400">
-                    <span>
-                      Release Date:{" "}
-                      {/* T00:00:00: date-only strings otherwise show the
+              <div
+                className={`bg-slate-800/50 border rounded-lg p-6 ${selected.has(flag.id) ? "border-gold-500/60" : "border-slate-700"}`}
+              >
+                <div className="flex items-start justify-between mb-4">
+                  {flag.status === "pending" && (
+                    <input
+                      type="checkbox"
+                      className="mt-1.5 mr-4"
+                      checked={selected.has(flag.id)}
+                      onChange={() => toggleSelected(flag.id)}
+                      aria-label={`Select ${flag.news_title}`}
+                    />
+                  )}
+                  <div className="flex-1">
+                    <h3 className="text-lg font-semibold text-slate-100 mb-1">
+                      {flag.company_name}
+                    </h3>
+                    <p className="text-slate-300 mb-2">{flag.news_title}</p>
+                    <div className="flex items-center gap-4 text-sm text-slate-400">
+                      <span>
+                        Release Date:{" "}
+                        {/* T00:00:00: date-only strings otherwise show the
                           previous day in EST */}
-                      {new Date(
-                        `${flag.news_date}T00:00:00`,
-                      ).toLocaleDateString()}
-                    </span>
-                    <span>
-                      Flagged: {new Date(flag.flagged_at).toLocaleDateString()}
-                    </span>
+                        {new Date(
+                          `${flag.news_date}T00:00:00`,
+                        ).toLocaleDateString()}
+                      </span>
+                      <span>
+                        Flagged:{" "}
+                        {new Date(flag.flagged_at).toLocaleDateString()}
+                      </span>
+                    </div>
                   </div>
-                </div>
-                {flag.status === "pending" && (
-                  <div className="flex gap-2 flex-wrap">
-                    <Button
-                      variant="primary"
-                      onClick={() => handleOpenFinancingModal(flag)}
-                      size="sm"
-                    >
-                      Create Financing
-                    </Button>
-                    <Button
-                      variant="primary"
-                      onClick={() => handleOpenClosedFinancingModal(flag)}
-                      size="sm"
-                      className="bg-emerald-600 hover:bg-emerald-700"
-                    >
-                      + Add Closed Financing
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      onClick={() => {
-                        setSelectedFlag(flag);
-                        setShowDismissModal(true);
-                      }}
-                      size="sm"
-                    >
-                      Dismiss
-                    </Button>
-                  </div>
-                )}
-                {flag.status === "reviewed_financing" &&
-                  flag.created_financing_id && (
-                    <div className="flex gap-2">
+                  {flag.status === "pending" && (
+                    <div className="flex gap-2 flex-wrap">
                       <Button
                         variant="primary"
+                        onClick={() => handleOpenFinancingModal(flag)}
+                        size="sm"
+                      >
+                        Create Financing
+                      </Button>
+                      <Button
+                        variant="primary"
+                        onClick={() => handleOpenClosedFinancingModal(flag)}
+                        size="sm"
+                        className="bg-emerald-600 hover:bg-emerald-700"
+                      >
+                        + Add Closed Financing
+                      </Button>
+                      <Button
+                        variant="secondary"
                         onClick={() => {
                           setSelectedFlag(flag);
-                          setShowCloseFinancingModal(true);
+                          setShowDismissModal(true);
                         }}
                         size="sm"
                       >
-                        Close Financing
+                        Dismiss
                       </Button>
                     </div>
                   )}
-              </div>
+                  {flag.status === "reviewed_financing" &&
+                    flag.created_financing_id && (
+                      <div className="flex gap-2">
+                        <Button
+                          variant="primary"
+                          onClick={() => {
+                            setSelectedFlag(flag);
+                            setShowCloseFinancingModal(true);
+                          }}
+                          size="sm"
+                        >
+                          Close Financing
+                        </Button>
+                      </div>
+                    )}
+                </div>
 
-              {/* Detected Keywords */}
-              <div className="mb-4">
-                <p className="text-sm text-slate-500 mb-2">
-                  Detected Keywords:
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {flag.detected_keywords.map((keyword, idx) => (
+                {/* What Claude read in the release: the stage is what decides
+                    which button to press, so it sits above the keywords. */}
+                {flag.extracted_stage && (
+                  <div className="mb-3 flex items-center gap-2 flex-wrap text-sm">
                     <span
-                      key={idx}
-                      className="px-2 py-1 bg-gold-500/20 text-gold-400 text-xs rounded"
+                      className={`px-2 py-0.5 rounded text-xs font-medium ${
+                        flag.extracted_stage === "final_closing"
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : flag.extracted_stage === "tranche_closing"
+                            ? "bg-amber-500/20 text-amber-300"
+                            : flag.extracted_stage === "upsize"
+                              ? "bg-orange-500/20 text-orange-300"
+                              : flag.extracted_stage === "announcement"
+                                ? "bg-sky-500/20 text-sky-300"
+                                : "bg-slate-600/40 text-slate-300"
+                      }`}
                     >
-                      {keyword}
+                      {STAGE_LABELS[flag.extracted_stage]}
                     </span>
-                  ))}
-                </div>
-              </div>
+                    {flag.extracted_total_amount && (
+                      <span className="text-slate-300">
+                        {moneyLabel(flag.extracted_total_amount)}
+                      </span>
+                    )}
+                    {typeof flag.extracted_confidence === "number" && (
+                      <span className="text-slate-500 text-xs">
+                        {Math.round(flag.extracted_confidence * 100)}%
+                        confidence
+                      </span>
+                    )}
+                  </div>
+                )}
 
-              {/* News Release Link */}
-              <a
-                href={flag.news_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm text-gold-400 hover:text-gold-300"
-              >
-                View News Release →
-              </a>
-
-              {/* Review Info */}
-              {flag.status !== "pending" && (
-                <div className="mt-4 pt-4 border-t border-slate-700">
-                  <p className="text-sm text-slate-400">
-                    Reviewed by {flag.reviewed_by} on{" "}
-                    {flag.reviewed_at &&
-                      new Date(flag.reviewed_at).toLocaleDateString()}
+                {/* Detected Keywords */}
+                <div className="mb-4">
+                  <p className="text-sm text-slate-500 mb-2">
+                    Detected Keywords:
                   </p>
-                  {flag.review_notes && (
-                    <p className="text-sm text-slate-500 mt-1">
-                      {flag.review_notes}
-                    </p>
-                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {flag.detected_keywords.map((keyword, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2 py-1 bg-gold-500/20 text-gold-400 text-xs rounded"
+                      >
+                        {keyword}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-              )}
-            </div>
+
+                {/* News Release Link */}
+                <a
+                  href={flag.news_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm text-gold-400 hover:text-gold-300"
+                >
+                  View News Release →
+                </a>
+
+                {/* Review Info */}
+                {flag.status !== "pending" && (
+                  <div className="mt-4 pt-4 border-t border-slate-700">
+                    <p className="text-sm text-slate-400">
+                      Reviewed by {flag.reviewed_by} on{" "}
+                      {flag.reviewed_at &&
+                        new Date(flag.reviewed_at).toLocaleDateString()}
+                    </p>
+                    {flag.review_notes && (
+                      <p className="text-sm text-slate-500 mt-1">
+                        {flag.review_notes}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             </React.Fragment>
           ))}
         </div>
@@ -540,6 +617,7 @@ export default function NewsFlagsPage() {
         <CreateFinancingModal
           companyId={selectedFlag.company_id}
           companyName={selectedFlag.company_name}
+          flag={selectedFlag}
           accessToken={accessToken}
           onClose={handleCloseFinancingModal}
           onCreateComplete={handleFinancingCreated}
@@ -611,8 +689,10 @@ export default function NewsFlagsPage() {
               Close Financing
             </h2>
             <p className="text-slate-400 mb-4">
-              Mark this financing as closed. This will add it to the Closed
-              Financings page and remove it from the news-flags queue.
+              Mark this financing as closed at its announced terms. It moves to
+              the Closed Financings page and leaves this queue. If the closing
+              amount differs, use &quot;+ Add Closed Financing&quot; on the
+              closing release instead.
             </p>
             <div className="mb-4 p-3 bg-slate-900 rounded-lg">
               <p className="text-sm text-slate-300">

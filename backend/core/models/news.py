@@ -675,6 +675,14 @@ class NewsReleaseFlag(models.Model):
         help_text='Versioned model id the API reported, for calibration across releases',
     )
 
+    # Terms Claude read out of the release text (core/financing_extraction.py):
+    # stage, type, structures with prices and warrant terms, dates, agent,
+    # tranche and upsize figures. The review forms pre-fill from this; the
+    # reviewer confirms. Cached here so reopening a form costs nothing.
+    extracted_terms = models.JSONField(null=True, blank=True)
+    extracted_at = models.DateTimeField(null=True, blank=True)
+    extraction_model = models.CharField(max_length=60, blank=True, default='')
+
     # Review workflow
     status = models.CharField(
         max_length=30,

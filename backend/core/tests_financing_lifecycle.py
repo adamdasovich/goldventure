@@ -1,0 +1,447 @@
+"""Tests for core.financing_lifecycle and the endpoints that call it.
+
+Run on the server (the local venv is broken):
+    cd /var/www/goldventure/backend && source venv/bin/activate
+    python manage.py test core.tests_financing_lifecycle --keepdb
+"""
+from datetime import date
+from decimal import Decimal
+
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from core import financing_lifecycle as lifecycle
+from core.models import (
+    Company, Financing, FinancingAmendment, FinancingStructure,
+    NewsRelease, NewsReleaseFlag, User,
+)
+
+
+def S(kind, amount, price=None, **kw):
+    return lifecycle.StructureInput(kind=kind, amount=Decimal(str(amount)),
+                                    price=Decimal(str(price)) if price is not None else None, **kw)
+
+
+UNITS = dict(warrants_per_unit=Decimal('0.5'), warrant_strike_price=Decimal('0.25'),
+             warrant_expiry_date=date(2028, 1, 1))
+
+
+class LifecycleBase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser(username='reviewer', email='r@example.com', password='x' * 12)
+        self.company = Company.objects.create(name='Test Corp', is_active=True)
+
+    def flag(self, title, day=date(2026, 9, 20)):
+        release = NewsRelease.objects.create(
+            company=self.company, title=title, release_type='financing',
+            release_date=day, url=f'https://example.com/{title[:20].replace(" ", "-")}',
+        )
+        return NewsReleaseFlag.objects.create(news_release=release, detected_keywords=['private placement'])
+
+    def announce(self, amount='1000000', structures=None, flag=None, **fields):
+        fields = {
+            'financing_type': 'private_placement', 'amount_raised_usd': amount,
+            'announced_date': date(2026, 9, 1), **fields,
+        }
+        if structures is None:
+            structures = [S('wc_units', amount, '0.10', **UNITS)]
+        return lifecycle.announce(self.company, fields, structures, self.user, source_flag=flag)
+
+
+class ValidationTests(LifecycleBase):
+    def test_structure_amounts_must_sum_to_total(self):
+        with self.assertRaises(lifecycle.FinancingError) as ctx:
+            self.announce('1000000', [S('wc_shares', 600000, '0.10'), S('ft_shares', 300000, '0.12')])
+        self.assertIn('amount_raised_usd', ctx.exception.errors)
+
+    def test_units_require_warrant_terms(self):
+        with self.assertRaises(lifecycle.FinancingError) as ctx:
+            self.announce('1000000', [S('wc_units', 1000000, '0.10')])
+        self.assertIn('structures[0].warrants_per_unit', ctx.exception.errors)
+
+    def test_shares_carry_no_warrant_terms(self):
+        with self.assertRaises(lifecycle.FinancingError):
+            self.announce('1000000', [S('wc_shares', 1000000, '0.10', warrants_per_unit=Decimal('1'))])
+
+    def test_equity_type_needs_a_structure(self):
+        with self.assertRaises(lifecycle.FinancingError) as ctx:
+            self.announce('1000000', [])
+        self.assertIn('structures', ctx.exception.errors)
+
+    def test_debt_carries_no_structures(self):
+        with self.assertRaises(lifecycle.FinancingError):
+            self.announce('1000000', financing_type='debt')
+        f = lifecycle.announce(
+            self.company, {'financing_type': 'debt', 'amount_raised_usd': '1000000',
+                           'announced_date': date(2026, 9, 1)}, [], self.user)
+        self.assertEqual(f.structures.count(), 0)
+
+    def test_life_only_on_equity(self):
+        with self.assertRaises(lifecycle.FinancingError) as ctx:
+            lifecycle.announce(
+                self.company, {'financing_type': 'debt', 'amount_raised_usd': '1', 'is_life': True,
+                               'announced_date': date(2026, 9, 1)}, [], self.user)
+        self.assertIn('is_life', ctx.exception.errors)
+
+    def test_same_kind_twice_rejected(self):
+        with self.assertRaises(lifecycle.FinancingError):
+            self.announce('1000000', [S('wc_shares', 500000, '0.10'), S('wc_shares', 500000, '0.12')])
+
+    def test_closing_before_announced_rejected(self):
+        with self.assertRaises(lifecycle.FinancingError) as ctx:
+            self.announce('1000000', closing_date=date(2026, 8, 1))
+        self.assertIn('closing_date', ctx.exception.errors)
+
+    def test_removed_type_rejected(self):
+        with self.assertRaises(lifecycle.FinancingError):
+            self.announce('1000000', financing_type='flow_through')
+
+
+class AnnounceTests(LifecycleBase):
+    def test_multi_structure_round_and_legacy_columns(self):
+        f = self.announce('1000000', [
+            S('wc_units', 600000, '0.10', **UNITS),
+            S('ft_shares', 400000, '0.125'),
+        ], is_life=True)
+        self.assertEqual(f.structures.count(), 2)
+        self.assertTrue(f.is_life)
+        self.assertEqual(f.original_amount, Decimal('1000000'))
+        # Primary structure mirrored into the flat columns
+        self.assertEqual(f.price_per_share, Decimal('0.10'))
+        self.assertEqual(f.shares_issued, 6000000)
+        self.assertTrue(f.has_warrants)
+        self.assertEqual(f.warrant_strike_price, Decimal('0.25'))
+        ft = f.structures.get(kind='ft_shares')
+        self.assertEqual(ft.securities_count, 3200000)  # derived from amount / price
+
+    def test_flag_linked_in_same_transaction(self):
+        flag = self.flag('Test Corp Announces Private Placement')
+        f = self.announce(flag=flag)
+        flag.refresh_from_db()
+        self.assertEqual(flag.status, 'reviewed_financing')
+        self.assertEqual(flag.created_financing_id, f.id)
+        self.assertEqual(f.source_news_flag_id, flag.id)
+
+    def test_validation_failure_leaves_flag_pending(self):
+        flag = self.flag('Test Corp Announces Private Placement')
+        with self.assertRaises(lifecycle.FinancingError):
+            self.announce('1000000', [S('wc_units', 1000000, '0.10')], flag=flag)
+        flag.refresh_from_db()
+        self.assertEqual(flag.status, 'pending')
+        self.assertEqual(Financing.objects.count(), 0)
+
+
+class UpsizeTests(LifecycleBase):
+    def test_upsize_changes_amount_only(self):
+        f = self.announce('1000000', lead_agent='Canaccord', closing_date=date(2026, 10, 1))
+        flag = self.flag('Test Corp Increases Private Placement', date(2026, 9, 10))
+        amendment = lifecycle.record_upsize(f, '1500000', date(2026, 9, 10), self.user, source_flag=flag)
+        f.refresh_from_db()
+        self.assertEqual(f.amount_raised_usd, Decimal('1500000'))
+        self.assertEqual(f.original_amount, Decimal('1000000'))
+        self.assertEqual(f.lead_agent, 'Canaccord')
+        self.assertEqual(f.closing_date, date(2026, 10, 1))
+        self.assertEqual(f.price_per_share, Decimal('0.10'))
+        self.assertEqual(f.shares_issued, 15000000)  # re-derived, price unchanged
+        self.assertEqual(f.status, 'announced')
+        self.assertFalse(f.is_closed)
+        self.assertEqual(amendment.kind, 'upsize')
+        self.assertEqual(amendment.previous_amount, Decimal('1000000'))
+        self.assertEqual(amendment.new_amount, Decimal('1500000'))
+        flag.refresh_from_db()
+        self.assertEqual(flag.created_financing_id, f.id)
+        self.assertEqual(flag.status, 'reviewed_financing')
+
+    def test_multi_structure_upsize_needs_a_split(self):
+        f = self.announce('1000000', [S('wc_units', 600000, '0.10', **UNITS), S('ft_shares', 400000, '0.125')])
+        with self.assertRaises(lifecycle.FinancingError) as ctx:
+            lifecycle.record_upsize(f, '1400000', date(2026, 9, 10), self.user)
+        self.assertIn('structure_amounts', ctx.exception.errors)
+        lifecycle.record_upsize(f, '1400000', date(2026, 9, 10), self.user,
+                                structure_amounts={'wc_units': '900000', 'ft_shares': '500000'})
+        self.assertEqual(f.structures.get(kind='wc_units').amount, Decimal('900000'))
+        self.assertEqual(f.structures.get(kind='ft_shares').securities_count, 4000000)
+
+    def test_downsize_and_closed_round_rejected(self):
+        f = self.announce('1000000')
+        a = lifecycle.record_upsize(f, '800000', date(2026, 9, 10), self.user)
+        self.assertEqual(a.kind, 'downsize')
+        lifecycle.close(f, self.company, {'closing_date': date(2026, 9, 20)}, None, self.user)
+        with self.assertRaises(lifecycle.FinancingError):
+            lifecycle.record_upsize(f, '900000', date(2026, 9, 21), self.user)
+
+
+class CloseTests(LifecycleBase):
+    def test_close_in_place_keeps_id_and_records_comparison(self):
+        f = self.announce('1000000')
+        other = self.announce('5000000')  # a second open round: must be left alone
+        flag = self.flag('Test Corp Closes Private Placement')
+        closed, amendment, comparison = lifecycle.close(
+            f, self.company,
+            {'closing_date': date(2026, 9, 20), 'amount_raised_usd': '1200000'},
+            [S('wc_units', 1200000, '0.10', **UNITS)], self.user, source_flag=flag,
+        )
+        self.assertEqual(closed.id, f.id)
+        self.assertTrue(closed.is_closed)
+        self.assertEqual(closed.status, 'closed')
+        self.assertEqual(closed.closed_by, self.user)
+        self.assertEqual(closed.amount_raised_usd, Decimal('1200000'))
+        self.assertEqual(closed.original_amount, Decimal('1000000'))
+        self.assertEqual(amendment.kind, 'close')
+        self.assertEqual(comparison['announced']['amount'], '1000000.00')
+        self.assertEqual(comparison['closed']['amount'], '1200000.00')
+        self.assertEqual(comparison['superseded_ids'], [])
+        other.refresh_from_db()
+        self.assertTrue(other.is_open)
+        self.assertEqual(Financing.objects.filter(is_deleted=False).count(), 2)
+        flag.refresh_from_db()
+        self.assertEqual(flag.created_financing_id, f.id)
+
+    def test_close_with_date_only_keeps_terms(self):
+        f = self.announce('1000000', [S('wc_units', 600000, '0.10', **UNITS), S('ft_shares', 400000, '0.125')])
+        closed, _, _ = lifecycle.close(f, self.company, {'closing_date': date(2026, 9, 20)}, None, self.user)
+        self.assertEqual(closed.structures.count(), 2)
+        self.assertEqual(closed.amount_raised_usd, Decimal('1000000'))
+
+    def test_close_untracked_round_creates_closed_row(self):
+        f, amendment, comparison = lifecycle.close(
+            None, self.company,
+            {'financing_type': 'bought_deal', 'amount_raised_usd': '3000000', 'closing_date': date(2026, 9, 20)},
+            [S('wc_shares', 3000000, '0.50')], self.user,
+        )
+        self.assertTrue(f.is_closed)
+        self.assertEqual(f.announced_date, date(2026, 9, 20))
+        self.assertIsNone(amendment)
+        self.assertIsNone(comparison['announced'])
+
+    def test_supersede_only_named_rounds(self):
+        stale = self.announce('1000000')
+        keep = self.announce('2000000')
+        f, _, comparison = lifecycle.close(
+            None, self.company,
+            {'financing_type': 'private_placement', 'amount_raised_usd': '1000000', 'closing_date': date(2026, 9, 20)},
+            [S('wc_shares', 1000000, '0.10')], self.user, supersede_ids=[stale.id],
+        )
+        stale.refresh_from_db()
+        keep.refresh_from_db()
+        self.assertTrue(stale.is_deleted)
+        self.assertFalse(keep.is_deleted)
+        self.assertEqual(comparison['superseded_ids'], [stale.id])
+        self.assertEqual(stale.amendments.get().kind, 'supersede')
+
+    def test_cannot_close_twice_or_another_companys_round(self):
+        f = self.announce('1000000')
+        lifecycle.close(f, self.company, {'closing_date': date(2026, 9, 20)}, None, self.user)
+        with self.assertRaises(lifecycle.FinancingError):
+            lifecycle.close(f, self.company, {'closing_date': date(2026, 9, 21)}, None, self.user)
+        other_co = Company.objects.create(name='Other Corp', is_active=True)
+        g = self.announce('1000000')
+        with self.assertRaises(lifecycle.FinancingError):
+            lifecycle.close(g, other_co, {'closing_date': date(2026, 9, 21)}, None, self.user)
+
+
+class EndpointTests(LifecycleBase):
+    def setUp(self):
+        super().setUp()
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def test_create_with_structures_and_flag(self):
+        flag = self.flag('Test Corp Announces LIFE Offering')
+        r = self.client.post('/api/financings/', {
+            'company': self.company.id, 'financing_type': 'private_placement', 'is_life': True,
+            'announced_date': '2026-09-20', 'amount_raised_usd': '2000000',
+            'structures': [
+                {'kind': 'wc_units', 'amount': '1500000', 'price': '0.20', 'warrants_per_unit': '1',
+                 'warrant_strike_price': '0.30', 'warrant_expiry_date': '2028-09-20'},
+                {'kind': 'ft_shares_s2', 'amount': '500000', 'price': '0.26'},
+            ],
+            'source_news_flag_id': flag.id,
+        }, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(len(r.data['structures']), 2)
+        self.assertTrue(r.data['is_life'])
+        flag.refresh_from_db()
+        self.assertEqual(flag.created_financing_id, r.data['id'])
+
+    def test_create_validation_is_a_400(self):
+        r = self.client.post('/api/financings/', {
+            'company': self.company.id, 'financing_type': 'private_placement',
+            'announced_date': '2026-09-20', 'amount_raised_usd': '2000000',
+            'structures': [{'kind': 'wc_shares', 'amount': '1000000', 'price': '0.20'}],
+        }, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('amount_raised_usd', r.data)
+
+    def test_rep_cannot_link_flag(self):
+        rep = User.objects.create_user(username='rep', email='rep@example.com', password='x' * 12)
+        rep.company = self.company
+        rep.save()
+        client = APIClient()
+        client.force_authenticate(rep)
+        r = client.post('/api/financings/', {'company': self.company.id, 'source_news_flag_id': 1}, format='json')
+        self.assertEqual(r.status_code, 403)
+
+    def test_upsize_endpoint(self):
+        f = self.announce('1000000')
+        flag = self.flag('Test Corp Increases Private Placement')
+        r = self.client.post(f'/api/financings/{f.id}/upsize/', {
+            'new_amount': '1500000', 'effective_date': '2026-09-22', 'source_news_flag_id': flag.id,
+        }, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['amendment']['kind'], 'upsize')
+        self.assertEqual(Decimal(r.data['financing']['amount_raised_usd']), Decimal('1500000'))
+
+    def test_closed_create_in_place(self):
+        f = self.announce('1000000')
+        flag = self.flag('Test Corp Closes Private Placement')
+        r = self.client.post('/api/closed-financings/create/', {
+            'company_id': self.company.id, 'closes_financing_id': f.id, 'source_news_flag_id': flag.id,
+            'closing_date': '2026-09-24', 'amount_raised_usd': '1100000',
+            'structures': [{'kind': 'wc_units', 'amount': '1100000', 'price': '0.10', 'warrants_per_unit': '0.5',
+                            'warrant_strike_price': '0.25'}],
+        }, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertTrue(r.data['closed_in_place'])
+        self.assertEqual(r.data['financing']['id'], f.id)
+        self.assertEqual(r.data['comparison']['announced']['amount'], '1000000.00')
+        self.assertEqual(Financing.objects.count(), 1)
+
+    def test_reviewed_tab_hides_superseded(self):
+        flag = self.flag('Test Corp Announces Private Placement')
+        f = self.announce('1000000', flag=flag)
+        f.soft_delete(self.user)
+        r = self.client.get('/api/news-flags/?status=reviewed_financing')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([row['id'] for row in r.data], [])
+
+    def test_open_and_closed_lists_share_keys(self):
+        f = self.announce('1000000')
+        open_row = self.client.get('/api/open-financings/').data['results'][0]
+        lifecycle.close(f, self.company, {'closing_date': date(2026, 9, 20)}, None, self.user)
+        closed_row = self.client.get('/api/closed-financings/').data['results'][0]
+        self.assertEqual(set(open_row), set(closed_row))
+        self.assertEqual(len(closed_row['structures']), 1)
+        self.assertEqual(closed_row['amendments'][0]['kind'], 'close')
+
+
+class TrancheTests(LifecycleBase):
+    def test_tranche_keeps_round_open_and_accumulates(self):
+        f = self.announce('3000000')
+        flag1 = self.flag('Test Corp Closes First Tranche of Private Placement', date(2026, 9, 10))
+        a1 = lifecycle.record_tranche(f, '1200000', date(2026, 9, 10), self.user, tranche_number=1, source_flag=flag1)
+        f.refresh_from_db()
+        self.assertTrue(f.is_open)
+        self.assertEqual(f.status, 'closing')
+        self.assertEqual(f.amount_closed_to_date, Decimal('1200000'))
+        self.assertEqual(f.amount_raised_usd, Decimal('3000000'))  # the round's size is unchanged
+        self.assertEqual(a1.kind, 'tranche')
+        self.assertEqual(a1.previous_amount, Decimal('0'))
+        self.assertEqual(a1.new_amount, Decimal('1200000'))
+        flag1.refresh_from_db()
+        self.assertEqual(flag1.created_financing_id, f.id)
+
+        lifecycle.record_tranche(f, '800000', date(2026, 9, 20), self.user, tranche_number=2)
+        f.refresh_from_db()
+        self.assertEqual(f.amount_closed_to_date, Decimal('2000000'))
+
+        # The final closing closes the round at the aggregate amount.
+        closed, amendment, comparison = lifecycle.close(
+            f, self.company, {'closing_date': date(2026, 9, 30), 'amount_raised_usd': '2900000'},
+            [S('wc_units', 2900000, '0.10', **UNITS)], self.user,
+        )
+        self.assertTrue(closed.is_closed)
+        self.assertEqual(closed.amount_raised_usd, Decimal('2900000'))
+        self.assertEqual(comparison['announced']['amount_closed_to_date'], '2000000.00')
+        self.assertEqual([a.kind for a in closed.amendments.all()], ['tranche', 'tranche', 'close'])
+
+    def test_tranche_rejected_on_closed_round(self):
+        f = self.announce('1000000')
+        lifecycle.close(f, self.company, {'closing_date': date(2026, 9, 20)}, None, self.user)
+        with self.assertRaises(lifecycle.FinancingError):
+            lifecycle.record_tranche(f, '100', date(2026, 9, 21), self.user)
+
+    def test_tranche_endpoint(self):
+        f = self.announce('3000000')
+        client = APIClient()
+        client.force_authenticate(self.user)
+        r = client.post(f'/api/financings/{f.id}/tranche/', {
+            'amount': '1000000', 'effective_date': '2026-09-22', 'tranche_number': 1,
+        }, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Decimal(r.data['financing']['amount_closed_to_date']), Decimal('1000000'))
+        self.assertFalse(r.data['financing']['is_closed'])
+
+
+class ExtractionNormaliseTests(TestCase):
+    """normalise() is pure: what Claude returns -> what the wizard pre-fills."""
+
+    def test_two_structures_with_derived_counts_and_warrant_expiry(self):
+        from core.financing_extraction import normalise
+        raw = {
+            'stage': 'announcement', 'financing_type': 'private_placement', 'is_life': True,
+            'currency': 'CAD', 'total_amount': 2500000,
+            'structures': [
+                {'kind': 'wc_units', 'amount': 1500000, 'price': 0.20, 'securities_count': None,
+                 'warrants_per_unit': 0.5, 'warrant_strike_price': 0.30,
+                 'warrant_expiry_date': None, 'warrant_term_months': 24},
+                {'kind': 'ft_shares', 'amount': 1000000, 'price': 0.25, 'securities_count': 4000000,
+                 'warrants_per_unit': None, 'warrant_strike_price': None,
+                 'warrant_expiry_date': None, 'warrant_term_months': None},
+            ],
+            'announced_date': '2026-09-20', 'closing_date': '2026-10-15',
+            'lead_agent': None, 'use_of_proceeds': 'Exploration at the Main Zone.',
+            'upsize_previous_amount': None,
+            'tranche': {'number': None, 'is_final': False, 'amount_this_tranche': None,
+                        'amount_to_date': None, 'more_to_come': None},
+            'confidence': 0.9, 'notes': '',
+        }
+        t = normalise(raw, date(2026, 9, 20))
+        self.assertEqual(t['stage'], 'announcement')
+        self.assertTrue(t['is_life'])
+        self.assertEqual(t['total_amount'], '2500000.00')
+        self.assertEqual(t['structures'][0]['securities_count'], 7500000)
+        self.assertEqual(t['structures'][0]['warrant_expiry_date'], '2028-10-15')
+        self.assertEqual(t['structures'][1]['securities_count'], 4000000)
+        self.assertEqual(t['warnings'], [])
+
+    def test_sum_mismatch_and_missing_price_are_warnings(self):
+        from core.financing_extraction import normalise
+        raw = {
+            'stage': 'final_closing', 'financing_type': 'bought_deal', 'is_life': False,
+            'currency': 'CAD', 'total_amount': 5000000,
+            'structures': [{'kind': 'wc_shares', 'amount': 4000000, 'price': None, 'securities_count': None,
+                            'warrants_per_unit': None, 'warrant_strike_price': None,
+                            'warrant_expiry_date': None, 'warrant_term_months': None}],
+            'announced_date': None, 'closing_date': '2026-09-24', 'lead_agent': 'Canaccord Genuity',
+            'use_of_proceeds': None, 'upsize_previous_amount': None,
+            'tranche': {'number': None, 'is_final': True, 'amount_this_tranche': None,
+                        'amount_to_date': None, 'more_to_come': False},
+            'confidence': 0.6, 'notes': 'Price not stated.',
+        }
+        t = normalise(raw, date(2026, 9, 24))
+        self.assertEqual(t['announced_date'], '2026-09-24')
+        self.assertEqual(len(t['warnings']), 2)
+        self.assertIn('price not stated', t['warnings'][0])
+        self.assertIn('structures add to', t['warnings'][1])
+
+    def test_final_tranche_is_a_final_closing(self):
+        from core.financing_extraction import normalise
+        raw = {
+            'stage': 'tranche_closing', 'financing_type': 'private_placement', 'is_life': False,
+            'currency': 'CAD', 'total_amount': 700000, 'structures': [],
+            'announced_date': None, 'closing_date': '2026-09-24', 'lead_agent': None,
+            'use_of_proceeds': None, 'upsize_previous_amount': None,
+            'tranche': {'number': 2, 'is_final': True, 'amount_this_tranche': 700000,
+                        'amount_to_date': 1900000, 'more_to_come': False},
+            'confidence': 0.8, 'notes': '',
+        }
+        t = normalise(raw, date(2026, 9, 24))
+        self.assertEqual(t['stage'], 'final_closing')
+        self.assertEqual(t['tranche']['amount_to_date'], '1900000.00')
+
+    def test_month_arithmetic_clamps_day(self):
+        from core.financing_extraction import _add_months
+        self.assertEqual(_add_months(date(2026, 1, 31), 1), date(2026, 2, 28))
+        self.assertEqual(_add_months(date(2026, 9, 24), 24), date(2028, 9, 24))
+        self.assertEqual(_add_months(date(2026, 11, 30), 3), date(2027, 2, 28))

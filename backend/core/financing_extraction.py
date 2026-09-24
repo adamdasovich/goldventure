@@ -1,0 +1,431 @@
+"""Read a financing's terms out of a news release with Claude.
+
+The review forms pre-fill from the result; the reviewer confirms. Every
+number Claude reports is checked here (structure amounts against the total,
+counts against amount / price) and anything that does not add up is listed
+in `warnings` so the reviewer looks at that field first.
+
+Text comes from NewsRelease.full_text when the crawler stored it, otherwise
+the release URL is fetched (SSRF-checked) and reduced to its text. The
+result is cached on the flag (NewsReleaseFlag.extracted_terms).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Optional
+
+import requests
+from django.conf import settings
+from django.utils import timezone
+
+from .models import Financing, FinancingStructure, NewsReleaseFlag
+
+logger = logging.getLogger(__name__)
+
+# A press release is a few thousand tokens; the schema below is rigid and
+# the numbers must be right, so this is Opus-tier work at a few cents each.
+EXTRACTION_MODEL = getattr(settings, 'FINANCING_EXTRACTION_MODEL', 'claude-opus-5')
+MAX_TEXT_CHARS = 40_000
+FETCH_TIMEOUT = 20
+FETCH_MAX_BYTES = 3_000_000
+MIN_STORED_TEXT = 500
+
+STAGES = ('announcement', 'upsize', 'tranche_closing', 'final_closing', 'other')
+
+FINANCING_TYPE_VALUES = [k for k, _ in Financing.FINANCING_TYPES]
+STRUCTURE_KIND_VALUES = [k for k, _ in FinancingStructure.KINDS]
+
+_NUMBER_OR_NULL = {'type': ['number', 'null']}
+_INT_OR_NULL = {'type': ['integer', 'null']}
+_STR_OR_NULL = {'type': ['string', 'null']}
+
+EXTRACTION_TOOL = {
+    'name': 'record_financing_terms',
+    'description': (
+        'Record the terms of the equity or debt financing described in a mining company news release. '
+        'Report only what the release states; use null for anything it does not say.'
+    ),
+    'strict': True,
+    'input_schema': {
+        'type': 'object',
+        'additionalProperties': False,
+        'required': [
+            'stage', 'financing_type', 'is_life', 'currency', 'total_amount',
+            'structures', 'announced_date', 'closing_date', 'lead_agent',
+            'use_of_proceeds', 'upsize_previous_amount', 'tranche', 'confidence', 'notes',
+        ],
+        'properties': {
+            'stage': {
+                'type': 'string',
+                'enum': list(STAGES),
+                'description': (
+                    'announcement: the round is first announced. '
+                    'upsize: an already-announced round is increased (or decreased/amended). '
+                    'tranche_closing: a first/second/interim tranche closed and MORE tranches are still to come. '
+                    'final_closing: the round is fully closed (including a "second and final tranche", '
+                    '"final tranche", or a single closing). '
+                    'other: not a financing, or a warrant exercise / debt drawdown that fits none of these.'
+                ),
+            },
+            'financing_type': {'type': 'string', 'enum': FINANCING_TYPE_VALUES},
+            'is_life': {
+                'type': 'boolean',
+                'description': 'True if sold under the Listed Issuer Financing Exemption (LIFE, NI 45-106 s.5A).',
+            },
+            'currency': {'type': 'string', 'enum': ['CAD', 'USD', 'AUD', 'GBP', 'other']},
+            'total_amount': {
+                **_NUMBER_OR_NULL,
+                'description': (
+                    'Gross proceeds in the currency given, as a plain number (C$2.5 million -> 2500000). '
+                    'For an announcement or upsize: the (new) size of the round. '
+                    'For a final closing: the aggregate gross proceeds of the whole round. '
+                    'For a tranche closing: the amount of THIS tranche.'
+                ),
+            },
+            'structures': {
+                'type': 'array',
+                'description': (
+                    'One entry per class of security sold, each with its own price. '
+                    'wc_* = hard-dollar (non-flow-through, "working capital") securities; ft_* = flow-through; '
+                    '*_units = a share plus warrant(s); *_s2 = a second flow-through series at a different price '
+                    '(e.g. "charity flow-through" or "premium flow-through" next to ordinary flow-through). '
+                    'Amounts are gross proceeds of that class in the same currency.'
+                ),
+                'items': {
+                    'type': 'object',
+                    'additionalProperties': False,
+                    'required': [
+                        'kind', 'amount', 'price', 'securities_count', 'warrants_per_unit',
+                        'warrant_strike_price', 'warrant_expiry_date', 'warrant_term_months',
+                    ],
+                    'properties': {
+                        'kind': {'type': 'string', 'enum': STRUCTURE_KIND_VALUES},
+                        'amount': _NUMBER_OR_NULL,
+                        'price': {**_NUMBER_OR_NULL, 'description': 'Price per share or per unit.'},
+                        'securities_count': {**_INT_OR_NULL, 'description': 'Number of shares or units of this class.'},
+                        'warrants_per_unit': {
+                            **_NUMBER_OR_NULL,
+                            'description': 'Units only: 0.5 for one-half warrant per unit, 1 for a full warrant.',
+                        },
+                        'warrant_strike_price': {**_NUMBER_OR_NULL, 'description': 'Units only: warrant exercise price.'},
+                        'warrant_expiry_date': {**_STR_OR_NULL, 'description': 'Units only, YYYY-MM-DD if a date is given.'},
+                        'warrant_term_months': {
+                            **_INT_OR_NULL,
+                            'description': 'Units only: warrant term from closing in months, if given as a term ("24 months").',
+                        },
+                    },
+                },
+            },
+            'announced_date': {**_STR_OR_NULL, 'description': 'YYYY-MM-DD. The date of this release, or the original announcement date if the release names it.'},
+            'closing_date': {**_STR_OR_NULL, 'description': 'YYYY-MM-DD. Actual closing date for a closing; expected closing date for an announcement, if stated.'},
+            'lead_agent': {**_STR_OR_NULL, 'description': 'Lead agent / underwriter / finder, if named. Null for a non-brokered placement with no agent.'},
+            'use_of_proceeds': {**_STR_OR_NULL, 'description': 'One or two sentences, as the release puts it.'},
+            'upsize_previous_amount': {
+                **_NUMBER_OR_NULL,
+                'description': 'Stage upsize only: the size the round had before this release.',
+            },
+            'tranche': {
+                'type': 'object',
+                'additionalProperties': False,
+                'required': ['number', 'is_final', 'amount_this_tranche', 'amount_to_date', 'more_to_come'],
+                'properties': {
+                    'number': {**_INT_OR_NULL, 'description': '1 for the first tranche, 2 for the second, ...'},
+                    'is_final': {'type': 'boolean', 'description': 'True if the release says this tranche completes the round.'},
+                    'amount_this_tranche': _NUMBER_OR_NULL,
+                    'amount_to_date': {**_NUMBER_OR_NULL, 'description': 'Aggregate closed across all tranches so far, if stated.'},
+                    'more_to_come': {'type': ['boolean', 'null'], 'description': 'True if the release says further tranches are expected.'},
+                },
+            },
+            'confidence': {'type': 'number', 'description': '0 to 1: how completely and unambiguously the release states the terms recorded.'},
+            'notes': {'type': 'string', 'description': 'Anything a reviewer should check: ambiguous figures, terms that changed, conditions.'},
+        },
+    },
+}
+
+SYSTEM_PROMPT = """You read Canadian junior mining company news releases and record the terms of the financing they describe, for a reviewer who will confirm every field before it is saved.
+
+Record only what the release states. Do not infer a price, a warrant term or a date the text does not give; use null. Amounts are gross proceeds as plain numbers in the release's currency. A round that sells hard-dollar and flow-through securities has one structure per class, each at its own price; "units" means a share plus warrant(s). A "non-brokered private placement" is financing_type private_placement with no lead agent unless a finder or agent is named; "bought deal" and "underwritten offering" are bought_deal. "LIFE" or "Listed Issuer Financing Exemption" sets is_life.
+
+Stage is the one thing the reviewer relies on most. A release that closes a "first tranche" or "initial tranche" and expects more is tranche_closing. A release that closes the "final tranche", "second and final tranche", or simply "closes" or "completes" the offering with nothing further expected is final_closing. A release that "increases", "upsizes" or "amends" a round announced earlier is upsize, with the previous size in upsize_previous_amount when stated."""
+
+
+class ExtractionError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# release text
+# ---------------------------------------------------------------------------
+
+def fetch_release_text(url: str) -> str:
+    """Fetch a release page and reduce it to readable text. SSRF-checked."""
+    from .security_utils import is_safe_url
+
+    ok, reason = is_safe_url(url)
+    if not ok:
+        raise ExtractionError(f'Refusing to fetch {url}: {reason}')
+
+    resp = requests.get(
+        url, timeout=FETCH_TIMEOUT, stream=True, allow_redirects=True,
+        headers={'User-Agent': 'Mozilla/5.0 (compatible; JuniorMiningIntelligence/1.0; +https://juniorminingintelligence.com)'},
+    )
+    resp.raise_for_status()
+    chunks, size = [], 0
+    for chunk in resp.iter_content(65536):
+        chunks.append(chunk)
+        size += len(chunk)
+        if size > FETCH_MAX_BYTES:
+            break
+    html = b''.join(chunks).decode(resp.encoding or 'utf-8', errors='replace')
+    return html_to_text(html)
+
+
+def html_to_text(html: str) -> str:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, 'html.parser')
+    for tag in soup(['script', 'style', 'noscript', 'nav', 'header', 'footer', 'form', 'iframe', 'svg']):
+        tag.decompose()
+    main = soup.find('article') or soup.find('main') or soup.body or soup
+    text = main.get_text('\n')
+    text = re.sub(r'[ \t\xa0]+', ' ', text)
+    text = re.sub(r'\n\s*\n+', '\n\n', text)
+    return text.strip()
+
+
+def release_text(flag: NewsReleaseFlag) -> tuple[str, str]:
+    """(text, source) for the flag's release: stored full text, else fetched, else the summary."""
+    release = flag.news_release
+    stored = (release.full_text or '').strip()
+    if len(stored) >= MIN_STORED_TEXT:
+        return stored[:MAX_TEXT_CHARS], 'full_text'
+    if release.url:
+        try:
+            fetched = fetch_release_text(release.url)
+            if len(fetched) >= MIN_STORED_TEXT:
+                return fetched[:MAX_TEXT_CHARS], 'fetched'
+        except (requests.RequestException, ExtractionError) as exc:
+            logger.warning('Could not fetch release %s for flag %s: %s', release.url, flag.id, exc)
+    fallback = '\n\n'.join(p for p in (release.title, release.summary, stored) if p)
+    if not fallback.strip():
+        raise ExtractionError('No release text available')
+    return fallback[:MAX_TEXT_CHARS], 'summary'
+
+
+# ---------------------------------------------------------------------------
+# the call
+# ---------------------------------------------------------------------------
+
+def _call_claude(text: str, title: str, company_name: str, release_date) -> tuple[dict, str]:
+    """Ask Claude for the terms. Returns (raw tool input, model id used)."""
+    import anthropic
+    from .claude_validator import get_claude_client
+
+    client = get_claude_client()
+    if client is None:
+        raise ExtractionError('ANTHROPIC_API_KEY is not configured')
+
+    user_text = (
+        f'Company: {company_name}\n'
+        f'Release date: {release_date}\n'
+        f'Title: {title}\n\n'
+        f'<release>\n{text}\n</release>\n\n'
+        'Record the financing terms with the record_financing_terms tool.'
+    )
+    try:
+        response = client.messages.create(
+            model=EXTRACTION_MODEL,
+            max_tokens=4096,
+            system=SYSTEM_PROMPT,
+            messages=[{'role': 'user', 'content': user_text}],
+            tools=[EXTRACTION_TOOL],
+            tool_choice={'type': 'tool', 'name': EXTRACTION_TOOL['name']},
+        )
+    except anthropic.RateLimitError as exc:
+        raise ExtractionError('Claude rate limit; try again in a minute') from exc
+    except anthropic.APIStatusError as exc:
+        raise ExtractionError(f'Claude API error {exc.status_code}: {exc.message}') from exc
+    except anthropic.APIConnectionError as exc:
+        raise ExtractionError('Could not reach the Claude API') from exc
+
+    if response.stop_reason == 'refusal':
+        raise ExtractionError('Claude declined to process this release')
+    for block in response.content:
+        if block.type == 'tool_use' and block.name == EXTRACTION_TOOL['name']:
+            # Always go through the parsed input, never the serialized string.
+            return dict(block.input), response.model
+    raise ExtractionError(f'No tool call in the response (stop_reason={response.stop_reason})')
+
+
+# ---------------------------------------------------------------------------
+# normalisation and checks
+# ---------------------------------------------------------------------------
+
+def _num(value) -> Optional[Decimal]:
+    if value is None or value == '':
+        return None
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        return None
+
+
+def _iso(value) -> Optional[str]:
+    if not value:
+        return None
+    try:
+        return datetime.strptime(str(value)[:10], '%Y-%m-%d').date().isoformat()
+    except ValueError:
+        return None
+
+
+def _money(d: Optional[Decimal]) -> Optional[str]:
+    return None if d is None else f'{d:.2f}'
+
+
+def _add_months(d: date, months: int) -> date:
+    """Calendar months forward, day clamped to the target month's length."""
+    import calendar
+    y, m = divmod(d.month - 1 + months, 12)
+    year, month = d.year + y, m + 1
+    return d.replace(year=year, month=month, day=min(d.day, calendar.monthrange(year, month)[1]))
+
+
+def normalise(raw: dict, release_date: Optional[date] = None) -> dict:
+    """Turn Claude's tool input into the shape the wizard pre-fills from,
+    with derived counts and a `warnings` list for whatever does not add up."""
+    warnings = []
+    stage = raw.get('stage') if raw.get('stage') in STAGES else 'other'
+    financing_type = raw.get('financing_type') if raw.get('financing_type') in FINANCING_TYPE_VALUES else 'private_placement'
+    is_equity = financing_type in Financing.EQUITY_TYPES
+    total = _num(raw.get('total_amount'))
+    closing_date = _iso(raw.get('closing_date'))
+    announced_date = _iso(raw.get('announced_date')) or (release_date.isoformat() if release_date else None)
+
+    structures = []
+    seen = set()
+    for s in raw.get('structures') or []:
+        kind = s.get('kind')
+        if kind not in STRUCTURE_KIND_VALUES or kind in seen:
+            continue
+        seen.add(kind)
+        amount = _num(s.get('amount'))
+        price = _num(s.get('price'))
+        count = s.get('securities_count')
+        count = int(count) if isinstance(count, (int, float)) and count > 0 else None
+        if count is None and amount and price:
+            count = int(amount / price)
+        elif amount is None and count and price:
+            amount = (Decimal(count) * price).quantize(Decimal('0.01'))
+        elif amount and count and price:
+            implied = Decimal(count) * price
+            if abs(implied - amount) > max(Decimal('1'), amount * Decimal('0.01')):
+                warnings.append(f'{kind}: {count:,} x {price} = {implied:,.2f}, release says {amount:,.2f}')
+        is_units = kind in FinancingStructure.UNIT_KINDS
+        expiry = _iso(s.get('warrant_expiry_date'))
+        months = s.get('warrant_term_months')
+        if is_units and expiry is None and isinstance(months, int) and months > 0:
+            # "24 months from closing": count from the closing date when the
+            # release gives one, else from the release date.
+            base = closing_date or announced_date
+            if base:
+                expiry = _add_months(datetime.strptime(base, '%Y-%m-%d').date(), months).isoformat()
+        if is_units and not _num(s.get('warrant_strike_price')):
+            warnings.append(f'{kind}: warrant exercise price not stated')
+        if price is None:
+            warnings.append(f'{kind}: price not stated')
+        structures.append({
+            'kind': kind,
+            'amount': _money(amount),
+            'price': f'{price}' if price is not None else None,
+            'securities_count': count,
+            'warrants_per_unit': f'{_num(s.get("warrants_per_unit"))}' if is_units and _num(s.get('warrants_per_unit')) else ('1' if is_units else None),
+            'warrant_strike_price': f'{_num(s.get("warrant_strike_price"))}' if is_units and _num(s.get('warrant_strike_price')) else None,
+            'warrant_expiry_date': expiry if is_units else None,
+        })
+
+    if is_equity and not structures:
+        warnings.append('no offering structure identified')
+    if structures and total is not None:
+        known = [ _num(s['amount']) for s in structures ]
+        if all(k is not None for k in known):
+            s_total = sum(known)
+            if abs(s_total - total) > max(Decimal('1'), total * Decimal('0.005')):
+                if stage == 'tranche_closing':
+                    pass  # structures may describe the whole round, the total this tranche
+                else:
+                    warnings.append(f'structures add to {s_total:,.2f}, release total is {total:,.2f}')
+        elif len(structures) == 1 and known[0] is None:
+            structures[0]['amount'] = _money(total)
+            if structures[0]['securities_count'] is None and structures[0]['price']:
+                structures[0]['securities_count'] = int(total / Decimal(structures[0]['price']))
+
+    tranche_raw = raw.get('tranche') or {}
+    tranche = {
+        'number': tranche_raw.get('number') if isinstance(tranche_raw.get('number'), int) else None,
+        'is_final': bool(tranche_raw.get('is_final')),
+        'amount_this_tranche': _money(_num(tranche_raw.get('amount_this_tranche'))),
+        'amount_to_date': _money(_num(tranche_raw.get('amount_to_date'))),
+        'more_to_come': tranche_raw.get('more_to_come'),
+    }
+    if stage == 'tranche_closing' and tranche['amount_this_tranche'] is None:
+        tranche['amount_this_tranche'] = _money(total)
+    if stage == 'tranche_closing' and tranche['is_final']:
+        # The model contradicted itself; a final tranche is a final closing.
+        stage = 'final_closing'
+
+    confidence = raw.get('confidence')
+    try:
+        confidence = max(0.0, min(1.0, float(confidence)))
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    return {
+        'stage': stage,
+        'financing_type': financing_type,
+        'is_life': bool(raw.get('is_life')) and is_equity,
+        'currency': raw.get('currency') or 'CAD',
+        'total_amount': _money(total),
+        'structures': structures,
+        'announced_date': announced_date,
+        'closing_date': closing_date,
+        'lead_agent': (raw.get('lead_agent') or '')[:200],
+        'use_of_proceeds': (raw.get('use_of_proceeds') or '')[:2000],
+        'upsize_previous_amount': _money(_num(raw.get('upsize_previous_amount'))),
+        'tranche': tranche,
+        'confidence': confidence,
+        'notes': (raw.get('notes') or '')[:2000],
+        'warnings': warnings,
+    }
+
+
+# ---------------------------------------------------------------------------
+# entry point
+# ---------------------------------------------------------------------------
+
+def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False) -> tuple[dict, bool]:
+    """(terms, cached). Runs Claude unless the flag already carries terms."""
+    if flag.extracted_terms and not refresh:
+        return flag.extracted_terms, True
+
+    release = flag.news_release
+    text, source = release_text(flag)
+    raw, model = _call_claude(text, release.title or '', release.company.name, release.release_date)
+    terms = normalise(raw, release.release_date)
+    terms['source'] = source
+    terms['model'] = model
+    terms['extracted_at'] = timezone.now().isoformat()
+    # Keep Claude's own answer beside the normalised one, for calibration.
+    terms['raw'] = raw
+
+    flag.extracted_terms = terms
+    flag.extracted_at = timezone.now()
+    flag.extraction_model = model[:60]
+    flag.save(update_fields=['extracted_terms', 'extracted_at', 'extraction_model'])
+    logger.info('Extracted financing terms for flag %s (%s, stage=%s, confidence=%.2f, source=%s)',
+                flag.id, release.company.name, terms['stage'], terms['confidence'], source)
+    return terms, False

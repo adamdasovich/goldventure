@@ -7,7 +7,8 @@ from django.db.models import Max
 from rest_framework import serializers
 from ..models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
-    Financing, Investor, MarketData, NewsRelease, Document,
+    Financing, FinancingStructure, FinancingAmendment,
+    Investor, MarketData, NewsRelease, Document,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Financial Hub models
     EducationalModule, ModuleCompletion, AccreditedInvestorQualification,
@@ -174,24 +175,226 @@ class EconomicStudySerializer(serializers.ModelSerializer):
 
 
 
+class FinancingStructureSerializer(serializers.ModelSerializer):
+    """One offering structure (hard-dollar or flow-through, shares or units)."""
+    kind_display = serializers.CharField(source='get_kind_display', read_only=True)
+    is_units = serializers.BooleanField(read_only=True)
+    is_flow_through = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = FinancingStructure
+        fields = [
+            'id', 'kind', 'kind_display', 'is_units', 'is_flow_through',
+            'amount', 'price', 'securities_count',
+            'warrants_per_unit', 'warrant_strike_price', 'warrant_expiry_date',
+            'sort_order',
+        ]
+        read_only_fields = ['id']
+        # Validation lives in financing_lifecycle.validate, which sees the
+        # whole round (sum of amounts, equity type, LIFE); a lone structure
+        # cannot judge itself.
+        extra_kwargs = {
+            'amount': {'required': False},
+            'sort_order': {'required': False},
+        }
+
+
+class FinancingAmendmentSerializer(serializers.ModelSerializer):
+    """One dated change to a round: the audit trail, read-only over the API."""
+    kind_display = serializers.CharField(source='get_kind_display', read_only=True)
+    created_by = serializers.CharField(source='created_by.username', read_only=True, default=None)
+    source_news_title = serializers.CharField(
+        source='source_news_flag.news_release.title', read_only=True, default=None,
+    )
+
+    class Meta:
+        model = FinancingAmendment
+        fields = [
+            'id', 'kind', 'kind_display', 'previous_amount', 'new_amount',
+            'effective_date', 'press_release_url', 'notes',
+            'source_news_flag', 'source_news_title', 'created_by', 'created_at',
+        ]
+        read_only_fields = fields
+
+
 class FinancingSerializer(serializers.ModelSerializer):
-    """Serializer for Financing model"""
+    """Serializer for Financing model.
+
+    Writes go through core.financing_lifecycle so the round, its structures
+    and the news flag that produced it are saved in one transaction. The
+    flat per-share columns are read-only over the API: they mirror the
+    primary structure (Financing.sync_legacy_columns), so a client that
+    wants to change the price changes the structure.
+    """
     company_name = serializers.CharField(source='company.name', read_only=True)
+    financing_type_display = serializers.CharField(source='get_financing_type_display', read_only=True)
+    structures = FinancingStructureSerializer(many=True, required=False)
+    amendments = FinancingAmendmentSerializer(many=True, read_only=True)
+    # Review-queue clients pass the flag that produced the round; the
+    # lifecycle links both directions inside the same transaction.
+    source_news_flag_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
 
     class Meta:
         model = Financing
         fields = [
             'id', 'company', 'company_name',
-            'financing_type', 'status',
+            'financing_type', 'financing_type_display', 'status', 'is_life',
             'announced_date', 'closing_date',
-            'amount_raised_usd', 'price_per_share', 'shares_issued',
+            'amount_raised_usd', 'original_amount', 'amount_closed_to_date',
+            'price_per_share', 'shares_issued',
             'has_warrants', 'warrant_strike_price', 'warrant_expiry_date',
+            'structures', 'amendments',
             'use_of_proceeds', 'lead_agent',
             'press_release_url', 'notes',
-            'is_closed', 'closed_at',
+            'is_closed', 'closed_at', 'source_news_flag', 'source_news_flag_id',
             'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at', 'closed_at']
+        read_only_fields = [
+            'id', 'created_at', 'updated_at', 'closed_at', 'is_closed',
+            'original_amount', 'amount_closed_to_date', 'source_news_flag',
+        ]
+        extra_kwargs = {
+            # The lifecycle decides these from the structures.
+            'status': {'required': False},
+            'price_per_share': {'required': False},
+            'shares_issued': {'required': False},
+            'has_warrants': {'required': False},
+            'warrant_strike_price': {'required': False},
+            'warrant_expiry_date': {'required': False},
+        }
+
+    def _lifecycle_error(self, exc):
+        from ..financing_lifecycle import FinancingError
+        if isinstance(exc, FinancingError):
+            raise serializers.ValidationError(exc.errors)
+        raise exc
+
+    def create(self, validated_data):
+        from .. import financing_lifecycle as lifecycle
+        from ..models import NewsReleaseFlag
+
+        structures = lifecycle.parse_structures(validated_data.pop('structures', None))
+        flag_id = validated_data.pop('source_news_flag_id', None)
+        company = validated_data.pop('company')
+        status = validated_data.pop('status', 'announced') or 'announced'
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        flag = NewsReleaseFlag.objects.filter(id=flag_id).first() if flag_id else None
+        try:
+            return lifecycle.announce(
+                company, validated_data, structures, user, source_flag=flag,
+                status='closed' if status == 'closed' else 'announced',
+            )
+        except Exception as exc:  # FinancingError -> 400, anything else re-raised
+            self._lifecycle_error(exc)
+
+    def update(self, instance, validated_data):
+        from .. import financing_lifecycle as lifecycle
+
+        raw_structures = validated_data.pop('structures', None)
+        validated_data.pop('source_news_flag_id', None)
+        validated_data.pop('company', None)
+        try:
+            fields = lifecycle.coerce_fields(validated_data)
+            for name, value in fields.items():
+                setattr(instance, name, value)
+            if 'status' in validated_data:
+                instance.status = validated_data['status']
+            structures = (
+                lifecycle.parse_structures(raw_structures)
+                if raw_structures is not None
+                else [
+                    lifecycle.StructureInput(
+                        kind=s.kind, amount=s.amount, price=s.price,
+                        securities_count=s.securities_count,
+                        warrants_per_unit=s.warrants_per_unit,
+                        warrant_strike_price=s.warrant_strike_price,
+                        warrant_expiry_date=s.warrant_expiry_date,
+                        sort_order=s.sort_order,
+                    )
+                    for s in instance.structures.all()
+                ]
+            )
+            lifecycle.validate(
+                instance.financing_type, structures, instance.amount_raised_usd,
+                instance.is_life, instance.announced_date, instance.closing_date,
+            )
+            instance.save()
+            if raw_structures is not None:
+                lifecycle._write_structures(instance, structures)
+            return instance
+        except Exception as exc:
+            self._lifecycle_error(exc)
+
+
+class FinancingRowSerializer(FinancingSerializer):
+    """A financing as the /open-financings and /closed-financings pages list it.
+
+    Both pages used to build this dict by hand in their views, and the two
+    copies drifted (the closed list gained press_release_url and the logo,
+    the open list did not). One serializer, same keys on both pages.
+    """
+    company_slug = serializers.CharField(source='company.slug', read_only=True)
+    company_ticker = serializers.CharField(source='company.ticker_symbol', read_only=True)
+    company_exchange = serializers.CharField(source='company.exchange', read_only=True)
+    company_logo_url = serializers.SerializerMethodField()
+    closed_by = serializers.CharField(source='closed_by.username', read_only=True, default=None)
+    source_news_url = serializers.SerializerMethodField()
+    source_news_title = serializers.SerializerMethodField()
+    source_news_date = serializers.SerializerMethodField()
+    is_locked = serializers.SerializerMethodField()
+
+    class Meta(FinancingSerializer.Meta):
+        fields = FinancingSerializer.Meta.fields + [
+            'company_slug', 'company_ticker', 'company_exchange', 'company_logo_url',
+            'closed_by', 'source_news_url', 'source_news_title', 'source_news_date',
+            'is_locked',
+        ]
+
+    def _release(self, obj):
+        flag = obj.source_news_flag
+        return flag.news_release if flag is not None and flag.news_release_id else None
+
+    def get_company_logo_url(self, obj):
+        return obj.company.logo_url or None
+
+    def get_source_news_url(self, obj):
+        release = self._release(obj)
+        if release is not None and release.url:
+            return release.url
+        return obj.press_release_url or None
+
+    def get_source_news_title(self, obj):
+        release = self._release(obj)
+        return release.title if release is not None else None
+
+    def get_source_news_date(self, obj):
+        release = self._release(obj)
+        return release.release_date.isoformat() if release is not None and release.release_date else None
+
+    def get_is_locked(self, obj):
+        return False
+
+    # Everything a free user may not see on /open-financings. Company
+    # identity and type stay, so the teaser can still name the round.
+    LOCKED_FIELDS = (
+        'status', 'is_life', 'amount_raised_usd', 'original_amount', 'amount_closed_to_date',
+        'price_per_share', 'shares_issued', 'has_warrants',
+        'warrant_strike_price', 'warrant_expiry_date', 'structures', 'amendments',
+        'announced_date', 'closing_date', 'lead_agent', 'use_of_proceeds',
+        'press_release_url', 'notes', 'source_news_url', 'source_news_title',
+        'source_news_date', 'closed_by', 'closed_at',
+    )
+
+    @classmethod
+    def locked(cls, row: dict) -> dict:
+        """Redact a serialized row for a viewer below the paywall."""
+        out = dict(row)
+        for name in cls.LOCKED_FIELDS:
+            if name in out:
+                out[name] = [] if name in ('structures', 'amendments') else None
+        out['is_locked'] = True
+        return out
 
 
 

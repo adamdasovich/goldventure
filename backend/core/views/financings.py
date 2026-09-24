@@ -37,7 +37,7 @@ from ..serializers import (
     CompanySerializer, CompanyDetailSerializer,
     ProjectSerializer, ProjectDetailSerializer,
     ResourceEstimateSerializer, EconomicStudySerializer,
-    FinancingSerializer, InvestorSerializer,
+    FinancingSerializer, FinancingAmendmentSerializer, InvestorSerializer,
     MarketDataSerializer, NewsReleaseSerializer, DocumentSerializer,
     SpeakerEventListSerializer, SpeakerEventDetailSerializer,
     SpeakerEventCreateSerializer, EventQuestionSerializer, EventReactionSerializer,
@@ -163,7 +163,11 @@ class FinancingViewSet(viewsets.ModelViewSet):
         """Financings, optionally narrowed by company and open/closed state."""
         # Soft-deleted rounds must never surface: Financing has no default
         # manager filtering them, so every queryset filters explicitly
-        queryset = Financing.objects.select_related('company').filter(is_deleted=False)
+        queryset = (
+            Financing.objects.select_related('company')
+            .prefetch_related('structures', 'amendments__source_news_flag__news_release', 'amendments__created_by')
+            .filter(is_deleted=False)
+        )
         params = self.request.query_params
 
         # `company` is an id. A non-numeric one used to reach the ORM and die
@@ -299,7 +303,106 @@ class FinancingViewSet(viewsets.ModelViewSet):
         if denied is not None:
             return denied
 
+        # Linking a review-queue flag is the reviewer's job, not a company
+        # rep's: a rep could otherwise mark any pending flag as reviewed.
+        if request.data.get('source_news_flag_id') and not user.is_superuser:
+            return Response(
+                {'error': 'Only superusers can link a financing to a news flag'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         return super().create(request, *args, **kwargs)
+
+    @action(detail=True, methods=['post'], url_path='upsize')
+    def upsize(self, request, pk=None):
+        """Record an upsize (or downsize) of an open round.
+
+        POST /api/financings/{id}/upsize/
+        {
+          "new_amount": 12000000,
+          "effective_date": "2026-09-23",
+          "structure_amounts": {"wc_units": 8000000, "ft_shares": 4000000},  # only when the round has >1 structure
+          "source_news_flag_id": 1646,        # optional; the release that announced it
+          "press_release_url": "...", "notes": "..."
+        }
+
+        Only the amount changes; price, warrant terms, dates and agent are
+        kept, securities counts are re-derived. The change is recorded as a
+        FinancingAmendment and the flag, if given, is marked reviewed and
+        linked to this same round.
+        """
+        from .. import financing_lifecycle as lifecycle
+        from ..models import NewsReleaseFlag
+
+        if not request.user.is_superuser:
+            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+        financing = self.get_object()
+        flag_id = request.data.get('source_news_flag_id')
+        flag = NewsReleaseFlag.objects.filter(id=flag_id).first() if flag_id else None
+        try:
+            amendment = lifecycle.record_upsize(
+                financing,
+                new_amount=request.data.get('new_amount'),
+                effective_date=request.data.get('effective_date'),
+                user=request.user,
+                structure_amounts=request.data.get('structure_amounts') or None,
+                source_flag=flag,
+                press_release_url=request.data.get('press_release_url') or '',
+                notes=request.data.get('notes') or '',
+            )
+        except lifecycle.FinancingError as exc:
+            return Response({'error': 'validation', 'detail': exc.errors}, status=status.HTTP_400_BAD_REQUEST)
+        financing.refresh_from_db()
+        return Response({
+            'message': f'{amendment.get_kind_display()} recorded',
+            'financing': FinancingSerializer(financing, context={'request': request}).data,
+            'amendment': FinancingAmendmentSerializer(amendment).data,
+            'news_flag_updated': flag is not None,
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='tranche')
+    def tranche(self, request, pk=None):
+        """Record a partial (tranche) closing; the round stays open.
+
+        POST /api/financings/{id}/tranche/
+        {"amount": 1200000, "effective_date": "2026-09-23", "tranche_number": 1,
+         "source_news_flag_id": 1472, "press_release_url": "...", "notes": "..."}
+
+        The final tranche is a closing, not a tranche: send it to
+        /api/closed-financings/create/ with closes_financing_id instead.
+        """
+        from .. import financing_lifecycle as lifecycle
+        from ..models import NewsReleaseFlag
+
+        if not request.user.is_superuser:
+            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+        financing = self.get_object()
+        flag_id = request.data.get('source_news_flag_id')
+        flag = NewsReleaseFlag.objects.filter(id=flag_id).first() if flag_id else None
+        number = request.data.get('tranche_number')
+        try:
+            amendment = lifecycle.record_tranche(
+                financing,
+                amount=request.data.get('amount'),
+                effective_date=request.data.get('effective_date'),
+                user=request.user,
+                tranche_number=int(number) if number not in (None, '') else None,
+                source_flag=flag,
+                press_release_url=request.data.get('press_release_url') or '',
+                notes=request.data.get('notes') or '',
+            )
+        except lifecycle.FinancingError as exc:
+            return Response({'error': 'validation', 'detail': exc.errors}, status=status.HTTP_400_BAD_REQUEST)
+        except (TypeError, ValueError):
+            return Response({'error': 'validation', 'detail': {'tranche_number': 'must be a whole number'}},
+                            status=status.HTTP_400_BAD_REQUEST)
+        financing.refresh_from_db()
+        return Response({
+            'message': 'Tranche recorded; the financing stays open',
+            'financing': FinancingSerializer(financing, context={'request': request}).data,
+            'amendment': FinancingAmendmentSerializer(amendment).data,
+            'news_flag_updated': flag is not None,
+        }, status=status.HTTP_200_OK)
 
     def update(self, request, *args, **kwargs):
         """Update a financing - only superuser or company rep can update"""

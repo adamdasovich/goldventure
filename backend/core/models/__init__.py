@@ -14,6 +14,8 @@ from .mining import (  # noqa: F401
     ResourceEstimate,
     EconomicStudy,
     Financing,
+    FinancingStructure,
+    FinancingAmendment,
     Investor,
     InvestorPosition,
 )
