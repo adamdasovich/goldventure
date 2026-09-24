@@ -9,6 +9,10 @@
  * fields with `is_locked: true`. During the beta every signed-in user is
  * Prospector, so nothing is locked; the UI still renders the locked state
  * from the payload so lifting the beta needs no frontend change.
+ *
+ * Money: every dollar figure is Canadian dollars only. Filings priced in
+ * another currency are counted in rows and units and reported as
+ * `foreign_count`, never added into a CAD total.
  */
 
 export interface InsiderFiling {
@@ -41,6 +45,7 @@ export interface InsiderSide {
   units: string | number | null;
   value: string | number | null;
   insiders: number | null;
+  foreign_count: number | null;
 }
 
 export interface InsiderWindow {
@@ -48,7 +53,12 @@ export interface InsiderWindow {
   sells: InsiderSide;
   net_units: string | number | null;
   net_value: string | number | null;
-  placements: { count: number | null; value: string | number | null; insiders: number | null };
+  placements: {
+    count: number | null;
+    value: string | number | null;
+    insiders: number | null;
+    foreign_count: number | null;
+  };
 }
 
 export interface InsiderSummary {
@@ -59,9 +69,16 @@ export interface InsiderSummary {
 }
 
 export interface CompanyInsiderActivity {
-  company: { id: number; name: string; slug: string; ticker_symbol: string; exchange: string };
+  company: {
+    id: number;
+    name: string;
+    slug: string;
+    ticker_symbol: string;
+    exchange: string;
+  };
   coverage: {
-    status: "pending" | "covered" | "no_data" | "no_symbol" | "error" | "disabled";
+    status:
+      "pending" | "covered" | "no_data" | "no_symbol" | "error" | "disabled";
     tmx_symbol: string;
     last_fetch_at: string | null;
     latest_filing_date: string | null;
@@ -92,6 +109,7 @@ export interface InsiderBoardRow {
   net_value: string | number | null;
   buyers: number | null;
   sellers: number | null;
+  foreign_count: number | null;
   last_transaction_date: string | null;
   is_locked?: boolean;
 }
@@ -101,7 +119,8 @@ export interface InsiderBoard {
   count: number;
   companies_covered: number;
   as_of: string | null;
-  results: InsiderBoardRow[];
+  buyers: InsiderBoardRow[];
+  sellers: InsiderBoardRow[];
   user_tier: string;
   preview_count: number;
   source: { name: string; url: string };
@@ -136,29 +155,37 @@ export function num(v: string | number | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** "C$" for CAD-only data, "US$" for USD-only, "$" when mixed or unknown. */
-export function currencyPrefix(currencies: string[] | undefined): string {
-  if (!currencies || currencies.length === 0) return "$";
-  if (currencies.length === 1 && currencies[0] === "CAD") return "C$";
-  if (currencies.length === 1 && currencies[0] === "USD") return "US$";
-  return "$";
-}
+/** Totals are always Canadian dollars; "C$" is the only prefix they take. */
+export const CAD = "C$";
 
 export function formatMoney(
   v: string | number | null | undefined,
-  prefix = "C$",
+  prefix = CAD,
   compact = true,
 ): string {
   const n = num(v);
   if (n === null) return "—";
   const sign = n < 0 ? "−" : "";
   const abs = Math.abs(n);
-  if (compact && abs >= 1_000_000) return `${sign}${prefix}${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2)}M`;
-  if (compact && abs >= 10_000) return `${sign}${prefix}${(abs / 1_000).toFixed(0)}K`;
-  return `${sign}${prefix}${abs.toLocaleString("en-CA", { maximumFractionDigits: abs < 100 ? 2 : 0 })}`;
+  if (compact && abs >= 1_000_000)
+    return `${sign}${prefix}${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2)}M`;
+  if (compact && abs >= 10_000)
+    return `${sign}${prefix}${(abs / 1_000).toFixed(0)}K`;
+  return `${sign}${prefix}${abs.toLocaleString("en-CA", {
+    maximumFractionDigits: abs < 100 ? 2 : 0,
+  })}`;
 }
 
-export function formatUnits(v: string | number | null | undefined, signed = false): string {
+/** "3 filings in another currency not in the totals", or "" when none. */
+export function foreignNote(count: number | null | undefined): string {
+  if (!count) return "";
+  return `${count} filing${count === 1 ? "" : "s"} in another currency not in the totals`;
+}
+
+export function formatUnits(
+  v: string | number | null | undefined,
+  signed = false,
+): string {
   const n = num(v);
   if (n === null) return "—";
   const s = Math.abs(n).toLocaleString("en-CA", { maximumFractionDigits: 0 });
@@ -166,18 +193,33 @@ export function formatUnits(v: string | number | null | undefined, signed = fals
   return n > 0 ? `+${s}` : n < 0 ? `−${s}` : s;
 }
 
-export function formatPrice(v: string | number | null | undefined, currency?: string | null): string {
+export function formatPrice(
+  v: string | number | null | undefined,
+  currency?: string | null,
+): string {
   const n = num(v);
   if (n === null) return "—";
-  const p = currency === "USD" ? "US$" : "C$";
-  return `${p}${n.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 })}`;
+  const p =
+    currency === "USD"
+      ? "US$"
+      : currency && currency !== "CAD"
+        ? `${currency} `
+        : "C$";
+  return `${p}${n.toLocaleString("en-CA", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: n < 1 ? 4 : 2,
+  })}`;
 }
 
 export function formatDate(v: string | null | undefined): string {
   if (!v) return "—";
   const d = new Date(v.length === 10 ? `${v}T00:00:00` : v);
   if (Number.isNaN(d.getTime())) return v;
-  return d.toLocaleDateString("en-CA", { year: "numeric", month: "short", day: "numeric" });
+  return d.toLocaleDateString("en-CA", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 }
 
 /** "Director of Issuer" -> "Director"; keeps anything unfamiliar as-is. */
@@ -187,6 +229,12 @@ export function shortRelationship(rel: string | null | undefined): string {
     .replace(/ of Issuer$/i, "")
     .replace(/^Senior Officer$/i, "Officer")
     .replace(/^10% Security Holder$/i, "10% holder")
-    .replace(/^Deemed Insider - 6 Months before becoming Insider$/i, "Deemed insider")
-    .replace(/^Director or Senior Officer of 10% Security Holder$/i, "Officer of 10% holder");
+    .replace(
+      /^Deemed Insider - 6 Months before becoming Insider$/i,
+      "Deemed insider",
+    )
+    .replace(
+      /^Director or Senior Officer of 10% Security Holder$/i,
+      "Officer of 10% holder",
+    );
 }

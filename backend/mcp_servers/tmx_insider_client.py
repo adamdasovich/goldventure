@@ -157,9 +157,12 @@ def fetch_insider_transactions(symbol: str, months: int, session: Optional[reque
         raise TMXInsiderError(f'{symbol}: non-JSON response') from exc
     if body.get('errors'):
         raise TMXInsiderError(f"{symbol}: {body['errors'][0].get('message', 'GraphQL error')}")
-    rows = (body.get('data') or {}).get('getInsiderTransactions')
-    if rows is None:
+    data = body.get('data')
+    if not isinstance(data, dict) or 'getInsiderTransactions' not in data:
         raise TMXInsiderError(f'{symbol}: missing getInsiderTransactions in response')
+    # An explicit null is TMX's "no such symbol": a coverage verdict, not a
+    # transport failure.
+    rows = data['getInsiderTransactions'] or []
     return [r for r in rows if isinstance(r, dict)]
 
 
@@ -181,6 +184,13 @@ def _dec(value, places: Optional[int] = None) -> Optional[Decimal]:
             # Beyond the 28-digit context: junk, not a number to store.
             return None
     return d
+
+
+def _int(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _date(value) -> Optional[date]:
@@ -236,6 +246,6 @@ def normalise_row(row: Dict) -> Optional[Dict]:
         'price_currency': (row.get('pricefromcurrency') or '')[:3],
         'market_value': market_value,
         'balance_after': _dec(row.get('amountowned'), 4),
-        'is_amendment': bool(row.get('amendmentnumber')),
+        'is_amendment': _int(row.get('amendmentnumber')) > 0,
         'raw': row,
     }

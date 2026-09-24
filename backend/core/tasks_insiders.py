@@ -140,13 +140,26 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
     """
     from .models import InsiderFiling
 
+    already = bool(state.filings_count or InsiderFiling.objects.filter(company=company).exists())
+    # Covered companies get the short window; every seventh empty refresh in
+    # a row asks for the full history again, against the ticker-derived
+    # symbols, so a renamed or moved issuer is caught without paying the
+    # full window nightly.
+    full_window = (not already or state.status != 'covered'
+                   or (state.consecutive_empty + 1) % 7 == 0)
+    candidates = tmx_symbol_candidates(company.ticker_symbol, company.exchange)
     if state.symbol_override:
         symbols = [state.symbol_override]
-    elif state.status == 'covered' and state.tmx_symbol:
+    elif (state.status == 'covered' and state.tmx_symbol and not full_window
+          and state.tmx_symbol in candidates):
         # The spelling that answered last time; no second guess on a refresh.
         symbols = [state.tmx_symbol]
     else:
-        symbols = tmx_symbol_candidates(company.ticker_symbol, company.exchange)
+        # Current ticker first; the old answer last in case the directory
+        # row is the one that is wrong.
+        symbols = list(candidates)
+        if state.tmx_symbol and state.tmx_symbol not in symbols:
+            symbols.append(state.tmx_symbol)
     state.fetch_attempts += 1
     state.last_fetch_at = now
     if not symbols:
@@ -158,12 +171,6 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
         stats['no_symbol'] += 1
         return 0
 
-    already = bool(state.filings_count or InsiderFiling.objects.filter(company=company).exists())
-    # Covered companies get the short window; every seventh empty refresh in
-    # a row asks for the full history again, so a symbol that quietly moved
-    # is caught without paying the full window nightly.
-    full_window = (not already or state.status != 'covered'
-                   or (state.consecutive_empty + 1) % 7 == 0)
     months = cfg['INITIAL_MONTHS'] if full_window else cfg['REFRESH_MONTHS']
 
     requests_made = 0
@@ -199,13 +206,23 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
     state.last_window_months = months
     if not rows:
         state.consecutive_empty += 1
-        if already:
+        if already and not full_window:
             # A quiet company, not a coverage gap: nothing filed inside the
             # refresh window. Stays covered, keeps its nightly visit.
             state.status = 'covered'
             state.last_result = f"{state.tmx_symbol}: no filings in the last {months} months"
             state.next_fetch_at = now + timedelta(days=cfg['REFRESH_DAYS'])
             stats['covered'] += 1
+            return requests_made
+        if already:
+            # Filings never disappear from SEDI, so a full-window empty
+            # answer for a company that had filings means TMX no longer
+            # knows this symbol: the ticker changed or the listing moved.
+            state.status = 'no_data'
+            state.last_result = (f"previously covered; TMX now returns nothing for "
+                                 f"{' / '.join(symbols)} over {months} months (ticker changed?)")
+            state.next_fetch_at = now + timedelta(days=cfg['NO_DATA_RECHECK_DAYS'])
+            stats['no_data'] += 1
             return requests_made
         state.status = 'no_data'
         state.last_result = f"TMX returned no filings for {' / '.join(symbols)} over {months} months"
@@ -276,12 +293,18 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
                          or InsiderCoverageState(company=company))
             else:
                 state, _ = InsiderCoverageState.objects.get_or_create(company=company)
-            if state.status == 'disabled' and not company_ids:
+            was_disabled = state.status == 'disabled'
+            if was_disabled and not company_ids:
                 continue
             try:
                 made = fetch_company(company, state, cfg, session, dry_run, stats, timezone.now())
                 stats['requests'] += made
                 stats['fetched'] += 1
+                if was_disabled:
+                    # An explicit fetch reads the filings; it does not
+                    # re-enable the nightly visit.
+                    state.status = 'disabled'
+                    state.next_fetch_at = None
             except SoftTimeLimitExceeded:
                 raise
             except Exception as exc:  # noqa: BLE001 - one company must not end the run
@@ -324,22 +347,29 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
 # Read-side helpers (views, reports)
 # ---------------------------------------------------------------------------
 
-SIGNAL_CATEGORIES = ('open_market', 'private')
+# Dollar figures are summed in Canadian dollars only. A filing priced in
+# another currency (a US-listed line of a dual-listed issuer) is counted in
+# the row and unit totals and reported as `foreign_count`, never added to a
+# CAD figure as if it were one. No FX table exists here to convert it.
+CAD = Q(price_currency__in=['CAD', ''])
+SUMMARY_CACHE_SECONDS = 3600
 
 
 def _window_stats(qs) -> Dict:
     """Buys vs sells over a queryset of open-market common-share filings."""
     buys = qs.filter(amount__gt=0)
     sells = qs.filter(amount__lt=0)
-    b = buys.aggregate(n=Count('id'), units=Sum('amount'), value=Sum('market_value'),
-                       insiders=Count('insider_number', distinct=True))
-    s = sells.aggregate(n=Count('id'), units=Sum('amount'), value=Sum('market_value'),
-                        insiders=Count('insider_number', distinct=True))
+    agg = dict(n=Count('id'), units=Sum('amount'), value=Sum('market_value', filter=CAD),
+               foreign=Count('id', filter=~CAD), insiders=Count('insider_number', distinct=True))
+    b = buys.aggregate(**agg)
+    s = sells.aggregate(**agg)
     bu, su = b['units'] or Decimal(0), -(s['units'] or Decimal(0))
     bv, sv = b['value'] or Decimal(0), s['value'] or Decimal(0)
     return {
-        'buys': {'count': b['n'], 'units': bu, 'value': bv, 'insiders': b['insiders']},
-        'sells': {'count': s['n'], 'units': su, 'value': sv, 'insiders': s['insiders']},
+        'buys': {'count': b['n'], 'units': bu, 'value': bv, 'insiders': b['insiders'],
+                 'foreign_count': b['foreign']},
+        'sells': {'count': s['n'], 'units': su, 'value': sv, 'insiders': s['insiders'],
+                  'foreign_count': s['foreign']},
         'net_units': bu - su,
         'net_value': bv - sv,
     }
@@ -352,43 +382,54 @@ def company_insider_summary(company_id: int, today=None) -> Dict:
     Open-market means TMX category 'open_market' on common shares; grants,
     exercises and plan purchases are excluded from the signal on purpose.
     """
-    from .models import InsiderFiling
+    from django.core.cache import cache
+    from .models import InsiderCoverageState, InsiderFiling
     today = today or timezone.localdate()
+    # ~16 queries; the answer only changes when a fetch writes, so it is
+    # cached until the next fetch (key carries last_fetch_at) or tomorrow.
+    fetched_at = (InsiderCoverageState.objects.filter(company_id=company_id)
+                  .values_list('last_fetch_at', flat=True).first())
+    key = f"insider-summary:{company_id}:{today.isoformat()}:{fetched_at.timestamp() if fetched_at else 0}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
     base = InsiderFiling.objects.filter(company_id=company_id)
-    signal = base.filter(category='open_market', security_designation__istartswith='common')
-    placements = base.filter(category='private', amount__gt=0,
-                             security_designation__istartswith='common')
+    signal = base.signal()
+    placements = base.placements()
     windows = {}
     for days in (30, 90, 365):
         since = today - timedelta(days=days)
         w = _window_stats(signal.filter(transaction_date__gte=since))
         p = placements.filter(transaction_date__gte=since).aggregate(
-            n=Count('id'), value=Sum('market_value'), insiders=Count('insider_number', distinct=True))
-        w['placements'] = {'count': p['n'], 'value': p['value'] or Decimal(0), 'insiders': p['insiders']}
+            n=Count('id'), value=Sum('market_value', filter=CAD), foreign=Count('id', filter=~CAD),
+            insiders=Count('insider_number', distinct=True))
+        w['placements'] = {'count': p['n'], 'value': p['value'] or Decimal(0),
+                           'insiders': p['insiders'], 'foreign_count': p['foreign']}
         windows[str(days)] = w
     currencies = sorted(set(base.exclude(price_currency='').values_list('price_currency', flat=True)))
     latest = base.order_by('-transaction_date').values_list('transaction_date', flat=True).first()
-    return {
+    out = {
         'filings_count': base.count(),
         'latest_transaction_date': latest,
         'currencies': currencies,
         'windows': windows,
     }
+    cache.set(key, out, SUMMARY_CACHE_SECONDS)
+    return out
 
 
-def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '') -> List[Dict]:
+def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '') -> Dict[str, List[Dict]]:
     """
     Cross-company board: open-market common-share buying and selling per
-    company over the window. Returns up to `limit` net buyers (biggest
-    first) followed by up to `limit` net sellers (biggest first), so neither
-    end of the table is lost to the other. Filter by exchange before the
-    cut, not after.
+    company over the window. {'buyers': up to `limit` net buyers, biggest
+    first; 'sellers': up to `limit` net sellers, biggest first} — two lists
+    so neither end of the table is lost to the other, and so the tier gate
+    stubs each side separately. Filter by exchange before the cut, not after.
     """
     from .models import InsiderFiling
     since = timezone.localdate() - timedelta(days=days)
-    qs = (InsiderFiling.objects
-          .filter(category='open_market', security_designation__istartswith='common',
-                  transaction_date__gte=since,
+    qs = (InsiderFiling.objects.signal()
+          .filter(transaction_date__gte=since,
                   company__is_active=True, company__is_deleted=False))
     if exchange:
         qs = qs.filter(company__exchange=exchange)
@@ -401,8 +442,9 @@ def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '')
                 sell_count=Count('id', filter=Q(amount__lt=0)),
                 buy_units=Sum('amount', filter=Q(amount__gt=0)),
                 sell_units=Sum('amount', filter=Q(amount__lt=0)),
-                buy_value=Sum('market_value', filter=Q(amount__gt=0)),
-                sell_value=Sum('market_value', filter=Q(amount__lt=0)),
+                buy_value=Sum('market_value', filter=Q(amount__gt=0) & CAD),
+                sell_value=Sum('market_value', filter=Q(amount__lt=0) & CAD),
+                foreign_count=Count('id', filter=~CAD),
                 buyers=Count('insider_number', distinct=True, filter=Q(amount__gt=0)),
                 sellers=Count('insider_number', distinct=True, filter=Q(amount__lt=0)),
                 last_date=Max('transaction_date'),
@@ -423,13 +465,14 @@ def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '')
             'sell_units': -(r['sell_units'] or Decimal(0)),
             'buy_value': bv, 'sell_value': sv, 'net_value': net,
             'buyers': r['buyers'], 'sellers': r['sellers'],
+            'foreign_count': r['foreign_count'],
             'last_transaction_date': r['last_date'],
         })
     buyers = sorted((r for r in out if r['net_value'] >= 0),
                     key=lambda r: (r['net_value'], r['buy_value']), reverse=True)
     sellers = sorted((r for r in out if r['net_value'] < 0),
                      key=lambda r: (r['net_value'], -r['sell_value']))
-    return buyers[:limit] + sellers[:limit]
+    return {'buyers': buyers[:limit], 'sellers': sellers[:limit]}
 
 
 def coverage_report() -> Dict:

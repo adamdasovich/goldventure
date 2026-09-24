@@ -18,7 +18,7 @@ import { BETA_FREE_ACCESS } from "@/lib/beta";
 import {
   CATEGORY_FILTERS,
   WINDOW_OPTIONS,
-  currencyPrefix,
+  foreignNote,
   formatDate,
   formatMoney,
   formatPrice,
@@ -80,7 +80,6 @@ export default function InsiderActivityPanel({
     return () => controller.abort();
   }, [companyId, accessToken, category]);
 
-  const prefix = currencyPrefix(data?.summary.currencies);
   const locked = Boolean(data?.is_locked);
   // Below Prospector only the 30-day window survives; show it whatever is
   // selected, so the teaser counts the backend kept are the ones on screen.
@@ -149,7 +148,7 @@ export default function InsiderActivityPanel({
               main={win ? `${win.buys.count ?? 0}` : "—"}
               sub={
                 win && !locked
-                  ? `${formatMoney(win.buys.value, prefix)} · ${win.buys.insiders ?? 0} insider${(win.buys.insiders ?? 0) === 1 ? "" : "s"}`
+                  ? `${formatMoney(win.buys.value)} · ${win.buys.insiders ?? 0} insider${(win.buys.insiders ?? 0) === 1 ? "" : "s"}`
                   : locked
                     ? "value locked"
                     : ""
@@ -162,7 +161,7 @@ export default function InsiderActivityPanel({
               main={win ? `${win.sells.count ?? 0}` : "—"}
               sub={
                 win && !locked
-                  ? `${formatMoney(win.sells.value, prefix)} · ${win.sells.insiders ?? 0} insider${(win.sells.insiders ?? 0) === 1 ? "" : "s"}`
+                  ? `${formatMoney(win.sells.value)} · ${win.sells.insiders ?? 0} insider${(win.sells.insiders ?? 0) === 1 ? "" : "s"}`
                   : locked
                     ? "value locked"
                     : ""
@@ -174,7 +173,7 @@ export default function InsiderActivityPanel({
               tone={netTone(win?.net_value)}
               main={
                 win && !locked
-                  ? formatMoney(win.net_value, prefix)
+                  ? formatMoney(win.net_value)
                   : locked
                     ? "•••"
                     : "—"
@@ -192,7 +191,7 @@ export default function InsiderActivityPanel({
               main={win ? `${win.placements.count ?? 0}` : "—"}
               sub={
                 win && !locked
-                  ? formatMoney(win.placements.value, prefix)
+                  ? formatMoney(win.placements.value)
                   : locked
                     ? "value locked"
                     : ""
@@ -200,6 +199,23 @@ export default function InsiderActivityPanel({
               hint="Insider participation in private placements"
             />
           </div>
+
+          {win &&
+            !locked &&
+            (win.buys.foreign_count ?? 0) +
+              (win.sells.foreign_count ?? 0) +
+              (win.placements.foreign_count ?? 0) >
+              0 && (
+              <p className="-mt-3 mb-6 text-xs text-amber-300">
+                Dollar totals are Canadian dollars.{" "}
+                {foreignNote(
+                  (win.buys.foreign_count ?? 0) +
+                    (win.sells.foreign_count ?? 0) +
+                    (win.placements.foreign_count ?? 0),
+                )}
+                .
+              </p>
+            )}
 
           {locked && <UnlockBanner lockedRows={lockedRows} />}
 

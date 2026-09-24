@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import InsidersClient from "./InsidersClient";
 
 export const metadata: Metadata = {
-  title: "Insider Buying & Selling | Junior Mining Intelligence",
+  title: "Insider Buying & Selling",
   description:
     "Which junior mining insiders are buying their own stock. Open-market insider purchases and sales from SEDI filings, summed per TSX, TSX-V and CSE company.",
   alternates: { canonical: "/insiders" },

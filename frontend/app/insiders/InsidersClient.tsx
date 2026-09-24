@@ -2,9 +2,10 @@
 
 /**
  * /insiders — who is buying their own stock. Open-market common-share buys
- * and sells per company from SEDI filings (via TMX Money), biggest net buyers
- * first. Prospector feature; the backend stubs rows past the preview to the
- * company identity and this renders them locked. Free during the beta.
+ * and sells per company from SEDI filings (via TMX Money): net buyers and net
+ * sellers, biggest first. Prospector feature; the backend stubs rows past
+ * the preview of each list to the company identity and this renders them
+ * locked in the list they came from. Free during the beta.
  */
 
 import Link from "next/link";
@@ -15,6 +16,7 @@ import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { companyHref } from "@/lib/companyUrl";
 import {
   EXCHANGE_LABELS,
+  foreignNote,
   formatDate,
   formatMoney,
   formatUnits,
@@ -37,6 +39,8 @@ const EXCHANGE_OPTIONS = [
   { key: "tsxv", label: "TSX-V" },
   { key: "cse", label: "CSE" },
 ];
+
+const netOf = (r: InsiderBoardRow) => num(r.net_value) ?? 0;
 
 export default function InsidersClient() {
   const { accessToken, isLoading: authLoading } = useAuth();
@@ -83,16 +87,16 @@ export default function InsidersClient() {
   }, [days, exchange, accessToken, authLoading]);
 
   const locked = Boolean(data?.is_locked);
-  const results = data?.results ?? [];
-  const netOf = (r: InsiderBoardRow) => num(r.net_value) ?? 0;
-  // The API returns net buyers then net sellers; sort each side explicitly
-  // so the display never depends on that order.
-  const buyers = results
-    .filter((r) => r.is_locked || netOf(r) >= 0)
-    .sort((a, b) => netOf(b) - netOf(a));
-  const sellers = results
-    .filter((r) => !r.is_locked && netOf(r) < 0)
-    .sort((a, b) => netOf(a) - netOf(b));
+  // Each list arrives sorted biggest-first with its locked stubs at the end;
+  // sort the unlocked rows explicitly and keep stubs where they are.
+  const order = (rows: InsiderBoardRow[], sign: 1 | -1) =>
+    [...rows].sort((a, b) => {
+      if (a.is_locked || b.is_locked)
+        return Number(!!a.is_locked) - Number(!!b.is_locked);
+      return sign * (netOf(b) - netOf(a));
+    });
+  const buyers = order(data?.buyers ?? [], 1);
+  const sellers = order(data?.sellers ?? [], -1);
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-10">
@@ -169,19 +173,17 @@ export default function InsidersClient() {
             rows={buyers}
             emptyText="No net insider buying in this window."
           />
-          {sellers.length > 0 && (
-            <Section
-              title="Net sellers"
-              tone="text-rose-300"
-              rows={sellers}
-              emptyText=""
-            />
-          )}
+          <Section
+            title="Net sellers"
+            tone="text-rose-300"
+            rows={sellers}
+            emptyText="No net insider selling in this window."
+          />
 
           <p className="text-xs text-slate-500 mt-6">
-            Values are the market value TMX Money reports for each filing, in
-            the filing&apos;s currency (almost always Canadian dollars).
-            Official record:{" "}
+            Dollar figures are Canadian dollars, using the market value TMX
+            Money reports for each filing; filings priced in another currency
+            are counted but not added to the totals. Official record:{" "}
             <a
               href={data.source.url}
               target="_blank"
@@ -274,7 +276,8 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
       </tr>
     );
   }
-  const net = num(r.net_value) ?? 0;
+  const net = netOf(r);
+  const foreign = foreignNote(r.foreign_count);
   return (
     <tr>
       <td className="px-3 py-2">
@@ -286,6 +289,14 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
         </Link>
         {r.ticker_symbol && (
           <span className="ml-2 text-xs text-slate-500">{r.ticker_symbol}</span>
+        )}
+        {foreign && (
+          <span
+            className="ml-2 text-[10px] uppercase text-amber-300"
+            title={foreign}
+          >
+            +{r.foreign_count} non-CAD
+          </span>
         )}
       </td>
       <td className="px-3 py-2 text-slate-400">{market}</td>
@@ -308,7 +319,13 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
         {formatMoney(r.sell_value)}
       </td>
       <td
-        className={`px-3 py-2 text-right font-mono font-semibold ${net > 0 ? "text-emerald-300" : net < 0 ? "text-rose-300" : "text-slate-200"}`}
+        className={`px-3 py-2 text-right font-mono font-semibold ${
+          net > 0
+            ? "text-emerald-300"
+            : net < 0
+              ? "text-rose-300"
+              : "text-slate-200"
+        }`}
       >
         {formatMoney(r.net_value)}
       </td>

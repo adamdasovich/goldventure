@@ -21,8 +21,25 @@ from mcp_servers.tmx_insider_client import CATEGORY_CHOICES
 from .users import Company
 
 
+class InsiderFilingQuerySet(models.QuerySet):
+    """The one definition of what counts as a signal, shared by every reader."""
+
+    def common_shares(self):
+        return self.filter(security_designation__istartswith='common')
+
+    def signal(self):
+        """Open-market trades of common shares: the buys and sells we sum."""
+        return self.filter(category='open_market').common_shares()
+
+    def placements(self):
+        """Insiders taking up a financing (prospectus / exemption / private)."""
+        return self.filter(category='private', amount__gt=0).common_shares()
+
+
 class InsiderFiling(models.Model):
     """One SEDI transaction as reported by TMX Money."""
+
+    objects = InsiderFilingQuerySet.as_manager()
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='insider_filings')
     # Unique per company, not globally: two directory rows that resolve to
@@ -78,10 +95,6 @@ class InsiderFiling(models.Model):
     @property
     def is_acquisition(self) -> bool:
         return self.amount > 0
-
-    @property
-    def is_common_shares(self) -> bool:
-        return self.security_designation.strip().lower().startswith('common')
 
 
 class InsiderCoverageState(models.Model):

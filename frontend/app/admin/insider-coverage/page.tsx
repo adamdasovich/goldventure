@@ -581,7 +581,7 @@ function CoverageTable({
                     variant="ghost"
                     size="sm"
                     onClick={() => onFetch(r)}
-                    disabled={busy !== null}
+                    disabled={busy !== null || r.status === "disabled"}
                   >
                     {busy === r.company_id ? "…" : "Fetch"}
                   </Button>

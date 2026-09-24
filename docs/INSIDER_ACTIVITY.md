@@ -45,8 +45,11 @@ companies are the **coverage list** (below).
 - `amount` is signed (negative = disposition). `market_value` is a magnitude:
   TMX signs it like the amount, the client stores `abs()`, and the summaries
   add values. Falls back to `abs(amount) * unit_price` when TMX gives none.
-- Values are in the filing's currency; almost all CAD. `currencies` in the
-  summary drives the `C$` / `US$` / `$` prefix on the frontend.
+- Dollar totals are **Canadian dollars only**. A filing priced in another
+  currency (a US-listed line of a dual-listed issuer) is counted in rows
+  and units and reported as `foreign_count`, never added to a CAD figure;
+  there is no FX table to convert it. The board returns `buyers` and
+  `sellers` as two lists so the tier gate stubs each side on its own.
 
 ## Gating
 

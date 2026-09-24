@@ -48,10 +48,13 @@ def _locked_windows(windows):
     for days, w in (windows or {}).items():
         if days == '30':
             out[days] = {
-                'buys': {'count': w['buys']['count'], 'units': None, 'value': None, 'insiders': None},
-                'sells': {'count': w['sells']['count'], 'units': None, 'value': None, 'insiders': None},
+                'buys': {'count': w['buys']['count'], 'units': None, 'value': None,
+                         'insiders': None, 'foreign_count': None},
+                'sells': {'count': w['sells']['count'], 'units': None, 'value': None,
+                          'insiders': None, 'foreign_count': None},
                 'net_units': None, 'net_value': None,
-                'placements': {'count': w['placements']['count'], 'value': None, 'insiders': None},
+                'placements': {'count': w['placements']['count'], 'value': None,
+                               'insiders': None, 'foreign_count': None},
             }
         else:
             out[days] = None
@@ -83,7 +86,7 @@ def company_insider_activity(request, company_id):
     if category:
         qs = qs.filter(category=category)
     if request.query_params.get('common') == '1':
-        qs = qs.filter(security_designation__istartswith='common')
+        qs = qs.common_shares()
     limit = _int_param(request.query_params, 'limit', 100, 1, FILINGS_PAGE_MAX)
     filings = list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
 
@@ -106,26 +109,30 @@ def company_insider_activity(request, company_id):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
-@tier_gated(stub=('results',))
+@tier_gated(stub=('buyers', 'sellers'))
 def insider_activity_board(request):
     """
     GET /api/insiders/recent/?days=30&limit=50&exchange=tsxv
-    Open-market common-share buying and selling per company, net buyers first.
+    Open-market common-share buying and selling per company: net buyers and
+    net sellers as two lists, biggest first.
     """
     from core.tasks_insiders import recent_insider_activity
 
     days = _int_param(request.query_params, 'days', 30, 7, 365)
     limit = _int_param(request.query_params, 'limit', 50, 1, 200)
     exchange = (request.query_params.get('exchange') or '').strip().lower()
-    rows = recent_insider_activity(days=days, limit=limit, exchange=exchange)
-    covered = InsiderCoverageState.objects.filter(status='covered').count()
-    latest_run = InsiderFetchRun.objects.filter(status='completed').first()
+    board = recent_insider_activity(days=days, limit=limit, exchange=exchange)
+    covered = (InsiderCoverageState.objects
+               .filter(status='covered', company__is_active=True, company__is_deleted=False)
+               .count())
+    latest_run = InsiderFetchRun.objects.filter(status='completed', dry_run=False).first()
     return Response({
         'days': days,
-        'count': len(rows),
+        'count': len(board['buyers']) + len(board['sellers']),
         'companies_covered': covered,
         'as_of': latest_run.finished_at if latest_run else None,
-        'results': rows,
+        'buyers': board['buyers'],
+        'sellers': board['sellers'],
         'user_tier': resolve_effective_tier(request.user),
         'preview_count': FREE_PREVIEW_COUNT,
         'source': {'name': 'SEDI via TMX Money', 'url': 'https://www.sedi.ca/'},
