@@ -81,6 +81,9 @@ def company_insider_activity(request, company_id):
     entitled = meets_tier(request.user)
     if not entitled:
         summary['windows'] = _locked_windows(summary['windows'])
+        if summary.get('cluster'):
+            # The fact of a cluster is the teaser; the dollars and names are not.
+            summary['cluster'] = {**summary['cluster'], 'value': None, 'names': None}
 
     base = InsiderFiling.objects.filter(company=company)
     qs = base
@@ -115,19 +118,30 @@ def company_insider_activity(request, company_id):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
-@tier_gated(stub=('buyers', 'sellers'))
+@tier_gated(stub=('buyers', 'sellers', 'cluster_buys'))
 def insider_activity_board(request):
     """
     GET /api/insiders/recent/?days=30&limit=50&exchange=tsxv
     Open-market common-share buying and selling per company: net buyers and
     net sellers as two lists, biggest first.
     """
+    from core.insider_signals import cluster_buys, cluster_json
     from core.tasks_insiders import recent_insider_activity
 
     days = int_param(request.query_params, 'days', 30, 7, 365)
     limit = int_param(request.query_params, 'limit', 50, 1, 200)
     exchange = (request.query_params.get('exchange') or '').strip().lower()
     board = recent_insider_activity(days=days, limit=limit, exchange=exchange)
+    # The cluster scan walks every open-market buy in the window in Python;
+    # cached per window and market like the other tools' heavy queries.
+    from django.core.cache import cache
+    cache_key = f"insider_clusters_{days}_{exchange or 'all'}"
+    clusters = cache.get(cache_key)
+    if clusters is None:
+        clusters = [cluster_json(c) for c in cluster_buys(since_days=days)
+                    if not exchange or c['exchange'] == exchange]
+        cache.set(cache_key, clusters, 900)
+    clusters = clusters[:limit]
     covered = (InsiderCoverageState.objects
                .filter(status='covered', company__is_active=True, company__is_deleted=False)
                .count())
@@ -139,6 +153,7 @@ def insider_activity_board(request):
         'as_of': latest_run.finished_at if latest_run else None,
         'buyers': board['buyers'],
         'sellers': board['sellers'],
+        'cluster_buys': clusters,
         'user_tier': resolve_effective_tier(request.user),
         'preview_count': FREE_PREVIEW_COUNT,
         'source': {'name': 'SEDI via TMX Money', 'url': 'https://www.sedi.ca/'},

@@ -44,6 +44,7 @@ interface InsiderItem {
 }
 interface InsiderBlock {
   items: InsiderItem[];
+  cluster?: { insiders: number; filings: number; value: number | null; first_date: string; last_date: string } | null;
   buy_count: number;
   sell_count: number;
   placement_count: number;
@@ -78,6 +79,7 @@ interface Stats {
   insider_buy_count?: number;
   insider_sell_count?: number;
   insider_net_value?: number;
+  insider_cluster_count?: number;
   top_insider_buyer?: { ticker: string; name: string; value: number; buy_count: number } | null;
   active_company_count: number;
   top_gainer: Mover | null;
@@ -345,8 +347,18 @@ function CompanyCard({ company }: { company: CompanyBlock }) {
       {/* financings + documents + insider trades */}
       {(company.financings.length > 0 ||
         company.documents.length > 0 ||
-        (company.insider?.items.length ?? 0) > 0) && (
+        (company.insider?.items.length ?? 0) > 0 ||
+        company.insider?.cluster) && (
         <div className="mt-3 flex flex-wrap gap-2">
+          {company.insider?.cluster && (
+            <span
+              className="text-xs px-2 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 font-medium"
+              title={`${company.insider.cluster.filings} open-market buys between ${company.insider.cluster.first_date} and ${company.insider.cluster.last_date}`}
+            >
+              Cluster buy · {company.insider.cluster.insiders} insiders
+              {company.insider.cluster.value ? ` · ${fmtMoney(company.insider.cluster.value)}` : ""}
+            </span>
+          )}
           {(company.insider?.items ?? []).slice(0, 3).map((t, i) => (
             <span
               key={`i${i}`}
@@ -579,6 +591,14 @@ export default function DailyBriefing() {
               <Stat
                 label={`${briefing.stats.insider_buy_count} insider buy${
                   (briefing.stats.insider_buy_count ?? 0) > 1 ? "s" : ""
+                }`}
+                tone="up"
+              />
+            )}
+            {(briefing.stats.insider_cluster_count ?? 0) > 0 && (
+              <Stat
+                label={`${briefing.stats.insider_cluster_count} cluster buy${
+                  (briefing.stats.insider_cluster_count ?? 0) > 1 ? "s" : ""
                 }`}
                 tone="up"
               />

@@ -291,18 +291,22 @@ def participation_by_financing(financings: Iterable[Financing]) -> Dict[int, Dic
 
 
 def cluster_buys(since_days: int = 30, window_days: int = 10, min_insiders: int = 2,
-                 today: Optional[date] = None) -> List[Dict]:
+                 today: Optional[date] = None, company_ids: Optional[Iterable[int]] = None) -> List[Dict]:
     """
     Companies where `min_insiders` distinct insiders bought on the open
     market within any `window_days` span that ends inside the last
-    `since_days`. Biggest cluster value first.
+    `since_days`. Biggest cluster value first. `company_ids` narrows the
+    scan in the database.
     """
     today = today or timezone.localdate()
     since = today - timedelta(days=since_days + window_days)
     buys = (InsiderFiling.objects.signal()
-            .filter(amount__gt=0, transaction_date__gte=since)
+            .filter(amount__gt=0, transaction_date__gte=since,
+                    company__is_active=True, company__is_deleted=False)
             .select_related('company')
             .order_by('company_id', 'transaction_date'))
+    if company_ids is not None:
+        buys = buys.filter(company_id__in=list(company_ids))
     by_company: Dict[int, List[InsiderFiling]] = defaultdict(list)
     for f in buys:
         by_company[f.company_id].append(f)
@@ -323,6 +327,7 @@ def cluster_buys(since_days: int = 30, window_days: int = 10, min_insiders: int 
                     'company_slug': rows[0].company.slug, 'ticker_symbol': rows[0].company.ticker_symbol,
                     'exchange': rows[0].company.exchange,
                     'insiders': len(people), 'filings': len(span), 'value': value,
+                    'foreign_count': sum(1 for r in span if (r.price_currency or 'CAD') != 'CAD'),
                     'first_date': span[0].transaction_date, 'last_date': span[-1].transaction_date,
                     'names': sorted({r.insider_name for r in span})[:6],
                 }
@@ -330,6 +335,25 @@ def cluster_buys(since_days: int = 30, window_days: int = 10, min_insiders: int 
             out.append(best)
     out.sort(key=lambda r: (r['value'], r['insiders']), reverse=True)
     return out
+
+
+def cluster_json(c: Optional[Dict]) -> Optional[Dict]:
+    if not c:
+        return None
+    out = {k: to_float(v) for k, v in c.items()}
+    out['first_date'] = c['first_date'].isoformat()
+    out['last_date'] = c['last_date'].isoformat()
+    return out
+
+
+def cluster_for_companies(company_ids: Iterable[int], since_days: int = 30, window_days: int = 10,
+                          min_insiders: int = 2, today: Optional[date] = None) -> Dict[int, Dict]:
+    """cluster_buys() restricted to a set of companies, keyed by company id."""
+    ids = set(company_ids)
+    if not ids:
+        return {}
+    return {c['company_id']: c
+            for c in cluster_buys(since_days, window_days, min_insiders, today, company_ids=ids)}
 
 
 def top_movers(start: date, end: date, limit: int = 8) -> Dict[str, List[Dict]]:

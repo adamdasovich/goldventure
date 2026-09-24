@@ -78,6 +78,10 @@ export default function InsiderQuickStat({
     );
     sub = `net insider trades, 90 days · ${(w90?.buys.count ?? 0) + (w90?.sells.count ?? 0)} filing${(w90?.buys.count ?? 0) + (w90?.sells.count ?? 0) === 1 ? "" : "s"}`;
   }
+  const cluster = data?.summary.cluster;
+  if (cluster && data && data.total_filings > 0) {
+    sub = `Cluster buy: ${cluster.insiders} insiders within ten days` + (sub ? ` · ${sub}` : "");
+  }
 
   return (
     <Card variant="glass-card">

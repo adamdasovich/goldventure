@@ -133,6 +133,36 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
         <>
           <CoverageNote data={data} />
 
+          {data.summary.cluster && (
+            <div className="mb-6 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4">
+              <div className="text-xs uppercase tracking-wide text-emerald-300">
+                Cluster buy
+              </div>
+              <div className="text-slate-100 font-medium">
+                {data.summary.cluster.insiders} insiders bought on the open
+                market between {formatDate(data.summary.cluster.first_date)} and{" "}
+                {formatDate(data.summary.cluster.last_date)}
+                {data.summary.cluster.value != null
+                  ? `, ${formatMoney(data.summary.cluster.value)} in total`
+                  : ""}
+                .
+              </div>
+              {data.summary.cluster.names ? (
+                <div className="mt-1 text-xs text-slate-400">
+                  {data.summary.cluster.names.join(" · ")}
+                </div>
+              ) : (
+                <div className="mt-1 text-xs text-slate-500">
+                  Names and dollars are part of Prospector.
+                </div>
+              )}
+              <div className="mt-1 text-xs text-slate-500">
+                Two or more insiders buying within ten days is the most cited
+                insider signal in junior mining.
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
             <Tile
               label="Insider buys"

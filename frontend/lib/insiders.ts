@@ -63,11 +63,29 @@ export interface InsiderWindow {
   };
 }
 
+/** Two or more insiders buying on the open market within ten days. */
+export interface InsiderCluster {
+  company_id: number;
+  company_name: string;
+  company_slug?: string | null;
+  ticker_symbol?: string | null;
+  exchange?: string | null;
+  insiders: number;
+  filings: number;
+  /** Null below Prospector. */
+  value: number | null;
+  first_date: string;
+  last_date: string;
+  /** Null below Prospector. */
+  names: string[] | null;
+}
+
 export interface InsiderSummary {
   filings_count: number;
   latest_transaction_date: string | null;
   currencies: string[];
   windows: Record<string, InsiderWindow | null>;
+  cluster?: InsiderCluster | null;
 }
 
 export interface CompanyInsiderActivity {
@@ -128,6 +146,7 @@ export interface InsiderBoard {
   as_of: string | null;
   buyers: InsiderBoardRow[];
   sellers: InsiderBoardRow[];
+  cluster_buys?: InsiderCluster[];
   user_tier: string;
   preview_count: number;
   source: { name: string; url: string };

@@ -184,6 +184,9 @@ from .investor_tools import (  # noqa: F401
     due_diligence,
     metal_correlation,
 )
+from .insider_placements import (  # noqa: F401
+    insider_placements,
+)
 from .warrant_radar import (  # noqa: F401
     warrant_radar,
 )

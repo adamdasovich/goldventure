@@ -704,6 +704,12 @@ export const toolsAPI = {
       applyTierGate,
     );
   },
+  insiderPlacements: (params: Record<string, string> = {}) => {
+    const q = new URLSearchParams(params).toString();
+    return apiFetch<any>(`/tools/insider-placements/${q ? `?${q}` : ""}`).then(
+      applyTierGate,
+    );
+  },
 };
 
 // Watchlist API (company watchlist powering the dashboard daily briefing)

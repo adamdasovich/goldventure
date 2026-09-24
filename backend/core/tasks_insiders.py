@@ -525,11 +525,16 @@ def company_insider_summary(company_id: int, today=None) -> Dict:
         windows[str(days)] = w
     currencies = sorted(set(base.exclude(price_currency='').values_list('price_currency', flat=True)))
     latest = base.order_by('-transaction_date').values_list('transaction_date', flat=True).first()
+    # Cluster buy: two or more insiders buying within ten days, ending in
+    # the last 30 days. The strongest single insider signal in the sector.
+    from .insider_signals import cluster_for_companies, cluster_json
+    cluster = cluster_json(cluster_for_companies([company_id], today=today).get(company_id))
     out = {
         'filings_count': base.count(),
         'latest_transaction_date': latest,
         'currencies': currencies,
         'windows': windows,
+        'cluster': cluster,
     }
     cache.set(key, out, SUMMARY_CACHE_SECONDS)
     return out

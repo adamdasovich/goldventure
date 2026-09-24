@@ -98,6 +98,17 @@ export const TOOLS: Tool[] = [
     group: "capital",
   },
   {
+    title: "Insider Placement Tracker",
+    slug: "insider-placements",
+    description:
+      "Which financings the insiders put their own money into, and how much of each round they took, from the SEDI filings they must make when they buy into a placement.",
+    href: "/investor-tools/insider-placements",
+    badge: "Capital Structure",
+    icon: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z",
+    available: true,
+    group: "capital",
+  },
+  {
     title: "Dilution Tracker",
     slug: "dilution-tracker",
     description:

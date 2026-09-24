@@ -57,7 +57,7 @@ FREE_WINDOW_SIZE = 30
 # A redacted row keeps only enough to identify its subject. Every other field
 # is nulled out, so the shape stays stable for the frontend.
 IDENTITY_FIELDS = frozenset({
-    'id', 'slug', 'name', 'title', 'symbol', 'ticker', 'exchange',
+    'id', 'financing_id', 'slug', 'name', 'title', 'symbol', 'ticker', 'exchange',
     'ticker_symbol', 'company_id', 'company_slug', 'company_name',
     'company_ticker', 'company_exchange',
 })

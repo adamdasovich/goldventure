@@ -96,6 +96,18 @@ companies (`net_by_company`, `filings_in_window`, `participation_by_financing`,
 | Assistant | `insiders_company_summary`, `insiders_recent_buying`, `insiders_search_insider` | `mcp_servers/insiders_tools.py`, registry prefix `insiders_` |
 | Guides | Newsletter guide links the SEDI mention to `/insiders` | |
 
+**Cluster buys** (`cluster_buys` / `cluster_for_companies`): two or more
+distinct insiders buying on the open market within ten days, ending inside
+the window. Shown as a callout on the profile Insiders tab, a section on
+`/insiders` (cached 15 min per window and market), a chip and headline lead
+in the daily briefing, and a line in the weekly report. Below Prospector the
+fact of a cluster is visible; dollars and names are not.
+
+**Insider Placement Tracker** (`/investor-tools/insider-placements`,
+`GET /api/tools/insider-placements/`): every round announced in the window
+with the insider take-up matched to it, filterable by market and minimum
+insider share; cached 15 min per filter set.
+
 Placement take-up matches an insider's placement filing to a round by company,
 a date window (a week before the announcement to 45 days after the closing,
 capped at ~6 months) and, when both prices are known, a price within 15% of

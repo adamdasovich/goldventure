@@ -92,9 +92,17 @@ def _build_headline(blocks, stats, company_count):
 
     parts = []
 
-    # Insiders paying market price with their own cash lead everything.
+    # Insiders paying market price with their own cash lead everything; a
+    # cluster of them beats a single buyer.
+    cluster = stats.get('top_cluster')
     buyer = stats.get('top_insider_buyer')
-    if buyer:
+    if cluster:
+        amount = f" (C${cluster['value']:,.0f})" if cluster.get('value') else ''
+        parts.append(
+            f"{cluster['insiders']} insiders at {cluster['ticker']} bought on the open market "
+            f"within days of each other{amount}."
+        )
+    elif buyer:
         parts.append(
             f"Insiders at {buyer['ticker']} were net buyers of C${buyer['value']:,.0f} "
             f"of stock on the open market this week."
@@ -172,6 +180,11 @@ def _generate_ai_briefing(blocks, stats, company_count):
         buyer = stats.get('top_insider_buyer')
         if buyer:
             facts.append(f"Biggest net insider buying: {buyer['ticker']} (C${buyer['value']:,.0f} net).")
+    cluster = stats.get('top_cluster')
+    if cluster:
+        amount = f", C${cluster['value']:,.0f} in total" if cluster.get('value') else ''
+        facts.append(f"Cluster buy: {cluster['insiders']} insiders at {cluster['ticker']} bought within "
+                     f"ten days of each other{amount}.")
     headlines = []
     for c in blocks:
         for n in c['news']:
@@ -291,11 +304,19 @@ def build_briefing(user):
 
     # Insider filings for the whole watchlist in one query: open-market
     # trades and placement take-up inside the window (SEDI via TMX Money).
-    from ..insider_signals import filing_json, filings_in_window
+    from ..insider_signals import cluster_for_companies, cluster_json, filing_json, filings_in_window
     window_start = timezone.localdate() - timedelta(days=BRIEFING_WINDOW_DAYS)
     insider_by_company = filings_in_window(
         [c.id for c in companies], window_start, timezone.localdate(), per_company=6,
     )
+    # Cluster buys (two or more insiders within ten days) whose last buy is
+    # inside the briefing window; the scan itself looks back window+10 days
+    # so a cluster straddling the window edge is still caught.
+    clusters_by_company = cluster_for_companies([c.id for c in companies], since_days=BRIEFING_WINDOW_DAYS)
+    # Names and dollars are Prospector data on the profile; the briefing
+    # keeps the same line.
+    from ..entitlements import meets_tier
+    entitled = meets_tier(user)
 
     for company in companies:
         # --- price move over the window ---
@@ -355,8 +376,17 @@ def build_briefing(user):
         insider_sells = [r for r in insider_rows if not r['is_buy'] and r['category'] == 'open_market']
         insider_placements = [r for r in insider_rows if r['category'] == 'private']
         cad = lambda rows: float(sum((r['value'] or 0) for r in rows if r['currency'] == 'CAD'))  # noqa: E731
+        cluster = cluster_json(clusters_by_company.get(company.id))
+        if cluster:
+            # A cluster of foreign-currency buys has no CAD figure to show.
+            if not cluster['value']:
+                cluster['value'] = None
+            if not entitled:
+                cluster['value'] = None
+                cluster['names'] = None
         insider = {
             'items': [filing_json(r) for r in insider_rows[:4]],
+            'cluster': cluster,
             'buy_count': len(insider_buys),
             'sell_count': len(insider_sells),
             'placement_count': len(insider_placements),
@@ -367,7 +397,7 @@ def build_briefing(user):
 
         move = price['change_pct'] if price and price['change_pct'] is not None else 0.0
         has_activity = bool(
-            news_items or financing_items or document_items or insider_rows
+            news_items or financing_items or document_items or insider_rows or cluster
             or abs(move) >= NOTABLE_MOVE_PCT
         )
 
@@ -381,6 +411,7 @@ def build_briefing(user):
             + len(insider_buys) * 4
             + len(insider_placements) * 3
             + len(insider_sells) * 2
+            + (8 if cluster else 0)
             + min(abs(move), 30)
         )
 
@@ -432,6 +463,15 @@ def build_briefing(user):
         'insider_buy_count': sum(b['insider']['buy_count'] for b in blocks),
         'insider_sell_count': sum(b['insider']['sell_count'] for b in blocks),
         'insider_net_value': round(sum(b['insider']['net_value'] for b in blocks), 2),
+        'insider_cluster_count': sum(1 for b in blocks if b['insider'].get('cluster')),
+        'top_cluster': next(
+            ({'ticker': b['ticker'], 'name': b['name'],
+              **{k: v for k, v in b['insider']['cluster'].items() if k != 'names'}}
+             for b in sorted(blocks, key=lambda x: (x['insider'].get('cluster') or {}).get('value') or 0,
+                             reverse=True)
+             if b['insider'].get('cluster')),
+            None,
+        ),
         # The biggest NET buyer: a company whose insiders also dumped stock
         # is not the one to lead the headline with.
         'top_insider_buyer': next(

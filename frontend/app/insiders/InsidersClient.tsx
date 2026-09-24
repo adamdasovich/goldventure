@@ -23,6 +23,7 @@ import {
   num,
   type InsiderBoard,
   type InsiderBoardRow,
+  type InsiderCluster,
 } from "@/lib/insiders";
 
 const DAY_OPTIONS = [
@@ -167,6 +168,60 @@ export default function InsidersClient() {
               }
               body="Every company's buys, sells and net insider dollars, plus the filing-level detail on each profile."
             />
+          )}
+
+          {(data.cluster_buys?.length ?? 0) > 0 && (
+            <section className="mb-10">
+              <h2 className="text-xl font-semibold mb-1 text-emerald-300">
+                Cluster buys
+              </h2>
+              <p className="text-xs text-slate-500 mb-3">
+                Two or more insiders buying on the open market within ten days
+                of each other, the most cited insider signal in the sector.
+              </p>
+              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {(data.cluster_buys ?? []).map((c) =>
+                  (c as InsiderCluster & { is_locked?: boolean }).is_locked ? (
+                    <div
+                      key={c.company_id}
+                      className="rounded-lg border border-slate-700 bg-slate-800/30 p-4 opacity-70"
+                    >
+                      <Link
+                        href={companyHref({ id: c.company_id, slug: c.company_slug, name: c.company_name })}
+                        className="text-slate-200 hover:text-gold-300 font-medium"
+                      >
+                        {c.company_name}
+                      </Link>
+                      <div className="mt-2 h-3 w-32 rounded bg-slate-700/70" />
+                    </div>
+                  ) : (
+                    <div
+                      key={c.company_id}
+                      className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4"
+                    >
+                      <Link
+                        href={`${companyHref({ id: c.company_id, slug: c.company_slug, name: c.company_name })}?tab=insiders`}
+                        className="text-slate-100 hover:text-gold-300 font-medium"
+                      >
+                        {c.company_name}
+                      </Link>
+                      {c.ticker_symbol && (
+                        <span className="ml-2 text-xs text-slate-500">{c.ticker_symbol}</span>
+                      )}
+                      <div className="mt-1 text-sm text-emerald-300">
+                        {c.insiders} insiders · {c.filings} buys · {formatMoney(c.value)}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {formatDate(c.first_date)} – {formatDate(c.last_date)}
+                      </div>
+                      {c.names && (
+                        <div className="mt-1 text-xs text-slate-400">{c.names.join(" · ")}</div>
+                      )}
+                    </div>
+                  ),
+                )}
+              </div>
+            </section>
           )}
 
           <Section

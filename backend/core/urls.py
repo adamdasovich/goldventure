@@ -116,6 +116,7 @@ urlpatterns = [
     path('tools/due-diligence/', views.due_diligence, name='due_diligence'),
     path('tools/metal-correlation/', views.metal_correlation, name='metal_correlation'),
     path('tools/warrant-radar/', views.warrant_radar, name='warrant_radar'),
+    path('tools/insider-placements/', views.insider_placements, name='insider_placements'),
     path('tools/liquidity-screener/', views.liquidity_screener, name='liquidity_screener'),
     path('tools/signal-to-noise/', views.signal_to_noise, name='signal_to_noise'),
 
