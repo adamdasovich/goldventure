@@ -207,7 +207,8 @@ export function emptyTerms(kind: StructureKind): StructureTerms {
     amount: "",
     price: "",
     securities_count: "",
-    warrants_per_unit: KIND_INFO[kind].units ? "1" : "",
+    // Left blank on purpose: the reviewer picks the ratio the release states.
+    warrants_per_unit: "",
     warrant_strike_price: "",
     warrant_expiry_date: "",
   };
@@ -426,11 +427,9 @@ export function extractedToTerms(s: ExtractedStructure): StructureTerms {
     securities_count: s.securities_count
       ? formatApiAmount(s.securities_count)
       : "",
-    warrants_per_unit: units
-      ? s.warrants_per_unit
-        ? trimZeros(s.warrants_per_unit)
-        : "1"
-      : "",
+    // No default: an unstated ratio stays blank and the form insists on it.
+    warrants_per_unit:
+      units && s.warrants_per_unit ? trimZeros(s.warrants_per_unit) : "",
     warrant_strike_price:
       units && s.warrant_strike_price ? trimZeros(s.warrant_strike_price) : "",
     warrant_expiry_date:

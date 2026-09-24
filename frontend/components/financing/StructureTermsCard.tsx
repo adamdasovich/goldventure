@@ -148,6 +148,9 @@ export function StructureTermsCard({
               onChange={(e) => set({ warrants_per_unit: e.target.value })}
               className={`${cls} disabled:opacity-60`}
             >
+              {/* No default: a unit's warrant ratio is a term the release
+                  states, and a wrong one double-counts overhang. */}
+              <option value="">Choose…</option>
               {WARRANT_RATIOS.map((r) => (
                 <option key={r.value} value={r.value}>
                   {r.label}

@@ -245,12 +245,15 @@ export function FinancingWizard({
       if (cancelled) return;
 
       // Which open round, if any, does this release continue?
+      // Announce mode continues a round only for an upsize; close mode for
+      // a tranche or the final closing. A closing release opened with
+      // "Create Financing" must not become an upsize.
       const continues =
         rows.length > 0 &&
         (ext
-          ? ext.stage === "upsize" ||
-            ext.stage === "tranche_closing" ||
-            ext.stage === "final_closing"
+          ? isClose
+            ? ext.stage === "tranche_closing" || ext.stage === "final_closing"
+            : ext.stage === "upsize"
           : looksLikeUpdate);
       if (continues) applyTarget(rows[0], ext);
       if (ext)
@@ -451,6 +454,10 @@ export function FinancingWizard({
       for (const t of selectedTerms) {
         const info = KIND_INFO[t.kind];
         if (!parseAmount(t.amount)) return `${info.label}: enter the amount.`;
+        // Units always carry warrants: the ratio and the exercise price are
+        // terms of the security, never defaults.
+        if (info.units && !t.warrants_per_unit)
+          return `${info.label}: choose the warrants per unit.`;
         if (info.units && !t.warrant_strike_price)
           return `${info.label}: enter the warrant exercise price.`;
       }

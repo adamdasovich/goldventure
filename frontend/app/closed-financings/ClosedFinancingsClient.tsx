@@ -348,7 +348,7 @@ export default function ClosedFinancingsClient() {
     { value: "", label: "All Types" },
     { value: "private_placement", label: "Private Placement" },
     { value: "bought_deal", label: "Bought Deal" },
-    { value: "flow_through", label: "Flow-Through" },
+    // flow_through is a structure kind since migration 0085, not a type
     { value: "rights_offering", label: "Rights Offering" },
     { value: "warrant_exercise", label: "Warrant Exercise" },
     { value: "debt", label: "Debt Financing" },

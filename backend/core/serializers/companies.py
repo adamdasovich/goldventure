@@ -289,39 +289,34 @@ class FinancingSerializer(serializers.ModelSerializer):
             self._lifecycle_error(exc)
 
     def update(self, instance, validated_data):
+        from django.db import transaction
         from .. import financing_lifecycle as lifecycle
 
         raw_structures = validated_data.pop('structures', None)
         validated_data.pop('source_news_flag_id', None)
         validated_data.pop('company', None)
         try:
-            fields = lifecycle.coerce_fields(validated_data)
-            for name, value in fields.items():
-                setattr(instance, name, value)
-            if 'status' in validated_data:
-                instance.status = validated_data['status']
-            structures = (
-                lifecycle.parse_structures(raw_structures)
-                if raw_structures is not None
-                else [
-                    lifecycle.StructureInput(
-                        kind=s.kind, amount=s.amount, price=s.price,
-                        securities_count=s.securities_count,
-                        warrants_per_unit=s.warrants_per_unit,
-                        warrant_strike_price=s.warrant_strike_price,
-                        warrant_expiry_date=s.warrant_expiry_date,
-                        sort_order=s.sort_order,
-                    )
-                    for s in instance.structures.all()
-                ]
-            )
-            lifecycle.validate(
-                instance.financing_type, structures, instance.amount_raised_usd,
-                instance.is_life, instance.announced_date, instance.closing_date,
-            )
-            instance.save()
-            if raw_structures is not None:
-                lifecycle._write_structures(instance, structures)
+            with transaction.atomic():
+                fields = lifecycle.coerce_fields(validated_data)
+                for name, value in fields.items():
+                    setattr(instance, name, value)
+                if 'status' in validated_data:
+                    instance.status = validated_data['status']
+                if raw_structures is not None:
+                    structures = lifecycle.parse_structures(raw_structures)
+                else:
+                    structures = lifecycle.structures_as_inputs(instance)
+                    if 'amount_raised_usd' in fields:
+                        # An amount change without structures: one structure
+                        # follows it, several must be sent explicitly.
+                        structures = lifecycle.refit_structures(structures, instance.amount_raised_usd)
+                lifecycle.validate(
+                    instance.financing_type, structures, instance.amount_raised_usd,
+                    instance.is_life, instance.announced_date, instance.closing_date,
+                )
+                instance.save()
+                if structures or raw_structures is not None:
+                    lifecycle._write_structures(instance, structures)
             return instance
         except Exception as exc:
             self._lifecycle_error(exc)

@@ -392,7 +392,19 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
             }, status=status.HTTP_200_OK)
 
         except lifecycle.FinancingError as exc:
-            return Response({'error': 'validation', 'detail': exc.errors}, status=status.HTTP_400_BAD_REQUEST)
+            # This button supplies a date only; if the round's announced
+            # terms do not pass (a unit structure with no warrant terms on
+            # a row that predates 0085, a closing date before the
+            # announcement) the reviewer has to enter the terms, and the
+            # full form is where that happens.
+            problems = '; '.join(f'{k}: {v}' for k, v in exc.errors.items())
+            return Response({
+                'error': (
+                    f'This round cannot be closed with a date alone ({problems}). '
+                    'Use "+ Add Closed Financing" on the closing release to enter the closing terms.'
+                ),
+                'detail': exc.errors,
+            }, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             logger.error(f"Error closing financing for flag {flag.id}: {str(e)}")
             return Response(

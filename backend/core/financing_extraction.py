@@ -164,30 +164,64 @@ class ExtractionError(RuntimeError):
 # release text
 # ---------------------------------------------------------------------------
 
+FETCH_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.5',
+}
+MAX_REDIRECTS = 5
+
+
 def fetch_release_text(url: str) -> str:
-    """Fetch a release page and reduce it to readable text. SSRF-checked."""
-    from .security_utils import is_safe_url
+    """Fetch a release page and reduce it to readable text.
+
+    Redirects are followed by hand so each hop passes the SSRF check
+    (validate_redirect_url), the same way mcp_servers/news_content_processor
+    fetches articles: a public URL that 302s to a private host must not be
+    read. The body goes to BeautifulSoup as bytes so the charset comes from
+    the document, not from requests' Latin-1 default for HTML without one.
+    """
+    from urllib.parse import urljoin
+    from .security_utils import is_safe_url, validate_redirect_url
 
     ok, reason = is_safe_url(url)
     if not ok:
         raise ExtractionError(f'Refusing to fetch {url}: {reason}')
 
-    resp = requests.get(
-        url, timeout=FETCH_TIMEOUT, stream=True, allow_redirects=True,
-        headers={'User-Agent': 'Mozilla/5.0 (compatible; JuniorMiningIntelligence/1.0; +https://juniorminingintelligence.com)'},
-    )
-    resp.raise_for_status()
-    chunks, size = [], 0
-    for chunk in resp.iter_content(65536):
-        chunks.append(chunk)
-        size += len(chunk)
-        if size > FETCH_MAX_BYTES:
-            break
-    html = b''.join(chunks).decode(resp.encoding or 'utf-8', errors='replace')
-    return html_to_text(html)
+    resp = None
+    try:
+        resp = requests.get(url, headers=FETCH_HEADERS, timeout=FETCH_TIMEOUT,
+                            allow_redirects=False, stream=True)
+        current = url
+        hops = 0
+        while resp.is_redirect and hops < MAX_REDIRECTS:
+            location = resp.headers.get('Location')
+            if not location:
+                break
+            location = urljoin(current, location)
+            ok, reason = validate_redirect_url(current, location)
+            if not ok:
+                raise ExtractionError(f'Refusing redirect to {location}: {reason}')
+            resp.close()
+            resp = requests.get(location, headers=FETCH_HEADERS, timeout=FETCH_TIMEOUT,
+                                allow_redirects=False, stream=True)
+            current = location
+            hops += 1
+        resp.raise_for_status()
+        chunks, size = [], 0
+        for chunk in resp.iter_content(65536):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > FETCH_MAX_BYTES:
+                break
+        return html_to_text(b''.join(chunks))
+    finally:
+        if resp is not None:
+            resp.close()
 
 
-def html_to_text(html: str) -> str:
+def html_to_text(html) -> str:
+    """`html` may be bytes (preferred: bs4 reads the declared charset) or str."""
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, 'html.parser')
@@ -318,6 +352,9 @@ def normalise(raw: dict, release_date: Optional[date] = None) -> dict:
         seen.add(kind)
         amount = _num(s.get('amount'))
         price = _num(s.get('price'))
+        if price is not None and price <= 0:
+            # "0" is how the model sometimes says "not stated"; it is never a price.
+            price = None
         count = s.get('securities_count')
         count = int(count) if isinstance(count, (int, float)) and count > 0 else None
         if count is None and amount and price:
@@ -337,6 +374,12 @@ def normalise(raw: dict, release_date: Optional[date] = None) -> dict:
             base = closing_date or announced_date
             if base:
                 expiry = _add_months(datetime.strptime(base, '%Y-%m-%d').date(), months).isoformat()
+        # Units always carry warrants, and both the ratio and the exercise
+        # price are terms of the security: never defaulted, only reported.
+        ratio = _num(s.get('warrants_per_unit')) if is_units else None
+        if is_units and not ratio:
+            ratio = None
+            warnings.append(f'{kind}: warrants per unit not stated')
         if is_units and not _num(s.get('warrant_strike_price')):
             warnings.append(f'{kind}: warrant exercise price not stated')
         if price is None:
@@ -346,7 +389,7 @@ def normalise(raw: dict, release_date: Optional[date] = None) -> dict:
             'amount': _money(amount),
             'price': f'{price}' if price is not None else None,
             'securities_count': count,
-            'warrants_per_unit': f'{_num(s.get("warrants_per_unit"))}' if is_units and _num(s.get('warrants_per_unit')) else ('1' if is_units else None),
+            'warrants_per_unit': f'{ratio}' if ratio else None,
             'warrant_strike_price': f'{_num(s.get("warrant_strike_price"))}' if is_units and _num(s.get('warrant_strike_price')) else None,
             'warrant_expiry_date': expiry if is_units else None,
         })

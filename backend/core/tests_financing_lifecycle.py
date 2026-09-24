@@ -445,3 +445,108 @@ class ExtractionNormaliseTests(TestCase):
         self.assertEqual(_add_months(date(2026, 1, 31), 1), date(2026, 2, 28))
         self.assertEqual(_add_months(date(2026, 9, 24), 24), date(2028, 9, 24))
         self.assertEqual(_add_months(date(2026, 11, 30), 3), date(2027, 2, 28))
+
+
+class ReviewFixTests(LifecycleBase):
+    """Cases from the 2026-09-24 code review."""
+
+    def test_untracked_close_defaults_announced_date_from_explicit_none(self):
+        f, _, _ = lifecycle.close(
+            None, self.company,
+            {'financing_type': 'private_placement', 'amount_raised_usd': '500000',
+             'closing_date': date(2026, 9, 24), 'announced_date': None},
+            [S('wc_shares', 500000, '0.05')], self.user,
+        )
+        self.assertEqual(f.announced_date, date(2026, 9, 24))
+
+    def test_amount_patch_refits_single_structure(self):
+        f = self.announce('1000000')
+        client = APIClient()
+        client.force_authenticate(self.user)
+        r = client.patch(f'/api/financings/{f.id}/', {'amount_raised_usd': '1500000'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        s = f.structures.get()
+        self.assertEqual(s.amount, Decimal('1500000'))
+        self.assertEqual(s.securities_count, 15000000)
+        f.refresh_from_db()
+        self.assertEqual(f.shares_issued, 15000000)
+        # And the date-only close still works afterwards.
+        closed, _, _ = lifecycle.close(f, self.company, {'closing_date': date(2026, 9, 24)}, None, self.user)
+        self.assertEqual(closed.amount_raised_usd, Decimal('1500000'))
+
+    def test_amount_patch_on_multi_structure_round_is_refused(self):
+        f = self.announce('1000000', [S('wc_units', 600000, '0.10', **UNITS), S('ft_shares', 400000, '0.125')])
+        client = APIClient()
+        client.force_authenticate(self.user)
+        r = client.patch(f'/api/financings/{f.id}/', {'amount_raised_usd': '1500000'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('structures', r.data)
+        f.refresh_from_db()
+        self.assertEqual(f.amount_raised_usd, Decimal('1000000'))  # nothing written
+        r = client.patch(f'/api/closed-financings/{f.id}/update/', {'amount_raised_usd': '1500000'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        f.refresh_from_db()
+        self.assertEqual(f.amount_raised_usd, Decimal('1000000'))
+
+    def test_edit_endpoint_amount_change_refits_single_structure(self):
+        f = self.announce('1000000')
+        client = APIClient()
+        client.force_authenticate(self.user)
+        r = client.patch(f'/api/closed-financings/{f.id}/update/', {'amount_raised_usd': '800000'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(f.structures.get().amount, Decimal('800000'))
+
+    def test_quick_close_error_names_the_full_form(self):
+        f = self.announce('1000000')
+        # Corrupt the announced terms the way a pre-0085 row could be.
+        f.structures.update(warrant_strike_price=None)
+        flag = self.flag('Test Corp Announces Private Placement')
+        flag.mark_as_financing(self.user, f)
+        client = APIClient()
+        client.force_authenticate(self.user)
+        r = client.post(f'/api/news-flags/{flag.id}/close-financing/', {'closing_date': '2026-09-24'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('Add Closed Financing', r.data['error'])
+        f.refresh_from_db()
+        self.assertFalse(f.is_closed)
+
+
+class ExtractionReviewFixTests(TestCase):
+    def _raw(self, **over):
+        raw = {
+            'stage': 'announcement', 'financing_type': 'private_placement', 'is_life': False,
+            'currency': 'CAD', 'total_amount': 2500000,
+            'structures': [{'kind': 'wc_units', 'amount': None, 'price': 0, 'securities_count': None,
+                            'warrants_per_unit': None, 'warrant_strike_price': None,
+                            'warrant_expiry_date': '', 'warrant_term_months': None}],
+            'announced_date': '', 'closing_date': '', 'lead_agent': '', 'use_of_proceeds': '',
+            'upsize_previous_amount': None,
+            'tranche': {'number': None, 'is_final': False, 'amount_this_tranche': None,
+                        'amount_to_date': None, 'more_to_come': False},
+            'confidence': 0.5, 'notes': '',
+        }
+        raw.update(over)
+        return raw
+
+    def test_zero_price_is_not_a_price_and_does_not_divide(self):
+        from core.financing_extraction import normalise
+        t = normalise(self._raw(), date(2026, 9, 24))
+        s = t['structures'][0]
+        self.assertIsNone(s['price'])
+        self.assertEqual(s['amount'], '2500000.00')  # single structure follows the total
+        self.assertIsNone(s['securities_count'])
+        self.assertIn('wc_units: price not stated', t['warnings'])
+
+    def test_missing_warrant_ratio_is_a_warning_not_a_default(self):
+        from core.financing_extraction import normalise
+        t = normalise(self._raw(), date(2026, 9, 24))
+        s = t['structures'][0]
+        self.assertIsNone(s['warrants_per_unit'])
+        self.assertIn('wc_units: warrants per unit not stated', t['warnings'])
+        self.assertIn('wc_units: warrant exercise price not stated', t['warnings'])
+
+    def test_html_bytes_decoded_from_declared_charset(self):
+        from core.financing_extraction import html_to_text
+        html = '<html><head><meta charset="utf-8"></head><body><p>one-half (½) warrant – C$2.5 million</p></body></html>'.encode('utf-8')
+        self.assertIn('½', html_to_text(html))
+        self.assertIn('–', html_to_text(html))

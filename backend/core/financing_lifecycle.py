@@ -232,6 +232,46 @@ def _write_structures(financing: Financing, structures: list[StructureInput]) ->
     financing.sync_legacy_columns(save=True)
 
 
+def structures_as_inputs(financing: Financing) -> list[StructureInput]:
+    """The round's stored structures as inputs, for re-validation."""
+    return [
+        StructureInput(
+            kind=s.kind, amount=s.amount, price=s.price,
+            securities_count=s.securities_count,
+            warrants_per_unit=s.warrants_per_unit,
+            warrant_strike_price=s.warrant_strike_price,
+            warrant_expiry_date=s.warrant_expiry_date,
+            sort_order=s.sort_order,
+        )
+        for s in financing.structures.order_by('sort_order', 'id')
+    ]
+
+
+def refit_structures(structures: list[StructureInput], amount: Decimal) -> list[StructureInput]:
+    """Make the structures agree with a new headline amount when the caller
+    sent no structures of its own (the edit modals, a PATCH of the amount).
+
+    One structure follows the total, its count re-derived from its price.
+    Several cannot be split by guessing, so the caller must send them; the
+    error says so instead of the bare sum mismatch.
+    """
+    if len(structures) == 1:
+        s = structures[0]
+        s.amount = amount
+        if s.price:
+            s.securities_count = int(amount / s.price)
+    elif len(structures) > 1:
+        total = sum(s.amount for s in structures)
+        if abs(total - amount) > SUM_TOLERANCE:
+            raise FinancingError({
+                'structures': (
+                    f'this round sells {len(structures)} structures adding to {total:,.2f}; '
+                    f'to change the total to {amount:,.2f} send each structure\'s new amount'
+                ),
+            })
+    return structures
+
+
 def _link_flag(flag: Optional[NewsReleaseFlag], financing: Financing, user, note: str) -> None:
     """Point the flag and the round at each other. Idempotent.
 
@@ -504,22 +544,7 @@ def close(financing: Optional[Financing], company, fields: dict,
         financing.amount_raised_usd = amount
 
         if structures is None:
-            structures = [
-                StructureInput(
-                    kind=s.kind, amount=s.amount, price=s.price,
-                    securities_count=s.securities_count,
-                    warrants_per_unit=s.warrants_per_unit,
-                    warrant_strike_price=s.warrant_strike_price,
-                    warrant_expiry_date=s.warrant_expiry_date,
-                    sort_order=s.sort_order,
-                )
-                for s in financing.structures.all()
-            ]
-            # One structure follows the closed total, as in record_upsize.
-            if len(structures) == 1:
-                structures[0].amount = amount
-                if structures[0].price:
-                    structures[0].securities_count = int(amount / structures[0].price)
+            structures = refit_structures(structures_as_inputs(financing), amount)
         validate(
             financing.financing_type, structures, amount, financing.is_life,
             financing.announced_date, financing.closing_date,
@@ -550,7 +575,11 @@ def close(financing: Optional[Financing], company, fields: dict,
         if structures is None:
             structures = []
         fields = dict(fields)
-        fields.setdefault('announced_date', closing_date)
+        # coerce_fields leaves an explicit None under the key, so setdefault
+        # would not fill it; a closed row with no announcement date is dated
+        # by its closing.
+        if not fields.get('announced_date'):
+            fields['announced_date'] = closing_date
         financing = announce(company, fields, structures, user, source_flag, status='closed')
         comparison = {'announced': None, 'closed': snapshot(financing)}
 

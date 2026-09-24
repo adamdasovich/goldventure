@@ -436,22 +436,34 @@ def update_closed_financing(request, financing_id):
                 financing.closed_by = None
             financing.is_closed = now_closed
 
-        financing.save()
-
         # Structures, when sent, replace the round's structures and refresh
         # the flat per-share columns. The edit modals on the two public
-        # pages still send the flat columns only; those are kept as sent.
-        if 'structures' in request.data and request.data['structures'] is not None:
-            from core import financing_lifecycle as lifecycle
-            try:
+        # pages send the flat columns only: then an amount change is carried
+        # into a single structure, and a multi-structure round refuses it
+        # (the modal cannot say how the new total splits). Decided before
+        # the save so a refusal leaves the row untouched.
+        from core import financing_lifecycle as lifecycle
+        from django.db import transaction
+        structures = None
+        try:
+            if request.data.get('structures') is not None:
                 structures = lifecycle.parse_structures(request.data['structures'])
+            elif 'amount_raised_usd' in request.data:
+                structures = lifecycle.refit_structures(
+                    lifecycle.structures_as_inputs(financing), financing.amount_raised_usd,
+                )
+            if structures is not None:
                 lifecycle.validate(
                     financing.financing_type, structures, financing.amount_raised_usd,
                     financing.is_life, financing.announced_date, financing.closing_date,
                 )
-            except lifecycle.FinancingError as exc:
-                return Response({'error': 'validation', 'detail': exc.errors}, status=status.HTTP_400_BAD_REQUEST)
-            lifecycle._write_structures(financing, structures)
+        except lifecycle.FinancingError as exc:
+            return Response({'error': 'validation', 'detail': exc.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            financing.save()
+            if structures:
+                lifecycle._write_structures(financing, structures)
 
         return Response({
             'message': 'Financing updated successfully',
