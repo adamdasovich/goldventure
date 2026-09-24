@@ -41,7 +41,10 @@ STRUCTURE_KIND_VALUES = [k for k, _ in FinancingStructure.KINDS]
 
 _NUMBER_OR_NULL = {'type': ['number', 'null']}
 _INT_OR_NULL = {'type': ['integer', 'null']}
-_STR_OR_NULL = {'type': ['string', 'null']}
+# The API caps strict schemas at 16 nullable/union parameters; text and dates
+# are therefore plain strings with '' meaning 'not stated' (normalise() maps
+# '' to None), and only numbers stay nullable.
+_STR_OR_EMPTY = {'type': 'string'}
 
 EXTRACTION_TOOL = {
     'name': 'record_financing_terms',
@@ -112,7 +115,7 @@ EXTRACTION_TOOL = {
                             'description': 'Units only: 0.5 for one-half warrant per unit, 1 for a full warrant.',
                         },
                         'warrant_strike_price': {**_NUMBER_OR_NULL, 'description': 'Units only: warrant exercise price.'},
-                        'warrant_expiry_date': {**_STR_OR_NULL, 'description': 'Units only, YYYY-MM-DD if a date is given.'},
+                        'warrant_expiry_date': {**_STR_OR_EMPTY, 'description': 'Units only, YYYY-MM-DD if a date is given, else empty string.'},
                         'warrant_term_months': {
                             **_INT_OR_NULL,
                             'description': 'Units only: warrant term from closing in months, if given as a term ("24 months").',
@@ -120,10 +123,10 @@ EXTRACTION_TOOL = {
                     },
                 },
             },
-            'announced_date': {**_STR_OR_NULL, 'description': 'YYYY-MM-DD. The date of this release, or the original announcement date if the release names it.'},
-            'closing_date': {**_STR_OR_NULL, 'description': 'YYYY-MM-DD. Actual closing date for a closing; expected closing date for an announcement, if stated.'},
-            'lead_agent': {**_STR_OR_NULL, 'description': 'Lead agent / underwriter / finder, if named. Null for a non-brokered placement with no agent.'},
-            'use_of_proceeds': {**_STR_OR_NULL, 'description': 'One or two sentences, as the release puts it.'},
+            'announced_date': {**_STR_OR_EMPTY, 'description': 'YYYY-MM-DD, or empty string. The date of this release, or the original announcement date if the release names it.'},
+            'closing_date': {**_STR_OR_EMPTY, 'description': 'YYYY-MM-DD, or empty string. Actual closing date for a closing; expected closing date for an announcement, if stated.'},
+            'lead_agent': {**_STR_OR_EMPTY, 'description': 'Lead agent / underwriter / finder, if named; empty string for a non-brokered placement with no agent.'},
+            'use_of_proceeds': {**_STR_OR_EMPTY, 'description': 'One or two sentences, as the release puts it; empty string if not stated.'},
             'upsize_previous_amount': {
                 **_NUMBER_OR_NULL,
                 'description': 'Stage upsize only: the size the round had before this release.',
@@ -137,7 +140,7 @@ EXTRACTION_TOOL = {
                     'is_final': {'type': 'boolean', 'description': 'True if the release says this tranche completes the round.'},
                     'amount_this_tranche': _NUMBER_OR_NULL,
                     'amount_to_date': {**_NUMBER_OR_NULL, 'description': 'Aggregate closed across all tranches so far, if stated.'},
-                    'more_to_come': {'type': ['boolean', 'null'], 'description': 'True if the release says further tranches are expected.'},
+                    'more_to_come': {'type': 'boolean', 'description': 'True if the release says further tranches are expected; false otherwise or if not stated.'},
                 },
             },
             'confidence': {'type': 'number', 'description': '0 to 1: how completely and unambiguously the release states the terms recorded.'},
@@ -148,7 +151,7 @@ EXTRACTION_TOOL = {
 
 SYSTEM_PROMPT = """You read Canadian junior mining company news releases and record the terms of the financing they describe, for a reviewer who will confirm every field before it is saved.
 
-Record only what the release states. Do not infer a price, a warrant term or a date the text does not give; use null. Amounts are gross proceeds as plain numbers in the release's currency. A round that sells hard-dollar and flow-through securities has one structure per class, each at its own price; "units" means a share plus warrant(s). A "non-brokered private placement" is financing_type private_placement with no lead agent unless a finder or agent is named; "bought deal" and "underwritten offering" are bought_deal. "LIFE" or "Listed Issuer Financing Exemption" sets is_life.
+Record only what the release states. Do not infer a price, a warrant term or a date the text does not give; use null for a number and an empty string for text or a date. Amounts are gross proceeds as plain numbers in the release's currency. A round that sells hard-dollar and flow-through securities has one structure per class, each at its own price; "units" means a share plus warrant(s). A "non-brokered private placement" is financing_type private_placement with no lead agent unless a finder or agent is named; "bought deal" and "underwritten offering" are bought_deal. "LIFE" or "Listed Issuer Financing Exemption" sets is_life.
 
 Stage is the one thing the reviewer relies on most. A release that closes a "first tranche" or "initial tranche" and expects more is tranche_closing. A release that closes the "final tranche", "second and final tranche", or simply "closes" or "completes" the offering with nothing further expected is final_closing. A release that "increases", "upsizes" or "amends" a round announced earlier is upsize, with the previous size in upsize_previous_amount when stated."""
 
