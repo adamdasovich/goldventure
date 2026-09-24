@@ -35,6 +35,14 @@ class Command(BaseCommand):
             '--renormalise', action='store_true',
             help='No API call: re-run normalise() over every cached raw answer (after a normaliser fix)',
         )
+        parser.add_argument(
+            '--browser', action='store_true',
+            help='Fall back to a headless browser when the plain fetch yields no text (5-15 s and a browser per page)',
+        )
+        parser.add_argument(
+            '--title-only', action='store_true',
+            help="Only flags whose cached read was from the title/summary (source == 'summary'); implies --refresh",
+        )
 
     def handle(self, *args, **opts):
         if opts['renormalise']:
@@ -44,7 +52,10 @@ class Command(BaseCommand):
             qs = qs.filter(id__in=opts['flag'])
         else:
             qs = qs.filter(status=opts['status'])
-            if not opts['refresh']:
+            if opts['title_only']:
+                opts['refresh'] = True
+                qs = qs.filter(extracted_terms__source='summary')
+            elif not opts['refresh']:
                 qs = qs.filter(extracted_terms__isnull=True)
         flags = list(qs[: opts['limit']])
 
@@ -58,7 +69,9 @@ class Command(BaseCommand):
         for flag in flags:
             t0 = time.monotonic()
             try:
-                terms, cached = extraction.extract_for_flag(flag, refresh=opts['refresh'])
+                terms, cached = extraction.extract_for_flag(
+                    flag, refresh=opts['refresh'], allow_browser=opts['browser'],
+                )
             except Exception as exc:  # keep going; one bad page must not stop the batch
                 failed += 1
                 self.stderr.write(f'  #{flag.id} {flag.news_release.company.name[:30]}: FAILED {exc}')
@@ -68,8 +81,10 @@ class Command(BaseCommand):
             self.stdout.write(
                 f'  #{flag.id:<5} {flag.news_release.company.name[:28]:<28} '
                 f'{terms["stage"]:<16} {terms.get("total_amount") or "-":>14} '
-                f'conf {terms["confidence"]:.2f}{warn} ({time.monotonic() - t0:.1f}s{", cached" if cached else ""})'
+                f'conf {terms["confidence"]:.2f}{warn} '
+                f'[{terms.get("source", "?")}] ({time.monotonic() - t0:.1f}s{", cached" if cached else ""})'
             )
+            self.stdout.flush()
         self.stdout.write(self.style.SUCCESS(f'{done} extracted, {failed} failed'))
 
     def renormalise(self, opts):

@@ -550,3 +550,90 @@ class ExtractionReviewFixTests(TestCase):
         html = '<html><head><meta charset="utf-8"></head><body><p>one-half (½) warrant – C$2.5 million</p></body></html>'.encode('utf-8')
         self.assertIn('½', html_to_text(html))
         self.assertIn('–', html_to_text(html))
+
+
+class ReleaseTextTests(LifecycleBase):
+    """release_text(): stored text, plain fetch, browser fallback, persistence."""
+
+    def _flag(self, full_text=''):
+        flag = self.flag('Test Corp Announces Private Placement')
+        flag.news_release.full_text = full_text
+        flag.news_release.save(update_fields=['full_text'])
+        return flag
+
+    def test_challenge_page_is_detected(self):
+        from core.financing_extraction import looks_like_challenge
+        self.assertTrue(looks_like_challenge('Please wait while your request is being verified...'))
+        self.assertTrue(looks_like_challenge('Just a moment... Enable JavaScript and cookies to continue'))
+        self.assertFalse(looks_like_challenge('Test Corp announces a $2.5 million private placement of units'))
+
+    def test_plain_fetch_is_persisted_on_the_release(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        flag = self._flag()
+        body = 'Test Corp announces a private placement. ' * 30
+        with patch.object(extraction, 'fetch_release_text', return_value=body):
+            text, source = extraction.release_text(flag)
+        self.assertEqual(source, 'fetched')
+        flag.news_release.refresh_from_db()
+        self.assertTrue(flag.news_release.full_text.startswith('Test Corp announces'))
+        # Second read comes from the stored text without a fetch.
+        with patch.object(extraction, 'fetch_release_text', side_effect=AssertionError('fetched again')):
+            text, source = extraction.release_text(flag)
+        self.assertEqual(source, 'full_text')
+
+    def test_browser_fallback_only_when_allowed(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        flag = self._flag()
+        rendered = 'Test Corp closes final tranche of its private placement. ' * 20
+        with patch.object(extraction, 'fetch_release_text', return_value='Just a moment...'), \
+             patch.object(extraction, 'fetch_release_text_browser', return_value=rendered) as browser:
+            text, source = extraction.release_text(flag)
+            self.assertEqual(source, 'summary')
+            browser.assert_not_called()
+            text, source = extraction.release_text(flag, allow_browser=True)
+            self.assertEqual(source, 'browser')
+        flag.news_release.refresh_from_db()
+        self.assertIn('final tranche', flag.news_release.full_text)
+
+    def test_stored_challenge_text_is_not_trusted(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        flag = self._flag('Please wait while your request is being verified... ' * 20)
+        with patch.object(extraction, 'fetch_release_text', return_value=''):
+            text, source = extraction.release_text(flag)
+        self.assertEqual(source, 'summary')
+
+
+class ExtractionTaskTests(LifecycleBase):
+    def test_new_flag_enqueues_extraction_after_commit(self):
+        from unittest.mock import patch
+        from core import tasks_financing
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay') as delay, \
+             self.captureOnCommitCallbacks(execute=True):
+            flag = self.flag('Test Corp Announces Private Placement')
+        delay.assert_called_once_with(flag.id)
+
+    def test_auto_switch_off(self):
+        from unittest.mock import patch
+        from core import tasks_financing
+        with patch.dict('os.environ', {'FINANCING_EXTRACTION_AUTO': '0'}), \
+             patch.object(tasks_financing.extract_financing_terms_task, 'delay') as delay, \
+             self.captureOnCommitCallbacks(execute=True):
+            self.flag('Test Corp Announces Private Placement')
+        delay.assert_not_called()
+
+    def test_task_returns_stage_and_gives_up_without_text(self):
+        from unittest.mock import patch
+        from core import tasks_financing
+        from core import financing_extraction as extraction
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            flag = self.flag('Test Corp Announces Private Placement')
+        terms = {'stage': 'announcement', 'confidence': 0.9, 'source': 'fetched'}
+        with patch.object(extraction, 'extract_for_flag', return_value=(terms, False)):
+            out = tasks_financing.extract_financing_terms_task.apply(args=(flag.id,)).get()
+        self.assertEqual(out['stage'], 'announcement')
+        with patch.object(extraction, 'extract_for_flag', side_effect=extraction.ExtractionError('No release text available')):
+            out = tasks_financing.extract_financing_terms_task.apply(args=(flag.id,)).get()
+        self.assertIn('error', out)

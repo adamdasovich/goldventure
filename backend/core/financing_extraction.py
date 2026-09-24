@@ -234,20 +234,114 @@ def html_to_text(html) -> str:
     return text.strip()
 
 
-def release_text(flag: NewsReleaseFlag) -> tuple[str, str]:
-    """(text, source) for the flag's release: stored full text, else fetched, else the summary."""
+# What a bot-challenge or "verifying your browser" page says instead of the
+# release. Same list the onboarding verifier uses, plus the openresty one
+# seen on boldventuresinc.com.
+CHALLENGE_MARKERS = (
+    'just a moment', 'one moment', 'please wait', 'checking your browser',
+    'being verified', 'ddos protection', 'attention required', 'robot challenge',
+    'checking the site connection', 'enable cookies', 'security check',
+    'verify you are human',
+)
+
+
+def looks_like_challenge(text: str) -> bool:
+    head = (text or '')[:600].lower()
+    return any(m in head for m in CHALLENGE_MARKERS)
+
+
+def fetch_release_text_browser(url: str) -> str:
+    """Fetch with a headless browser (crawl4ai / Playwright): for pages that
+    are an empty JavaScript shell to a plain GET (Framer, Vercel, Next
+    sites) and for bot-challenge pages, which clear after a wait.
+
+    A browser per page: 5-15 s and a few hundred MB, so this runs on the
+    Celery workers that already have browser slots (the extraction task),
+    never inside a gunicorn request. Same SSRF check as the plain fetch;
+    the browser follows redirects itself, so the final URL is checked too.
+    """
+    import asyncio
+    from .security_utils import is_safe_url
+
+    ok, reason = is_safe_url(url)
+    if not ok:
+        raise ExtractionError(f'Refusing to fetch {url}: {reason}')
+
+    async def _run():
+        from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
+
+        async with AsyncWebCrawler(config=BrowserConfig(headless=True, verbose=False)) as crawler:
+            result = await crawler.arun(url=url, config=CrawlerRunConfig(
+                cache_mode='bypass', delay_before_return_html=5.0,
+                page_timeout=60000, wait_until='domcontentloaded',
+            ))
+            html = result.html if result else ''
+            if looks_like_challenge(html_to_text(html)):
+                # Cloudflare clears the challenge after a few seconds; wait
+                # for the network to settle and read again.
+                await asyncio.sleep(8)
+                result = await crawler.arun(url=url, config=CrawlerRunConfig(
+                    cache_mode='bypass', delay_before_return_html=12.0,
+                    page_timeout=120000, wait_until='networkidle',
+                ))
+                html = result.html if result else ''
+            final_url = getattr(result, 'url', None) or url
+            return html, final_url
+
+    try:
+        html, final_url = asyncio.run(_run())
+    except Exception as exc:  # crawl4ai raises a mix of its own and Playwright errors
+        raise ExtractionError(f'Browser fetch failed: {exc}') from exc
+    if final_url != url:
+        ok, reason = is_safe_url(final_url)
+        if not ok:
+            raise ExtractionError(f'Browser landed on {final_url}: {reason}')
+    text = html_to_text(html)
+    if looks_like_challenge(text):
+        raise ExtractionError('Bot challenge did not clear')
+    return text
+
+
+def _store_full_text(release, text: str) -> None:
+    """Persist a fetched body so the Jev decision, the RAG embedding job
+    and any re-extraction reuse it instead of fetching again."""
+    if len(text) >= MIN_STORED_TEXT and not (release.full_text or '').strip():
+        release.full_text = text[:MAX_TEXT_CHARS]
+        release.save(update_fields=['full_text'])
+
+
+def release_text(flag: NewsReleaseFlag, allow_browser: bool = False) -> tuple[str, str]:
+    """(text, source) for the flag's release.
+
+    Stored full text first; else a plain fetch; else, when allowed, a
+    headless browser for JavaScript shells and challenge pages; else the
+    title and summary, which the caller marks as a title-only read.
+    """
     release = flag.news_release
     stored = (release.full_text or '').strip()
-    if len(stored) >= MIN_STORED_TEXT:
+    if len(stored) >= MIN_STORED_TEXT and not looks_like_challenge(stored):
         return stored[:MAX_TEXT_CHARS], 'full_text'
+
+    plain = ''
     if release.url:
         try:
-            fetched = fetch_release_text(release.url)
-            if len(fetched) >= MIN_STORED_TEXT:
-                return fetched[:MAX_TEXT_CHARS], 'fetched'
+            plain = fetch_release_text(release.url)
         except (requests.RequestException, ExtractionError) as exc:
             logger.warning('Could not fetch release %s for flag %s: %s', release.url, flag.id, exc)
-    fallback = '\n\n'.join(p for p in (release.title, release.summary, stored) if p)
+        if len(plain) >= MIN_STORED_TEXT and not looks_like_challenge(plain):
+            _store_full_text(release, plain)
+            return plain[:MAX_TEXT_CHARS], 'fetched'
+
+    if allow_browser and release.url:
+        try:
+            rendered = fetch_release_text_browser(release.url)
+            if len(rendered) >= MIN_STORED_TEXT:
+                _store_full_text(release, rendered)
+                return rendered[:MAX_TEXT_CHARS], 'browser'
+        except ExtractionError as exc:
+            logger.warning('Browser fetch failed for release %s (flag %s): %s', release.url, flag.id, exc)
+
+    fallback = '\n\n'.join(p for p in (release.title, release.summary) if p)
     if not fallback.strip():
         raise ExtractionError('No release text available')
     return fallback[:MAX_TEXT_CHARS], 'summary'
@@ -485,13 +579,18 @@ def renormalise_flag(flag: NewsReleaseFlag) -> Optional[dict]:
     return terms
 
 
-def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False) -> tuple[dict, bool]:
-    """(terms, cached). Runs Claude unless the flag already carries terms."""
+def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False,
+                     allow_browser: bool = False) -> tuple[dict, bool]:
+    """(terms, cached). Runs Claude unless the flag already carries terms.
+
+    `allow_browser` lets release_text fall back to a headless browser; only
+    the Celery task and the management command pass it (never a request).
+    """
     if flag.extracted_terms and not refresh:
         return flag.extracted_terms, True
 
     release = flag.news_release
-    text, source = release_text(flag)
+    text, source = release_text(flag, allow_browser=allow_browser)
     raw, model = _call_claude(text, release.title or '', release.company.name, release.release_date)
     terms = _finish(raw, release, source, model, timezone.now().isoformat())
 
