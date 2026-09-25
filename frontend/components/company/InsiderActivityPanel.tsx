@@ -51,7 +51,7 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
   const [windowKey, setWindowKey] = useState("90");
   const [category, setCategory] = useState("");
   const [series, setSeries] = useState<InsiderPriceSeries | null>(null);
-  const seriesRef = useRef<InsiderPriceSeries | null>(null);
+  const seriesRef = useRef<{ token: string | null; series: InsiderPriceSeries } | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -61,16 +61,17 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
       setError(null);
       try {
         const params = new URLSearchParams({ limit: "200" });
-        // The chart does not depend on the filter: one series fetch per visit.
-        if (!seriesRef.current) params.set("series", "1");
+        // The chart does not depend on the filter: one series fetch per
+        // visit and per sign-in state (the gate redacts it for anonymous).
+        if (seriesRef.current?.token !== (accessToken ?? null)) params.set("series", "1");
         if (category) params.set("category", category);
         const payload = await fetchInsiderJson<CompanyInsiderActivity>(
           `/companies/${companyId}/insider-activity/?${params.toString()}`,
           controller.signal,
         );
         if (controller.signal.aborted) return;
-        if (payload.series) seriesRef.current = payload.series;
-        setSeries(seriesRef.current);
+        if (payload.series) seriesRef.current = { token: accessToken ?? null, series: payload.series };
+        setSeries(seriesRef.current?.series ?? null);
         setData(payload);
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;

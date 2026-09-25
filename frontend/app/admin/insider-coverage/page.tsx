@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/Button";
 import { companyHref } from "@/lib/companyUrl";
 import { exchangeLabel } from "@/lib/companySeo";
 import { formatDate } from "@/lib/insiders";
+import { STATUS_LABEL, authHeader, statusClass } from "@/lib/insidersAdmin";
 
 interface CoverageRow {
   company_id: number;
@@ -75,32 +76,6 @@ interface Status {
   recent_runs: Run[];
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  covered: "Covered",
-  no_data: "No data on TMX",
-  no_symbol: "No TMX symbol",
-  pending: "Pending",
-  error: "Error",
-  disabled: "Disabled",
-};
-
-function statusClass(status: string): string {
-  switch (status) {
-    case "covered":
-      return "bg-emerald-500/15 text-emerald-300";
-    case "no_data":
-      return "bg-amber-500/15 text-amber-300";
-    case "no_symbol":
-      return "bg-slate-500/20 text-slate-300";
-    case "error":
-      return "bg-red-500/15 text-red-300";
-    case "disabled":
-      return "bg-slate-700 text-slate-400";
-    default:
-      return "bg-blue-500/15 text-blue-300";
-  }
-}
-
 export default function InsiderCoveragePage() {
   const { user } = useAuth();
   const [status, setStatus] = useState<Status | null>(null);
@@ -112,10 +87,6 @@ export default function InsiderCoveragePage() {
   const [marketFilter, setMarketFilter] = useState("");
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  const authHeader = () => ({
-    Authorization: `Bearer ${typeof window !== "undefined" ? localStorage.getItem("accessToken") : ""}`,
-  });
-
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);

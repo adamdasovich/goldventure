@@ -80,6 +80,8 @@ def insider_people_index(request):
     days = int_param(request.query_params, 'days', 90, 7, 730)
     limit = int_param(request.query_params, 'limit', 100, 1, 500)
     sort = request.query_params.get('sort') or 'buying'
+    if sort not in ('buying', 'selling', 'filings'):
+        sort = 'buying'
     entitled = meets_tier(request.user)
     cache_key = f"insider_people_{days}_{limit}_{sort}"
     data = cache.get(cache_key)
@@ -129,9 +131,14 @@ def _people_index_data(days, limit, sort):
 def insider_person(request, insider_number):
     """One insider: companies they filed at, totals, and their filings."""
     number = (insider_number or '').strip()
-    # Filed by a person or holder; the issuer's own number has no page.
+    if not number:
+        return Response({'error': 'No filings for that insider'}, status=status.HTTP_404_NOT_FOUND)
+    # Filed by a person or holder; the issuer's own number has no page. A
+    # duplicate directory row keeps its own copy of the filings (0088), so
+    # deleted and inactive companies are left out or they would double up.
     base = (InsiderFiling.objects.by_people()
-            .filter(insider_number__iexact=number).select_related('company'))
+            .filter(insider_number__iexact=number, company__is_active=True, company__is_deleted=False)
+            .select_related('company'))
     latest = base.order_by('-transaction_date', '-tmx_transaction_id').first()
     if latest is None:
         return Response({'error': 'No filings for that insider'}, status=status.HTTP_404_NOT_FOUND)
@@ -155,7 +162,6 @@ def insider_person(request, insider_number):
                        sell_value=Sum('market_value', filter=SELL & CAD),
                        first_date=Min('transaction_date'),
                        last_date=Max('transaction_date'),
-                       balance=Max('balance_after'),
                    ).order_by('-last_date'))
     companies = []
     for r in per_company:
@@ -217,6 +223,7 @@ def insider_people_sitemap(request):
     if cached is not None:
         return Response(cached)
     rows = (InsiderFiling.objects.signal().exclude(insider_number='')
+            .filter(company__is_active=True, company__is_deleted=False)
             .order_by().values('insider_number')
             .annotate(last_date=Max('transaction_date'), filings=Count('id'))
             .order_by('-last_date')[:limit])

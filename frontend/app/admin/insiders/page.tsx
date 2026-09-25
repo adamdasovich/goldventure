@@ -23,6 +23,7 @@ import {
   formatMoney,
   type InsiderBoard,
 } from "@/lib/insiders";
+import { STATUS_LABEL, authHeader, statusClass } from "@/lib/insidersAdmin";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 const ADMIN_BASE_URL = API_URL.replace(/\/api\/?$/, "");
@@ -71,38 +72,12 @@ interface Status {
   recent_runs: Run[];
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  covered: "Covered",
-  no_data: "No data on TMX",
-  no_symbol: "No TMX symbol",
-  pending: "Pending",
-  error: "Error",
-  disabled: "Disabled",
-};
-
 const SORTS = [
   { key: "conviction", label: "Conviction" },
   { key: "latest", label: "Latest trade" },
   { key: "filings", label: "Filings" },
   { key: "name", label: "Name" },
 ];
-
-function statusClass(status: string): string {
-  switch (status) {
-    case "covered":
-      return "bg-emerald-500/15 text-emerald-300";
-    case "no_data":
-      return "bg-amber-500/15 text-amber-300";
-    case "error":
-      return "bg-red-500/15 text-red-300";
-    case "disabled":
-      return "bg-slate-700 text-slate-400";
-    case "no_symbol":
-      return "bg-slate-500/20 text-slate-300";
-    default:
-      return "bg-blue-500/15 text-blue-300";
-  }
-}
 
 export default function InsiderHubPage() {
   const { user } = useAuth();
@@ -117,10 +92,6 @@ export default function InsiderHubPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [marketFilter, setMarketFilter] = useState("");
   const [sort, setSort] = useState("conviction");
-
-  const authHeader = () => ({
-    Authorization: `Bearer ${typeof window !== "undefined" ? localStorage.getItem("accessToken") : ""}`,
-  });
 
   const load = useCallback(async () => {
     setLoading(true);

@@ -24,7 +24,9 @@ class Command(BaseCommand):
         parser.add_argument('--company-id', type=int)
 
     def handle(self, *args, **opts):
-        qs = InsiderCoverageState.objects.select_related('company').filter(status='covered')
+        # Every state row, whatever its verdict: a company that lost coverage
+        # must not keep yesterday's score.
+        qs = InsiderCoverageState.objects.select_related('company')
         if opts['company_id']:
             qs = qs.filter(company_id=opts['company_id'])
         labels = Counter()

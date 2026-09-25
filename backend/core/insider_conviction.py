@@ -26,6 +26,7 @@ Stored on InsiderCoverageState by the nightly fetch and by
 the directory badge and the assistant.
 """
 
+import re
 from datetime import timedelta
 from decimal import Decimal
 from typing import Dict, Optional
@@ -65,9 +66,32 @@ def label_for(score: Optional[int]) -> Optional[str]:
     return LABELS[-1][1]
 
 
+# Titles and credentials that ride along on scraped executive names.
+_TITLES = {'mr', 'mrs', 'ms', 'dr', 'hon'}
+_CREDENTIAL = re.compile(
+    r'^(p\.?\s?geo|p\.?\s?eng|p\.?\s?geol|ph\.?d|m\.?sc|b\.?sc|mba|cpa|ca|cfa|cma|cga|ll\.?b|'
+    r'jr|sr|ii|iii|q\.?c|icd\.?d|frcp)\.?$', re.I)
+
+
+def _clean_name(name: str) -> str:
+    """'Mr. Blair Schultz, P.Geo.' -> 'blair schultz'; SEDI's
+    'Schultz, Blair' is left in its surname-first form."""
+    name = (name or '').strip().lower()
+    if not name:
+        return ''
+    if ',' in name:
+        head, tail = name.split(',', 1)
+        # A credential after the comma is a suffix, not a first name.
+        tail_tokens = [t.strip(' .') for t in tail.replace(',', ' ').split()]
+        if tail_tokens and all(_CREDENTIAL.match(t) for t in tail_tokens):
+            name = head
+    words = [w for w in name.replace(',', ' , ').split() if w.strip(' .') not in _TITLES]
+    return ' '.join(words).replace(' , ', ', ').strip()
+
+
 def _surname_key(name: str) -> str:
     """'Schultz, Blair' -> 'schultz'; 'Blair Schultz' -> 'schultz'."""
-    name = (name or '').strip().lower()
+    name = _clean_name(name)
     if not name:
         return ''
     if ',' in name:
@@ -77,7 +101,7 @@ def _surname_key(name: str) -> str:
 
 def _first_name(name: str) -> str:
     """'Schultz, Blair' -> 'blair'; 'B. Schultz' -> 'b'; '' when absent."""
-    name = (name or '').strip().lower()
+    name = _clean_name(name)
     if not name:
         return ''
     if ',' in name:

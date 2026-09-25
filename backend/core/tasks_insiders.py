@@ -271,10 +271,6 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
             state.status = 'covered'
             state.last_result = f"{state.tmx_symbol}: no filings in the last {months} months"
             state.next_fetch_at = now + timedelta(days=cfg['REFRESH_DAYS'])
-            if not dry_run:
-                # Trades age out of the 90-day window even when none arrive.
-                from .insider_conviction import store_conviction
-                store_conviction(state, company, today=timezone.localdate(now))
             stats['covered'] += 1
             return requests_made
         window_start = timezone.localdate(now) - timedelta(days=int(months * 30.44))
@@ -317,8 +313,6 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
             tx=Max('transaction_date'), fd=Max('filing_date'))
         state.latest_transaction_date = agg['tx']
         state.latest_filing_date = agg['fd']
-        from .insider_conviction import store_conviction
-        store_conviction(state, company, today=timezone.localdate(now))
     else:
         state.latest_transaction_date = written['latest_tx'] or state.latest_transaction_date
         state.latest_filing_date = written['latest_filing'] or state.latest_filing_date
@@ -424,6 +418,14 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
                 state.status = 'disabled'
                 state.next_fetch_at = None
             if not dry_run:
+                # The score is refreshed on every visit whatever the verdict:
+                # trades age out of the window, and a company that flipped to
+                # no_data must not keep a stale number on the board.
+                try:
+                    from .insider_conviction import store_conviction
+                    store_conviction(state, company, today=timezone.localdate())
+                except Exception as exc:  # noqa: BLE001 - a scoring bug must not lose the fetch
+                    logger.exception(f"[INSIDERS] {company.name}: conviction failed: {exc}")
                 state.save()
             failure_streak = failure_streak + 1 if stats.get('transport_failed') else 0
             if failure_streak >= cfg['MAX_CONSECUTIVE_FAILURES']:
@@ -537,18 +539,9 @@ def company_insider_summary(company_id: int, today=None) -> Dict:
     # the last 30 days. The strongest single insider signal in the sector.
     from .insider_signals import cluster_for_companies, cluster_json
     cluster = cluster_json(cluster_for_companies([company_id], today=today).get(company_id))
-    conviction = None
-    if state is not None:
-        if state.conviction_at is None and state.status == 'covered':
-            # First read since the score shipped: compute once and keep it.
-            from .insider_conviction import store_conviction
-            from .models import Company
-            company = Company.objects.only('id', 'shares_outstanding', 'ceo_name', 'cfo_name').get(id=company_id)
-            store_conviction(state, company, today=today)
-            InsiderCoverageState.objects.filter(id=state.id).update(
-                conviction_score=state.conviction_score, conviction=state.conviction,
-                conviction_at=state.conviction_at)
-        conviction = state.conviction or None
+    # Written by the nightly fetch and `recompute_insider_conviction`; a
+    # read never writes.
+    conviction = (state.conviction or None) if state is not None else None
     out = {
         'filings_count': base.count(),
         'latest_transaction_date': latest,
