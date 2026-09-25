@@ -11,12 +11,16 @@
  * and an unlock banner for the rest. Free during the beta.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
+import InsiderPriceChart from "@/components/company/InsiderPriceChart";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   CATEGORY_FILTERS,
+  CONVICTION_COMPONENT_LABELS,
   WINDOW_OPTIONS,
+  convictionTone,
   foreignNote,
   fetchInsiderJson,
   formatDate,
@@ -28,6 +32,7 @@ import {
   shortRelationship,
   type CompanyInsiderActivity,
   type InsiderFiling,
+  type InsiderPriceSeries,
 } from "@/lib/insiders";
 
 interface Props {
@@ -45,6 +50,8 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
   const [error, setError] = useState<string | null>(null);
   const [windowKey, setWindowKey] = useState("90");
   const [category, setCategory] = useState("");
+  const [series, setSeries] = useState<InsiderPriceSeries | null>(null);
+  const seriesRef = useRef<InsiderPriceSeries | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -54,12 +61,16 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
       setError(null);
       try {
         const params = new URLSearchParams({ limit: "200" });
+        // The chart does not depend on the filter: one series fetch per visit.
+        if (!seriesRef.current) params.set("series", "1");
         if (category) params.set("category", category);
         const payload = await fetchInsiderJson<CompanyInsiderActivity>(
           `/companies/${companyId}/insider-activity/?${params.toString()}`,
           controller.signal,
         );
         if (controller.signal.aborted) return;
+        if (payload.series) seriesRef.current = payload.series;
+        setSeries(seriesRef.current);
         setData(payload);
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
@@ -132,6 +143,51 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
       {data && !loading && (
         <>
           <CoverageNote data={data} />
+
+          {data.summary.conviction && (
+            <div className="mb-6 rounded-lg border border-slate-700 bg-slate-800/40 p-4 flex flex-col md:flex-row md:items-center gap-4">
+              <div className="min-w-[9rem]">
+                <div className="text-xs uppercase tracking-wide text-slate-500">
+                  Conviction score
+                </div>
+                <div className={`text-4xl font-bold ${convictionTone(data.summary.conviction.score)}`}>
+                  {data.summary.conviction.score}
+                  <span className="text-base text-slate-500 font-normal"> / 100</span>
+                </div>
+                <div className="text-sm text-slate-300">{data.summary.conviction.label}</div>
+              </div>
+              <div className="flex-1 text-xs text-slate-400">
+                {data.summary.conviction.components ? (
+                  <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
+                    {Object.entries(data.summary.conviction.components).map(([k, v]) => (
+                      <li key={k} className="flex justify-between gap-3">
+                        <span title={data.summary.conviction?.notes?.[k] || ""}>
+                          {CONVICTION_COMPONENT_LABELS[k] || k}
+                        </span>
+                        <span className={`font-mono ${v > 0 ? "text-emerald-300" : v < 0 ? "text-rose-300" : "text-slate-500"}`}>
+                          {v > 0 ? "+" : ""}
+                          {v}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>The breakdown behind the score is part of Prospector.</p>
+                )}
+                <p className="mt-2 text-slate-500">
+                  50 is neutral. Net open-market buying against the float, CEO or CFO trades,
+                  repeat buyers, cluster buys, timing against the 52-week range and the number
+                  of buyers, over the last {data.summary.conviction.window_days} days.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {series && (
+            <div className="mb-6">
+              <InsiderPriceChart series={series} />
+            </div>
+          )}
 
           {data.summary.cluster && (
             <div className="mb-6 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4">
@@ -422,7 +478,19 @@ function FilingRow({ f }: { f: InsiderFiling }) {
         )}
       </td>
       <td className="px-3 py-2">
-        <div className="text-slate-100">{f.insider_name}</div>
+        <div className="text-slate-100">
+          {f.insider_number && f.relationship !== "Issuer" ? (
+            <Link
+              href={`/insiders/people/${encodeURIComponent(f.insider_number)}`}
+              className="hover:text-gold-300"
+              title="This insider across every company"
+            >
+              {f.insider_name}
+            </Link>
+          ) : (
+            f.insider_name
+          )}
+        </div>
         <div className="text-xs text-slate-500">
           {shortRelationship(f.relationship)}
           {f.ownership_type && f.ownership_type !== "Direct"

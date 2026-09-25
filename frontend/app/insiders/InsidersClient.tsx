@@ -21,6 +21,7 @@ import {
   formatMoney,
   formatUnits,
   num,
+  convictionTone,
   type InsiderBoard,
   type InsiderBoardRow,
   type InsiderCluster,
@@ -40,11 +41,16 @@ const EXCHANGE_OPTIONS = [
 ];
 
 const netOf = (r: InsiderBoardRow) => num(r.net_value) ?? 0;
+const SORTS = [
+  { key: "net", label: "By net dollars" },
+  { key: "conviction", label: "By conviction" },
+];
 
 export default function InsidersClient() {
   const { accessToken, isLoading: authLoading } = useAuth();
   const [days, setDays] = useState(30);
   const [exchange, setExchange] = useState("");
+  const [sort, setSort] = useState("net");
   const [data, setData] = useState<InsiderBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +67,7 @@ export default function InsidersClient() {
           limit: "100",
         });
         if (exchange) params.set("exchange", exchange);
+        if (sort === "conviction") params.set("sort", "conviction");
         const payload = await fetchInsiderJson<InsiderBoard>(
           `/insiders/recent/?${params.toString()}`,
           controller.signal,
@@ -76,7 +83,7 @@ export default function InsidersClient() {
     };
     run();
     return () => controller.abort();
-  }, [days, exchange, accessToken, authLoading]);
+  }, [days, exchange, sort, accessToken, authLoading]);
 
   const locked = Boolean(data?.is_locked);
   // Each list arrives sorted biggest-first with its locked stubs at the end;
@@ -85,6 +92,11 @@ export default function InsidersClient() {
     [...rows].sort((a, b) => {
       if (a.is_locked || b.is_locked)
         return Number(!!a.is_locked) - Number(!!b.is_locked);
+      if (sort === "conviction") {
+        const ca = a.conviction_score ?? (sign === 1 ? -1 : 101);
+        const cb = b.conviction_score ?? (sign === 1 ? -1 : 101);
+        if (ca !== cb) return sign * (cb - ca);
+      }
       return sign * (netOf(b) - netOf(a));
     });
   const buyers = order(data?.buyers ?? [], 1);
@@ -96,6 +108,11 @@ export default function InsidersClient() {
         <h1 className="text-4xl font-bold text-gold-400 mb-3">
           Insider Buying &amp; Selling
         </h1>
+        <p className="text-xs text-slate-500 mb-2">
+          <Link href="/insiders/people" className="text-gold-400 hover:underline">
+            Most active insiders →
+          </Link>
+        </p>
         <p className="text-slate-400 max-w-3xl">
           Directors, officers and 10% holders must report their trades on SEDI
           within five days. This board sums their open-market purchases and
@@ -137,6 +154,23 @@ export default function InsidersClient() {
               }`}
             >
               {e.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-1 sm:ml-4" role="group" aria-label="Sort">
+          {SORTS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => setSort(s.key)}
+              aria-pressed={sort === s.key}
+              className={`px-3 py-1 text-xs rounded-full border transition-colors ${
+                sort === s.key
+                  ? "bg-slate-700 text-slate-100 border-slate-500"
+                  : "text-slate-400 border-slate-700 hover:text-slate-200"
+              }`}
+            >
+              {s.label}
             </button>
           ))}
         </div>
@@ -290,6 +324,7 @@ function Section({
                 <th className="px-3 py-2 text-right">Net</th>
                 <th className="px-3 py-2 text-right">Insiders</th>
                 <th className="px-3 py-2 text-right">Last trade</th>
+                <th className="px-3 py-2 text-right" title="Insider conviction score, 0-100, 50 neutral">Conviction</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
@@ -325,7 +360,7 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
           )}
         </td>
         <td className="px-3 py-2 text-slate-400">{market}</td>
-        {Array.from({ length: 7 }).map((_, i) => (
+        {Array.from({ length: 8 }).map((_, i) => (
           <td key={i} className="px-3 py-2 text-right text-slate-500">
             •••
           </td>
@@ -391,6 +426,9 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
       </td>
       <td className="px-3 py-2 text-right text-slate-400 whitespace-nowrap">
         {formatDate(r.last_transaction_date)}
+      </td>
+      <td className={`px-3 py-2 text-right font-mono ${convictionTone(r.conviction_score)}`}>
+        {r.conviction_score ?? "—"}
       </td>
     </tr>
   );

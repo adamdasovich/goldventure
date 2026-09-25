@@ -150,8 +150,14 @@ def attach_insider_activity(companies: Iterable, days: int = DEFAULT_WINDOW_DAYS
     """Set `_insider_activity` on each Company object (None when quiet)."""
     companies = list(companies)
     by_id = net_by_company([c.id for c in companies], days=days)
+    from .models import InsiderCoverageState
+    scores = dict(InsiderCoverageState.objects.filter(company_id__in=[c.id for c in companies])
+                  .values_list('company_id', 'conviction_score'))
     for c in companies:
-        c._insider_activity = by_id.get(c.id)
+        a = by_id.get(c.id)
+        if a is not None:
+            a['conviction_score'] = scores.get(c.id)
+        c._insider_activity = a
 
 
 def compact(f: InsiderFiling) -> Dict:

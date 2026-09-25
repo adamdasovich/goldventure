@@ -80,12 +80,127 @@ export interface InsiderCluster {
   names: string[] | null;
 }
 
+/** Conviction score, 0-100 with 50 neutral; components only above the gate. */
+export interface InsiderConviction {
+  score: number;
+  label: string;
+  window_days: number;
+  as_of: string;
+  components?: Record<string, number>;
+  notes?: Record<string, string>;
+  inputs?: Record<string, number | null>;
+}
+
+export const CONVICTION_COMPONENT_LABELS: Record<string, string> = {
+  flow: "Net buying vs the float",
+  executive: "CEO or CFO trading",
+  repeat: "Repeat buyers or sellers",
+  cluster: "Cluster buy",
+  timing: "Timing vs the 52-week range",
+  breadth: "Number of buyers or sellers",
+};
+
+export function convictionTone(score: number | null | undefined): string {
+  if (score == null) return "text-slate-500";
+  if (score >= 60) return "text-emerald-300";
+  if (score <= 40) return "text-rose-300";
+  return "text-slate-200";
+}
+
+export interface InsiderPriceTrade {
+  date: string;
+  is_buy: boolean;
+  price: number | null;
+  units: number | null;
+  value: number | null;
+  insider: string | null;
+  insider_number: string | null;
+}
+
+export interface InsiderPriceSeries {
+  prices: [string, number | null][];
+  trades: InsiderPriceTrade[];
+  avg_buy_price: number | null;
+  avg_sell_price: number | null;
+  current_price: number | null;
+  low_52w: number | null;
+  high_52w: number | null;
+  currency: string;
+}
+
 export interface InsiderSummary {
   filings_count: number;
   latest_transaction_date: string | null;
   currencies: string[];
   windows: Record<string, InsiderWindow | null>;
   cluster?: InsiderCluster | null;
+  conviction?: InsiderConviction | null;
+}
+
+export interface InsiderPersonCompany {
+  company_id: number;
+  company_name: string;
+  company_slug: string | null;
+  ticker_symbol: string | null;
+  exchange: string | null;
+  listed: boolean;
+  relationship: string | null;
+  filings: number;
+  buy_count: number;
+  sell_count: number;
+  placement_count: number;
+  buy_value: number | null;
+  sell_value: number | null;
+  net_value: number | null;
+  first_date: string | null;
+  last_date: string | null;
+}
+
+export interface InsiderPerson {
+  insider_number: string;
+  name: string;
+  other_names: string[];
+  companies: InsiderPersonCompany[];
+  totals: {
+    filings: number;
+    companies: number;
+    buy_count: number;
+    sell_count: number;
+    buy_value: number | null;
+    sell_value: number | null;
+    net_value: number | null;
+    first_date: string | null;
+    last_date: string | null;
+  };
+  filings: (InsiderFiling & { company_name?: string; company_slug?: string | null; ticker_symbol?: string | null })[];
+  total_filings: number;
+  user_tier: string;
+  source: { name: string; url: string };
+  is_locked?: boolean;
+  locked_count?: number;
+}
+
+export interface InsiderPeopleRow {
+  insider_number: string | null;
+  name: string;
+  filings: number | null;
+  companies: number | null;
+  buy_count: number | null;
+  sell_count: number | null;
+  buy_value: number | null;
+  sell_value: number | null;
+  net_value: number | null;
+  last_date: string | null;
+  first_date: string | null;
+  is_locked?: boolean;
+}
+
+export interface InsiderPeopleIndex {
+  days: number;
+  count: number;
+  people: InsiderPeopleRow[];
+  is_locked?: boolean;
+  locked_count?: number;
 }
 
 export interface CompanyInsiderActivity {
@@ -104,6 +219,8 @@ export interface CompanyInsiderActivity {
     latest_filing_date: string | null;
   };
   summary: InsiderSummary;
+  /** Present when requested with `series=1`. */
+  series?: InsiderPriceSeries | null;
   filings: InsiderFiling[];
   /** On record for the company, whatever filter is applied. */
   total_filings: number;
@@ -134,6 +251,7 @@ export interface InsiderBoardRow {
   sellers: number | null;
   /** Distinct people; a person who both bought and sold counts once. */
   insiders: number | null;
+  conviction_score?: number | null;
   foreign_count: number | null;
   last_transaction_date: string | null;
   is_locked?: boolean;
@@ -176,6 +294,7 @@ export interface InsiderActivitySummary {
   foreign_count: number;
   last_trade: string | null;
   direction: "buying" | "selling" | "mixed" | null;
+  conviction_score?: number | null;
 }
 
 /** Insider take-up of one financing round (placement filings). */

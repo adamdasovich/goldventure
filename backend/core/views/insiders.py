@@ -61,6 +61,53 @@ def _locked_windows(windows):
     return out
 
 
+def _price_series(company, entitled: bool):
+    """A year of closes with the open-market trades placed on them, for the
+    price overlay. Below Prospector the trade dates and direction survive;
+    price, size and who are not."""
+    from datetime import timedelta
+    from core.insider_signals import to_float
+    from core.models import StockPrice
+    today = timezone.localdate()
+    since = today - timedelta(days=365)
+    closes = list(StockPrice.objects.filter(company=company, date__gte=since)
+                  .order_by('date').values_list('date', 'close_price'))
+    trades = list(InsiderFiling.objects.signal()
+                  .filter(company=company, transaction_date__gte=since)
+                  .order_by('transaction_date')
+                  .values('transaction_date', 'amount', 'unit_price', 'price_currency', 'market_value',
+                          'insider_name', 'insider_number'))
+    buys = [t for t in trades if t['amount'] > 0 and t['unit_price'] and (t['price_currency'] or 'CAD') == 'CAD']
+    sells = [t for t in trades if t['amount'] < 0 and t['unit_price'] and (t['price_currency'] or 'CAD') == 'CAD']
+
+    def vwap(rows):
+        units = sum(r['amount'] for r in rows)
+        if not units:
+            return None
+        return to_float(sum(r['amount'] * r['unit_price'] for r in rows) / units)
+
+    prices = [to_float(p) for _, p in closes]
+    avg_sell = vwap(sells)
+    return {
+        'prices': [[d.isoformat(), to_float(p)] for d, p in closes],
+        'trades': [{
+            'date': t['transaction_date'].isoformat(),
+            'is_buy': t['amount'] > 0,
+            'price': to_float(t['unit_price']) if entitled else None,
+            'units': to_float(abs(t['amount'])) if entitled else None,
+            'value': to_float(t['market_value']) if entitled else None,
+            'insider': t['insider_name'] if entitled else None,
+            'insider_number': t['insider_number'] if entitled else None,
+        } for t in trades],
+        'avg_buy_price': vwap(buys) if entitled else None,
+        'avg_sell_price': abs(avg_sell) if (entitled and avg_sell) else None,
+        'current_price': to_float(company.current_price) if company.current_price else (prices[-1] if prices else None),
+        'low_52w': min(prices) if prices else None,
+        'high_52w': max(prices) if prices else None,
+        'currency': 'CAD',
+    }
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 @tier_gated(stub=('filings',))
@@ -72,7 +119,7 @@ def company_insider_activity(request, company_id):
     from core.tasks_insiders import company_insider_summary
 
     company = (Company.objects.filter(pk=company_id, is_deleted=False)
-               .only('id', 'name', 'slug', 'ticker_symbol', 'exchange').first())
+               .only('id', 'name', 'slug', 'ticker_symbol', 'exchange', 'current_price').first())
     if not company:
         return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -84,6 +131,10 @@ def company_insider_activity(request, company_id):
         if summary.get('cluster'):
             # The fact of a cluster is the teaser; the dollars and names are not.
             summary['cluster'] = {**summary['cluster'], 'value': None, 'names': None}
+        if summary.get('conviction'):
+            # The score and its label are the teaser; the breakdown is not.
+            summary['conviction'] = {k: v for k, v in summary['conviction'].items()
+                                     if k in ('score', 'label', 'window_days', 'as_of')}
 
     base = InsiderFiling.objects.filter(company=company)
     qs = base
@@ -97,7 +148,21 @@ def company_insider_activity(request, company_id):
     filings = [] if summary_only else list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
     total = base.count()
 
+    series = None
+    if request.query_params.get('series') == '1':
+        # A year of closes plus the trades: cached with the summary's
+        # generation so a reclassification or refetch rebuilds it.
+        from django.core.cache import cache
+        from core.tasks_insiders import SUMMARY_CACHE_GEN_KEY
+        skey = (f"insider-series:{company.id}:{int(entitled)}:{cache.get(SUMMARY_CACHE_GEN_KEY, 0)}:"
+                f"{coverage.last_fetch_at.timestamp() if coverage and coverage.last_fetch_at else 0}")
+        series = cache.get(skey)
+        if series is None:
+            series = _price_series(company, entitled)
+            cache.set(skey, series, 3600)
+
     return Response({
+        'series': series,
         'company': {'id': company.id, 'name': company.name, 'slug': company.slug,
                     'ticker_symbol': company.ticker_symbol, 'exchange': company.exchange},
         'coverage': {
@@ -131,7 +196,10 @@ def insider_activity_board(request):
     days = int_param(request.query_params, 'days', 30, 7, 365)
     limit = int_param(request.query_params, 'limit', 50, 1, 200)
     exchange = (request.query_params.get('exchange') or '').strip().lower()
-    board = recent_insider_activity(days=days, limit=limit, exchange=exchange)
+    by_conviction = request.query_params.get('sort') == 'conviction'
+    # Sorting by conviction must see every company in the window, not the
+    # top-N by dollars; the cut to `limit` happens after that sort.
+    board = recent_insider_activity(days=days, limit=(1000 if by_conviction else limit), exchange=exchange)
     # The cluster scan walks every open-market buy in the window in Python;
     # cached per window and market like the other tools' heavy queries.
     from django.core.cache import cache
@@ -142,6 +210,18 @@ def insider_activity_board(request):
                     if not exchange or c['exchange'] == exchange]
         cache.set(cache_key, clusters, 900)
     clusters = clusters[:limit]
+    # Conviction score per row, one query; `?sort=conviction` orders by it.
+    ids = [r['company_id'] for r in board['buyers'] + board['sellers']]
+    scores = dict(InsiderCoverageState.objects.filter(company_id__in=ids)
+                  .values_list('company_id', 'conviction_score'))
+    for r in board['buyers'] + board['sellers']:
+        r['conviction_score'] = scores.get(r['company_id'])
+    if by_conviction:
+        board['buyers'].sort(key=lambda r: (r['conviction_score'] or 0, r['net_value']), reverse=True)
+        board['sellers'].sort(key=lambda r: (r['conviction_score'] if r['conviction_score'] is not None else 100,
+                                             r['net_value']))
+        board['buyers'] = board['buyers'][:limit]
+        board['sellers'] = board['sellers'][:limit]
     covered = (InsiderCoverageState.objects
                .filter(status='covered', company__is_active=True, company__is_deleted=False)
                .count())

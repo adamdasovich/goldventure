@@ -103,6 +103,28 @@ the window. Shown as a callout on the profile Insiders tab, a section on
 in the daily briefing, and a line in the weekly report. Below Prospector the
 fact of a cluster is visible; dollars and names are not.
 
+**Conviction score** (`core/insider_conviction.py`): 0–100 with 50 neutral,
+six documented components (net flow vs the float ±30, CEO/CFO trading
++15/−10, repeat buyers +10/sellers −5, cluster +15, timing vs the 52-week
+range +10/−5, breadth ±5) over 90 days; None without open-market trades.
+Stored on `InsiderCoverageState` (migration 0089) by the nightly fetch and
+`manage.py recompute_insider_conviction`; shown on the profile (breakdown
+Prospector-only), the board (`?sort=conviction`), the directory badge
+tooltip and the assistant. The CEO/CFO match is by name against the company
+record; SEDI carries no titles.
+
+**Insider profile pages** (`/insiders/people`, `/insiders/people/<insider_number>`):
+public and indexable, one page per SEDI insider number across every
+company; names, companies, roles and counts for everyone, dollars and the
+filing list past the preview for Prospector. Sitemap entries come from
+`GET /api/insiders/people/sitemap/`.
+
+**Price overlay** (`?series=1` on the company endpoint,
+`components/company/InsiderPriceChart.tsx`): a year of closes with the
+open-market trades placed on the line and the volume-weighted average insider
+purchase price as a reference; below Prospector the dots keep date and
+direction only.
+
 **Insider Placement Tracker** (`/investor-tools/insider-placements`,
 `GET /api/tools/insider-placements/`): every round announced in the window
 with the insider take-up matched to it, filterable by market and minimum

@@ -237,7 +237,7 @@ def normalise_row(row: Dict) -> Optional[Dict]:
     return {
         'tmx_transaction_id': tx_id,
         'issuer_number': _s(row.get('issuernumber'), 12),
-        'insider_number': _s(row.get('insiderNumber'), 20),
+        'insider_number': _s(row.get('insiderNumber'), 20).upper(),
         'insider_name': _s(row.get('filer'), 200),
         'relationship': _s(row.get('relationship'), 120),
         'ownership_type': _s(row.get('amounttype'), 20),

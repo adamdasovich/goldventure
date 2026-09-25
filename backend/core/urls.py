@@ -95,6 +95,10 @@ urlpatterns = [
     # Insider activity: Prospector feature, teaser below that tier (free in beta).
     path('companies/<int:company_id>/insider-activity/', views.company_insider_activity, name='company_insider_activity'),
     path('insiders/recent/', views.insider_activity_board, name='insider_activity_board'),
+    # Insider profile pages (public, indexable): index, sitemap feed, one person.
+    path('insiders/people/', views.insider_people_index, name='insider_people_index'),
+    path('insiders/people/sitemap/', views.insider_people_sitemap, name='insider_people_sitemap'),
+    path('insiders/people/<str:insider_number>/', views.insider_person, name='insider_person'),
 
     # Market data endpoints
     path('market/top-movers/', views.top_movers, name='top_movers'),

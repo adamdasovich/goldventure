@@ -271,6 +271,10 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
             state.status = 'covered'
             state.last_result = f"{state.tmx_symbol}: no filings in the last {months} months"
             state.next_fetch_at = now + timedelta(days=cfg['REFRESH_DAYS'])
+            if not dry_run:
+                # Trades age out of the 90-day window even when none arrive.
+                from .insider_conviction import store_conviction
+                store_conviction(state, company, today=timezone.localdate(now))
             stats['covered'] += 1
             return requests_made
         window_start = timezone.localdate(now) - timedelta(days=int(months * 30.44))
@@ -313,6 +317,8 @@ def fetch_company(company, state, cfg: Dict, session, dry_run: bool, stats: Dict
             tx=Max('transaction_date'), fd=Max('filing_date'))
         state.latest_transaction_date = agg['tx']
         state.latest_filing_date = agg['fd']
+        from .insider_conviction import store_conviction
+        store_conviction(state, company, today=timezone.localdate(now))
     else:
         state.latest_transaction_date = written['latest_tx'] or state.latest_transaction_date
         state.latest_filing_date = written['latest_filing'] or state.latest_filing_date
@@ -502,8 +508,10 @@ def company_insider_summary(company_id: int, today=None) -> Dict:
     today = today or timezone.localdate()
     # ~16 queries; the answer only changes when a fetch writes, so it is
     # cached until the next fetch (key carries last_fetch_at) or tomorrow.
-    fetched_at = (InsiderCoverageState.objects.filter(company_id=company_id)
-                  .values_list('last_fetch_at', flat=True).first())
+    state = (InsiderCoverageState.objects.filter(company_id=company_id)
+             .only('id', 'company_id', 'status', 'last_fetch_at', 'conviction_score', 'conviction',
+                   'conviction_at').first())
+    fetched_at = state.last_fetch_at if state else None
     gen = cache.get(SUMMARY_CACHE_GEN_KEY, 0)
     key = (f"insider-summary:{company_id}:{today.isoformat()}:"
            f"{fetched_at.timestamp() if fetched_at else 0}:{gen}")
@@ -529,12 +537,25 @@ def company_insider_summary(company_id: int, today=None) -> Dict:
     # the last 30 days. The strongest single insider signal in the sector.
     from .insider_signals import cluster_for_companies, cluster_json
     cluster = cluster_json(cluster_for_companies([company_id], today=today).get(company_id))
+    conviction = None
+    if state is not None:
+        if state.conviction_at is None and state.status == 'covered':
+            # First read since the score shipped: compute once and keep it.
+            from .insider_conviction import store_conviction
+            from .models import Company
+            company = Company.objects.only('id', 'shares_outstanding', 'ceo_name', 'cfo_name').get(id=company_id)
+            store_conviction(state, company, today=today)
+            InsiderCoverageState.objects.filter(id=state.id).update(
+                conviction_score=state.conviction_score, conviction=state.conviction,
+                conviction_at=state.conviction_at)
+        conviction = state.conviction or None
     out = {
         'filings_count': base.count(),
         'latest_transaction_date': latest,
         'currencies': currencies,
         'windows': windows,
         'cluster': cluster,
+        'conviction': conviction,
     }
     cache.set(key, out, SUMMARY_CACHE_SECONDS)
     return out

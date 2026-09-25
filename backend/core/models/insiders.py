@@ -169,6 +169,12 @@ class InsiderCoverageState(models.Model):
     last_result = models.CharField(max_length=300, blank=True, default='')
     last_error = models.TextField(blank=True, default='')
     notes = models.TextField(blank=True, default='')
+    # Conviction score (core/insider_conviction.py): 0-100 with 50 neutral,
+    # None without open-market trades in the window; the components that
+    # explain it in `conviction`. Refreshed by the nightly fetch.
+    conviction_score = models.PositiveSmallIntegerField(null=True, blank=True, db_index=True)
+    conviction = models.JSONField(default=dict, blank=True)
+    conviction_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

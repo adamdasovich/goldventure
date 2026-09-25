@@ -91,6 +91,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     `Sitemap: Fetched ${companies.length} companies from ${page - 1} pages`,
   );
 
+  // Insider profile pages: one per SEDI insider number with open-market
+  // filings, newest first (the API caps the feed).
+  let insiders: { insider_number: string; last_date: string }[] = [];
+  try {
+    const response = await fetch(`${API_BASE_URL}/insiders/people/sitemap/?limit=2000`, {
+      next: { revalidate: 3600 },
+    });
+    if (response.ok) {
+      const data = await response.json();
+      insiders = data.people || [];
+    }
+  } catch (error) {
+    console.error("Failed to fetch insider people for sitemap:", error);
+  }
+
   // Fetch ALL property listings using pagination
   let properties: any[] = [];
   let propPage = 1;
@@ -176,6 +191,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "daily",
       priority: 0.8,
     },
+    {
+      url: `${baseUrl}/insiders/people`,
+      lastModified: lastModifiedFor("/insiders/people"),
+      changeFrequency: "daily",
+      priority: 0.6,
+    },
+    ...insiders.map((p) => ({
+      url: `${baseUrl}/insiders/people/${encodeURIComponent(p.insider_number)}`,
+      lastModified: new Date(`${p.last_date}T00:00:00Z`),
+      changeFrequency: "weekly" as const,
+      priority: 0.4,
+    })),
     {
       url: `${baseUrl}/financial-hub`,
       lastModified: lastModifiedFor("/financial-hub"),

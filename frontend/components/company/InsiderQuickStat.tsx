@@ -82,6 +82,10 @@ export default function InsiderQuickStat({
   if (cluster && data && data.total_filings > 0) {
     sub = `Cluster buy: ${cluster.insiders} insiders within ten days` + (sub ? ` · ${sub}` : "");
   }
+  const conviction = data?.summary.conviction;
+  if (conviction && data && data.total_filings > 0) {
+    sub = `Conviction ${conviction.score}/100, ${conviction.label.toLowerCase()}` + (sub ? ` · ${sub}` : "");
+  }
 
   return (
     <Card variant="glass-card">

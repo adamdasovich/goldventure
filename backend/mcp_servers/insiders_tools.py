@@ -136,6 +136,8 @@ class InsidersToolsServer(BaseMCPServer):
             'latest_transaction_date': _iso(summary['latest_transaction_date']),
             'currency_note': 'Dollar totals are Canadian dollars; filings in other currencies are counted in foreign_count only.',
             'windows': {k: self._window(v) for k, v in summary['windows'].items()},
+            'conviction': summary.get('conviction'),
+            'cluster': summary.get('cluster'),
             'latest_filings': [self._filing(f) for f in latest],
             'source': 'SEDI filings as published by TMX Money; official record at sedi.ca',
         }

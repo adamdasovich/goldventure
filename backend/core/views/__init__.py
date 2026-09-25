@@ -187,6 +187,11 @@ from .investor_tools import (  # noqa: F401
 from .insider_placements import (  # noqa: F401
     insider_placements,
 )
+from .insider_people import (  # noqa: F401
+    insider_people_index,
+    insider_person,
+    insider_people_sitemap,
+)
 from .warrant_radar import (  # noqa: F401
     warrant_radar,
 )
