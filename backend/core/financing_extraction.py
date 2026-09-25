@@ -348,13 +348,17 @@ def _store_full_text(release, text: str) -> None:
 
 
 def release_text(flag: NewsReleaseFlag, allow_browser: bool = False) -> tuple[str, str]:
-    """(text, source) for the flag's release.
+    """(text, source) for the flag's release; see release_text_for."""
+    return release_text_for(flag.news_release, allow_browser=allow_browser)
+
+
+def release_text_for(release, allow_browser: bool = False) -> tuple[str, str]:
+    """(text, source) for a release.
 
     Stored full text first; else a plain fetch; else, when allowed, a
     headless browser for JavaScript shells and challenge pages; else the
     title and summary, which the caller marks as a title-only read.
     """
-    release = flag.news_release
     stored = (release.full_text or '').strip()
     if len(stored) >= MIN_STORED_TEXT and not looks_like_challenge(stored):
         return stored[:MAX_TEXT_CHARS], 'full_text'
@@ -364,7 +368,7 @@ def release_text(flag: NewsReleaseFlag, allow_browser: bool = False) -> tuple[st
         try:
             plain = fetch_release_text(release.url)
         except (requests.RequestException, ExtractionError) as exc:
-            logger.warning('Could not fetch release %s for flag %s: %s', release.url, flag.id, exc)
+            logger.warning('Could not fetch release %s (id %s): %s', release.url, release.id, exc)
         if len(plain) >= MIN_STORED_TEXT and not looks_like_challenge(plain):
             _store_full_text(release, plain)
             return plain[:MAX_TEXT_CHARS], 'fetched'
@@ -376,7 +380,7 @@ def release_text(flag: NewsReleaseFlag, allow_browser: bool = False) -> tuple[st
                 _store_full_text(release, rendered)
                 return rendered[:MAX_TEXT_CHARS], 'browser'
         except ExtractionError as exc:
-            logger.warning('Browser fetch failed for release %s (flag %s): %s', release.url, flag.id, exc)
+            logger.warning('Browser fetch failed for release %s (id %s): %s', release.url, release.id, exc)
 
     # Whatever is left: the title, the summary, and a stored body too short
     # to trust on its own (a two-line notice still names units and a price).
@@ -619,6 +623,14 @@ def renormalise_flag(flag: NewsReleaseFlag) -> Optional[dict]:
     return terms
 
 
+def extract_release(release, allow_browser: bool = False) -> dict:
+    """Read a release's terms. Saves nothing; the caller decides what the
+    result is for (a flag's cache, or a check before flagging at all)."""
+    text, source = release_text_for(release, allow_browser=allow_browser)
+    raw, model = _call_claude(text, release.title or '', release.company.name, release.release_date)
+    return _finish(raw, release, source, model, timezone.now().isoformat())
+
+
 def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False,
                      allow_browser: bool = False) -> tuple[dict, bool]:
     """(terms, cached). Runs Claude unless the flag already carries terms.
@@ -630,14 +642,13 @@ def extract_for_flag(flag: NewsReleaseFlag, refresh: bool = False,
         return flag.extracted_terms, True
 
     release = flag.news_release
-    text, source = release_text(flag, allow_browser=allow_browser)
-    raw, model = _call_claude(text, release.title or '', release.company.name, release.release_date)
-    terms = _finish(raw, release, source, model, timezone.now().isoformat())
+    terms = extract_release(release, allow_browser=allow_browser)
+    model = terms['model']
 
     flag.extracted_terms = terms
     flag.extracted_at = timezone.now()
     flag.extraction_model = model[:60]
     flag.save(update_fields=['extracted_terms', 'extracted_at', 'extraction_model'])
     logger.info('Extracted financing terms for flag %s (%s, stage=%s, confidence=%.2f, source=%s)',
-                flag.id, release.company.name, terms['stage'], terms['confidence'], source)
+                flag.id, release.company.name, terms['stage'], terms['confidence'], terms.get('source'))
     return terms, False

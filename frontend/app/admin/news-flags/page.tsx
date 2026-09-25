@@ -96,21 +96,68 @@ export default function NewsFlagsPage() {
 
   const CLOSING_RE = /\b(clos(e|es|ed|ing)|complet(e|es|ed|ion))\b/i;
 
+  // Stage filter: what Claude read in the release. "title_only" is any
+  // stage whose read came from the title alone; "unread" has no read yet.
+  type StageFilter = ExtractionStage | "all" | "title_only" | "unread";
+  const [stageFilter, setStageFilter] = useState<StageFilter>("all");
+  // Oldest first within a company: a round is processed announcement ->
+  // upsize -> tranche -> closing, in the order the releases came out.
+  const [oldestFirst, setOldestFirst] = useState(true);
+
+  const stageOf = (f: NewsReleaseFlag): ExtractionStage | null =>
+    f.extracted_stage ?? null;
+  const isTitleOnly = (f: NewsReleaseFlag) =>
+    typeof f.extracted_confidence === "number" &&
+    f.extracted_confidence <= 0.3 &&
+    !!f.extracted_stage;
+
+  const stageCounts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const f of flags) {
+      const s = stageOf(f) ?? "unread";
+      c[s] = (c[s] || 0) + 1;
+      if (isTitleOnly(f)) c.title_only = (c.title_only || 0) + 1;
+    }
+    return c;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flags]);
+
   const visibleFlags = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = flags.filter(
-      (f) =>
-        !q ||
-        f.company_name.toLowerCase().includes(q) ||
-        f.news_title.toLowerCase().includes(q),
-    );
+    const list = flags.filter((f) => {
+      if (
+        q &&
+        !f.company_name.toLowerCase().includes(q) &&
+        !f.news_title.toLowerCase().includes(q)
+      )
+        return false;
+      if (stageFilter === "all") return true;
+      if (stageFilter === "unread") return !f.extracted_stage;
+      if (stageFilter === "title_only") return isTitleOnly(f);
+      return f.extracted_stage === stageFilter;
+    });
     if (!groupByCompany) return list;
+    const dir = oldestFirst ? 1 : -1;
     return [...list].sort(
       (a, b) =>
         a.company_name.localeCompare(b.company_name) ||
-        (a.news_date < b.news_date ? 1 : a.news_date > b.news_date ? -1 : 0),
+        (a.news_date < b.news_date
+          ? -dir
+          : a.news_date > b.news_date
+            ? dir
+            : 0),
     );
-  }, [flags, query, groupByCompany]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flags, query, groupByCompany, stageFilter, oldestFirst]);
+
+  const ageLabel = (iso: string) => {
+    const days = Math.round(
+      (Date.now() - new Date(`${iso}T00:00:00`).getTime()) / 86400000,
+    );
+    if (days < 31) return `${days}d ago`;
+    if (days < 365) return `${Math.round(days / 30)} mo ago`;
+    return `${(days / 365).toFixed(1)} y ago`;
+  };
 
   const toggleSelected = (id: number) =>
     setSelected((prev) => {
@@ -127,19 +174,36 @@ export default function NewsFlagsPage() {
       ),
     );
 
-  // For every company that has a closing in view, select its other pending
-  // flags: the announcement and any repricing/upsizing, which the closing
-  // supersedes. Companies with no closing are left alone.
+  // For every company that has a FINAL closing in the queue (as Claude read
+  // it, or by title wording where nothing was read), select the earlier
+  // steps of that round: the announcement, any upsize and any tranche dated
+  // on or before the closing. The closed record is created from the
+  // closing release; these carry nothing it does not. Later releases and
+  // companies with no closing are left alone.
   const selectSuperseded = () => {
     const byCompany = new Map<number, NewsReleaseFlag[]>();
-    for (const f of visibleFlags) {
+    for (const f of flags) {
       if (f.status !== "pending") continue;
       byCompany.set(f.company_id, [...(byCompany.get(f.company_id) || []), f]);
     }
+    const isFinal = (f: NewsReleaseFlag) =>
+      f.extracted_stage
+        ? f.extracted_stage === "final_closing"
+        : CLOSING_RE.test(f.news_title);
+    const isEarlierStep = (f: NewsReleaseFlag) =>
+      f.extracted_stage
+        ? f.extracted_stage === "announcement" ||
+          f.extracted_stage === "upsize" ||
+          f.extracted_stage === "tranche_closing"
+        : !CLOSING_RE.test(f.news_title);
     const ids = new Set<number>();
     for (const list of byCompany.values()) {
-      if (!list.some((f) => CLOSING_RE.test(f.news_title))) continue;
-      for (const f of list) if (!CLOSING_RE.test(f.news_title)) ids.add(f.id);
+      const finals = list.filter(isFinal);
+      if (finals.length === 0) continue;
+      const finalDates = finals.map((f) => f.news_date).sort();
+      const lastFinal = finalDates[finalDates.length - 1];
+      for (const f of list)
+        if (isEarlierStep(f) && f.news_date <= lastFinal) ids.add(f.id);
     }
     setSelected(ids);
   };
@@ -358,17 +422,59 @@ export default function NewsFlagsPage() {
               />
               Group by company
             </label>
+            <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                checked={oldestFirst}
+                onChange={(e) => setOldestFirst(e.target.checked)}
+                disabled={!groupByCompany}
+              />
+              Oldest first
+            </label>
             <span className="text-sm text-slate-400">
               {visibleFlags.length} of {flags.length} shown
               {selected.size > 0 ? ` · ${selected.size} selected` : ""}
             </span>
+          </div>
+          {/* Stage chips: process final closings first, then the rest. */}
+          <div className="flex flex-wrap gap-2 text-xs">
+            {(
+              [
+                ["all", "All"],
+                ["final_closing", "Final closing"],
+                ["tranche_closing", "Tranche"],
+                ["upsize", "Upsize"],
+                ["announcement", "Announcement"],
+                ["other", "Other"],
+                ["title_only", "Title-only read"],
+                ["unread", "Not read"],
+              ] as [StageFilter, string][]
+            ).map(([value, label]) => {
+              const n =
+                value === "all" ? flags.length : stageCounts[value] || 0;
+              if (value !== "all" && n === 0) return null;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setStageFilter(value)}
+                  className={`px-2.5 py-1 rounded-full border transition-colors ${
+                    stageFilter === value
+                      ? "border-gold-500 bg-gold-500/15 text-gold-300"
+                      : "border-slate-700 text-slate-400 hover:border-slate-500"
+                  }`}
+                >
+                  {label} · {n}
+                </button>
+              );
+            })}
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="sm" onClick={selectAllShown}>
               Select all shown
             </Button>
             <Button variant="secondary" size="sm" onClick={selectSuperseded}>
-              Select announcements superseded by a closing
+              Select steps superseded by a final closing
             </Button>
             <Button
               variant="secondary"
@@ -478,6 +584,10 @@ export default function NewsFlagsPage() {
                         {new Date(
                           `${flag.news_date}T00:00:00`,
                         ).toLocaleDateString()}
+                        <span className="text-slate-500">
+                          {" "}
+                          · {ageLabel(flag.news_date)}
+                        </span>
                       </span>
                       <span>
                         Flagged:{" "}

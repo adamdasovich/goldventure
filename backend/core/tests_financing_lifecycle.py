@@ -786,3 +786,65 @@ class BrowserLockAndCommandTests(LifecycleBase):
         self.assertEqual(ext.call_args.args[0].id, summary_flag.id)
         self.assertTrue(ext.call_args.kwargs['refresh'])
         self.assertTrue(ext.call_args.kwargs['allow_browser'])
+
+
+class BackfillClosingFlagsTests(LifecycleBase):
+    """backfill_closing_flags: finds the unflagged closing of a queued announcement."""
+
+    def _release(self, title, day, full_text=''):
+        return NewsRelease.objects.create(
+            company=self.company, title=title, release_type='financing', release_date=day,
+            url=f'https://example.com/{day.isoformat()}-{abs(hash(title)) % 10000}', full_text=full_text,
+        )
+
+    def _run(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        call_command('backfill_closing_flags', *args, stdout=out, stderr=out)
+        return out.getvalue()
+
+    def test_dry_run_lists_candidate_and_apply_flags_a_final_closing(self):
+        from unittest.mock import patch
+        from core import tasks_financing
+        from core import financing_extraction as extraction
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            ann = self.flag('Test Corp Announces $2 Million Private Placement', date(2026, 2, 1))
+        ann.extracted_terms = {'stage': 'announcement', 'confidence': 0.9, 'source': 'fetched', 'raw': {}}
+        ann.save(update_fields=['extracted_terms'])
+        closing = self._release('Test Corp Closes $2.1 Million Private Placement', date(2026, 3, 15),
+                                full_text='Test Corp closed its placement for gross proceeds of $2,100,000. ' * 20)
+        self._release('Test Corp Closes Acquisition of the North Property', date(2026, 3, 20))  # not a round
+        self._release('Test Corp Drill Results', date(2026, 4, 1))
+
+        out = self._run()
+        self.assertIn('1 candidate closing release', out)
+        self.assertIn('Closes $2.1 Million', out)
+        self.assertNotIn('Acquisition', out)
+        self.assertEqual(NewsReleaseFlag.objects.count(), 1)
+
+        terms = {'stage': 'final_closing', 'confidence': 0.9, 'source': 'full_text', 'total_amount': '2100000.00',
+                 'model': 'claude-opus-5', 'warnings': [], 'raw': {}}
+        with patch.object(extraction, 'extract_release', return_value=terms) as ext, \
+             patch.object(tasks_financing.extract_financing_terms_task, 'delay') as delay:
+            out = self._run('--apply')
+        self.assertEqual(ext.call_count, 1)
+        new = NewsReleaseFlag.objects.get(news_release=closing)
+        self.assertEqual(new.status, 'pending')
+        self.assertEqual(new.extracted_terms['stage'], 'final_closing')
+        delay.assert_not_called()  # created with its terms: no second billable read
+        self.assertIn('1 closing(s) flagged', out)
+
+    def test_company_with_a_final_closing_already_queued_is_skipped(self):
+        from unittest.mock import patch
+        from core import tasks_financing
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            ann = self.flag('Test Corp Announces Private Placement', date(2026, 2, 1))
+            fin = self.flag('Test Corp Closes Private Placement', date(2026, 3, 1))
+        ann.extracted_terms = {'stage': 'announcement', 'confidence': 0.9, 'source': 'fetched'}
+        ann.save(update_fields=['extracted_terms'])
+        fin.extracted_terms = {'stage': 'final_closing', 'confidence': 0.9, 'source': 'fetched'}
+        fin.save(update_fields=['extracted_terms'])
+        self._release('Test Corp Closes Second Private Placement', date(2026, 4, 1))
+        out = self._run()
+        self.assertIn('0 candidate', out)
