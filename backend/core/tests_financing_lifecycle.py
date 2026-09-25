@@ -30,6 +30,22 @@ class LifecycleBase(TestCase):
     def setUp(self):
         self.user = User.objects.create_superuser(username='reviewer', email='r@example.com', password='x' * 12)
         self.company = Company.objects.create(name='Test Corp', is_active=True)
+        # Every flag these tests create runs the post_save receiver, which
+        # counts against the automatic-extraction daily cap in the SHARED
+        # Redis cache. Count against a test key instead, and clear it.
+        from unittest.mock import patch
+        from django.core.cache import cache
+        from django.utils import timezone
+        from core import tasks_financing
+        self._cap_key = f'test_financing_extraction_auto:{timezone.localdate().isoformat()}'
+        cache.delete(self._cap_key)
+        self._cap_patch = patch.object(tasks_financing, 'CAP_KEY_PREFIX', 'test_financing_extraction_auto')
+        self._cap_patch.start()
+
+    def tearDown(self):
+        from django.core.cache import cache
+        self._cap_patch.stop()
+        cache.delete(self._cap_key)
 
     def flag(self, title, day=date(2026, 9, 20)):
         release = NewsRelease.objects.create(
@@ -898,3 +914,30 @@ class SupersedeRecordedFlagsTests(LifecycleBase):
         client.force_authenticate(self.user)
         ids = [r['id'] for r in client.get('/api/news-flags/?status=reviewed_financing').data]
         self.assertNotIn(ann.id, ids)
+
+
+class SupersedeRecordedClosingTests(LifecycleBase):
+    def test_final_closing_already_on_file_is_linked_only_on_amount_match(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from django.core.management import call_command
+        from core import tasks_financing
+        recorded, _, _ = lifecycle.close(
+            None, self.company,
+            {'financing_type': 'private_placement', 'amount_raised_usd': '2000000',
+             'announced_date': date(2026, 2, 1), 'closing_date': date(2026, 3, 1)},
+            [S('wc_shares', 2000000, '0.10')], self.user,
+        )
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            dup = self.flag('Test Corp Closes $2 Million Private Placement', date(2026, 3, 2))
+            near = self.flag('Test Corp Closes $1.2 Million Placement', date(2026, 3, 5))
+        dup.extracted_terms = {'stage': 'final_closing', 'confidence': 0.9, 'source': 'fetched', 'total_amount': '2010000.00'}
+        dup.save(update_fields=['extracted_terms'])
+        near.extracted_terms = {'stage': 'final_closing', 'confidence': 0.9, 'source': 'fetched', 'total_amount': '1200000.00'}
+        near.save(update_fields=['extracted_terms'])
+        out = StringIO()
+        call_command('supersede_recorded_flags', '--apply', stdout=out)
+        dup.refresh_from_db(); near.refresh_from_db()
+        self.assertEqual(dup.status, 'reviewed_financing')
+        self.assertEqual(dup.created_financing_id, recorded.id)
+        self.assertEqual(near.status, 'pending')  # different amount: the reviewer decides

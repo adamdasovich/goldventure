@@ -158,6 +158,11 @@ export function FinancingWizard({
   const [newAmount, setNewAmount] = useState("");
   const [splitAmounts, setSplitAmounts] = useState<Record<string, string>>({});
   const [supersedeIds, setSupersedeIds] = useState<Set<number>>(new Set());
+  // Close mode: closed financings already on file near the release date.
+  // A closing release for a round recorded months ago must link to that
+  // record, not create a second one.
+  const [closedNearby, setClosedNearby] = useState<FinancingRecord[]>([]);
+  const [linking, setLinking] = useState(false);
 
   // Close mode: is this release the final closing, or one tranche of it?
   const [closingKind, setClosingKind] = useState<ClosingKind>(() =>
@@ -219,6 +224,30 @@ export function FinancingWizard({
       if (cancelled) return;
       setOpenRounds(rows);
       setRoundsLoaded(true);
+
+      if (isClose && flagDate) {
+        try {
+          const res = await fetch(
+            `${API_URL}/financings/?company=${companyId}&status=closed`,
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const closed: FinancingRecord[] = Array.isArray(data)
+              ? data
+              : data.results || [];
+            const t0 = new Date(`${flagDate}T00:00:00`).getTime();
+            const near = closed.filter((r) => {
+              if (!r.closing_date) return false;
+              const t = new Date(`${r.closing_date}T00:00:00`).getTime();
+              return Math.abs(t - t0) <= 45 * 86400000;
+            });
+            if (!cancelled) setClosedNearby(near);
+          }
+        } catch (err) {
+          console.error("Failed to load closed financings:", err);
+        }
+      }
+      if (cancelled) return;
 
       let ext: ExtractedTerms | null = null;
       if (flag) {
@@ -399,6 +428,38 @@ export function FinancingWizard({
       );
     } finally {
       setExtracting(false);
+    }
+  };
+
+  /** The round is already on file: mark the flag reviewed and point it at
+   *  that financing. No new record. */
+  const linkToExisting = async (r: FinancingRecord) => {
+    if (!flag) return;
+    setLinking(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `${API_URL}/news-flags/${flag.id}/mark-reviewed/`,
+        {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            financing_id: r.id,
+            notes: `Closing release of financing #${r.id}, already recorded (closed ${r.closing_date || "?"}, ${moneyLabel(r.amount_raised_usd)})`,
+          }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(data, "Failed to link"));
+      onComplete({
+        financingId: r.id,
+        message: `Flag linked to financing #${r.id} for ${companyName}; no new record created.`,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to link");
+    } finally {
+      setLinking(false);
     }
   };
 
@@ -821,6 +882,52 @@ export function FinancingWizard({
           {/* ---------------- Step 1 ---------------- */}
           {step === 1 && (
             <div className="space-y-6">
+              {isClose && closedNearby.length > 0 && (
+                <div className="p-4 rounded-lg border border-amber-700/50 bg-amber-900/20">
+                  <p className="text-sm font-medium text-amber-300 mb-1">
+                    Already recorded? {closedNearby.length} closed financing
+                    {closedNearby.length === 1 ? "" : "s"} on file within 45
+                    days of this release
+                  </p>
+                  <p className="text-xs text-slate-400 mb-3">
+                    If one of these is this round, link the flag to it instead
+                    of creating a second record. A different amount may be a
+                    tranche or a wrong earlier entry; open the record to check.
+                  </p>
+                  {closedNearby.map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex items-center justify-between gap-3 py-1.5 text-sm text-slate-300"
+                    >
+                      <span>
+                        #{r.id} · {r.financing_type_display} ·{" "}
+                        {moneyLabel(r.amount_raised_usd)} · closed{" "}
+                        {r.closing_date || "?"}
+                        {extraction?.total_amount &&
+                        Math.abs(
+                          parseAmount(r.amount_raised_usd) -
+                            parseAmount(extraction.total_amount),
+                        ) <=
+                          Math.max(
+                            1,
+                            parseAmount(extraction.total_amount) * 0.02,
+                          )
+                          ? " · same amount as this release"
+                          : ""}
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={linking || saving}
+                        onClick={() => linkToExisting(r)}
+                      >
+                        {linking ? "Linking…" : "Link flag to this record"}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {roundsLoaded && openRounds.length > 0 && (
                 <div className="p-4 rounded-lg border border-slate-700 bg-slate-800/50">
                   <label className="block text-sm font-medium text-slate-300 mb-1">

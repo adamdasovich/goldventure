@@ -20,6 +20,7 @@ ones the reviewer records from.
 """
 import re
 from datetime import timedelta
+from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -51,16 +52,39 @@ class Command(BaseCommand):
         for flag in qs:
             terms = flag.extracted_terms or {}
             stage = terms.get('stage')
-            if stage == 'final_closing' or stage == 'other':
+            if stage == 'other':
                 continue
+            d0 = flag.news_release.release_date
+            company = flag.news_release.company
+
+            if stage == 'final_closing':
+                # A closing already on file: same company, closing date
+                # within three weeks, same amount within 2%. Anything looser
+                # (a different amount nearby) is the reviewer's call; the
+                # close form shows it.
+                amount = Decimal(terms['total_amount']) if terms.get('total_amount') else None
+                if amount is None:
+                    continue
+                financing = None
+                for cand in Financing.objects.filter(
+                    company=company, is_closed=True, is_deleted=False,
+                    closing_date__gte=d0 - timedelta(days=21), closing_date__lte=d0 + timedelta(days=21),
+                ):
+                    if abs(cand.amount_raised_usd - amount) <= max(Decimal('1'), amount * Decimal('0.02')):
+                        financing = cand
+                        break
+                if financing is None:
+                    continue
+                matches.append((flag, financing))
+                continue
+
             if stage is None and CLOSING_RE.search(flag.news_release.title or ''):
                 continue
             if stage is not None and stage not in EARLIER_STAGES:
                 continue
-            d0 = flag.news_release.release_date
             financing = (
                 Financing.objects.filter(
-                    company=flag.news_release.company, is_closed=True, is_deleted=False,
+                    company=company, is_closed=True, is_deleted=False,
                     closing_date__gte=d0, closing_date__lte=d0 + window,
                 )
                 .order_by('closing_date')
