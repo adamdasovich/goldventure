@@ -269,8 +269,39 @@ export default function NewsFlagsPage() {
     fetchFlags();
   };
 
+  // Once the closing flag is reviewed it leaves the pending list, so the
+  // "select superseded" button can no longer see a closing for that
+  // company. Select the round's earlier steps NOW, while the closing flag
+  // is still in hand, so the next click is "Dismiss selected".
+  const selectEarlierStepsOf = (closing: NewsReleaseFlag) => {
+    const isEarlierStep = (f: NewsReleaseFlag) =>
+      f.extracted_stage
+        ? f.extracted_stage === "announcement" ||
+          f.extracted_stage === "upsize" ||
+          f.extracted_stage === "tranche_closing"
+        : !CLOSING_RE.test(f.news_title);
+    const ids = flags
+      .filter(
+        (f) =>
+          f.id !== closing.id &&
+          f.status === "pending" &&
+          f.company_id === closing.company_id &&
+          f.news_date <= closing.news_date &&
+          isEarlierStep(f),
+      )
+      .map((f) => f.id);
+    setSelected(new Set(ids));
+    return ids.length;
+  };
+
   const handleClosedFinancingCreated = (message?: string) => {
-    if (message) setNotice({ kind: "ok", text: message });
+    const n = selectedFlag ? selectEarlierStepsOf(selectedFlag) : 0;
+    const text =
+      (message || "") +
+      (n
+        ? ` ${n} earlier step${n === 1 ? "" : "s"} of this round selected: press "Dismiss selected" to clear ${n === 1 ? "it" : "them"}.`
+        : "");
+    if (text.trim()) setNotice({ kind: "ok", text: text.trim() });
     setShowClosedFinancingModal(false);
     setSelectedFlag(null);
     fetchFlags();

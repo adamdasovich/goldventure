@@ -391,6 +391,15 @@ export function FinancingWizard({
           ext.structures.map((s) => [s.kind, extractedToTerms(s)]),
         ),
       );
+    } else if (
+      EQUITY_TYPES.has(ext.financing_type) &&
+      ext.source === "summary"
+    ) {
+      // Title-only read: nothing in the headline says shares or units, so a
+      // pre-ticked structure is a guess the reviewer would have to notice
+      // and undo (Harvest Gold went in as shares; it was units). Leave the
+      // choice to them.
+      setSelectedKinds([]);
     } else if (!EQUITY_TYPES.has(ext.financing_type)) {
       setSelectedKinds([]);
       if (ext.total_amount)
