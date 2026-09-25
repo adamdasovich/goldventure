@@ -1152,6 +1152,13 @@ export default function DashboardPage() {
                     Processed Financial Filings
                   </Button>
                   <Button
+                    variant="primary"
+                    onClick={() => router.push("/admin/insiders")}
+                    title="Insider pipeline, signals, every company's coverage and conviction"
+                  >
+                    Insider Hub
+                  </Button>
+                  <Button
                     variant="secondary"
                     onClick={() =>
                       window.open(

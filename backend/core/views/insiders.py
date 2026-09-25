@@ -20,7 +20,7 @@ Insider activity API (SEDI filings via TMX Money).
 
 import logging
 
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
@@ -299,6 +299,51 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
         limit = int_param(request.query_params, 'limit', 200, 1, 1000)
         qs = qs.order_by('company__exchange', 'company__name')[:limit]
         return Response(InsiderCoverageStateSerializer(qs, many=True).data)
+
+    @action(detail=False, methods=['get'])
+    def companies(self, request):
+        """GET .../companies/?q=&status=&exchange=&limit=1000 — every listed
+        company with its coverage row (or none), conviction and filings."""
+        if not request.user.is_superuser:
+            return self._denied()
+        from core.insider_conviction import label_for
+        from core.tasks_insiders import listed_companies
+        qs = listed_companies()
+        search = (request.query_params.get('q') or '').strip()
+        if search:
+            qs = qs.filter(Q(name__icontains=search) | Q(ticker_symbol__icontains=search)
+                           | Q(ceo_name__icontains=search))
+        exchange = request.query_params.get('exchange')
+        if exchange:
+            qs = qs.filter(exchange=exchange)
+        state = request.query_params.get('status')
+        if state == 'pending':
+            qs = qs.filter(Q(insider_coverage__isnull=True) | Q(insider_coverage__status='pending'))
+        elif state:
+            qs = qs.filter(insider_coverage__status=state)
+        limit = int_param(request.query_params, 'limit', 1000, 1, 2000)
+        rows = (qs.order_by('exchange', 'name')
+                .values('id', 'name', 'slug', 'ticker_symbol', 'exchange', 'ceo_name',
+                        'insider_coverage__id', 'insider_coverage__status', 'insider_coverage__tmx_symbol',
+                        'insider_coverage__symbol_override', 'insider_coverage__filings_count',
+                        'insider_coverage__conviction_score', 'insider_coverage__latest_transaction_date',
+                        'insider_coverage__last_fetch_at', 'insider_coverage__next_fetch_at',
+                        'insider_coverage__last_result')[:limit])
+        return Response([{
+            'company_id': r['id'], 'name': r['name'], 'slug': r['slug'],
+            'ticker_symbol': r['ticker_symbol'], 'exchange': r['exchange'], 'ceo_name': r['ceo_name'],
+            'state_id': r['insider_coverage__id'],
+            'status': r['insider_coverage__status'] or 'pending',
+            'tmx_symbol': r['insider_coverage__tmx_symbol'] or '',
+            'symbol_override': r['insider_coverage__symbol_override'] or '',
+            'filings_count': r['insider_coverage__filings_count'] or 0,
+            'conviction_score': r['insider_coverage__conviction_score'],
+            'conviction_label': label_for(r['insider_coverage__conviction_score']),
+            'latest_transaction_date': r['insider_coverage__latest_transaction_date'],
+            'last_fetch_at': r['insider_coverage__last_fetch_at'],
+            'next_fetch_at': r['insider_coverage__next_fetch_at'],
+            'last_result': r['insider_coverage__last_result'] or '',
+        } for r in rows])
 
     @action(detail=False, methods=['get'])
     def runs(self, request):
