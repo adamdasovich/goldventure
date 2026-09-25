@@ -63,6 +63,16 @@ during the beta and lifting it needs no code change. The frontend renders the
 locked state from the payload (`UnlockBanner`, `LockedRow`) with the usual
 `BETA_FREE_ACCESS ? "/" : "/pricing"` CTA.
 
+## Superuser hub
+
+`/admin/insiders` (sidebar "Insider Hub", and an "Insider Hub" button in the
+superuser panel of `/dashboard`): pipeline tiles, this week's net buyers,
+sellers and cluster buys, a finder over every listed company with coverage
+status, conviction score, filings, latest trade and last fetch, links to the
+profile's Insiders tab, the Django admin filings filtered to the company and
+its coverage row, per-company Fetch, and the run history. Backed by
+`GET /api/admin/insider-pipeline/companies/`.
+
 ## Coverage list
 
 `/admin/insider-coverage` and `manage.py insider_coverage` show every listed
