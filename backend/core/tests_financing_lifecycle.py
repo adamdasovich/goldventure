@@ -848,3 +848,53 @@ class BackfillClosingFlagsTests(LifecycleBase):
         self._release('Test Corp Closes Second Private Placement', date(2026, 4, 1))
         out = self._run()
         self.assertIn('0 candidate', out)
+
+
+class SupersedeRecordedFlagsTests(LifecycleBase):
+    def _run(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        call_command('supersede_recorded_flags', *args, stdout=out)
+        return out.getvalue()
+
+    def test_links_early_steps_to_the_recorded_round_and_leaves_closings_alone(self):
+        from unittest.mock import patch
+        from core import tasks_financing
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            ann = self.flag('Test Corp Announces Private Placement', date(2026, 2, 1))
+            ups = self.flag('Test Corp Upsizes Private Placement', date(2026, 2, 10))
+            fin = self.flag('Test Corp Closes Private Placement', date(2026, 3, 1))
+            late = self.flag('Test Corp Announces New Private Placement', date(2026, 8, 1))
+            unread = self.flag('Test Corp Announces Bought Deal', date(2026, 2, 5))
+        for f, s in ((ann, 'announcement'), (ups, 'upsize'), (fin, 'final_closing'), (late, 'announcement')):
+            f.extracted_terms = {'stage': s, 'confidence': 0.9, 'source': 'fetched'}
+            f.save(update_fields=['extracted_terms'])
+        # The round was recorded from the closing months ago.
+        recorded, _, _ = lifecycle.close(
+            None, self.company,
+            {'financing_type': 'private_placement', 'amount_raised_usd': '2000000',
+             'announced_date': date(2026, 2, 1), 'closing_date': date(2026, 3, 1)},
+            [S('wc_shares', 2000000, '0.10')], self.user, source_flag=fin,
+        )
+        fin.refresh_from_db()
+        self.assertEqual(fin.status, 'reviewed_financing')
+
+        out = self._run()
+        self.assertIn('3 flag(s) belong', out)  # ann, ups and the unread bought-deal title
+        # A dry run changes nothing: ann, ups, unread and late are still pending.
+        self.assertEqual(NewsReleaseFlag.objects.filter(status='pending').count(), 4)
+
+        self._run('--apply')
+        for f in (ann, ups, unread):
+            f.refresh_from_db()
+            self.assertEqual(f.status, 'reviewed_financing')
+            self.assertEqual(f.created_financing_id, recorded.id)
+            self.assertIn(f'financing #{recorded.id}', f.review_notes)
+        late.refresh_from_db()
+        self.assertEqual(late.status, 'pending')  # outside the window: a new round
+        # The reviewed tab hides them: their financing is closed.
+        client = APIClient()
+        client.force_authenticate(self.user)
+        ids = [r['id'] for r in client.get('/api/news-flags/?status=reviewed_financing').data]
+        self.assertNotIn(ann.id, ids)
