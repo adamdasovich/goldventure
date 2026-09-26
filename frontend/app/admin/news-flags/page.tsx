@@ -210,12 +210,14 @@ export default function NewsFlagsPage() {
 
   const handleBulkDismiss = async () => {
     if (selected.size === 0) return;
-    if (
-      !confirm(
-        `Dismiss ${selected.size} flag${selected.size === 1 ? "" : "s"} as false positives?`,
-      )
-    )
-      return;
+    // The note is what a later reader sees on the flag; a stale
+    // announcement whose round was never tracked deserves a different one
+    // from a duplicate of a closing.
+    const reason = prompt(
+      `Dismiss ${selected.size} flag${selected.size === 1 ? "" : "s"}. Reason (kept on each flag):`,
+      "Superseded by a later release for the same round, or not a financing",
+    );
+    if (reason === null) return;
     try {
       setBulkBusy(true);
       const response = await fetch(
@@ -229,6 +231,7 @@ export default function NewsFlagsPage() {
           body: JSON.stringify({
             flag_ids: Array.from(selected),
             notes:
+              reason.trim() ||
               "Superseded by a later release for the same round, or not a financing",
           }),
         },
