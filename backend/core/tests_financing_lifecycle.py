@@ -941,3 +941,22 @@ class SupersedeRecordedClosingTests(LifecycleBase):
         self.assertEqual(dup.status, 'reviewed_financing')
         self.assertEqual(dup.created_financing_id, recorded.id)
         self.assertEqual(near.status, 'pending')  # different amount: the reviewer decides
+
+
+class HtmlToTextTests(TestCase):
+    def test_empty_article_wrapper_does_not_hide_the_release(self):
+        from core.financing_extraction import html_to_text
+        body = 'Test Corp closes its private placement for gross proceeds of $2,000,000. ' * 10
+        html = ('<html><body><article class="wrapper"></article><main></main>'
+                '<div class="content"><p>' + body + '</p></div></body></html>').encode()
+        text = html_to_text(html)
+        self.assertIn('gross proceeds', text)
+        self.assertGreater(len(text), 500)
+
+    def test_article_with_content_is_preferred_over_body_chrome(self):
+        from core.financing_extraction import html_to_text
+        html = ('<html><body><div>Menu Home About Contact Subscribe</div>'
+                '<article><p>Test Corp announces a $5 million bought deal of units at $0.50.</p></article>'
+                '</body></html>').encode()
+        text = html_to_text(html)
+        self.assertIn('bought deal', text)

@@ -227,7 +227,12 @@ def html_to_text(html) -> str:
     soup = BeautifulSoup(html, 'html.parser')
     for tag in soup(['script', 'style', 'noscript', 'nav', 'header', 'footer', 'form', 'iframe', 'svg']):
         tag.decompose()
-    main = soup.find('article') or soup.find('main') or soup.body or soup
+    # The FIRST <article> or <main> is often an empty wrapper (Squarespace,
+    # some WordPress themes) with the release in a later one or straight in
+    # <body>; taking it yielded zero characters for Q-Gold and Stallion.
+    # Use whichever candidate container carries the most text.
+    candidates = soup.find_all(['article', 'main']) + [soup.body or soup]
+    main = max(candidates, key=lambda el: len(el.get_text(strip=True)))
     text = main.get_text('\n')
     text = re.sub(r'[ \t\xa0]+', ' ', text)
     text = re.sub(r'\n\s*\n+', '\n\n', text)
