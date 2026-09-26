@@ -247,7 +247,12 @@ CHALLENGE_MARKERS = (
     'being verified', 'ddos protection', 'attention required', 'robot challenge',
     'checking the site connection', 'verify you are human', 'cf-chl',
     'challenge-platform',
+    # SiteGround (stallionuranium.com): a captcha page served with HTTP 202
+    'you might be a robot', 'complete the captcha', 'sgcaptcha',
 )
+# A rebuilt site answering an old URL with its own "not found" page, HTTP
+# 200 (qgoldresources.com). Short, and says so at the top.
+NOT_FOUND_MARKERS = ('page not found', 'this page does not exist', 'not a current', '404')
 # Deliberately NOT in the list: 'please wait', 'enable cookies', 'security
 # check', 'one moment'. A cookie banner or a loading placeholder at the top
 # of a normal release page says those too, and a false positive throws away
@@ -259,6 +264,16 @@ def looks_like_challenge(text: str) -> bool:
     mentions a marker in passing further down is not one."""
     head = (text or '')[:400].lower()
     return any(m in head for m in CHALLENGE_MARKERS) and len((text or '').strip()) < 2000
+
+
+def looks_like_not_found(text: str) -> bool:
+    """A soft 404: a short page that opens by saying the address is gone."""
+    head = (text or '')[:200].lower()
+    return any(m in head for m in NOT_FOUND_MARKERS) and len((text or '').strip()) < 1500
+
+
+def unusable(text: str) -> bool:
+    return len((text or '').strip()) < MIN_STORED_TEXT or looks_like_challenge(text) or looks_like_not_found(text)
 
 
 def fetch_release_text_browser(url: str) -> str:
@@ -301,6 +316,8 @@ def fetch_release_text_browser(url: str) -> str:
     text = html_to_text(crawl['html'])
     if looks_like_challenge(text):
         raise ExtractionError('Bot challenge did not clear')
+    if looks_like_not_found(text):
+        raise ExtractionError('Page not found (the site answers the old address with its own 404 page)')
     return text
 
 
@@ -346,7 +363,7 @@ def _store_full_text(release, text: str) -> None:
     if len(text) < MIN_STORED_TEXT:
         return
     existing = (release.full_text or '').strip()
-    if existing and len(existing) >= MIN_STORED_TEXT and not looks_like_challenge(existing):
+    if existing and not unusable(existing):
         return
     release.full_text = text[:MAX_TEXT_CHARS]
     release.save(update_fields=['full_text'])
@@ -365,7 +382,7 @@ def release_text_for(release, allow_browser: bool = False) -> tuple[str, str]:
     title and summary, which the caller marks as a title-only read.
     """
     stored = (release.full_text or '').strip()
-    if len(stored) >= MIN_STORED_TEXT and not looks_like_challenge(stored):
+    if not unusable(stored):
         return stored[:MAX_TEXT_CHARS], 'full_text'
 
     plain = ''
@@ -374,14 +391,14 @@ def release_text_for(release, allow_browser: bool = False) -> tuple[str, str]:
             plain = fetch_release_text(release.url)
         except (requests.RequestException, ExtractionError) as exc:
             logger.warning('Could not fetch release %s (id %s): %s', release.url, release.id, exc)
-        if len(plain) >= MIN_STORED_TEXT and not looks_like_challenge(plain):
+        if not unusable(plain):
             _store_full_text(release, plain)
             return plain[:MAX_TEXT_CHARS], 'fetched'
 
     if allow_browser and release.url:
         try:
             rendered = fetch_release_text_browser(release.url)
-            if len(rendered) >= MIN_STORED_TEXT:
+            if not unusable(rendered):
                 _store_full_text(release, rendered)
                 return rendered[:MAX_TEXT_CHARS], 'browser'
         except ExtractionError as exc:
@@ -389,7 +406,7 @@ def release_text_for(release, allow_browser: bool = False) -> tuple[str, str]:
 
     # Whatever is left: the title, the summary, and a stored body too short
     # to trust on its own (a two-line notice still names units and a price).
-    short_stored = stored if stored and not looks_like_challenge(stored) else ''
+    short_stored = stored if stored and not looks_like_challenge(stored) and not looks_like_not_found(stored) else ''
     fallback = '\n\n'.join(p for p in (release.title, release.summary, short_stored) if p)
     if not fallback.strip():
         raise ExtractionError('No release text available')

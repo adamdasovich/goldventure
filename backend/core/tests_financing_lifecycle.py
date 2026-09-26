@@ -960,3 +960,13 @@ class HtmlToTextTests(TestCase):
                 '</body></html>').encode()
         text = html_to_text(html)
         self.assertIn('bought deal', text)
+
+
+class SoftNotFoundTests(TestCase):
+    def test_soft_404_and_siteground_captcha_are_unusable(self):
+        from core.financing_extraction import looks_like_not_found, looks_like_challenge, unusable
+        self.assertTrue(looks_like_not_found('Page not found This address is not a current Q-Gold page. Sign up for news.'))
+        self.assertTrue(looks_like_challenge("Our system thinks you might be a robot! Please complete the captcha below."))
+        self.assertFalse(looks_like_not_found('Test Corp announces a $2M placement. ' * 60))
+        self.assertTrue(unusable('Page not found'))
+        self.assertFalse(unusable('Test Corp closes a $2M placement of units at $0.10. ' * 20))
