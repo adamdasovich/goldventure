@@ -310,8 +310,12 @@ def fetch_release_text_browser(url: str) -> str:
     # would be saved as the release and never replaced.
     if not crawl['success']:
         raise ExtractionError(f'Browser fetch failed: {crawl["error"] or "no result"}')
+    # crawl4ai reports the FIRST response's status even when the browser
+    # followed a redirect (qgoldresources.com answers 301 to add a trailing
+    # slash, then renders the release); a 3xx with a rendered page is fine.
+    # Only an error status is refused.
     status = crawl['status_code']
-    if status is not None and not (200 <= int(status) < 300):
+    if status is not None and int(status) >= 400:
         raise ExtractionError(f'Browser fetch returned HTTP {status}')
     text = html_to_text(crawl['html'])
     if looks_like_challenge(text):

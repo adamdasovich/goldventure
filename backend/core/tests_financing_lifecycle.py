@@ -970,3 +970,12 @@ class SoftNotFoundTests(TestCase):
         self.assertFalse(looks_like_not_found('Test Corp announces a $2M placement. ' * 60))
         self.assertTrue(unusable('Page not found'))
         self.assertFalse(unusable('Test Corp closes a $2M placement of units at $0.10. ' * 20))
+
+
+class BrowserRedirectStatusTests(BrowserFetchTests):
+    def test_followed_redirect_status_is_accepted(self):
+        from unittest.mock import patch
+        from core import financing_extraction as extraction
+        with patch.object(extraction, '_browser_crawl', self._crawl(status_code=301, final_url='https://example.com/news/1/')):
+            text = extraction.fetch_release_text_browser('https://example.com/news/1')
+        self.assertIn('closes its placement', text)
