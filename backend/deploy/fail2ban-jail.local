@@ -1,0 +1,26 @@
+# Canonical copy of /etc/fail2ban/jail.local on the droplet.
+# Apply: cp backend/deploy/fail2ban-jail.local /etc/fail2ban/jail.local && systemctl restart fail2ban
+# Check: fail2ban-client status sshd
+#
+# Added 2026-09-26. Bots make ~7,000 key-less ssh attempts a day from
+# ~1,500 addresses; password auth is off and root is key-only, so they gain
+# nothing, but they kept sshd's connection slots full and buried auth.log.
+# This bans an address for an hour after three failures in ten minutes.
+# It cuts repeat offenders, not first-time scanners; MaxStartups (see
+# sshd-70-maxstartups.conf) is what keeps logins working under the rest.
+
+[DEFAULT]
+# Never ban: loopback, the droplet itself, and Adam's known addresses.
+# A wrong key three times from a new location still costs one hour; keep
+# bantime modest for that reason.
+ignoreip = 127.0.0.1/8 ::1 137.184.168.166 24.104.163.58 97.109.10.130 97.111.182.101 72.139.203.104
+bantime  = 1h
+findtime = 10m
+maxretry = 3
+
+[sshd]
+enabled = true
+mode    = aggressive
+port    = ssh
+logpath = %(sshd_log)s
+backend = %(sshd_backend)s
