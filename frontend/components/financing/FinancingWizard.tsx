@@ -225,7 +225,13 @@ export function FinancingWizard({
       setOpenRounds(rows);
       setRoundsLoaded(true);
 
-      if (isClose && flagDate) {
+      // Both modes: a closing already on file near this release means the
+      // round is recorded. In close mode the closing dates should agree
+      // (45 days either way); in announce mode the closing follows the
+      // announcement, so look up to 120 days ahead. Rounds created from an
+      // old announcement whose closing was on file were the main source of
+      // duplicates on /open-financings.
+      if (flagDate) {
         try {
           const res = await fetch(
             `${API_URL}/financings/?company=${companyId}&status=closed`,
@@ -236,10 +242,13 @@ export function FinancingWizard({
               ? data
               : data.results || [];
             const t0 = new Date(`${flagDate}T00:00:00`).getTime();
+            const day = 86400000;
             const near = closed.filter((r) => {
               if (!r.closing_date) return false;
               const t = new Date(`${r.closing_date}T00:00:00`).getTime();
-              return Math.abs(t - t0) <= 45 * 86400000;
+              return isClose
+                ? Math.abs(t - t0) <= 45 * day
+                : t - t0 >= -7 * day && t - t0 <= 120 * day;
             });
             if (!cancelled) setClosedNearby(near);
           }
@@ -891,17 +900,19 @@ export function FinancingWizard({
           {/* ---------------- Step 1 ---------------- */}
           {step === 1 && (
             <div className="space-y-6">
-              {isClose && closedNearby.length > 0 && (
+              {closedNearby.length > 0 && (
                 <div className="p-4 rounded-lg border border-amber-700/50 bg-amber-900/20">
                   <p className="text-sm font-medium text-amber-300 mb-1">
                     Already recorded? {closedNearby.length} closed financing
-                    {closedNearby.length === 1 ? "" : "s"} on file within 45
-                    days of this release
+                    {closedNearby.length === 1 ? "" : "s"} on file{" "}
+                    {isClose
+                      ? "within 45 days of this release"
+                      : "closed within 120 days after this announcement"}
                   </p>
                   <p className="text-xs text-slate-400 mb-3">
-                    If one of these is this round, link the flag to it instead
-                    of creating a second record. A different amount may be a
-                    tranche or a wrong earlier entry; open the record to check.
+                    {isClose
+                      ? "If one of these is this round, link the flag to it instead of creating a second record. A different amount may be a tranche or a wrong earlier entry; open the record to check."
+                      : "If one of these is this round, it has already closed: link the flag to it. Creating a round here would put a closed financing back on /open-financings."}
                   </p>
                   {closedNearby.map((r) => (
                     <div
