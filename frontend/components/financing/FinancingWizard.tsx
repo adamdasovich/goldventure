@@ -453,6 +453,21 @@ export function FinancingWizard({
    *  that financing. No new record. */
   const linkToExisting = async (r: FinancingRecord) => {
     if (!flag) return;
+    // A record with a materially different amount is usually a DIFFERENT
+    // round (Q-Gold's C$1.69M flow-through was linked to a C$11.5M
+    // transaction this way). Make the reviewer say so.
+    const mine = extraction?.total_amount
+      ? parseAmount(extraction.total_amount)
+      : 0;
+    const theirs = parseAmount(r.amount_raised_usd);
+    if (mine && theirs && Math.abs(theirs - mine) > Math.max(1, mine * 0.2)) {
+      const ok = confirm(
+        `This release reads as ${moneyLabel(mine)} but record #${r.id} is ${moneyLabel(theirs)}${
+          r.financing_type_display ? ` (${r.financing_type_display})` : ""
+        }. That is usually a different round. Link anyway?`,
+      );
+      if (!ok) return;
+    }
     setLinking(true);
     setError(null);
     try {
