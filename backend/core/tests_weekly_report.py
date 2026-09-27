@@ -27,6 +27,7 @@ from django.test import SimpleTestCase
 
 from core.entitlements import FREE_PREVIEW_COUNT
 from core.reports.financial_filings import (
+    _ROW_LABELS,
     _check_current_totals,
     _current_block_totals,
     _first_number,
@@ -116,10 +117,59 @@ class BalanceSheetRowTests(SimpleTestCase):
     def test_note_column_carrying_the_amount_column_currency_sign(self):
         # Silvercorp, interim 2026-06-30. Docling put the amount column's "$"
         # in the note column and merged both periods into one cell, so "26" is
-        # note 26 and the figures are unreadable. Reading the note published
-        # $26,000 of cash against $386.8M held. A dash is the right answer.
+        # note 26. Reading that note published $26,000 of cash against $386.8M
+        # held. The merged cell is still readable: both periods are there in
+        # order, and the current one is the first, exactly as it is in every
+        # row that kept its columns. This returned a dash until 2026-09-27.
         row = '| Cash and cash equivalents | 26 $ | 386,757 $ 421,989 |'
-        self.assertIsNone(_first_number(cells(row)))
+        self.assertEqual(_first_number(cells(row)), 386757.0)
+
+    def test_space_separated_thousands(self):
+        # Québec issuers filing in French write "1 745 164", sometimes with a
+        # non-breaking space.
+        self.assertEqual(_first_number(cells('| x | 1 745 164 | 1 896 448 |')), 1745164.0)
+        self.assertEqual(_first_number(cells('| x | 1 745 164 |')), 1745164.0)
+
+    def test_a_merged_cell_still_needs_two_amounts(self):
+        # Not every cell with a stray sign is a merged pair; one amount and a
+        # sign is an ordinary cell, and anything else is still unreadable.
+        self.assertEqual(_first_number(cells('| x | 386,757 $ |')), 386757.0)
+        self.assertIsNone(_first_number(cells('| x | 386,757 $ see note |')))
+
+
+class CashLabelTests(SimpleTestCase):
+    """The cash row's label, as the statements in the catalogue spell it."""
+
+    def matches(self, label: str) -> bool:
+        return bool(_ROW_LABELS['cash'].match(f'| {label} | 1,234 | 5,678 |'))
+
+    def test_the_usual_spellings(self):
+        for label in ('Cash', 'Cash and cash equivalents', 'Cash and equivalents',
+                      'Cash and cash equivalents (Note 12)'):
+            self.assertTrue(self.matches(label), label)
+
+    def test_singular_equivalent(self):
+        # Nicola Mining.
+        self.assertTrue(self.matches('Cash and cash equivalent'))
+
+    def test_ampersand(self):
+        # Omai Gold Mines.
+        self.assertTrue(self.matches('Cash & cash equivalents (Note 3)'))
+
+    def test_nested_parentheses_in_the_note_reference(self):
+        # Freegold Ventures. A flat [^)|]* stopped at the inner ")" and left a
+        # stray one before the cell boundary.
+        self.assertTrue(self.matches('Cash and cash equivalents (Note 2 (c))'))
+
+    def test_french(self):
+        # Puma Exploration files in French and English on one statement.
+        self.assertTrue(self.matches('Trésorerie et équivalents de trésorerie'))
+        self.assertTrue(self.matches('Tresorerie'))
+
+    def test_rows_that_are_not_the_cash_line(self):
+        for label in ('Cash flows from operating activities', 'Restricted cash',
+                      'Cash paid for interest', 'Amounts receivable'):
+            self.assertFalse(self.matches(label), label)
 
 
 class ScaleAndCurrencyTests(SimpleTestCase):

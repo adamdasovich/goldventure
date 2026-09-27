@@ -57,16 +57,43 @@ DUE_LIST_CAP = 25
 
 # Labels may carry a note reference: "Cash (Note 3)", "Cash and cash
 # equivalents (Note 12)".
-_NOTE_REF = r'(?:\s*\([^)|]*\))?'
+# One level of nesting, because Freegold's label reads "Cash and cash
+# equivalents (Note 2 (c))" and a flat [^)|]* stops at the inner ")",
+# leaving a stray one before the cell boundary and failing the match.
+# `|` stays excluded in both branches so a reference cannot span cells.
+_NOTE_REF = r'(?:\s*\((?:[^()|]|\([^()|]*\))*\))?'
 _ROW_LABELS = {
-    'cash': re.compile(r'^\|\s*cash(?:\s+and\s+cash\s+equivalents|\s+and\s+equivalents)?' + _NOTE_REF + r'\s*\|', re.I),
+    # "equivalents?" for Nicola Mining's singular, "&" for Omai's ampersand,
+    # and the French label for Québec issuers who file in both languages
+    # (Puma Exploration's statements are headed "Trésorerie et équivalents
+    # de trésorerie").
+    'cash': re.compile(
+        r'^\|\s*(?:cash(?:\s*(?:and|&)\s*(?:cash\s+)?equivalents?)?'
+        r'|tr[ée]sorerie(?:\s+et\s+[ée]quivalents(?:\s+de\s+tr[ée]sorerie)?)?)'
+        + _NOTE_REF + r'\s*\|', re.I,
+    ),
     'total_current_assets': re.compile(r'^\|\s*total\s+current\s+assets' + _NOTE_REF + r'\s*\|', re.I),
     'total_current_liabilities': re.compile(r'^\|\s*total\s+current\s+liabilities' + _NOTE_REF + r'\s*\|', re.I),
 }
 # "1,234,567", "(1,234)", "$ 1,234", "1,234 $" — Docling keeps the currency
 # sign in the cell on either side of the amount.
-_NUMBER_CELL = re.compile(r'^\(?\s*\$?\s*([\d]{1,3}(?:,\d{3})+|\d+)\s*\$?\s*\)?$')
+# Thousands separators: a comma, or the space French-language statements
+# use, including the non-breaking and narrow non-breaking forms.
+_SEP = r'[,   ]'
+_NUMBER_CELL = re.compile(r'^\(?\s*\$?\s*([\d]{1,3}(?:' + _SEP + r'\d{3})+|\d+)\s*\$?\s*\)?$')
+
+
+def _to_float(text: str) -> float:
+    """A matched amount to a number, with any thousands separator removed."""
+    return float(re.sub(_SEP, '', text))
 _SIGN_ONLY_CELL = re.compile(r'^\$?$')
+# Both period columns merged into one cell, the currency sign left between
+# them: Silvercorp's cash row reads "| 26 $ | 386,757 $ 421,989 |". The
+# current period is the first amount. Tried only after _NUMBER_CELL has
+# failed, so an ordinary cell never reaches it.
+_MERGED_PERIODS = re.compile(
+    r'^\(?\s*\$?\s*([\d]{1,3}(?:' + _SEP + r'\d{3})+|\d+)\s*\$\s*[\d,]{3,}\s*\$?\s*\)?$'
+)
 # A note-reference column: "5", "14", or several notes on one row, "4, 7".
 # Tested before _NUMBER_CELL, because "4, 7" carries a comma and would
 # otherwise read as a thousands separator.
@@ -224,9 +251,13 @@ def _first_number(cells: list[str]) -> float | None:
             continue
         m = _NUMBER_CELL.match(cell)
         if not m:
+            merged = _MERGED_PERIODS.match(cell)
+            if merged:
+                figures.append((_to_float(merged.group(1)), False))
+                continue
             complete = False
             break  # a non-numeric cell ends the row's run of figures
-        value = float(m.group(1).replace(',', ''))
+        value = _to_float(m.group(1))
         figures.append((-value if cell.startswith('(') else value, False))
 
     for value, is_note in figures:
