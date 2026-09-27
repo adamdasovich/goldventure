@@ -32,6 +32,7 @@ from core.reports.financial_filings import (
     _current_block_totals,
     _first_number,
     _scale_and_currency,
+    _scale_chunk_indices,
 )
 from core.reports.insider_activity import public_insider_view
 
@@ -240,6 +241,48 @@ class ScaleAndCurrencyTests(SimpleTestCase):
         for line in ('(in thousands)', '(thousands of dollars)', "(000's)", '($000)',
                      'Tabular amounts are in thousands of US dollars'):
             self.assertTrue(_scale_and_currency(line, '')[0], line)
+
+
+class ScaleWindowTests(SimpleTestCase):
+    """_scale_chunk_indices: which chunks may speak for the balance sheet's
+    scale.
+
+    The primary statements of a filing share one scale, so any of them can
+    supply the line Docling dropped from the balance sheet. The notes and an
+    MD&A cannot: each states the scale of its own tables, and "tabular amounts
+    are in thousands" read as the balance sheet's scale multiplies a
+    whole-dollar statement by a thousand. The cover page is reached separately,
+    through the lead-in chunks.
+    """
+
+    # Heliostar's real layout, interim to 2026-06-30.
+    HELIOSTAR = [('front_matter', 0, 1), ('balance_sheet', 2, 2),
+                 ('income_statement', 3, 3), ('equity_changes', 4, 4),
+                 ('cash_flow', 5, 6), ('notes', 7, 7)]
+
+    def test_the_sibling_statements_count(self):
+        # Chunk 3 is the income statement, which carries the line the balance
+        # sheet lost. Chunks 0-1 (cover) and 7 (notes) do not count.
+        self.assertEqual(
+            _scale_chunk_indices(self.HELIOSTAR, 'balance_sheet', 3, 3),
+            {2, 3, 4, 5})
+
+    def test_a_note_preamble_is_excluded(self):
+        sections = [('balance_sheet', 4, 4), ('notes', 5, 9)]
+        self.assertEqual(_scale_chunk_indices(sections, 'balance_sheet', 3, 3), {4})
+
+    def test_an_mda_is_excluded(self):
+        sections = [('mda_liquidity', 0, 3), ('balance_sheet', 4, 5),
+                    ('mda_other', 6, 8)]
+        self.assertEqual(_scale_chunk_indices(sections, 'balance_sheet', 3, 3), {4, 5})
+
+    def test_no_section_of_that_type(self):
+        self.assertEqual(
+            _scale_chunk_indices([('mda_overview', 0, 5)], 'balance_sheet', 3, 3), set())
+
+    def test_the_window_does_not_run_below_zero(self):
+        sections = [('balance_sheet', 1, 1), ('cash_flow', 2, 2)]
+        self.assertEqual(_scale_chunk_indices(sections, 'balance_sheet', 3, 3), {1, 2})
 
 
 class BalanceSheetBlockTests(SimpleTestCase):

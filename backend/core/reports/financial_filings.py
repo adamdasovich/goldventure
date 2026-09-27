@@ -544,6 +544,36 @@ def _scale_and_currency(heading: str, filing: str) -> tuple[bool, str | None]:
     return in_thousands, currency
 
 
+# The primary statements of a filing, which share one scale and one currency.
+# The notes and the MD&A do not count: each states the scale of its own tables,
+# so a note preamble read as the balance sheet's scale would multiply it by a
+# thousand.
+_PRIMARY_STATEMENTS = frozenset((
+    'balance_sheet', 'income_statement', 'cash_flow', 'equity_changes',
+    'auditor_report',
+))
+
+
+def _scale_chunk_indices(sections: list[tuple[str, int, int]], section_type: str,
+                         before: int, after: int) -> set[int]:
+    """Which chunk indices may carry the scale line for `section_type`.
+
+    A window of `before`/`after` chunks either side of each such section,
+    narrowed to the chunks that belong to a primary statement.
+    """
+    ranges = [(f, l) for t, f, l in sections if t == section_type]
+    if not ranges:
+        return set()
+    allowed: set[int] = set()
+    for t, f, l in sections:
+        if t in _PRIMARY_STATEMENTS:
+            allowed.update(range(f, l + 1))
+    window: set[int] = set()
+    for first, last in ranges:
+        window.update(range(max(0, first - before), last + after + 1))
+    return window & allowed
+
+
 def _scale_window(fd: FinancialDocument, section_type: str, before: int = 3,
                   after: int = 3) -> list[str]:
     """Chunks around every section of the given type, for the scale and
@@ -557,11 +587,14 @@ def _scale_window(fd: FinancialDocument, section_type: str, before: int = 3,
     cash publishes as $43,047.
 
     Only ever used to add evidence to what the statement's own heading says, so
-    widening the search cannot take a scale away — which is also why MD&A
-    chunks are excluded. An MD&A states the scale of its own tables, and in a
-    combined annual report one sits within a few chunks of the statements; read
-    as the statements' scale it would multiply a whole-dollar balance sheet by
-    a thousand, and a wrong figure is worse than the dash it replaces.
+    widening the search cannot take a scale away — which is why only the other
+    primary statements count. The notes and an MD&A both state the scale of
+    their own tables ("tabular amounts are in thousands"), and in a combined
+    filing either can sit within a few chunks of the balance sheet; read as the
+    balance sheet's scale it multiplies a whole-dollar statement by a thousand,
+    and a wrong figure is worse than the dash it replaces. The cover page, which
+    states the scale that does govern the statements, is read by the caller
+    through _lead_in_chunks instead.
     """
     if not fd.document_id:
         return []
@@ -570,24 +603,16 @@ def _scale_window(fd: FinancialDocument, section_type: str, before: int = 3,
         .filter(financial_document=fd)
         .values_list('section_type', 'first_chunk_index', 'last_chunk_index')
     )
-    ranges = [(f, l) for t, f, l in sections if t == section_type]
-    if not ranges:
+    wanted = _scale_chunk_indices(sections, section_type, before, after)
+    if not wanted:
         return []
-    mda = [(f, l) for t, f, l in sections if t.startswith('mda_')]
-
-    def in_mda(index: int) -> bool:
-        return any(f <= index <= l for f, l in mda)
-
-    texts: list[str] = []
-    for first, last in ranges:
-        texts.extend(
-            text for index, text in DocumentChunk.objects
-            .filter(document_id=fd.document_id, chunk_index__gte=max(0, first - before),
-                    chunk_index__lte=last + after)
-            .order_by('chunk_index').values_list('chunk_index', 'text')
-            if not in_mda(index)
-        )
-    return texts
+    return [
+        text for index, text in DocumentChunk.objects
+        .filter(document_id=fd.document_id,
+                chunk_index__gte=min(wanted), chunk_index__lte=max(wanted))
+        .order_by('chunk_index').values_list('chunk_index', 'text')
+        if index in wanted
+    ]
 
 
 def _lead_in_chunks(fd: FinancialDocument, section_type: str, n: int) -> list[str]:
