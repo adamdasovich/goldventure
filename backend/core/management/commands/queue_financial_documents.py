@@ -15,7 +15,7 @@ slice you choose, with the cost printed before anything is spent.
 The nightly hunt (core.tasks_financials.hunt_financial_documents_task) only
 queues documents for the companies it visits that run, and no more than
 MAX_QUEUE_PER_COMPANY of them, so a company whose whole filing history was
-catalogued on one visit drains eight documents a visit. On 2026-09-27 that
+catalogued on one visit drained a handful a visit. On 2026-09-27 that
 left 1,731 rows in 'discovered' — every one of them eligible, none of them
 queued. This command queues a chosen slice directly.
 
@@ -46,7 +46,8 @@ from django.utils import timezone
 
 from core.models import Company, FinancialDocument, FinancialPipelineRun
 from core.tasks_financials import (
-    _queue_document, archive_reason, backfill_cutoff_for, pipeline_config,
+    _KIND_PRIORITY, MAX_JOB_URL_LENGTH, _queue_document, archive_reason,
+    backfill_cutoff_for, pipeline_config,
 )
 
 # Measured over the 288 financial documents processed by 2026-09-27: median 13s
@@ -59,9 +60,6 @@ GPU_HOURLY_USD = 1.57
 
 STATEMENT_KINDS = ('annual_fs', 'interim_fs', 'annual_report')
 MDA_KINDS = ('annual_mda', 'interim_mda')
-# Statements before MD&A, matching _KIND_PRIORITY in the hunt.
-KIND_ORDER = {k: i for i, k in enumerate(
-    ('annual_fs', 'interim_fs', 'annual_report', 'annual_mda', 'interim_mda'))}
 
 
 class Command(BaseCommand):
@@ -136,7 +134,7 @@ class Command(BaseCommand):
             -(fd.fiscal_year or (fd.period_end.year if fd.period_end else 0)),
             -(fd.fiscal_quarter or 0),
             -(fd.period_end.toordinal() if fd.period_end else 0),
-            KIND_ORDER.get(fd.doc_kind, 9),
+            _KIND_PRIORITY.get(fd.doc_kind, 9),
         ))
         return rows, ineligible
 
@@ -176,7 +174,15 @@ class Command(BaseCommand):
             self.stdout.write('\nDRY RUN — nothing queued. Documents in order:')
             for fd in chosen:
                 size = ''
-                if not opts['skip_size_check']:
+                if fd.document_id:
+                    size = '  [adopt] already holds a document; no GPU job'
+                elif len(fd.canonical_url) > MAX_JOB_URL_LENGTH:
+                    # _queue_document archives rather than queues this, so the
+                    # preview has to say so or it promises what --apply will
+                    # not do.
+                    size = (f'  [GATED] URL exceeds the {MAX_JOB_URL_LENGTH}-character '
+                            f'job limit; will be archived')
+                elif not opts['skip_size_check']:
                     ok, mb, reason = check_financial_candidate(fd.source_url)
                     size = f'  [{"ok" if ok else "GATED"}] {reason}'
                 self.stdout.write(

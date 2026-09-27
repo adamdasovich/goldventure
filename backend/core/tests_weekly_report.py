@@ -34,6 +34,7 @@ from core.reports.financial_filings import (
     _norm_label,
     _scale_and_currency,
     _scale_multiplier,
+    _note_and_mda_chunks,
     _scale_chunk_indices,
 )
 from core.reports.insider_activity import public_insider_view
@@ -342,6 +343,21 @@ class ScaleWindowTests(SimpleTestCase):
     def test_the_window_does_not_run_below_zero(self):
         sections = [('balance_sheet', 1, 1), ('cash_flow', 2, 2)]
         self.assertEqual(_scale_chunk_indices(sections, 'balance_sheet', 3, 3), {1, 2})
+
+    def test_the_lead_in_excludes_notes_and_mda(self):
+        # The lead-in reads the cover page, which is front matter, so it cannot
+        # use the allow-list above. It excludes the notes and any MD&A instead:
+        # Silvercorp's balance sheet is preceded by a note, and narrowing only
+        # the window would have left that route open.
+        self.assertEqual(
+            _note_and_mda_chunks(self.HELIOSTAR), {7})
+        silvercorp = [('front_matter', 0, 2), ('income_statement', 3, 4),
+                      ('notes', 5, 5), ('income_statement', 6, 7),
+                      ('balance_sheet', 8, 9)]
+        self.assertEqual(_note_and_mda_chunks(silvercorp), {5})
+        combined = [('mda_overview', 0, 4), ('balance_sheet', 5, 6), ('notes', 7, 9)]
+        self.assertEqual(_note_and_mda_chunks(combined), {0, 1, 2, 3, 4, 7, 8, 9})
+        self.assertEqual(_note_and_mda_chunks([('balance_sheet', 0, 1)]), set())
 
 
 class BalanceSheetBlockTests(SimpleTestCase):

@@ -583,6 +583,21 @@ _PRIMARY_STATEMENTS = frozenset((
 ))
 
 
+def _note_and_mda_chunks(sections: list[tuple[str, int, int]]) -> set[int]:
+    """Chunk indices belonging to the notes or an MD&A.
+
+    Neither may set a statement's scale: each states the scale of its own
+    tables. The window around the statements uses the stricter
+    _PRIMARY_STATEMENTS allow-list; the lead-in cannot, because the cover page
+    it exists to read is front matter, so it excludes these instead.
+    """
+    out: set[int] = set()
+    for section_type, first, last in sections:
+        if section_type == 'notes' or section_type.startswith('mda_'):
+            out.update(range(first, last + 1))
+    return out
+
+
 def _scale_chunk_indices(sections: list[tuple[str, int, int]], section_type: str,
                          before: int, after: int) -> set[int]:
     """Which chunk indices may carry the scale line for `section_type`.
@@ -645,21 +660,35 @@ def _scale_window(fd: FinancialDocument, section_type: str, before: int = 3,
 
 
 def _lead_in_chunks(fd: FinancialDocument, section_type: str, n: int) -> list[str]:
-    """The n chunks immediately before the first section of the given type."""
+    """The n chunks immediately before the first section of the given type,
+    less any that belong to the notes or an MD&A.
+
+    This is where the cover page is picked up, and the cover of a set of
+    financial statements states the scale that governs them. But the chunk
+    before a balance sheet is not always the cover: Silvercorp's statement of
+    financial position is preceded by a note, and in a combined filing an MD&A
+    section can sit there. Either states the scale of its own tables, so
+    excluding them here is the same rule _scale_window applies on the other
+    side — otherwise narrowing only that side would have left the leak open.
+    """
     if not fd.document_id:
         return []
-    first = (
+    sections = list(
         FinancialDocumentSection.objects
-        .filter(financial_document=fd, section_type=section_type)
-        .order_by('order').values_list('first_chunk_index', flat=True).first()
+        .filter(financial_document=fd)
+        .values_list('section_type', 'first_chunk_index', 'last_chunk_index')
     )
+    first = min((f for t, f, l in sections if t == section_type), default=None)
     if first is None or first == 0:
         return []
-    return list(
-        DocumentChunk.objects
-        .filter(document_id=fd.document_id, chunk_index__gte=max(0, first - n), chunk_index__lt=first)
-        .order_by('chunk_index').values_list('text', flat=True)
-    )
+    excluded = _note_and_mda_chunks(sections)
+    return [
+        text for index, text in DocumentChunk.objects
+        .filter(document_id=fd.document_id, chunk_index__gte=max(0, first - n),
+                chunk_index__lt=first)
+        .order_by('chunk_index').values_list('chunk_index', 'text')
+        if index not in excluded
+    ]
 
 
 def extract_statement_metrics(fd: FinancialDocument) -> dict[str, Any]:
