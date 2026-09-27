@@ -1121,3 +1121,16 @@ class LeakedToolMarkupTests(TestCase):
         f.refresh_from_db()
         self.assertEqual(f.lead_agent, 'Canaccord')
         self.assertEqual(f.use_of_proceeds, 'Exploration drilling.')
+
+    def test_spaced_and_bare_closing_tags_are_cleaned(self):
+        from core.financing_extraction import repair_leaked_params
+        opener = '<' + 'parameter name="use_of_proceeds">'
+        raw = {
+            'lead_agent': '</' + 'antml de:parameter>' + opener + 'Drilling at Main Zone.',
+            'notes': 'Real note.</' + 'antml>',
+            'use_of_proceeds': '',
+        }
+        fixed, repaired = repair_leaked_params(raw)
+        self.assertEqual(fixed['lead_agent'], '')
+        self.assertEqual(fixed['use_of_proceeds'], 'Drilling at Main Zone.')
+        self.assertEqual(fixed['notes'], 'Real note.')

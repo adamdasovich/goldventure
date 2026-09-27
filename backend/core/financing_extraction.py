@@ -167,10 +167,16 @@ class ExtractionError(RuntimeError):
 # value is a valid string), so it reached the database and rendered on
 # /closed-financings. Split on the marker and put each fragment back under
 # the name it was labelled with.
+# The closing tag arrives in several spellings, with spaces and stray
+# characters inside it, so match any short closing tag followed by the
+# next parameter's opening tag.
 LEAKED_PARAM_RE = re.compile(
-    r'<\s*/\s*\S*?parameter\s*>\s*<\s*parameter\s+name\s*=\s*"([a-z_]+)"\s*>',
+    r'<\s*/[^>]{0,40}>\s*<\s*parameter\s+name\s*=\s*"([a-z_]+)"\s*>',
     re.I,
 )
+# A closing tag with nothing after it is residue, not a value. These fields
+# hold prose from a press release and never contain angle brackets.
+STRAY_MARKUP_RE = re.compile(r'<\s*/?[^>]{0,60}>')
 # Only these are restored from a fragment; a stray number or null is dropped
 # rather than guessed at.
 LEAKED_TEXT_FIELDS = ('lead_agent', 'use_of_proceeds', 'notes')
@@ -202,9 +208,17 @@ def repair_leaked_params(raw: dict) -> tuple[dict, list[str]]:
     # A field left holding only the leaked remainder is not a value.
     for name in LEAKED_TEXT_FIELDS:
         value = out.get(name)
-        if isinstance(value, str) and LEAKED_PARAM_RE.search(value):
-            out[name] = LEAKED_PARAM_RE.split(value)[0].strip()
+        if not isinstance(value, str):
+            continue
+        if LEAKED_PARAM_RE.search(value):
+            value = LEAKED_PARAM_RE.split(value)[0]
             repaired.append(name)
+        if STRAY_MARKUP_RE.search(value):
+            value = STRAY_MARKUP_RE.sub(' ', value)
+            repaired.append(name)
+        cleaned = re.sub(r'\s+', ' ', value).strip()
+        if cleaned != out.get(name):
+            out[name] = cleaned
     return out, sorted(set(repaired))
 
 
