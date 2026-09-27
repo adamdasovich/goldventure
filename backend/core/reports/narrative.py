@@ -67,7 +67,12 @@ def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
             'count': (data.get('financial_filings') or {}).get('count', 0),
             'companies': (data.get('financial_filings') or {}).get('companies', 0),
             'material_uncertainty_count': (data.get('financial_filings') or {}).get('material_uncertainty_count', 0),
-            'due_within_30_days': len((data.get('financial_filings') or {}).get('due', [])),
+            # due is capped for display; due_total is the real count.
+            'due_within_30_days': (
+                (data.get('financial_filings') or {}).get('due_total')
+                if (data.get('financial_filings') or {}).get('due_total') is not None
+                else len((data.get('financial_filings') or {}).get('due', []))
+            ),
             'overdue': (data.get('financial_filings') or {}).get('overdue_count', 0),
             'flagged_companies': [
                 {'ticker': f.get('ticker'), 'company_name': f.get('company_name'),

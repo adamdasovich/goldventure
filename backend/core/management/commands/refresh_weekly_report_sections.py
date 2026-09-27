@@ -67,11 +67,22 @@ class Command(BaseCommand):
                 report.html = html
                 fields.append('html')
                 if pdf_bytes:
+                    # Storage suffixes a name that already exists, so every
+                    # run would otherwise leave orphaned copies behind.
+                    report.pdf_file.delete(save=False)
                     report.pdf_file.save(
                         f'weekly-{report.week_ending.isoformat()}.pdf',
                         ContentFile(pdf_bytes), save=False,
                     )
                     fields.append('pdf_file')
+                else:
+                    # render_pdf swallows its failures, so say so here: a
+                    # stale PDF beside corrected HTML is the divergence this
+                    # re-render exists to prevent.
+                    self.stderr.write(
+                        f'  {report.week_ending}: PDF render produced nothing; '
+                        f'the stored PDF is now older than the HTML.'
+                    )
 
             report.save(update_fields=fields)
             b = fresh['breadth']['summary']

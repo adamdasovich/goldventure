@@ -70,8 +70,26 @@ class BalanceSheetRowTests(SimpleTestCase):
         self.assertEqual(_first_number(cells(row)), 876.0)
 
     def test_single_bare_figure_is_taken_as_the_amount(self):
+        # Every cell parsed and only one figure present, so it is the
+        # amount rather than an orphaned note reference.
         row = '| Cash | 42 |'
         self.assertEqual(_first_number(cells(row)), 42.0)
+
+    def test_current_period_wins_over_a_separated_prior_period(self):
+        # Cash of $876 now against $1,234 a year ago. Preferring the cell
+        # with the thousands separator would publish the prior period.
+        row = '| Cash | 876 | 1,234 |'
+        self.assertEqual(_first_number(cells(row)), 876.0)
+
+    def test_multiple_note_references_in_one_column(self):
+        row = '| Cash and cash equivalents | 4, 7 | $ 56,390,654 | $ 31,702,286 |'
+        self.assertEqual(_first_number(cells(row)), 56390654.0)
+
+    def test_note_beside_an_unreadable_amount_yields_nothing(self):
+        # A dash where the figure should be. Reporting the note number as
+        # cash is the bug this parser exists to avoid, so prefer no value.
+        row = '| Cash | 5 | — | 1,234 |'
+        self.assertIsNone(_first_number(cells(row)))
 
     def test_parentheses_are_negative(self):
         row = '| Working capital | (1,234) | 5,678 |'

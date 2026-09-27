@@ -243,18 +243,27 @@ def _render_insiders_html(section: dict) -> str:
     if sellers:
         parts.append(f'<div class="pending-note"><strong>Net sellers</strong></div>'
                      f'<table class="fin-bars">{rows(sellers, "−")}</table>')
+    def more(n) -> str:
+        return f' +{n} more' if n else ''
+
     if clusters:
         names = ', '.join(
             f'{escape(c.get("company_name") or "")} ({c.get("insiders")} insiders)'
-            for c in clusters[:4]
+            for c in clusters
         )
-        parts.append(f'<div class="pending-note">Cluster buying: {names}.</div>')
+        parts.append(
+            f'<div class="pending-note">Cluster buying: {names}'
+            f'{more(section.get("cluster_buys_withheld"))}.</div>'
+        )
     if placements:
         taken = ', '.join(
             f'{escape(p.get("company_name") or "")} ({format_cad(p.get("insider_value"))})'
-            for p in placements[:4]
+            for p in placements
         )
-        parts.append(f'<div class="pending-note">Insiders in placements: {taken}.</div>')
+        parts.append(
+            f'<div class="pending-note">Insiders in placements: {taken}'
+            f'{more(section.get("placements_withheld"))}.</div>'
+        )
     parts.append('<div class="pending-note">SEDI filings via TMX Money; Canadian dollars.</div>')
     return ''.join(parts)
 

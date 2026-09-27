@@ -1416,7 +1416,9 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                         ({c.insiders} insiders, {cad(c.value)})
                       </span>
                     ))}
-                    .
+                    {ia.cluster_buys_withheld
+                      ? ` and ${ia.cluster_buys_withheld} more.`
+                      : "."}
                   </p>
                 )}
               </Card>
@@ -1490,7 +1492,9 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                           : ""}
                       </span>
                     ))}
-                    .
+                    {ia.placements_withheld
+                      ? ` and ${ia.placements_withheld} more.`
+                      : "."}
                   </p>
                 )}
                 <p className="mt-3 text-xs text-slate-500">

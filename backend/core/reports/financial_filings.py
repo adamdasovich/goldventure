@@ -67,6 +67,10 @@ _ROW_LABELS = {
 # sign in the cell on either side of the amount.
 _NUMBER_CELL = re.compile(r'^\(?\s*\$?\s*([\d]{1,3}(?:,\d{3})+|\d+)\s*\$?\s*\)?$')
 _SIGN_ONLY_CELL = re.compile(r'^\$?$')
+# A note-reference column: "5", "14", or several notes on one row, "4, 7".
+# Tested before _NUMBER_CELL, because "4, 7" carries a comma and would
+# otherwise read as a thousands separator.
+_NOTE_CELL = re.compile(r'^\d{1,2}(?:\s*,\s*\d{1,2})*$')
 _THOUSANDS = re.compile(r'in\s+thousands|thousands\s+of|\(000s?\)|000\'s|\$\s*000', re.I)
 _CURRENCY = re.compile(r'\b(canadian|united\s+states|u\.?s\.?|australian)\s+dollars', re.I)
 _MATERIAL_UNCERTAINTY = re.compile(r'material\s+uncertaint(?:y|ies)', re.I)
@@ -82,33 +86,40 @@ def _first_number(cells: list[str]) -> float | None:
 
         | Cash and cash equivalents | 5 | $ 56,390,654 | $ 31,702,286 |
 
-    So a cell that looks like money (thousands separator or currency sign)
-    always wins over a bare integer before it. Reading that note number as
-    the balance published cash of $5 for a company holding $56.4M, and $14
-    for one holding $984K, until 2026-09-27.
+    The amount is the first figure that is not note-shaped. Preferring the
+    first money-shaped cell instead would read the prior period whenever
+    the current one carries no thousands separator. Reading the note number
+    as the balance published cash of $5 for a company holding $56.4M, and
+    $14 for one holding $984K, until 2026-09-27.
     """
-    plain: list[float] = []
+    figures: list[tuple[float, bool]] = []  # (value, is_note_reference)
+    complete = True
     for cell in cells:
         cell = cell.strip()
         if _SIGN_ONLY_CELL.match(cell):
             continue  # empty, or a lone currency sign in its own column
+        if _NOTE_CELL.match(cell):
+            figures.append((float(cell.split(',')[0].strip()), True))
+            continue
         m = _NUMBER_CELL.match(cell)
         if not m:
+            complete = False
             break  # a non-numeric cell ends the row's run of figures
         value = float(m.group(1).replace(',', ''))
-        if cell.startswith('('):
-            value = -value
-        if ',' in cell or '$' in cell:
-            return value
-        plain.append(value)
+        figures.append((-value if cell.startswith('(') else value, False))
 
-    if not plain:
-        return None
-    # No money-looking cell in the row. A leading one- or two-digit integer
-    # followed by further figures is still a note reference.
-    if len(plain) > 1 and abs(plain[0]) < 100:
-        return plain[1]
-    return plain[0]
+    for value, is_note in figures:
+        if not is_note:
+            return value
+
+    # Nothing but note-shaped figures. If every cell parsed and there is
+    # exactly one, the row simply holds a small amount, so take it. If the
+    # scan stopped early, the figure is far more likely to be a note beside
+    # an unreadable amount than the amount itself, and a dash on the page
+    # beats a wrong number.
+    if complete and len(figures) == 1:
+        return figures[0][0]
+    return None
 
 
 def _section_chunks(fd: FinancialDocument, section_type: str, limit: int = 4,
@@ -276,6 +287,7 @@ def get_financial_filings(week_ending: date, window_days: int = 7) -> dict[str, 
         discovered_at__lte=_aware(start, end_of_day=True),
         status__in=FILED_STATUSES,
         period_end__gte=start - timedelta(days=CURRENT_PERIOD_DAYS),
+        company__is_active=True, company__is_deleted=False,
     ).count()
 
     due: list[dict[str, Any]] = []
@@ -339,9 +351,19 @@ def get_financial_filings(week_ending: date, window_days: int = 7) -> dict[str, 
         'due': due[:DUE_LIST_CAP],
         'due_total': len(due),
         'overdue_count': overdue,
+        # Counted over the same companies the lists above can draw from, so
+        # "N companies tracked" cannot exceed what the reader could ever see.
         'coverage': {
-            'companies_hunted': FinancialHuntState.objects.filter(hunt_status='active').count(),
-            'documents_catalogued': FinancialDocument.objects.exclude(status='rejected').count(),
-            'documents_processed': FinancialDocument.objects.filter(status='processed').count(),
+            'companies_hunted': FinancialHuntState.objects.filter(
+                hunt_status='active',
+                company__is_active=True, company__is_deleted=False,
+            ).count(),
+            'documents_catalogued': FinancialDocument.objects.exclude(status='rejected').filter(
+                company__is_active=True, company__is_deleted=False,
+            ).count(),
+            'documents_processed': FinancialDocument.objects.filter(
+                status='processed',
+                company__is_active=True, company__is_deleted=False,
+            ).count(),
         },
     }
