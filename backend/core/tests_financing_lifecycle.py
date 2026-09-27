@@ -1066,3 +1066,58 @@ class BrowserLockSchedulingTests(LifecycleBase):
             self.assertFalse(ext.call_args.kwargs['allow_browser'])
         finally:
             cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+
+
+class LeakedToolMarkupTests(TestCase):
+    """The model sometimes writes the rest of its call into a string value."""
+
+    # Built at runtime so this file never contains the literal markup.
+    MARK = '</' + 'parameter><' + 'parameter name="%s">'
+
+    def test_lead_agent_carrying_the_next_parameter_is_split(self):
+        from core.financing_extraction import repair_leaked_params
+        raw = {
+            'lead_agent': 'Canaccord Genuity' + (self.MARK % 'use_of_proceeds') + 'Exploration at the Main Zone.',
+            'use_of_proceeds': (self.MARK % 'upsize_previous_amount') + 'null',
+            'total_amount': 2500000,
+        }
+        fixed, repaired = repair_leaked_params(raw)
+        self.assertEqual(fixed['lead_agent'], 'Canaccord Genuity')
+        self.assertEqual(fixed['use_of_proceeds'], 'Exploration at the Main Zone.')
+        self.assertEqual(fixed['total_amount'], 2500000)
+        self.assertIn('lead_agent', repaired)
+        self.assertIn('use_of_proceeds', repaired)
+
+    def test_a_good_value_is_not_overwritten_and_clean_input_is_untouched(self):
+        from core.financing_extraction import repair_leaked_params
+        raw = {
+            'lead_agent': 'BMO' + (self.MARK % 'use_of_proceeds') + 'Drilling.',
+            'use_of_proceeds': 'General working capital.',
+        }
+        fixed, _ = repair_leaked_params(raw)
+        self.assertEqual(fixed['lead_agent'], 'BMO')
+        self.assertEqual(fixed['use_of_proceeds'], 'General working capital.')
+        clean = {'lead_agent': 'Canaccord', 'use_of_proceeds': 'Drilling.', 'notes': ''}
+        self.assertEqual(repair_leaked_params(clean), (clean, []))
+
+    def test_repair_command_cleans_stored_records(self):
+        from io import StringIO
+        from django.core.management import call_command
+        company = Company.objects.create(name='Leak Corp', is_active=True)
+        f = Financing.objects.create(
+            company=company, financing_type='private_placement', status='closed',
+            announced_date=date(2026, 1, 1), closing_date=date(2026, 1, 15),
+            amount_raised_usd=Decimal('1000000'), is_closed=True,
+            lead_agent='Canaccord' + (self.MARK % 'use_of_proceeds') + 'Exploration drilling.',
+            use_of_proceeds=(self.MARK % 'upsize_previous_amount') + 'null',
+        )
+        out = StringIO()
+        call_command('repair_extraction_leakage', stdout=out)
+        self.assertIn('1 financing(s)', out.getvalue())
+        f.refresh_from_db()
+        self.assertIn('parameter', f.lead_agent)  # dry run changed nothing
+
+        call_command('repair_extraction_leakage', '--apply', stdout=StringIO())
+        f.refresh_from_db()
+        self.assertEqual(f.lead_agent, 'Canaccord')
+        self.assertEqual(f.use_of_proceeds, 'Exploration drilling.')

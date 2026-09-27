@@ -160,6 +160,54 @@ class ExtractionError(RuntimeError):
     pass
 
 
+# The model occasionally serialises the REST of its tool call into the
+# string value it is currently writing, so `lead_agent` comes back as
+#   Canaccord Genuity</parameter><parameter name="use_of_proceeds">Proceeds...
+# and `use_of_proceeds` holds the next fragment. The API accepts it (every
+# value is a valid string), so it reached the database and rendered on
+# /closed-financings. Split on the marker and put each fragment back under
+# the name it was labelled with.
+LEAKED_PARAM_RE = re.compile(
+    r'<\s*/\s*\S*?parameter\s*>\s*<\s*parameter\s+name\s*=\s*"([a-z_]+)"\s*>',
+    re.I,
+)
+# Only these are restored from a fragment; a stray number or null is dropped
+# rather than guessed at.
+LEAKED_TEXT_FIELDS = ('lead_agent', 'use_of_proceeds', 'notes')
+
+
+def repair_leaked_params(raw: dict) -> tuple[dict, list[str]]:
+    """(repaired copy, names of fields that were rebuilt)."""
+    out = dict(raw)
+    repaired = []
+    for key in list(out):
+        value = out.get(key)
+        if not isinstance(value, str) or not LEAKED_PARAM_RE.search(value):
+            continue
+        pieces = LEAKED_PARAM_RE.split(value)
+        head, tail = pieces[0], pieces[1:]
+        out[key] = head.strip()
+        repaired.append(key)
+        # tail alternates: name, fragment, name, fragment, ...
+        for name, fragment in zip(tail[0::2], tail[1::2]):
+            fragment = (fragment or '').strip()
+            if name not in LEAKED_TEXT_FIELDS or fragment.lower() in ('', 'null'):
+                continue
+            existing = out.get(name)
+            # Do not overwrite a value the model got right.
+            if isinstance(existing, str) and existing.strip() and not LEAKED_PARAM_RE.search(existing):
+                continue
+            out[name] = fragment
+            repaired.append(name)
+    # A field left holding only the leaked remainder is not a value.
+    for name in LEAKED_TEXT_FIELDS:
+        value = out.get(name)
+        if isinstance(value, str) and LEAKED_PARAM_RE.search(value):
+            out[name] = LEAKED_PARAM_RE.split(value)[0].strip()
+            repaired.append(name)
+    return out, sorted(set(repaired))
+
+
 # ---------------------------------------------------------------------------
 # release text
 # ---------------------------------------------------------------------------
@@ -473,7 +521,10 @@ def _call_claude(text: str, title: str, company_name: str, release_date) -> tupl
     for block in response.content:
         if block.type == 'tool_use' and block.name == EXTRACTION_TOOL['name']:
             # Always go through the parsed input, never the serialized string.
-            return dict(block.input), response.model
+            raw, repaired = repair_leaked_params(dict(block.input))
+            if repaired:
+                logger.warning('Tool call leaked its own markup into %s; repaired', repaired)
+            return raw, response.model
     raise ExtractionError(f'No tool call in the response (stop_reason={response.stop_reason})')
 
 
