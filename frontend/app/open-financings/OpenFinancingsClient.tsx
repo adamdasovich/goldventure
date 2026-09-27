@@ -8,8 +8,12 @@ import { UpgradeCtaButton } from "@/components/UpgradeCta";
 import { participationLabel, type InsiderParticipation } from "@/lib/insiders";
 import {
   apiErrorMessage,
+  recordToTerms,
+  termsToPayload,
   type FinancingStructureRecord,
+  type StructureTerms,
 } from "@/lib/financing";
+import { StructuresEditor } from "@/components/financing/StructuresEditor";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
@@ -20,8 +24,7 @@ import { companyHref } from "@/lib/companyUrl";
 
 interface OpenFinancing {
   id: number;
-  // The round's offering structures. This form edits the flat per-share
-  // columns only, so they are shown here to say what it does not touch.
+  // The round's offering structures, editable in the form below.
   structures?: FinancingStructureRecord[];
   company_id: number;
   company_slug?: string | null;
@@ -187,6 +190,10 @@ export default function OpenFinancingsClient({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState<FinancingForm>(EMPTY_FORM);
+  // The round's structures, edited alongside the flat columns. Sent only
+  // when the round has them, so a round recorded without structures is
+  // still saved the way it always was.
+  const [structureTerms, setStructureTerms] = useState<StructureTerms[]>([]);
 
   const accessToken =
     typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
@@ -194,6 +201,7 @@ export default function OpenFinancingsClient({
   const handleOpenEdit = (financing: OpenFinancing) => {
     setFormError(null);
     setEditingFinancing(financing);
+    setStructureTerms((financing.structures ?? []).map(recordToTerms));
     setFormData({
       financing_type: financing.financing_type,
       status: financing.status || "announced",
@@ -224,6 +232,7 @@ export default function OpenFinancingsClient({
   const handleCloseEdit = () => {
     setEditingFinancing(null);
     setFormData(EMPTY_FORM);
+    setStructureTerms([]);
     setFormError(null);
   };
 
@@ -275,6 +284,11 @@ export default function OpenFinancingsClient({
             press_release_url: formData.press_release_url,
             notes: formData.notes,
             is_closed: formData.is_closed,
+            // Omitted when the round has none, so the server keeps its
+            // existing behaviour of carrying an amount change through.
+            ...(structureTerms.length
+              ? { structures: termsToPayload(structureTerms) }
+              : {}),
           }),
         },
       );
@@ -448,7 +462,12 @@ export default function OpenFinancingsClient({
               </p>
             )}
 
-            <StructuresNotice structures={editingFinancing.structures} />
+            <StructuresEditor
+              terms={structureTerms}
+              onChange={setStructureTerms}
+              amount={formData.amount_raised_usd}
+              disabled={submitting}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Type">
@@ -1149,47 +1168,6 @@ function UpgradeBanner({ lockedCount }: { lockedCount: number }) {
           <UpgradeCtaButton />
         </CardContent>
       </Card>
-    </div>
-  );
-}
-
-/* What this form does not edit.
-   The round's offering structures live on their own records; this form
-   writes the flat per-share columns. The server carries an amount change
-   into a single structure and refuses a round that has several, because
-   the form cannot say how a new total splits across them. Saying so up
-   front beats a refusal after the fact. */
-function StructuresNotice({
-  structures,
-}: {
-  structures?: FinancingStructureRecord[];
-}) {
-  if (!structures || structures.length === 0) return null;
-  const many = structures.length > 1;
-  return (
-    <div className="mb-4 rounded-lg border border-slate-600/50 bg-slate-800/40 px-4 py-3 text-sm">
-      <p className="font-medium text-slate-200">
-        {many
-          ? `This round has ${structures.length} offering structures.`
-          : "This round has one offering structure."}
-      </p>
-      <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
-        {structures.map((s) => (
-          <li key={s.id}>
-            {s.kind_display}
-            {s.price ? ` at $${s.price}` : ""}
-            {s.amount ? ` · $${Number(s.amount).toLocaleString("en-US")}` : ""}
-            {s.warrants_per_unit
-              ? ` · ${s.warrants_per_unit} warrant/unit`
-              : ""}
-          </li>
-        ))}
-      </ul>
-      <p className="mt-2 text-xs text-slate-400">
-        {many
-          ? "Structures are not edited here, and changing the amount will be refused because this form cannot say how the new total splits between them."
-          : "Structures are not edited here. Changing the amount carries through to the structure above."}
-      </p>
     </div>
   );
 }

@@ -2,7 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { participationLabel, type InsiderParticipation } from "@/lib/insiders";
-import { apiErrorMessage } from "@/lib/financing";
+import {
+  apiErrorMessage,
+  recordToTerms,
+  termsToPayload,
+  type FinancingStructureRecord,
+  type StructureTerms,
+} from "@/lib/financing";
+import { StructuresEditor } from "@/components/financing/StructuresEditor";
 import Link from "next/link";
 import {
   Card,
@@ -27,6 +34,8 @@ interface Company {
 
 interface ClosedFinancing {
   id: number;
+  // The round's offering structures, editable when editing an existing row.
+  structures?: FinancingStructureRecord[];
   company_id: number;
   company_slug?: string | null;
   company_name: string;
@@ -73,6 +82,9 @@ export default function ClosedFinancingsClient() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingFinancing, setEditingFinancing] =
     useState<ClosedFinancing | null>(null);
+  // The round's structures, editable alongside the flat columns when
+  // editing an existing row.
+  const [structureTerms, setStructureTerms] = useState<StructureTerms[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companiesLoading, setCompaniesLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -169,12 +181,16 @@ export default function ClosedFinancingsClient() {
     if (companies.length === 0) {
       fetchCompanies();
     }
+    // A new round is recorded through the wizard, which builds its own
+    // structures; this form creates the flat record only.
+    setStructureTerms([]);
     setShowAddModal(true);
   };
 
   const handleCloseAddModal = () => {
     setShowAddModal(false);
     setEditingFinancing(null);
+    setStructureTerms([]);
     setFormData({
       company_id: "",
       financing_type: "private_placement",
@@ -195,6 +211,7 @@ export default function ClosedFinancingsClient() {
 
   const handleOpenEditModal = (financing: ClosedFinancing) => {
     setEditingFinancing(financing);
+    setStructureTerms((financing.structures ?? []).map(recordToTerms));
     setFormData({
       company_id: String(financing.company_id),
       financing_type: financing.financing_type,
@@ -260,6 +277,11 @@ export default function ClosedFinancingsClient() {
         use_of_proceeds: formData.use_of_proceeds,
         press_release_url: formData.press_release_url,
         notes: formData.notes,
+        // Only when editing a round that has them: the create path here
+        // writes the flat record and leaves structures to the wizard.
+        ...(editingFinancing && structureTerms.length
+          ? { structures: termsToPayload(structureTerms) }
+          : {}),
       };
 
       let response;
@@ -1109,6 +1131,15 @@ export default function ClosedFinancingsClient() {
                   placeholder="Optional notes..."
                 />
               </div>
+
+              {editingFinancing && (
+                <StructuresEditor
+                  terms={structureTerms}
+                  onChange={setStructureTerms}
+                  amount={formData.amount_raised_usd}
+                  disabled={submitting}
+                />
+              )}
 
               {/* Buttons */}
               <div className="flex gap-3 pt-4">
