@@ -32,6 +32,10 @@ interface Props {
   onChange: (next: StructureTerms[]) => void;
   /** The round's amount as typed in the form, to reconcile against. */
   amount: string;
+  /** How many structures must remain. One for a round that already has
+   *  them, because sending an empty list leaves the stored ones in place;
+   *  zero for a round that had none, so adding one is not a trap. */
+  minimum?: number;
   ringCls?: string;
   disabled?: boolean;
 }
@@ -40,6 +44,7 @@ export function StructuresEditor({
   terms,
   onChange,
   amount,
+  minimum = 0,
   ringCls = "focus:ring-gold-500",
   disabled,
 }: Props) {
@@ -86,19 +91,25 @@ export function StructuresEditor({
                 <span className="text-xs font-medium text-slate-300">
                   {KIND_INFO[t.kind].label}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => remove(i)}
-                  disabled={disabled || terms.length === 1}
+                {/* The title sits on the wrapper: a disabled button swallows
+                    pointer events in Chrome and Safari, so a tooltip on it
+                    never appears. */}
+                <span
                   title={
-                    terms.length === 1
-                      ? "A round keeps at least one structure. Sending none leaves the stored ones in place, so removing the last would look saved and change nothing."
+                    terms.length <= minimum
+                      ? "This round already has structures recorded. Sending none leaves the stored ones in place, so the last one cannot be removed here."
                       : undefined
                   }
-                  className="text-xs text-slate-400 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-slate-400"
                 >
-                  Remove
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => remove(i)}
+                    disabled={disabled || terms.length <= minimum}
+                    className="text-xs text-slate-400 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-slate-400"
+                  >
+                    Remove
+                  </button>
+                </span>
               </div>
               <StructureTermsCard
                 terms={t}

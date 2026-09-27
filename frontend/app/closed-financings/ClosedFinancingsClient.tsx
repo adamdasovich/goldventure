@@ -1137,6 +1137,9 @@ export default function ClosedFinancingsClient() {
                   terms={structureTerms}
                   onChange={setStructureTerms}
                   amount={formData.amount_raised_usd}
+                  minimum={
+                    (editingFinancing.structures?.length ?? 0) > 0 ? 1 : 0
+                  }
                   disabled={submitting}
                 />
               )}

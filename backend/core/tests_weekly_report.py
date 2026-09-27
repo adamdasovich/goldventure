@@ -33,6 +33,7 @@ from core.reports.financial_filings import (
     _first_number,
     _norm_label,
     _scale_and_currency,
+    _scale_multiplier,
     _scale_chunk_indices,
 )
 from core.reports.insider_activity import public_insider_view
@@ -164,6 +165,32 @@ class BalanceSheetRowTests(SimpleTestCase):
         # not a figure.
         row = '| Cash | 3(e) | 4,202,850 | 1,649,592 |'
         self.assertEqual(_first_number(cells(row)), 4202850.0)
+
+
+class ScaleMultiplierTests(SimpleTestCase):
+    """Which multiplier a statement's own wording implies."""
+
+    def test_whole_dollars(self):
+        self.assertEqual(_scale_multiplier('(expressed in Canadian dollars)', False),
+                         (1, False))
+
+    def test_thousands(self):
+        self.assertEqual(_scale_multiplier('(in thousands of Canadian dollars)', True),
+                         (1000, False))
+
+    def test_millions(self):
+        # OceanaGold's interim statements.
+        self.assertEqual(
+            _scale_multiplier('(in millions of United States dollars - unaudited)', False),
+            (1_000_000, True),
+        )
+
+    def test_thousands_wins_when_a_heading_names_both(self):
+        # Reading this as millions would overstate the balance sheet a
+        # thousandfold on a public page.
+        text = ('(in thousands of Canadian dollars, except shares '
+                'outstanding, which are in millions)')
+        self.assertEqual(_scale_multiplier(text, True), (1000, False))
 
 
 class RepeatedLabelCellTests(SimpleTestCase):

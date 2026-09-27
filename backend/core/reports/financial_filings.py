@@ -98,6 +98,19 @@ def _to_float(text: str) -> float:
 def _norm_label(text: str) -> str:
     """A row label with its spacing flattened, for comparing two cells."""
     return re.sub(r'\s+', ' ', text or '').strip().lower()
+
+
+def _scale_multiplier(text: str, in_thousands: bool) -> tuple[int, bool]:
+    """(multiplier, in_millions) for a statement whose text is `text`.
+
+    Thousands wins when both scales appear. A heading can name both in one
+    breath — "in thousands of Canadian dollars, except shares outstanding,
+    which are in millions" — and reading that as millions would overstate
+    the balance sheet a thousandfold. Nothing in the catalogue matches both
+    today; this is so nothing ever can.
+    """
+    in_millions = bool(_MILLIONS.search(text)) and not in_thousands
+    return (1_000_000 if in_millions else 1000 if in_thousands else 1), in_millions
 _SIGN_ONLY_CELL = re.compile(r'^\$?$')
 # Both period columns merged into one cell, the currency sign left between
 # them: Silvercorp's cash row reads "| 26 $ | 386,757 $ 421,989 |". The
@@ -679,8 +692,8 @@ def extract_statement_metrics(fd: FinancialDocument) -> dict[str, Any]:
         out['in_thousands'], out['currency'] = _scale_and_currency(header, window)
         # Producers report in millions. Read from the same text and the same
         # primary-statement window, so a note's own table cannot set it.
-        out['in_millions'] = bool(_MILLIONS.search(header + '\n' + window))
-        scale = 1_000_000 if out['in_millions'] else 1000 if out['in_thousands'] else 1
+        scale, out['in_millions'] = _scale_multiplier(
+            header + '\n' + window, out['in_thousands'])
         for line in text.split('\n'):
             for key, pattern in _ROW_LABELS.items():
                 if out[key] is None and pattern.match(line):
