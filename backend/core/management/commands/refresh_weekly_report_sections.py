@@ -1,9 +1,10 @@
 """
-Recompute a completed weekly report's data_snapshot without regenerating
-the narrative, the HTML/PDF, or sending email.
+Recompute a completed weekly report's data sections without regenerating
+the narrative or sending email.
 
     manage.py refresh_weekly_report_sections --week 2026-09-18
     manage.py refresh_weekly_report_sections --all
+    manage.py refresh_weekly_report_sections --all --no-rerender
 
 Used on 2026-09-22 when the snapshot grew the breadth, deal-terms, forward
 calendar and release-mix sections: the eighteen existing weeks needed them
@@ -12,6 +13,13 @@ re-emailed every recipient and re-spent the narrative call. The frozen
 `top_developments` and `narrative` are kept exactly, so the glosses still
 describe the developments they were written for; every other section is
 recomputed from the database as of now.
+
+The stored HTML and PDF are re-rendered from the refreshed data unless
+`--no-rerender` is passed. They are derived from it, so leaving them behind
+lets the page and the print copy disagree: on 2026-09-27 the stored HTML
+still carried cash figures the parser had since fixed and insider rows the
+public surfaces now cap. Re-rendering spends no API call, because the
+narrative is reused rather than regenerated, and sends no email.
 """
 
 from __future__ import annotations
