@@ -18,6 +18,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET
 
 from core.models import Company, WeeklyIndustryReport
+from core.reports.insider_activity import public_insider_view
 
 
 def _serialize(report: WeeklyIndustryReport, request) -> dict:
@@ -227,6 +228,12 @@ def weekly_report_data(request, week_ending: str):
     # working map; the page never reads it.
     if isinstance(data.get('breadth'), dict):
         data['breadth'] = {k: v for k, v in data['breadth'].items() if k != 'returns'}
+    # This endpoint has no authentication and its page is statically cached,
+    # so the insider lists go out at the free-tier depth the insider
+    # endpoints enforce. Without this the report published eight net buyers
+    # and four net sellers where /api/insiders/recent/ shows three of each.
+    if isinstance(data.get('insider_activity'), dict):
+        data['insider_activity'] = public_insider_view(data['insider_activity'])
     data['generated_at'] = report.generated_at.isoformat() if report.generated_at else None
     data['has_pdf'] = bool(report.pdf_file)
     data['pdf_url'] = (

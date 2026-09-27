@@ -31,6 +31,8 @@ class Command(BaseCommand):
         parser.add_argument('--week', type=date.fromisoformat, default=None,
                             help='week_ending YYYY-MM-DD')
         parser.add_argument('--all', action='store_true', help='Every completed week, oldest first.')
+        parser.add_argument('--no-rerender', action='store_true',
+                            help='Update data_snapshot only; leave the stored HTML and PDF.')
 
     def handle(self, *args, **opts):
         if bool(opts['week']) == bool(opts['all']):
@@ -47,7 +49,23 @@ class Command(BaseCommand):
             fresh['top_developments'] = old.get('top_developments', [])
             fresh['narrative'] = old.get('narrative', {})
             report.data_snapshot = fresh
-            report.save(update_fields=['data_snapshot', 'updated_at'])
+            fields = ['data_snapshot', 'updated_at']
+
+            if not opts['no_rerender']:
+                from django.core.files.base import ContentFile
+                from core.reports.render import render_report
+
+                html, pdf_bytes = render_report(fresh)
+                report.html = html
+                fields.append('html')
+                if pdf_bytes:
+                    report.pdf_file.save(
+                        f'weekly-{report.week_ending.isoformat()}.pdf',
+                        ContentFile(pdf_bytes), save=False,
+                    )
+                    fields.append('pdf_file')
+
+            report.save(update_fields=fields)
             b = fresh['breadth']['summary']
             self.stdout.write(
                 f"{report.week_ending}: {b['n']} priced, {b['pct_up']}% up, "

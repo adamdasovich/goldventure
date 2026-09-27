@@ -50,6 +50,10 @@ from core.models import (
 CURRENT_PERIOD_DAYS = 120       # NI 51-102 annual deadline for venture issuers
 DUE_HORIZON_DAYS = 30
 FILED_STATUSES = ('discovered', 'queued', 'processed')
+# December year-ends cluster the deadlines, so one week can owe a filing for
+# a large share of the companies hunted. The page shows this many and says
+# how many more there are.
+DUE_LIST_CAP = 25
 
 # Labels may carry a note reference: "Cash (Note 3)", "Cash and cash
 # equivalents (Note 12)".
@@ -70,21 +74,41 @@ _GOING_CONCERN = re.compile(r'going\s+concern', re.I)
 
 
 def _first_number(cells: list[str]) -> float | None:
-    """First numeric cell after the label; parentheses mean negative."""
+    """The current period's amount from a balance-sheet row. Parentheses
+    mean negative.
+
+    Statements that give the note reference its own column put a bare one-
+    or two-digit integer ahead of the money:
+
+        | Cash and cash equivalents | 5 | $ 56,390,654 | $ 31,702,286 |
+
+    So a cell that looks like money (thousands separator or currency sign)
+    always wins over a bare integer before it. Reading that note number as
+    the balance published cash of $5 for a company holding $56.4M, and $14
+    for one holding $984K, until 2026-09-27.
+    """
+    plain: list[float] = []
     for cell in cells:
         cell = cell.strip()
         if _SIGN_ONLY_CELL.match(cell):
             continue  # empty, or a lone currency sign in its own column
         m = _NUMBER_CELL.match(cell)
-        if m:
-            value = float(m.group(1).replace(',', ''))
-            return -value if cell.startswith('(') else value
-        # A 'Note' column carries note numbers like '5' or '4, 7'; a lone
-        # small integer before any real amount is that, not money.
-        if re.fullmatch(r'\d{1,2}(?:\s*,\s*\d{1,2})*', cell):
-            continue
+        if not m:
+            break  # a non-numeric cell ends the row's run of figures
+        value = float(m.group(1).replace(',', ''))
+        if cell.startswith('('):
+            value = -value
+        if ',' in cell or '$' in cell:
+            return value
+        plain.append(value)
+
+    if not plain:
         return None
-    return None
+    # No money-looking cell in the row. A leading one- or two-digit integer
+    # followed by further figures is still a note reference.
+    if len(plain) > 1 and abs(plain[0]) < 100:
+        return plain[1]
+    return plain[0]
 
 
 def _section_chunks(fd: FinancialDocument, section_type: str, limit: int = 4,
@@ -187,7 +211,8 @@ def get_financial_filings(week_ending: date, window_days: int = 7) -> dict[str, 
         .filter(discovered_at__gt=_aware(start, end_of_day=True),
                 discovered_at__lte=_aware(week_ending, end_of_day=True),
                 status__in=FILED_STATUSES,
-                period_end__gte=period_floor)
+                period_end__gte=period_floor,
+                company__is_active=True, company__is_deleted=False)
         .select_related('company')
         .order_by('company__name', '-period_end', 'doc_kind')
     )
@@ -230,8 +255,17 @@ def get_financial_filings(week_ending: date, window_days: int = 7) -> dict[str, 
         if fd.status == 'processed':
             metrics = extract_statement_metrics(fd)
             for k in metric_keys:
+                if k == 'material_uncertainty':
+                    continue
                 if row[k] is None and metrics.get(k) is not None:
                     row[k] = metrics[k]
+            # Going concern is OR across the pair, not first-non-null: a
+            # False read from the statements must not mask a True from the
+            # MD&A, which would leave the counter above the pills shown.
+            if metrics.get('material_uncertainty') is not None:
+                row['material_uncertainty'] = bool(
+                    row['material_uncertainty'] or metrics['material_uncertainty']
+                )
             if metrics.get('material_uncertainty'):
                 flagged.add(key)
     filed = list(grouped.values())
@@ -248,7 +282,8 @@ def get_financial_filings(week_ending: date, window_days: int = 7) -> dict[str, 
     overdue = 0
     hs_qs = (
         FinancialHuntState.objects
-        .filter(awaiting_deadline__isnull=False, hunt_status='active')
+        .filter(awaiting_deadline__isnull=False, hunt_status='active',
+                company__is_active=True, company__is_deleted=False)
         .select_related('company')
         .order_by('awaiting_deadline')
     )
@@ -301,7 +336,8 @@ def get_financial_filings(week_ending: date, window_days: int = 7) -> dict[str, 
         'material_uncertainty_count': len(flagged),
         'prior4_weekly_avg': round(prior4_count / 4, 1),
         'items': filed,
-        'due': due,
+        'due': due[:DUE_LIST_CAP],
+        'due_total': len(due),
         'overdue_count': overdue,
         'coverage': {
             'companies_hunted': FinancialHuntState.objects.filter(hunt_status='active').count(),

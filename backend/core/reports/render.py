@@ -17,6 +17,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 
 from core.insider_signals import format_cad
+from core.reports.insider_activity import public_insider_view
 from django.utils.html import escape
 
 
@@ -203,11 +204,17 @@ def _render_insiders_html(section: dict) -> str:
     """Insider activity: net buyers, net sellers, cluster buys."""
     if not section:
         return ''
+    # The PDF and the emailed HTML reach every reader, so they carry the
+    # same free-tier depth the public page does.
+    section = public_insider_view(section)
     buyers = section.get('buyers') or []
     sellers = section.get('sellers') or []
     clusters = section.get('cluster_buys') or []
-    if not (buyers or sellers):
-        return '<div class="fin-summary">No open-market insider trades filed this week.</div>'
+    placements = section.get('placements') or []
+    # Placements and clusters are their own signal: a week can have insiders
+    # taking up a round without a single open-market trade.
+    if not (buyers or sellers or clusters or placements):
+        return '<div class="fin-summary">No insider filings this week.</div>'
 
     parts = [
         f'<div class="fin-summary">'
@@ -242,6 +249,12 @@ def _render_insiders_html(section: dict) -> str:
             for c in clusters[:4]
         )
         parts.append(f'<div class="pending-note">Cluster buying: {names}.</div>')
+    if placements:
+        taken = ', '.join(
+            f'{escape(p.get("company_name") or "")} ({format_cad(p.get("insider_value"))})'
+            for p in placements[:4]
+        )
+        parts.append(f'<div class="pending-note">Insiders in placements: {taken}.</div>')
     parts.append('<div class="pending-note">SEDI filings via TMX Money; Canadian dollars.</div>')
     return ''.join(parts)
 

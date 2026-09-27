@@ -17,6 +17,7 @@ from typing import Any
 
 from django.db.models import Count, Q, Sum
 
+from core.entitlements import FREE_PREVIEW_COUNT
 from core.insider_signals import (
     cluster_buys, participation_by_financing, to_float as _f, top_movers,
 )
@@ -25,6 +26,33 @@ from core.tasks_insiders import CAD
 
 PLACEMENT_LOOKBACK_DAYS = 90
 TOP_N = 8
+
+# Lists the insider endpoints redact for callers below Prospector:
+# insider_activity_board stubs buyers/sellers/cluster_buys, and
+# insider_placements stubs its rounds.
+GATED_LISTS = ('buyers', 'sellers', 'cluster_buys', 'placements')
+
+
+def public_insider_view(section: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The insider block trimmed to what a signed-out reader may see.
+
+    The insider endpoints keep the first FREE_PREVIEW_COUNT rows and redact
+    the rest below Prospector. The weekly report is public, ISR-cached and
+    indexed, so it cannot gate per reader: it publishes the free-tier slice
+    to everyone. The snapshot itself keeps the full lists, so this is applied
+    where the report is served and rendered, not where it is collected.
+
+    Aggregates (buy_value, buyer_count, companies_active) are not gated on
+    those endpoints and stay, so the page can say how many were withheld.
+    """
+    if not section:
+        return section
+    out = dict(section)
+    for key in GATED_LISTS:
+        rows = out.get(key) or []
+        out[key] = rows[:FREE_PREVIEW_COUNT]
+        out[f'{key}_withheld'] = max(0, len(rows) - FREE_PREVIEW_COUNT)
+    return out
 
 
 def _iso(d) -> str | None:
