@@ -144,7 +144,10 @@ def _build_headline(blocks, stats, company_count):
             f"{top_loser['ticker']} had the roughest week on your watchlist, "
             f"down {abs(top_loser['change_pct']):.1f}%."
         )
-    elif news_count == 0 and financing_count == 0:
+    elif news_count == 0 and financing_count == 0 and not parts:
+        # `not parts`: insiders buying together is the strongest signal the
+        # briefing carries, and this branch used to discard the sentence
+        # already written above and call the week quiet anyway.
         return (
             f"A quiet week across your {company_count} watched {label} — "
             f"no major news or financings. Markets don't always move; "

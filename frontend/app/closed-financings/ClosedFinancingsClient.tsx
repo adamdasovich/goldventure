@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { participationLabel, type InsiderParticipation } from "@/lib/insiders";
+import { apiErrorMessage } from "@/lib/financing";
 import Link from "next/link";
 import {
   Card,
@@ -288,10 +289,14 @@ export default function ClosedFinancingsClient() {
       }
 
       if (!response.ok) {
-        const errorData = await response.json();
+        const errorData = await response.json().catch(() => ({}));
+        // The lifecycle returns {error: 'validation', detail: {field: msg}};
+        // reading .error alone showed the bare word "validation".
         throw new Error(
-          errorData.error ||
+          apiErrorMessage(
+            errorData,
             `Failed to ${editingFinancing ? "update" : "create"} financing`,
+          ),
         );
       }
 
@@ -669,7 +674,9 @@ export default function ClosedFinancingsClient() {
                               className="text-gold-300"
                               title="From SEDI placement filings; Canadian dollars"
                             >
-                              {participationLabel(financing.insider_participation)}
+                              {participationLabel(
+                                financing.insider_participation,
+                              )}
                             </div>
                           )}
                         </div>
