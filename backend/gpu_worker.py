@@ -663,20 +663,23 @@ class DocumentProcessor:
 
         for heading, block_lines in blocks:
             current: List[str] = []
+            current_wc = 0  # running total; avoids re-splitting/re-counting
+                            # `current` on every appended line-unit (O(k) not O(k^2))
             block_first_chunk = len(chunks)
             for kind, unit_lines in _units(block_lines):
                 pieces = [unit_lines]
                 if kind == 'table' and _wc(unit_lines) > max_table_words:
                     pieces = _split_table(unit_lines)
                 for piece in pieces:
+                    piece_wc = _wc(piece)
                     # A single oversized paragraph is split by a sliding
                     # window. Whatever is pending goes out first if it is a
                     # real chunk; a tiny leftover rides along with the first
                     # window, which is shortened to make room. The window
                     # never emits a final piece that is only the overlap.
-                    if kind == 'text' and _wc(piece) > max_words:
+                    if kind == 'text' and piece_wc > max_words:
                         words = ' '.join(piece).split()
-                        if current and _wc(current) >= min_words:
+                        if current and current_wc >= min_words:
                             _emit(heading, current)
                             current = _continuation([], False)
                         lead = current
@@ -694,15 +697,18 @@ class DocumentProcessor:
                                 break
                             lead = _continuation([], False)
                         current = []
+                        current_wc = 0
                         continue
-                    if current and _wc(current) >= min_words and _wc(current) + _wc(piece) > max_words:
+                    if current and current_wc >= min_words and current_wc + piece_wc > max_words:
                         # Tables get the heading only — their header row is
                         # repeated by _split_table; prose also carries a short
                         # tail of what came before.
                         nxt = _continuation(current, with_tail=(kind == 'text'))
                         _emit(heading, current)
                         current = nxt
+                        current_wc = _wc(current)
                     current.extend(piece)
+                    current_wc += piece_wc
             if current:
                 _emit(heading, current)
 

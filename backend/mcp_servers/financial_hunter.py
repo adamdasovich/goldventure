@@ -283,12 +283,7 @@ def parse_period_end(text: str) -> Optional[date]:
     report, an AGM date — is not a period end. Its year still reaches
     parse_period through the bare-year fallback.
     """
-    if not text:
-        return None
-    for d in _dates_in(text):
-        if _is_month_end(d):
-            return d
-    return None
+    return next((d for d in _dates_in(text) if _is_month_end(d)), None)
 
 
 def month_end(y: int, m: int) -> date:
@@ -342,7 +337,8 @@ def _period_signals(text: str) -> Dict:
         return sig
     lowered = text.lower()
 
-    period_end = parse_period_end(text)
+    all_dates = _dates_in(text)
+    period_end = next((d for d in all_dates if _is_month_end(d)), None)
 
     # "three and six months ended June 30, 2026" names the period; "compared
     # with the year ended December 31, 2025" further down is a comparative.
@@ -393,8 +389,9 @@ def _period_signals(text: str) -> Dict:
     sig['bare_year'] = next((int(m.group(1)) for m in _BARE_YEAR.finditer(lowered)
                              if _year_ok(int(m.group(1)))), None)
     # A full date that is not a month-end is when the file was posted or
-    # signed ('mda20190928.pdf', 'Mar272020MDA.pdf').
-    sig['posting_date'] = next((d for d in _dates_in(text) if not _is_month_end(d)), None)
+    # signed ('mda20190928.pdf', 'Mar272020MDA.pdf'). Reuses the dates found
+    # above for period_end rather than re-running all 5 date regexes.
+    sig['posting_date'] = next((d for d in all_dates if not _is_month_end(d)), None)
     return sig
 
 
@@ -621,8 +618,8 @@ def _clean(text: str, limit: int) -> str:
     return re.sub(r'\s+', ' ', text or '').strip()[:limit]
 
 
-def _context_for(link) -> str:
-    """Row text plus the nearest preceding heading, capped."""
+def _row_text_for(link) -> str:
+    """The row or heading-adjacent text a link sits in, capped."""
     row_text = ''
     node = link
     for _ in range(3):
@@ -638,13 +635,40 @@ def _context_for(link) -> str:
             row_text = text
             if node.name in ('li', 'tr', 'p', 'dd'):
                 break
-    heading_text = ''
-    try:
-        heading = link.find_previous(_HEADING_TAGS)
-        if heading is not None:
-            heading_text = _clean(heading.get_text(' ', strip=True), 120)
-    except Exception:
-        pass
+    return row_text
+
+
+def _heading_map(soup) -> Dict[int, str]:
+    """
+    id(node) -> nearest preceding heading text, for every node on the page.
+
+    One forward pass over the whole tree, so a page listing 40+ years of
+    quarterlies costs one page-size walk total instead of one per link
+    (`link.find_previous(...)` walks back to the document start on every
+    call, which is O(page size) per candidate).
+    """
+    mapping: Dict[int, str] = {}
+    current = ''
+    for node in soup.descendants:
+        name = getattr(node, 'name', None)
+        if name in _HEADING_TAGS:
+            current = _clean(node.get_text(' ', strip=True), 120)
+        elif name is not None:
+            mapping[id(node)] = current
+    return mapping
+
+
+def _context_for(link, heading_map: Optional[Dict[int, str]] = None) -> str:
+    """Row text plus the nearest preceding heading, capped."""
+    row_text = _row_text_for(link)
+    heading_text = heading_map.get(id(link), '') if heading_map is not None else ''
+    if heading_map is None:
+        try:
+            heading = link.find_previous(_HEADING_TAGS)
+            if heading is not None:
+                heading_text = _clean(heading.get_text(' ', strip=True), 120)
+        except Exception:
+            pass
     return _clean(f'{heading_text} | {row_text}', 500)
 
 
@@ -667,6 +691,7 @@ def extract_financial_candidates(html: str, base_url: str) -> Dict:
         logger.warning(f"[FIN-HUNT] Could not parse page {base_url}: {e}")
         return {'candidates': out, 'external_filing_links': external}
 
+    heading_map = _heading_map(soup)
     seen = set()
     for link in soup.find_all('a', href=True):
         href = (link.get('href') or '').strip()
@@ -695,7 +720,7 @@ def extract_financial_candidates(html: str, base_url: str) -> Dict:
         out.append({
             'url': full_url,
             'text': text,
-            'context': _context_for(link),
+            'context': _context_for(link, heading_map),
             'source_page': base_url,
             'is_pdf': is_pdf,
         })

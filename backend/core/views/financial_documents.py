@@ -15,6 +15,7 @@ Two viewsets:
 
 import logging
 
+from django.db import connection
 from django.db.models import Count
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -45,12 +46,22 @@ from .query_params import int_param as _int_param  # noqa: E402
 
 
 def _flag_counts():
-    """{flag: rows} over the catalogue; small enough to compute in Python."""
-    counts = {}
-    for flags in FinancialDocument.objects.exclude(review_flags=[]).values_list('review_flags', flat=True):
-        for f in flags or []:
-            counts[f] = counts.get(f, 0) + 1
-    return counts
+    """{flag: rows} over the catalogue, aggregated in Postgres rather than
+    pulling every flagged row's JSON into Python — the catalogue is already
+    in the thousands and this endpoint backs the status-board page."""
+    with connection.cursor() as cur:
+        cur.execute(
+            """
+            SELECT flag, COUNT(*) FROM (
+                SELECT jsonb_array_elements_text(review_flags) AS flag
+                FROM financial_documents
+                WHERE review_flags <> '[]'::jsonb
+            ) flags
+            GROUP BY flag
+            ORDER BY COUNT(*) DESC
+            """
+        )
+        return dict(cur.fetchall())
 
 
 class FinancialDocumentViewSet(viewsets.ReadOnlyModelViewSet):
@@ -219,7 +230,7 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
         if not request.user.is_superuser:
             return self._denied()
         from core.tasks_financials import requeue_financial_document
-        fd = FinancialDocument.objects.select_related('company').filter(pk=pk).first()
+        fd = FinancialDocument.objects.select_related('company', 'processing_job').filter(pk=pk).first()
         if not fd:
             return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
         result = requeue_financial_document(fd, user=request.user)
@@ -234,7 +245,7 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
         if not request.user.is_superuser:
             return self._denied()
         from core.tasks_financials import reject_financial_document
-        fd = FinancialDocument.objects.select_related('company').filter(pk=pk).first()
+        fd = FinancialDocument.objects.select_related('company', 'processing_job').filter(pk=pk).first()
         if not fd:
             return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
         reason = (request.data.get('reason') or '')[:500]
