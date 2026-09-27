@@ -440,6 +440,21 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
             time.sleep(cfg['REQUEST_DELAY_S'])
         else:
             run.status = 'completed'
+            if not dry_run and not company_ids:
+                # A change to TMX_TYPE_CATEGORY only reaches rows TMX still
+                # returns, so filings older than the visit window would keep
+                # a stale category for good. Cheap when nothing disagrees:
+                # one COUNT per code and no writes.
+                try:
+                    reclass = reclassify_stored_filings(apply=True)
+                    stats['reclassified'] = reclass['total']
+                    if reclass['total']:
+                        logger.info(
+                            f"[INSIDERS] Reclassified {reclass['total']} stored filing(s) "
+                            f"from the type map: {reclass['changes']}"
+                        )
+                except Exception as exc:  # noqa: BLE001 - must not lose the fetch
+                    logger.exception(f"[INSIDERS] Reclassification failed: {exc}")
     except SoftTimeLimitExceeded:
         run.status = 'failed'
         run.error_message = 'soft time limit'
@@ -612,6 +627,46 @@ def recent_insider_activity(days: int = 30, limit: int = 50, exchange: str = '')
     sellers = sorted((r for r in out if r['net_value'] < 0),
                      key=lambda r: (r['net_value'], -r['sell_value']))
     return {'buyers': buyers[:limit], 'sellers': sellers[:limit]}
+
+
+def reclassify_stored_filings(apply: bool = True) -> Dict:
+    """Bring every stored filing's category in line with TMX_TYPE_CATEGORY.
+
+    `write_filings` recomputes category only for rows TMX still returns, so
+    a change to the map never reaches filings older than the visit window.
+    This applies it across the table in a handful of statements: one UPDATE
+    per code whose rows disagree, plus one for codes the map does not name.
+    Nothing is loaded into Python, so a dry run costs the same as a write
+    and neither grows with the size of the table.
+
+    Returns {'total', 'changes': {(code, category): n}, 'cache_generation'}.
+    """
+    from .models import InsiderFiling
+    from mcp_servers.tmx_insider_client import TMX_TYPE_CATEGORY
+
+    now = timezone.now()
+    changes: Dict = {}
+    for code, category in TMX_TYPE_CATEGORY.items():
+        qs = InsiderFiling.objects.filter(tmx_type_code=code).exclude(category=category)
+        n = qs.count()
+        if not n:
+            continue
+        changes[(code, category)] = n
+        if apply:
+            qs.update(category=category, updated_at=now)
+
+    unmapped = (InsiderFiling.objects
+                .exclude(tmx_type_code__in=list(TMX_TYPE_CATEGORY))
+                .exclude(category='other'))
+    n = unmapped.count()
+    if n:
+        changes[(None, 'other')] = n
+        if apply:
+            unmapped.update(category='other', updated_at=now)
+
+    total = sum(changes.values())
+    generation = invalidate_summary_cache() if (apply and total) else None
+    return {'total': total, 'changes': changes, 'cache_generation': generation}
 
 
 def invalidate_summary_cache() -> int:

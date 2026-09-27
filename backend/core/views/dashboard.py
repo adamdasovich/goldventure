@@ -20,7 +20,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status as http_status
 
-from ..entitlements import tier_gated
+from ..entitlements import FREE_PREVIEW_COUNT, tier_gated
 from ..models import (
     Company, Watchlist, StockPrice, NewsRelease, Financing, Document, User,
 )
@@ -69,6 +69,28 @@ def _company_brief(company):
     }
 
 
+def _redact_insider_money(blocks, stats):
+    """Below Prospector, the briefing says that insiders acted, not how much.
+
+    The company profile withholds the same figures and the weekly report's
+    public surfaces were capped for this reason on 2026-09-27; the briefing
+    was still handing a free-tier reader the net dollar value across their
+    watchlist and the top buyer's figure. Counts, tickers and the fact of a
+    cluster stay, so the teaser is still worth seeing.
+    """
+    for block in blocks:
+        insider = block.get('insider') or {}
+        for key in ('buy_value', 'sell_value', 'net_value'):
+            if key in insider:
+                insider[key] = None
+        if len(insider.get('items') or []) > FREE_PREVIEW_COUNT:
+            insider['items'] = insider['items'][:FREE_PREVIEW_COUNT]
+    stats['insider_net_value'] = None
+    for key in ('top_insider_buyer', 'top_cluster'):
+        if stats.get(key):
+            stats[key]['value'] = None
+
+
 def _build_headline(blocks, stats, company_count):
     """
     Compose a short, human briefing headline from the aggregated data.
@@ -103,8 +125,11 @@ def _build_headline(blocks, stats, company_count):
             f"within days of each other{amount}."
         )
     elif buyer:
+        # value is withheld below Prospector, so the sentence carries the
+        # fact without the figure.
+        amount = f" of C${buyer['value']:,.0f}" if buyer.get('value') else ''
         parts.append(
-            f"Insiders at {buyer['ticker']} were net buyers of C${buyer['value']:,.0f} "
+            f"Insiders at {buyer['ticker']} were net buyers{amount} "
             f"of stock on the open market this week."
         )
 
@@ -173,13 +198,18 @@ def _generate_ai_briefing(blocks, stats, company_count):
         f"{stats['document_count']} new technical reports."
     )
     if stats.get('insider_buy_count') or stats.get('insider_sell_count'):
+        # The dollar figures are withheld below Prospector; the model is
+        # told the counts either way and must not invent an amount.
+        net = stats.get('insider_net_value')
+        net_clause = f", net C${net:,.0f}" if net is not None else ''
         facts.append(
             f"Insider trades (SEDI, open market): {stats['insider_buy_count']} buys, "
-            f"{stats['insider_sell_count']} sells, net C${stats['insider_net_value']:,.0f}."
+            f"{stats['insider_sell_count']} sells{net_clause}."
         )
         buyer = stats.get('top_insider_buyer')
         if buyer:
-            facts.append(f"Biggest net insider buying: {buyer['ticker']} (C${buyer['value']:,.0f} net).")
+            amount = f" (C${buyer['value']:,.0f} net)" if buyer.get('value') else ''
+            facts.append(f"Biggest net insider buying: {buyer['ticker']}{amount}.")
     cluster = stats.get('top_cluster')
     if cluster:
         amount = f", C${cluster['value']:,.0f} in total" if cluster.get('value') else ''
@@ -304,10 +334,18 @@ def build_briefing(user):
 
     # Insider filings for the whole watchlist in one query: open-market
     # trades and placement take-up inside the window (SEDI via TMX Money).
-    from ..insider_signals import cluster_for_companies, cluster_json, filing_json, filings_in_window
+    from ..insider_signals import (
+        cluster_for_companies, cluster_json, counts_in_window, filing_json, filings_in_window,
+    )
     window_start = timezone.localdate() - timedelta(days=BRIEFING_WINDOW_DAYS)
     insider_by_company = filings_in_window(
         [c.id for c in companies], window_start, timezone.localdate(), per_company=6,
+    )
+    # The rows above are capped per company for display. Counting them would
+    # report six trades for a company that filed twenty, so the counts come
+    # from an uncapped aggregate over the same selection.
+    insider_counts = counts_in_window(
+        [c.id for c in companies], window_start, timezone.localdate(),
     )
     # Cluster buys (two or more insiders within ten days) whose last buy is
     # inside the briefing window; the scan itself looks back window+10 days
@@ -384,12 +422,16 @@ def build_briefing(user):
             if not entitled:
                 cluster['value'] = None
                 cluster['names'] = None
+        totals = insider_counts.get(company.id) or {}
         insider = {
             'items': [filing_json(r) for r in insider_rows[:4]],
             'cluster': cluster,
-            'buy_count': len(insider_buys),
-            'sell_count': len(insider_sells),
-            'placement_count': len(insider_placements),
+            # Uncapped: the displayed rows are the newest few, not all of them.
+            'buy_count': totals.get('buys', len(insider_buys)),
+            'sell_count': totals.get('sells', len(insider_sells)),
+            'placement_count': totals.get('placements', len(insider_placements)),
+            # Values are summed over the rows fetched, so they trail the
+            # counts on a company that filed more than the cap.
             'buy_value': cad(insider_buys),
             'sell_value': cad(insider_sells),
             'net_value': cad(insider_buys) - cad(insider_sells),
@@ -491,6 +533,11 @@ def build_briefing(user):
             if top_loser and top_loser['price']['change_pct'] < 0 else None
         ),
     }
+
+    # Before the headline is written, so a withheld figure cannot reach the
+    # reader through the narrative either.
+    if not entitled:
+        _redact_insider_money(blocks, stats)
 
     # Prefer an AI-written narrative; fall back to the deterministic template.
     try:
