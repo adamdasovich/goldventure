@@ -233,14 +233,21 @@ export function FinancingWizard({
       // duplicates on /open-financings.
       if (flagDate) {
         try {
-          const res = await fetch(
-            `${API_URL}/financings/?company=${companyId}&status=closed`,
-          );
-          if (res.ok) {
+          // Follow pagination: a company with more than one page of closed
+          // rounds would otherwise hide the very record this guard exists
+          // to find. Capped, because the guard is a convenience.
+          const closed: FinancingRecord[] = [];
+          let next: string | null =
+            `${API_URL}/financings/?company=${companyId}&status=closed&page_size=100`;
+          let res: Response | null = null;
+          for (let page = 0; page < 5 && next; page += 1) {
+            res = await fetch(next);
+            if (!res.ok) break;
             const data = await res.json();
-            const closed: FinancingRecord[] = Array.isArray(data)
-              ? data
-              : data.results || [];
+            closed.push(...(Array.isArray(data) ? data : data.results || []));
+            next = Array.isArray(data) ? null : data.next || null;
+          }
+          if (res && res.ok) {
             const t0 = new Date(`${flagDate}T00:00:00`).getTime();
             const day = 86400000;
             const near = closed.filter((r) => {

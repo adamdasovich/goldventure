@@ -45,6 +45,13 @@ def daily_cap() -> int:
 CAP_KEY_PREFIX = 'financing_extraction_auto'
 BROWSER_LOCK_KEY = 'financing_extraction_browser_lock'
 BROWSER_LOCK_TTL = 480  # matches the task's hard time limit
+# Waiting for the lock re-dispatches a fresh task rather than using
+# self.retry: the retry counter belongs to genuine API failures, and a task
+# that had waited a few times would otherwise have none left for a rate
+# limit. After this many waits it reads the page without a browser, which
+# is worse than a rendered read but better than never reading it.
+LOCK_WAIT_SECONDS = 120
+MAX_LOCK_WAITS = 10
 
 
 def _acquire_browser_lock() -> bool:
@@ -92,7 +99,8 @@ def _under_daily_cap() -> bool:
     soft_time_limit=420,
     time_limit=480,
 )
-def extract_financing_terms_task(self, flag_id: int, refresh: bool = False, allow_browser: bool = True):
+def extract_financing_terms_task(self, flag_id: int, refresh: bool = False,
+                                 allow_browser: bool = True, lock_waits: int = 0):
     """Extract (and cache) the terms of one flagged release."""
     from . import financing_extraction as extraction
 
@@ -100,21 +108,37 @@ def extract_financing_terms_task(self, flag_id: int, refresh: bool = False, allo
     if flag is None:
         logger.info('Flag %s vanished before extraction', flag_id)
         return {'flag_id': flag_id, 'skipped': 'missing'}
+    cached_terms = flag.extracted_terms or {}
     # The wizard may have read the flag first, without a browser, and cached
     # a title-only result. This task exists to do better than that, so a
     # cached summary read is re-done when the browser is allowed.
-    cached_source = (flag.extracted_terms or {}).get('source')
-    if allow_browser and cached_source == 'summary':
+    if allow_browser and cached_terms.get('source') == 'summary':
         refresh = True
+    # Answer from the cache before touching the lock: a no-op read must not
+    # wait behind someone else's browser.
+    if cached_terms and not refresh:
+        return {
+            'flag_id': flag_id, 'cached': True,
+            'stage': cached_terms.get('stage'), 'confidence': cached_terms.get('confidence'),
+            'source': cached_terms.get('source'),
+        }
 
     # One Chromium at a time on this worker. Two extraction browsers next to
     # an onboarding crawl would push the 900 MB interactive unit past
-    # MemoryMax; a held lock means come back in two minutes, not skip.
+    # MemoryMax.
     lock_held = False
     if allow_browser:
         lock_held = _acquire_browser_lock()
         if not lock_held:
-            raise self.retry(countdown=120, max_retries=10)
+            if lock_waits < MAX_LOCK_WAITS:
+                extract_financing_terms_task.apply_async(
+                    (flag_id,),
+                    {'refresh': refresh, 'allow_browser': True, 'lock_waits': lock_waits + 1},
+                    countdown=LOCK_WAIT_SECONDS,
+                )
+                return {'flag_id': flag_id, 'deferred': f'browser busy, retry {lock_waits + 1}'}
+            logger.info('Flag %s gave up waiting for the browser lock; reading without one', flag_id)
+            allow_browser = False
     try:
         terms, cached = extraction.extract_for_flag(flag, refresh=refresh, allow_browser=allow_browser)
     except extraction.ExtractionError as exc:

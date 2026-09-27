@@ -227,12 +227,17 @@ def html_to_text(html) -> str:
     soup = BeautifulSoup(html, 'html.parser')
     for tag in soup(['script', 'style', 'noscript', 'nav', 'header', 'footer', 'form', 'iframe', 'svg']):
         tag.decompose()
-    # The FIRST <article> or <main> is often an empty wrapper (Squarespace,
-    # some WordPress themes) with the release in a later one or straight in
-    # <body>; taking it yielded zero characters for Q-Gold and Stallion.
-    # Use whichever candidate container carries the most text.
-    candidates = soup.find_all(['article', 'main']) + [soup.body or soup]
-    main = max(candidates, key=lambda el: len(el.get_text(strip=True)))
+    # Prefer the <article>/<main> that holds the release: <body> also carries
+    # sidebars and "recent news" lists, and those headlines would reach Claude
+    # as if they belonged to this release. But the FIRST such container is
+    # often an empty wrapper (Squarespace, some WordPress themes) with the
+    # release in a later one or straight in <body> — that yielded zero
+    # characters for Q-Gold and Stallion. So: the richest container, and
+    # <body> only when none of them holds a release's worth of text.
+    body = soup.body or soup
+    containers = soup.find_all(['article', 'main'])
+    best = max(containers, key=lambda el: len(el.get_text(strip=True)), default=None)
+    main = body if best is None or len(best.get_text(strip=True)) < MIN_STORED_TEXT else best
     text = main.get_text('\n')
     text = re.sub(r'[ \t\xa0]+', ' ', text)
     text = re.sub(r'\n\s*\n+', '\n\n', text)
@@ -252,7 +257,13 @@ CHALLENGE_MARKERS = (
 )
 # A rebuilt site answering an old URL with its own "not found" page, HTTP
 # 200 (qgoldresources.com). Short, and says so at the top.
-NOT_FOUND_MARKERS = ('page not found', 'this page does not exist', 'not a current', '404')
+# Phrases only. A bare "404" (or "404 -") appears in street addresses and
+# dollar amounts: "Suite 404 - 999 Canada Place" is not a missing page.
+NOT_FOUND_RE = re.compile(
+    r'(page not found|page (?:does not|doesn\'t) exist|not a current|'
+    r'page you (?:are|were) looking for|error 404|404 (?:error|not found))',
+    re.I,
+)
 # Deliberately NOT in the list: 'please wait', 'enable cookies', 'security
 # check', 'one moment'. A cookie banner or a loading placeholder at the top
 # of a normal release page says those too, and a false positive throws away
@@ -267,9 +278,13 @@ def looks_like_challenge(text: str) -> bool:
 
 
 def looks_like_not_found(text: str) -> bool:
-    """A soft 404: a short page that opens by saying the address is gone."""
-    head = (text or '')[:200].lower()
-    return any(m in head for m in NOT_FOUND_MARKERS) and len((text or '').strip()) < 1500
+    """A soft 404: a short page that opens by saying the address is gone.
+
+    Phrases only, never a bare "404": a two-paragraph release mentioning
+    "Suite 404" or "$404,000" is not a missing page.
+    """
+    head = (text or '')[:200]
+    return bool(NOT_FOUND_RE.search(head)) and len((text or '').strip()) < 1500
 
 
 def unusable(text: str) -> bool:

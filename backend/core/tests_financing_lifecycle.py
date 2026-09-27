@@ -761,7 +761,6 @@ class BrowserLockAndCommandTests(LifecycleBase):
     def test_second_browser_task_waits_for_the_lock(self):
         from unittest.mock import patch
         from django.core.cache import cache
-        from celery.exceptions import Retry
         from core import tasks_financing
         from core import financing_extraction as extraction
         with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
@@ -769,9 +768,11 @@ class BrowserLockAndCommandTests(LifecycleBase):
         cache.delete(tasks_financing.BROWSER_LOCK_KEY)
         try:
             self.assertTrue(tasks_financing._acquire_browser_lock())  # someone else holds it
-            with patch.object(extraction, 'extract_for_flag') as ext:
-                with self.assertRaises(Retry):
-                    tasks_financing.extract_financing_terms_task.apply(args=(flag.id,), throw=True).get()
+            # Contention re-dispatches instead of extracting; the scheduling
+            # itself is asserted in BrowserLockSchedulingTests.
+            with patch.object(extraction, 'extract_for_flag') as ext, \
+                 patch.object(tasks_financing.extract_financing_terms_task, 'apply_async'):
+                tasks_financing.extract_financing_terms_task.apply(args=(flag.id,)).get()
                 ext.assert_not_called()
         finally:
             cache.delete(tasks_financing.BROWSER_LOCK_KEY)
@@ -953,13 +954,26 @@ class HtmlToTextTests(TestCase):
         self.assertIn('gross proceeds', text)
         self.assertGreater(len(text), 500)
 
-    def test_article_with_content_is_preferred_over_body_chrome(self):
+    def test_article_with_content_excludes_the_sidebar(self):
+        """A neighbouring release's headline must not reach the model."""
         from core.financing_extraction import html_to_text
-        html = ('<html><body><div>Menu Home About Contact Subscribe</div>'
-                '<article><p>Test Corp announces a $5 million bought deal of units at $0.50.</p></article>'
+        release = 'Test Corp announces a $5 million bought deal of units at $0.50. ' * 12
+        html = ('<html><body>'
+                '<article><p>' + release + '</p></article>'
+                '<aside><h3>Recent news</h3><a>Test Corp Closes $99 Million Placement</a></aside>'
                 '</body></html>').encode()
         text = html_to_text(html)
         self.assertIn('bought deal', text)
+        self.assertNotIn('$99 Million', text)
+
+    def test_short_article_falls_back_to_body(self):
+        """Too little text to be a release: take the page instead."""
+        from core.financing_extraction import html_to_text
+        rest = 'Test Corp closed its placement for gross proceeds of $2,000,000. ' * 12
+        html = ('<html><body><article><p>Share this</p></article>'
+                '<div>' + rest + '</div></body></html>').encode()
+        text = html_to_text(html)
+        self.assertIn('gross proceeds', text)
 
 
 class SoftNotFoundTests(TestCase):
@@ -979,3 +993,76 @@ class BrowserRedirectStatusTests(BrowserFetchTests):
         with patch.object(extraction, '_browser_crawl', self._crawl(status_code=301, final_url='https://example.com/news/1/')):
             text = extraction.fetch_release_text_browser('https://example.com/news/1')
         self.assertIn('closes its placement', text)
+
+
+class NotFoundPrecisionTests(TestCase):
+    def test_digits_404_in_a_release_are_not_a_missing_page(self):
+        from core.financing_extraction import looks_like_not_found, unusable
+        addr = 'Suite 404 - 999 Canada Place, Vancouver. Test Corp closes $404,000 placement.'
+        self.assertFalse(looks_like_not_found(addr))
+        self.assertTrue(looks_like_not_found('404 Not Found. The page you are looking for is gone.'))
+        self.assertTrue(looks_like_not_found('Error 404 - page does not exist'))
+        # Still unusable, but because it is under MIN_STORED_TEXT, not
+        # because it was mistaken for a missing page.
+        self.assertTrue(unusable(addr))
+
+
+class BrowserLockSchedulingTests(LifecycleBase):
+    def test_cached_read_answers_without_taking_the_lock(self):
+        from unittest.mock import patch
+        from django.core.cache import cache
+        from core import tasks_financing
+        from core import financing_extraction as extraction
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            flag = self.flag('Test Corp Announces Private Placement')
+        flag.extracted_terms = {'stage': 'announcement', 'confidence': 0.9, 'source': 'full_text', 'raw': {}}
+        flag.save(update_fields=['extracted_terms'])
+        cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+        try:
+            self.assertTrue(tasks_financing._acquire_browser_lock())  # someone else holds it
+            with patch.object(extraction, 'extract_for_flag') as ext:
+                out = tasks_financing.extract_financing_terms_task.apply(args=(flag.id,)).get()
+            self.assertTrue(out['cached'])
+            self.assertEqual(out['stage'], 'announcement')
+            ext.assert_not_called()
+        finally:
+            cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+
+    def test_lock_contention_redispatches_without_spending_retries(self):
+        from unittest.mock import patch
+        from django.core.cache import cache
+        from core import tasks_financing
+        from core import financing_extraction as extraction
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            flag = self.flag('Test Corp Announces Private Placement')
+        cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+        try:
+            self.assertTrue(tasks_financing._acquire_browser_lock())
+            with patch.object(extraction, 'extract_for_flag') as ext, \
+                 patch.object(tasks_financing.extract_financing_terms_task, 'apply_async') as later:
+                out = tasks_financing.extract_financing_terms_task.apply(args=(flag.id,)).get()
+            self.assertIn('deferred', out)
+            ext.assert_not_called()
+            self.assertEqual(later.call_args.kwargs['countdown'], tasks_financing.LOCK_WAIT_SECONDS)
+            self.assertEqual(later.call_args.args[1]['lock_waits'], 1)
+        finally:
+            cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+
+    def test_after_max_waits_it_reads_without_a_browser(self):
+        from unittest.mock import patch
+        from django.core.cache import cache
+        from core import tasks_financing
+        from core import financing_extraction as extraction
+        with patch.object(tasks_financing.extract_financing_terms_task, 'delay'):
+            flag = self.flag('Test Corp Announces Private Placement')
+        cache.delete(tasks_financing.BROWSER_LOCK_KEY)
+        try:
+            self.assertTrue(tasks_financing._acquire_browser_lock())
+            terms = {'stage': 'announcement', 'confidence': 0.7, 'source': 'fetched'}
+            with patch.object(extraction, 'extract_for_flag', return_value=(terms, False)) as ext:
+                out = tasks_financing.extract_financing_terms_task.apply(
+                    args=(flag.id,), kwargs={'lock_waits': tasks_financing.MAX_LOCK_WAITS}).get()
+            self.assertEqual(out['stage'], 'announcement')
+            self.assertFalse(ext.call_args.kwargs['allow_browser'])
+        finally:
+            cache.delete(tasks_financing.BROWSER_LOCK_KEY)

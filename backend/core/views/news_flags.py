@@ -162,6 +162,10 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 'extracted_stage': (flag.extracted_terms or {}).get('stage'),
                 'extracted_confidence': (flag.extracted_terms or {}).get('confidence'),
                 'extracted_total_amount': (flag.extracted_terms or {}).get('total_amount'),
+                # Where the text came from: full_text / fetched / browser /
+                # summary. 'summary' is a title-only read, which the queue
+                # filters on and `--title-only` re-runs.
+                'extracted_source': (flag.extracted_terms or {}).get('source'),
                 'extracted_at': flag.extracted_at,
                 'status': flag.status,
                 'flagged_at': flag.flagged_at,

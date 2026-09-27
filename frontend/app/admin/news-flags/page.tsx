@@ -26,6 +26,8 @@ interface NewsReleaseFlag {
   extracted_stage?: ExtractionStage | null;
   extracted_confidence?: number | null;
   extracted_total_amount?: string | null;
+  /** full_text | fetched | browser | summary; "summary" is a title-only read. */
+  extracted_source?: string | null;
   status: string;
   flagged_at: string;
   reviewed_by: string | null;
@@ -96,6 +98,21 @@ export default function NewsFlagsPage() {
 
   const CLOSING_RE = /\b(clos(e|es|ed|ing)|complet(e|es|ed|ion))\b/i;
 
+  // What a round's releases are, as Claude read them; the title is the
+  // fallback for a flag not read yet. One definition, used by both
+  // selection buttons — and mirrored in the backend's
+  // supersede_recorded_flags (EARLIER_STAGES / CLOSING_RE).
+  const isFinalClosing = (f: NewsReleaseFlag) =>
+    f.extracted_stage
+      ? f.extracted_stage === "final_closing"
+      : CLOSING_RE.test(f.news_title);
+  const isEarlierStep = (f: NewsReleaseFlag) =>
+    f.extracted_stage
+      ? f.extracted_stage === "announcement" ||
+        f.extracted_stage === "upsize" ||
+        f.extracted_stage === "tranche_closing"
+      : !CLOSING_RE.test(f.news_title);
+
   // Stage filter: what Claude read in the release. "title_only" is any
   // stage whose read came from the title alone; "unread" has no read yet.
   type StageFilter = ExtractionStage | "all" | "title_only" | "unread";
@@ -106,10 +123,11 @@ export default function NewsFlagsPage() {
 
   const stageOf = (f: NewsReleaseFlag): ExtractionStage | null =>
     f.extracted_stage ?? null;
-  const isTitleOnly = (f: NewsReleaseFlag) =>
-    typeof f.extracted_confidence === "number" &&
-    f.extracted_confidence <= 0.3 &&
-    !!f.extracted_stage;
+  // The backend's own definition of a title-only read, and what
+  // `extract_financing_terms --title-only` re-runs. Confidence is a
+  // separate axis: a full-text read can score low, and a title-only read
+  // is capped at 0.3 but not defined by it.
+  const isTitleOnly = (f: NewsReleaseFlag) => f.extracted_source === "summary";
 
   const stageCounts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -119,7 +137,6 @@ export default function NewsFlagsPage() {
       if (isTitleOnly(f)) c.title_only = (c.title_only || 0) + 1;
     }
     return c;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flags]);
 
   const visibleFlags = useMemo(() => {
@@ -147,7 +164,6 @@ export default function NewsFlagsPage() {
             ? dir
             : 0),
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flags, query, groupByCompany, stageFilter, oldestFirst]);
 
   const ageLabel = (iso: string) => {
@@ -186,19 +202,9 @@ export default function NewsFlagsPage() {
       if (f.status !== "pending") continue;
       byCompany.set(f.company_id, [...(byCompany.get(f.company_id) || []), f]);
     }
-    const isFinal = (f: NewsReleaseFlag) =>
-      f.extracted_stage
-        ? f.extracted_stage === "final_closing"
-        : CLOSING_RE.test(f.news_title);
-    const isEarlierStep = (f: NewsReleaseFlag) =>
-      f.extracted_stage
-        ? f.extracted_stage === "announcement" ||
-          f.extracted_stage === "upsize" ||
-          f.extracted_stage === "tranche_closing"
-        : !CLOSING_RE.test(f.news_title);
     const ids = new Set<number>();
     for (const list of byCompany.values()) {
-      const finals = list.filter(isFinal);
+      const finals = list.filter(isFinalClosing);
       if (finals.length === 0) continue;
       const finalDates = finals.map((f) => f.news_date).sort();
       const lastFinal = finalDates[finalDates.length - 1];
@@ -277,12 +283,6 @@ export default function NewsFlagsPage() {
   // company. Select the round's earlier steps NOW, while the closing flag
   // is still in hand, so the next click is "Dismiss selected".
   const selectEarlierStepsOf = (closing: NewsReleaseFlag) => {
-    const isEarlierStep = (f: NewsReleaseFlag) =>
-      f.extracted_stage
-        ? f.extracted_stage === "announcement" ||
-          f.extracted_stage === "upsize" ||
-          f.extracted_stage === "tranche_closing"
-        : !CLOSING_RE.test(f.news_title);
     const ids = flags
       .filter(
         (f) =>
