@@ -17,6 +17,26 @@
 
 ---
 
+## Backlog
+
+Open items live in `BACKLOG.md` at the repo root. It is the single list --
+ideas do not go on paper and do not become a new `*_PLAN.md` file.
+
+- **"add to backlog: X"** -> append ONE line under the right section with
+  today's date in an HTML comment. Do not reorder, re-word or tidy anything
+  else in the file.
+- **"what's next" / "what's open"** -> read `BACKLOG.md` and answer from it
+  rather than from the conversation.
+- **When work finishes** -> move its line to `## Done` under the current
+  month and flip the marker to `[x]`. Keep roughly 90 days there, then
+  delete; git history is the archive.
+- **Markers:** `[ ]` not started, `[>]` in progress, `[?]` waiting on someone
+  else, `[~]` parked, `[x]` done. Order within a section is the priority.
+- At the start of a session that begins with open-ended work, read it
+  unprompted so nothing already captured gets rebuilt or forgotten.
+
+---
+
 ## Deployment
 
 ### Backend (Django / Celery / Gunicorn)
