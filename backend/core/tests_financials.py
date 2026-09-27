@@ -341,9 +341,25 @@ class ScheduleTests(SimpleTestCase):
         self.assertEqual(nxt, date(2026, 9, 25))
         self.assertFalse(exhausted)
 
+    def test_last_backoff_step_is_used_before_exhausting(self):
+        # Entering with misses=5 (four steps already spent: 3,7,14,21) must
+        # still get the 30- and 45-day steps before giving up, not exhaust
+        # immediately on this visit.
+        nxt, _, _, misses, exhausted = schedule_next_visit(
+            date(2026, 9, 22), date(2026, 3, 31), 12, found_new=False, misses=4)
+        self.assertFalse(exhausted)
+        self.assertEqual(misses, 5)
+        self.assertEqual(nxt, date(2026, 10, 22))  # 30-day step
+
+        nxt, _, _, misses, exhausted = schedule_next_visit(
+            date(2026, 9, 22), date(2026, 3, 31), 12, found_new=False, misses=5)
+        self.assertFalse(exhausted)
+        self.assertEqual(misses, 6)
+        self.assertEqual(nxt, date(2026, 11, 6))  # 45-day step, was skipped before the fix
+
     def test_exhausts_after_max_misses_and_rolls_forward(self):
         nxt, awaiting, _, misses, exhausted = schedule_next_visit(
-            date(2026, 9, 22), date(2026, 3, 31), 12, found_new=False, misses=5)
+            date(2026, 9, 22), date(2026, 3, 31), 12, found_new=False, misses=6)
         self.assertTrue(exhausted)
         self.assertEqual(misses, 0)
         self.assertEqual(awaiting, date(2026, 9, 30))

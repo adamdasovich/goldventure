@@ -53,6 +53,11 @@ KIND_TO_JOB_TYPE = {
     'annual_mda': 'mda',
     'interim_mda': 'mda',
     'annual_report': 'annual_report',
+    # AIFs are catalogue-only (QUEUE_KINDS excludes 'aif' from the nightly
+    # auto-queue), but a superuser can still hit "Requeue" on one from the
+    # admin page; without an entry here it silently fell back to
+    # 'financial_statement' and mislabeled the resulting Document.
+    'aif': 'financial_statement',
     'other_financial': 'financial_statement',
 }
 KIND_TO_DOCUMENT_TYPE = {

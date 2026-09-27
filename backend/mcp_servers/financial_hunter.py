@@ -1025,15 +1025,19 @@ def schedule_next_visit(now_date: date, latest_period_end: Optional[date],
     else:
         if not found_new:
             misses += 1
-        if misses >= MAX_MISSES:
-            # Give up on this period; wait for the next one.
+        if misses > MAX_MISSES:
+            # The full backoff ladder (up to the 45-day entry) has already
+            # been used with nothing found; give up on this period and wait
+            # for the next one. `misses >= MAX_MISSES` here would exhaust one
+            # step early, on the miss that should still get the 45-day wait.
             awaiting = next_period_end(awaiting, fye_month)
             deadline = filing_deadline(awaiting, fye_month, venture)
             next_visit = deadline
             misses = 0
             exhausted = True
         else:
-            next_visit = now_date + timedelta(days=MISS_BACKOFF_DAYS[misses - 1] if misses else MISS_BACKOFF_DAYS[0])
+            index = min(misses - 1, MAX_MISSES - 1) if misses else 0
+            next_visit = now_date + timedelta(days=MISS_BACKOFF_DAYS[index])
             exhausted = False
 
     latest_allowed = now_date + timedelta(days=ROUTINE_RECRAWL_DAYS)

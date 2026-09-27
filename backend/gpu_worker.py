@@ -614,9 +614,20 @@ class DocumentProcessor:
         def _wc(seq: List[str]) -> int:
             return sum(len(l.split()) for l in seq)
 
+        # A comparative-period financial table's second row often names the
+        # columns ("| | June 30, 2026 | December 31, 2025 |") with no
+        # markdown separator row between it and the first — Docling doesn't
+        # always emit one. Without also detecting that case, only the first
+        # row was kept as a header and every split part after the first lost
+        # which period its numbers belonged to. A row is body data, not a
+        # label, when it carries amount-shaped numbers: thousands-grouped,
+        # parenthesized-negative, or two-decimal.
+        money_shaped = re.compile(r'\d{1,3}(?:,\d{3})+|\(\d[\d,]*\)|\d+\.\d{2}\b')
+
         def _split_table(rows: List[str]) -> List[List[str]]:
             """Split a long table into parts, each repeating the header rows."""
-            header = rows[:2] if len(rows) > 2 and re.match(r'^\s*\|[\s:|-]+\|?\s*$', rows[1]) else rows[:1]
+            second_is_label = len(rows) > 2 and not money_shaped.search(rows[1])
+            header = rows[:2] if second_is_label else rows[:1]
             body = rows[len(header):]
             parts, part = [], []
             for row in body:
