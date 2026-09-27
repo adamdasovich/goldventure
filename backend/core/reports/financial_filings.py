@@ -83,13 +83,21 @@ _SEP = r'[,   ]'
 # A number groups with ONE separator throughout: the first is captured and
 # every later one must match it. Letting them mix read a cell holding two
 # merged periods, "386,757 421,989", as the single figure 386,757,421,989.
-_AMOUNT = r'(\d{1,3}(?:(' + _SEP + r')\d{3})(?:\2\d{3})*|\d+)'
+# A decimal tail, because a statement in millions writes "654.8" where one in
+# dollars writes "654,800,000".
+_AMOUNT = (r'(\d{1,3}(?:(' + _SEP + r')\d{3})(?:\2\d{3})*(?:\.\d+)?'
+           r'|\d+(?:\.\d+)?)')
 _NUMBER_CELL = re.compile(r'^\(?\s*\$?\s*' + _AMOUNT + r'\s*\$?\s*\)?$')
 
 
 def _to_float(text: str) -> float:
     """A matched amount to a number, with any thousands separator removed."""
     return float(re.sub(_SEP, '', text))
+
+
+def _norm_label(text: str) -> str:
+    """A row label with its spacing flattened, for comparing two cells."""
+    return re.sub(r'\s+', ' ', text or '').strip().lower()
 _SIGN_ONLY_CELL = re.compile(r'^\$?$')
 # Both period columns merged into one cell, the currency sign left between
 # them: Silvercorp's cash row reads "| 26 $ | 386,757 $ 421,989 |". The
@@ -107,8 +115,15 @@ _MERGED_PERIODS = re.compile(
 # 386,757 $ 421,989 |", where 26 is note 26 and the two periods were merged
 # into one cell. Without it that row published $26,000 of cash against $386.8M
 # held. _NUMBER_CELL also accepts "26 $", so this has to be tested first.
-_NOTE_CELL = re.compile(r'^\d{1,2}(?:\s*,\s*\d{1,2})*\s*\$?$')
+# A lettered sub-note, "3(e)", is Lavras Gold's note column.
+_NOTE_CELL = re.compile(
+    r'^\d{1,2}(?:\([a-z]\))?(?:\s*,\s*\d{1,2}(?:\([a-z]\))?)*\s*\$?$', re.I
+)
 _THOUSANDS = re.compile(r'in\s+thousands|thousands\s+of|\(000s?\)|000\'s|\$\s*000', re.I)
+# Producers report in millions: OceanaGold's balance sheet is headed "(in
+# millions of United States dollars)" and its cash reads "$ 654.8". Without
+# this the figure publishes as $654.80 against $654.8M held.
+_MILLIONS = re.compile(r'in\s+millions|millions\s+of', re.I)
 _CURRENCY = re.compile(r'\b(canadian|united\s+states|u\.?s\.?|australian)\s+dollars', re.I)
 _MATERIAL_UNCERTAINTY = re.compile(r'material\s+uncertaint(?:y|ies)', re.I)
 _GOING_CONCERN = re.compile(r'going\s+concern', re.I)
@@ -251,7 +266,8 @@ def _first_number(cells: list[str]) -> float | None:
         if _SIGN_ONLY_CELL.match(cell):
             continue  # empty, or a lone currency sign in its own column
         if _NOTE_CELL.match(cell):
-            figures.append((float(cell.split(',')[0].strip(' $')), True))
+            # The note's own number, without its "(e)" or a stray sign.
+            figures.append((float(re.match(r'\d+', cell).group()), True))
             continue
         m = _NUMBER_CELL.match(cell)
         if not m:
@@ -643,7 +659,7 @@ def extract_statement_metrics(fd: FinancialDocument) -> dict[str, Any]:
     out: dict[str, Any] = {
         'cash': None, 'total_current_assets': None, 'total_current_liabilities': None,
         'working_capital': None, 'currency': None, 'in_thousands': False,
-        'material_uncertainty': None,
+        'in_millions': False, 'material_uncertainty': None,
     }
     balance = _section_chunks(fd, 'balance_sheet')
     if balance:
@@ -659,13 +675,22 @@ def extract_statement_metrics(fd: FinancialDocument) -> dict[str, Any]:
         # The statement's own heading, then the rest of the filing around it:
         # the sibling statements carry the same scale and currency line, and
         # Docling sometimes drops it from the balance sheet alone.
-        out['in_thousands'], out['currency'] = _scale_and_currency(
-            header, '\n'.join(_scale_window(fd, 'balance_sheet')))
-        scale = 1000 if out['in_thousands'] else 1
+        window = '\n'.join(_scale_window(fd, 'balance_sheet'))
+        out['in_thousands'], out['currency'] = _scale_and_currency(header, window)
+        # Producers report in millions. Read from the same text and the same
+        # primary-statement window, so a note's own table cannot set it.
+        out['in_millions'] = bool(_MILLIONS.search(header + '\n' + window))
+        scale = 1_000_000 if out['in_millions'] else 1000 if out['in_thousands'] else 1
         for line in text.split('\n'):
             for key, pattern in _ROW_LABELS.items():
                 if out[key] is None and pattern.match(line):
-                    cells = line.split('|')[2:]
+                    parts = line.split('|')
+                    cells = parts[2:]
+                    # Docling sometimes repeats the label into the next cell
+                    # (Revival Gold), which reads as an unparseable figure and
+                    # ends the row before the amounts.
+                    if cells and _norm_label(cells[0]) == _norm_label(parts[1]):
+                        cells = cells[1:]
                     value = _first_number(cells)
                     if value is not None:
                         out[key] = value * scale

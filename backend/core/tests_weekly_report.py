@@ -31,6 +31,7 @@ from core.reports.financial_filings import (
     _check_current_totals,
     _current_block_totals,
     _first_number,
+    _norm_label,
     _scale_and_currency,
     _scale_chunk_indices,
 )
@@ -150,6 +151,37 @@ class BalanceSheetRowTests(SimpleTestCase):
 
     def test_three_small_figures_are_a_note_and_two_periods(self):
         self.assertEqual(_first_number(cells('| Prepaid | 5 | 45 | 60 |')), 45.0)
+
+    def test_decimal_amounts(self):
+        # OceanaGold reports in millions: "$ 654.8" is $654.8M once the
+        # caller applies the scale its heading declares.
+        row = '| Cash and cash equivalents |  | $ 654.8 | $ 476.5 |'
+        self.assertEqual(_first_number(cells(row)), 654.8)
+        self.assertEqual(_first_number(cells('| x | 1,234.56 |')), 1234.56)
+
+    def test_lettered_sub_note_in_the_note_column(self):
+        # Lavras Gold's note column reads "3(e)", which is a reference and
+        # not a figure.
+        row = '| Cash | 3(e) | 4,202,850 | 1,649,592 |'
+        self.assertEqual(_first_number(cells(row)), 4202850.0)
+
+
+class RepeatedLabelCellTests(SimpleTestCase):
+    """Docling sometimes writes the row label twice, which used to end the
+    row before its figures. extract_statement_metrics drops the repeat by
+    comparing the two cells with _norm_label."""
+
+    def test_spacing_is_ignored_when_comparing(self):
+        self.assertEqual(
+            _norm_label(' Cash and cash  equivalents (note 3) '),
+            _norm_label('Cash and cash equivalents (note 3)'),
+        )
+
+    def test_different_labels_are_not_equal(self):
+        self.assertNotEqual(
+            _norm_label('Cash and cash equivalents'),
+            _norm_label('Restricted cash'),
+        )
 
 
 class CashLabelTests(SimpleTestCase):
