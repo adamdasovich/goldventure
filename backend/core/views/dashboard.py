@@ -433,11 +433,15 @@ def build_briefing(user):
             'buy_count': totals.get('buys', len(insider_buys)),
             'sell_count': totals.get('sells', len(insider_sells)),
             'placement_count': totals.get('placements', len(insider_placements)),
-            # Values are summed over the rows fetched, so they trail the
-            # counts on a company that filed more than the cap.
-            'buy_value': cad(insider_buys),
-            'sell_value': cad(insider_sells),
-            'net_value': cad(insider_buys) - cad(insider_sells),
+            # Uncapped like the counts. Summing the fetched rows instead
+            # could call a company a net buyer on a partial total that
+            # contradicts the counts printed beside it.
+            'buy_value': totals.get('buy_value', cad(insider_buys)),
+            'sell_value': totals.get('sell_value', cad(insider_sells)),
+            'net_value': (
+                totals['buy_value'] - totals['sell_value'] if 'buy_value' in totals
+                else cad(insider_buys) - cad(insider_sells)
+            ),
         }
 
         move = price['change_pct'] if price and price['change_pct'] is not None else 0.0

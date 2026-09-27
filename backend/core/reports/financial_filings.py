@@ -80,7 +80,11 @@ _ROW_LABELS = {
 # Thousands separators: a comma, or the space French-language statements
 # use, including the non-breaking and narrow non-breaking forms.
 _SEP = r'[,   ]'
-_NUMBER_CELL = re.compile(r'^\(?\s*\$?\s*([\d]{1,3}(?:' + _SEP + r'\d{3})+|\d+)\s*\$?\s*\)?$')
+# A number groups with ONE separator throughout: the first is captured and
+# every later one must match it. Letting them mix read a cell holding two
+# merged periods, "386,757 421,989", as the single figure 386,757,421,989.
+_AMOUNT = r'(\d{1,3}(?:(' + _SEP + r')\d{3})(?:\2\d{3})*|\d+)'
+_NUMBER_CELL = re.compile(r'^\(?\s*\$?\s*' + _AMOUNT + r'\s*\$?\s*\)?$')
 
 
 def _to_float(text: str) -> float:
@@ -92,7 +96,7 @@ _SIGN_ONLY_CELL = re.compile(r'^\$?$')
 # current period is the first amount. Tried only after _NUMBER_CELL has
 # failed, so an ordinary cell never reaches it.
 _MERGED_PERIODS = re.compile(
-    r'^\(?\s*\$?\s*([\d]{1,3}(?:' + _SEP + r'\d{3})+|\d+)\s*\$\s*[\d,]{3,}\s*\$?\s*\)?$'
+    r'^\(?\s*\$?\s*' + _AMOUNT + r'\s*\$\s*[\d,]{3,}\s*\$?\s*\)?$'
 )
 # A note-reference column: "5", "14", or several notes on one row, "4, 7".
 # Tested before _NUMBER_CELL, because "4, 7" carries a comma and would
@@ -264,13 +268,22 @@ def _first_number(cells: list[str]) -> float | None:
         if not is_note:
             return value
 
-    # Nothing but note-shaped figures. If every cell parsed and there is
-    # exactly one, the row simply holds a small amount, so take it. If the
-    # scan stopped early, the figure is far more likely to be a note beside
-    # an unreadable amount than the amount itself, and a dash on the page
-    # beats a wrong number.
-    if complete and len(figures) == 1:
-        return figures[0][0]
+    # Nothing but note-shaped figures, which happens when the amounts
+    # themselves are under 100 — ordinary in a statement expressed in
+    # thousands. A balance sheet carries exactly two period columns, so the
+    # shape of the row says which cell is which: one figure is the amount,
+    # two are the periods, three are a note and the periods. Treating them
+    # all as notes returned nothing, and in the block walk one unreadable
+    # line item discards the whole subtotal.
+    #
+    # Only when every cell parsed. If the scan stopped early the count is
+    # not the row's real shape, and a note beside an unreadable amount is
+    # far likelier than an amount, so a dash beats a wrong number.
+    if complete and figures:
+        if len(figures) <= 2:
+            return figures[0][0]
+        if len(figures) == 3:
+            return figures[1][0]
     return None
 
 

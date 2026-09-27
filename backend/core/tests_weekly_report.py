@@ -136,6 +136,20 @@ class BalanceSheetRowTests(SimpleTestCase):
         self.assertEqual(_first_number(cells('| x | 386,757 $ |')), 386757.0)
         self.assertIsNone(_first_number(cells('| x | 386,757 $ see note |')))
 
+    def test_a_number_groups_with_one_separator_throughout(self):
+        # Two periods merged with no sign between them. Letting a comma and a
+        # space group the same figure read this as 386,757,421,989.
+        self.assertIsNone(_first_number(cells('| Cash | 386,757 421,989 |')))
+        self.assertIsNone(_first_number(cells('| Cash | 1 745,164 |')))
+
+    def test_two_small_figures_are_the_two_periods(self):
+        # A statement in thousands has line items under 100. A balance sheet
+        # carries two period columns, so two figures cannot include a note.
+        self.assertEqual(_first_number(cells('| Prepaid | 45 | 60 |')), 45.0)
+
+    def test_three_small_figures_are_a_note_and_two_periods(self):
+        self.assertEqual(_first_number(cells('| Prepaid | 5 | 45 | 60 |')), 45.0)
+
 
 class CashLabelTests(SimpleTestCase):
     """The cash row's label, as the statements in the catalogue spell it."""

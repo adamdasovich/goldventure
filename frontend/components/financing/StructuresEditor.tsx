@@ -89,8 +89,13 @@ export function StructuresEditor({
                 <button
                   type="button"
                   onClick={() => remove(i)}
-                  disabled={disabled}
-                  className="text-xs text-slate-400 hover:text-red-300 disabled:opacity-50"
+                  disabled={disabled || terms.length === 1}
+                  title={
+                    terms.length === 1
+                      ? "A round keeps at least one structure. Sending none leaves the stored ones in place, so removing the last would look saved and change nothing."
+                      : undefined
+                  }
+                  className="text-xs text-slate-400 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-slate-400"
                 >
                   Remove
                 </button>

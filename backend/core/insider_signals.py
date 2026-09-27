@@ -228,9 +228,19 @@ def counts_in_window(company_ids: Iterable[int], start: date, end: date,
             .annotate(count=Count('id'),
                       buys=Count('id', filter=Q(category='open_market', amount__gt=0)),
                       sells=Count('id', filter=Q(category='open_market', amount__lt=0)),
-                      placements=Count('id', filter=Q(category='private'))))
+                      placements=Count('id', filter=Q(category='private')),
+                      # Values over the same uncapped selection. A caller
+                      # that counts here but sums the capped row list can
+                      # call a company a net buyer on a partial total that
+                      # contradicts the counts beside it.
+                      buy_value=Sum('market_value', filter=Q(
+                          category='open_market', amount__gt=0) & CAD),
+                      sell_value=Sum('market_value', filter=Q(
+                          category='open_market', amount__lt=0) & CAD)))
     return {r['company_id']: {'count': r['count'], 'buys': r['buys'], 'sells': r['sells'],
-                              'placements': r['placements']} for r in rows}
+                              'placements': r['placements'],
+                              'buy_value': to_float(r['buy_value'] or 0),
+                              'sell_value': to_float(r['sell_value'] or 0)} for r in rows}
 
 
 def _round_window(fin: Financing):
