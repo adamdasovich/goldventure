@@ -86,12 +86,14 @@ DEFAULT_CONFIG = {
     # crawl4ai, ~1-2 minutes; 30 keeps the run inside an hour alongside the
     # technical chain on the scrape queue.
     'MAX_COMPANIES_PER_RUN': 30,
-    # Ceiling on GPU jobs created per run. A quarterly statement is 1-2
-    # minutes of droplet time with OCR; 60 is about an hour, ~$1.60.
-    'MAX_QUEUE_PER_RUN': 60,
-    # Per company per run. The backlog for a newly catalogued company (three
-    # years x eight filings) drains over several visits rather than one.
-    'MAX_QUEUE_PER_COMPANY': 8,
+    # Ceiling on GPU jobs created per run. Measured over the first 288
+    # documents, a statement is 14-18s of droplet time and an MD&A 10-12s, so
+    # 250 is about an hour a night, ~$1.60.
+    'MAX_QUEUE_PER_RUN': 250,
+    # Per company per run. Raised from 8 with MAX_QUEUE_PER_RUN on 2026-09-27:
+    # at eight a visit, a company whose whole filing history was catalogued in
+    # one go drained over months, and the catalogue grew faster than that.
+    'MAX_QUEUE_PER_COMPANY': 25,
     # Statements whose period ended within this many years are queued;
     # older ones are catalogued as archived.
     'BACKFILL_YEARS': 3,

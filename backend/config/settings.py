@@ -864,8 +864,14 @@ FINANCIAL_PIPELINE = {
     'ENABLED': os.environ.get('FINANCIAL_PIPELINE_ENABLED', 'true').lower() == 'true',
     # Throughput
     'MAX_COMPANIES_PER_RUN': int(os.environ.get('FINANCIAL_MAX_COMPANIES_PER_RUN', '30')),
-    'MAX_QUEUE_PER_RUN': int(os.environ.get('FINANCIAL_MAX_QUEUE_PER_RUN', '60')),
-    'MAX_QUEUE_PER_COMPANY': 8,
+    # Raised from 60/8 on 2026-09-27. At the old caps the hunt queued 60
+    # documents a night while cataloguing several hundred, so the backlog only
+    # grew: 1,731 rows sat in 'discovered', every one of them eligible. A
+    # document is 10-18s of droplet time, so 250 is about an hour a night
+    # (~$1.60) and drains what is outstanding in a week. Once drained the caps
+    # stop mattering — 103 companies filing quarterly is 2-3 documents a night.
+    'MAX_QUEUE_PER_RUN': int(os.environ.get('FINANCIAL_MAX_QUEUE_PER_RUN', '250')),
+    'MAX_QUEUE_PER_COMPANY': int(os.environ.get('FINANCIAL_MAX_QUEUE_PER_COMPANY', '25')),
     'BACKFILL_YEARS': 3,
     'QUEUE_KINDS': ['annual_fs', 'interim_fs', 'annual_mda', 'interim_mda', 'annual_report'],
     'CHROMA_BATCH': 100,
