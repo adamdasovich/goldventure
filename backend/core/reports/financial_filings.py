@@ -70,11 +70,94 @@ _SIGN_ONLY_CELL = re.compile(r'^\$?$')
 # A note-reference column: "5", "14", or several notes on one row, "4, 7".
 # Tested before _NUMBER_CELL, because "4, 7" carries a comma and would
 # otherwise read as a thousands separator.
-_NOTE_CELL = re.compile(r'^\d{1,2}(?:\s*,\s*\d{1,2})*$')
+#
+# The trailing currency sign is Docling putting the amount column's "$" in the
+# note column: Silvercorp's cash row reads "| Cash and cash equivalents | 26 $ |
+# 386,757 $ 421,989 |", where 26 is note 26 and the two periods were merged
+# into one cell. Without it that row published $26,000 of cash against $386.8M
+# held. _NUMBER_CELL also accepts "26 $", so this has to be tested first.
+_NOTE_CELL = re.compile(r'^\d{1,2}(?:\s*,\s*\d{1,2})*\s*\$?$')
 _THOUSANDS = re.compile(r'in\s+thousands|thousands\s+of|\(000s?\)|000\'s|\$\s*000', re.I)
 _CURRENCY = re.compile(r'\b(canadian|united\s+states|u\.?s\.?|australian)\s+dollars', re.I)
 _MATERIAL_UNCERTAINTY = re.compile(r'material\s+uncertaint(?:y|ies)', re.I)
 _GOING_CONCERN = re.compile(r'going\s+concern', re.I)
+
+# --- Block structure of a statement of financial position -------------------
+# Only a minority of Canadian junior statements carry a row literally labelled
+# "Total current assets" (64 of the 164 processed on 2026-09-27). The usual
+# shape is a section heading, the line items, and then a subtotal whose label
+# is empty, abbreviated, misspelled, or merged into the next section's total.
+# So the current subtotal is found by walking the table rather than by label:
+# open a block at the "Current assets" / "Current" heading, add up the line
+# items, and close it at the first row that ends the block.
+#
+# Side headings, matched against the whole label. "Assets" and "Liabilities"
+# have to end there or run into an "and": "Assets held for sale" and
+# "Liabilities held for sale" are line items inside the current block, and
+# reading them as the next heading dropped $19.5M of held-for-sale assets out
+# of Aldebaran's current total. Likewise "Equity (note 8)" is a heading while
+# "Equity securities (note 6)" is a current asset CanAlaska holds.
+_ASSETS_HEADING = re.compile(r'^assets(?:\s*[:.]?$|\s+and\b)', re.I)
+_LIABILITIES_HEADING = re.compile(r'^liabilit(?:y|ies)(?:\s*[:.]?$|\s+and\b)', re.I)
+_EQUITY_HEADING = re.compile(
+    r"^(?:(?:total|and)\s+)?(?:share|stock)holders"
+    r"|^equity(?:\s*[:.]?$|\s+and\b|\s*\()"
+    r"|^capital\s+and\s+reserves", re.I
+)
+# "Current assets", "CURRENT LIABILITIES", "Current", "Current:" — matched
+# against the whole label, so "Current portion of lease liabilities" stays a
+# line item. A colon lets the first line item share the heading's row, which is
+# how Docling read CopperEx's annual statements: "Current liabilities: Accounts
+# payable and accrued liabilities | 670,521".
+_CURRENT_HEADING = re.compile(
+    r'^current(?:\s+(assets|liabilit(?:y|ies)))?\s*(?:[:.](?P<rest>.*))?\s*$', re.I
+)
+# "assts" is Apollo Silver's typo, which the pipeline has processed six times.
+_TOTAL_CURRENT = re.compile(r'^total\s+current\s+(assets|assts|asstes|liabilit(?:y|ies))', re.I)
+_TOTAL_ROW = re.compile(r'^total\b', re.I)
+_NONCURRENT_HEADING = re.compile(r'^(?:non-?\s*current|long[\s-]?term)\b', re.I)
+_NONCURRENT_IN_LABEL = re.compile(r'non-?\s*current', re.I)
+# Equity line items. Share capital is never a current liability, so one of
+# these ends the block: Docling turns "LIABILITIES AND SHAREHOLDERS' EQUITY
+# (DEFICIENCY)" into "ENCY)" often enough that the equity heading cannot be
+# relied on, and without this the unlabelled row below the equity items reads
+# as the current-liability subtotal (Prince Silver's annual statements put
+# total equity of $9,741,117 where $199,547 of payables belonged).
+_EQUITY_ITEM = re.compile(
+    r'^(?:share\s+capital|capital\s+stock|common\s+shares'
+    r'|share[\s-]?(?:premium|based|option|warrant|compensation|subscriptions?)'
+    r'|reserves?\s*(?:\(|$)|contributed\s+surplus|retained\s+earnings'
+    r'|accumulated\s+(?:deficit|other|surplus)|deficit\b'
+    r'|non-?controlling\s+interest)', re.I
+)
+# ...except where the row says it is a liability. Share-based compensation and
+# the obligation to issue shares are settled in shares but sit above the equity
+# line, and Blackrock Silver, Nuvau Minerals and Blue Lagoon all carry one
+# inside current liabilities.
+_LIABILITY_WORD = re.compile(r'liabilit(?:y|ies)\b|obligation', re.I)
+_TOTAL_ASSETS = re.compile(r'^total\s+assets' + _NOTE_REF + r'\s*$', re.I)
+_TOTAL_LIABILITIES = re.compile(r'^total\s+liabilit(?:y|ies)' + _NOTE_REF + r'\s*$', re.I)
+# Line items that belong under non-current on any junior's balance sheet. One
+# of these inside the current block means the "Non-current" heading was never
+# emitted, so the running sum has swallowed long-lived assets and must not be
+# published. A subtotal row read before that point is still good.
+_NONCURRENT_ITEM = re.compile(
+    r'mineral\s+(?:propert|interest|explorat)'
+    r'|exploration\s+and\s+evaluation'
+    r'|property,?\s+plant|plant\s+and\s+equipment|equipment,?\s+net'
+    r'|right[\s-]?of[\s-]?use'
+    r'|reclamation\s+(?:bond|deposit)|security\s+deposit'
+    r'|intangible|goodwill|deferred\s+(?:income\s+)?tax'
+    r'|investment\s+in\s+(?:associate|subsidiar|joint)'
+    r'|asset\s+retirement|decommissioning'
+    r'|long[\s-]?term',
+    re.I,
+)
+# A markdown separator row: |-----|------|
+_SEPARATOR_ROW = re.compile(r'^\|[\s:|-]*\|\s*$')
+# A printed subtotal may differ from the sum of the items it covers by a unit
+# of rounding when the statement is expressed in thousands.
+_SUBTOTAL_TOLERANCE = 1.0
 
 
 def _first_number(cells: list[str]) -> float | None:
@@ -99,7 +182,7 @@ def _first_number(cells: list[str]) -> float | None:
         if _SIGN_ONLY_CELL.match(cell):
             continue  # empty, or a lone currency sign in its own column
         if _NOTE_CELL.match(cell):
-            figures.append((float(cell.split(',')[0].strip()), True))
+            figures.append((float(cell.split(',')[0].strip(' $')), True))
             continue
         m = _NUMBER_CELL.match(cell)
         if not m:
@@ -122,6 +205,198 @@ def _first_number(cells: list[str]) -> float | None:
     return None
 
 
+def _table_rows(text: str):
+    """(label, cells) for every markdown table row, the cells split exactly as
+    the row patterns split them."""
+    for line in text.split('\n'):
+        line = line.strip()
+        if not line.startswith('|') or _SEPARATOR_ROW.match(line):
+            continue
+        parts = line.split('|')
+        if len(parts) < 3:
+            continue
+        yield parts[1].strip(), parts[2:]
+
+
+def _current_block_totals(text: str) -> dict[str, Any]:
+    """
+    Total current assets and total current liabilities from a balance-sheet
+    table, found by block rather than by a fixed label, plus the grand totals
+    that check them. Raw table units: the caller applies the thousands scale.
+
+    A block opens at a "Current assets" / "Current" heading and closes at the
+    first row that ends it:
+
+        an explicit subtotal      | Total current assets | 18,456,410 |
+        an unlabelled subtotal    |                      | 27,276     |  1911 Gold
+        a "Non-current" heading   | Non-current assets   |            |  sum the items
+        any other total row       | Total assets         | 1,824,660  |  Aston Bay
+        the other side's heading  | LIABILITIES AND EQUITY |          |
+
+    `sources` records which of those answered, so a caller can tell a figure
+    the statement printed from one this function added up.
+    """
+    out: dict[str, Any] = {
+        'total_current_assets': None, 'total_current_liabilities': None,
+        'total_assets': None, 'total_liabilities': None, 'sources': {},
+    }
+    side: str | None = None       # which half of the statement we are in
+    block: dict[str, Any] | None = None
+
+    def close(value: float | None, source: str) -> None:
+        nonlocal block
+        if block is None:
+            return
+        key = 'total_current_' + block['side']
+        if value is None:
+            # No subtotal row, so the line items are the subtotal — unless a
+            # long-lived asset got in, which means the block was never
+            # delimited and the sum covers the wrong rows.
+            if block['polluted'] or not block['items']:
+                block = None
+                return
+            value = block['sum']
+        if out[key] is None:
+            out[key] = value
+            out['sources'][key] = source
+        block = None
+
+    for label, cells in _table_rows(text):
+        value = _first_number(cells)
+
+        heading = _CURRENT_HEADING.match(label)
+        if heading:
+            word = (heading.group(1) or '').lower()
+            merged = bool((heading.group('rest') or '').strip())
+            if value is not None and merged:
+                # The heading and its first line item share one row: open the
+                # block and count the figure as that item.
+                close(None, 'sum')
+                new_side = ('assets' if word.startswith('asset')
+                            else 'liabilities' if word.startswith('liabilit') else side)
+                if new_side in ('assets', 'liabilities'):
+                    block = {'side': new_side, 'items': 1, 'sum': value,
+                             'polluted': bool(_NONCURRENT_ITEM.search(label))}
+                continue
+            if value is not None:
+                # Canstar repeats the section's own label on its subtotal row
+                # ("Current assets | 2,637,403"), so a heading carrying a
+                # figure is the subtotal, whether or not the block above it
+                # was recognised.
+                if word.startswith('asset'):
+                    key = 'total_current_assets'
+                elif word.startswith('liabilit'):
+                    key = 'total_current_liabilities'
+                elif block is not None:
+                    key = 'total_current_' + block['side']
+                elif side in ('assets', 'liabilities'):
+                    key = 'total_current_' + side
+                else:
+                    continue
+                if block is not None and block['side'] == key.rsplit('_', 1)[-1]:
+                    close(value, 'repeated-heading')
+                else:
+                    close(None, 'sum')
+                    if out[key] is None:
+                        out[key] = value
+                        out['sources'][key] = 'repeated-heading'
+                continue
+            close(None, 'sum')
+            if word.startswith('asset'):
+                new_side = 'assets'
+            elif word.startswith('liabilit'):
+                new_side = 'liabilities'
+            elif side == 'assets' and out['total_current_assets'] is not None:
+                # A bare "Current" below assets already counted is the
+                # liabilities block of a statement that printed no LIABILITIES
+                # heading of its own.
+                new_side = 'liabilities'
+            else:
+                new_side = side
+            if new_side in ('assets', 'liabilities'):
+                block = {'side': new_side, 'items': 0, 'sum': 0.0, 'polluted': False}
+            continue
+
+        if block is not None:
+            explicit = _TOTAL_CURRENT.match(label)
+            if explicit:
+                want = 'assets' if explicit.group(1).lower().startswith('ass') else 'liabilities'
+                if want == block['side'] and value is not None:
+                    close(value, 'labelled')
+                else:
+                    close(None, 'sum')
+            elif not label and value is not None:
+                close(value, 'unlabelled')
+                continue
+            elif _NONCURRENT_HEADING.match(label):
+                close(None, 'sum')
+            elif _TOTAL_ROW.match(label):
+                if _NONCURRENT_IN_LABEL.search(label):
+                    # "Total non-current assets" with the current block still
+                    # open: the rows above it are a mix of both.
+                    block['polluted'] = True
+                    close(None, 'sum')
+                elif value is not None and abs(value - block['sum']) <= _SUBTOTAL_TOLERANCE:
+                    # The statement's own total agrees with the items counted:
+                    # a misspelled current subtotal, or the grand total of a
+                    # company that holds nothing outside the block.
+                    close(value, 'sum-confirmed')
+                else:
+                    close(None, 'sum')
+            elif (_ASSETS_HEADING.match(label) or _LIABILITIES_HEADING.match(label)
+                    or _EQUITY_HEADING.match(label)
+                    or (_EQUITY_ITEM.match(label) and not _LIABILITY_WORD.search(label))):
+                close(None, 'sum')
+            elif value is not None:
+                block['items'] += 1
+                block['sum'] += value
+                if _NONCURRENT_ITEM.search(label):
+                    block['polluted'] = True
+                continue
+            else:
+                continue    # a wrapped label or a text-only row
+
+        if value is not None:
+            if out['total_assets'] is None and _TOTAL_ASSETS.match(label):
+                out['total_assets'] = value
+            elif out['total_liabilities'] is None and _TOTAL_LIABILITIES.match(label):
+                out['total_liabilities'] = value
+        else:
+            if _ASSETS_HEADING.match(label):
+                side = 'assets'
+            elif _LIABILITIES_HEADING.match(label):
+                side = 'liabilities'
+            elif _EQUITY_HEADING.match(label):
+                side = 'equity'
+    close(None, 'sum')
+    return out
+
+
+def _check_current_totals(out: dict[str, Any], blocks: dict[str, Any], scale: int) -> None:
+    """Drop a current total the rest of the statement contradicts.
+
+    Working capital goes on a public page, so a figure that cannot be true is
+    worse than the dash it replaces. Three things must hold on any balance
+    sheet: current assets cover the cash they include, and neither current
+    total exceeds its own side's grand total.
+    """
+    tca, tcl = out['total_current_assets'], out['total_current_liabilities']
+    total_assets = blocks['total_assets']
+    total_liabilities = blocks['total_liabilities']
+    tolerance = _SUBTOTAL_TOLERANCE * scale
+    if tca is not None and (
+        tca < 0
+        or (out['cash'] is not None and tca < out['cash'] - tolerance)
+        or (total_assets is not None and tca > total_assets * scale + tolerance)
+    ):
+        out['total_current_assets'] = None
+    if tcl is not None and (
+        tcl < 0
+        or (total_liabilities is not None and tcl > total_liabilities * scale + tolerance)
+    ):
+        out['total_current_liabilities'] = None
+
+
 def _section_chunks(fd: FinancialDocument, section_type: str, limit: int = 4,
                     lead_in: int = 0) -> list[str]:
     """Text of the first `limit` chunks of each section of the given type,
@@ -141,6 +416,61 @@ def _section_chunks(fd: FinancialDocument, section_type: str, limit: int = 4,
             .filter(document_id=fd.document_id, chunk_index__gte=first, chunk_index__lte=last)
             .order_by('chunk_index')
             .values_list('text', flat=True)
+        )
+    return texts
+
+
+def _scale_and_currency(heading: str, filing: str) -> tuple[bool, str | None]:
+    """Whether the figures are in thousands, and which dollar, from the
+    statement's own heading plus the rest of the filing around it.
+
+    The filing text only ever adds evidence: a scale found there cannot cancel
+    one the heading gave, because every statement in a filing is expressed in
+    the same units. Currency takes the nearest mention, so the heading wins
+    when both carry one.
+    """
+    text = heading + '\n' + filing
+    in_thousands = bool(_THOUSANDS.search(text))
+    currency = None
+    cur = _CURRENCY.search(text)
+    if cur:
+        word = cur.group(1).lower()
+        currency = ('CAD' if word.startswith('can')
+                    else 'AUD' if word.startswith('aus') else 'USD')
+    return in_thousands, currency
+
+
+def _scale_window(fd: FinancialDocument, section_type: str, before: int = 3,
+                  after: int = 3) -> list[str]:
+    """Chunks around every section of the given type, for the scale and
+    currency line.
+
+    Every statement in one filing is expressed in the same units, and Docling
+    does not always keep that line on the statement it belongs to: Heliostar's
+    "(Unaudited - Presented in thousands of US dollars)" sits on the income
+    statement, the cash-flow statement and the notes, but not on the statement
+    of financial position, whose figures it governs. Read without it, $43.0M of
+    cash publishes as $43,047.
+
+    Only ever used to add evidence to what the statement's own heading says, so
+    widening the search cannot take a scale away.
+    """
+    if not fd.document_id:
+        return []
+    ranges = list(
+        FinancialDocumentSection.objects
+        .filter(financial_document=fd, section_type=section_type)
+        .order_by('order').values_list('first_chunk_index', 'last_chunk_index')
+    )
+    if not ranges:
+        return []
+    texts: list[str] = []
+    for first, last in ranges:
+        texts.extend(
+            DocumentChunk.objects
+            .filter(document_id=fd.document_id, chunk_index__gte=max(0, first - before),
+                    chunk_index__lte=last + after)
+            .order_by('chunk_index').values_list('text', flat=True)
         )
     return texts
 
@@ -186,18 +516,26 @@ def extract_statement_metrics(fd: FinancialDocument) -> dict[str, Any]:
         header = '\n'.join(_lead_in_chunks(fd, 'balance_sheet', 3)) + '\n' + (
             text if first_row < 0 else text[: first_row + 400]
         )
-        out['in_thousands'] = bool(_THOUSANDS.search(header))
-        cur = _CURRENCY.search(header)
-        if cur:
-            word = cur.group(1).lower()
-            out['currency'] = 'CAD' if word.startswith('can') else 'AUD' if word.startswith('aus') else 'USD'
+        # The statement's own heading, then the rest of the filing around it:
+        # the sibling statements carry the same scale and currency line, and
+        # Docling sometimes drops it from the balance sheet alone.
+        out['in_thousands'], out['currency'] = _scale_and_currency(
+            header, '\n'.join(_scale_window(fd, 'balance_sheet')))
+        scale = 1000 if out['in_thousands'] else 1
         for line in text.split('\n'):
             for key, pattern in _ROW_LABELS.items():
                 if out[key] is None and pattern.match(line):
                     cells = line.split('|')[2:]
                     value = _first_number(cells)
                     if value is not None:
-                        out[key] = value * 1000 if out['in_thousands'] else value
+                        out[key] = value * scale
+        # Most statements label no current subtotal at all, so walk the table's
+        # blocks for whatever the labels did not answer.
+        blocks = _current_block_totals(text)
+        for key in ('total_current_assets', 'total_current_liabilities'):
+            if out[key] is None and blocks[key] is not None:
+                out[key] = blocks[key] * scale
+        _check_current_totals(out, blocks, scale)
         if out['total_current_assets'] is not None and out['total_current_liabilities'] is not None:
             out['working_capital'] = out['total_current_assets'] - out['total_current_liabilities']
 

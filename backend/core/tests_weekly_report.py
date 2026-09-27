@@ -7,11 +7,16 @@ public report from publishing more insider rows than the free tier sees
 (core/reports/insider_activity.py). Nothing here needs a database;
 everything is SimpleTestCase.
 
-Every balance-sheet row below is copied from a filing the pipeline has
-actually processed, not invented. The note-column rows are the two that
+Every balance-sheet row and table below is copied from a filing the pipeline
+has actually processed, not invented. The note-column rows are the two that
 shipped wrong figures to a public page on 2026-09-27: APGO published cash
 of $5 against $56,390,654 held, and BSK $14 against $984,285, because the
 note reference in its own column parsed as the amount.
+
+Three things are under test: the row parser (_first_number), the block walk
+that finds the current subtotals a statement does not label
+(_current_block_totals), and the check that drops a total the rest of the
+statement contradicts (_check_current_totals).
 
 Run on the server (the local venv is broken as of 2026-09-16):
     cd /var/www/goldventure/backend && source venv/bin/activate
@@ -21,7 +26,12 @@ Run on the server (the local venv is broken as of 2026-09-16):
 from django.test import SimpleTestCase
 
 from core.entitlements import FREE_PREVIEW_COUNT
-from core.reports.financial_filings import _first_number
+from core.reports.financial_filings import (
+    _check_current_totals,
+    _current_block_totals,
+    _first_number,
+    _scale_and_currency,
+)
 from core.reports.insider_activity import public_insider_view
 
 
@@ -102,6 +112,482 @@ class BalanceSheetRowTests(SimpleTestCase):
     def test_no_figures_at_all(self):
         self.assertIsNone(_first_number(cells('| Cash |  |  |')))
         self.assertIsNone(_first_number([]))
+
+    def test_note_column_carrying_the_amount_column_currency_sign(self):
+        # Silvercorp, interim 2026-06-30. Docling put the amount column's "$"
+        # in the note column and merged both periods into one cell, so "26" is
+        # note 26 and the figures are unreadable. Reading the note published
+        # $26,000 of cash against $386.8M held. A dash is the right answer.
+        row = '| Cash and cash equivalents | 26 $ | 386,757 $ 421,989 |'
+        self.assertIsNone(_first_number(cells(row)))
+
+
+class ScaleAndCurrencyTests(SimpleTestCase):
+    """_scale_and_currency: are the figures in thousands, and in which dollar.
+
+    The statement's own heading is read first, then the rest of the filing
+    around it. Docling does not always leave the scale line on the statement it
+    governs — Heliostar's sits on the income statement, the cash-flow statement
+    and the notes, but not on the statement of financial position — and read
+    without it $43.0M of cash publishes as $43,047.
+    """
+
+    HELIOSTAR_HEADING = (
+        '## HELIOSTAR METALS LTD. CONDENSED CONSOLIDATED INTERIM FINANCIAL STATEMENTS\n'
+        '## For the three and six months ended June 30, 2026 and 2025 (Unaudited)\n'
+        '|                             | Note   | June 30, 2026   | December 31, 2025   |')
+    HELIOSTAR_SIBLING = (
+        '## Condensed Consolidated Interim Statements of Earnings (Loss)\n'
+        '(Unaudited - Presented in thousands of US dollars, except share and '
+        'per share amounts)')
+
+    def test_scale_on_a_sibling_statement_of_the_same_filing(self):
+        self.assertEqual(
+            _scale_and_currency(self.HELIOSTAR_HEADING, self.HELIOSTAR_SIBLING),
+            (True, 'USD'))
+
+    def test_the_heading_alone_does_not_say(self):
+        self.assertEqual(_scale_and_currency(self.HELIOSTAR_HEADING, ''), (False, None))
+
+    def test_the_filing_text_can_only_add_a_scale(self):
+        # 1911 Gold states the scale in its own heading; nothing in the rest of
+        # the filing can take it away.
+        heading = ('## 1911 Gold Corporation Condensed Interim Statements of '
+                   'Financial Position\n(Unaudited - expressed in thousands of '
+                   'Canadian dollars)')
+        for filing in ('', 'Statements of Cash Flows', 'expressed in Canadian dollars'):
+            self.assertEqual(_scale_and_currency(heading, filing), (True, 'CAD'))
+
+    def test_dollars_stay_dollars(self):
+        heading = ('## Condensed Interim Consolidated Statements of Financial Position\n'
+                   '(Expressed in Canadian Dollars)')
+        self.assertEqual(_scale_and_currency(heading, 'Notes to the statements'),
+                         (False, 'CAD'))
+
+    def test_the_nearest_currency_wins(self):
+        # A Canadian issuer reporting in US dollars names both; the statement's
+        # own heading is the one that governs it.
+        self.assertEqual(
+            _scale_and_currency('(Expressed in thousands of United States dollars)',
+                                '(amounts in Canadian dollars unless stated)'),
+            (True, 'USD'))
+
+    def test_the_other_scale_spellings(self):
+        for line in ('(in thousands)', '(thousands of dollars)', "(000's)", '($000)',
+                     'Tabular amounts are in thousands of US dollars'):
+            self.assertTrue(_scale_and_currency(line, '')[0], line)
+
+
+class BalanceSheetBlockTests(SimpleTestCase):
+    """_current_block_totals: the current subtotals of a statement of financial
+    position, found by walking the table's blocks.
+
+    Every table below is a real one, copied from a statement the pipeline has
+    processed, with long runs of non-current rows cut where they carry nothing
+    the parser has to decide about. Before this existed the report read only a
+    row labelled "Total current assets", which 100 of 164 processed statements
+    never print, so working capital showed a dash for two filings in three.
+    """
+
+    def totals(self, table: str) -> tuple:
+        out = _current_block_totals(table)
+        return out['total_current_assets'], out['total_current_liabilities']
+
+    def test_unlabelled_subtotal_rows(self):
+        # 1911 Gold, interim Q1 2026, in thousands. The subtotal of each block
+        # carries no label at all, and the section heading is a bare "Current".
+        table = """
+| Assets                                       |        |                    |                       |
+| Current                                      |        |                    |                       |
+| Cash and cash equivalents                    |        | 25,427             | 23,578                |
+| Marketable securities                        |        | 47                 | 52                    |
+| Inventories                                  |        | 129                | -                     |
+| Prepaid expenses and other                   |      5 | 1,673              | 1,276                 |
+|                                              |        | 27,276             | 24,906                |
+| Non-current                                  |        |                    |                       |
+| Restricted cash                              |     19 | 400                | 400                   |
+| Mineral properties, plant and equipment, net |      6 | 46,734             | 35,073                |
+| Total assets                                 |        | 74,410             | 60,379                |
+| Liabilities                                  |        |                    |                       |
+| Current                                      |        |                    |                       |
+| Accounts payable and accrued liabilities     |      7 | 9,531              | 5,507                 |
+| Accrued compensation and benefits            |        | 367                | 747                   |
+| Flow-through share premium liability         |     11 | 2,677              | 3,585                 |
+| Lease obligation                             |      9 | 428                | 564                   |
+|                                              |        | 13,003             | 10,403                |
+| Non-current                                  |        |                    |                       |
+| Total liabilities                             |       | 33,297             | 14,695                |
+"""
+        out = _current_block_totals(table)
+        self.assertEqual(out['total_current_assets'], 27276.0)
+        self.assertEqual(out['total_current_liabilities'], 13003.0)
+        self.assertEqual(out['sources']['total_current_assets'], 'unlabelled')
+        self.assertEqual(out['total_assets'], 74410.0)
+        self.assertEqual(out['total_liabilities'], 33297.0)
+
+    def test_no_subtotal_at_all_the_items_are_the_total(self):
+        # Aston Bay, interim to 2024-12-31: no current subtotal on either side.
+        # The assets block ends at "Total assets", which agrees with the items
+        # because the company holds nothing non-current; the liabilities block
+        # does print its own total.
+        table = """
+| ASSETS                                           |                     |                  |
+| Current assets                                   |                     |                  |
+| Cash                                             | $1,753,931          | $552,894         |
+| Sales tax recoverable                            | 26,762              | 17,191           |
+| Prepaid expenses                                 | 43,967              | 95,149           |
+| Total assets                                     | $1,824,660          | $665,234         |
+| LIABILITIES AND SHAREHOLDERS' EQUITY             |                     |                  |
+| Current liabilities                              |                     |                  |
+| Accounts payable and accrued liabilities         | $88,871             | $413,895         |
+| Loan payable (note 4)                            | -                   | 644,778          |
+| Deferred premium on flow-through shares (note 5) | 22,582              | -                |
+| Total current liabilities                        | 111,453             | 1,058,673        |
+| Shareholders' equity                             |                     |                  |
+| Share capital (note 6)                           | 24,392,921          | 22,331,458       |
+"""
+        out = _current_block_totals(table)
+        self.assertEqual(out['total_current_assets'], 1824660.0)
+        self.assertEqual(out['sources']['total_current_assets'], 'sum-confirmed')
+        self.assertEqual(out['total_current_liabilities'], 111453.0)
+        self.assertEqual(out['sources']['total_current_liabilities'], 'labelled')
+        # Equity of $1,713,207 is what is left, so the two agree.
+        self.assertEqual(out['total_current_assets'] - out['total_current_liabilities'],
+                         1713207.0)
+
+    def test_non_current_items_carry_no_heading(self):
+        # Kuya Silver, interim to 2026-06-30. The non-current assets follow the
+        # current subtotal with no heading of their own, so only the first
+        # unlabelled row can be the current total.
+        table = """
+| ASSETS                                                    |                 |                     |
+| Current                                                   |                 |                     |
+| Cash                                                      | $ 25,533,978    | $ 9,339,023         |
+| Trade receivables                                         | 428,126         | 29,549              |
+| Prepaids and other current assets (Note 11)               | 243,210         | 249,440             |
+| Inventories (Note 4)                                      | 1,247,490       | 673,287             |
+| Value-added tax and other taxes                           | 1,389,543       | 1,331,625           |
+|                                                           | 28,842,347      | 11,622,924          |
+| Value-added tax and other taxes                           | 485,992         | 504,060             |
+| Facilities and equipment (Note 5)                         | 704,217         | 492,591             |
+| Exploration and evaluation assets (Note 6)                | 22,548,263      | 23,386,552          |
+|                                                           | 23,738,472      | 24,519,416          |
+|                                                           | $ 52,580,819    | $ 36,142,340        |
+| LIABILITIES                                               |                 |                     |
+| Current                                                   |                 |                     |
+| Accounts payable and accrued liabilities (Notes 7 and 11) | $ 1,849,919     | $ 1,760,570         |
+| Reclamation provision (Note 6)                            | 1,759,192       | 1,796,338           |
+|                                                           | 3,609,111       | 3,556,908           |
+| SHAREHOLDERS' EQUITY                                      |                 |                     |
+| Share capital (Note 9)                                    | 79,787,414      | 62,190,100          |
+"""
+        self.assertEqual(self.totals(table), (28842347.0, 3609111.0))
+
+    def test_equity_items_end_the_liabilities_block(self):
+        # Prince Silver, annual 2025-07-31. Docling rendered "LIABILITIES AND
+        # SHAREHOLDERS' EQUITY (DEFICIENCY)" as "ENCY)", so the equity heading
+        # is gone and the row below the equity items holds total equity of
+        # $9,741,117. Only $199,547 of payables is a current liability.
+        table = """
+| ASSETS                                            |                 |                 |
+| Current                                           |                 |                 |
+| Cash                                              | $ 3,185,465     | $ 11,613        |
+| Receivables and prepaids (Note 4)                 | 99,699          | -               |
+|                                                   | 3,285,164       | 11,613          |
+| Reclamation deposit (Note 6)                      | 25,744          | -               |
+| Exploration and evaluation assets (Note 6)        | 6,629,756       | 69,500          |
+|                                                   | $ 9,940,664     | $ 81,113        |
+| ENCY)                                             |                 |                 |
+| Current                                           |                 |                 |
+| Accounts payable and accrued liabilities (Note 8) | $ 199,547       | $ 122,787       |
+| deficiency)                                       |                 |                 |
+| Share capital (Note 7)                            | 11,111,652      | 665,016         |
+| Reserves (Note 7)                                 | 129,957         | 18,804          |
+| Deficit                                           | (1,500,492)     | (725,494)       |
+|                                                   | 9,741,117       | (41,674)        |
+|                                                   | $ 9,940,664     | $ 81,113        |
+"""
+        self.assertEqual(self.totals(table), (3285164.0, 199547.0))
+
+    def test_held_for_sale_rows_are_items_not_headings(self):
+        # Aldebaran, interim to 2026-03-31. "Assets held for sale" begins with
+        # the word the assets heading uses, and reading it as a heading dropped
+        # $19.5M out of the current total.
+        table = """
+| ASSETS                                     |    |        |                  |                 |
+| Current assets                             |    |        |                  |                 |
+| Cash and cash equivalents                  |  4 | $      | 49,381,584 $     | 18,711,686      |
+| Receivables                                |    |        | 40,037           | 11,916          |
+| Prepaid expenses and deposits              |    |        | 465,878          | 227,470         |
+| Due from related parties                   |  8 |        | 7,225            | 3,068           |
+| Assets held for sale                       |  5 |        | 19,502,198       | -               |
+|                                            |    |        | 69,396,922       | 18,954,140      |
+| Exploration advances                       |  6 |        | 1,421,962        | 883,788         |
+| Total Assets                               |    | $      | 211,577,373 $    | 169,931,052     |
+| LIABILITIES AND EQUITY                     |    |        |                  |                 |
+| Current Liabilities                        |    |        |                  |                 |
+| Accounts payable and accrued liabilities   |    | $      | 6,356,920 $      | 4,684,730       |
+| Due to related parties                     |  8 |        | -                | 80,546          |
+| Liabilities held for sale                  |  5 |        | 564,729          | -               |
+|                                            |    |        | 6,921,649        | 4,765,276       |
+| Non-Current Liabilities                    |    |        |                  |                 |
+"""
+        self.assertEqual(self.totals(table), (69396922.0, 6921649.0))
+
+    def test_equity_securities_are_a_current_asset(self):
+        # CanAlaska, interim to 2026-07-31, in thousands. "Equity securities"
+        # is a current asset, not the equity section.
+        table = """
+| Assets                                            |                  |                   |
+| Current assets                                    |                  |                   |
+| Cash and cash equivalents (note 4)                | 4,330            | 4,061             |
+| Short-term investments (note 5)                   | 22,500           | 25,500            |
+| Other receivables                                 | 893              | 830               |
+| Equity securities (note 6)                        | 2,579            | 3,303             |
+| Total current assets                              | 30,302           | 33,694            |
+| Non-current assets                                |                  |                   |
+| Reclamation bonds                                 | 31               | 31                |
+| Total assets                                      | 31,332           | 34,734            |
+| Liabilities                                       |                  |                   |
+| Current liabilities                               |                  |                   |
+| Trade and other payables                          | 2,922            | 1,909             |
+| Current portion of lease liabilities (note 9)     | 128              | 125               |
+| Deferred flow-through premium (note 10)           | 29               | 1,453             |
+|                                                   | 3,079            | 3,487             |
+| Non-current portion of lease liabilities (note 9) | 419              | 453               |
+|                                                   | 3,498            | 3,940             |
+| Equity                                            |                  |                   |
+"""
+        out = _current_block_totals(table)
+        # The labelled row answers for the assets; "Current portion of lease
+        # liabilities" is a line item, not a second heading.
+        self.assertEqual(out['total_current_assets'], 30302.0)
+        self.assertEqual(out['total_current_liabilities'], 3079.0)
+
+    def test_the_heading_label_repeats_on_the_subtotal_row(self):
+        # Canstar Resources, interim to 2026-03-31: the subtotal rows carry the
+        # section's own label, and the liabilities heading was merged into the
+        # row above so that block is never opened at all.
+        table = """
+| Assets                                                             |         |                    |                             |
+| Current assets                                                     |         |                    |                             |
+| Cash and cash equivalents                                          |         | 541,127            | 193,685                     |
+| Prepaid expenses and deposits                                      | 6, 12   | 295,680            | 70,839                      |
+| Amounts receivable                                                 | 7       | 88,016             | 79,431                      |
+| Marketable securities                                              | 4       | 50,000             | 224,607                     |
+| Investments                                                        | 5       | 1,662,580          | -                           |
+| Current assets                                                     |         | 2,637,403          | 568,562                     |
+| Equipment                                                          | 9       | 10,171             | 12,098                      |
+| Total assets                                                       |         | 2,647,574          | 580,660                     |
+| Liabilities and shareholders' equity (deficit) Current liabilities |         |                    |                             |
+| Accounts payable and accrued liabilities                           | 12      | 610,055            | 405,577                     |
+| Loan payable                                                       | 10      | 1,398,584          | -                           |
+| Current liabilities                                                |         | 2,008,639          | 405,577                     |
+| Total liabilities                                                  |         | 2,008,639          | 831,803                     |
+| Shareholders' Equity                                               |         |                    |                             |
+"""
+        out = _current_block_totals(table)
+        self.assertEqual(self.totals(table), (2637403.0, 2008639.0))
+        self.assertEqual(out['sources']['total_current_liabilities'], 'repeated-heading')
+
+    def test_a_trailing_subtotal_with_no_section_heading(self):
+        # Erdene, annual 2025: the statement prints no "Current assets"
+        # heading, only a subtotal row after the items.
+        table = """
+| Assets                                 |       |               |               |
+| Cash and cash equivalents              |       | $ 4,659,397   | $ 7,298,399   |
+| Receivables                            |       | 319,428       | 14,910        |
+| Prepaid expenses                       |       | 215,979       | 69,988        |
+| Current assets                         |       | 5,194,804     | 7,383,297     |
+| Investment in associate                | 5     | 46,925,365    | 53,109,742    |
+| Non-current assets                     |       | 50,871,889    | 55,616,916    |
+| Total Assets                           |       | $ 56,066,693  | $ 63,000,213  |
+| Liabilities                            |       |               |               |
+| Trade and other payables               |       | $ 1,444,437   | $ 782,851     |
+| Lease liabilities                      |       | 24,875        | -             |
+| Current liabilities                    |       | 1,469,312     | 782,851       |
+| Non-current liabilities                |       | 63,958        | -             |
+| Total Liabilities                      |       | 1,533,270     | 782,851       |
+| Equity                                 |       |               |               |
+"""
+        self.assertEqual(self.totals(table), (5194804.0, 1469312.0))
+
+    def test_heading_merged_with_its_first_line_item(self):
+        # CopperEx, annual 2025: a colon joined the current-liabilities heading
+        # to the payables row that follows it.
+        table = """
+| Assets                                                        |        |              |              |
+| Current assets:                                               |        |              |              |
+| Cash                                                          |        | 26,348       | 305,323      |
+| Taxes and other receivable                                    |        | 982          | 5,514        |
+| Prepaid expenses and deposits                                 |        | 7,074        | 40,791       |
+|                                                               |        | 34,404       | 351,628      |
+| Non-current assets:                                           |        |              |              |
+| Mining interests                                              |      7 | 698,682      | 1,700,597    |
+| Total assets                                                  |        | 733,086      | 2,052,225    |
+| Liabilities                                                   |        |              |              |
+| Current liabilities: Accounts payable and accrued liabilities |      9 | 670,521      | 546,243      |
+|                                                               |        | 670,521      | 546,243      |
+| Equity                                                        |        |              |              |
+"""
+        self.assertEqual(self.totals(table), (34404.0, 670521.0))
+
+    def test_a_misspelled_subtotal_label(self):
+        # Apollo Silver, interim to 2026-02-28: "Total current assts".
+        table = """
+| ASSETS                                     |           |                     |                     |
+| Current assets                             |           |                     |                     |
+| Cash and cash equivalents                  | 5         | $ 57,933,039        | $ 31,702,286        |
+| Receivables                                |           | 375,997             | 158,574             |
+| Prepaid expenses and deposits              | 6         | 381,508             | 1,891,786           |
+| Total current assts                        |           | 58,690,544          | 33,752,646          |
+| Non-current assets Property and            |           |                     |                     |
+| equipment                                  | 7         | 251,633             | 211,687             |
+| TOTAL ASSETS                               |           | 58,942,177          | 33,964,333          |
+| LIABILITIES                                |           |                     |                     |
+| Current liabilities                        |           |                     |                     |
+| Accounts payable and accrued liabilities   |           | 473,855             | 592,208             |
+| Lease liability                            | 8(b)      | 88,112              | 100,275             |
+| Total current liabilities                  |           | 561,967             | 692,483             |
+| Non-current liabilities                    |           |                     |                     |
+"""
+        self.assertEqual(self.totals(table), (58690544.0, 561967.0))
+
+    def test_share_settled_liabilities_stay_in_the_block(self):
+        # Blackrock Silver, interim to 2026-04-30. A share compensation
+        # liability is settled in shares but is still a current liability, so
+        # it must not be mistaken for the start of the equity section.
+        table = """
+| Assets                                     |                  |                    |
+| Current assets                             |                  |                    |
+| Cash and cash equivalents                  | $ 24,171,908     | $ 7,694,159        |
+| Amounts receivable                         | 199,668          | 121,998            |
+| Prepaid expenses and deposits (Note 4)     | 348,979          | 229,201            |
+| Total current assets                       | 24,720,555       | 8,045,358          |
+| Non-current assets                         |                  |                    |
+| Total assets                               | $ 32,769,105     | $ 16,255,184       |
+| Liabilities and Shareholders' Equity       |                  |                    |
+| Current liabilities                        |                  |                    |
+| Accounts payable and accrued liabilities   | $ 1,355,307      | $ 370,232          |
+| Due to related parties (Note 8)            | 81,426           | 84,956             |
+| Lease liability (Note 12)                  | 28,875           | 29,348             |
+| Share compensation liability (Note 7)      | 338,934          | 284,954            |
+| Total current liabilities                  | 1,804,542        | 769,490            |
+| Long-term liabilities                      |                  |                    |
+"""
+        self.assertEqual(self.totals(table), (24720555.0, 1804542.0))
+
+    def test_grand_total_standing_in_for_a_single_current_liability(self):
+        # Blue Sky Uranium, interim to 2026-06-30: payables are the company's
+        # only liability, so "Total Liabilities" is also the current total.
+        table = """
+| ASSETS                                     |        |                   |                       |
+| Current assets                             |        |                   |                       |
+| Cash and cash equivalents                  |     14 | 984,285           | 1,925,396             |
+| Accounts receivable                        |        | 19,844            | 36,634                |
+| Prepaid expenses                           |        | 39,179            | 141,535               |
+| Total current assets                       |        | 1,043,308         | 2,103,565             |
+| Non-current assets                         |        |                   |                       |
+| Mineral property interests                 |      3 | 673,307           | 604,878               |
+| Total non-current assets                   |        | 673,308           | 604,879               |
+| Total Assets                               |        | 1,716,616         | 2,708,444             |
+| LIABILITIES                                |        |                   |                       |
+| Current liabilities                        |        |                   |                       |
+| Accounts payable and accrued liabilities   |      7 | 949,058           | 1,047,814             |
+| Total Liabilities                          |        | 949,058           | 1,047,814             |
+| SHAREHOLDERS' EQUITY                       |        |                   |                       |
+"""
+        out = _current_block_totals(table)
+        self.assertEqual(self.totals(table), (1043308.0, 949058.0))
+        self.assertEqual(out['sources']['total_current_liabilities'], 'sum-confirmed')
+
+    def test_a_statement_whose_liabilities_are_not_in_the_section(self):
+        # Nevada King, interim to 2026-06-30: the classified balance-sheet
+        # range stops after the assets, so there is no liability total to find
+        # and working capital stays a dash rather than being guessed.
+        table = """
+| ASSETS                            |        | $               | $                |
+| Current assets                    |        |                 |                  |
+| Cash and cash equivalents         |        | 15,668,522      | 4,335,584        |
+| Short-term investments            |      6 | 2,500,000       | -                |
+| Prepaid expenses and other        |        | 287,888         | 408,717          |
+| Total current assets              |        | 18,456,410      | 4,744,301        |
+| Non-current assets                |        |                 |                  |
+| Exploration and evaluation assets |      3 | 14,291,136      | 14,291,136       |
+| Total non-current assets          |        | 15,024,042      | 14,958,091       |
+| TOTAL ASSETS                      |        | 33,480,452      | 19,702,392       |
+"""
+        self.assertEqual(self.totals(table), (18456410.0, None))
+
+    def test_long_lived_assets_inside_the_block_void_the_sum(self):
+        # No subtotal and no "Non-current" heading: the items run straight into
+        # the mineral properties, so anything added up here would be the
+        # company's whole balance sheet. A dash beats that.
+        table = """
+| ASSETS                            |                 |                  |
+| Current assets                    |                 |                  |
+| Cash                              | 100,000         | 90,000           |
+| Receivables                       | 10,000          | 9,000            |
+| Mineral property interests        | 5,000,000       | 4,800,000        |
+| LIABILITIES                       |                 |                  |
+"""
+        self.assertEqual(self.totals(table), (None, None))
+
+    def test_no_table_and_no_blocks(self):
+        self.assertEqual(self.totals(''), (None, None))
+        self.assertEqual(self.totals('Off-Balance Sheet Arrangements\nNone.\n'), (None, None))
+
+
+class CurrentTotalCheckTests(SimpleTestCase):
+    """_check_current_totals: a figure the rest of the statement contradicts is
+    dropped, because working capital goes on a public page where a wrong number
+    is worse than the dash it replaces."""
+
+    def metrics(self, **kw):
+        out = {'cash': None, 'total_current_assets': None,
+               'total_current_liabilities': None}
+        out.update(kw)
+        return out
+
+    def blocks(self, **kw):
+        out = {'total_assets': None, 'total_liabilities': None}
+        out.update(kw)
+        return out
+
+    def test_current_assets_below_the_cash_they_include(self):
+        out = self.metrics(cash=5000000.0, total_current_assets=200000.0)
+        _check_current_totals(out, self.blocks(), 1)
+        self.assertIsNone(out['total_current_assets'])
+
+    def test_current_assets_above_total_assets(self):
+        # Canstar's statement repeats the "Current assets" label, and reading
+        # the repeat as another line item summed to $5,284,977 against total
+        # assets of $2,647,574.
+        out = self.metrics(cash=541127.0, total_current_assets=5284977.0)
+        _check_current_totals(out, self.blocks(total_assets=2647574.0), 1)
+        self.assertIsNone(out['total_current_assets'])
+
+    def test_current_liabilities_above_total_liabilities(self):
+        out = self.metrics(total_current_liabilities=9741117.0)
+        _check_current_totals(out, self.blocks(total_liabilities=199547.0), 1)
+        self.assertIsNone(out['total_current_liabilities'])
+
+    def test_the_thousands_scale_is_applied_to_both_sides(self):
+        # The metrics are in dollars, the grand totals in the table's own
+        # units, so a statement in thousands must not fail its own check.
+        out = self.metrics(cash=25427000.0, total_current_assets=27276000.0,
+                           total_current_liabilities=13003000.0)
+        _check_current_totals(out, self.blocks(total_assets=74410.0,
+                                               total_liabilities=33297.0), 1000)
+        self.assertEqual(out['total_current_assets'], 27276000.0)
+        self.assertEqual(out['total_current_liabilities'], 13003000.0)
+
+    def test_figures_the_statement_corroborates_survive(self):
+        out = self.metrics(cash=1753931.0, total_current_assets=1824660.0,
+                           total_current_liabilities=111453.0)
+        _check_current_totals(out, self.blocks(total_assets=1824660.0), 1)
+        self.assertEqual(out['total_current_assets'], 1824660.0)
+        self.assertEqual(out['total_current_liabilities'], 111453.0)
 
 
 class PublicInsiderViewTests(SimpleTestCase):
