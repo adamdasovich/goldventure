@@ -20,14 +20,18 @@ from the model, so this costs nothing.
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from core.financing_extraction import LEAKED_PARAM_RE, repair_leaked_params
+from core.financing_extraction import LEAKED_PARAM_RE, STRAY_MARKUP_RE, repair_leaked_params
 from core.models import Financing, NewsReleaseFlag
 
 FIELDS = ('lead_agent', 'use_of_proceeds', 'notes')
 
 
 def _contaminated(value) -> bool:
-    return isinstance(value, str) and bool(LEAKED_PARAM_RE.search(value))
+    """Both shapes: a leaked parameter pair, and a lone closing tag left
+    behind ("</antml>"), which repair_leaked_params also strips."""
+    return isinstance(value, str) and bool(
+        LEAKED_PARAM_RE.search(value) or STRAY_MARKUP_RE.search(value)
+    )
 
 
 class Command(BaseCommand):
