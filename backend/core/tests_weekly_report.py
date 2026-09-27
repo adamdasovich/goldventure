@@ -537,6 +537,101 @@ class BalanceSheetBlockTests(SimpleTestCase):
         self.assertEqual(self.totals(''), (None, None))
         self.assertEqual(self.totals('Off-Balance Sheet Arrangements\nNone.\n'), (None, None))
 
+    # --- guards found by reviewing the walk rather than by reading statements.
+    # None of these shapes appears in the 296 documents processed on
+    # 2026-09-27, so each one is a wrong number waiting for the filing that
+    # has it.
+
+    def test_liabilities_are_never_filed_as_current_assets(self):
+        # Two failures at once: the assets block runs into the mineral
+        # properties so it is discarded, and the liabilities heading is
+        # garbled the way Docling garbles Prince Silver's. A bare "Current"
+        # then has to be read as the liabilities it is, not as a second pass
+        # at the assets.
+        table = """
+| ASSETS                                   |             |             |
+| Current                                  |             |             |
+| Cash                                     | 100,000     | 90,000      |
+| Mineral property interests               | 5,000,000   | 4,800,000   |
+| ENCY)                                    |             |             |
+| Current                                  |             |             |
+| Accounts payable and accrued liabilities | 250,000     | 240,000     |
+|                                          | 250,000     | 240,000     |
+"""
+        self.assertEqual(self.totals(table), (None, 250000.0))
+
+    def test_a_grand_total_cannot_vouch_for_a_polluted_block(self):
+        # With no current subtotal printed, the block swallows the non-current
+        # liabilities, and "Total liabilities" is then the total of exactly the
+        # rows counted, so it agrees trivially. Only $250,000 is current.
+        table = """
+| LIABILITIES                              |             |             |
+| Current                                  |             |             |
+| Accounts payable and accrued liabilities | 250,000     | 240,000     |
+| Convertible debentures                   | 4,000,000   | 3,900,000   |
+| Warrant liability                        | 750,000     | 700,000     |
+| Total liabilities                        | 5,000,000   | 4,840,000   |
+"""
+        self.assertEqual(self.totals(table), (None, None))
+
+    def test_an_unreadable_row_voids_a_summed_block(self):
+        # Apollo Silver's real row: the "8(b)" note stops the cell scan, so the
+        # $88,112 never reaches the sum. Publishing $473,855 where $561,967
+        # belongs understates the liability, which no later check catches.
+        table = """
+| LIABILITIES                              |             |             |
+| Current liabilities                      |             |             |
+| Accounts payable and accrued liabilities | 473,855     | 592,208     |
+| Lease liability                          | 8(b)        | 88,112      |
+| Non-current liabilities                  |             |             |
+"""
+        self.assertEqual(self.totals(table), (None, None))
+
+    def test_a_printed_subtotal_survives_an_unreadable_row(self):
+        # The statement's own figure is authoritative whatever the parser could
+        # make of the rows above it.
+        table = """
+| LIABILITIES                              |             |             |
+| Current liabilities                      |             |             |
+| Accounts payable and accrued liabilities | 473,855     | 592,208     |
+| Lease liability                          | 8(b)        | 88,112      |
+| Total current liabilities                | 561,967     | 692,483     |
+"""
+        self.assertEqual(self.totals(table), (None, 561967.0))
+
+    def test_a_dash_in_the_amount_column_is_zero_not_a_failure(self):
+        # Aston Bay's loan payable was repaid, so the current period is a dash.
+        # The block is still summable and comes to $111,453.
+        table = """
+| LIABILITIES AND SHAREHOLDERS' EQUITY             |            |            |
+| Current liabilities                              |            |            |
+| Accounts payable and accrued liabilities         | $88,871    | $413,895   |
+| Loan payable (note 4)                            | -          | 644,778    |
+| Deferred premium on flow-through shares (note 5) | 22,582     | -          |
+| Shareholders' equity                             |            |            |
+"""
+        self.assertEqual(self.totals(table), (None, 111453.0))
+
+    def test_current_portions_are_current(self):
+        # "Current portion of lease liabilities" carries a label the
+        # non-current list matches, and CanAlaska, Blue Lagoon and Heliostar
+        # all have one inside current liabilities.
+        table = """
+| Liabilities                                       |        |        |
+| Current liabilities                               |        |        |
+| Trade and other payables                          | 2,922  | 1,909  |
+| Current portion of lease liabilities (note 9)     | 128    | 125    |
+| Non-current portion of lease liabilities (note 9) | 419    | 453    |
+"""
+        self.assertEqual(self.totals(table), (None, 3050.0))
+
+    def test_an_mda_scale_line_does_not_reach_the_statements(self):
+        # _scale_window excludes MD&A chunks, so a combined annual report whose
+        # MD&A tables are in thousands cannot multiply a whole-dollar balance
+        # sheet by a thousand. The pure part of that decision:
+        self.assertEqual(
+            _scale_and_currency('(Expressed in Canadian dollars)', ''), (False, 'CAD'))
+
 
 class CurrentTotalCheckTests(SimpleTestCase):
     """_check_current_totals: a figure the rest of the statement contradicts is

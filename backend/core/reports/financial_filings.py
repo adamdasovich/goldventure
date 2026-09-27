@@ -139,9 +139,12 @@ _TOTAL_ASSETS = re.compile(r'^total\s+assets' + _NOTE_REF + r'\s*$', re.I)
 _TOTAL_LIABILITIES = re.compile(r'^total\s+liabilit(?:y|ies)' + _NOTE_REF + r'\s*$', re.I)
 # Line items that belong under non-current on any junior's balance sheet. One
 # of these inside the current block means the "Non-current" heading was never
-# emitted, so the running sum has swallowed long-lived assets and must not be
-# published. A subtotal row read before that point is still good.
+# emitted, so the running sum has swallowed long-lived rows and must not be
+# published — and no total row can vouch for it either, since such a total is
+# the total of exactly those rows and agrees trivially. A subtotal row read
+# before that point is still good.
 _NONCURRENT_ITEM = re.compile(
+    # Assets
     r'mineral\s+(?:propert|interest|explorat)'
     r'|exploration\s+and\s+evaluation'
     r'|property,?\s+plant|plant\s+and\s+equipment|equipment,?\s+net'
@@ -149,10 +152,45 @@ _NONCURRENT_ITEM = re.compile(
     r'|reclamation\s+(?:bond|deposit)|security\s+deposit'
     r'|intangible|goodwill|deferred\s+(?:income\s+)?tax'
     r'|investment\s+in\s+(?:associate|subsidiar|joint)'
+    # Liabilities
     r'|asset\s+retirement|decommissioning'
+    r'|convertible\s+(?:note|debenture|loan)|debenture'
+    r'|warrant\s+liabilit|lease\s+liabilit|lease\s+obligation'
     r'|long[\s-]?term',
     re.I,
 )
+# ...unless the row says it is the current part of one. "Current portion of
+# lease liabilities" and "Current deferred payments" are current liabilities
+# that CanAlaska, Blue Lagoon and Heliostar all carry.
+_CURRENT_PART = re.compile(r'\bcurrent\b', re.I)
+# A dash or "nil" where the amount goes is zero, not an unreadable row.
+_NIL_CELL = re.compile(r'^[-–—]$|^nil$', re.I)
+_HAS_DIGIT = re.compile(r'\d')
+
+
+def _is_non_current(label: str) -> bool:
+    return bool(_NONCURRENT_ITEM.search(label)) and not _CURRENT_PART.search(label)
+
+
+def _row_is_unreadable(cells: list[str]) -> bool:
+    """True when a row was meant to carry an amount and none could be read.
+
+    Apollo Silver's "| Lease liability | 8(b) | 88,112 |" is the case: the
+    "8(b)" note aborts the cell scan, so the row contributes nothing to the
+    block's sum and the total comes out short by $88,112 with nothing to show
+    for it. A row whose amount column holds a dash is a genuine zero and not
+    this, and a row of prose carries no figures at all.
+    """
+    first = None
+    for cell in cells:
+        cell = cell.strip()
+        if _SIGN_ONLY_CELL.match(cell):
+            continue
+        first = cell
+        break
+    if first is None or _NIL_CELL.match(first):
+        return False
+    return any(_HAS_DIGIT.search(c) for c in cells)
 # A markdown separator row: |-----|------|
 _SEPARATOR_ROW = re.compile(r'^\|[\s:|-]*\|\s*$')
 # A printed subtotal may differ from the sum of the items it covers by a unit
@@ -242,6 +280,15 @@ def _current_block_totals(text: str) -> dict[str, Any]:
     }
     side: str | None = None       # which half of the statement we are in
     block: dict[str, Any] | None = None
+    # Sides whose current block has been opened, whether or not it produced a
+    # figure. A discarded block still means its side has been passed.
+    opened: set[str] = set()
+
+    def new_block(new_side: str, items: int = 0, total: float = 0.0,
+                  polluted: bool = False) -> dict[str, Any]:
+        opened.add(new_side)
+        return {'side': new_side, 'items': items, 'sum': total,
+                'polluted': polluted, 'unreadable': False}
 
     def close(value: float | None, source: str) -> None:
         nonlocal block
@@ -249,10 +296,11 @@ def _current_block_totals(text: str) -> dict[str, Any]:
             return
         key = 'total_current_' + block['side']
         if value is None:
-            # No subtotal row, so the line items are the subtotal — unless a
-            # long-lived asset got in, which means the block was never
-            # delimited and the sum covers the wrong rows.
-            if block['polluted'] or not block['items']:
+            # No subtotal row, so the line items are the subtotal — unless the
+            # block was never properly delimited (a long-lived asset got in) or
+            # a row that was meant to carry an amount could not be read, which
+            # would make the sum short by exactly that row.
+            if block['polluted'] or block['unreadable'] or not block['items']:
                 block = None
                 return
             value = block['sum']
@@ -275,8 +323,8 @@ def _current_block_totals(text: str) -> dict[str, Any]:
                 new_side = ('assets' if word.startswith('asset')
                             else 'liabilities' if word.startswith('liabilit') else side)
                 if new_side in ('assets', 'liabilities'):
-                    block = {'side': new_side, 'items': 1, 'sum': value,
-                             'polluted': bool(_NONCURRENT_ITEM.search(label))}
+                    block = new_block(new_side, items=1, total=value,
+                                      polluted=_is_non_current(label))
                 continue
             if value is not None:
                 # Canstar repeats the section's own label on its subtotal row
@@ -306,15 +354,18 @@ def _current_block_totals(text: str) -> dict[str, Any]:
                 new_side = 'assets'
             elif word.startswith('liabilit'):
                 new_side = 'liabilities'
-            elif side == 'assets' and out['total_current_assets'] is not None:
-                # A bare "Current" below assets already counted is the
-                # liabilities block of a statement that printed no LIABILITIES
-                # heading of its own.
+            elif side == 'assets' and 'assets' in opened:
+                # A bare "Current" below a block of assets already walked is
+                # the liabilities of a statement that printed no LIABILITIES
+                # heading of its own. Keyed on the block having been opened
+                # rather than on it having produced a figure: a discarded
+                # assets block would otherwise leave this reading the
+                # liabilities and filing them under current assets.
                 new_side = 'liabilities'
             else:
                 new_side = side
             if new_side in ('assets', 'liabilities'):
-                block = {'side': new_side, 'items': 0, 'sum': 0.0, 'polluted': False}
+                block = new_block(new_side)
             continue
 
         if block is not None:
@@ -331,9 +382,12 @@ def _current_block_totals(text: str) -> dict[str, Any]:
             elif _NONCURRENT_HEADING.match(label):
                 close(None, 'sum')
             elif _TOTAL_ROW.match(label):
-                if _NONCURRENT_IN_LABEL.search(label):
+                if _NONCURRENT_IN_LABEL.search(label) or block['polluted']:
                     # "Total non-current assets" with the current block still
-                    # open: the rows above it are a mix of both.
+                    # open: the rows above it are a mix of both. And a total
+                    # cannot confirm a block that already swallowed a
+                    # long-lived item — it would agree with it trivially,
+                    # because it is the total of exactly those rows.
                     block['polluted'] = True
                     close(None, 'sum')
                 elif value is not None and abs(value - block['sum']) <= _SUBTOTAL_TOLERANCE:
@@ -350,11 +404,17 @@ def _current_block_totals(text: str) -> dict[str, Any]:
             elif value is not None:
                 block['items'] += 1
                 block['sum'] += value
-                if _NONCURRENT_ITEM.search(label):
+                if _is_non_current(label):
                     block['polluted'] = True
                 continue
             else:
-                continue    # a wrapped label or a text-only row
+                # A wrapped label or a text-only row is nothing; a row that was
+                # meant to carry an amount and could not be read leaves the sum
+                # short by exactly that row, which no later check would catch,
+                # because it understates rather than overstates.
+                if _row_is_unreadable(cells):
+                    block['unreadable'] = True
+                continue
 
         if value is not None:
             if out['total_assets'] is None and _TOTAL_ASSETS.match(label):
@@ -453,24 +513,35 @@ def _scale_window(fd: FinancialDocument, section_type: str, before: int = 3,
     cash publishes as $43,047.
 
     Only ever used to add evidence to what the statement's own heading says, so
-    widening the search cannot take a scale away.
+    widening the search cannot take a scale away — which is also why MD&A
+    chunks are excluded. An MD&A states the scale of its own tables, and in a
+    combined annual report one sits within a few chunks of the statements; read
+    as the statements' scale it would multiply a whole-dollar balance sheet by
+    a thousand, and a wrong figure is worse than the dash it replaces.
     """
     if not fd.document_id:
         return []
-    ranges = list(
+    sections = list(
         FinancialDocumentSection.objects
-        .filter(financial_document=fd, section_type=section_type)
-        .order_by('order').values_list('first_chunk_index', 'last_chunk_index')
+        .filter(financial_document=fd)
+        .values_list('section_type', 'first_chunk_index', 'last_chunk_index')
     )
+    ranges = [(f, l) for t, f, l in sections if t == section_type]
     if not ranges:
         return []
+    mda = [(f, l) for t, f, l in sections if t.startswith('mda_')]
+
+    def in_mda(index: int) -> bool:
+        return any(f <= index <= l for f, l in mda)
+
     texts: list[str] = []
     for first, last in ranges:
         texts.extend(
-            DocumentChunk.objects
+            text for index, text in DocumentChunk.objects
             .filter(document_id=fd.document_id, chunk_index__gte=max(0, first - before),
                     chunk_index__lte=last + after)
-            .order_by('chunk_index').values_list('text', flat=True)
+            .order_by('chunk_index').values_list('chunk_index', 'text')
+            if not in_mda(index)
         )
     return texts
 

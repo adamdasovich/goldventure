@@ -193,6 +193,19 @@ class Command(BaseCommand):
         stats = defaultdict(int)
         try:
             for fd in chosen:
+                if fd.document_id:
+                    # Already processed, or adopted by hand, with no job of
+                    # ours. Queueing it would spend the GPU again and leave a
+                    # second Document with a second set of Chroma vectors, so
+                    # mark it queued and let finalize classify what is there -
+                    # the same branch the hunt takes.
+                    fd.status = 'queued'
+                    fd.save(update_fields=['status', 'updated_at'])
+                    stats['adopted_documents'] += 1
+                    self.stdout.write(
+                        f'  adopted {fd.company.name[:32]:32s} {fd.doc_kind:14s} '
+                        f'{fd.period_label} (document {fd.document_id} already exists)')
+                    continue
                 if _queue_document(fd, fd.company, run, cfg, stats):
                     self.stdout.write(
                         f'  queued {fd.company.name[:32]:32s} {fd.doc_kind:14s} '
@@ -208,7 +221,8 @@ class Command(BaseCommand):
             run.save()
 
         self.stdout.write(self.style.SUCCESS(
-            f'\nqueued {run.documents_queued}, adopted {stats["adopted_jobs"]}, '
+            f'\nqueued {run.documents_queued}, adopted job {stats["adopted_jobs"]}, '
+            f'adopted document {stats["adopted_documents"]}, '
             f'gated {stats["gated"]} (run {run.id})'))
         self.stdout.write(
             'The GPU orchestrator polls every 60s and will raise a droplet.\n'
