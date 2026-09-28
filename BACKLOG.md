@@ -20,6 +20,10 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Next up
 
+- [ ] financials -- `_scale_multiplier` ([financial_filings.py:112](backend/core/reports/financial_filings.py#L112)) lets thousands beat millions unconditionally, so a millions-scale producer whose window also says "shares (in thousands)" scales by 1,000 -- a 1000x understatement no later check catches <!-- 2026-09-28 -->
+- [ ] financials -- the block walk reads `parts[2:]` straight from `_table_rows` with no repeated-Docling-label strip, so a Revival-Gold-style row sets `unreadable` ([financial_filings.py:488](backend/core/reports/financial_filings.py#L488)) and discards a subtotal the `_ROW_LABELS` path ([financial_filings.py:734](backend/core/reports/financial_filings.py#L734)) would have read <!-- 2026-09-28 -->
+- [ ] financials -- GR Silver Mining and Fortuna Mining 403 the droplet on every attempt; the GPU worker's UA ([gpu_worker.py:421](backend/gpu_worker.py#L421)) is a truncated `Mozilla/5.0 ... AppleWebKit/537.36` with no Chrome/Safari token. Full UA + `Accept` headers, then requeue both <!-- 2026-09-28 -->
+- [ ] financials -- `latest_catalogued` ([financial_filings.py:850](backend/core/reports/financial_filings.py#L850)) pulls every non-rejected catalogue row (5,588 today) into memory for a per-company max; a grouped `Max()` does it in SQL. Pre-existing, grows with the backlog we are draining <!-- 2026-09-28 -->
 - [ ] insiders -- 22 companies uncovered (16 `no_data`, 6 `no_symbol`) from the 2026-09-24 backfill; work the list with `manage.py insider_coverage` and `symbol_override` <!-- 2026-09-27 -->
 - [ ] assistant -- confirm the 60-month news-embedding backfill actually finished (`/var/log/backfill_news_60m_20260914.log`); report final coverage <!-- 2026-09-27 -->
 - [ ] seo -- mid-October: re-check GSC against the 2026-09-10 baseline and the 2026-09-14 news surface <!-- 2026-09-27 -->
@@ -29,6 +33,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Someday
 
+- [~] financials -- `_first_number` returning the note on `| Cash | 5 | 84 |` was reviewed and rejected, not deferred: `| Prepaid | 45 | 60 |` is structurally identical and must return 45, and two figures on a balance sheet are almost always two periods. Do not re-open without a new case <!-- 2026-09-28 -->
 - [~] insiders -- licence-clean replacement for TMX Money before any commercial launch: ASC reseller feed or TMX Datalinx (`docs/INSIDER_ACTIVITY.md`) <!-- 2026-09-27 -->
 - [~] billing -- revive the retired Miner tier (restore its `TIER_PRICING` entry, un-archive in Stripe) if a middle tier is ever wanted <!-- 2026-09-27 -->
 - [~] billing -- re-enable the launch promo by putting `STRIPE_LAUNCH_PROMO_CODE` back in prod `.env` (the `EARLYACCESS50` coupon is still active) <!-- 2026-09-27 -->
