@@ -19,7 +19,6 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Next up
 
-- [ ] financials -- GR Silver Mining and Fortuna Mining 403 the droplet at the edge (Kinsta `ki-edge` + Cloudflare), including the plain homepage. NOT a user-agent problem: curl with any UA, curl with full browser headers, and a real headless Chromium `page.goto` all 403, while WebFetch from another network loads the site fine. A header change is a no-op -- the routes are a different egress (proxy) or skipping these hosts. 6 GR Silver + 2 Fortuna rows `failed`, and their `discovered` MDA rows will fail the same way when queued <!-- 2026-09-28, measured -->
 - [ ] insiders -- 22 companies uncovered (16 `no_data`, 6 `no_symbol`) from the 2026-09-24 backfill; work the list with `manage.py insider_coverage` and `symbol_override` <!-- 2026-09-27 -->
 - [ ] assistant -- confirm the 60-month news-embedding backfill actually finished (`/var/log/backfill_news_60m_20260914.log`); report final coverage <!-- 2026-09-27 -->
 - [ ] seo -- mid-October: re-check GSC against the 2026-09-10 baseline and the 2026-09-14 news surface <!-- 2026-09-27 -->
@@ -39,6 +38,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-09
 
+- [x] financials -- GR Silver / Fortuna edge 403s: skipped, not proxied. `EDGE_BLOCKED_HOSTS` in `tasks_financials.py`; hunt no longer crawls them, 21 `discovered` rows archived, 8 `failed` left as is. Remove a host + `reclassify --apply` to undo <!-- 2026-09-28 -->
 - [x] billing -- Stripe payouts: live bank account attached <!-- 2026-09-28 -->
 - [x] infra -- local `backend/venv` was never broken; VS Code had auto-selected a dead pipenv env (anaconda3 base gone) and put it first on PATH. Workspace now points at `backend/venv`, dead envs deleted <!-- 2026-09-28 -->
 - [x] financials -- scale precedence: a dollar-bound phrase decides, share/unit counts never do, an unqualified tie publishes nothing (was: thousands always won, understating a millions producer 1000x) <!-- 2026-09-28 -->
