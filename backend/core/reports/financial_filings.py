@@ -38,6 +38,7 @@ from collections import Counter
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
+from django.db.models import Max
 from django.utils import timezone
 
 from core.models import (
@@ -100,17 +101,43 @@ def _norm_label(text: str) -> str:
     return re.sub(r'\s+', ' ', text or '').strip().lower()
 
 
-def _scale_multiplier(text: str, in_thousands: bool) -> tuple[int, bool]:
-    """(multiplier, in_millions) for a statement whose text is `text`.
+def _drop_repeated_label(label: str, cells: list[str]) -> list[str]:
+    """The row's cells without the label, when Docling repeated it into the
+    first one (Revival Gold). Left in, the repeat reads as an unparseable
+    figure and ends the row before the amounts."""
+    if cells and label.strip() and _norm_label(cells[0]) == _norm_label(label):
+        return cells[1:]
+    return cells
 
-    Thousands wins when both scales appear. A heading can name both in one
-    breath — "in thousands of Canadian dollars, except shares outstanding,
-    which are in millions" — and reading that as millions would overstate
-    the balance sheet a thousandfold. Nothing in the catalogue matches both
-    today; this is so nothing ever can.
+
+def _scale_multiplier(text: str) -> int | None:
+    """The multiplier a statement's wording implies: 1, 1,000 or 1,000,000,
+    or None when it names both scales and nothing says which is the money's.
+
+    No fixed precedence between the two is safe. "In thousands of Canadian
+    dollars, except shares outstanding, which are in millions" is a thousands
+    statement, and a producer's "(in millions of United States dollars)" with
+    "shares (in thousands)" further down is a millions one; either order
+    misreads one of them by a factor of a thousand. So a phrase tied to dollars
+    decides first, a bare "in thousands" counts only when it is not about
+    shares or units, and a tie is left unread: a wrong figure on a public page
+    is worse than the dash it replaces.
     """
-    in_millions = bool(_MILLIONS.search(text)) and not in_thousands
-    return (1_000_000 if in_millions else 1000 if in_thousands else 1), in_millions
+    def found(pattern: re.Pattern, units_matter: bool) -> set[int]:
+        out: set[int] = set()
+        for m in pattern.finditer(text):
+            if units_matter:
+                before = text[max(0, m.start() - 40):m.start()].rsplit('\n', 1)[-1]
+                if _SCALE_UNITS.search(before) or _SCALE_UNITS_AFTER.match(text, m.end()):
+                    continue
+            word = next((g for g in m.groups() if g), 'thousands')
+            out.add(1_000_000 if word.lower() == 'millions' else 1000)
+        return out
+
+    scales = found(_SCALE_DOLLARS, False) or found(_SCALE_BARE, True)
+    if len(scales) > 1:
+        return None
+    return scales.pop() if scales else 1
 _SIGN_ONLY_CELL = re.compile(r'^\$?$')
 # Both period columns merged into one cell, the currency sign left between
 # them: Silvercorp's cash row reads "| 26 $ | 386,757 $ 421,989 |". The
@@ -132,11 +159,24 @@ _MERGED_PERIODS = re.compile(
 _NOTE_CELL = re.compile(
     r'^\d{1,2}(?:\([a-z]\))?(?:\s*,\s*\d{1,2}(?:\([a-z]\))?)*\s*\$?$', re.I
 )
-_THOUSANDS = re.compile(r'in\s+thousands|thousands\s+of|\(000s?\)|000\'s|\$\s*000', re.I)
-# Producers report in millions: OceanaGold's balance sheet is headed "(in
-# millions of United States dollars)" and its cash reads "$ 654.8". Without
-# this the figure publishes as $654.80 against $654.8M held.
-_MILLIONS = re.compile(r'in\s+millions|millions\s+of', re.I)
+# Scale phrases tied to money: "thousands of Canadian dollars", "(US$
+# millions)", "$000", "(000's)". Producers report in millions: OceanaGold's
+# balance sheet is headed "(in millions of United States dollars)" and its cash
+# reads "$ 654.8", which without this publishes as $654.80 against $654.8M held.
+_SCALE_DOLLARS = re.compile(
+    r'(thousands|millions)\s+of\s+(?:[\w.$]+\s+){0,3}dollars'
+    r'|(?:\$|dollars)\s*(?:in\s+)?(thousands|millions)'
+    r'|\(000s?\)|000\'s|\$\s*000', re.I,
+)
+# A bare "(in thousands)", which can be about the money or about a share count.
+_SCALE_BARE = re.compile(r'in\s+(thousands|millions)|(thousands|millions)\s+of', re.I)
+# What makes a bare phrase a share count: the thing counted just before it on
+# the same line ("Weighted average shares (in thousands)", "shares
+# outstanding, which are in millions") or right after it ("thousands of
+# shares").
+_SCALE_UNITS = re.compile(r'\b(?:shares?|units|ounces|oz|options|warrants|tonnes)\b', re.I)
+_SCALE_UNITS_AFTER = re.compile(
+    r'\s*(?:of\s+)?(?:common\s+)?(?:shares?|units|ounces|oz|options|warrants|tonnes)\b', re.I)
 _CURRENCY = re.compile(r'\b(canadian|united\s+states|u\.?s\.?|australian)\s+dollars', re.I)
 _MATERIAL_UNCERTAINTY = re.compile(r'material\s+uncertaint(?:y|ies)', re.I)
 _GOING_CONCERN = re.compile(r'going\s+concern', re.I)
@@ -318,7 +358,7 @@ def _first_number(cells: list[str]) -> float | None:
 
 def _table_rows(text: str):
     """(label, cells) for every markdown table row, the cells split exactly as
-    the row patterns split them."""
+    the row patterns split them, less a label Docling repeated into them."""
     for line in text.split('\n'):
         line = line.strip()
         if not line.startswith('|') or _SEPARATOR_ROW.match(line):
@@ -326,7 +366,7 @@ def _table_rows(text: str):
         parts = line.split('|')
         if len(parts) < 3:
             continue
-        yield parts[1].strip(), parts[2:]
+        yield parts[1].strip(), _drop_repeated_label(parts[1], parts[2:])
 
 
 def _current_block_totals(text: str) -> dict[str, Any]:
@@ -563,7 +603,7 @@ def _scale_and_currency(heading: str, filing: str) -> tuple[bool, str | None]:
     when both carry one.
     """
     text = heading + '\n' + filing
-    in_thousands = bool(_THOUSANDS.search(text))
+    in_thousands = _scale_multiplier(text) == 1000
     currency = None
     cur = _CURRENCY.search(text)
     if cur:
@@ -721,30 +761,27 @@ def extract_statement_metrics(fd: FinancialDocument) -> dict[str, Any]:
         out['in_thousands'], out['currency'] = _scale_and_currency(header, window)
         # Producers report in millions. Read from the same text and the same
         # primary-statement window, so a note's own table cannot set it.
-        scale, out['in_millions'] = _scale_multiplier(
-            header + '\n' + window, out['in_thousands'])
-        for line in text.split('\n'):
-            for key, pattern in _ROW_LABELS.items():
-                if out[key] is None and pattern.match(line):
-                    parts = line.split('|')
-                    cells = parts[2:]
-                    # Docling sometimes repeats the label into the next cell
-                    # (Revival Gold), which reads as an unparseable figure and
-                    # ends the row before the amounts.
-                    if cells and _norm_label(cells[0]) == _norm_label(parts[1]):
-                        cells = cells[1:]
-                    value = _first_number(cells)
-                    if value is not None:
-                        out[key] = value * scale
-        # Most statements label no current subtotal at all, so walk the table's
-        # blocks for whatever the labels did not answer.
-        blocks = _current_block_totals(text)
-        for key in ('total_current_assets', 'total_current_liabilities'):
-            if out[key] is None and blocks[key] is not None:
-                out[key] = blocks[key] * scale
-        _check_current_totals(out, blocks, scale)
-        if out['total_current_assets'] is not None and out['total_current_liabilities'] is not None:
-            out['working_capital'] = out['total_current_assets'] - out['total_current_liabilities']
+        scale = _scale_multiplier(header + '\n' + window)
+        out['in_millions'] = scale == 1_000_000
+        # A statement that names both scales with nothing to say which is the
+        # money's publishes no figures rather than guessing.
+        if scale is not None:
+            for line in text.split('\n'):
+                for key, pattern in _ROW_LABELS.items():
+                    if out[key] is None and pattern.match(line):
+                        parts = line.split('|')
+                        value = _first_number(_drop_repeated_label(parts[1], parts[2:]))
+                        if value is not None:
+                            out[key] = value * scale
+            # Most statements label no current subtotal at all, so walk the
+            # table's blocks for whatever the labels did not answer.
+            blocks = _current_block_totals(text)
+            for key in ('total_current_assets', 'total_current_liabilities'):
+                if out[key] is None and blocks[key] is not None:
+                    out[key] = blocks[key] * scale
+            _check_current_totals(out, blocks, scale)
+            if out['total_current_assets'] is not None and out['total_current_liabilities'] is not None:
+                out['working_capital'] = out['total_current_assets'] - out['total_current_liabilities']
 
     audit_text = '\n'.join(_section_chunks(fd, 'auditor_report', limit=3) + _section_chunks(fd, 'notes', limit=3))
     if audit_text:
@@ -847,14 +884,14 @@ def get_financial_filings(week_ending: date, window_days: int = 7) -> dict[str, 
     # The catalogue is the truth about what has been filed; the hunt state's
     # latest_period_end can lag it by a run (1911 Gold sat "overdue" for the
     # quarter whose statements were already processed).
-    latest_catalogued: dict[int, date] = {}
-    for company_id, period_end in (
+    # order_by() clears the model's default ordering, which would otherwise
+    # join the GROUP BY and return one row per document.
+    latest_catalogued: dict[int, date] = dict(
         FinancialDocument.objects
         .exclude(status='rejected').filter(period_end__isnull=False)
-        .values_list('company_id', 'period_end')
-    ):
-        if period_end > latest_catalogued.get(company_id, date.min):
-            latest_catalogued[company_id] = period_end
+        .order_by().values('company_id').annotate(latest=Max('period_end'))
+        .values_list('company_id', 'latest')
+    )
     for hs in hs_qs:
         latest = max(
             hs.latest_period_end or date.min,

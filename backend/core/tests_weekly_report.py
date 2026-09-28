@@ -18,9 +18,9 @@ that finds the current subtotals a statement does not label
 (_current_block_totals), and the check that drops a total the rest of the
 statement contradicts (_check_current_totals).
 
-Run on the server (the local venv is broken as of 2026-09-16):
-    cd /var/www/goldventure/backend && source venv/bin/activate
-    python manage.py test core.tests_weekly_report
+Run from backend/ (call the venv's interpreter, not a bare `python`):
+    venv/Scripts/python.exe manage.py test core.tests_weekly_report
+On the server: source venv/bin/activate, then the same with `python`.
 """
 
 from django.test import SimpleTestCase
@@ -30,6 +30,7 @@ from core.reports.financial_filings import (
     _ROW_LABELS,
     _check_current_totals,
     _current_block_totals,
+    _drop_repeated_label,
     _first_number,
     _norm_label,
     _scale_and_currency,
@@ -172,26 +173,51 @@ class ScaleMultiplierTests(SimpleTestCase):
     """Which multiplier a statement's own wording implies."""
 
     def test_whole_dollars(self):
-        self.assertEqual(_scale_multiplier('(expressed in Canadian dollars)', False),
-                         (1, False))
+        self.assertEqual(_scale_multiplier('(expressed in Canadian dollars)'), 1)
 
     def test_thousands(self):
-        self.assertEqual(_scale_multiplier('(in thousands of Canadian dollars)', True),
-                         (1000, False))
+        self.assertEqual(_scale_multiplier('(in thousands of Canadian dollars)'), 1000)
 
     def test_millions(self):
         # OceanaGold's interim statements.
         self.assertEqual(
-            _scale_multiplier('(in millions of United States dollars - unaudited)', False),
-            (1_000_000, True),
+            _scale_multiplier('(in millions of United States dollars - unaudited)'),
+            1_000_000,
         )
 
-    def test_thousands_wins_when_a_heading_names_both(self):
+    def test_the_other_money_spellings(self):
+        for text, scale in (('($000)', 1000), ("(000's)", 1000), ('(US$ millions)', 1_000_000),
+                            ('(thousands of dollars)', 1000), ('(in thousands)', 1000)):
+            self.assertEqual(_scale_multiplier(text), scale, text)
+
+    def test_shares_in_millions_do_not_scale_a_thousands_statement(self):
         # Reading this as millions would overstate the balance sheet a
         # thousandfold on a public page.
         text = ('(in thousands of Canadian dollars, except shares '
                 'outstanding, which are in millions)')
-        self.assertEqual(_scale_multiplier(text, True), (1000, False))
+        self.assertEqual(_scale_multiplier(text), 1000)
+
+    def test_shares_in_thousands_do_not_scale_a_millions_statement(self):
+        # The mirror case: "thousands always wins" understated this a
+        # thousandfold.
+        text = ('(in millions of United States dollars - unaudited)\n'
+                'Weighted average shares outstanding (in thousands)')
+        self.assertEqual(_scale_multiplier(text), 1_000_000)
+        self.assertEqual(
+            _scale_multiplier('(in millions)\nNumber of shares (in thousands)'), 1_000_000)
+        self.assertEqual(_scale_multiplier('(in millions)\n(thousands of shares)'), 1_000_000)
+
+    def test_an_unqualified_tie_is_left_unread(self):
+        # Nothing says which scale is the money's, so no figure is published.
+        self.assertIsNone(_scale_multiplier('(in thousands)\n(in millions)'))
+        self.assertIsNone(_scale_multiplier(
+            '(in thousands of Canadian dollars)\n(in millions of Canadian dollars)'))
+
+    def test_except_share_amounts_does_not_disqualify_the_scale(self):
+        # "except share and per share amounts" follows the money scale on the
+        # same line; it must not read as a share count.
+        self.assertEqual(
+            _scale_multiplier('(in thousands, except share and per share amounts)'), 1000)
 
 
 class RepeatedLabelCellTests(SimpleTestCase):
@@ -813,6 +839,44 @@ class BalanceSheetBlockTests(SimpleTestCase):
         # sheet by a thousand. The pure part of that decision:
         self.assertEqual(
             _scale_and_currency('(Expressed in Canadian dollars)', ''), (False, 'CAD'))
+
+
+class RepeatedLabelBlockTests(SimpleTestCase):
+    """The block walk drops a label Docling repeated into the first cell, as
+    the labelled-row path always did. Without it every line item read as an
+    unreadable row and the block discarded its own printed subtotal."""
+
+    def test_revival_gold_repeats_every_label(self):
+        # Revival Gold, annual to 2025-12-31 (document 515), non-current and
+        # equity rows cut.
+        table = """
+| ASSETS                                            | ASSETS                                            |                           |                       |
+| Current assets                                    | Current assets                                    |                           |                       |
+| Cash and cash equivalents (note 3)                | Cash and cash equivalents (note 3)                | $ 18,500,813              | $ 1,314,973           |
+| Amounts receivable (note 4)                       | Amounts receivable (note 4)                       | 35,568                    | 55,391                |
+| Prepaid expenses and deposits                     | Prepaid expenses and deposits                     | 1,120,616                 | 465,101               |
+| Total current assets                              | Total current assets                              | 19,656,997                | 1,835,465             |
+| Non-current assets                                | Non-current assets                                |                           |                       |
+| Exploration and evaluation assets (note 5)        | Exploration and evaluation assets (note 5)        | 33,631,899                | 33,571,118            |
+| Total non-current assets                          | Total non-current assets                          | 33,830,952                | 33,699,749            |
+| Total assets                                      | Total assets                                      | $ 53,487,949              | $ 35,535,214          |
+| LIABILITIES AND EQUITY                            | LIABILITIES AND EQUITY                            |                           |                       |
+| Current liabilities                               | Current liabilities                               |                           |                       |
+| Accounts payable and accrued liabilities (note 7) | Accounts payable and accrued liabilities (note 7) | $ 2,052,622               | $ 1,646,997           |
+| Total current liabilities                         | Total current liabilities                         | 2,052,622                 | 1,646,997             |
+| Equity                                            | Equity                                            |                           |                       |
+| Share capital (note 8)                            | Share capital (note 8)                            | 118,133,902               | 89,990,953            |
+"""
+        out = _current_block_totals(table)
+        self.assertEqual(out['total_current_assets'], 19656997.0)
+        self.assertEqual(out['total_current_liabilities'], 2052622.0)
+        self.assertEqual(out['sources']['total_current_assets'], 'labelled')
+        self.assertEqual(out['total_assets'], 53487949.0)
+
+    def test_an_empty_label_is_not_a_repeat(self):
+        # 1911 Gold's unlabelled subtotal row: an empty label and an empty
+        # first cell must not be read as a repeat and shift the amounts.
+        self.assertEqual(_drop_repeated_label('', ['', ' 27,276 ']), ['', ' 27,276 '])
 
 
 class CurrentTotalCheckTests(SimpleTestCase):
