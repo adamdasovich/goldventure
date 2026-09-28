@@ -19,9 +19,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Next up
 
-- [ ] assistant -- confirm the 60-month news-embedding backfill actually finished (`/var/log/backfill_news_60m_20260914.log`); report final coverage <!-- 2026-09-27 -->
 - [ ] seo -- mid-October: re-check GSC against the 2026-09-10 baseline and the 2026-09-14 news surface <!-- 2026-09-27 -->
-- [ ] infra -- drop `,celery` from `celery-scrape`'s `-Q` once `redis-cli llen celery` reaches 0 <!-- 2026-09-27 -->
 - [ ] infra -- drop the `baseline-browser-mapping` grep filter from `deploy.sh` after the next Next.js upgrade (on 16.0.10) <!-- 2026-09-27 -->
 
 ## Someday
@@ -37,6 +35,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-09
 
+- [x] infra -- legacy `celery` queue drained (llen 0); `celery-scrape` now consumes `scrape` only <!-- 2026-09-28 -->
+- [x] assistant -- 60-month news-embedding backfill finished 2026-09-15 (the `_20260914` log was the run killed by the memory hang; the rerun is `backfill_news_60m_20260915_queued.log`): 3,356 items, 0 failed. Coverage now ~61% of both `NewsRelease` (11,282 / 18,570) and `CompanyNews` (9,530 / 15,706); only 47 unembedded rows hold a body, the rest never yielded text <!-- 2026-09-28 -->
 - [x] scraping -- 15 stale company records fixed: 7 renames, 6 ticker/exchange corrections (NFGC, SGLD, GORO, ROCK, OMGA, WUC/CSE), Silver Bow -> SBMT/NYSE American, Red Paramount -> private. Frozen post-change price rows deleted; split-adjusted Goldgroup x4, BeMetals x10, Exploits x5 in StockPrice + MarketData; insider overrides cleared; Chroma profiles re-stored; frontend rebuilt <!-- 2026-09-28 -->
 - [x] insiders -- 22 uncovered companies worked: 13 fixed with `symbol_override` (1,285 filings fetched), 5 with no Canadian listing `disabled`, 4 are TMX's own gaps (COPR, EXCL, MAX, MUN; noted on their rows). Coverage 368 / 377 <!-- 2026-09-28 -->
 - [x] financials -- GR Silver / Fortuna edge 403s: skipped, not proxied. `EDGE_BLOCKED_HOSTS` in `tasks_financials.py`; hunt no longer crawls them, 21 `discovered` rows archived, 8 `failed` left as is. Remove a host + `reclassify --apply` to undo <!-- 2026-09-28 -->

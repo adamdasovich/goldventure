@@ -392,9 +392,10 @@ journalctl -u celery-scrape -n 50 --no-pager     # output goes to journald
 > produces `DuplicateNodenameWarning` and silently breaks `celery inspect`
 > (that bug cost a day on 2026-08-14).
 >
-> **NOTE:** `celery-scrape` also consumes the legacy `celery` queue to drain
-> pre-split tasks. Drop `,celery` from its `-Q` once `redis-cli llen celery`
-> reaches 0.
+> **NOTE:** No worker consumes the legacy `celery` queue any more (dropped from
+> `celery-scrape` on 2026-09-28 once it drained). Unrouted tasks go to
+> `default` (`CELERY_TASK_DEFAULT_QUEUE`), so a non-zero `llen celery` means
+> something is publishing there explicitly — find it, don't re-add a consumer.
 >
 > **NOTE:** `CELERY_TASK_ACKS_LATE = True`, so a task killed by a restart is
 > redelivered rather than lost. Restarting mid-batch is safe.

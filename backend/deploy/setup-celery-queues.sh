@@ -6,9 +6,8 @@
 # to the legacy `celery` queue any more, and any queue without a consumer
 # silently swallows every task routed to it.
 #
-#   scrape       bulk crawling. Browser-heavy. Also drains the legacy `celery`
-#                queue, which still holds ~400 mixed tasks from before the split.
-#                Drop `,celery` from -Q once that backlog is gone.
+#   scrape       bulk crawling. Browser-heavy. (It also drained the legacy
+#                `celery` queue until that reached 0; dropped 2026-09-28.)
 #   interactive  user-triggered onboarding. Browser-heavy but usually idle;
 #                must never queue behind `scrape`.
 #   default      health checks, cleanups, prices, emails, reports. Light.
@@ -162,7 +161,7 @@ UNIT
 # the crawl. Watch a batch at 4 before going further.
 write_unit celery-scrape.service \
   "Celery Worker (scrape queue) for GoldVenture" \
-  "scrape,celery" "scrape@%%h" 4 "4000M" "4800M" 25 "1024M"
+  "scrape" "scrape@%%h" 4 "4000M" "4800M" 25 "1024M"
 
 write_unit celery-interactive.service \
   "Celery Worker (interactive queue) for GoldVenture" \
