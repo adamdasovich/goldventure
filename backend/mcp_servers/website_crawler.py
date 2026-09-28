@@ -756,11 +756,16 @@ def is_valid_news_url(url):
 # and investor pages; Highland Copper's investors page listed Crux Investor
 # YouTube interviews next to its releases and 23 videos were stored as news
 # by 2026-09-28, one of them flagged as a US$50M financing.
+#
+# These are registrable domains matched against the URL's HOSTNAME (exact or
+# a subdomain), never as substrings: 'mining.com' as a substring matched
+# troilusmining.com, fortunamining.com and 18 other tracked companies' own
+# sites, and 'x.com' matched 6ix.com.
 MEDIA_COVERAGE_SITES = [
     'mining.com', 'northernminer.com', 'kitco.com', 'proactiveinvestors.com',
     'smallcappower.com', 'resourceworld.com', 'miningweekly.com',
     'stockwatch.com', 'youtube.com', 'youtu.be', 'vimeo.com', 'twitter.com',
-    'x.com/', 'linkedin.com', 'facebook.com', 'instagram.com',
+    'x.com', 'linkedin.com', 'facebook.com', 'instagram.com',
     'seekingalpha.com', 'fool.com', 'investingnews.com',
     'juniorminingnetwork.com', 'ceo.ca',
     # Media commentary/interview sites
@@ -770,15 +775,22 @@ MEDIA_COVERAGE_SITES = [
 
 
 def is_media_coverage_url(url: str) -> bool:
-    """True when the URL is on a third-party media, video or social site.
+    """True when the URL's host is a third-party media, video or social site.
 
     Applied to every strategy in _add_news_item, so a company that links
     interviews from its investor page does not get them stored as releases.
+    Matches the hostname exactly or as a subdomain ('www.mining.com',
+    'm.youtube.com'); 'troilusmining.com' is not 'mining.com'.
     """
     if not url:
         return False
-    url_lower = url.lower()
-    return any(site in url_lower for site in MEDIA_COVERAGE_SITES)
+    candidate = url.strip()
+    if '//' not in candidate:
+        candidate = '//' + candidate
+    host = (urlparse(candidate).hostname or '').lower().rstrip('.')
+    if not host:
+        return False
+    return any(host == site or host.endswith('.' + site) for site in MEDIA_COVERAGE_SITES)
 
 
 def is_news_article_url(url: str) -> bool:

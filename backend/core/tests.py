@@ -442,6 +442,28 @@ class AddNewsItemTests(TestCase):
             self.assertFalse(_add_news_item(self.news_by_url, news, self.cutoff_date, "ITEM"), url)
         self.assertEqual(len(self.news_by_url), 0)
 
+    def test_company_domain_ending_in_a_blocked_name_is_not_media(self):
+        # 'mining.com' matched as a substring rejected every release from 20
+        # tracked companies (troilusmining.com, fortunamining.com, ...) and
+        # 'x.com' matched 6ix.com. Hostnames must match exactly or as a subdomain.
+        from mcp_servers.website_crawler import is_media_coverage_url
+        for own in ('https://www.troilusmining.com/news/troilus-announces-financing',
+                    'https://fortunamining.com/news/q3-results',
+                    'https://www.goldmining.com/news/release-1',
+                    'https://6ix.com/news/release',
+                    'https://www.someceo.ca/news/1'):
+            self.assertFalse(is_media_coverage_url(own), own)
+        for media in ('https://www.mining.com/web/some-story',
+                      'https://mining.com/story',
+                      'https://m.youtube.com/watch?v=abc',
+                      'https://x.com/company/status/1',
+                      'www.kitco.com/news/2026'):
+            self.assertTrue(is_media_coverage_url(media), media)
+        news = {'title': 'Troilus Receives US$850 Million Debt Commitment Letter',
+                'url': 'https://www.troilusmining.com/news/troilus-receives-debt-commitment',
+                'date': '2026-09-26', 'document_type': 'news_release'}
+        self.assertTrue(_add_news_item(self.news_by_url, news, self.cutoff_date, "ITEM"))
+
     def test_rejects_duplicate_url(self):
         news = {
             'title': 'Gold Corp Announces Results',
