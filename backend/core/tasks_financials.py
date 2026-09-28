@@ -33,6 +33,7 @@ import asyncio
 import logging
 from datetime import date, datetime, time as dtime, timedelta
 from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
@@ -101,7 +102,23 @@ DEFAULT_CONFIG = {
     'QUEUE_KINDS': ['annual_fs', 'interim_fs', 'annual_mda', 'interim_mda', 'annual_report'],
     # Chroma upsert batch size in the finalize task.
     'CHROMA_BATCH': 100,
+    # Hosts whose edge (Kinsta / Cloudflare) 403s the droplet on every
+    # request, homepage included, whatever the user agent or browser. Measured
+    # 2026-09-28: curl, full browser headers and headless Chromium all 403
+    # while another network loads the site. Not crawled, never queued; their
+    # rows are archived with EDGE_BLOCKED_REASON. A subdomain matches too.
+    # Remove a host to put it back: `reclassify_financial_documents --apply`
+    # un-archives its rows.
+    'EDGE_BLOCKED_HOSTS': ['grsilvermining.com', 'fortunamining.com'],
 }
+
+EDGE_BLOCKED_REASON = 'host blocks the server at the edge (EDGE_BLOCKED_HOSTS)'
+
+
+def is_edge_blocked(url: str, cfg) -> bool:
+    """True when the URL's host, or a parent domain of it, is in EDGE_BLOCKED_HOSTS."""
+    host = (urlparse(url or '').hostname or '').lower()
+    return any(host == h or host.endswith('.' + h) for h in cfg.get('EDGE_BLOCKED_HOSTS') or [])
 
 
 def pipeline_config() -> Dict:
@@ -189,6 +206,8 @@ def archive_reason(fd, cfg, backfill_cutoff) -> Optional[str]:
     for the hunt and for `reclassify_financial_documents`, so a row archived
     on a misparse is un-archived once the parser reads it correctly.
     """
+    if is_edge_blocked(fd.source_url, cfg):
+        return EDGE_BLOCKED_REASON
     if fd.doc_kind not in cfg['QUEUE_KINDS']:
         return 'kind is catalogued only'
     if (fd.period_end and fd.period_end < backfill_cutoff) or (
@@ -203,7 +222,7 @@ def archive_reason(fd, cfg, backfill_cutoff) -> Optional[str]:
 
 
 AUTO_ARCHIVE_PREFIXES = ('kind is catalogued only', 'period ended before the',
-                         'classification score below')
+                         'classification score below', EDGE_BLOCKED_REASON)
 
 
 def backfill_cutoff_for(today: date, cfg) -> date:
@@ -292,6 +311,14 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
             state.save()
     was_disabled = state.hunt_status == 'disabled'
     if was_disabled and not company_ids:
+        return
+    if is_edge_blocked(company.website, cfg) and not company_ids:
+        # A visit is 1-2 minutes of page loads that can only 403. An explicit
+        # company_ids run still crawls, to test whether the block has lifted.
+        state.last_result = EDGE_BLOCKED_REASON
+        state.next_crawl_at = now + timedelta(days=60)
+        if not dry_run:
+            state.save(update_fields=['last_result', 'next_crawl_at'])
         return
 
     try:
