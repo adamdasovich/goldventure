@@ -751,6 +751,36 @@ def is_valid_news_url(url):
     return True
 
 
+# BLOCKLIST: third-party media, video and social sites that write ABOUT
+# companies. Not press releases. Companies link to them from "In the News"
+# and investor pages; Highland Copper's investors page listed Crux Investor
+# YouTube interviews next to its releases and 23 videos were stored as news
+# by 2026-09-28, one of them flagged as a US$50M financing.
+MEDIA_COVERAGE_SITES = [
+    'mining.com', 'northernminer.com', 'kitco.com', 'proactiveinvestors.com',
+    'smallcappower.com', 'resourceworld.com', 'miningweekly.com',
+    'stockwatch.com', 'youtube.com', 'youtu.be', 'vimeo.com', 'twitter.com',
+    'x.com/', 'linkedin.com', 'facebook.com', 'instagram.com',
+    'seekingalpha.com', 'fool.com', 'investingnews.com',
+    'juniorminingnetwork.com', 'ceo.ca',
+    # Media commentary/interview sites
+    'caesarsreport.com', 'kereport.com', 'themarketmindset.ca',
+    'cruxinvestor.com', 'resourcetalks.com',
+]
+
+
+def is_media_coverage_url(url: str) -> bool:
+    """True when the URL is on a third-party media, video or social site.
+
+    Applied to every strategy in _add_news_item, so a company that links
+    interviews from its investor page does not get them stored as releases.
+    """
+    if not url:
+        return False
+    url_lower = url.lower()
+    return any(site in url_lower for site in MEDIA_COVERAGE_SITES)
+
+
 def is_news_article_url(url: str) -> bool:
     """Check if a URL looks like a news article (internal or external).
 
@@ -762,19 +792,7 @@ def is_news_article_url(url: str) -> bool:
         return False
     url_lower = url.lower()
 
-    # BLOCKLIST: Third-party media/news sites that write ABOUT companies
-    # These are NOT official press releases - they're media coverage
-    # Companies sometimes link to these in "In the News" sections, but we don't want them
-    media_coverage_sites = [
-        'mining.com', 'northernminer.com', 'kitco.com', 'proactiveinvestors.com',
-        'smallcappower.com', 'resourceworld.com', 'miningweekly.com',
-        'stockwatch.com', 'youtube.com', 'twitter.com', 'linkedin.com',
-        'facebook.com', 'instagram.com', 'seekingalpha.com', 'fool.com',
-        'investingnews.com', 'juniorminingnetwork.com', 'ceo.ca',
-        # Media commentary/interview sites
-        'caesarsreport.com', 'kereport.com', 'themarketmindset.ca',
-    ]
-    if any(site in url_lower for site in media_coverage_sites):
+    if is_media_coverage_url(url):
         return False
 
     # Skip base news listing pages (these are navigation pages, not articles)
@@ -2082,6 +2100,9 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
         return False
     if not is_valid_news_url(news.get("url")):
         logger.debug("Rejected news item, listing-page URL: %r", news.get("url"))
+        return False
+    if is_media_coverage_url(news.get("url")):
+        logger.debug("Rejected news item, third-party media URL: %r", news.get("url"))
         return False
 
     # URL normalization: preserve ID-like query params, strip tracking params

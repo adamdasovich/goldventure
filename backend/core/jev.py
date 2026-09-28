@@ -23,9 +23,16 @@ Configuration (settings.py):
 The client is built lazily on first use in each process, never at import:
 Celery prefork forks after importing tasks, and an httpx pool created before
 the fork would be shared across children.
+
+Outages: one attempt plus one retry per call (the SDK default of two retries
+with a 10s timeout made a dead endpoint cost ~35s per release), and after
+BREAKER_FAILURES consecutive failures the process stops calling for
+BREAKER_OPEN_SECONDS so a scrape of thirty releases loses under a minute, not
+a quarter of an hour. Both are per process; each Celery child has its own.
 """
 import logging
 import threading
+import time
 
 from django.conf import settings
 
@@ -33,6 +40,11 @@ logger = logging.getLogger(__name__)
 
 _client = None
 _client_lock = threading.Lock()
+
+BREAKER_FAILURES = 3
+BREAKER_OPEN_SECONDS = 600
+_consecutive_failures = 0
+_breaker_open_until = 0.0
 
 
 def _conf(key, default=None):
@@ -51,33 +63,64 @@ def get_client():
     if _client is None:
         with _client_lock:
             if _client is None:
-                from typesafe_sdk import TypeSafeClient
+                from typesafe_sdk import RetryPolicy, TypeSafeClient
                 _client = TypeSafeClient(
                     api_key=settings.TYPESAFE_API_KEY,
                     base_url=getattr(settings, 'TYPESAFE_BASE_URL', '') or None,
                     model=_conf('MODEL', 'jev-latest'),
                     timeout=_conf('TIMEOUT', 10.0),
+                    retry=RetryPolicy(max_retries=1),
                 )
     return _client
+
+
+def breaker_open() -> bool:
+    return time.monotonic() < _breaker_open_until
+
+
+def _record_failure() -> None:
+    global _consecutive_failures, _breaker_open_until
+    _consecutive_failures += 1
+    if _consecutive_failures >= BREAKER_FAILURES:
+        _breaker_open_until = time.monotonic() + BREAKER_OPEN_SECONDS
+        logger.warning(
+            "Jev: %d consecutive failures, not calling for %ds", _consecutive_failures, BREAKER_OPEN_SECONDS,
+        )
+
+
+def _record_success() -> None:
+    global _consecutive_failures, _breaker_open_until
+    _consecutive_failures = 0
+    _breaker_open_until = 0.0
 
 
 def ask(state, questions, *, purpose: str = ''):
     """
     One ``system_one`` call. Returns the SystemOneResponse, or None when Jev is
-    disabled or the call fails for any reason. Callers must treat None as
-    "no opinion" and fall back to their deterministic path; a classifier
-    outage must never stop a scrape.
-
-    The SDK already retries 429/529 and connection errors twice with backoff.
+    disabled, the breaker is open, or the call fails for any reason. Callers
+    must treat None as "no opinion" and fall back to their deterministic path;
+    a classifier outage must never stop a scrape.
     """
-    client = get_client()
+    if breaker_open():
+        return None
+    try:
+        client = get_client()
+    except ImportError as exc:
+        logger.warning("Jev unavailable: %s", exc)
+        return None
     if client is None:
         return None
     try:
         response = client.system_one(state, questions)
     except Exception as exc:  # noqa: BLE001 - any SDK/network error means "no opinion"
+        # Celery's soft time limit arrives as an Exception subclass raised
+        # inside whatever is running; it belongs to the task, not to us.
+        if type(exc).__name__ == 'SoftTimeLimitExceeded':
+            raise
+        _record_failure()
         logger.warning("Jev call failed (%s): %s: %s", purpose or 'unspecified', type(exc).__name__, exc)
         return None
+    _record_success()
     logger.debug(
         "Jev %s: model=%s input_tokens=%s",
         purpose or 'call', response.model, getattr(response.usage, 'input_tokens', '?'),
@@ -86,7 +129,8 @@ def ask(state, questions, *, purpose: str = ''):
 
 
 def reset_client() -> None:
-    """Drop the cached client (tests, key rotation)."""
+    """Drop the cached client and close the breaker (tests, key rotation)."""
     global _client
     with _client_lock:
         _client = None
+    _record_success()

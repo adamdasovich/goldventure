@@ -414,7 +414,10 @@ class AddNewsItemTests(TestCase):
         import mcp_servers.website_crawler as wc
         wc._seen_slugs = {}
         self.news_by_url = {}
-        self.cutoff_date = datetime.now() - timedelta(days=90)
+        # Pinned, not relative to today: the items below carry fixed 2026-02
+        # dates, and a rolling 90-day cutoff silently failed all of them from
+        # May 2026 on.
+        self.cutoff_date = datetime(2026, 1, 1)
 
     def test_adds_new_item(self):
         news = {
@@ -426,6 +429,18 @@ class AddNewsItemTests(TestCase):
         result = _add_news_item(self.news_by_url, news, self.cutoff_date, "TEST")
         self.assertTrue(result)
         self.assertEqual(len(self.news_by_url), 1)
+
+    def test_rejects_third_party_media_url_from_any_strategy(self):
+        # Highland Copper's investors page listed Crux Investor interviews on
+        # YouTube next to its releases; the [ITEM] strategy stored one and it
+        # was flagged as a US$50M financing on 2026-09-26.
+        for url in ('https://www.youtube.com/watch?v=NH9jIlASJ4o',
+                    'https://youtu.be/NH9jIlASJ4o',
+                    'https://www.cruxinvestor.com/posts/highland-copper-locks-in-50m'):
+            news = {'title': 'Crux Investor: Highland Copper Locks In $50M', 'url': url,
+                    'date': '2026-09-26', 'document_type': 'news_release'}
+            self.assertFalse(_add_news_item(self.news_by_url, news, self.cutoff_date, "ITEM"), url)
+        self.assertEqual(len(self.news_by_url), 0)
 
     def test_rejects_duplicate_url(self):
         news = {
@@ -440,7 +455,7 @@ class AddNewsItemTests(TestCase):
         self.assertEqual(len(self.news_by_url), 1)
 
     def test_rejects_old_date(self):
-        old_date = (datetime.now() - timedelta(days=365)).strftime('%Y-%m-%d')
+        old_date = (self.cutoff_date - timedelta(days=1)).strftime('%Y-%m-%d')
         news = {
             'title': 'Old Gold Corp News',
             'url': 'https://goldcorp.com/news/old-results',
@@ -1638,3 +1653,69 @@ class FinancingDecisionTests(TestCase):
             a = assess('Announces Flow-Through Financing', company_name='X')
         self.assertEqual((a.probability, a.financing_type, a.type_confidence, a.input_tokens, a.stage),
                          (0.91, 'flow_through', 0.77, 133, 'new'))
+
+
+class JevWrapperTests(TestCase):
+    """core/jev.py: fallback and the per-process circuit breaker."""
+
+    def setUp(self):
+        from core import jev
+        jev.reset_client()
+
+    def tearDown(self):
+        from core import jev
+        jev.reset_client()
+
+    @override_settings(TYPESAFE_API_KEY='')
+    def test_disabled_without_key(self):
+        from core import jev
+        self.assertFalse(jev.is_enabled())
+        self.assertIsNone(jev.ask({'headline': 'x'}, {}))
+
+    @override_settings(TYPESAFE_API_KEY='k', JEV={'ENABLED': False})
+    def test_kill_switch(self):
+        from core import jev
+        self.assertFalse(jev.is_enabled())
+
+    @override_settings(TYPESAFE_API_KEY='k')
+    def test_breaker_opens_after_consecutive_failures_and_closes_on_reset(self):
+        from core import jev
+        client = MagicMock()
+        client.system_one.side_effect = RuntimeError('boom')
+        with patch('core.jev.get_client', return_value=client):
+            for _ in range(jev.BREAKER_FAILURES):
+                self.assertIsNone(jev.ask({'headline': 'x'}, {}))
+            self.assertTrue(jev.breaker_open())
+            self.assertIsNone(jev.ask({'headline': 'x'}, {}))
+        self.assertEqual(client.system_one.call_count, jev.BREAKER_FAILURES)
+        jev.reset_client()
+        self.assertFalse(jev.breaker_open())
+
+    @override_settings(TYPESAFE_API_KEY='k')
+    def test_success_resets_failure_count(self):
+        from core import jev
+        client = MagicMock()
+        client.system_one.side_effect = [RuntimeError('boom'), MagicMock(model='m', usage=MagicMock(input_tokens=1))]
+        with patch('core.jev.get_client', return_value=client):
+            self.assertIsNone(jev.ask({'headline': 'x'}, {}))
+            self.assertIsNotNone(jev.ask({'headline': 'x'}, {}))
+        self.assertFalse(jev.breaker_open())
+
+    @override_settings(TYPESAFE_API_KEY='k')
+    def test_soft_time_limit_is_not_swallowed(self):
+        from celery.exceptions import SoftTimeLimitExceeded
+        from core import jev
+        client = MagicMock()
+        client.system_one.side_effect = SoftTimeLimitExceeded()
+        with patch('core.jev.get_client', return_value=client):
+            with self.assertRaises(SoftTimeLimitExceeded):
+                jev.ask({'headline': 'x'}, {})
+        self.assertFalse(jev.breaker_open())
+
+    @override_settings(TYPESAFE_API_KEY='k')
+    def test_assess_skips_call_while_breaker_open(self):
+        from core import jev
+        from core.financing_decisions import assess
+        with patch('core.jev.breaker_open', return_value=True), patch('core.jev.ask') as ask:
+            self.assertIsNone(assess('Announces Private Placement', company_name='X'))
+        ask.assert_not_called()

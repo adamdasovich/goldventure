@@ -113,9 +113,16 @@ class FinancingAssessment:
 
 def assess(title: str, body: str = '', company_name: str = '') -> Optional[FinancingAssessment]:
     """Ask Jev about one release. None when Jev is off or the call failed."""
-    if not (title or '').strip():
+    if not (title or '').strip() or not jev.is_enabled() or jev.breaker_open():
         return None
-    response = jev.ask(build_state(title, body, company_name), questions(), purpose='financing')
+    try:
+        qs = questions()
+    except ImportError as exc:
+        # Key set but the SDK is not installed: behave as disabled, not as a
+        # crash inside a scrape task.
+        jev.logger.warning("Jev unavailable: %s", exc)
+        return None
+    response = jev.ask(build_state(title, body, company_name), qs, purpose='financing')
     if response is None:
         return None
     try:
