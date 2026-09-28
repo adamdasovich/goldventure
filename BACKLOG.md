@@ -19,7 +19,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Next up
 
-- [ ] insiders -- 22 companies uncovered (16 `no_data`, 6 `no_symbol`) from the 2026-09-24 backfill; work the list with `manage.py insider_coverage` and `symbol_override` <!-- 2026-09-27 -->
+- [ ] scraping -- 12 company records stale after renames / ticker changes, share price frozen since the change (Exploits since 2026-02, Romios and Happy Creek since 2026-04): New Found Gold NFGC (TSX), Osisko Dev -> Osisko Gold Group OGG, Scorpio SGLD, Goldgroup GORO, Tincorp -> Auro AURO, Trident ROCK (site now tridentresourcescorp.com), Romios -> Oreterra OTMC (10:1), Happy Creek -> Fox Tungsten FOXT, BeMetals -> Lightning LTNG, Exploits -> Epic Gold EPG (CSE), Troy -> Meta Critical Minerals MTTA (CSE), Omega Pacific ticker is OMGA not FSE. Also Western Uranium is CSE: WUC (record says OTC WSTRF), Silver Bow is NYSE American SBMT (record says `TO`/AIM), Red Paramount is private (record says public). Work each through the rename checklist (consolidation ratio + price split-adjust); then clear the matching `symbol_override` on its insider coverage row <!-- 2026-09-28 -->
 - [ ] assistant -- confirm the 60-month news-embedding backfill actually finished (`/var/log/backfill_news_60m_20260914.log`); report final coverage <!-- 2026-09-27 -->
 - [ ] seo -- mid-October: re-check GSC against the 2026-09-10 baseline and the 2026-09-14 news surface <!-- 2026-09-27 -->
 - [ ] infra -- drop `,celery` from `celery-scrape`'s `-Q` once `redis-cli llen celery` reaches 0 <!-- 2026-09-27 -->
@@ -38,6 +38,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-09
 
+- [x] insiders -- 22 uncovered companies worked: 13 fixed with `symbol_override` (1,285 filings fetched), 5 with no Canadian listing `disabled`, 4 are TMX's own gaps (COPR, EXCL, MAX, MUN; noted on their rows). Coverage 368 / 377 <!-- 2026-09-28 -->
 - [x] financials -- GR Silver / Fortuna edge 403s: skipped, not proxied. `EDGE_BLOCKED_HOSTS` in `tasks_financials.py`; hunt no longer crawls them, 21 `discovered` rows archived, 8 `failed` left as is. Remove a host + `reclassify --apply` to undo <!-- 2026-09-28 -->
 - [x] billing -- Stripe payouts: live bank account attached <!-- 2026-09-28 -->
 - [x] infra -- local `backend/venv` was never broken; VS Code had auto-selected a dead pipenv env (anaconda3 base gone) and put it first on PATH. Workspace now points at `backend/venv`, dead envs deleted <!-- 2026-09-28 -->
