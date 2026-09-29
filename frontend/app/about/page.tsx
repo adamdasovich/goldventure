@@ -4,7 +4,8 @@ import { fetchPlatformStats } from '@/lib/platformStats';
 import SiteNav from "@/components/SiteNav";
 
 export const metadata: Metadata = {
-  title: 'About Us - Junior Mining Intelligence Platform',
+  // The root template appends the brand; spelling it here printed it twice.
+  title: 'About Us',
   description: 'Learn about Junior Mining Intelligence, the AI-powered platform providing 390+ junior mining companies, 17,000+ news releases and 3,200+ NI 43-101 documents, with AI research, purpose-built investor tools and live financing rounds.',
   keywords: [
     'about junior mining intelligence',

@@ -40,3 +40,23 @@ export function dedupeReleases<T extends ReleaseLike>(releases: T[]): T[] {
 
   return out;
 }
+
+/**
+ * A release link that works from our domain. Some scraped rows store the
+ * path the company's site used (a Sego "/wp-content/uploads/..." PDF, found
+ * 2026-09-29), which rendered as a link to a 404 on our own domain. Resolve
+ * it against the company website, or give no link at all.
+ */
+export function releaseHref(
+  url: string | null | undefined,
+  website: string | null | undefined,
+): string | null {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  if (!website) return null;
+  try {
+    return new URL(url, website).toString();
+  } catch {
+    return null;
+  }
+}

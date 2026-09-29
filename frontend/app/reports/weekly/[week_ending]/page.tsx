@@ -16,6 +16,12 @@ const API_BASE_URL =
 
 export const revalidate = 3600;
 
+// No paths at build time, each cached on its first visit. Without this the
+// route renders on every request and `revalidate` above does nothing.
+export function generateStaticParams() {
+  return [];
+}
+
 interface PageProps {
   params: Promise<{ week_ending: string }>;
 }
@@ -51,8 +57,8 @@ export async function generateMetadata({
 
   const canonical = `${SITE_URL}/reports/weekly/${week_ending}`;
   const title = `Weekly Mining Industry Report — Week ending ${formatWeekEnding(week_ending)}`;
-  const description =
-    "Junior mining weekly: market breadth by commodity, top movers with catalysts, financings with deal terms, drill results, technical reports due, warrant expiries and metal prices.";
+  // Dated, so the 19 reports stop sharing one description.
+  const description = `Junior mining, week ending ${formatWeekEnding(week_ending)}: market breadth by commodity, top movers and their catalysts, financings with terms, drill results and metal prices.`;
 
   return {
     title,

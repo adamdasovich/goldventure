@@ -219,15 +219,18 @@ def insider_person(request, insider_number):
 def insider_people_sitemap(request):
     """Insider numbers with at least one open-market filing, newest first."""
     limit = int_param(request.query_params, 'limit', 2000, 1, 5000)
-    cached = cache.get(f'insider_people_sitemap_{limit}')
+    cached = cache.get(f'insider_people_sitemap_v2_{limit}')
     if cached is not None:
         return Response(cached)
+    # `trades` is buy_count + sell_count as insider_person counts them, the
+    # figure the page's indexing bar reads (frontend lib/insiderIndexing.ts).
     rows = (InsiderFiling.objects.signal().exclude(insider_number='')
             .filter(company__is_active=True, company__is_deleted=False)
             .order_by().values('insider_number')
-            .annotate(last_date=Max('transaction_date'), filings=Count('id'))
+            .annotate(last_date=Max('transaction_date'), filings=Count('id'),
+                      trades=Count('id', filter=BUY | SELL))
             .order_by('-last_date')[:limit])
     data = {'people': [{'insider_number': r['insider_number'], 'last_date': r['last_date'].isoformat(),
-                        'filings': r['filings']} for r in rows]}
-    cache.set(f'insider_people_sitemap_{limit}', data, 3600)
+                        'filings': r['filings'], 'trades': r['trades']} for r in rows]}
+    cache.set(f'insider_people_sitemap_v2_{limit}', data, 3600)
     return Response(data)

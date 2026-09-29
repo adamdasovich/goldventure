@@ -9,6 +9,7 @@ import { tickerLine } from "@/lib/companySeo";
 // reachable but out of the index. The sitemap applies the same bar.
 import { MIN_INDEXABLE_NEWS } from "@/lib/companyNewsIndexing";
 import { fetchWithRetry } from "@/lib/newsFeed";
+import { releaseHref } from "@/lib/newsReleases";
 
 /**
  * /companies/{id}-{slug}/news — every press release the site holds for one
@@ -444,53 +445,56 @@ export default async function CompanyNewsPage({ params }: Props) {
                   </span>
                 </h2>
                 <ol className="flex flex-col divide-y divide-slate-800 border-y border-slate-800">
-                  {rows.map((r) => (
-                    <li
-                      key={r.id}
-                      className="py-4 flex flex-col sm:flex-row sm:gap-6"
-                    >
-                      <time
-                        dateTime={r.release_date || undefined}
-                        className="text-slate-500 text-sm whitespace-nowrap sm:w-28 shrink-0 sm:pt-0.5"
+                  {rows.map((r) => {
+                    const href = releaseHref(r.url, company.website);
+                    return (
+                      <li
+                        key={r.id}
+                        className="py-4 flex flex-col sm:flex-row sm:gap-6"
                       >
-                        {fmtDate(r.release_date) || "Undated"}
-                      </time>
-                      <div className="min-w-0 flex-1">
-                        <h3 className="text-slate-200 leading-snug font-medium">
-                          {r.url ? (
-                            <a
-                              href={r.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="hover:text-gold-400"
-                            >
-                              {r.title}
-                            </a>
-                          ) : (
-                            r.title
-                          )}
-                        </h3>
-                        {r.summary ? (
-                          <p className="text-slate-300 text-sm mt-1 leading-relaxed">
-                            {r.summary}
-                          </p>
-                        ) : r.excerpt ? (
-                          <p className="text-slate-400 text-sm mt-1 leading-relaxed">
-                            {r.excerpt}
-                          </p>
-                        ) : null}
-                        <span
-                          className={`inline-block mt-2 text-[11px] uppercase tracking-wide px-2 py-0.5 rounded border ${
-                            r.is_material || r.release_type === "financing"
-                              ? "border-gold-500/40 text-gold-300"
-                              : "border-slate-700 text-slate-400"
-                          }`}
+                        <time
+                          dateTime={r.release_date || undefined}
+                          className="text-slate-500 text-sm whitespace-nowrap sm:w-28 shrink-0 sm:pt-0.5"
                         >
-                          {TYPE_LABELS[r.release_type] || TYPE_LABELS.other}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
+                          {fmtDate(r.release_date) || "Undated"}
+                        </time>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-slate-200 leading-snug font-medium">
+                            {href ? (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="hover:text-gold-400"
+                              >
+                                {r.title}
+                              </a>
+                            ) : (
+                              r.title
+                            )}
+                          </h3>
+                          {r.summary ? (
+                            <p className="text-slate-300 text-sm mt-1 leading-relaxed">
+                              {r.summary}
+                            </p>
+                          ) : r.excerpt ? (
+                            <p className="text-slate-400 text-sm mt-1 leading-relaxed">
+                              {r.excerpt}
+                            </p>
+                          ) : null}
+                          <span
+                            className={`inline-block mt-2 text-[11px] uppercase tracking-wide px-2 py-0.5 rounded border ${
+                              r.is_material || r.release_type === "financing"
+                                ? "border-gold-500/40 text-gold-300"
+                                : "border-slate-700 text-slate-400"
+                            }`}
+                          >
+                            {TYPE_LABELS[r.release_type] || TYPE_LABELS.other}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ol>
               </section>
             );

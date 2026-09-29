@@ -10,8 +10,8 @@ import {
 } from "@/components/guides/RelatedResources";
 
 export const metadata: Metadata = {
-  title:
-    "The Complete Guide to Junior Gold Mining Companies 2026 | Junior Gold Mining Intelligence",
+  // The root template appends the brand; a suffix here printed it twice.
+  title: "The Complete Guide to Junior Gold Mining Companies 2026",
   description:
     "Comprehensive guide to junior gold mining companies covering evaluation criteria, development stages, risks, investment strategies, and how to find the best junior gold stocks on TSXV and TSX exchanges.",
   keywords: [

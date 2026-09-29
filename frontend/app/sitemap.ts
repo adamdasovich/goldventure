@@ -17,6 +17,7 @@ import { termPageAnchors } from "@/lib/glossaryTermExtras";
 import { lastModifiedFor, safeLastModified } from "@/lib/routeLastModified";
 import { TOOLS } from "./investor-tools/tools";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { insiderPageIndexable } from "@/lib/insiderIndexing";
 
 const RESOLVED_API_BASE_URL =
   process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL;
@@ -92,7 +93,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   );
 
   // Insider profile pages: one per SEDI insider number with open-market
-  // filings, newest first (the API caps the feed).
+  // filings, newest first (the API caps the feed). Same bar as the page's own
+  // robots rule (lib/insiderIndexing.ts); `filings` stands in for `trades`
+  // only until the API that emits it is deployed.
   let insiders: { insider_number: string; last_date: string }[] = [];
   try {
     const response = await fetch(`${API_BASE_URL}/insiders/people/sitemap/?limit=2000`, {
@@ -100,7 +103,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     });
     if (response.ok) {
       const data = await response.json();
-      insiders = data.people || [];
+      insiders = (data.people || []).filter(
+        (p: { trades?: number; filings?: number }) =>
+          insiderPageIndexable(p.trades ?? p.filings),
+      );
     }
   } catch (error) {
     console.error("Failed to fetch insider people for sitemap:", error);
@@ -387,9 +393,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly",
       priority: 0.6,
     },
-    // Redirected into /guides/how-junior-mining-companies-raise-money on
-    // 2026-08-26 (three pages competed for the same query). A redirecting URL
-    // must not stay in the sitemap.
     {
       url: `${baseUrl}/financial-hub/subscription-agreements-guide`,
       lastModified: lastModifiedFor(
@@ -566,6 +569,30 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   } catch (error) {
     console.error("Failed to fetch financing roundups for sitemap:", error);
   }
+  // Weekly snapshot reports: 5,000-9,000 words each, the longest pages on the
+  // site, linked from /reports/weekly but never submitted until 2026-09-29.
+  let weeklyReports: { week_ending: string; generated_at: string | null }[] =
+    [];
+  try {
+    const res = await fetch(`${API_BASE_URL}/reports/weekly/`, {
+      next: { revalidate: 60 },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      weeklyReports = data.reports || [];
+    }
+  } catch (error) {
+    console.error("Failed to fetch weekly reports for sitemap:", error);
+  }
+  const weeklyReportRoutes: MetadataRoute.Sitemap = weeklyReports.map((r) => ({
+    url: `${baseUrl}/reports/weekly/${r.week_ending}`,
+    lastModified:
+      safeLastModified(r.generated_at) ??
+      safeLastModified(`${r.week_ending}T12:00:00Z`),
+    changeFrequency: "yearly" as const,
+    priority: 0.6,
+  }));
+
   const financingRoundupRoutes: MetadataRoute.Sitemap = [
     {
       url: `${baseUrl}/reports/financings`,
@@ -583,16 +610,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })),
   ];
 
+  // One entry per URL. The tool catalogue lists the /insiders board, which
+  // is also a static route, so /insiders was submitted twice.
+  const seen = new Set<string>();
   return [
     ...staticRoutes,
     ...commodityFacetRoutes,
     ...glossaryCategoryRoutes,
     ...glossaryTermRoutes,
     ...financingRoundupRoutes,
+    ...weeklyReportRoutes,
     ...companyRoutes,
     ...newsFeedRoutes,
     ...companyNewsRoutes,
     ...propertyRoutes,
     ...productRoutes,
-  ];
+  ].filter((entry) => !seen.has(entry.url) && !!seen.add(entry.url));
 }

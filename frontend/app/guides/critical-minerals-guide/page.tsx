@@ -4,7 +4,8 @@ import SiteNav from "@/components/SiteNav";
 import { RelatedResources, COMPANY_DATABASE, OPEN_FINANCINGS } from "@/components/guides/RelatedResources";
 
 export const metadata: Metadata = {
-  title: 'Critical Minerals Investment Guide 2026 | Lithium, Copper, Rare Earths | Junior Mining Intelligence',
+  // The root template appends the brand; a suffix here printed it twice.
+  title: 'Critical Minerals Investment Guide 2026: Lithium, Copper, Rare Earths',
   description: 'Comprehensive guide to investing in critical minerals including lithium, copper, rare earth elements, nickel, cobalt, graphite, and uranium. Learn about supply chains, demand drivers, and top junior mining companies.',
   keywords: [
     'critical minerals investment',
@@ -615,13 +616,13 @@ export default function CriticalMineralsGuide() {
                 </p>
                 <div className="flex flex-wrap gap-4 justify-center">
                   <a 
-                    href="/companies?commodity=lithium" 
+                    href="/companies/commodity/lithium" 
                     className="px-6 py-3 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-300 transition-colors"
                   >
                     Explore Lithium Companies
                   </a>
                   <a 
-                    href="/companies?commodity=copper" 
+                    href="/companies/commodity/copper" 
                     className="px-6 py-3 border border-gold-400 text-gold-400 font-semibold rounded-lg hover:bg-gold-400/10 transition-colors"
                   >
                     Explore Copper Companies

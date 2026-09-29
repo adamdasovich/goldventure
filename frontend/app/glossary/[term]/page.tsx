@@ -8,7 +8,11 @@ import {
   termAnchor,
   type GlossaryTerm,
 } from "@/lib/glossaryCategories";
-import { TERM_EXTRAS, termPageAnchors } from "@/lib/glossaryTermExtras";
+import {
+  TERM_EXTRAS,
+  hasTermPage,
+  termPageAnchors,
+} from "@/lib/glossaryTermExtras";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -46,8 +50,10 @@ type Props = { params: Promise<{ term: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { term: anchor } = await params;
+  // hasTermPage, not just an entry: an anchor with a one-line summary was
+  // rendering as an indexable page the sitemap (rightly) never submitted.
   const extra = TERM_EXTRAS[anchor];
-  if (!extra) return { title: "Not Found" };
+  if (!extra || !hasTermPage(anchor)) return { title: "Not Found" };
 
   const resolved = await resolve(anchor);
   if (!resolved) return { title: "Not Found" };
@@ -80,7 +86,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function GlossaryTermPage({ params }: Props) {
   const { term: anchor } = await params;
   const extra = TERM_EXTRAS[anchor];
-  if (!extra) notFound();
+  if (!extra || !hasTermPage(anchor)) notFound();
 
   const resolved = await resolve(anchor);
   if (!resolved) {
@@ -99,6 +105,15 @@ export default async function GlossaryTermPage({ params }: Props) {
   const seeAlso = (extra.seeAlso || [])
     .map((a) => all.find((t) => termAnchor(t.term) === a))
     .filter(Boolean) as GlossaryTerm[];
+
+  // A see-also term without its own page links to its entry on its category
+  // page, as the category and profile pages already do.
+  const seeAlsoHref = (t: GlossaryTerm) => {
+    const a = termAnchor(t.term);
+    if (hasTermPage(a)) return `/glossary/${a}`;
+    const c = GLOSSARY_CATEGORIES.find((g) => g.apiCategory === t.category);
+    return c ? `/glossary/category/${c.slug}#${a}` : "/glossary";
+  };
 
   // Other terms in the same category, for onward navigation.
   const siblings = all
@@ -228,7 +243,7 @@ export default async function GlossaryTermPage({ params }: Props) {
               {seeAlso.map((t) => (
                 <li key={t.id}>
                   <Link
-                    href={`/glossary/${termAnchor(t.term)}`}
+                    href={seeAlsoHref(t)}
                     className="text-gold-400 hover:underline font-medium"
                   >
                     {t.term}

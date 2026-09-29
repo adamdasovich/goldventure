@@ -3,7 +3,8 @@ import Link from "next/link";
 import SiteNav from "@/components/SiteNav";
 
 export const metadata: Metadata = {
-  title: "Mining Investment Guides | Junior Mining Intelligence",
+  // The root template appends the brand; spelling it here printed it twice.
+  title: "Mining Investment Guides",
   description:
     "Comprehensive guides for investing in junior mining companies. Learn about gold mining stocks, critical minerals, NI 43-101 reports, and exploration company analysis.",
   keywords: [
