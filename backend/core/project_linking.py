@@ -36,24 +36,38 @@ Rules, in order:
      are not ambiguous: the row spelled as written (accents included) wins,
      then a stem match over a core-only one, then the lowest id.
 
+  6. A project also matches on its `Project.aliases` (b105): "El Domo" is
+     Curipamba, "IBW" is Iberian Belt West. An alias goes through rules 1-5
+     exactly like the name, except that a curated alias of three characters
+     counts ("IBW"; a name needs four), because someone wrote it down for
+     this company on purpose.
+
 The only live consumer of the link is a label on the public weekly report,
 and a missing label is invisible while a wrong one is a published error, so
 every doubtful case returns None.
 
-Pure functions; no database access. Used at storage time by
-`mcp_servers/news_release_storage.py` and the two scrape paths in
-`core/tasks.py`, and in bulk by `manage.py link_release_projects`. Rule 3
-needs `company_name` and rule 4's summary step needs `release_type`; a caller
-that omits them gets no company guard and no summary matching — so a caller
-without `company_name` still writes "Gunnison Copper Reports Q2" links.
+Pure functions with one exception: rows passed as (id, name) have their
+aliases looked up in a process-wide map of the few aliased projects, loaded
+at most every ALIAS_CACHE_SECONDS and dropped whenever a Project is saved in
+this process. The callers (`mcp_servers/news_release_storage.py`, the two
+scrape paths in `core/tasks.py`, `manage.py link_release_projects`) build
+their rows as values_list('id', 'name'); the lookup lets aliases apply there
+without each caller changing. Rows passed as (id, name, aliases) skip it.
+Rule 3 needs `company_name` and rule 4's summary step needs `release_type`; a
+caller that omits them gets no company guard and no summary matching — so a
+caller without `company_name` still writes "Gunnison Copper Reports Q2" links.
 """
 
 from __future__ import annotations
 
 import functools
+import logging
 import re
+import time
 import unicodedata
 from typing import Iterable
+
+logger = logging.getLogger(__name__)
 
 _GENERIC_TAIL = re.compile(
     r"\s+(project|property|properties|mine|deposit|claims?|prospect|projects?)$",
@@ -152,6 +166,88 @@ def _variants(name: str) -> tuple[tuple[str, bool], ...]:
     return tuple(out)
 
 
+MIN_ALIAS_LEN = 3
+
+
+@functools.lru_cache(maxsize=4096)
+def _alias_variants(alias: str) -> tuple[tuple[str, bool], ...]:
+    """Rule 6: an alias's variants, as for a name, plus a bare 3-character
+    alias ("IBW"), which the name rules drop as too short."""
+    out = _variants(alias)
+    if out:
+        return out
+    folded = re.sub(r'\s+', ' ', _fold(alias)).strip()
+    if (len(folded) >= MIN_ALIAS_LEN and folded not in _GENERIC_STEMS
+            and folded not in _REGION_STEMS):
+        return ((folded, True),)
+    return ()
+
+
+# ---------------------------------------------------------------------------
+# Stored aliases (rule 6)
+# ---------------------------------------------------------------------------
+
+# Aliases are few (a dozen rows when b105 was written) and change only through
+# upsert_project_rows, so one query every five minutes per process covers the
+# nightly link_release_projects run over thousands of releases at no cost; a
+# Celery worker sees a new alias within five minutes.
+ALIAS_CACHE_SECONDS = 300
+_alias_cache: dict = {'loaded_at': None, 'rows': {}}
+
+
+def clear_alias_cache(**_kwargs) -> None:
+    """Forget the loaded aliases; the next lookup reads them again."""
+    _alias_cache['loaded_at'] = None
+    _alias_cache['rows'] = {}
+
+
+def aliased_projects() -> dict[int, tuple[int, str, tuple[str, ...]]]:
+    """{project_id: (company_id, name, aliases)} for every project with aliases.
+
+    A failed read returns {} and is not cached, so matching degrades to names
+    only rather than failing a release's storage.
+    """
+    loaded_at = _alias_cache['loaded_at']
+    if loaded_at is not None and time.monotonic() - loaded_at < ALIAS_CACHE_SECONDS:
+        return _alias_cache['rows']
+    try:
+        from core.models import Project
+        rows = {}
+        for pid, cid, name, aliases in (Project.objects.exclude(aliases=[])
+                                        .values_list('id', 'company_id', 'name', 'aliases')):
+            cleaned = tuple(a.strip() for a in (aliases or []) if isinstance(a, str) and a.strip())
+            if cleaned:
+                rows[pid] = (cid, name, cleaned)
+    except Exception as exc:  # no database (a SimpleTestCase), or it is down
+        logger.debug("project aliases unavailable: %s", exc)
+        return {}
+    _alias_cache['rows'] = rows
+    _alias_cache['loaded_at'] = time.monotonic()
+    return rows
+
+
+def aliases_by_name(company_id) -> dict[str, tuple[str, ...]]:
+    """{project name: aliases} for one company's aliased projects."""
+    return {name: aliases for cid, name, aliases in aliased_projects().values()
+            if cid == company_id}
+
+
+def _connect_cache_invalidation() -> None:
+    # A save in this process (upsert_project_rows, the admin, a test) is seen
+    # at once; other processes wait out ALIAS_CACHE_SECONDS.
+    from django.db.models.signals import post_delete, post_save
+    post_save.connect(clear_alias_cache, sender='core.Project',
+                      dispatch_uid='project_linking_alias_cache_save')
+    post_delete.connect(clear_alias_cache, sender='core.Project',
+                        dispatch_uid='project_linking_alias_cache_delete')
+
+
+try:
+    _connect_cache_invalidation()
+except Exception:  # Django not configured: pure use, no stored aliases
+    pass
+
+
 @functools.lru_cache(maxsize=8192)
 def _pattern(variant: str, explicit: bool) -> re.Pattern:
     body = r'(?<![a-z0-9])' + re.escape(variant)
@@ -247,14 +343,26 @@ def match_project(
     release_type: str | None = None,
 ) -> int | None:
     """
-    projects: iterable of (project_id, project_name) for ONE company.
+    projects: iterable of (project_id, project_name) or (project_id,
+    project_name, aliases) for ONE company; a 2-tuple's aliases come from
+    aliased_projects() (rule 6).
     company_name: that company's name (rule 3). release_type: the release's
     type; the summary is consulted only for TECHNICAL_RELEASE_TYPES (rule 4).
     Returns the id of the project the release is about, or None.
     """
     candidates = []
-    for pid, name in projects:
+    stored = None
+    for row in projects:
+        pid, name = row[0], row[1]
+        if len(row) > 2:
+            aliases = tuple(a for a in (row[2] or ()) if isinstance(a, str))
+        else:
+            if stored is None:
+                stored = aliased_projects()
+            aliases = stored[pid][2] if pid in stored else ()
         variants = _variants(name or '')
+        for alias in aliases:
+            variants += tuple(v for v in _alias_variants(alias) if v not in variants)
         if variants:
             candidates.append((pid, name, variants))
     if not candidates:

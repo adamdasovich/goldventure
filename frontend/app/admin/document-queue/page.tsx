@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 
@@ -32,6 +33,73 @@ interface QueueJob {
   created_by: string | null;
   source_flag: SourceFlag | null;
   document: { id: number; title: string; document_type: string } | null;
+}
+
+// One entry of a report flag's ranked shortlist. The jev_* keys are written by
+// core/report_decisions.annotate() on the candidate Jev picked when the regex
+// gates blocked every candidate; jev_verdict says why it was not queued.
+interface HuntCandidate {
+  url: string;
+  text?: string;
+  size_mb?: number | null;
+  jev_pick?: boolean;
+  jev_confidence?: number;
+  jev_verdict?: string;
+}
+
+// The fields this page reads from GET /news-flags-reports/?status=pending.
+interface PendingReportFlag {
+  id: number;
+  company_name: string;
+  news_title: string;
+  news_url: string;
+  news_date: string | null;
+  project_name: string;
+  hunt_status: string;
+  last_hunt_at: string | null;
+  candidates: HuntCandidate[];
+}
+
+interface JevPickRow {
+  flag: PendingReportFlag;
+  pick: HuntCandidate;
+  rank: number;
+}
+
+// Flags left 'found' whose shortlist carries a Jev pick: it chose a document
+// but a gate, the confidence threshold or an existing-job check held it back.
+// Elemes #117 (0.98, held only by the held-for-size gate) is the kind of row
+// this exists for; until now the pick was visible only through the API.
+function jevPickRows(flags: PendingReportFlag[]): JevPickRow[] {
+  const rows: JevPickRow[] = [];
+  for (const flag of flags) {
+    if (flag.hunt_status !== "found") continue;
+    const candidates = flag.candidates || [];
+    const index = candidates.findIndex((c) => c.jev_pick);
+    if (index >= 0)
+      rows.push({ flag, pick: candidates[index], rank: index + 1 });
+  }
+  return rows;
+}
+
+// annotate() writes "<verdict>: <reasons>" ('blocked: dated 2025-08, ...',
+// 'low confidence: confidence 0.55 < 0.70', 'passed the gates, not queued:
+// existing job ...'), or just 'queued'. A found flag reading 'queued' had its
+// job cancelled by a reviewer, which returns the flag with its shortlist.
+function splitVerdict(verdict: string | undefined): {
+  kind: string;
+  reason: string;
+} {
+  if (!verdict) return { kind: "no verdict", reason: "" };
+  if (verdict === "queued")
+    return {
+      kind: "queued, then cancelled",
+      reason: "A reviewer cancelled the job; the flag is back in review.",
+    };
+  const at = verdict.indexOf(": ");
+  return at < 0
+    ? { kind: verdict, reason: "" }
+    : { kind: verdict.slice(0, at), reason: verdict.slice(at + 2) };
 }
 
 const SOURCE_TABS: { value: string; label: string; hint: string }[] = [
@@ -104,6 +172,10 @@ export default function DocumentQueuePage() {
   const [cancelReason, setCancelReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [jevPicks, setJevPicks] = useState<JevPickRow[]>([]);
+
+  // Report-flag picks belong to the technical-report views only.
+  const showJevPicks = source === "technical" || source === "flags";
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
   const authHeader = () => ({
@@ -121,7 +193,7 @@ export default function DocumentQueuePage() {
     try {
       setLoading(true);
       setError(null);
-      const [jobsRes, countsRes] = await Promise.all([
+      const [jobsRes, countsRes, flagsRes] = await Promise.all([
         fetch(
           `${apiBase}/document-queue/?status=${statusFilter}&source=${source}`,
           { headers: authHeader() },
@@ -129,10 +201,20 @@ export default function DocumentQueuePage() {
         fetch(`${apiBase}/document-queue/counts/?source=${source}`, {
           headers: authHeader(),
         }),
+        // Pending report flags carry their shortlist (about 77KB for the 50
+        // pending on 2026-09-29). A failure here must not hide the queue.
+        showJevPicks
+          ? fetch(`${apiBase}/news-flags-reports/?status=pending`, {
+              headers: authHeader(),
+            }).catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (!jobsRes.ok) throw new Error("Failed to load the document queue");
       setJobs(await jobsRes.json());
       if (countsRes.ok) setCounts(await countsRes.json());
+      const flags: PendingReportFlag[] =
+        flagsRes && flagsRes.ok ? await flagsRes.json().catch(() => []) : [];
+      setJevPicks(Array.isArray(flags) ? jevPickRows(flags) : []);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -277,6 +359,97 @@ export default function DocumentQueuePage() {
         <div className="text-center py-12">
           <div className="animate-spin w-8 h-8 border-2 border-gold-500 border-t-transparent rounded-full mx-auto" />
         </div>
+      )}
+
+      {!loading && !error && showJevPicks && jevPicks.length > 0 && (
+        <section className="mb-8">
+          <h2 className="text-lg font-semibold text-slate-100 mb-1">
+            Jev picks held for review ({jevPicks.length})
+          </h2>
+          <p className="text-xs text-slate-500 mb-3 max-w-3xl">
+            Flags the report hunt left for a person although Jev chose a
+            document: the pick fell below the confidence threshold, failed a
+            gate, or matched a job another flag holds. Submit or dismiss them on
+            the{" "}
+            <Link
+              href="/admin/news-flags-reports"
+              className="text-gold-400 hover:text-gold-300"
+            >
+              report flags page
+            </Link>
+            .
+          </p>
+          <div className="space-y-3">
+            {jevPicks.map(({ flag, pick, rank }) => {
+              const verdict = splitVerdict(pick.jev_verdict);
+              return (
+                <div
+                  key={flag.id}
+                  className="bg-slate-800/50 border border-slate-700 rounded-lg p-4"
+                >
+                  <div className="flex items-center gap-3 flex-wrap mb-1">
+                    <span className="text-slate-100 font-semibold">
+                      {flag.company_name}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      Flag #{flag.id}
+                    </span>
+                    {flag.news_date && (
+                      <span className="text-xs text-slate-500">
+                        {new Date(flag.news_date).toLocaleDateString()}
+                      </span>
+                    )}
+                  </div>
+                  <a
+                    href={flag.news_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-sm text-slate-300 hover:text-slate-100 break-words mb-3"
+                  >
+                    {flag.news_title}
+                  </a>
+                  <div className="bg-slate-900/50 border border-slate-700 rounded p-3">
+                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                      <span className="px-2 py-0.5 rounded text-xs bg-purple-500/20 text-purple-300">
+                        Jev pick
+                      </span>
+                      {typeof pick.jev_confidence === "number" && (
+                        <span className="text-xs text-slate-300">
+                          confidence {pick.jev_confidence.toFixed(2)}
+                        </span>
+                      )}
+                      <span className="text-xs text-slate-500">
+                        candidate {rank} of {flag.candidates.length}
+                      </span>
+                      {pick.size_mb ? (
+                        <span className="text-xs text-slate-500">
+                          {pick.size_mb.toFixed(1)} MB
+                        </span>
+                      ) : null}
+                    </div>
+                    <a
+                      href={pick.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-gold-400 hover:text-gold-300 break-all"
+                    >
+                      {fileName(pick.url)}
+                    </a>
+                    <p className="text-xs mt-2 break-words">
+                      <span className="text-amber-300">{verdict.kind}</span>
+                      {verdict.reason && (
+                        <span className="text-slate-400">
+                          {": "}
+                          {verdict.reason}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {!loading && !error && jobs.length === 0 && (

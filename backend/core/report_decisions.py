@@ -280,12 +280,50 @@ def size_failure(candidate: Dict) -> str:
     return ''
 
 
+def gates_passed(candidate: Dict, target, confidence: float, held_self: bool,
+                 sized_here: bool) -> List[str]:
+    """
+    The gates a queued pick cleared, in gate_failures' order, for the hunt's
+    morning digest. The c17 audit does not revert a genuine report tied to the
+    wrong event, so the digest is where a person sees why each Jev pick went
+    through (c06 review, 2026-09-28).
+    """
+    from mcp_servers.report_hunter import (CATEGORY_FILED, MIN_AUTO_QUEUE_SIZE_MB,
+                                           VINTAGE_SLACK_DAYS)
+    newest = (candidate.get('newest_date') or '')[:10]
+    # The hunter's own wording is 'dated %Y-%m'. A bare year in a filename is
+    # stored as Dec 31 of that year ('...-Report-2026.pdf' -> 2026-12-31), so
+    # it is shown as the year alone rather than a date nobody wrote.
+    if newest.endswith('-12-31'):
+        newest = newest[:4]
+    elif newest:
+        newest = newest[:7]
+    linked = _from_announcement(candidate, target.news_url)
+    passed = [f'confidence {confidence:.2f} >= {min_confidence():.2f}',
+              'not a URL a reviewer cancelled',
+              'does not read as a news release, presentation or financial file',
+              f"vintage: {f'dated {newest}' if newest else 'undated'}, not older than the release"]
+    if target.category == CATEGORY_FILED:
+        passed.append('filed release: ' + ('linked from the release' if linked else
+                                           f'dated {newest}, no earlier than {VINTAGE_SLACK_DAYS} '
+                                           f'days before it'))
+    elif target.release_date:
+        passed.append('results rule: ' + ('linked from the release' if linked else
+                                          f'states {newest[:4]}, not before {target.release_date.year}'))
+    passed.append('the candidate the regex walk held for its size' if held_self
+                  else 'no other candidate held for its size')
+    passed.append(f"size {candidate.get('size_mb', 0):.1f}MB >= {MIN_AUTO_QUEUE_SIZE_MB}MB"
+                  + (' (sized by the hunt)' if sized_here else ''))
+    return passed
+
+
 @dataclass
 class PickDecision:
     candidate: Optional[Dict]           # the candidate to queue, or None
     pick: Optional[ReportPick]
     verdict: str                        # 'queue', 'none', 'low confidence', 'blocked', 'no answer'
     reasons: List[str] = field(default_factory=list)
+    passed: List[str] = field(default_factory=list)  # set on 'queue': gates_passed()
 
     @property
     def queue(self) -> bool:
@@ -321,6 +359,7 @@ def decide(pick: Optional[ReportPick], candidates: List[Dict], target, rejected_
                         f'so the regex route left the choice to a person')
     if failures:
         return PickDecision(None, pick, 'blocked', failures)
+    sized_here = False
     if not cand.get('size_mb') and size_lookup is not None:
         size = size_lookup(cand.get('url', ''))
         if size:
@@ -329,10 +368,12 @@ def decide(pick: Optional[ReportPick], candidates: List[Dict], target, rejected_
             refreshed = score_candidate(cand, target)
             cand['score'] = refreshed['score']
             cand['score_reasons'] = refreshed['score_reasons']
+            sized_here = True
     failure = size_failure(cand)
     if failure:
         return PickDecision(None, pick, 'blocked', [failure])
-    return PickDecision(cand, pick, 'queue')
+    return PickDecision(cand, pick, 'queue',
+                        passed=gates_passed(cand, target, pick.confidence, held is cand, sized_here))
 
 
 def job_conflict(job, flag) -> str:

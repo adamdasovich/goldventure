@@ -488,7 +488,85 @@ def _is_place_mention(text: str, match) -> bool:
     return bool(re.search(r',\s*$', preceding) and re.match(r'\s*(?:,|$)', following))
 
 
-def match_project(title: str, project_names: List[str], company_name: str = '') -> str:
+def _identifying_key(normalized: str, company_collapsed: str) -> str:
+    """The separator-collapsed key of a normalized name, or '' when it
+    identifies nothing: too short, generic, or inside the company's name."""
+    key = _collapse(normalized)
+    if len(key) < 2:
+        return ''
+    # A commodity or generic noun is not an identifier. See
+    # _GENERIC_PROJECT_NAMES.
+    if key in _GENERIC_PROJECT_NAMES:
+        return ''
+    # A project whose name is inside the company's name identifies nothing.
+    if company_collapsed and (
+            re.search(r'(?<![a-z0-9])' + re.escape(key) + r'(?![a-z0-9])', company_collapsed)
+            if len(key) < 4 else key in company_collapsed):
+        return ''
+    return key
+
+
+def _title_mentions(key: str, title_folded: str, min_bare_len: int = 4) -> bool:
+    pattern = (r'(?<![a-z0-9])' + r'[^a-z0-9]+'.join(re.escape(t) for t in key.split())
+               + r'(?![a-z0-9])')
+    for m in re.finditer(pattern, title_folded):
+        if len(key) < min_bare_len:
+            # Names under 4 characters match too much on their own, so they
+            # count only when the headline uses them as a project: "PAK
+            # Lithium Project", "JD Project", "Oko Gold Project". Skipping
+            # them outright left those flags with no project at all.
+            if not _PROJECT_WORD_AHEAD.match(title_folded[m.end():]):
+                continue
+        elif _is_place_mention(title_folded, m):
+            continue
+        return True
+    return False
+
+
+# A stored alias is curated for this one company, so three characters stand
+# alone ("IBW" for Iberian Belt West: "Emerita Reports Latest Drill Results
+# From IBW"); a stored name needs four, or a project word after it.
+MIN_BARE_ALIAS_LEN = 3
+
+
+def _match_project_name(title: str, project_names: List[str], company_name: str = '',
+                        aliases: Optional[Dict[str, List[str]]] = None):
+    """(normalized project name, stored name it came from) of the best match,
+    or ('', ''). See match_project."""
+    if not title:
+        return '', ''
+    # Accent-folded, punctuation kept (the place check reads commas). Words
+    # are matched across any run of separators, so a project stored as "Loki
+    # Flake" still matches a title writing it "Loki-Flake", and 'são jorge'
+    # matches "Sao Jorge".
+    title_folded = _fold(title)
+    company_collapsed = _collapse(company_name)
+    aliases = aliases or {}
+
+    best, best_raw, best_len = '', '', 0
+    for raw in project_names:
+        normalized = normalize_project_name(raw)
+        canonical_key = _identifying_key(normalized, company_collapsed)
+        names = [(normalized, canonical_key, 4)]
+        for alias in aliases.get(raw, ()):
+            alias_norm = normalize_project_name(alias)
+            names.append((alias_norm, _identifying_key(alias_norm, company_collapsed),
+                          MIN_BARE_ALIAS_LEN))
+        for text, key, min_bare_len in names:
+            if not key or not _title_mentions(key, title_folded, min_bare_len):
+                continue
+            if len(text) > best_len:
+                # The stored name is what the flag records, so an alias match
+                # reports the project ("El Domo" -> 'curipamba'), unless the
+                # name itself identifies nothing.
+                best = normalized if canonical_key else text
+                best_raw, best_len = raw, len(text)
+            break
+    return best, best_raw
+
+
+def match_project(title: str, project_names: List[str], company_name: str = '',
+                  aliases: Optional[Dict[str, List[str]]] = None) -> str:
     """
     Find which of the company's known projects a release refers to.
 
@@ -502,47 +580,26 @@ def match_project(title: str, project_names: List[str], company_name: str = '') 
     the "Prince" property, so those names appear in every release the company
     issues and identify nothing. Matching them would attach a project to
     releases that never mentioned one and then score candidates against it.
-    """
-    if not title:
-        return ''
-    # Accent-folded, punctuation kept (the place check reads commas). Words
-    # are matched across any run of separators, so a project stored as "Loki
-    # Flake" still matches a title writing it "Loki-Flake", and 'são jorge'
-    # matches "Sao Jorge".
-    title_folded = _fold(title)
-    company_collapsed = _collapse(company_name)
 
-    best = ''
-    for raw in project_names:
-        normalized = normalize_project_name(raw)
-        key = _collapse(normalized)
-        if len(key) < 2:
-            continue
-        # A commodity or generic noun is not an identifier. See
-        # _GENERIC_PROJECT_NAMES.
-        if key in _GENERIC_PROJECT_NAMES:
-            continue
-        # A project whose name is inside the company's name identifies nothing.
-        if company_collapsed and (
-                re.search(r'(?<![a-z0-9])' + re.escape(key) + r'(?![a-z0-9])', company_collapsed)
-                if len(key) < 4 else key in company_collapsed):
-            continue
-        pattern = (r'(?<![a-z0-9])' + r'[^a-z0-9]+'.join(re.escape(t) for t in key.split())
-                   + r'(?![a-z0-9])')
-        for m in re.finditer(pattern, title_folded):
-            if len(key) < 4:
-                # Names under 4 characters match too much on their own, so they
-                # count only when the headline uses them as a project: "PAK
-                # Lithium Project", "JD Project", "Oko Gold Project". Skipping
-                # them outright left those flags with no project at all.
-                if not _PROJECT_WORD_AHEAD.match(title_folded[m.end():]):
-                    continue
-            elif _is_place_mention(title_folded, m):
-                continue
-            if len(normalized) > len(best):
-                best = normalized
-            break
-    return best
+    `aliases` maps a stored project name to its Project.aliases (b105): the
+    headline "Salazar Resources Reports El Domo after-Tax NPV" names no stored
+    project of Salazar's until "El Domo" is an alias of Curipamba. An alias
+    match returns the project's own normalized name.
+    """
+    return _match_project_name(title, project_names, company_name, aliases)[0]
+
+
+def _stored_aliases(company_id, project_names: List[str]) -> Dict[str, tuple]:
+    """Project.aliases of the named projects of one company, from the cached
+    map in core.project_linking; {} without a database."""
+    if company_id is None:
+        return {}
+    try:
+        from core.project_linking import aliases_by_name
+        wanted = set(project_names)
+        return {name: al for name, al in aliases_by_name(company_id).items() if name in wanted}
+    except Exception:
+        return {}
 
 
 # --------------------------------------------------------------------------
@@ -563,12 +620,34 @@ class HuntTarget:
     company_name: str
     company_website: str
     candidates: List[Dict] = field(default_factory=list)
+    # The matched project's other names (its stored name when `project` came
+    # from an alias, and its Project.aliases), which score_candidate accepts
+    # as the project too: Banyan's AurMac report is
+    # 'BANAUR08E_NI-43-101-Technical-Report-2026.06.26.pdf'.
+    project_aliases: List[str] = field(default_factory=list)
 
 
-def build_target(flag, project_names: List[str]) -> HuntTarget:
-    """Derive a search target from a NewsReportFlag."""
+def build_target(flag, project_names: List[str],
+                 aliases: Optional[Dict[str, List[str]]] = None) -> HuntTarget:
+    """Derive a search target from a NewsReportFlag.
+
+    `aliases` ({stored name: Project.aliases}) defaults to the stored aliases
+    of `project_names` at the flag's company.
+    """
     news = flag.news_release
     title = news.title or ''
+    company_name = news.company.name
+    if aliases is None:
+        aliases = _stored_aliases(getattr(news, 'company_id', None), project_names)
+    project, raw = _match_project_name(title, project_names, company_name, aliases)
+    others = []
+    if raw:
+        company_collapsed = _collapse(company_name)
+        for text in [normalize_project_name(raw)] + [normalize_project_name(a)
+                                                     for a in aliases.get(raw, ())]:
+            if (text and text != project and text not in others
+                    and _identifying_key(text, company_collapsed)):
+                others.append(text)
     return HuntTarget(
         flag_id=flag.id,
         title=title,
@@ -576,9 +655,10 @@ def build_target(flag, project_names: List[str]) -> HuntTarget:
         release_date=news.release_date,
         category=classify_release(title),
         report_type=detect_report_type(title),
-        project=match_project(title, project_names, news.company.name),
-        company_name=news.company.name,
+        project=project,
+        company_name=company_name,
         company_website=news.company.website or '',
+        project_aliases=others,
     )
 
 
@@ -851,6 +931,46 @@ def canonical_document_url(url: str) -> str:
         return url
 
 
+# Rows fetched per variant lookup. One document has had at most two variant
+# jobs (Cuprita); the cap only bounds a pathological prefix match.
+_VARIANT_LOOKUP_ROWS = 50
+
+
+def find_variant_job(url: str):
+    """
+    The DocumentProcessingJob holding this document under a cache-buster
+    variant of its URL, when no job holds it under the URL itself; else None.
+
+    Jobs made before the hunt keyed them canonically keep their raw URL: 97
+    completed jobs on 2026-09-29, 91 of them '?v=...' (the rest bare tokens
+    like '?100fyq', which canonical_document_url re-encodes as '?100fyq=').
+    The hunt's get_or_create on the canonical URL misses those rows and
+    ingests the document again: Goldstrike's SLR report (flag #119) is on file
+    only as job 4363, '...TechRpt_Rev0.pdf?v=090508'. When a job exists under
+    the exact URL this returns None, so get_or_create finds that row as it
+    always has; new jobs are still keyed on the canonical URL.
+
+    Among several variants (the Cuprita 43-101 was ingested as ?v=090508 and
+    ?v=010903) a failed or cancelled one is taken last, then the newest: it
+    holds what the path served most recently, and the hunt's age check
+    (_report_job_conflict) still refuses it if it predates the release.
+    """
+    canonical = canonical_document_url(url)
+    if not canonical:
+        return None
+    from core.models import DocumentProcessingJob
+
+    if DocumentProcessingJob.objects.filter(url=canonical).exists():
+        return None
+    base = canonical.split('?', 1)[0]
+    rows = [job for job in DocumentProcessingJob.objects.filter(url__startswith=base)
+                                                        .order_by('-id')[:_VARIANT_LOOKUP_ROWS]
+            if canonical_document_url(job.url) == canonical]
+    if not rows:
+        return None
+    return min(rows, key=lambda job: (job.status in ('failed', 'cancelled'), -job.id))
+
+
 def extract_candidates(html: str, base_url: str) -> List[Dict]:
     """
     Pull document links out of a page.
@@ -961,13 +1081,25 @@ def score_candidate(candidate: Dict, target: HuntTarget) -> Dict:
     # ('pak', 'jd') must stand as a word — as a substring it is in 'package'.
     project_key = _collapse(target.project)
     haystack_folded = _collapse(haystack)
-    if project_key and (
-            re.search(r'(?<![a-z0-9])' + re.escape(project_key) + r'(?![a-z0-9])',
-                      haystack_folded)
-            if len(project_key) < 4 else project_key in haystack_folded):
+
+    def _mentions(key: str) -> bool:
+        return bool(key) and bool(
+            re.search(r'(?<![a-z0-9])' + re.escape(key) + r'(?![a-z0-9])', haystack_folded)
+            if len(key) < 4 else key in haystack_folded)
+
+    # The project's other names count as the project (b105): a document
+    # titled for the El Domo deposit is Curipamba's report.
+    alias_hit = None
+    if project_key and not _mentions(project_key):
+        alias_hit = next((a for a in getattr(target, 'project_aliases', None) or ()
+                          if _mentions(_collapse(a))), None)
+    if project_key and (alias_hit is not None or _mentions(project_key)):
         score += 40
         project_matched = True
-        reasons.append(f"project '{target.project}' matches (+40)")
+        if alias_hit is None:
+            reasons.append(f"project '{target.project}' matches (+40)")
+        else:
+            reasons.append(f"project '{target.project}' matches as '{alias_hit}' (+40)")
     elif target.project:
         # Partial match on the distinctive first token.
         first = project_key.split()[0] if project_key else ''

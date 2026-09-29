@@ -29,6 +29,28 @@ RELEASE_TYPE_WEIGHTS: dict[str, float] = {
     'other': 0.20,
 }
 
+
+def release_weight(release: dict[str, Any]) -> float:
+    """
+    Catalyst weight of one release row.
+
+    A row classified by core/release_type_decisions.py (release_type_source
+    set, from 2026-09-29) keeps the program's type for a drill start or plan
+    and says "not a result" only through is_material=False; about 20 of 80
+    random recent releases were plans. Such a row gets the corporate weight,
+    not the 0.85 of a drill result. Rows stored before then, and rows that
+    carry neither key, are weighted by type exactly as before.
+
+    The weekly report does not reach the first branch today:
+    weekly_industry.get_material_releases selects is_material=True rows only
+    and passes neither key, so a c01 plan never becomes a catalyst there. The
+    rule is here so that stays true if that input ever widens.
+    """
+    if release.get('release_type_source') and release.get('is_material') is False:
+        return RELEASE_TYPE_WEIGHTS['corporate']
+    return RELEASE_TYPE_WEIGHTS.get(release.get('release_type'), 0.20)
+
+
 TECHNICAL_REPORT_WEIGHT = 1.00  # Document of type ni43101 in window
 FINANCING_CLOSED_WEIGHT = 0.80  # Financing record in window (independent of release)
 
@@ -125,7 +147,7 @@ def _best_event_for_company(
     best_event: dict[str, Any] | None = None
 
     for release in releases_by_company.get(company_id, []):
-        w = RELEASE_TYPE_WEIGHTS.get(release.get('release_type'), 0.20)
+        w = release_weight(release)
         if w > best_weight:
             best_weight = w
             best_event = {

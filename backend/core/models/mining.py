@@ -105,6 +105,16 @@ class Project(models.Model):
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='projects')
     name = models.CharField(max_length=200)
+    # Other names the project goes by in headlines and report filenames: "El
+    # Domo" for Curipamba, "IBW" for Iberian Belt West, "BANAUR" in Banyan's
+    # AurMac report filename, "Loki" for the Loki Flake Graphite Deposit. On
+    # 2026-09-28, 54 huntable report flags matched no project, several of
+    # them only for want of one of these. Read by core/project_linking and the
+    # report hunter's project match; written by manage.py upsert_project_rows.
+    aliases = models.JSONField(
+        default=list, blank=True,
+        help_text='Alternative names (JSON list of strings) matched like the project name',
+    )
     project_stage = models.CharField(max_length=30, choices=PROJECT_STAGES)
     primary_commodity = models.CharField(max_length=20, choices=COMMODITY_TYPES)
 

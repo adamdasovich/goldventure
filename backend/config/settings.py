@@ -817,17 +817,44 @@ CELERY_BEAT_SCHEDULE = {
     # Date documents the GPU worker ingested with document_date NULL. Runs ten
     # minutes before the Chroma reconcile so a document is dated before its
     # chunks are indexed, and is a no-op when nothing is undated.
-    # Embed news published in the last week that has no vectors yet. Runs
-    # at 3 AM ET, clear of the 7 AM scrape, because embedding an item means
-    # fetching its article - neither scraper stores the body. Bounded to 40
-    # companies a run: process_company_news_isolated allows each 180s, so 15
-    # is the most that fits inside this task's own 3540s soft limit. A
-    # normal day brings ~20 new releases across ~15 companies, so that is
-    # also roughly steady state; a backlog drains over several nights.
+    # Embed news from the last two weeks that has no vectors yet. Runs at
+    # 3 AM ET, clear of the 7 AM scrape, because embedding an item means
+    # fetching its article - neither scraper stores the body, and this is
+    # the only thing that fills NewsRelease.full_text for new releases.
+    #
+    # Sized on production 2026-09-29 (b156). At 15 companies over 7 days it
+    # fell behind: ~21 releases a day arrive from ~20 companies, and 147
+    # companies (217 releases) had unembedded news from the last 14 days, so
+    # a release whose company was not drawn in time aged out with no body.
+    # The eleven runs 2026-09-18..29 took 184-499 s for 15 companies (median
+    # ~16 s, worst 33 s a company; the 180 s is only the subprocess ceiling).
+    #   - max_companies 70: at the worst night's pace plus ~5 s for the
+    #     extra item a backlogged company carries, 70 x 38 s is ~44 min,
+    #     inside this task's 3540 s soft limit; a typical night ~25 min.
+    #     With 70 of 150-170 pending companies drawn at random a night, about
+    #     98% of them are tried within a week, and a release gets several
+    #     tries before it leaves the window.
+    #     70 is a target, not the bound: 70 x the 180 s subprocess timeout
+    #     would be 3.5 h. The task's time budget (NEWS_EMBED_* in
+    #     core/tasks.py) starts a company only while its 180 s plus a 120 s
+    #     reserve fits in the soft limit, so a night where every company
+    #     times out stops after ~19 and leaves the rest to the next draw.
+    #   - days 14: everything since the last full backfill (2026-09-15).
+    #     Wider buys nothing: that backfill's re-run retried 3,543 older
+    #     unembedded items and got text for 7, so they are dead links.
+    #   - Memory is unchanged: companies run one at a time in one subprocess
+    #     (torch + voyage, ~1-1.3 GB), the same peak as at 15, only held
+    #     longer. The budget starts no company after ~03:54, so the last
+    #     subprocess has ended by ~03:57 and none is left running - a hard
+    #     kill would orphan it - when the 04:00 / 04:05 hunts start browsers
+    #     in the same celery-scrape cgroup (MemoryMax 4800M). 9.0 of 16 GB
+    #     was available at 06:05.
+    #   - Each release that gains a body is summarised at 4:30 (~$0.0085 at
+    #     batch pricing), so the first nights add roughly $2.
     'embed-recent-news-daily': {
         'task': 'core.tasks.embed_recent_news_for_rag_task',
         'schedule': crontab(hour=3, minute=0),  # 3 AM ET
-        'kwargs': {'days': 7, 'max_companies': 15, 'limit_per_company': 10},
+        'kwargs': {'days': 14, 'max_companies': 70, 'limit_per_company': 10},
     },
 
     # AI summaries for releases whose body the 3 AM task just fetched. Submit

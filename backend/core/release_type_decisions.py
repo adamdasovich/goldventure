@@ -44,12 +44,37 @@ back to the keywords (5 at 0.70). The 0.73 one is arguable: "Kuya Silver
 Advances Resource Definition ... with Multiple Shallow Intercepts",
 resource_update against a drill_results label.
 
-Taxonomy defaults the owner may change (they live only in the rubric text
-below): government grants and other non-dilutive funding are corporate;
-program starts, plans and commencements keep the program's type with a low
-reports_result, so they are not material; production and quarterly operating
-results are corporate; year-in-review recaps are corporate; a headline with
-several events is typed by the event it leads with.
+Taxonomy (it lives only in the rubric text below). The owner accepted these
+defaults on 2026-09-29: program starts, plans and commencements keep the
+program's type with a low reports_result, so they are not material;
+production and quarterly operating results are corporate; year-in-review
+recaps are corporate; a headline with several events is typed by the event it
+leads with. The owner also ruled on four boundaries the same day:
+    a technical report announced as FILED reports a result, so it is material
+    government loans, funding term sheets and co-investment in the company's
+        project are financing; non-repayable grants stay corporate
+    ASX director's-interest notices (Appendix 3Y and the like) are corporate
+    staking or registering claims is corporate; buying or optioning ground
+        from another party is acquisition
+
+Re-calibration with those rulings, 2026-09-29, read-only on production, same
+model (typesafe/jev-1.13-20260917). Re-running the deployed wording on 11 rows
+matched the 2026-09-28 answers within 0.05, so those answers are the "before":
+    69 ruling targets, labelled first    gated type 51 -> 66, is_material 50 -> 69
+        (counts are rows right)          filings' is_material 6 -> 17 of 17;
+        director notices typed corporate 1 -> 9 of 9; staking typed corporate
+        3 -> 10 of 11; government financing 12 -> 13 of 13
+    228 of the 281 labelled rows (208 unambiguous)
+                                         gated type 204 -> 204, is_material 205 -> 205
+    random stratum (73 unambiguous)      gated 72 -> 72, is_material 72 -> 72,
+                                         below the gate 4 -> 2
+    labelled plans' reports_result       max 0.24 -> 0.35, none at 0.50
+Two rows changed for the worse, neither in materiality. Kuya's arguable
+"Advances Resource Definition" (above) rose from 0.73 to 0.77 and is now
+decided resource_update. "Spanish Mountain Gold Receives Study Funding from BC
+Hydro" fell from corporate 0.89 to 0.55 and takes the keyword type 'other'.
+The gate sweep still peaks at 0.75 (0.70: 203, 0.75: 204, 0.80: 203), so both
+thresholds are unchanged.
 """
 import logging
 from dataclasses import dataclass, field
@@ -73,6 +98,16 @@ RESULT_RELEASE_TYPES = frozenset({'drill_results', 'resource_update', 'study_res
 # Warrant exercises and tranche closings are named as financings on purpose:
 # the 2026-09-23 financing replay with them excluded scored all 24 reviewer-
 # confirmed warrant exercises below 0.15.
+#
+# The 2026-09-29 rulings are written as explicit exclusions where two options
+# meet. The deployed text said "government grants and other non-dilutive
+# funding" under corporate, which pulled Generation Mining's Ontario funding
+# term sheet there at 0.87; 8 of 9 director notices sat at 0.35-0.65 and fell
+# back to the keywords' management; staked ground went to acquisition at up to
+# 0.98.
+# A technical-report filing stays with study_results alone: the first draft
+# also offered it to resource_update, and an unspecified "Files Technical
+# Report" then split between the two at 0.48-0.71, under the gate.
 RELEASE_TYPES = {
     'drill_results': (
         'Exploration in the field: drilling, assay, trench, channel, grab or soil sampling, '
@@ -90,28 +125,35 @@ RELEASE_TYPES = {
     ),
     'financing': (
         'The company raises money: a private placement, LIFE offering, bought deal, public or '
-        'flow-through offering, loan, credit facility, convertible debenture or notes, royalty or '
-        'stream sold for cash, a strategic equity investment in the company, or cash received from '
-        'warrant or option exercises; including any step of one (announcement, upsize, pricing, '
-        'tranche or final closing). A government grant or other funding that is neither equity '
-        'nor debt is corporate, not financing.'
+        'flow-through offering, loan, credit facility or debt commitment (including one from a '
+        'government, a government bank or an export credit agency), convertible debenture or notes, '
+        'royalty or stream sold for cash, a strategic equity investment in the company, a '
+        'co-investment by a government or partner in the company\'s project, or cash received from '
+        'warrant or option exercises; including any step of one (announcement, term sheet or letter '
+        'of interest, upsize, pricing, tranche or final closing). A government grant is corporate, '
+        'not financing.'
     ),
     'acquisition': (
         'The company buys, sells, options, spins out, earns into, joint-ventures or merges a '
-        'property or a company, or signs a letter of intent or definitive agreement to do so, '
-        'or closes or receives approval for such a deal.'
+        'property or a company with another party, or signs a letter of intent or definitive '
+        'agreement to do so, or closes or receives approval for such a deal. Ground the company '
+        'adds by staking or registering new claims itself is corporate, not acquisition.'
     ),
     'management': (
-        'Appointment, resignation or departure of a director, officer, advisor or key technical staff.'
+        'Appointment, resignation or departure of a director, officer, advisor or key technical '
+        'staff. A notice of a director\'s shareholding (such as an ASX Change of Director\'s '
+        'Interest Notice) is corporate, not management.'
     ),
     'corporate': (
         'Company administration and operations: shareholder meetings and votes, quarterly or annual '
         'financial or production results, operating, construction or mine development updates, '
-        'permits and permit applications, government grants and other non-dilutive funding, '
-        'community and First Nations agreements, stock exchange listings and index inclusions, '
-        'name changes, share consolidations, stock option or RSU grants, warrant extensions, '
-        'conferences, presentations, webinars, interviews, awards, marketing, legal proceedings '
-        'and arbitration, and a review or recap of a past year or quarter.'
+        'permits and permit applications, government grants and other non-repayable government '
+        'funding, staking or registering the company\'s own new mineral claims, notices of a '
+        'director\'s or insider\'s shareholding (ASX Initial, Change of or Final Director\'s Interest '
+        'Notice, Appendix 3Y), community and First Nations agreements, stock exchange listings and '
+        'index inclusions, name changes, share consolidations, stock option or RSU grants, warrant '
+        'extensions, conferences, presentations, webinars, interviews, awards, marketing, legal '
+        'proceedings and arbitration, and a review or recap of a past year or quarter.'
     ),
     'other': (
         'None of these: an article that is not about a company event, a navigation or '
@@ -130,15 +172,20 @@ RELEASE_TYPE_INSTRUCTIONS = (
 # completion sentence is added because "Red Canyon Completes Auger Drilling"
 # scored 0.93 there with no result in the title (0.21 with it). The last
 # sentence because "Lion Rock Extends Tin and Tantalum Mineralization at
-# Volney as Phase 2 Drill Planning Begins" scored 0.29 without it.
+# Volney as Phase 2 Drill Planning Begins" scored 0.29 without it. The filing
+# sentence is the owner's 2026-09-29 ruling: "Resouro files technical report
+# for Tiros project" scored 0.36, and the 16 labelled filings sat at
+# 0.22-0.69, so 11 of them were not material; with it all 16 score 0.94-0.98,
+# while the 42 labelled plans stay at or below 0.35.
 REPORTS_RESULT_INSTRUCTIONS = (
     "Does `headline` report a measured or completed outcome, such as drill, assay or sampling "
-    "results, a resource estimate, study economics or test results, a closed financing or cash "
-    "received, a completed transaction, or production figures? Answer no when it announces only a "
-    "plan, the start of a program, a proposed or launched financing, an application, a permit, a "
-    "notice, a conference, a presentation or an appointment. Finishing a drilling or exploration "
-    "program is not an outcome unless the headline gives what it found. A headline that reports an "
-    "outcome and also announces a plan is yes."
+    "results, a resource estimate, study economics or test results, a filed technical report, a "
+    "closed financing or cash received, a completed transaction, or production figures? Announcing "
+    "that a technical report (such as an NI 43-101 report) has been filed is yes. Answer no when it "
+    "announces only a plan, the start of a program, a proposed or launched financing, an "
+    "application, a permit, a notice, a conference, a presentation or an appointment. Finishing a "
+    "drilling or exploration program is not an outcome unless the headline gives what it found. A "
+    "headline that reports an outcome and also announces a plan is yes."
 )
 
 

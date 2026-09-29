@@ -123,13 +123,44 @@ class StockPriceScraper:
                 logger.warning(f"No Quote table found for {ticker}")
                 return None
 
-            return self._parse_quote_table(quote_table, ticker)
+            return self._parse_quote_table(quote_table, ticker, exchange_prefix)
 
         except Exception as e:
             logger.error(f"Error fetching Stockwatch quote for {ticker}: {e}")
             return None
 
-    def _parse_quote_table(self, quote_table, ticker: str) -> Optional[Dict]:
+    @staticmethod
+    def _listing_row(rows, consolidated, exchange_letter: str = ''):
+        """
+        The per-venue row of the company's own listing exchange, or None.
+
+        Under the consolidated row Stockwatch lists one row per venue (class
+        'atsrowC<SYM>-<venue letter>', first cell 'TSX - T', 'TSX-V - V',
+        'CSE - C', 'Alpha - A', 'Omega - O', ...). The listing letter is read
+        from the consolidated row's symbol cell ('ABX - T'), falling back to
+        the exchange the company is stored under.
+        """
+        letter = ''
+        sym = consolidated.find('td')
+        if sym is not None:
+            m = re.match(r'\s*\S+\s*-\s*([A-Z])\b', sym.get_text(' ', strip=True))
+            if m:
+                letter = m.group(1)
+        letter = letter or (exchange_letter or '').upper()
+        if not letter:
+            return None
+        for row in rows:
+            if row is consolidated or row.find('th') or not row.find('td'):
+                continue
+            classes = row.get('class') or []
+            if any(c.startswith('atsrow') and c.endswith(f'-{letter}') for c in classes):
+                return row
+            first = row.find('td', class_='syma')
+            if first is not None and re.search(rf'-\s*{letter}$', first.get_text(' ', strip=True)):
+                return row
+        return None
+
+    def _parse_quote_table(self, quote_table, ticker: str, exchange_letter: str = '') -> Optional[Dict]:
         """
         Read Stockwatch's quote table by its header row. As served on
         2026-09-28 the header is
@@ -152,6 +183,17 @@ class StockPriceScraper:
         stale last trade (Urano's UE: no bid or ask, last trade May 07), still
         carries a Last price, and storing it would mint a fresh row every day
         at a months-old price.
+
+        Last, change, volume and open-high-low come from the listing
+        exchange's own row (see _listing_row), and from the consolidated row
+        only when that row is missing or has no last price (b149). One venue's
+        bad print inflates the consolidated volume: on 2026-09-28 Alpha
+        reported 300,173.9K ABX shares and 300,205.5K K shares, so the
+        consolidated rows read 305,390.4K and 306,344.5K against 3,379.6K and
+        3,641.2K on the TSX, about 90x. The last price can differ too: the
+        same day RPX's consolidated last read 0.185 and its TSX-V last 0.195.
+        Juniors do trade on the ATSs (RPX: 397.5K of 1,263.0K on the TSX-V),
+        so stored volumes from this parse are the listing exchange's alone.
         """
         rows = quote_table.find_all('tr')
         header = next((r for r in rows if r.find('th')), None)
@@ -183,6 +225,19 @@ class StockPriceScraper:
             self.last_problem = ('no_quote', 'no bid/ask on Stockwatch')
             logger.warning(f"Could not parse price for {ticker}: no two-sided quote")
             return None
+
+        listing = self._listing_row(rows, data_row, exchange_letter)
+        if listing is not None:
+            listing_cells = dict(columns(listing, 'td'))
+            last = listing_cells.get(header_pos.get('Last', -1))
+            listing_close = self._parse_price(last.get_text(strip=True)) if last is not None else None
+            if listing_close is not None and listing_close > 0:
+                cells = listing_cells
+            else:
+                logger.info(f"Stockwatch {ticker}: listing row has no last price; "
+                            f"using the consolidated row")
+        else:
+            logger.info(f"Stockwatch {ticker}: no listing-exchange row; using the consolidated row")
 
         def cell(name, sep=''):
             c = cells.get(header_pos.get(name, -1))

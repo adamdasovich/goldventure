@@ -118,6 +118,23 @@ def _fit_url(url):
     return bare if len(bare) <= URL_MAX_LENGTH else None
 
 
+# Industry-news sources the scheduled job skips, by hostname (the host or any
+# subdomain of it), whatever their NewsSource row says. Mining.com's
+# CloudFront answers the production server's IP with HTTP 403 "Request
+# blocked" (checked 2026-09-28): its last stored article is from 2026-03-21,
+# and every run since spent a browser on five refused pages. Switched off
+# rather than proxied (b86). Its NewsSource row stays as it is, so its 483
+# stored articles keep their source; delete an entry here to switch it back
+# on. Every other source is unaffected.
+DISABLED_SOURCE_HOSTS = frozenset({'mining.com'})
+
+
+def source_switched_off(url):
+    """Whether the scheduled job skips this source (DISABLED_SOURCE_HOSTS)."""
+    host = (urlparse(url or '').hostname or '').lower()
+    return any(host == h or host.endswith('.' + h) for h in DISABLED_SOURCE_HOSTS)
+
+
 # Fix Windows console encoding for Unicode characters
 if sys.platform == 'win32':
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -646,7 +663,11 @@ async def run_scrape_job(job_id: int = None):
 
     @sync_to_async
     def get_active_sources():
-        return list(NewsSource.objects.filter(is_active=True).values('id', 'name', 'url', 'scrape_selector', 'is_active'))
+        # DISABLED_SOURCE_HOSTS are dropped here, so they are neither crawled
+        # nor stamped by update_source_stats below.
+        return [s for s in NewsSource.objects.filter(is_active=True)
+                .values('id', 'name', 'url', 'scrape_selector', 'is_active')
+                if not source_switched_off(s['url'])]
 
     @sync_to_async
     def update_job_no_sources(job):
@@ -697,7 +718,8 @@ async def run_scrape_job(job_id: int = None):
 
     @sync_to_async
     def get_all_active_source_names():
-        return list(NewsSource.objects.filter(is_active=True).values_list('name', flat=True))
+        return [name for name, url in NewsSource.objects.filter(is_active=True)
+                .values_list('name', 'url') if not source_switched_off(url)]
 
     @sync_to_async
     def update_job_completed(job, sources_processed, articles_found, articles_new, errors):

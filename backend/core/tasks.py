@@ -2757,6 +2757,28 @@ def embed_industry_articles(limit=300):
 
 
 
+# The nightly embed's time budget. Each company runs in a subprocess killed
+# at NEWS_EMBED_COMPANY_TIMEOUT (VR Resources hit it on 2026-09-20 and -27).
+# The loop draws another company only while that ceiling plus
+# NEWS_EMBED_TAIL_RESERVE still fits inside the soft limit, so the last
+# subprocess has ended before the soft limit and the hard kill. A hard kill
+# SIGKILLs only the pool process: a subprocess.run child still running is
+# orphaned (~1-1.3 GB of torch + voyage in the celery-scrape cgroup,
+# MemoryMax 4800M) just as the 04:00 / 04:05 hunts start their browsers.
+# The reserve covers embed_industry_articles (7-8 headlines a night
+# 2026-09-18..29, one Voyage request and one Chroma add, plus the ~16 s
+# voyage/torch import the first time a pool process makes it) and the
+# difference between Celery's timer start and this function's.
+NEWS_EMBED_COMPANY_TIMEOUT = 180
+NEWS_EMBED_TAIL_RESERVE = 120
+
+
+def _news_embed_clock():
+    """time.monotonic, under a name tests can patch without patching it for every caller."""
+    import time
+    return time.monotonic()
+
+
 @shared_task(bind=True, time_limit=3600, soft_time_limit=3540, on_failure=log_task_failure)
 def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
                                    limit_per_company: int = 10, dry_run: bool = False):
@@ -2782,6 +2804,12 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
     schedule. `max_companies` is the ceiling that keeps a quiet day cheap and
     a surprise flood from turning into an all-night crawl.
 
+    The cap alone does not bound the run's length: 70 companies at the 180 s
+    subprocess ceiling is 12,600 s against a 3,540 s soft limit. The loop
+    therefore also stops drawing companies once another one could run past
+    the soft limit (see NEWS_EMBED_TAIL_RESERVE), and leaves the rest to the
+    next night's random draw.
+
     Args:
         days: how far back to consider news
         max_companies: most companies to touch in one run
@@ -2790,8 +2818,19 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
     """
     from datetime import timedelta
 
+    from celery.exceptions import SoftTimeLimitExceeded
+
     from .models import Company, CompanyNews, NewsChunk, NewsRelease
     from core.chromadb_isolated import process_company_news_isolated
+
+    started = _news_embed_clock()
+    # A per-call soft_time_limit (apply_async) arrives in request.timelimit
+    # as (hard, soft); the beat entry sets none, so the decorator's 3540 s.
+    soft_limit = ((getattr(self.request, 'timelimit', None) or (None, None))[1]
+                  or self.soft_time_limit or 3540)
+
+    def seconds_left():
+        return soft_limit - (_news_embed_clock() - started)
 
     cutoff = timezone.localtime().date() - timedelta(days=days)
 
@@ -2841,18 +2880,35 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
             'sample': names,
         }
 
-    processed = chunks = failed = 0
-    for company_id in company_ids:
+    processed = chunks = failed = attempted = deferred = 0
+    for index, company_id in enumerate(company_ids):
+        # Start a company only if its subprocess, at its full timeout, ends
+        # with the tail reserve still left before the soft limit.
+        left = seconds_left()
+        if left < NEWS_EMBED_COMPANY_TIMEOUT + NEWS_EMBED_TAIL_RESERVE:
+            deferred = len(company_ids) - index
+            logger.warning(
+                "[NEWS RAG] stopping with %.0f s of the %d s soft limit left; "
+                "%d of %d drawn companies left for the next run",
+                left, soft_limit, deferred, len(company_ids),
+            )
+            break
         company = Company.objects.filter(id=company_id).first()
         if not company:
             continue
+        attempted += 1
         try:
             result = process_company_news_isolated(
                 company_name=company.name,
                 company_id=company.id,
                 limit=limit_per_company,
-                timeout=180,
+                timeout=NEWS_EMBED_COMPANY_TIMEOUT,
             )
+        except SoftTimeLimitExceeded:
+            # SoftTimeLimitExceeded subclasses Exception. Counted as one failed
+            # company below, the loop would start another subprocess that the
+            # hard kill 60 s later orphans.
+            raise
         except Exception as exc:
             failed += 1
             logger.warning("[NEWS RAG] %s raised: %s", company.name, exc)
@@ -2871,17 +2927,30 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
                 result.get('error', 'unknown'),
             )
 
-    # Industry headlines ride along: no fetching, a handful a day.
-    industry = embed_industry_articles(limit=300)
+    # Industry headlines ride along: no fetching, a handful a day. Skipped
+    # only if a company overran the budget above, which the subprocess timeout
+    # should prevent. process_company_news_isolated catches every Exception,
+    # so a soft limit that fired inside it (after subprocess.run had killed its
+    # child) comes back as a plain failure; this check keeps the task from
+    # then running into the hard kill.
+    left = seconds_left()
+    if left >= NEWS_EMBED_TAIL_RESERVE:
+        industry = embed_industry_articles(limit=300)
+    else:
+        logger.warning("[NEWS RAG] %.0f s of the soft limit left; industry "
+                       "headlines wait for the next run", left)
+        industry = {'embedded': 0, 'skipped': 0, 'deferred_for_time': True}
 
     logger.info(
-        "[NEWS RAG] done — %d companies, %d items embedded, %d chunks, %d failed",
-        len(company_ids), processed, chunks, failed,
+        "[NEWS RAG] done — %d companies, %d items embedded, %d chunks, %d failed"
+        ", %d left for the next run",
+        attempted, processed, chunks, failed, deferred,
     )
     return {
         'status': 'success',
         'companies_pending': len(pending),
-        'companies_processed': len(company_ids),
+        'companies_processed': attempted,
+        'companies_left_for_next_run': deferred,
         'news_items_embedded': processed,
         'chunks_created': chunks,
         'failed': failed,
@@ -3672,7 +3741,7 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
     """
     from datetime import timedelta
 
-    from core import report_decisions
+    from core import report_decisions, report_hunt_digest
     from core.models import NewsReportFlag, DocumentProcessingJob, Project
     from core.security_utils import is_safe_url
     from mcp_servers.report_hunter import (
@@ -3684,6 +3753,7 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         MAX_HUNT_ATTEMPTS,
         build_target,
         canonical_document_url,
+        find_variant_job,
         gather_company_candidates,
         head_size_mb,
         pick_auto_queue_candidate,
@@ -3807,6 +3877,10 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                                                .values_list('url', flat=True)
     }
 
+    # One line per auto-queued flag for the admin's morning digest
+    # (core/report_hunt_digest.py), sent after the loop.
+    digest = []
+
     for entry in by_company.values():
         company = entry['company']
         targets = [t for _flag, t in entry['items']]
@@ -3887,14 +3961,28 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
             if top:
                 doc_type = 'pea' if target.report_type == 'pea' else 'ni43101'
                 try:
-                    job, created = DocumentProcessingJob.objects.get_or_create(
-                        url=top_url,
-                        defaults={
-                            'document_type': doc_type,
-                            'company_name': company.name,
-                            'status': 'pending',
-                        },
-                    )
+                    # A job made before the canonical keying keeps its raw
+                    # cache-buster URL, which get_or_create below misses, so
+                    # the document was ingested again: Goldstrike's report
+                    # (#119) is on file only as job 4363 '...?v=090508', one
+                    # of 97 completed jobs so stored on 2026-09-29. A job found
+                    # that way is treated as the existing job it is and goes
+                    # through the same checks below.
+                    job = find_variant_job(top_url)
+                    variant = job is not None
+                    created = False
+                    if variant:
+                        logger.info(f"[HUNT] Flag {flag.id}: {top_url[:90]} is on file as "
+                                    f"job {job.id} under {job.url[:120]}")
+                    else:
+                        job, created = DocumentProcessingJob.objects.get_or_create(
+                            url=top_url,
+                            defaults={
+                                'document_type': doc_type,
+                                'company_name': company.name,
+                                'status': 'pending',
+                            },
+                        )
                     # get_or_create matches on URL alone, so an existing FAILED
                     # job comes back too — and linking the flag to it would
                     # close the flag as processed against a job nothing will
@@ -3947,6 +4035,14 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                         f"score={top['score']} {top['url'][:90]}"
                         + (f" (Jev pick, confidence {jev_decision.pick.confidence:.2f})" if by_jev else '')
                     )
+                    # Its own guard: the flag is already closed, and the
+                    # except below would write hunt_status 'found' over it.
+                    try:
+                        digest.append(report_hunt_digest.entry(
+                            flag, company, target, top, job, created, variant,
+                            jev_decision if by_jev else None))
+                    except Exception as e:  # noqa: BLE001 - the digest is a report only
+                        logger.warning(f"[HUNT] Digest entry for flag {flag.id} failed: {e}")
                     continue
                 except Exception as e:
                     logger.error(f"[HUNT] Could not queue job for flag {flag.id}: {e}")
@@ -3965,6 +4061,18 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
             flag.save(update_fields=save_fields)
 
     logger.info(f"[HUNT] Complete: {stats}")
+
+    # The admin's morning list of what the hunt queued, so a wrong Jev pick
+    # can be cancelled before the GPU runs it: the c17 audit does not revert a
+    # genuine report tied to the wrong event. Only the scheduled sweep (no
+    # flag_ids: the 04:00 beat run) mails; a targeted re-hunt is someone at a
+    # shell reading these stats. No auto-queue, no email.
+    if digest and not flag_ids:
+        try:
+            from core.notifications import send_report_hunt_digest
+            send_report_hunt_digest(digest, stats)
+        except Exception as e:  # noqa: BLE001 - mail never fails the hunt
+            logger.warning(f"[HUNT] Digest not sent: {e}")
 
     # Chain daily discovery behind the hunt rather than co-scheduling it on its
     # own cron. A fixed 4:30 start could not guarantee the shared droplet: on a

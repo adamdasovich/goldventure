@@ -463,3 +463,50 @@ Ask the Editor
     except Exception as e:
         logger.error(f"Failed to send editor question notification: {str(e)}")
         return False
+
+
+def _report_digest_recipient():
+    """
+    ADMIN_EMAIL, the admin-notice recipient; while that is unset, the
+    technical-report alert mailbox. On 2026-09-29 production's .env had no
+    ADMIN_EMAIL, so it read the settings default admin@example.com and an
+    admin-only digest would have reached no one.
+    """
+    for name in ('ADMIN_EMAIL', 'NI43101_NOTIFICATION_EMAIL'):
+        address = (getattr(settings, name, '') or '').strip()
+        if address and not address.endswith('@example.com'):
+            return address
+    return ''
+
+
+def send_report_hunt_digest(entries, stats=None):
+    """
+    Email the admin the flags the nightly report hunt auto-queued; nothing
+    when it queued none. Entries come from core.report_hunt_digest.entry().
+
+    It goes through _deliver rather than EmailService.send_admin_notice: that
+    one hands SendGrid the whole DEFAULT_FROM_EMAIL ('Junior Mining
+    Intelligence <noreply@...>') as the address, since sendgrid 6.12.5 only
+    splits that form when no name is passed, and it has never been seen to
+    send. _deliver splits it and has sent the discovery and financing alerts
+    over the Web API since 2026-08-27 (outbound SMTP is blocked on the
+    droplet).
+    """
+    if not entries:
+        return False
+    recipient = _report_digest_recipient()
+    if not recipient:
+        logger.warning("Neither ADMIN_EMAIL nor NI43101_NOTIFICATION_EMAIL is set; "
+                       "skipping the report hunt digest")
+        return False
+
+    from core.report_hunt_digest import format_digest
+
+    subject, plain_message, html_message = format_digest(entries, stats)
+    try:
+        _deliver(f"[JMI] {subject}", plain_message, html_message, recipient)
+        logger.info("Sent report hunt digest: %d flag(s)", len(entries))
+        return True
+    except Exception as e:
+        logger.error(f"Failed to send report hunt digest: {str(e)}")
+        return False
