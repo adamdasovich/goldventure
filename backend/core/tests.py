@@ -1678,6 +1678,9 @@ class FinancingDecisionTests(TestCase):
         from core.financing_decisions import assess
         self.assertIsNone(assess('Announces Private Placement', company_name='X'))
 
+    # assess() checks is_enabled() before asking, so the test needs a key set
+    # or it passes only on machines whose .env happens to carry one.
+    @override_settings(TYPESAFE_API_KEY='test-key')
     def test_assess_reads_sdk_answers(self):
         from core.financing_decisions import assess
         noul = MagicMock(noul=0.91)

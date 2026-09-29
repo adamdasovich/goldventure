@@ -227,14 +227,23 @@ def signal_to_noise(request):
     # defect rather than real releases.
     releases = releases.filter(release_date__lte=timezone.now().date())
 
+    # A release typed by core/release_type_decisions.py (release_type_source
+    # set, from 2026-09-29) keeps the program's type for a drill start or plan
+    # and records "not a result" only as is_material=False; about 20 of 80
+    # random recent releases were plans. Those are not signal. Rows stored
+    # before then (source '') are counted by type as before: gpu_worker.py
+    # inserts news_releases with is_material=false whatever the type, so a
+    # plain is_material filter would rewrite the historical numbers.
+    c01_not_result = Q(is_material=False) & ~Q(release_type_source='')
+
     rows = (
         releases
         .values('company_id', 'company__name', 'company__ticker_symbol',
                 'company__exchange')
         .annotate(
             total=Count('id'),
-            hard=Count('id', filter=Q(release_type__in=HARD_NEWS_TYPES)),
-            drill=Count('id', filter=Q(release_type='drill_results')),
+            hard=Count('id', filter=Q(release_type__in=HARD_NEWS_TYPES) & ~c01_not_result),
+            drill=Count('id', filter=Q(release_type='drill_results') & ~c01_not_result),
             financing=Count('id', filter=Q(release_type='financing')),
         )
         .filter(total__gte=min_releases)
@@ -282,7 +291,9 @@ def signal_to_noise(request):
                 "Signal is the share of a company's press releases classified as "
                 "drill results, resource updates or study results. Everything "
                 "else — financings, management changes, corporate updates — is "
-                "counted as noise. Classification comes from the release "
+                "counted as noise, and so is a release the classifier marks as "
+                "only announcing a program start or plan. "
+                "Classification comes from the release "
                 "classifier, so a misfiled release is misfiled here too."
             ),
             'caveat': (

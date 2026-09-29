@@ -263,7 +263,13 @@ def _maybe_flag_report(news_release_obj, company, title, url, release_date, is_n
         logger.info(f"     Keywords: {', '.join(detected)}")
 
 
-def _maybe_flag_financing(news_release_obj, company, title, url, release_date, is_new_company):
+# "Not asked yet": _maybe_flag_financing then makes its own Jev call. None
+# means the caller asked and Jev had no opinion, which takes the keyword path.
+_ASK_JEV = object()
+
+
+def _maybe_flag_financing(news_release_obj, company, title, url, release_date, is_new_company,
+                          assessment=_ASK_JEV):
     """
     Flag a newly created news release for financing review.
 
@@ -271,8 +277,17 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
     (core/financing_decisions.py) with the title keyword hit as a second
     signal; `decide()` owns the threshold logic and the fallback to the
     keyword path when Jev is unavailable. Age and dismissed-similarity checks
-    run first so no call is spent on a release that could never be flagged.
+    run first; whatever the answer, a release they stop is never flagged.
     Returns the NewsReleaseFlag, or None.
+
+    The scrape loops pass `assessment`: the financing part of the one call
+    core/release_type_decisions.py makes per new release (None when Jev had
+    no opinion), so the gates decide the flag but no longer save a call.
+    Callers that pass nothing (reflag_suppressed_releases) get the
+    financing-only call, after the gates, exactly as before. On 25 headlines
+    (2026-09-28) the shared call's is_financing differed from the
+    financing-only call's by at most 0.08, and on 77 stored flags by 0.00 at
+    the median.
     """
     from datetime import timedelta
     from core.models import NewsReleaseFlag, DismissedNewsURL
@@ -306,7 +321,8 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
         logger.info(f"  [SKIP] Similar to previously dismissed #{_matched.id}: {title[:50]}...")
         return None
 
-    assessment = assess(title=title, company_name=company.name)
+    if assessment is _ASK_JEV:
+        assessment = assess(title=title, company_name=company.name)
     should_flag, source, reason = decide(assessment, detected_keywords)
     if not should_flag:
         if detected_keywords:
@@ -677,6 +693,7 @@ def scrape_company_news_task(self, company_id):
         from functools import partial
         from core.models import Project, NewsReleaseFlag, NewsReportFlag
         from core.project_linking import match_project
+        from core.release_type_decisions import classify_created_release
         company_projects = list(
             Project.objects.filter(company=company, is_active=True).values_list('id', 'name')
         )
@@ -692,10 +709,10 @@ def scrape_company_news_task(self, company_id):
             url = news.get('url', '').strip()
             date_str = news.get('date')
             doc_type = news.get('document_type')
-            release_type = (
-                doc_type if doc_type in VALID_RELEASE_TYPES
-                else classify_release_type(title, company.name)
-            )
+            crawler_type = doc_type if doc_type in VALID_RELEASE_TYPES else None
+            keyword_type = classify_release_type(title, company.name)
+            # Stored on create; a created row is then retyped by Jev below.
+            release_type = crawler_type or keyword_type
             # is_material flags genuine catalyst events (drilling, resources,
             # studies, financings, M&A).
             is_material = is_material_release_type(release_type)
@@ -786,6 +803,20 @@ def scrape_company_news_task(self, company_id):
             if created:
                 created_count += 1
 
+                # RELEASE TYPE: one Jev call per new release, whatever its
+                # date, asking the release type and the financing questions
+                # together (core/release_type_decisions.py). Jev unavailable
+                # leaves the keyword type stored above. An unexpected error
+                # here lets the financing flagger make its own call, as before.
+                financing_assessment = _ASK_JEV
+                try:
+                    release_assessment = classify_created_release(obj, company.name, keyword_type, crawler_type)
+                    financing_assessment = release_assessment.financing if release_assessment else None
+                except Exception as e:
+                    if type(e).__name__ == 'SoftTimeLimitExceeded':
+                        raise
+                    logger.warning(f"Release-type classification error for {title[:50]}: {e}")
+
                 # TECHNICAL-REPORT DETECTION: flag releases that mention
                 # NI 43-101, PEA, PFS, DFS, MRE, etc. Runs independently of
                 # financing detection — a single release may produce both flags.
@@ -811,6 +842,7 @@ def scrape_company_news_task(self, company_id):
                         url=url,
                         release_date=release_date,
                         is_new_company=is_new_company,
+                        assessment=financing_assessment,
                     )
                 except Exception as e:
                     logger.warning(f"Financing-flag detection error for {title[:50]}: {e}")
@@ -1402,6 +1434,7 @@ def scrape_single_company_news_task(self, company_id: int):
         from functools import partial
         from core.models import Project, NewsReleaseFlag, NewsReportFlag
         from core.project_linking import match_project
+        from core.release_type_decisions import classify_created_release
         company_projects = list(
             Project.objects.filter(company=company, is_active=True).values_list('id', 'name')
         )
@@ -1415,10 +1448,10 @@ def scrape_single_company_news_task(self, company_id: int):
             url = news.get('url', '').strip()
             date_str = news.get('date')
             doc_type = news.get('document_type')
-            release_type = (
-                doc_type if doc_type in VALID_RELEASE_TYPES
-                else classify_release_type(title, company.name)
-            )
+            crawler_type = doc_type if doc_type in VALID_RELEASE_TYPES else None
+            keyword_type = classify_release_type(title, company.name)
+            # Stored on create; a created row is then retyped by Jev below.
+            release_type = crawler_type or keyword_type
 
             if not url:
                 continue
@@ -1458,6 +1491,17 @@ def scrape_single_company_news_task(self, company_id: int):
             if created:
                 created_count += 1
 
+                # RELEASE TYPE: one Jev call per new release, shared with the
+                # financing flagger; see the other call site.
+                financing_assessment = _ASK_JEV
+                try:
+                    release_assessment = classify_created_release(obj, company.name, keyword_type, crawler_type)
+                    financing_assessment = release_assessment.financing if release_assessment else None
+                except Exception as e:
+                    if type(e).__name__ == 'SoftTimeLimitExceeded':
+                        raise
+                    logger.warning(f"Release-type classification error for {title[:50]}: {e}")
+
                 # TECHNICAL-REPORT DETECTION: flag releases that mention
                 # NI 43-101, PEA, PFS, DFS, MRE, etc. Independent of financing.
                 try:
@@ -1482,6 +1526,7 @@ def scrape_single_company_news_task(self, company_id: int):
                         url=url,
                         release_date=release_date,
                         is_new_company=False,
+                        assessment=financing_assessment,
                     )
                 except Exception as e:
                     logger.warning(f"Financing-flag detection error for {title[:50]}: {e}")
@@ -3627,6 +3672,7 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
     """
     from datetime import timedelta
 
+    from core import report_decisions
     from core.models import NewsReportFlag, DocumentProcessingJob, Project
     from core.security_utils import is_safe_url
     from mcp_servers.report_hunter import (
@@ -3639,6 +3685,7 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         build_target,
         canonical_document_url,
         gather_company_candidates,
+        head_size_mb,
         pick_auto_queue_candidate,
         rank_candidates,
     )
@@ -3666,6 +3713,11 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         'considered': 0, 'skipped_no_document': 0, 'companies_crawled': 0,
         'flags_hunted': 0, 'candidates_found': 0, 'auto_queued': 0,
         'awaiting_review': 0, 'not_found': 0, 'exhausted': 0,
+        # Of auto_queued, how many were Jev's pick after the regex gates
+        # blocked every candidate. jev_asked counts the flags handed to the
+        # Jev step, so an open breaker or a failed call still counts: it is
+        # attempts, not calls billed.
+        'jev_asked': 0, 'jev_queued': 0,
     }
 
     # Triage first, so a company whose flags all lack a document never gets
@@ -3800,6 +3852,34 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
             # The first candidate in rank order that clears every gate, not
             # just the leader. See pick_auto_queue_candidate.
             top = pick_auto_queue_candidate(safe_ranked, rejected_urls)
+            # No candidate cleared the regex gates: Jev picks from the same
+            # shortlist, and its pick must still clear the size, vintage,
+            # filed-release evidence and document-kind gates
+            # (core/report_decisions.py). Replayed on the 2026-09-28 backlog,
+            # the 9 hand-labelled flags it would queue were all the right
+            # report and it agreed with all 22 regex picks it was shown. Jev
+            # off or failing leaves the flag 'found', as before.
+            jev_decision = None
+            if not top and safe_ranked and report_decisions.is_enabled():
+                stats['jev_asked'] += 1
+                try:
+                    jev_decision = report_decisions.decide(
+                        report_decisions.assess(target, safe_ranked), safe_ranked, target,
+                        rejected_urls, size_lookup=head_size_mb)
+                    report_decisions.annotate(safe_ranked, jev_decision)
+                except Exception as e:  # noqa: BLE001 - the regex outcome stands
+                    if type(e).__name__ == 'SoftTimeLimitExceeded':
+                        raise
+                    logger.warning(f"[HUNT] Jev pick failed for flag {flag.id}: {e}")
+                    jev_decision = None
+                if jev_decision is not None and jev_decision.pick is not None:
+                    logger.info(
+                        f"[HUNT] Jev pick for flag {flag.id}: {jev_decision.pick.choice} "
+                        f"at {jev_decision.pick.confidence:.2f} -> {jev_decision.verdict} "
+                        f"{'; '.join(jev_decision.reasons)}"
+                    )
+                if jev_decision is not None and jev_decision.queue:
+                    top = jev_decision.candidate
             # Jobs are keyed on the canonical URL: sites re-render cache-buster
             # params (?v=...) on every visit, and keying on the raw URL
             # ingested the same PDF once per variant.
@@ -3821,17 +3901,24 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                     # ever run (terminal failures are not retried). Leave the
                     # flag for a human instead: the reviewer sees the ranked
                     # candidates plus the old job's error and decides. The same
-                    # for an existing job that holds an older document.
+                    # for an existing job that holds an older document, and,
+                    # for a Jev pick, one another flag already holds (see
+                    # report_decisions.job_conflict).
+                    by_jev = jev_decision is not None and jev_decision.queue
                     conflict = ''
                     if job.status == 'failed':
                         conflict = (f"existing job {job.id} for this URL is failed "
                                     f"({(job.error_message or '')[:60]})")
                     elif not created:
                         conflict = _report_job_conflict(job, flag)
+                        if not conflict and by_jev:
+                            conflict = report_decisions.job_conflict(job, flag)
                     if conflict:
                         logger.info(
                             f"[HUNT] Not auto-queueing flag {flag.id}: {conflict}"
                         )
+                        if by_jev:
+                            top['jev_verdict'] = f'passed the gates, not queued: {conflict}'
                         flag.hunt_status = 'found'
                         flag.next_hunt_at = now + timedelta(days=backoff_days)
                         stats['awaiting_review'] += 1
@@ -3849,12 +3936,16 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                         report_url=top_url,
                         report_type=(target.report_type
                                      if target.report_type in valid_report_types else 'other'),
-                        notes=f"Auto-queued by report hunter (score {top['score']}): {reasons}",
+                        notes=(report_decisions.queue_note(jev_decision, top) if by_jev else
+                               f"Auto-queued by report hunter (score {top['score']}): {reasons}"),
                     )
                     stats['auto_queued'] += 1
+                    if by_jev:
+                        stats['jev_queued'] += 1
                     logger.info(
                         f"[HUNT] AUTO-QUEUED {company.name} "
                         f"score={top['score']} {top['url'][:90]}"
+                        + (f" (Jev pick, confidence {jev_decision.pick.confidence:.2f})" if by_jev else '')
                     )
                     continue
                 except Exception as e:
@@ -4113,6 +4204,46 @@ def _revert_technical_document(doc, reason, actor='the morning ingestion audit')
     return doc_id
 
 
+def _jev_document_kind(doc, texts, count):
+    """(assessment, verdict) from Jev for one document (core/tech_doc_decisions.py).
+
+    Asked for every document whatever its length: the regexes never look past
+    50 chunks, which is where the ESG report (56), the AZGS paper (179) and
+    the Nalcor well report (646) sat. The assessment is None, and the verdict
+    'none', whenever Jev is off or fails; the regex audit then runs alone,
+    exactly as before."""
+    from . import tech_doc_decisions
+
+    first = texts[0] if texts else ''
+    # assess() catches only the failures it expects; anything else (an SDK
+    # upgrade that rejects the question, say) must not take the regex reverts
+    # down with it, so the fallback here is total.
+    try:
+        assessment = tech_doc_decisions.assess(
+            doc.company.name if doc.company_id else '', doc.file_url, count,
+            first, texts[1] if len(texts) > 1 else '')
+        verdict = tech_doc_decisions.decide(
+            assessment, count, max_revert_chunks=_AUDIT_MAX_CHUNKS,
+            report_structure=bool(_REPORT_STRUCTURE.search(first[:3000])))
+    except Exception as e:
+        if type(e).__name__ == 'SoftTimeLimitExceeded':
+            raise
+        logger.warning(f"[AUDIT-JEV] Document {doc.id}: Jev path raised "
+                       f"{type(e).__name__}: {e}")
+        assessment = None
+        verdict = tech_doc_decisions.TechDocVerdict(
+            'none', f'Jev error {type(e).__name__}: {str(e)[:200]}')
+    company = doc.company.name if doc.company_id else '?'
+    if assessment is None:
+        logger.info(f"[AUDIT-JEV] Document {doc.id} ({count} chunks, {company}): "
+                    f"no answer ({verdict.reason}); the regex audit decides alone")
+    else:
+        log = logger.info if verdict.action == 'keep' else logger.warning
+        log(f"[AUDIT-JEV] Document {doc.id} ({count} chunks, {company}): "
+            f"{assessment.describe()} -> {verdict.action}: {verdict.reason}")
+    return assessment, verdict
+
+
 @shared_task(bind=True, time_limit=300, soft_time_limit=280, on_failure=log_task_failure)
 def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
     """
@@ -4139,6 +4270,14 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
     identity, a deck, a figure-like or off-domain file, a duplicate, anything
     announcement-shaped over the chunk ceiling — is returned under 'review'
     and logged as [AUDIT-REVIEW], never changed.
+
+    Jev also names every document's kind (core/tech_doc_decisions.py), logged
+    as [AUDIT-JEV] with its probabilities and returned under 'jev'. The regex
+    routes above run unchanged beside it. Jev adds its reason to the review
+    list when it doubts a document is a technical report, and reverts on its
+    own only when settings.JEV['TECH_DOC_AUTO_REVERT'] is on (off by default:
+    a wrong revert is permanent, so a log-only period comes first) and only
+    for a news release, deck or figure of 50 chunks or fewer.
     """
     from datetime import timedelta
 
@@ -4151,6 +4290,7 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
     checked = 0
     reverted = []
     review = []
+    jev_verdicts = []
     for doc in candidates:
         checked += 1
         chunks = doc.chunks.order_by('chunk_index')
@@ -4160,6 +4300,13 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
         # A long document is only ever reviewed, so its opening is enough.
         texts = [chunk.text or '' for chunk in
                  (chunks if count <= _AUDIT_MAX_CHUNKS else chunks[:3])]
+        # Asked before either revert route, so a document the regexes delete
+        # still leaves Jev's verdict in the log to compare against.
+        assessment, verdict = _jev_document_kind(doc, texts, count)
+        jev_entry = {'document': doc.id, 'chunks': count, 'action': verdict.action,
+                     'would_revert': verdict.would_revert,
+                     **(assessment.as_dict() if assessment is not None else {})}
+        jev_verdicts.append(jev_entry)
         reason = None
         if count <= _AUDIT_MAX_CHUNKS:
             meaningful_chars = sum(
@@ -4172,12 +4319,24 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
                 )
             elif _reads_as_announcement(texts[0]):
                 reason = 'opens like a news release, not a technical report'
+        # Jev's own route. decide() returns 'revert' only with AUTO_REVERT on
+        # and a release, deck or figure of <= _AUDIT_MAX_CHUNKS at
+        # p(technical_report) <= TECH_DOC_REVERT with no report structure on
+        # its first page; with it off (the default) the same case is a review.
+        if reason is None and verdict.action == 'revert':
+            reason = (f'was named {assessment.kind} by Jev '
+                      f'(p(technical_report)={assessment.p_report:.2f})')
 
         if reason is None:
             reasons = _technical_review_reasons(doc, texts, count)
+            if verdict.action == 'review':
+                reasons.append(verdict.reason)
             if reasons:
-                review.append({'document': doc.id, 'chunks': count,
-                               'reasons': reasons, 'url': doc.file_url})
+                entry = {'document': doc.id, 'chunks': count,
+                         'reasons': reasons, 'url': doc.file_url}
+                if assessment is not None:
+                    entry['jev'] = jev_entry
+                review.append(entry)
                 logger.warning(
                     f"[AUDIT-REVIEW] Document {doc.id} ({count} chunks, "
                     f"{doc.company.name}): {'; '.join(reasons)}. "
@@ -4185,20 +4344,27 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
                 )
             continue
 
+        jev_note = (f'Jev: {assessment.describe()}' if assessment is not None
+                    else 'Jev: no answer')
+        if verdict.action == 'keep':
+            jev_note += ' (Jev disagrees: it reads as a technical report)'
         logger.warning(
             f"[AUDIT] Document {doc.id} ({count} chunks) {reason}: "
-            f"{texts[0][:90]!r} url={doc.file_url}"
+            f"{texts[0][:90]!r} url={doc.file_url}. {jev_note}"
         )
         if dry_run:
             reverted.append(doc.id)
             continue
         reverted.append(_revert_technical_document(doc, reason))
 
+    would_revert = [v['document'] for v in jev_verdicts if v['would_revert']]
     logger.info(f"[AUDIT] Checked {checked} overnight technical documents, "
                 f"reverted {len(reverted)}: {reverted or 'none'}; "
-                f"{len(review)} for review: {[r['document'] for r in review] or 'none'}")
+                f"{len(review)} for review: {[r['document'] for r in review] or 'none'}; "
+                f"Jev answered {sum(v['action'] != 'none' for v in jev_verdicts)}"
+                f"/{len(jev_verdicts)}, would revert {would_revert or 'none'}")
     return {'checked': checked, 'reverted': reverted, 'review': review,
-            'dry_run': dry_run}
+            'jev': jev_verdicts, 'dry_run': dry_run}
 
 
 @shared_task(bind=True, time_limit=3300, soft_time_limit=3240, on_failure=log_task_failure)

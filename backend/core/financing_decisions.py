@@ -19,6 +19,11 @@ is ~150 tokens, a fraction of a hundredth of a cent) and the flag decision in
 
 Both thresholds live in settings.JEV so they can be tuned from the replay
 command (``manage.py jev_financing_replay``) without a code change.
+
+Since roadmap c01 the scrape tasks ask these three questions in the same
+request as the release type (core/release_type_decisions.py) for every new
+release, and hand the parsed answers (``parse_response``) to the flagger;
+``assess()`` remains the financing-only call for everything else.
 """
 from dataclasses import dataclass
 from typing import Optional
@@ -132,6 +137,15 @@ def assess(title: str, body: str = '', company_name: str = '') -> Optional[Finan
     response = jev.ask(build_state(title, body, company_name), qs, purpose='financing')
     if response is None:
         return None
+    return parse_response(response)
+
+
+def parse_response(response) -> Optional[FinancingAssessment]:
+    """
+    The financing answers out of a response that asked questions(). Shared
+    with core/release_type_decisions.py, whose one call per new release asks
+    these three questions alongside the release type.
+    """
     try:
         noul = response.answers['is_financing']
         choice = response.answers['financing_type']

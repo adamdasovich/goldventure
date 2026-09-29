@@ -1,0 +1,306 @@
+"""
+Release-type classification of newly stored press releases, decided by Jev
+with the keyword classifier (core/news_classification.py) as the fallback.
+
+Why: the keyword classifier left 'other' as the largest bucket (710 of 1,819
+releases in the 90 days to 2026-09-28), typed 92 of the 736 reviewer-confirmed
+financings as something else, and could not tell a drill result from a drill
+plan. On the survey probe (60 stored headlines, title only) Jev typed 55 of 56
+unambiguous rows correctly against 29 for the keywords, and its only wrong
+answer and the two genuinely ambiguous rows were its three lowest-confidence
+answers.
+
+One request per newly created release asks five questions over the same
+headline state: the three financing questions of core/financing_decisions.py
+and the two below. The scrape loops hand the financing part to
+_maybe_flag_financing, so a release inside the flag window costs one call, not
+two, and one outside it is still classified (just never flagged).
+
+What stays in code (``decide()``):
+
+    crawler supplied a valid type          the crawler's type (the scrape's
+                                           doc_type override, unchanged)
+    Choice confidence >= MIN_CONFIDENCE    Jev's type
+    otherwise, or Jev unavailable          the keyword classifier's type
+
+    is_material = type in MATERIAL_RELEASE_TYPES, and for drill_results,
+                  resource_update and study_results also
+                  reports_result >= REPORTS_RESULT_THRESHOLD
+                  (Jev unavailable: the type alone, exactly as before)
+
+Both thresholds live in settings.JEV; ``manage.py jev_release_type_replay``
+measures them on stored releases without writing anything. Calibration,
+2026-09-28, 281 stored headlines hand-labelled before any call (249 with an
+unambiguous type), title only, these exact questions:
+    type, Jev alone        244/249   keywords 175/249   stored column 115/249
+    type, gated at 0.75    247/249   (0.60: 245, 0.70: 246, 0.80: 247, 0.90: 243)
+    80 random releases of the last 90 days: Jev 71/72, keywords 55/72
+    reports_result on the 105 labelled drill/resource/study rows:
+                           104/105 at 0.50, 100/105 at 0.60
+    is_material (reports_result 0.50) 245/248, keywords' type-only rule 230/248
+Jev's five wrong answers sat at 0.49, 0.51, 0.57, 0.68 and 0.73, so at 0.75
+every type it decided was right (242/242); 7 of the 80 random releases fell
+back to the keywords (5 at 0.70). The 0.73 one is arguable: "Kuya Silver
+Advances Resource Definition ... with Multiple Shallow Intercepts",
+resource_update against a drill_results label.
+
+Taxonomy defaults the owner may change (they live only in the rubric text
+below): government grants and other non-dilutive funding are corporate;
+program starts, plans and commencements keep the program's type with a low
+reports_result, so they are not material; production and quarterly operating
+results are corporate; year-in-review recaps are corporate; a headline with
+several events is typed by the event it leads with.
+"""
+import logging
+from dataclasses import dataclass, field
+from typing import Optional
+
+from django.conf import settings
+
+from core import jev
+from core import financing_decisions
+from core.news_classification import MATERIAL_RELEASE_TYPES, VALID_RELEASE_TYPES
+
+logger = logging.getLogger(__name__)
+
+# Result types: material only when the headline reports the outcome. 71-84 of
+# the ~555 drill_results in the 90 days to 2026-09-28 were commencements or
+# plans, and every one counted as "hard news" on the public signal page.
+RESULT_RELEASE_TYPES = frozenset({'drill_results', 'resource_update', 'study_results'})
+
+# Rubric per NewsRelease.RELEASE_TYPES key. Jev reads these literally, so every
+# boundary the owner has ruled on is written into the option it belongs to.
+# Warrant exercises and tranche closings are named as financings on purpose:
+# the 2026-09-23 financing replay with them excluded scored all 24 reviewer-
+# confirmed warrant exercises below 0.15.
+RELEASE_TYPES = {
+    'drill_results': (
+        'Exploration in the field: drilling, assay, trench, channel, grab or soil sampling, '
+        'geochemical or geophysical survey results, or new mineralization, zones or targets found; '
+        'also the start, expansion, completion or plan of a drilling or field exploration program.'
+    ),
+    'resource_update': (
+        'A new or updated mineral resource or mineral reserve estimate or statement, '
+        'or the start of work on one.'
+    ),
+    'study_results': (
+        'Results of a preliminary economic assessment (PEA), pre-feasibility, feasibility or scoping '
+        'study, metallurgical or recovery test work, a mine plan, or the filing of the technical '
+        'report for one; also the start of or progress on such a study.'
+    ),
+    'financing': (
+        'The company raises money: a private placement, LIFE offering, bought deal, public or '
+        'flow-through offering, loan, credit facility, convertible debenture or notes, royalty or '
+        'stream sold for cash, a strategic equity investment in the company, or cash received from '
+        'warrant or option exercises; including any step of one (announcement, upsize, pricing, '
+        'tranche or final closing). A government grant or other funding that is neither equity '
+        'nor debt is corporate, not financing.'
+    ),
+    'acquisition': (
+        'The company buys, sells, options, spins out, earns into, joint-ventures or merges a '
+        'property or a company, or signs a letter of intent or definitive agreement to do so, '
+        'or closes or receives approval for such a deal.'
+    ),
+    'management': (
+        'Appointment, resignation or departure of a director, officer, advisor or key technical staff.'
+    ),
+    'corporate': (
+        'Company administration and operations: shareholder meetings and votes, quarterly or annual '
+        'financial or production results, operating, construction or mine development updates, '
+        'permits and permit applications, government grants and other non-dilutive funding, '
+        'community and First Nations agreements, stock exchange listings and index inclusions, '
+        'name changes, share consolidations, stock option or RSU grants, warrant extensions, '
+        'conferences, presentations, webinars, interviews, awards, marketing, legal proceedings '
+        'and arbitration, and a review or recap of a past year or quarter.'
+    ),
+    'other': (
+        'None of these: an article that is not about a company event, a navigation or '
+        'unreadable title, or anything no other option fits.'
+    ),
+}
+
+RELEASE_TYPE_INSTRUCTIONS = (
+    "Which kind of event is the main subject of `headline`, the title of a press release issued by "
+    "`company`? When the headline announces several events, choose the one it leads with; a review "
+    "or recap of a past year or quarter is corporate whatever it lists. Words that are part of "
+    "`company`'s name are not events."
+)
+
+# Wording from the survey probe, which scored 52 of 52 at a 0.6 cut. The
+# completion sentence is added because "Red Canyon Completes Auger Drilling"
+# scored 0.93 there with no result in the title (0.21 with it). The last
+# sentence because "Lion Rock Extends Tin and Tantalum Mineralization at
+# Volney as Phase 2 Drill Planning Begins" scored 0.29 without it.
+REPORTS_RESULT_INSTRUCTIONS = (
+    "Does `headline` report a measured or completed outcome, such as drill, assay or sampling "
+    "results, a resource estimate, study economics or test results, a closed financing or cash "
+    "received, a completed transaction, or production figures? Answer no when it announces only a "
+    "plan, the start of a program, a proposed or launched financing, an application, a permit, a "
+    "notice, a conference, a presentation or an appointment. Finishing a drilling or exploration "
+    "program is not an outcome unless the headline gives what it found. A headline that reports an "
+    "outcome and also announces a plan is yes."
+)
+
+
+def questions():
+    """The two release-type questions; fresh objects each call."""
+    from typesafe_sdk import Choice, Noul
+    return {
+        'release_type': Choice(instructions=RELEASE_TYPE_INSTRUCTIONS, criteria=dict(RELEASE_TYPES)),
+        'reports_result': Noul(instructions=REPORTS_RESULT_INSTRUCTIONS),
+    }
+
+
+def combined_questions():
+    """Financing questions plus release-type questions, for the one call per release."""
+    return {**financing_decisions.questions(), **questions()}
+
+
+@dataclass
+class ReleaseAssessment:
+    """Jev's answers for one release. Any part can be missing on its own."""
+    model: str
+    input_tokens: int
+    release_type: str = ''                  # key of RELEASE_TYPES, '' if unreadable
+    confidence: float = 0.0                 # peakedness of the Choice distribution
+    probabilities: dict = field(default_factory=dict)
+    reports_result: Optional[float] = None  # Noul, 0..1
+    financing: Optional[financing_decisions.FinancingAssessment] = None
+
+
+def _parse_release_part(response):
+    try:
+        choice = response.answers['release_type']
+        release_type = str(choice.choice)
+        if release_type not in VALID_RELEASE_TYPES:
+            raise ValueError(f'unknown release type {release_type!r}')
+        return (release_type, float(choice.confidence),
+                {str(k): float(v) for k, v in dict(choice.probabilities).items()},
+                float(response.answers['reports_result'].noul))
+    except (KeyError, AttributeError, TypeError, ValueError) as exc:
+        jev.logger.warning("Jev release-type answer unreadable: %s: %s", type(exc).__name__, exc)
+        return None
+
+
+def assess(title: str, company_name: str = '', body: str = '') -> Optional[ReleaseAssessment]:
+    """
+    One call with all five questions. None when Jev is off, the breaker is
+    open or the call failed; the caller then keeps the keyword type and runs
+    the financing flag on keywords alone, both exactly as before.
+    """
+    if not (title or '').strip() or not jev.is_enabled() or jev.breaker_open():
+        return None
+    try:
+        qs = combined_questions()
+    except ImportError as exc:
+        jev.logger.warning("Jev unavailable: %s", exc)
+        return None
+    response = jev.ask(financing_decisions.build_state(title, body, company_name), qs,
+                       purpose='release_type')
+    if response is None:
+        return None
+    assessment = ReleaseAssessment(
+        model=str(getattr(response, 'model', '') or ''),
+        input_tokens=int(getattr(getattr(response, 'usage', None), 'input_tokens', 0) or 0),
+        financing=financing_decisions.parse_response(response),
+    )
+    part = _parse_release_part(response)
+    if part is not None:
+        (assessment.release_type, assessment.confidence,
+         assessment.probabilities, assessment.reports_result) = part
+    return assessment
+
+
+def thresholds() -> tuple[float, float]:
+    """(RELEASE_TYPE_MIN_CONFIDENCE, REPORTS_RESULT_THRESHOLD)."""
+    conf = getattr(settings, 'JEV', {})
+    return (
+        float(conf.get('RELEASE_TYPE_MIN_CONFIDENCE', 0.75)),
+        float(conf.get('REPORTS_RESULT_THRESHOLD', 0.50)),
+    )
+
+
+def derive_is_material(release_type: str, reports_result: Optional[float]) -> bool:
+    """
+    Material type, and for a result type a headline that reports the result.
+    Without a reports_result (Jev unavailable) the type alone decides, which
+    is the rule every release was stored under before this.
+    """
+    if release_type not in MATERIAL_RELEASE_TYPES:
+        return False
+    if release_type in RESULT_RELEASE_TYPES and reports_result is not None:
+        return reports_result >= thresholds()[1]
+    return True
+
+
+@dataclass
+class ReleaseTypeDecision:
+    release_type: str
+    is_material: bool
+    source: str       # NewsRelease.release_type_source: 'jev', 'keywords' or 'crawler'
+    reason: str
+
+
+def decide(assessment: Optional[ReleaseAssessment], keyword_type: str,
+           crawler_type: Optional[str] = None) -> ReleaseTypeDecision:
+    """The stored type and materiality for one new release."""
+    rr = assessment.reports_result if assessment is not None else None
+    if crawler_type in VALID_RELEASE_TYPES:
+        release_type, source, reason = crawler_type, 'crawler', 'crawler supplied the type'
+    elif assessment is not None and assessment.release_type:
+        min_conf = thresholds()[0]
+        if assessment.confidence >= min_conf:
+            release_type, source = assessment.release_type, 'jev'
+            reason = f'jev {assessment.release_type} at {assessment.confidence:.2f} >= {min_conf:.2f}'
+        else:
+            release_type, source = keyword_type, 'keywords'
+            reason = (f'jev {assessment.release_type} at {assessment.confidence:.2f} < {min_conf:.2f}, '
+                      f'keywords {keyword_type}')
+    else:
+        release_type, source = keyword_type, 'keywords'
+        reason = 'jev unavailable'
+    if release_type not in VALID_RELEASE_TYPES:
+        release_type = 'other'
+    return ReleaseTypeDecision(release_type, derive_is_material(release_type, rr), source, reason)
+
+
+def release_fields(assessment: Optional[ReleaseAssessment], decision: ReleaseTypeDecision) -> dict:
+    """NewsRelease column values for one decision, provenance included."""
+    fields = {
+        'release_type': decision.release_type,
+        'is_material': decision.is_material,
+        'release_type_source': decision.source,
+    }
+    if assessment is not None and assessment.release_type:
+        fields.update({
+            'jev_release_type': assessment.release_type,
+            'jev_release_type_confidence': round(assessment.confidence, 4),
+            'jev_reports_result': (round(assessment.reports_result, 4)
+                                   if assessment.reports_result is not None else None),
+            'jev_model': assessment.model[:60],
+        })
+    return fields
+
+
+def classify_created_release(release, company_name: str, keyword_type: str,
+                             crawler_type: Optional[str] = None) -> Optional[ReleaseAssessment]:
+    """
+    Ask Jev about a release the scrape has just created, write the decided
+    type, materiality and provenance onto the row, and return the assessment
+    so its financing part can go to _maybe_flag_financing. Only ever called
+    with created=True: the ~1,800 releases the daily scrape re-sees are never
+    re-asked, and a stored decision is never overwritten by a later scrape.
+    """
+    assessment = assess(release.title, company_name)
+    decision = decide(assessment, keyword_type, crawler_type)
+    changed = []
+    for name, value in release_fields(assessment, decision).items():
+        if getattr(release, name) != value:
+            setattr(release, name, value)
+            changed.append(name)
+    if changed:
+        release.save(update_fields=changed)
+    if decision.source == 'jev' and decision.release_type != keyword_type:
+        logger.info("Release %s typed %s over keywords' %s (%s): %s", release.pk,
+                        decision.release_type, keyword_type, decision.reason, (release.title or '')[:80])
+    return assessment

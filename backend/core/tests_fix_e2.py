@@ -436,6 +436,11 @@ class DiscoveryTaskTests(TestCase):
                          ['https://testgold.com/reports/New-PEA-2025.pdf'])
 
 
+# Jev switched off: since c17 the audit asks Jev about every document, and a
+# real TYPESAFE_API_KEY in the local .env would make these live, paid calls
+# whose verdicts add review entries. These tests cover the regex audit alone;
+# core/tests_jev_c17.py covers Jev's part with core.jev.ask mocked.
+@override_settings(TYPESAFE_API_KEY='')
 class MorningAuditTests(TestCase):
     """b70 / b71 / b137 / b139: verify_overnight_technical_ingestions_task."""
 

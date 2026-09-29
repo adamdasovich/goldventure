@@ -1195,10 +1195,34 @@ def pick_auto_queue_candidate(ranked: List[Dict], rejected_urls=()) -> Optional[
             continue
         if is_auto_queueable(cand):
             return cand
-        if (cand.get('project_matched') and cand.get('type_matched')
-                and not cand.get('is_negative') and not cand.get('vintage_blocked')
-                and cand.get('size_mb') is None):
+        if _awaits_size(cand):
             return None
+    return None
+
+
+def _awaits_size(cand: Dict) -> bool:
+    """Passes every auto-queue gate but size, and its size could not be read."""
+    return bool(cand.get('project_matched') and cand.get('type_matched')
+                and not cand.get('is_negative') and not cand.get('vintage_blocked')
+                and cand.get('size_mb') is None)
+
+
+def held_for_size(ranked: List[Dict], rejected_urls=()) -> Optional[Dict]:
+    """
+    The candidate pick_auto_queue_candidate stopped at for want of a size,
+    or None when its walk ended any other way.
+
+    core.report_decisions refuses a Jev pick of any other candidate on such a
+    shortlist: the walk stopped so a person decides whether this one is the
+    report, and a model preferring a lower-ranked file does not settle that.
+    """
+    for cand in ranked:
+        if canonical_document_url(cand.get('url', '')) in rejected_urls:
+            continue
+        if is_auto_queueable(cand):
+            return None
+        if _awaits_size(cand):
+            return cand
     return None
 
 

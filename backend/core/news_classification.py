@@ -12,9 +12,17 @@ Background: the scrapers never set a real release type — every NewsRelease
 was stored with the literal string ``'news_release'`` (not even a valid
 choice), collapsing every catalyst study into a single bucket.
 
-This keyword classifier is the fallback. A model-based classifier is planned
-(roadmap c01); whatever replaces it must keep `classify_release_type` working
-for callers that have only a title.
+This keyword classifier is the fallback. New releases from the scrape tasks
+and crawl_news are typed by Jev (core/release_type_decisions.py, roadmap c01)
+when its confidence clears settings.JEV['RELEASE_TYPE_MIN_CONFIDENCE'], and
+by this function otherwise; the bulk commands (reclassify_release_types,
+resync_company_releases) and the GPU worker still use it alone. It must keep
+working for callers that have only a title.
+
+The two differ on one boundary: a plan or commencement ("Sirios begins
+drilling ...") falls through to 'corporate' here, where Jev keeps the
+program's type (drill_results) and marks it not material. Either way it is
+not material.
 """
 
 import html

@@ -222,6 +222,36 @@ JEV = {
     # (core/financing_decisions.py). Tune with `manage.py jev_financing_replay`.
     'FINANCING_FLAG_THRESHOLD': float(os.getenv('JEV_FINANCING_FLAG_THRESHOLD', '0.60')),
     'FINANCING_SUPPRESS_THRESHOLD': float(os.getenv('JEV_FINANCING_SUPPRESS_THRESHOLD', '0.20')),
+    # Report hunter: Jev picks the technical report from the ranked shortlist
+    # when the regex gates block every candidate (core/report_decisions.py).
+    # The pick still has to clear the size, vintage and document gates. Below
+    # 0.7 the 2026-09-28 probe let right and wrong picks mix; the code never
+    # goes under 0.5 whatever this says. Replay: `manage.py jev_report_pick_replay`.
+    'REPORT_PICK_ENABLED': os.getenv('JEV_REPORT_PICK_ENABLED', 'true').strip().lower() not in ('0', 'false', 'no', 'off'),
+    'REPORT_PICK_MIN_CONFIDENCE': float(os.getenv('JEV_REPORT_PICK_MIN_CONFIDENCE', '0.70')),
+    # Morning technical-document audit: p(technical_report) from Jev's
+    # document_kind Choice (core/tech_doc_decisions.py). At or above KEEP the
+    # document stays silently; below it, it is listed for review. At or below
+    # REVERT a release, deck or figure of <= 50 chunks is reverted, but only
+    # with AUTO_REVERT on; off, it is listed as "would revert". The 2026-09-28
+    # sweep of all 331 technical documents put 310 reports at >= 0.90, the one
+    # other report (Dakota's 8-K-wrapped S-K 1300 report) at 0.36, and every
+    # non-report at <= 0.09 bar Scottie's assessment report (0.20, a policy
+    # class that is never reverted). Re-run: `manage.py jev_tech_doc_sweep`.
+    'TECH_DOC_KEEP': float(os.getenv('JEV_TECH_DOC_KEEP', '0.80')),
+    'TECH_DOC_REVERT': float(os.getenv('JEV_TECH_DOC_REVERT', '0.20')),
+    'TECH_DOC_AUTO_REVERT': os.getenv('JEV_TECH_DOC_AUTO_REVERT', 'false').strip().lower() in ('1', 'true', 'yes', 'on'),
+    # Release type of each new release (core/release_type_decisions.py). Jev's
+    # type is stored at or above MIN_CONFIDENCE, else the keyword classifier's;
+    # a drill/resource/study release is material only when reports_result is
+    # at or above the second value. 2026-09-28, 249 hand-labelled headlines:
+    # the gate at 0.75 kept 247 right and every type Jev decided was correct
+    # (its errors sat at 0.49-0.73; 0.70 kept 246); reports_result scored
+    # 104/105 at 0.50 and 100/105 at 0.60. Above 1.0 the gate keeps the
+    # keyword type everywhere; 0 for the second restores type-only
+    # materiality. Replay: `manage.py jev_release_type_replay`.
+    'RELEASE_TYPE_MIN_CONFIDENCE': float(os.getenv('JEV_RELEASE_TYPE_MIN_CONFIDENCE', '0.75')),
+    'REPORTS_RESULT_THRESHOLD': float(os.getenv('JEV_REPORTS_RESULT_THRESHOLD', '0.50')),
 }
 
 # Alpha Vantage API Key

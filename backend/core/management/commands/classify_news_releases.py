@@ -38,7 +38,8 @@ class Command(BaseCommand):
         reclassify_all = options['all']
         dry_run = options['dry_run']
 
-        queryset = NewsRelease.objects.all()
+        # Never re-derive a type Jev or the crawler set at creation (roadmap c01).
+        queryset = NewsRelease.objects.exclude(release_type_source__in=('jev', 'crawler'))
         if not reclassify_all:
             # Only touch records whose type is not a valid choice.
             queryset = queryset.exclude(release_type__in=VALID_RELEASE_TYPES)

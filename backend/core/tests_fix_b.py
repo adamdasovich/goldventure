@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 from bs4 import BeautifulSoup
 from django.core.management import call_command
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 
 from core.models import Company, NewsRelease, NewsReleaseFlag, Project
 from core.news_classification import (
@@ -263,6 +263,9 @@ class UpsertCreateOnlyTests(TestCase):
         self.assertTrue(created)
 
 
+# Jev off: since c01 every created release asks Jev for its type, and these
+# assertions test the keyword classifier (and must never reach the network).
+@override_settings(TYPESAFE_API_KEY='')
 class ScrapeTaskTests(TestCase):
     def setUp(self):
         self.company = _company(name='Discovery Silver Corp.', website='https://discoverysilver.com')
@@ -395,6 +398,7 @@ class ScrapeTaskTests(TestCase):
 # b96: manual crawl_news storage path
 # ============================================================================
 
+@override_settings(TYPESAFE_API_KEY='')  # keyword path, no network (see ScrapeTaskTests)
 class ManualStorageTests(TestCase):
     def test_store_news_releases_classifies(self):
         from mcp_servers.news_release_storage import store_news_releases
@@ -791,6 +795,7 @@ class AuditJunkCommandTests(_CommandTestBase):
                 self.assertEqual(categorise(row(title)), 'bad_title')
 
 
+@override_settings(TYPESAFE_API_KEY='')  # runs the scrape tasks; no network (see ScrapeTaskTests)
 class MergeDuplicatesCommandTests(_CommandTestBase):
     def test_keeps_html_and_moves_flag(self):
         company = _company(name='NexGold Mining Corp.')

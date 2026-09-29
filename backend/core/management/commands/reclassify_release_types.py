@@ -50,7 +50,12 @@ class Command(BaseCommand):
         parser.add_argument('--backup-dir', default=None, help=argparse.SUPPRESS)
 
     def handle(self, *args, **opts):
-        qs = NewsRelease.objects.select_related('company').order_by('id')
+        # Rows Jev (or the crawler's own doc_type) typed at creation are left
+        # alone: re-deriving them from keywords would undo a better answer and
+        # leave release_type_source and the jev_* columns describing a type
+        # the row no longer has (roadmap c01, 2026-09-28).
+        qs = (NewsRelease.objects.select_related('company')
+              .exclude(release_type_source__in=('jev', 'crawler')).order_by('id'))
         if opts['since']:
             qs = qs.filter(release_date__gte=opts['since'])
         if opts['company_id']:

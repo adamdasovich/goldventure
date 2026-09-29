@@ -299,6 +299,36 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     # Impact tracking
     is_material = models.BooleanField(default=False, help_text="Material news event")
 
+    # Where release_type came from, and Jev's own answer whatever was stored
+    # (core/release_type_decisions.py). '' / null on rows stored before
+    # 2026-09-29 or while Jev was unavailable, so a replay or backfill can
+    # target exactly the rows no model has seen.
+    RELEASE_TYPE_SOURCES = [
+        ('jev', 'Jev'),
+        ('keywords', 'Keywords'),
+        ('crawler', 'Crawler'),
+    ]
+    release_type_source = models.CharField(
+        max_length=10, choices=RELEASE_TYPE_SOURCES, blank=True, default='',
+        help_text="What set release_type: Jev at or above the confidence gate, the keyword "
+                  "classifier, or the crawler's own type; '' before 2026-09-29",
+    )
+    jev_release_type = models.CharField(
+        max_length=30, blank=True, default='',
+        help_text="Jev's release_type answer, stored even when the gate kept the keyword type",
+    )
+    jev_release_type_confidence = models.FloatField(
+        null=True, blank=True, help_text="Confidence (0-1) of Jev's release_type Choice",
+    )
+    jev_reports_result = models.FloatField(
+        null=True, blank=True,
+        help_text="Jev's probability (0-1) that the headline reports an outcome rather than a plan or notice",
+    )
+    jev_model = models.CharField(
+        max_length=60, blank=True, default='',
+        help_text='Versioned model id the API reported, for calibration across releases',
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

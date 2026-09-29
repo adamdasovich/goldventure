@@ -29,8 +29,12 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         dry_run = options['dry_run']
 
-        material_qs = NewsRelease.objects.filter(release_type__in=MATERIAL_RELEASE_TYPES)
-        non_material_qs = NewsRelease.objects.exclude(release_type__in=MATERIAL_RELEASE_TYPES)
+        # Rows classified at creation (roadmap c01) carry an is_material that
+        # also weighs whether the headline reports a result; the type-only rule
+        # here would put plans and commencements back into the hard-news count.
+        base = NewsRelease.objects.filter(release_type_source='')
+        material_qs = base.filter(release_type__in=MATERIAL_RELEASE_TYPES)
+        non_material_qs = base.exclude(release_type__in=MATERIAL_RELEASE_TYPES)
 
         to_set_true = material_qs.filter(is_material=False).count()
         to_set_false = non_material_qs.filter(is_material=True).count()
