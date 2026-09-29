@@ -21,6 +21,7 @@ management commands and the tests.
 
 from datetime import date, timedelta
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from urllib.parse import unquote, urlparse
 
 # Flag -> (hard?, what it means). Hard flags set needs_review; soft ones are
 # recorded for the report but do not by themselves ask for a human.
@@ -86,12 +87,29 @@ def candidate_flags(verdict: Dict, today: Optional[date] = None) -> List[str]:
     return flags
 
 
+# error_message prefixes of archived rows that are not a filing in their own
+# right: a transcript or ESTMA statement (reclassify_financial_documents), a
+# French twin (fix_financial_document_kinds), the same PDF at a second address
+# (archive_same_documents). They take no part in the duplicate check: every
+# English Wallbridge filing was flagged against its archived French twin, and
+# every Equinox statement against the call transcript beside it (2026-09-29).
+SAME_DOCUMENT_PREFIX = 'same document as #'
+NOT_A_FILING_PREFIXES = ('the parser reads it as a non-filing', 'French twin of an English filing',
+                         SAME_DOCUMENT_PREFIX)
+
+
+def is_not_a_filing(row) -> bool:
+    return row.status == 'archived' and (getattr(row, 'error_message', '') or '').startswith(
+        NOT_A_FILING_PREFIXES)
+
+
 def duplicate_period_flags(rows: Iterable) -> Dict[int, List[str]]:
     """
     {row_id: ['duplicate_period']} for rows of ONE company that claim the
     same period for the same kind. Rows lacking a year are ignored: they
-    already carry period_unknown. Rows have .id, .doc_kind, .fiscal_year,
-    .fiscal_quarter, .period_end, .status.
+    already carry period_unknown, and so are rejected rows and archived
+    non-filings (is_not_a_filing). Rows have .id, .doc_kind, .fiscal_year,
+    .fiscal_quarter, .period_end, .status, .error_message.
 
     Two rows that both carry a period end are duplicates only when the ends
     match. Keyed on (kind, year, quarter) alone, rows whose quarter was not
@@ -102,7 +120,7 @@ def duplicate_period_flags(rows: Iterable) -> Dict[int, List[str]]:
     """
     groups: Dict[Tuple, List] = {}
     for r in rows:
-        if r.fiscal_year is None or r.status == 'rejected':
+        if r.fiscal_year is None or r.status == 'rejected' or is_not_a_filing(r):
             continue
         groups.setdefault((r.doc_kind, r.fiscal_year, r.fiscal_quarter), []).append(r)
     out: Dict[int, List[str]] = {}
@@ -117,6 +135,38 @@ def duplicate_period_flags(rows: Iterable) -> Dict[int, List[str]]:
             clashing = members
         for r in clashing:
             out[r.id] = ['duplicate_period']
+    return out
+
+
+# How far along a row is; the one furthest along is kept of a same-document pair.
+_STATUS_RANK = {'processed': 0, 'queued': 1, 'failed': 2, 'discovered': 3, 'archived': 4}
+
+
+def same_document_ids(rows: Iterable) -> Dict[int, int]:
+    """
+    {row_id: kept_row_id} for rows of ONE company that are one PDF linked at
+    two addresses: the same kind, the same period claim and the same file
+    name. New Pacific links every filing with and without 'www.', Latin
+    Metals and Metallic Minerals the same file from two folders (2026-09-29).
+    The file name alone is not enough: Tinka posts 'TKMDAMar31.pdf' every
+    year. Kept: the row furthest along, then the oldest. Rows also need
+    .canonical_url.
+    """
+    groups: Dict[Tuple, List] = {}
+    for r in rows:
+        if r.fiscal_year is None or r.status == 'rejected' or is_not_a_filing(r):
+            continue
+        name = unquote(urlparse(r.canonical_url or '').path.rsplit('/', 1)[-1]).lower()
+        if name:
+            groups.setdefault((r.doc_kind, r.fiscal_year, r.fiscal_quarter, r.period_end, name), []).append(r)
+    out: Dict[int, int] = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        keep = min(members, key=lambda r: (_STATUS_RANK.get(r.status, 5), r.id))
+        for r in members:
+            if r is not keep:
+                out[r.id] = keep.id
     return out
 
 
@@ -149,15 +199,36 @@ def is_hand_fixed(classification_reasons) -> bool:
     return any(str(r).startswith(HAND_FIXED_MARK) for r in (classification_reasons or []))
 
 
-def year_end_conflict_flags(rows: Iterable, fye_month: Optional[int]) -> Dict[int, List[str]]:
-    """Annual filings whose (non-inferred) period end is not in the learned year-end month."""
+# The classification_reasons entry read_financial_covers writes when it takes
+# a row's kind and period from the PDF's own first pages. The link could not
+# say (Kirkland Lake's hashed Wix filenames, Lahontan's numbered uploads), so
+# a replay keeps what the cover said, as for a hand fix.
+COVER_READ_MARK = 'period read from the cover'
+
+
+def is_cover_read(classification_reasons) -> bool:
+    return any(str(r).startswith(COVER_READ_MARK) for r in (classification_reasons or []))
+
+
+def year_end_conflict_flags(rows: Iterable, fye_month: Optional[int],
+                            locked: bool = False) -> Dict[int, List[str]]:
+    """
+    Annual filings whose (non-inferred) period end is not in the learned
+    year-end month. With a year-end a human locked, annual filings ending
+    before the first one in its month are from before a change of year-end
+    (Tudor's and Heliostar's March years before December 2025), not
+    conflicts.
+    """
     out: Dict[int, List[str]] = {}
     if not fye_month:
         return out
-    for r in rows:
-        # An AIF or glossy annual report carries a filing date, not a period end.
-        if r.doc_kind in ('annual_fs', 'annual_mda') and r.period_end and not r.period_end_inferred \
-                and r.period_end.month != fye_month:
+    # An AIF or glossy annual report carries a filing date, not a period end.
+    dated = [r for r in rows if r.doc_kind in ('annual_fs', 'annual_mda') and r.period_end
+             and not r.period_end_inferred]
+    since = min((r.period_end for r in dated if r.period_end.month == fye_month and r.status != 'rejected'),
+                default=None) if locked else None
+    for r in dated:
+        if r.period_end.month != fye_month and not (since and r.period_end < since):
             out[r.id] = ['year_end_conflict']
     return out
 
@@ -189,8 +260,15 @@ def merge_flags(*lists: Iterable[str]) -> List[str]:
     return out
 
 
-def needs_review(flags: Iterable[str]) -> bool:
-    return any(f in HARD_FLAGS for f in flags)
+def needs_review(flags: Iterable[str], reviewed: Iterable[str] = ()) -> bool:
+    """
+    A hard flag is set that no reviewer has cleared on this row. `reviewed`
+    is the row's reviewed_flags: what a superuser marked as seen and fine
+    (a real year-end change, a genuine amended filing). A cleared flag stays
+    cleared through every recompute; a new hard flag still asks.
+    """
+    cleared = set(reviewed or ())
+    return any(f in HARD_FLAGS and f not in cleared for f in flags or ())
 
 
 def row_as_verdict(row) -> Dict:

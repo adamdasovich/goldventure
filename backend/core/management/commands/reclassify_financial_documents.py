@@ -29,15 +29,22 @@ fixes):
     report) is never re-kinded; a 'discovered' one is archived so the next
     visit does not queue it, anything further along is only reported
     (fix_financial_document_kinds deals with processed ones);
-  * a row marked fixed by hand (financial_quirks.HAND_FIXED_MARK) keeps its
+  * a row marked fixed by hand (financial_quirks.HAND_FIXED_MARK), or whose
+    period was read from its own cover (read_financial_covers), keeps its
     kind, period and includes_mda;
+  * a 'discovered' row that is the same PDF as another row at a second
+    address is archived (tasks_financials.archive_same_documents);
+  * flags a reviewer cleared (reviewed_flags) do not set needs_review;
   * a processed row keeps the period its own cover names, as finalize read
     it, and is marked as including the MD&A when its sections show one;
   * a processed row whose kind changes gets its sections re-classified for
     the new kind, so the reindex writes current section metadata.
 The company's year-end is re-learned from the replayed annual filings and
-used for the replay; --apply stores it. Review flags the link cannot
-recompute (section flags, finalize's content-audit flags) are kept.
+used for the replay; --apply stores it. A row's stored date counts only
+where the link is not its source (a processed cover, a hand fix, a cover
+read): Apollo's two posting dates, stored as February period ends, re-taught
+February on every replay. Review flags the link cannot recompute (section
+flags, finalize's content-audit flags) are kept.
 
 Every row is replayed unless --limit is given, and --limit cuts between
 companies, never inside one: duplicate flags and the year-end are
@@ -57,13 +64,13 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from core.financial_quirks import (
-    candidate_flags, content_includes_mda, duplicate_period_flags, is_hand_fixed, merge_flags,
-    section_flags, year_end_conflict_flags,
+    candidate_flags, content_includes_mda, duplicate_period_flags, is_cover_read, is_hand_fixed,
+    merge_flags, section_flags, year_end_conflict_flags,
 )
 from core.models import Company, FinancialDocument, FinancialHuntState
 from core.tasks_financials import (
     ANNUAL_CALENDAR_KINDS, AUTO_ARCHIVE_PREFIXES, CONTENT_REVIEW_FLAGS, KIND_TO_DOCUMENT_TYPE,
-    _needs_review, archive_reason, backfill_cutoff_for, pipeline_config,
+    _needs_review, archive_reason, archive_same_documents, backfill_cutoff_for, pipeline_config,
 )
 from django.db.models import Count
 from django.utils import timezone
@@ -80,7 +87,7 @@ KEPT_FLAGS = SECTION_FLAGS + CONTENT_REVIEW_FLAGS
 # Fields duplicate_period_flags / year_end_conflict_flags read, loaded for the
 # company rows a run does not replay.
 FLAG_FIELDS = ('id', 'company', 'doc_kind', 'fiscal_year', 'fiscal_quarter', 'period_end',
-               'period_end_inferred', 'status')
+               'period_end_inferred', 'status', 'error_message', 'canonical_url')
 # Archive reason for a 'discovered' row the parser no longer reads as a
 # filing. Deliberately not in AUTO_ARCHIVE_PREFIXES: a later replay never
 # puts a non-filing back in the queue.
@@ -130,7 +137,12 @@ def rebuild_sections(r):
     r.sections_indexed = sorted({x['section_type'] for x in ranges})
     kept = [f for f in (r.review_flags or []) if f not in SECTION_FLAGS]
     r.review_flags = merge_flags(kept, section_flags(r.doc_kind, ranges, len(chunks)))
-    r.needs_review = _needs_review(r.review_flags)
+    r.needs_review = _needs_review(r.review_flags, r.reviewed_flags)
+
+
+def keeps_classification(r) -> bool:
+    """The link is not this row's source: fixed by hand, or read from its cover."""
+    return is_hand_fixed(r.classification_reasons) or is_cover_read(r.classification_reasons)
 
 
 class Command(BaseCommand):
@@ -223,18 +235,22 @@ class Command(BaseCommand):
                 ) for r in company_rows}
 
             verdicts = replay(fye_m, fye_d)
-            # The year-end as the hunt would learn it: this reading plus the
-            # stored dates, which on processed rows came from the document's
-            # own cover. Altius and Gold Terra carried pre-change year-ends.
+            # The year-end as the hunt would learn it: this reading, plus the
+            # stored dates the link did not produce (a processed document's
+            # own cover, a hand fix, a cover read). Altius and Gold Terra
+            # carried pre-change year-ends.
             annual = [verdicts[r.id]['period_end'] for r in company_rows
                       if r.status != 'rejected' and not verdicts[r.id]['is_negative']
+                      and not keeps_classification(r)
                       and verdicts[r.id]['kind'] in ANNUAL_CALENDAR_KINDS
                       and verdicts[r.id]['period_end'] and not verdicts[r.id]['period_end_inferred']]
             annual += [r.period_end for r in company_rows
                        if r.status != 'rejected' and r.doc_kind in ANNUAL_CALENDAR_KINDS
+                       and (r.status == 'processed' or keeps_classification(r))
                        and r.period_end and not r.period_end_inferred]
             learned = learn_fiscal_year_end(annual + other_annual[company_id])
-            if state is not None and learned[0] and learned != (fye_m, fye_d):
+            if state is not None and not state.fiscal_year_end_locked and learned[0] \
+                    and learned != (fye_m, fye_d):
                 self.stdout.write(f"  {company_rows[0].company.name[:40]}: year-end "
                                   f"{fye_m}/{fye_d} -> {learned[0]}/{learned[1]}")
                 state_changes.append((state, (fye_m, fye_d)))
@@ -263,7 +279,7 @@ class Command(BaseCommand):
                             f"{r.link_text[:50]!r} as a non-filing; left for fix_financial_document_kinds"))
                     continue
                 before = {f: getattr(r, f) for f in FIELDS}
-                if is_hand_fixed(r.classification_reasons):
+                if keeps_classification(r):
                     after = dict(before)
                 else:
                     after = {
@@ -278,6 +294,11 @@ class Command(BaseCommand):
                         # MD&A, its cover what period it covers.
                         after['includes_mda'] = after['includes_mda'] or content_includes_mda(
                             after['doc_kind'], r.sections_indexed)
+                        if after['period_end'] == before['period_end']:
+                            # The same date the cover gave finalize: a link
+                            # that can only infer it does not make it inferred
+                            # (Altius's 'Q2 2026' rows, 2026-09-29).
+                            after['period_end_inferred'] = before['period_end_inferred']
                         if any(after[f] != before[f] for f in ('period_end', 'fiscal_year', 'fiscal_quarter')):
                             p = cover_period(r, fye_m, fye_d)
                             if p:
@@ -315,10 +336,17 @@ class Command(BaseCommand):
                     dirty.add(r.id)
                     self.stdout.write(f"  #{r.id:<6} status: archived -> discovered (will queue on the next visit)")
 
+            for r in archive_same_documents(company_rows + others[company_id],
+                                            writable={r.id for r in company_rows}):
+                status_changes += 1
+                dirty.add(r.id)
+                self.stdout.write(f"  #{r.id:<6} status: discovered -> archived ({r.error_message})")
+
             # Flags are a per-company computation (duplicates, year-end).
             per_row = candidate_flags  # alias for readability
             dup = duplicate_period_flags(company_rows + others[company_id])
-            conflict = year_end_conflict_flags(company_rows, fye_m)
+            conflict = year_end_conflict_flags(company_rows + others[company_id], fye_m,
+                                               bool(state and state.fiscal_year_end_locked))
             for r in company_rows:
                 flags = merge_flags(
                     per_row({
@@ -330,11 +358,11 @@ class Command(BaseCommand):
                     dup.get(r.id, []), conflict.get(r.id, []),
                     [f for f in (r.review_flags or []) if f in KEPT_FLAGS],
                 )
-                if flags != list(r.review_flags or []):
+                if flags != list(r.review_flags or []) or r.needs_review != _needs_review(flags, r.reviewed_flags):
                     flag_changes += 1
                     dirty.add(r.id)
                     r.review_flags = flags
-                    r.needs_review = _needs_review(flags)
+                    r.needs_review = _needs_review(flags, r.reviewed_flags)
 
         self.stdout.write(self.style.MIGRATE_HEADING(
             f'{len(rows)} row(s) replayed: {len(changed)} field change(s), '

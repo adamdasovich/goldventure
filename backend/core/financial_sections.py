@@ -73,10 +73,13 @@ _FS_PATTERNS: List[Tuple[str, re.Pattern]] = [
         r"share\s*holders'?)?\s*(?:equity|deficiency|deficit)|"
         r"statements?\s+of\s+(?:shareholders'?|stockholders'?)\s+(?:equity|deficiency)",
         re.IGNORECASE)),
+    # '(Loss)' in brackets, for a period that could go either way: Silvercorp's
+    # 'Statements of (Loss) Income' (5511), Scottie's '(Loss) Gain' (1507),
+    # Luca's '(loss) earnings and comprehensive (loss) earnings' (4211).
     ('income_statement', re.compile(
-        r'statements?\s+of\s+(?:comprehensive\s+)?(?:loss|income|operations|profit|earnings)'
+        r'statements?\s+of\s+(?:comprehensive\s+)?\(?(?:loss|income|operations|profit|earnings)'
         r'(?:\s+and\s+comprehensive\s+(?:loss|income))?|'
-        r'statements?\s+of\s+(?:net\s+)?(?:loss|income)\s+and\s+comprehensive|'
+        r'statements?\s+of\s+(?:net\s+)?\(?(?:loss|income)\)?\s+and\s+comprehensive|'
         r'statements?\s+of\s+profit\s+or\s+loss',
         re.IGNORECASE)),
     ('notes', re.compile(

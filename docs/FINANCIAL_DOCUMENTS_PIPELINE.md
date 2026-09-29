@@ -71,22 +71,22 @@ hourly    reconcile_chroma_index_task also indexes any chunk still missing; it
 
 Code map:
 
-| Concern                                | File                                                                                                 |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Models                                 | `backend/core/models/financials.py` (migration `0082_financial_documents`)                           |
-| Hunter (crawl, classify, calendar)     | `backend/mcp_servers/financial_hunter.py`                                                            |
-| Tasks (hunt, finalize, requeue/reject) | `backend/core/tasks_financials.py`                                                                   |
-| Section classifier + content audit     | `backend/core/financial_sections.py`                                                                 |
-| Resource guard                         | `backend/core/resource_guard.py`                                                                     |
-| ChromaDB payload (shared with reindex) | `backend/core/chroma_payload.py`                                                                     |
-| GPU worker changes                     | `backend/gpu_worker.py` (`chunk_markdown_structured`, `FINANCIAL_JOB_TYPES`, `JOB_TO_DOCUMENT_TYPE`) |
-| Orchestrator                           | `backend/gpu_orchestrator.py` (`HEAVY_JOB_TYPES`)                                                    |
-| API                                    | `backend/core/views/financial_documents.py`, `core/serializers/financials.py`, `core/urls.py`        |
-| Assistant tools                        | `backend/mcp_servers/ni43101_reports.py` (`reports_financials_list`, `reports_financials_search`)    |
+| Concern                                | File                                                                                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Models                                 | `backend/core/models/financials.py` (migration `0082_financial_documents`)                                                                   |
+| Hunter (crawl, classify, calendar)     | `backend/mcp_servers/financial_hunter.py`                                                                                                    |
+| Tasks (hunt, finalize, requeue/reject) | `backend/core/tasks_financials.py`                                                                                                           |
+| Section classifier + content audit     | `backend/core/financial_sections.py`                                                                                                         |
+| Resource guard                         | `backend/core/resource_guard.py`                                                                                                             |
+| ChromaDB payload (shared with reindex) | `backend/core/chroma_payload.py`                                                                                                             |
+| GPU worker changes                     | `backend/gpu_worker.py` (`chunk_markdown_structured`, `FINANCIAL_JOB_TYPES`, `JOB_TO_DOCUMENT_TYPE`)                                         |
+| Orchestrator                           | `backend/gpu_orchestrator.py` (`HEAVY_JOB_TYPES`)                                                                                            |
+| API                                    | `backend/core/views/financial_documents.py`, `core/serializers/financials.py`, `core/urls.py`                                                |
+| Assistant tools                        | `backend/mcp_servers/ni43101_reports.py` (`reports_financials_list`, `reports_financials_search`)                                            |
 | Commands                               | `hunt_financial_documents`, `classify_financial_sections`, `financial_pipeline_status`, `financial_quirks`, `reclassify_financial_documents` |
-| Settings                               | `FINANCIAL_PIPELINE`, `CELERY_TASK_ROUTES`, `CELERY_BEAT_SCHEDULE` in `config/settings.py`           |
-| Quirk detection                        | `backend/core/financial_quirks.py` (migration `0083`), recorded cases in `core/test_data/financial_hunter_cases.json` |
-| Tests                                  | `backend/core/tests_financials.py`                                                                   |
+| Settings                               | `FINANCIAL_PIPELINE`, `CELERY_TASK_ROUTES`, `CELERY_BEAT_SCHEDULE` in `config/settings.py`                                                   |
+| Quirk detection                        | `backend/core/financial_quirks.py` (migration `0083`), recorded cases in `core/test_data/financial_hunter_cases.json`                        |
+| Tests                                  | `backend/core/tests_financials.py`                                                                                                           |
 
 ---
 
@@ -169,7 +169,7 @@ Every chunk: `document_id`, `chunk_index`, `company`, `company_id`,
    only once a year-end is known; the row is re-resolved on the next visit.
 3. **Next visit** = deadline of the period after the latest one found.
    Venture issuers (TSX-V, CSE, and anything not on the TSX): `period_end +
-   60 + 10` days for interims, `+ 120 + 10` for the annual. TSX-listed
+60 + 10` days for interims, `+ 120 + 10` for the annual. TSX-listed
    (non-venture) issuers: `+ 45 + 10` and `+ 90 + 10`, from `Company.exchange`.
    Only statements and MD&A advance the calendar or teach the year-end; an
    AIF or glossy annual report carries a filing date, not a period end, and a
@@ -386,18 +386,18 @@ reports server; see `docs/AI_ASSISTANT_TOOLS.md`. Example prompts:
 
 ## 8. Operations
 
-| Symptom                                            | Look at                                                                                                                                                                                                    |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Nothing catalogued for a company                   | `FinancialHuntState.last_result`; `no_page` means the site sweep found no financials page — set `financials_url` via the hunt-state endpoint and re-hunt; `sedar_only` means the site only links to SEDAR+ |
-| Row stuck `queued`                                 | The job: `DocumentProcessingJob.status`; the GPU orchestrator log; `cleanup_stuck_jobs_task` requeues transient failures                                                                                   |
-| Row `failed` with "URL blocked by security policy" | The PDF is hosted off the company's domain and outside the worker's allowlist patterns (`gpu_worker.py` `ALLOWED_HOST_PATTERNS`). Same limitation as technical reports                                     |
-| Row `rejected` by the audit | The PDF was not a filing (announcement, image-only). Its URL never auto-queues again; `requeue` overrides. If the row had adopted an existing Document, that Document is untouched and only unlinked |
-| Row `failed` "adopted document has no chunks" | The catalogue matched a hand-added Document whose GPU job never produced chunks; `requeue` creates a job |
-| Row `archived` "URL exceeds the 500-character job limit" | The job/document tables cannot hold the address; process by hand via the Django admin batch-add if wanted |
-| Row stuck `queued` with "ChromaDB unavailable / upsert failed" | Sections are classified; the vector upsert retries every 30 min until ChromaDB answers |
-| Sections look wrong                                | `manage.py classify_financial_sections --document-id N --show --dry-run`; adjust `core/financial_sections.py`; `--reprocess` to re-run and re-index                                                        |
-| Run `stopped_resources`                            | Expected under load; the guard yields. Frequent → lower `MAX_COMPANIES_PER_RUN` or check what else is on the box at 04:00                                                                                  |
-| Period wrong / `period_end_inferred`               | The year-end was unknown at first sight. Learned from annual statements on a later visit; fix `fiscal_year_end_month` on the hunt state if the company has an odd year-end and no annual on the site       |
+| Symptom                                                        | Look at                                                                                                                                                                                                                                                                            |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing catalogued for a company                               | `FinancialHuntState.last_result`; `no_page` means the site sweep found no financials page — set `financials_url` via the hunt-state endpoint and re-hunt; `sedar_only` means the site only links to SEDAR+                                                                         |
+| Row stuck `queued`                                             | The job: `DocumentProcessingJob.status`; the GPU orchestrator log; `cleanup_stuck_jobs_task` requeues transient failures                                                                                                                                                           |
+| Row `failed` with "URL blocked by security policy"             | The PDF is hosted off the company's domain and outside the worker's allowlist patterns (`gpu_worker.py` `ALLOWED_HOST_PATTERNS`). Same limitation as technical reports                                                                                                             |
+| Row `rejected` by the audit                                    | The PDF was not a filing (announcement, image-only). Its URL never auto-queues again; `requeue` overrides. If the row had adopted an existing Document, that Document is untouched and only unlinked                                                                               |
+| Row `failed` "adopted document has no chunks"                  | The catalogue matched a hand-added Document whose GPU job never produced chunks; `requeue` creates a job                                                                                                                                                                           |
+| Row `archived` "URL exceeds the 500-character job limit"       | The job/document tables cannot hold the address; process by hand via the Django admin batch-add if wanted                                                                                                                                                                          |
+| Row stuck `queued` with "ChromaDB unavailable / upsert failed" | Sections are classified; the vector upsert retries every 30 min until ChromaDB answers                                                                                                                                                                                             |
+| Sections look wrong                                            | `manage.py classify_financial_sections --document-id N --show --dry-run`; adjust `core/financial_sections.py`; `--reprocess` to re-run and re-index                                                                                                                                |
+| Run `stopped_resources`                                        | Expected under load; the guard yields. Frequent → lower `MAX_COMPANIES_PER_RUN` or check what else is on the box at 04:00                                                                                                                                                          |
+| Period wrong / `period_end_inferred`                           | The year-end was unknown at first sight. Learned from annual statements on a later visit; fix `fiscal_year_end_month` on the hunt state if the company has an odd year-end and no annual on the site, and tick `fiscal_year_end_locked` if the learner keeps getting it wrong (§9) |
 
 Disable everything: `FINANCIAL_PIPELINE_ENABLED=false` in `.env` and restart
 `celery-scrape` + `celery-beat`. Disable one company: hunt-state endpoint with
@@ -415,16 +415,17 @@ not as a log line.
 **Detect.** `core/financial_quirks.py` checks every catalogued row and every
 processed document and writes `review_flags` plus a `needs_review` bit:
 
-| Flag | Hard? | Meaning |
-| --- | --- | --- |
-| `period_unknown` | yes | no fiscal year readable from link, filename or context |
-| `quarter_unknown` | yes | interim filing with no quarter |
-| `future_period` | yes | period end more than 120 days ahead |
-| `duplicate_period` | yes | another row of the company claims the same kind + year + quarter |
-| `year_end_conflict` | yes | annual filing's period end is not in the learned year-end month |
-| `sections_incomplete` | yes | processed statements lack balance sheet / income / cash flow, or MD&A has < 3 sections |
-| `mostly_unclassified` | yes | over half the chunks could not be assigned a section |
-| `kind_from_context`, `low_score`, `period_end_inferred` | no | recorded for the report only |
+| Flag                                                                          | Hard? | Meaning                                                                                                                                                     |
+| ----------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `period_unknown`                                                              | yes   | no fiscal year readable from link, filename or context                                                                                                      |
+| `quarter_unknown`                                                             | yes   | interim filing with no quarter                                                                                                                              |
+| `future_period`                                                               | yes   | period end more than 120 days ahead                                                                                                                         |
+| `duplicate_period`                                                            | yes   | another row of the company claims the same kind + year + quarter (rejected rows, and archived non-filings, French twins and second addresses, do not count) |
+| `year_end_conflict`                                                           | yes   | annual filing's period end is not in the learned year-end month                                                                                             |
+| `sections_incomplete`                                                         | yes   | processed statements lack balance sheet / income / cash flow, or MD&A has < 3 sections                                                                      |
+| `mostly_unclassified`                                                         | yes   | over half the chunks could not be assigned a section                                                                                                        |
+| `content_kind_mismatch`, `content_audit_failed`                               | yes   | finalize's content audit: the text reads as the other kind, or as no filing at all                                                                          |
+| `kind_from_context`, `low_score`, `period_end_inferred`, `quarter_unresolved` | no    | recorded for the report only                                                                                                                                |
 
 Hard flags do not stop processing: the GPU text is the best evidence, and the
 section flags at finalize confirm or clear the doubt. Every hard-flagged row
@@ -432,6 +433,17 @@ is logged as a `[QUIRK]` line carrying the link text, URL, context and
 year-end, which is everything the classifier read. `financial_pipeline_status`
 and `GET /api/admin/financial-pipeline/` show the counts; the public catalogue
 API filters with `?needs_review=1`; the assistant's list tool returns the bit.
+
+**The review queue** (the admin "Needs Review" tab, `FinancialDocument.review_queue()`)
+is `needs_review` on live rows only. Archived rows are never processed and
+rejected ones are on no surface, so their flags stay as data but ask nothing
+of anyone: on 2026-09-29, 518 of the 786 flagged rows were one or the other.
+A replay that un-archives a row puts it back in the queue. **Mark reviewed**
+on a card (`POST .../<id>/mark-reviewed/`) copies its hard flags into
+`reviewed_flags`; they stop setting `needs_review` through every later hunt,
+replay and finalize, and a new hard flag still asks. Use it for flags that
+are true but fine: a real year-end change, an amended filing beside its
+original, statements whose titles Docling lost.
 
 **Reproduce.** `manage.py financial_quirks` prints the flagged rows grouped by
 company with those inputs. `--export-cases core/test_data/financial_hunter_cases.json`
@@ -455,10 +467,41 @@ metadata into ChromaDB. A kind change on a row whose GPU job is already
 queued is reported, not re-queued. For section-side fixes, rerun
 `classify_financial_sections --reprocess`.
 
+The replay keeps what the link cannot overrule: a row marked fixed by hand
+(`HAND_FIXED_MARK`) or read from its cover (`COVER_READ_MARK`) keeps its kind
+and period, and a processed row keeps the period its cover gave finalize. It
+re-learns the year-end from the fresh reading plus only those stored dates,
+and archives a `discovered` row that is the same PDF as another row at a
+second address (same kind, period and file name: New Pacific's `www.` twins).
+
+**When the link cannot say.** `manage.py read_financial_covers [--apply]`
+downloads each live flagged row's PDF (SSRF-checked, at most 40MB), reads the
+text layer of its first two pages with pypdf (no OCR, no GPU) and takes the
+stated period end, and statements versus MD&A, from the cover, as finalize
+does for a processed document. For hashed or numbered file names (Kirkland
+Lake, Lahontan) and one year heading over four quarters. `--apply` replays
+each company it touched. A transition year the cover calls "nine months
+ended December 31" reads as Q3: fix those by hand.
+
+**Decisions.** A reviewer's verdicts on many rows go in a JSON file for
+`manage.py apply_financial_decisions FILE [--apply]`: relabel (hand-fixed),
+reject (the superuser reject), mark reviewed, and a company's year-end with
+an optional lock; every row is matched by id and a company-name fragment.
+Then run `reclassify_financial_documents --all --apply`. The 2026-09-29
+file is `c:/tmp/decisions/financial_review_2026-09-29.json`.
+
 Site-specific facts that are not parser bugs live on the hunt state and are
 edited through the hunt-state endpoint or Django admin: `financials_url`
 (the page to read), `fiscal_year_end_month/day` (when the site never shows a
-dated annual statement), `hunt_status=disabled`.
+dated annual statement), `hunt_status=disabled`. `fiscal_year_end_locked`
+stops the hunt and the replay re-learning a year-end the learner gets wrong
+(Apollo's posting dates read as a February year-end; Blue Lagoon's December
+quarters as a December one). Do **not** lock a company that changed its
+year-end (Tudor and Heliostar, March to December in 2025; ATEX, September to
+December): one year-end cannot describe both eras, and the old quarter
+labels would be re-read on the new calendar. Leave the learner, hand-fix the
+post-change rows and mark their `year_end_conflict` reviewed; it flips once
+the new year-end's annuals outnumber the old in its three-year window.
 
 ---
 

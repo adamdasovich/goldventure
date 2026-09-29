@@ -235,7 +235,7 @@ class Command(BaseCommand):
                     ])
                     fd.sections_indexed = sorted({r['section_type'] for r in new})
                     fd.review_flags = flags
-                    fd.needs_review = _needs_review(flags)
+                    fd.needs_review = _needs_review(flags, fd.reviewed_flags)
                     fd.save(update_fields=['sections_indexed', 'review_flags', 'needs_review', 'updated_at'])
                 written += 1
             if collection is not None:

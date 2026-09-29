@@ -83,12 +83,13 @@ class Command(BaseCommand):
             ('headroom', f'{ok}: {reason}'),
         ])
 
-        flagged = FinancialDocument.objects.filter(needs_review=True).count()
+        flagged = FinancialDocument.review_queue().count()
         counts = {}
         for flags in FinancialDocument.objects.exclude(review_flags=[]).values_list('review_flags', flat=True):
             for f in flags or []:
                 counts[f] = counts.get(f, 0) + 1
-        self._table(f'Quirks: {flagged} row(s) need review (manage.py financial_quirks)',
+        self._table(f'Quirks: {flagged} live row(s) need review (manage.py financial_quirks); '
+                    f'flag counts over the whole catalogue',
                     sorted(counts.items(), key=lambda kv: -kv[1]))
 
         self.stdout.write(self.style.MIGRATE_HEADING(f'Last {opts["failures"]} failures / rejections'))

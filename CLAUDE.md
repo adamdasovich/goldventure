@@ -325,6 +325,11 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
   `core/test_data/financial_hunter_cases.json`, and after a parser fix
   `manage.py reclassify_financial_documents --apply` replays the catalogue
   with no crawl. Doc §9.
+- Review queue (admin "Needs Review") = `needs_review` on live rows only;
+  "Mark reviewed" fills `reviewed_flags`. Links with no period:
+  `read_financial_covers` (pypdf, first two pages). Batch verdicts:
+  `apply_financial_decisions FILE`. A wrong learned year-end:
+  `fiscal_year_end_locked` — never for a company that changed year-end. Doc §9.
 
 ---
 

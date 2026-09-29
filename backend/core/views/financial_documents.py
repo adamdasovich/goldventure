@@ -158,7 +158,7 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
             'recent_runs': FinancialPipelineRunSerializer(recent_runs, many=True).data,
             'resources': {'snapshot': snap, 'headroom': ok, 'reason': reason},
             'config': {k: v for k, v in cfg.items()},
-            'needs_review': FinancialDocument.objects.filter(needs_review=True).count(),
+            'needs_review': FinancialDocument.review_queue().count(),
             'review_flag_counts': _flag_counts(),
             'recent_failures': FinancialDocumentSerializer(
                 FinancialDocument.objects.filter(status__in=['failed', 'rejected'])
@@ -207,7 +207,9 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
             if value:
                 qs = qs.filter(**{key: value})
         if request.query_params.get('needs_review') == '1':
-            qs = qs.filter(needs_review=True)
+            # The review queue: archived and rejected rows keep their flags
+            # as data but are not listed (FinancialDocument.review_queue).
+            qs = qs.filter(needs_review=True).exclude(status__in=FinancialDocument.OUT_OF_REVIEW_STATUSES)
         fiscal_year = _int_param(request.query_params, 'fiscal_year')
         if fiscal_year is not None:
             qs = qs.filter(fiscal_year=fiscal_year)
@@ -252,6 +254,27 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
         result = reject_financial_document(fd, reason, user=request.user)
         logger.info(f"[FIN-ADMIN] {request.user.username} rejected financial document {fd.id}: {reason}")
         return Response({'document': FinancialDocumentSerializer(fd).data, **result})
+
+    @action(detail=True, methods=['post'], url_path='mark-reviewed')
+    def mark_reviewed(self, request, pk=None):
+        """
+        POST .../<financial_document_id>/mark-reviewed/ — the row's current
+        hard flags are seen and fine. They stop setting needs_review, and
+        stay cleared through every replay and hunt; a new flag still asks.
+        """
+        if not request.user.is_superuser:
+            return self._denied()
+        from core.financial_quirks import HARD_FLAGS, merge_flags, needs_review
+        fd = FinancialDocument.objects.select_related('company', 'processing_job').filter(pk=pk).first()
+        if not fd:
+            return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
+        cleared = [f for f in (fd.review_flags or []) if f in HARD_FLAGS]
+        fd.reviewed_flags = merge_flags(fd.reviewed_flags, cleared)
+        fd.needs_review = needs_review(fd.review_flags, fd.reviewed_flags)
+        fd.save(update_fields=['reviewed_flags', 'needs_review', 'updated_at'])
+        logger.info(f"[FIN-ADMIN] {request.user.username} marked financial document {fd.id} "
+                    f"reviewed: {cleared}")
+        return Response({'document': FinancialDocumentSerializer(fd).data, 'cleared': cleared})
 
     @action(detail=False, methods=['post'], url_path='hunt-now')
     def hunt_now(self, request):

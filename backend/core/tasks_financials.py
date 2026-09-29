@@ -227,6 +227,29 @@ def archive_reason(fd, cfg, backfill_cutoff) -> Optional[str]:
 AUTO_ARCHIVE_PREFIXES = ('kind is catalogued only', 'period ended before the',
                          'classification score below', EDGE_BLOCKED_REASON)
 
+# The review flags computed over a company's whole catalogue, not one row.
+COMPANY_FLAGS = ('duplicate_period', 'year_end_conflict')
+
+
+def archive_same_documents(rows, writable=None) -> List:
+    """
+    Archive each 'discovered' row that is the same PDF as another row of the
+    company, linked at a second address (financial_quirks.same_document_ids),
+    so it is never queued and no longer counts as a duplicate. Only rows
+    whose id is in `writable` change, when given. Returns the rows changed,
+    unsaved. Not in AUTO_ARCHIVE_PREFIXES: a replay never un-archives one.
+    """
+    from .financial_quirks import SAME_DOCUMENT_PREFIX, same_document_ids
+    by_id = {r.id: r for r in rows if r.id}
+    changed = []
+    for row_id, kept_id in same_document_ids(by_id.values()).items():
+        fd = by_id[row_id]
+        if fd.status == 'discovered' and (writable is None or row_id in writable):
+            fd.status = 'archived'
+            fd.error_message = f'{SAME_DOCUMENT_PREFIX}{kept_id} at another address'
+            changed.append(fd)
+    return changed
+
 
 def backfill_cutoff_for(today: date, cfg) -> date:
     return date(today.year - cfg['BACKFILL_YEARS'], today.month, 1)
@@ -353,7 +376,8 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
                      if fd.doc_kind in ANNUAL_CALENDAR_KINDS and fd.period_end
                      and not fd.period_end_inferred and fd.status != 'rejected']
     fye_month, fye_day = learn_fiscal_year_end(annual_dates)
-    if fye_month and (fye_month, fye_day) != (state.fiscal_year_end_month, state.fiscal_year_end_day):
+    if fye_month and not state.fiscal_year_end_locked \
+            and (fye_month, fye_day) != (state.fiscal_year_end_month, state.fiscal_year_end_day):
         state.fiscal_year_end_month, state.fiscal_year_end_day = fye_month, fye_day
         ranked = rank_financial_candidates(result.candidates, fye_month, fye_day)
         logger.info(f"[FIN-HUNT] {company.name}: fiscal year-end learned as {fye_month}/{fye_day}")
@@ -440,19 +464,30 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
             if state.awaiting_period_end and fd.period_end >= state.awaiting_period_end:
                 found_awaited = True
 
+    # One PDF linked at two addresses is catalogued once; the other row is
+    # archived before the flags, so it neither queues nor counts as a
+    # duplicate.
+    company_rows = list(existing.values())
+    for fd in archive_same_documents(company_rows):
+        stats['archived'] += 1
+        if not dry_run:
+            fd.save(update_fields=['status', 'error_message', 'updated_at'])
+
     # Per-company quirk checks over the whole catalogue: two rows claiming
     # the same period, an annual filing off the learned year-end. Every
     # flagged row is logged with the inputs that produced it, so the parser
     # can be worked on from the log alone (see core/financial_quirks.py).
-    company_rows = list(existing.values())
+    # Both are recomputed, not accumulated: a duplicate whose twin was
+    # rejected since, or a conflict the year-end no longer makes, clears.
     dup = duplicate_period_flags(company_rows)
-    conflict = year_end_conflict_flags(company_rows, state.fiscal_year_end_month)
+    conflict = year_end_conflict_flags(company_rows, state.fiscal_year_end_month, state.fiscal_year_end_locked)
     for fd in company_rows:
-        flags = merge_flags(fd.review_flags, dup.get(fd.id, []) if fd.id else [],
+        kept = [f for f in (fd.review_flags or []) if f not in COMPANY_FLAGS]
+        flags = merge_flags(kept, dup.get(fd.id, []) if fd.id else [],
                             conflict.get(fd.id, []) if fd.id else [])
         if flags != list(fd.review_flags or []):
             fd.review_flags = flags
-            fd.needs_review = needs_review(flags)
+            fd.needs_review = needs_review(flags, fd.reviewed_flags)
             if not dry_run and fd.id:
                 fd.save(update_fields=['review_flags', 'needs_review', 'updated_at'])
         if fd.needs_review:
@@ -792,11 +827,11 @@ def _revert_document(fd, reason: str, collection=None):
 CONTENT_REVIEW_FLAGS = ('content_audit_failed', 'content_kind_mismatch')
 
 
-def _needs_review(flags) -> bool:
+def _needs_review(flags, reviewed=()) -> bool:
     # Kept as a name: reclassify_financial_documents and
     # relabel_financial_sections import it.
     from .financial_quirks import needs_review
-    return needs_review(flags or [])
+    return needs_review(flags or [], reviewed)
 
 
 # error_message prefix of a held row. release_held_financial_documents finds
@@ -872,7 +907,7 @@ def _learn_period_from_text(fd, chunks) -> bool:
                                                             'duplicate_period', 'year_end_conflict')
                 + CONTENT_REVIEW_FLAGS]
         fd.review_flags = merge_flags(candidate_flags(row_as_verdict(fd)), kept)
-        fd.needs_review = _needs_review(fd.review_flags)
+        fd.needs_review = _needs_review(fd.review_flags, fd.reviewed_flags)
         fd.save(update_fields=changed + ['review_flags', 'needs_review', 'updated_at'])
         logger.info(f"[FIN-FINALIZE] Document {fd.document_id}: period read from the text "
                     f"({', '.join(changed)}): {fd.period_label} {fd.period_end}")
@@ -951,7 +986,7 @@ def finalize_one(fd, collection, cfg, dry_run=False, audit=True) -> str:
                 if f not in ('sections_incomplete', 'mostly_unclassified') + CONTENT_REVIEW_FLAGS]
         fd.review_flags = merge_flags(kept, section_flags(fd.doc_kind, ranges, len(chunks)),
                                       ['content_kind_mismatch'] if mismatch or quarter_refused else [])
-        fd.needs_review = _needs_review(fd.review_flags)
+        fd.needs_review = _needs_review(fd.review_flags, fd.reviewed_flags)
         if fd.needs_review:
             logger.warning(f"[QUIRK] {fd.company.name} | {','.join(fd.review_flags)} | document "
                            f"{doc.id} {fd.doc_kind} {fd.period_label}: sections={fd.sections_indexed} "

@@ -29,6 +29,7 @@ interface FinancialDocument {
   chunks_count: number;
   review_flags: string[];
   needs_review: boolean;
+  reviewed_flags: string[];
   error_message: string;
   job_status: string | null;
   discovered_at: string;
@@ -63,7 +64,7 @@ const STATUS_TABS: { value: string; label: string; hint: string }[] = [
   {
     value: "review",
     label: "Needs review",
-    hint: "Rows the parser is not sure about; see the flags on each card.",
+    hint: "Live rows the parser is not sure about; see the flags on each card. Archived and rejected rows keep their flags but are not listed. Mark reviewed clears a card whose flags you have checked.",
   },
   {
     value: "failed",
@@ -188,7 +189,10 @@ export default function FinancialDocumentsPage() {
     }
   };
 
-  const act = async (row: FinancialDocument, action: "requeue" | "reject") => {
+  const act = async (
+    row: FinancialDocument,
+    action: "requeue" | "reject" | "mark-reviewed",
+  ) => {
     let reason = "";
     if (action === "reject") {
       const typed = window.prompt(
@@ -213,7 +217,9 @@ export default function FinancialDocumentsPage() {
       setNotice(
         action === "requeue"
           ? `Queued ${row.title} for ${row.company_name} (job ${data.job_id}, ${data.job_status}).`
-          : `Rejected ${row.title} for ${row.company_name}.`,
+          : action === "reject"
+            ? `Rejected ${row.title} for ${row.company_name}.`
+            : `Marked ${row.title} for ${row.company_name} reviewed (${(data.cleared || []).join(", ")}).`,
       );
       fetchRows();
     } catch (e: any) {
@@ -453,6 +459,12 @@ export default function FinancialDocumentsPage() {
                   {row.review_flags.length > 0 && (
                     <div className="mt-2 text-xs text-amber-400/90">
                       Flags: {row.review_flags.join(", ")}
+                      {row.reviewed_flags?.length > 0 && (
+                        <span className="text-slate-500">
+                          {" "}
+                          (reviewed: {row.reviewed_flags.join(", ")})
+                        </span>
+                      )}
                     </div>
                   )}
                   {row.error_message && (
@@ -487,6 +499,16 @@ export default function FinancialDocumentsPage() {
                   >
                     Open PDF
                   </a>
+                  {row.needs_review && (
+                    <button
+                      disabled={busy === row.id}
+                      onClick={() => act(row, "mark-reviewed")}
+                      title="The flags on this card are checked and fine. They stay cleared through later replays; a new flag still asks."
+                      className="px-3 py-1.5 rounded-lg text-sm bg-emerald-600/60 text-white hover:bg-emerald-600 disabled:opacity-50"
+                    >
+                      Mark reviewed
+                    </button>
+                  )}
                   {row.status !== "queued" && row.status !== "processed" && (
                     <button
                       disabled={busy === row.id}

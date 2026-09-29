@@ -147,9 +147,12 @@ _KIND_AIF = re.compile(
 # duplicate annual statements (Almaden #270, Fury #3474). Catalogued as
 # 'other_financial', which is not in QUEUE_KINDS, so never queued by itself.
 _US_ANNUAL_FORM = re.compile(r'(?<![a-z0-9])(?:form\s*)?[24]0\s*-?\s*f(?![a-z0-9])', re.IGNORECASE)
+# 'YE' is the filename shorthand for year-end: Kenorland's 'Kenorland-2023-YE-FS',
+# Troilus's 'FS-YE-2023', Apollo's 'MDA-YE-2025' were all catalogued as interims
+# with no quarter (2026-09-29).
 _ANNUAL_HINT = re.compile(
     r'(?<![a-z])(?:annuals?|audited|year[\s-]+ended|years?\s+ended|fiscal\s+year|'
-    r'fy\s?\d{2,4}|twelve\s+months|12\s+months|year[\s-]+end)(?![a-z])',
+    r'fy\s?\d{2,4}|twelve\s+months|12\s+months|year[\s-]+end|ye|yr[\s-]*end)(?![a-z])',
     re.IGNORECASE,
 )
 _INTERIM_HINT = re.compile(
@@ -178,6 +181,9 @@ _NEGATIVE_HINT = re.compile(
     r'(?<![a-z])estma|(?<![a-z])pfic(?![a-z])|(?<![a-z])xbrl(?![a-z])|'
     r'(?<![a-z])(?:return|request|reply|ni|proxy|voting)\s*cards?(?![a-z])|'
     r'notice\s*(?:and|&)\s*access|offering\s+(?:document|memorandum)|'
+    # Blue Lagoon's and Latin Metals' AGM 'Financial Statements Request
+    # Form', Avino's glossy 'Annual Review' (2026-09-29).
+    r'request\s+forms?|annual\s+review|'
     r'(?:company|corporate)\s+overview|climate|stewardship|tailings|'
     r'annual\s+(?:general\s+)?meeting|'
     r'(?<![a-z0-9])(?:form\s*)?8\s*-?\s*k(?![a-z0-9])',
@@ -258,9 +264,12 @@ _DATE_MDY_DIGITS = re.compile(
 # Canadian interims are titled for the quarter AND the year to date — "three
 # and six months ended June 30" is Q2 — so the number that names the period
 # is the last one before "months ended".
+# 'Month periods ended' too: Lahontan's MD&As say 'For the Three and Nine
+# Month Periods Ended September 30, 2025', and a stray 'year ended' further
+# down made them annual (2026-09-29).
 _MONTHS_ENDED = re.compile(
     r'(?<![a-z])(?:(?:three|six|nine|twelve|3|6|9|12)[\s-]+and[\s-]+)?'
-    r'(three|six|nine|twelve|3|6|9|12)[\s-]+months?\s+end(?:ed|ing)',
+    r'(three|six|nine|twelve|3|6|9|12)[\s-]+months?(?:\s+(?:interim\s+)?periods?)?\s+end(?:ed|ing)',
     re.IGNORECASE,
 )
 _YEAR_ENDED = re.compile(r'(?<![a-z])years?[\s-]+end(?:ed|ing)?(?![a-z])', re.IGNORECASE)
@@ -273,8 +282,17 @@ _QUARTER = re.compile(
     r'(?<![a-z0-9])q[\s._-]?(?P<qa>[1-4])[\s._-]*(?:fy)?[\s._-]*(?P<ya>(?:19|20)\d{2})(?!\d)|'
     r'(?<!\d)(?P<yb>(?:19|20)\d{2})[\s._-]*(?:fy)?[\s._-]*q[\s._-]?(?P<qb>[1-4])(?![0-9])|'
     r'(?<![a-z0-9])f(?:y)?(?P<yf>\d{2})[\s._-]*q(?P<qf>[1-4])(?![0-9])|'
-    r'(?<![a-z])(?P<qw>first|second|third|fourth)\s+quarter'
+    # '4th Quarter 2025' (Honey Badger's row headings), '1st_qtr' (CanAlaska).
+    r'(?<![a-z])(?P<qw>first|second|third|fourth|1st|2nd|3rd|4th)[\s_-]+(?:quarter|qtr)'
     r'(?:\s+(?:of\s+)?(?:fiscal\s+)?(?P<yw>(?:19|20)\d{2}))?|'
+    # Glued to the name before it and the year after: OceanaGold's
+    # 'OceanaGoldQ42015MDA.pdf' (31 rows with no period), Apollo's
+    # 'APGOQ32022MDA.pdf'.
+    r'(?<!\d)q(?P<qg>[1-4])(?P<yg>(?:19|20)\d{2})(?!\d)|'
+    # A two-digit year: K2's 'q2-18-k2-fs-aug29-18-1.pdf', Troilus's
+    # 'FS-Q3-24-Apr-30-2024'.
+    r'(?<![a-z0-9])q[\s._-]?(?P<qs>[1-4])[._-](?P<ys>[12]\d)(?![0-9])|'
+    r'(?<![a-z])quarter[\s._-]*(?P<qn>[1-4])(?![0-9])|'
     r'(?<![a-z0-9])q[\s._-]?(?P<qc>[1-4])(?![0-9])',
     re.IGNORECASE,
 )
@@ -295,13 +313,26 @@ def _quarter_and_year(m) -> Tuple[Optional[int], Optional[int]]:
         return int(g['qf']), 2000 + int(g['yf'])
     if g.get('qw'):
         return _WORD_TO_INT.get(g['qw'].lower()), int(g['yw']) if g.get('yw') else None
+    if g.get('qg'):
+        return int(g['qg']), int(g['yg'])
+    if g.get('qs'):
+        return int(g['qs']), 2000 + int(g['ys'])
+    if g.get('qn'):
+        return int(g['qn']), None
     if g.get('qc'):
         return int(g['qc']), None
     return None, None
-_FISCAL_YEAR = re.compile(r'(?<![a-z0-9])(?:fy|fiscal)[\s._-]*((?:19|20)?\d{2})(?!\d)', re.IGNORECASE)
+# 'YE' with a year is a fiscal-year label too: 'MDA-YE-2025', K2's 'ye-18-k2-fs'.
+_FISCAL_YEAR = re.compile(r'(?<![a-z0-9])(?:fy|fiscal|ye)[\s._-]*((?:19|20)?\d{2})(?!\d)', re.IGNORECASE)
 _BARE_YEAR = re.compile(r'(?<![\d.])((?:19|20)\d{2})(?!\d|\.\d)')
 _WORD_TO_INT = {'three': 3, 'six': 6, 'nine': 9, 'twelve': 12,
-                'first': 1, 'second': 2, 'third': 3, 'fourth': 4}
+                'first': 1, 'second': 2, 'third': 3, 'fourth': 4,
+                '1st': 1, '2nd': 2, '3rd': 3, '4th': 4}
+# 'dated' names the day a document was signed, not its period: Orosur's
+# 'Orosur-FS-YE-2024-final-dated-Sep-30-2024.pdf' was catalogued as a
+# September 30 year-end for a May 31 issuer (#5089). An MD&A cover's
+# 'This MD&A is dated April 30, 2026' is the same trap.
+_DATED = re.compile(r'(?<![a-z])dated[\s._:-]+', re.IGNORECASE)
 
 
 def _safe_date(y: int, m: int, d: int) -> Optional[date]:
@@ -334,6 +365,11 @@ def _is_month_end(d: date) -> bool:
 
 def _dates_in(text: str):
     """Every plausible date in the text, in order of appearance."""
+    return [d for _, d in _dates_with_pos(text)]
+
+
+def _dates_with_pos(text: str):
+    """(position, date) for every plausible date in the text, in order."""
     found = []
     for m in _DATE_MDY.finditer(text):
         found.append((m.start(), _plausible(_safe_date(
@@ -353,7 +389,7 @@ def _dates_in(text: str):
     for m in _DATE_MDY_DIGITS.finditer(text):
         found.append((m.start(), _plausible(_safe_date(
             int(m.group(3)), int(m.group(1)), int(m.group(2))))))
-    return [d for _, d in sorted(found, key=lambda t: t[0]) if d]
+    return [(p, d) for p, d in sorted(found, key=lambda t: t[0]) if d]
 
 
 def parse_period_end(text: str) -> Optional[date]:
@@ -393,6 +429,14 @@ def last_quarter_end_before(day: date, fye_month: int) -> date:
     return month_end(day.year, fye_month)
 
 
+def last_year_end_before(day: date, fye_month: int) -> date:
+    """The latest fiscal year-end at least MIN_DAYS_AFTER_PERIOD_END before `day`."""
+    pe = month_end(day.year, fye_month)
+    if (day - pe).days < MIN_DAYS_AFTER_PERIOD_END:
+        pe = month_end(day.year - 1, fye_month)
+    return pe
+
+
 def fiscal_position(period_end: date, fye_month: Optional[int]) -> Tuple[int, Optional[int]]:
     """
     (fiscal_year, quarter) for a period end, given the year-end month.
@@ -419,7 +463,10 @@ def _period_signals(text: str) -> Dict:
         return sig
     lowered = text.lower()
 
-    all_dates = _dates_in(text)
+    found = _dates_with_pos(text)
+    dated_at = {m.end() for m in _DATED.finditer(text)}
+    dated = [d for p, d in found if p in dated_at]
+    all_dates = [d for p, d in found if p not in dated_at]
     month_ends = [d for d in all_dates if _is_month_end(d)]
     period_end = month_ends[0] if month_ends else None
     sig['distinct_dates'] = len(set(month_ends))
@@ -480,12 +527,14 @@ def _period_signals(text: str) -> Dict:
     # A full date that is not a month-end is when the file was posted or
     # signed ('mda20190928.pdf', 'Mar272020MDA.pdf'). Reuses the dates found
     # above for period_end rather than re-running all 5 date regexes.
-    sig['posting_date'] = next((d for d in all_dates if not _is_month_end(d)), None)
+    sig['posting_date'] = next((d for d in all_dates if not _is_month_end(d)), None) or \
+        next(iter(dated), None)
     return sig
 
 
 def parse_period(text: str, fye_month: Optional[int] = None,
-                 fye_day: Optional[int] = None, context: str = '') -> Dict:
+                 fye_day: Optional[int] = None, context: str = '',
+                 annual: bool = False) -> Dict:
     """
     Read the period a filing covers out of link text and filename, filling
     what they leave out from the row/heading context.
@@ -494,6 +543,10 @@ def parse_period(text: str, fye_month: Optional[int] = None,
     ("2025" as a table heading over "Financial Statements Q2"). Each signal
     — month-end date, quarter, year — is taken from the link first and from
     the context only where the link is silent, then combined once.
+
+    annual=True when the link reads as an annual filing ('YE', 'audited'):
+    with no quarter anywhere, the quarter is 4, and a posting date points
+    at the year-end before it rather than at the last quarter-end.
 
     Returns {'period_end', 'fiscal_year', 'fiscal_quarter', 'inferred',
     'reasons'}. fiscal_quarter is 1-3 for interims and 4 for annual. Each
@@ -543,6 +596,14 @@ def parse_period(text: str, fye_month: Optional[int] = None,
         years = (y,) if q == 4 else (y - 1, y)
         demote = demote or (own['period_end'].year not in years
                             and fiscal_position(own['period_end'], fye_month)[1] is None)
+        # A month-end a filing's lag after the period its label names, even
+        # one that is a quarter-end: Talisker's 'tsk-q4-2025-fs-final-
+        # mar31-26.pdf' is the 2025 annual posted March 31, 2026, and taught
+        # a March year-end. A whole year later is Blackrock's start-year
+        # naming, above, and stays.
+        end_month = (fye_month - (4 - q) * 3 - 1) % 12 + 1
+        labelled = month_end(y if end_month <= fye_month else y - 1, end_month)
+        demote = demote or MIN_DAYS_AFTER_PERIOD_END <= (own['period_end'] - labelled).days <= 200
     if demote:
         own['posting_date'] = own['posting_date'] or own['period_end']
         own['period_end'] = None
@@ -577,23 +638,47 @@ def parse_period(text: str, fye_month: Optional[int] = None,
             else:
                 fiscal_year = period_end.year
     else:
+        posted = own['posting_date']
+        # A year the link states, as opposed to the year of its posting date.
+        stated_year = fiscal_year or year_from_quarter or (
+            own['bare_year'] if own['bare_year'] and not (posted and own['bare_year'] == posted.year)
+            else None)
         if fiscal_year is None:
             fiscal_year = year_from_quarter
         if fiscal_year is None:
             fiscal_year = pick('bare_year')
             if fiscal_year:
                 out['reasons'].append(f'year {fiscal_year}')
+        if annual and quarter is None:
+            if fye_month and posted and stated_year is None:
+                # Honey Badger's 'TUF-2026-05-04-audited-annual-financial-
+                # statements' is the December 2025 year, not the quarter
+                # that closed before May 4 (#6427).
+                pe = last_year_end_before(posted, fye_month)
+                fiscal_year, quarter = fiscal_position(pe, fye_month)
+                out['period_end'] = pe
+                out['inferred'] = True
+                out['reasons'].append(f'year-end inferred from posting date {posted.isoformat()}')
+            else:
+                quarter = 4
         # Derive the period end from a quarter label plus the year-end.
-        if fiscal_year and quarter and fye_month:
+        if out['period_end'] is None and fiscal_year and quarter and fye_month:
             end_month = (fye_month - (4 - quarter) * 3 - 1) % 12 + 1
             end_year = fiscal_year if end_month <= fye_month else fiscal_year - 1
             out['period_end'] = month_end(end_year, end_month)
             out['inferred'] = True
             out['reasons'].append('period end inferred from quarter and year-end')
-        elif fye_month and own['posting_date'] and not quarter:
+            if posted and (posted - out['period_end']).days < MIN_DAYS_AFTER_PERIOD_END:
+                # A period that had not closed when the file was posted:
+                # New Found's '20220330_NFG_FY2022_AIF.pdf' is the 2021 AIF.
+                pe = (last_year_end_before if quarter == 4 else last_quarter_end_before)(posted, fye_month)
+                fiscal_year, quarter = fiscal_position(pe, fye_month)
+                out['period_end'] = pe
+                out['reasons'].append(f'the label names a period after its posting date '
+                                      f'{posted.isoformat()}; period end from the posting date')
+        elif fye_month and posted and not quarter:
             # Files named by their posting date: the filing covers the last
             # fiscal quarter that closed before it was posted.
-            posted = own['posting_date']
             pe = last_quarter_end_before(posted, fye_month)
             fiscal_year, quarter = fiscal_position(pe, fye_month)
             out['period_end'] = pe
@@ -611,6 +696,59 @@ def _norm(text: str) -> str:
     return re.sub(r'[^a-z0-9&/]+', ' ', (text or '').lower())
 
 
+# Date shapes found only in filenames, rewritten into ones _dates_in reads:
+# a month glued to the word before it (Blackrock's 'FINANCIALSJAN312019',
+# Tinka's 'TKMDAMar31'), a month and year with no day (Silver Tiger's
+# 'Con_(Mar_2023)_Final_FS', Heliostar's 'FS_Dec_2025'), and a two-digit
+# year (Silver Tiger's 'FS_Dec-31-23', K2's 'may29-18'). Filename only: in
+# a row or on a cover a bare 'March 2026' is as often a posting month.
+_MONTH_TOKEN = (r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|'
+                r'sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)')
+_GLUED_MONTH = re.compile(rf'(?<=[a-z])(?={_MONTH_TOKEN}[._-]?\d)', re.IGNORECASE)
+_MONTH_DAY_SHORT_YEAR = re.compile(
+    rf'(?<![a-z])({_MONTH_TOKEN})[\s._-]*(\d{{1,2}})[\s._-]+(\d{{2}})(?![\da-z])', re.IGNORECASE)
+_MONTH_YEAR = re.compile(
+    rf'(?<![a-z0-9])({_MONTH_TOKEN})[\s._,()-]*((?:19|20)\d{{2}})(?!\d)', re.IGNORECASE)
+_MONTH_DAY = re.compile(rf'(?<![a-z])({_MONTH_TOKEN})[\s._-]*(\d{{1,2}})(?!\d)', re.IGNORECASE)
+# WordPress (and its S3 offload) files uploads by posting month.
+_UPLOAD_MONTH = re.compile(r'/(?:wp-content/uploads|media)/((?:19|20)\d{2})/(0[1-9]|1[0-2])/')
+
+
+def _filename_dates(filename: str) -> str:
+    def short_year(m):
+        return f'{m.group(1)} {m.group(2)} 20{m.group(3)}'
+
+    def month_year(m):
+        month, year = _MONTHS[m.group(1).lower()], int(m.group(2))
+        return f'{m.group(1)} {calendar.monthrange(year, month)[1]} {year}'
+
+    name = _GLUED_MONTH.sub(' ', filename)
+    name = _MONTH_DAY_SHORT_YEAR.sub(short_year, name)
+    return _MONTH_YEAR.sub(month_year, name)
+
+
+def _period_end_from_upload(filename: str, path: str) -> Optional[date]:
+    """
+    A month-end named without a year, dated by the upload folder: Tinka's
+    'TKMDAJun30.pdf' under /wp-content/uploads/2026/08/ is June 30, 2026.
+    The filing was posted after its period closed, so the month-end falls
+    before the upload month, in its year or the one before.
+    """
+    up = _UPLOAD_MONTH.search(path or '')
+    if not up:
+        return None
+    uy, um = int(up.group(1)), int(up.group(2))
+    for m in _MONTH_DAY.finditer(filename):
+        month, day = _MONTHS.get(m.group(1).lower()), int(m.group(2))
+        if not month or day < 28:
+            continue
+        for y in (uy, uy - 1):
+            pe = month_end(y, month)
+            if (day == pe.day or (month == 2 and day == 28)) and pe < date(uy, um, 1):
+                return pe
+    return None
+
+
 def classify_candidate(link_text: str, url: str, context: str = '',
                        fye_month: Optional[int] = None, fye_day: Optional[int] = None,
                        on_financials_page: bool = False) -> Dict:
@@ -625,8 +763,9 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     path = urlparse(url or '').path
     # Fully decoded: '%2C' left in 'June%2030%2C%202025' hid the date.
     filename = unquote(path.rsplit('/', 1)[-1])
+    dated_name = _filename_dates(filename)
     text = link_text or ''
-    own = f'{text} {filename}'
+    own = f'{text} {dated_name}'
     own_norm = _norm(own)
     ctx_norm = _norm(context or '')
     # The context is 'heading | row'. The row is about this link; the heading
@@ -692,7 +831,15 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     interim_hint = _hit(_INTERIM_HINT, own, own_norm) or (not annual_hint
                                                              and _hit(_INTERIM_HINT, context, ctx_norm))
 
-    period = parse_period(own, fye_month, fye_day, context=context)
+    period = parse_period(own, fye_month, fye_day, context=context,
+                          annual=annual_hint and not interim_hint)
+    if period['fiscal_year'] is None:
+        pe = _period_end_from_upload(dated_name, path)
+        if pe:
+            fy, q = fiscal_position(pe, fye_month)
+            period.update(period_end=pe, fiscal_year=fy, fiscal_quarter=q or period['fiscal_quarter'],
+                          inferred=True)
+            period['reasons'].append(f'period end {pe.isoformat()} from the filename and its upload month')
 
     quarter = period['fiscal_quarter']
     if quarter == 4:
@@ -718,6 +865,16 @@ def classify_candidate(link_text: str, url: str, context: str = '',
         period['fiscal_quarter'] = 4
 
     includes_mda = False
+    if has_aif and not (has_fs or has_mda or has_ar) and fye_month and period['period_end'] \
+            and period['period_end'].month != fye_month:
+        # An AIF is dated the day it is filed, months after its year-end:
+        # Talisker's 'tsk-annual-information-form-mar31-26-final.pdf' is the
+        # 2025 AIF.
+        pe = last_year_end_before(period['period_end'], fye_month)
+        period.update(period_end=pe, fiscal_year=fiscal_position(pe, fye_month)[0], fiscal_quarter=4,
+                      inferred=True)
+        period['reasons'].append('AIF dated after its year-end')
+
     if us_form:
         kind = 'other_financial'
         reasons.append('US annual form (20-F / 40-F): catalogued, not queued')

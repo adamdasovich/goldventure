@@ -12,6 +12,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 ## In progress
 
 - [>] financials -- watch `mem_available_min_mb` / `resource_waits_seconds` for a week of nightly runs before raising `MAX_COMPANIES_PER_RUN` above 30 <!-- 2026-09-27, week started 2026-09-23 -->
+- [>] financials -- review queue (786 flagged): parser fixes, queue = live rows only, Mark reviewed, year-end lock, `read_financial_covers`, `apply_financial_decisions` + `c:/tmp/decisions/financial_review_2026-09-29.json`; built and tested, waiting on the owner's OK to deploy and apply <!-- 2026-09-29 -->
 
 ## Waiting on someone else
 
@@ -24,6 +25,10 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Someday
 
+- [ ] financials -- a year-end change needs a second calendar segment (old year-end + the date it changed): one learned year-end cannot read both eras of Tudor, Heliostar (March to December 2025) or ATEX (September to December). Until then: no lock, hand-fix post-change rows (`docs/FINANCIAL_DOCUMENTS_PIPELINE.md` §9) <!-- 2026-09-29 -->
+- [ ] financials -- section classifier misses a statement titled on the line under a repeated company heading (Pacifica 869/871 cash flow and equity) and an untitled income statement (Emerita 2912); both marked reviewed <!-- 2026-09-29 -->
+- [ ] financials -- Perpetua's 10-Qs (5313-5315) are catalogued as `annual_report`; Grizzly's site links its FY2025 annual files under the Q2 FY2026 labels (941, 942), so the real Q2 FY2026 filings were never captured <!-- 2026-09-29 -->
+- [ ] financials -- troilusmining.com serves a certificate that fails the hostname check, so all 25 of its downloads fail (6049, 6061, 6062 kept as `failed`) <!-- 2026-09-29 -->
 - [~] financials -- `_first_number` returning the note on `| Cash | 5 | 84 |` was reviewed and rejected, not deferred: `| Prepaid | 45 | 60 |` is structurally identical and must return 45, and two figures on a balance sheet are almost always two periods. Do not re-open without a new case <!-- 2026-09-28 -->
 - [~] insiders -- licence-clean replacement for TMX Money before any commercial launch: ASC reseller feed or TMX Datalinx (`docs/INSIDER_ACTIVITY.md`) <!-- 2026-09-27 -->
 - [~] billing -- revive the retired Miner tier (restore its `TIER_PRICING` entry, un-archive in Stripe) if a middle tier is ever wanted <!-- 2026-09-27 -->

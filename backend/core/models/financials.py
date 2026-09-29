@@ -129,6 +129,10 @@ class FinancialDocument(models.Model):
     # `manage.py reclassify_financial_documents` once the parser is fixed.
     review_flags = models.JSONField(default=list, blank=True)
     needs_review = models.BooleanField(default=False, db_index=True)
+    # Hard flags a superuser marked as seen and fine on this row ("Mark
+    # reviewed"): a real year-end change, a genuine amended filing. They no
+    # longer set needs_review, whatever recomputes the flags; a new one does.
+    reviewed_flags = models.JSONField(default=list, blank=True)
 
     discovered_at = models.DateTimeField(auto_now_add=True)
     queued_at = models.DateTimeField(null=True, blank=True)
@@ -146,6 +150,17 @@ class FinancialDocument(models.Model):
 
     def __str__(self):
         return f"{self.company_id} {self.doc_kind} {self.period_label} ({self.status})"
+
+    # Statuses whose flags stay as data but ask nothing of a reviewer: an
+    # archived row is never processed, a rejected one is on no surface. 518
+    # of the 786 rows marked needs_review on 2026-09-29 were one or the other.
+    # A replay that un-archives a row puts it back in the queue.
+    OUT_OF_REVIEW_STATUSES = ('archived', 'rejected')
+
+    @classmethod
+    def review_queue(cls):
+        """The rows the admin 'Needs Review' tab lists."""
+        return cls.objects.filter(needs_review=True).exclude(status__in=cls.OUT_OF_REVIEW_STATUSES)
 
     @property
     def is_annual(self):
@@ -205,6 +220,15 @@ class FinancialHuntState(models.Model):
     # ends). Null until an annual filing has been catalogued.
     fiscal_year_end_month = models.PositiveSmallIntegerField(null=True, blank=True)
     fiscal_year_end_day = models.PositiveSmallIntegerField(null=True, blank=True)
+    # Set by a human: the year-end above is a fact, not a guess, and neither
+    # the hunt nor a replay re-learns it. For a year-end the learner gets
+    # wrong and never recovers from: Apollo's posting dates taught February
+    # (it is November), Blue Lagoon's December quarters taught December (it
+    # is March). Annual filings from before the locked year-end's first one
+    # are not year-end conflicts. Not for a company that changed its
+    # year-end (Tudor, Heliostar, ATEX in 2025): one year-end cannot read
+    # both eras (docs/FINANCIAL_DOCUMENTS_PIPELINE.md §9).
+    fiscal_year_end_locked = models.BooleanField(default=False)
     # Most recent period for which any statement was catalogued.
     latest_period_end = models.DateField(null=True, blank=True)
     # The period whose filing we are waiting for, and the deadline by which a
