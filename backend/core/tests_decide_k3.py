@@ -327,29 +327,33 @@ class StockwatchListingRowTests(SimpleTestCase):
         from mcp_servers.stock_price_scraper import StockPriceScraper
         self.scraper = StockPriceScraper()
 
-    def test_abx_volume_is_the_tsx_row_not_alphas_print(self):
+    def test_abx_volume_leaves_out_alphas_print(self):
         q = self.scraper._parse_quote_table(_quote_table(ABX_TABLE), 'ABX', 'T')
-        self.assertEqual(q['volume'], 3379600)            # consolidated: 305,390,400
+        # Finding 8: consolidated 305,390,400 less Alpha's 300,173,900 (TSX row alone: 3,379,600).
+        self.assertEqual(q['volume'], 5216500)
         self.assertEqual(q['close'], Decimal('58.18'))
         self.assertEqual((q['open'], q['high'], q['low']),
                          (Decimal('58.00'), Decimal('59.09'), Decimal('57.55')))
 
     def test_rpx_reads_the_tsxv_row(self):
         q = self.scraper._parse_quote_table(_quote_table(RPX_TABLE), 'RPX', 'V')
-        self.assertEqual(q['volume'], 397500)             # consolidated: 1,263,000
+        self.assertEqual(q['volume'], 1263000)            # every venue (finding 8); TSX-V row: 397,500
         self.assertEqual(q['close'], Decimal('0.195'))    # consolidated last: 0.185
         self.assertEqual(q['change'], Decimal('0.015'))
 
     def test_listing_letter_comes_from_the_quote_itself(self):
-        # Stored under the wrong exchange: Stockwatch's own 'ABX - T' wins.
-        q = self.scraper._parse_quote_table(_quote_table(ABX_TABLE), 'ABX', 'V')
-        self.assertEqual(q['volume'], 3379600)
+        # Stored under the wrong exchange: Stockwatch's own 'RPX - V' wins, so
+        # the TSX-V row's last is read, not the consolidated 0.185. (Volume no
+        # longer shows which row was found: it is every venue's since finding 8.)
+        q = self.scraper._parse_quote_table(_quote_table(RPX_TABLE), 'RPX', 'T')
+        self.assertEqual(q['close'], Decimal('0.195'))
+        self.assertEqual(q['change'], Decimal('0.015'))
 
     def test_consolidated_row_when_the_listing_row_is_missing(self):
         soup = _quote_table(ABX_TABLE)
         soup.find('tr', class_='atsrowCABX-T').decompose()
         q = self.scraper._parse_quote_table(soup, 'ABX', 'T')
-        self.assertEqual(q['volume'], 305390400)
+        self.assertEqual(q['volume'], 5216500)            # Alpha's print is left out here too
         self.assertEqual(q['close'], Decimal('58.18'))
 
     def test_consolidated_row_when_the_listing_row_has_no_last(self):
@@ -369,7 +373,7 @@ class StockwatchListingRowTests(SimpleTestCase):
         with mock.patch.object(self.scraper.session, 'get', return_value=response) as get:
             q = self.scraper.fetch_quote_stockwatch('ABX', 'tsx')
         self.assertTrue(get.call_args[0][0].endswith('?T:ABX'))
-        self.assertEqual(q['volume'], 3379600)
+        self.assertEqual(q['volume'], 5216500)
 
 
 # ---------------------------------------------------------------------------

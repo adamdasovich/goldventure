@@ -523,12 +523,6 @@ def _title_mentions(key: str, title_folded: str, min_bare_len: int = 4) -> bool:
     return False
 
 
-# A stored alias is curated for this one company, so three characters stand
-# alone ("IBW" for Iberian Belt West: "Emerita Reports Latest Drill Results
-# From IBW"); a stored name needs four, or a project word after it.
-MIN_BARE_ALIAS_LEN = 3
-
-
 def _match_project_name(title: str, project_names: List[str], company_name: str = '',
                         aliases: Optional[Dict[str, List[str]]] = None):
     """(normalized project name, stored name it came from) of the best match,
@@ -542,26 +536,33 @@ def _match_project_name(title: str, project_names: List[str], company_name: str 
     title_folded = _fold(title)
     company_collapsed = _collapse(company_name)
     aliases = aliases or {}
+    if aliases:
+        # Aliases go through core.project_linking's rule 6, the one release
+        # linking uses (review finding 9): its generic and region words,
+        # three-character stems, the place check, and an alias inside the
+        # company's name counting only as "<alias> Project". This module's
+        # own alias rule could pick another project for the same headline.
+        from core.project_linking import alias_spans
 
     best, best_raw, best_len = '', '', 0
     for raw in project_names:
         normalized = normalize_project_name(raw)
         canonical_key = _identifying_key(normalized, company_collapsed)
-        names = [(normalized, canonical_key, 4)]
-        for alias in aliases.get(raw, ()):
-            alias_norm = normalize_project_name(alias)
-            names.append((alias_norm, _identifying_key(alias_norm, company_collapsed),
-                          MIN_BARE_ALIAS_LEN))
-        for text, key, min_bare_len in names:
-            if not key or not _title_mentions(key, title_folded, min_bare_len):
-                continue
-            if len(text) > best_len:
-                # The stored name is what the flag records, so an alias match
-                # reports the project ("El Domo" -> 'curipamba'), unless the
-                # name itself identifies nothing.
-                best = normalized if canonical_key else text
-                best_raw, best_len = raw, len(text)
-            break
+        found, length = '', 0
+        if canonical_key and _title_mentions(canonical_key, title_folded):
+            found, length = normalized, len(normalized)
+        else:
+            for alias in aliases.get(raw, ()):
+                spans = alias_spans(alias, title, company_name)
+                span_len = max((end - start for start, end in spans), default=0)
+                if span_len > length:
+                    # The stored name is what the flag records, so an alias
+                    # match reports the project ("El Domo" -> 'curipamba'),
+                    # unless the name itself identifies nothing.
+                    found = normalized if canonical_key else normalize_project_name(alias)
+                    length = span_len
+        if found and length > best_len:
+            best, best_raw, best_len = found, raw, length
     return best, best_raw
 
 

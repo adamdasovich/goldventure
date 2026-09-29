@@ -959,6 +959,10 @@ class NewsReportFlag(models.Model):
         ('pending', 'Not yet searched'),
         ('found', 'Candidates found, awaiting review'),
         ('auto_queued', 'High-confidence candidate queued for processing'),
+        # A Jev-only pick that cleared every gate, held for a superuser's
+        # approval rather than queued (core/report_queue.py). The hunt never
+        # revisits a flag in this state.
+        ('awaiting_approval', "Jev's pick awaiting approval"),
         ('not_found', 'Searched, nothing found yet'),
         ('exhausted', 'Filing window closed without finding a report'),
         ('not_expected', 'Release does not imply a filed report'),

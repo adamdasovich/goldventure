@@ -295,8 +295,9 @@ def find_existing_project(company, name: str):
     identity-token equality after tidying (so "Ixtaca Project" finds
     "Ixtaca", and "Silver-1 Mine, Ecuador" finds "Silver-1 Mine"); then the
     curated aliases merge_duplicate_projects keeps for names that share no
-    token. Inactive rows count as matches, so a project hidden in a cleanup is
-    not re-created by the next scrape.
+    token; then each project's stored Project.aliases, compared the same two
+    ways as names. Inactive rows count as matches, so a project hidden in a
+    cleanup is not re-created by the next scrape.
     """
     from core.models import Project
     from core.management.commands.merge_duplicate_projects import (
@@ -328,6 +329,20 @@ def find_existing_project(company, name: str):
         if lowered in group:
             for project in projects:
                 if project.name.lower() in group:
+                    return project
+
+    # Stored aliases (review finding 2): a re-scrape reading "El Domo" found
+    # no Curipamba row and created a duplicate beside it. Checked last, so a
+    # name that matched a row before aliases existed still matches that row.
+    for project in projects:
+        for alias in project.aliases or ():
+            if isinstance(alias, str) and alias.strip() and alias.strip().lower() == lowered:
+                return project
+    if target:
+        for project in projects:
+            for alias in project.aliases or ():
+                if (isinstance(alias, str) and alias.strip()
+                        and identity_tokens(tidy_project_name(alias)[0]) == target):
                     return project
     return None
 

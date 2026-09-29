@@ -109,8 +109,9 @@ class DecideTests(Base):
         from core.release_type_decisions import decide
         for kw in ('drill_results', 'financing', 'corporate', 'other'):
             d = decide(None, kw)
+            # Blank source: no model saw the row, so the catch-up re-asks it.
             self.assertEqual((d.release_type, d.is_material, d.source),
-                             (kw, is_material_release_type(kw), 'keywords'))
+                             (kw, is_material_release_type(kw), ''))
 
     def test_crawler_type_wins(self):
         from core.release_type_decisions import decide
@@ -365,7 +366,7 @@ class ScrapeLoopTests(Base):
             row = NewsRelease.objects.get(url=item['url'])
             kw = classify_release_type(item['title'], self.company.name)
             self.assertEqual((row.release_type, row.is_material, row.release_type_source, row.jev_release_type),
-                             (kw, is_material_release_type(kw), 'keywords', ''))
+                             (kw, is_material_release_type(kw), '', ''))
         # Keyword path for the placement: flagged, no Jev fields.
         flag = NewsReleaseFlag.objects.get(news_release__url__endswith='/pp')
         self.assertEqual(flag.detection_source, 'keywords')

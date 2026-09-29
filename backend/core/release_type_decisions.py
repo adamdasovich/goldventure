@@ -77,6 +77,7 @@ The gate sweep still peaks at 0.75 (0.70: 203, 0.75: 204, 0.80: 203), so both
 thresholds are unchanged.
 """
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -267,6 +268,42 @@ def thresholds() -> tuple[float, float]:
     )
 
 
+class JevBudget:
+    """
+    Caps the Jev calls one scrape task makes for release types.
+
+    Onboarding stores up to 48 months of history, so one task can create
+    hundreds of releases; asking about each serially could run into the
+    task's soft time limit when the API is slow but still answering, and the
+    breaker only trips on failures. Past the cap a release keeps its keyword
+    type with a blank release_type_source, and the nightly catch-up
+    (jev_release_type_catchup_task) asks about it later. The daily scrape
+    creates a handful of releases per company and never reaches the cap.
+    """
+
+    def __init__(self, max_calls: Optional[int] = None, max_seconds: Optional[float] = None):
+        conf = getattr(settings, 'JEV', {})
+        self.max_calls = int(max_calls if max_calls is not None
+                             else conf.get('RELEASE_TYPE_MAX_CALLS_PER_TASK', 150))
+        self.max_seconds = float(max_seconds if max_seconds is not None
+                                 else conf.get('RELEASE_TYPE_TIME_BUDGET_S', 240))
+        self.calls = 0
+        self._t0 = time.monotonic()
+        self.exhausted_logged = False
+
+    def allow(self) -> bool:
+        """True, and one call counted, while both the count and the clock allow."""
+        if self.calls >= self.max_calls or time.monotonic() - self._t0 >= self.max_seconds:
+            if not self.exhausted_logged:
+                logger.info("Release-type Jev budget spent (%d calls, %.0fs); later releases "
+                            "keep their keyword type for the nightly catch-up",
+                            self.calls, time.monotonic() - self._t0)
+                self.exhausted_logged = True
+            return False
+        self.calls += 1
+        return True
+
+
 def derive_is_material(release_type: str, reports_result: Optional[float]) -> bool:
     """
     Material type, and for a result type a headline that reports the result.
@@ -284,7 +321,7 @@ def derive_is_material(release_type: str, reports_result: Optional[float]) -> bo
 class ReleaseTypeDecision:
     release_type: str
     is_material: bool
-    source: str       # NewsRelease.release_type_source: 'jev', 'keywords' or 'crawler'
+    source: str       # NewsRelease.release_type_source: 'jev', 'keywords' (below the gate), 'crawler', or '' (no answer)
     reason: str
 
 
@@ -304,7 +341,11 @@ def decide(assessment: Optional[ReleaseAssessment], keyword_type: str,
             reason = (f'jev {assessment.release_type} at {assessment.confidence:.2f} < {min_conf:.2f}, '
                       f'keywords {keyword_type}')
     else:
-        release_type, source = keyword_type, 'keywords'
+        # Blank, not 'keywords': no model has seen this row, so it must stay
+        # eligible for jev_release_type_backfill and the nightly catch-up,
+        # which select release_type_source=''. 'keywords' is reserved for a
+        # row Jev answered below the gate (code review, 2026-09-29).
+        release_type, source = keyword_type, ''
         reason = 'jev unavailable'
     if release_type not in VALID_RELEASE_TYPES:
         release_type = 'other'
@@ -330,15 +371,19 @@ def release_fields(assessment: Optional[ReleaseAssessment], decision: ReleaseTyp
 
 
 def classify_created_release(release, company_name: str, keyword_type: str,
-                             crawler_type: Optional[str] = None) -> Optional[ReleaseAssessment]:
+                             crawler_type: Optional[str] = None,
+                             ask_jev: bool = True) -> Optional[ReleaseAssessment]:
     """
     Ask Jev about a release the scrape has just created, write the decided
     type, materiality and provenance onto the row, and return the assessment
     so its financing part can go to _maybe_flag_financing. Only ever called
     with created=True: the ~1,800 releases the daily scrape re-sees are never
     re-asked, and a stored decision is never overwritten by a later scrape.
+
+    ask_jev=False (the task's JevBudget is spent) stores the keyword decision
+    with a blank source, exactly as when Jev is unavailable.
     """
-    assessment = assess(release.title, company_name)
+    assessment = assess(release.title, company_name) if ask_jev else None
     decision = decide(assessment, keyword_type, crawler_type)
     changed = []
     for name, value in release_fields(assessment, decision).items():

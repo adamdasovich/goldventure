@@ -49,6 +49,28 @@ class StockPriceScraper:
     # wide; the collisions we saw were 26x to 1,514x.
     MAX_PRICE_RATIO = 5.0
 
+    # A per-venue volume row is a bad print, and is left out of the day's
+    # volume, when it is more than BAD_PRINT_RATIO times every other venue
+    # put together AND more than BAD_PRINT_MIN_SHARES (finding 8; see
+    # _all_venue_volume). From Stockwatch pages captured 2026-09-28/29: the
+    # bad prints, all on Alpha, stood 48.9x (K), 57.5x (ABX) and 3,330x (ASM)
+    # every other venue combined and were 300-400 million shares; the
+    # highest genuine row over 10K shares was NCAU's Omega at 2.3x the rest
+    # (60.0K against 25.6K). 10x sits between the two with room either side.
+    # Smaller genuine rows go higher (AXO's MatchNOW: 1.5K, 7.5x the rest),
+    # and on thin juniors one ATS can carry the only trade of the morning
+    # (QZM: 2.0K on Omega, nothing on the TSX-V), infinitely more than the
+    # rest and still real; the share floor keeps those, at 300x under the
+    # smallest bad print seen.
+    # Known limit: a genuine block of over 1M shares crossed on an ATS on a
+    # day the other venues trade under a tenth of it (2M shares against 150K
+    # on the TSX-V) is taken for a bad print, and that day's volume is
+    # understated. None of the 86 pages had one, and trade count cannot tell
+    # them apart: ABX's Alpha print averaged 291K shares a trade, and a real
+    # block is a single trade.
+    BAD_PRINT_RATIO = 10
+    BAD_PRINT_MIN_SHARES = 1_000_000
+
     def __init__(self):
         self.alpha_vantage_key = getattr(settings, 'ALPHA_VANTAGE_API_KEY', None)
         self.alpha_vantage_url = "https://www.alphavantage.co/query"
@@ -94,7 +116,10 @@ class StockPriceScraper:
             if cleaned and cleaned != '-':
                 # Stockwatch shows volume in thousands
                 value = float(cleaned)
-                return int(value * 1000)  # Convert to actual shares
+                # Rounded, not truncated: int() read 32.3K as 32,299 shares
+                # (float error; 1 in 200 values to 0.1K), and taking a bad print
+                # out of the consolidated figure (_all_venue_volume) carried it.
+                return int(round(value * 1000))  # Convert to actual shares
         except (ValueError, TypeError) as e:
             logger.debug(f"Failed to parse volume '{text}': {e}")
         return 0
@@ -130,6 +155,16 @@ class StockPriceScraper:
             return None
 
     @staticmethod
+    def _quote_letter(consolidated) -> str:
+        """The listing exchange's letter as the quote names it ('ABX - T'), or ''."""
+        sym = consolidated.find('td')
+        if sym is not None:
+            m = re.match(r'\s*\S+\s*-\s*([A-Z])\b', sym.get_text(' ', strip=True))
+            if m:
+                return m.group(1)
+        return ''
+
+    @staticmethod
     def _listing_row(rows, consolidated, exchange_letter: str = ''):
         """
         The per-venue row of the company's own listing exchange, or None.
@@ -140,13 +175,7 @@ class StockPriceScraper:
         from the consolidated row's symbol cell ('ABX - T'), falling back to
         the exchange the company is stored under.
         """
-        letter = ''
-        sym = consolidated.find('td')
-        if sym is not None:
-            m = re.match(r'\s*\S+\s*-\s*([A-Z])\b', sym.get_text(' ', strip=True))
-            if m:
-                letter = m.group(1)
-        letter = letter or (exchange_letter or '').upper()
+        letter = StockPriceScraper._quote_letter(consolidated) or (exchange_letter or '').upper()
         if not letter:
             return None
         for row in rows:
@@ -159,6 +188,53 @@ class StockPriceScraper:
             if first is not None and re.search(rf'-\s*{letter}$', first.get_text(' ', strip=True)):
                 return row
         return None
+
+    @classmethod
+    def _all_venue_volume(cls, total: int, venues, listing_volume: Optional[int], ticker: str = '') -> int:
+        """
+        The day's volume on every venue, less any venue row that can only be
+        a bad print (finding 8).
+
+        total is the consolidated row's volume, venues the (name, shares) of
+        each per-venue row other than the listing exchange's, listing_volume
+        the listing row's shares, or None when there is no listing row.
+
+        Reading the listing row alone (b149) kept out Alpha's 300,173.9K ABX
+        print on 2026-09-28 but also every genuine ATS trade: RPX's TSX-V row
+        held 397.5K of the 1,263.0K it traded that day, OCG's TSX row 597.5K
+        of 1,625.3K. The consolidated figure equalled the sum of the venue
+        rows on all 84 pages with venue rows captured 2026-09-28/29, so
+        taking the bad row out of it leaves every genuine trade. A row is
+        judged against everything else, not against the listing row alone:
+        on 2026-09-29 AXO's MatchNOW row was 7.5x its TSX-V row and NCAU's
+        Omega row 6.7x, both genuine, and QZM had no TSX-V volume at all.
+        Only non-listing rows are candidates, the listing row being the one
+        b149 already trusted for the whole day's volume.
+
+        Falls back to the listing row's volume when the table cannot be read
+        as a total and its parts: no consolidated volume, or venue rows that
+        add up to more than it. With no listing row either, the consolidated
+        figure stands, as it did before.
+        """
+        parts = sum(shares for _, shares in venues) + (listing_volume or 0)
+        # Each figure is shown to 0.1K, so the parts may overshoot by rounding.
+        slack = 100 * (len(venues) + 2)
+        if total <= 0 or parts > total + slack:
+            if listing_volume is None:
+                return max(total, 0)
+            if parts > 0:
+                logger.info(f"Stockwatch {ticker}: consolidated volume {total} does not cover "
+                            f"its venue rows ({parts}); using the listing row's")
+            return listing_volume
+        volume = total
+        for name, shares in venues:
+            if shares > cls.BAD_PRINT_MIN_SHARES and shares > cls.BAD_PRINT_RATIO * (total - shares):
+                logger.warning(f"Stockwatch {ticker}: leaving out {name}'s {shares:,} shares, "
+                               f"{shares / max(total - shares, 1):,.1f}x every other venue combined")
+                volume -= shares
+        # At most one row can pass that test while the parts cover the total,
+        # and it can overshoot the total only by rounding.
+        return max(volume, 0)
 
     def _parse_quote_table(self, quote_table, ticker: str, exchange_letter: str = '') -> Optional[Dict]:
         """
@@ -184,16 +260,19 @@ class StockPriceScraper:
         carries a Last price, and storing it would mint a fresh row every day
         at a months-old price.
 
-        Last, change, volume and open-high-low come from the listing
-        exchange's own row (see _listing_row), and from the consolidated row
-        only when that row is missing or has no last price (b149). One venue's
-        bad print inflates the consolidated volume: on 2026-09-28 Alpha
-        reported 300,173.9K ABX shares and 300,205.5K K shares, so the
-        consolidated rows read 305,390.4K and 306,344.5K against 3,379.6K and
-        3,641.2K on the TSX, about 90x. The last price can differ too: the
-        same day RPX's consolidated last read 0.185 and its TSX-V last 0.195.
-        Juniors do trade on the ATSs (RPX: 397.5K of 1,263.0K on the TSX-V),
-        so stored volumes from this parse are the listing exchange's alone.
+        Last, change and open-high-low come from the listing exchange's own
+        row (see _listing_row), and from the consolidated row only when that
+        row is missing or has no last price (b149). The last price can differ
+        between them: on 2026-09-28 RPX's consolidated last read 0.185 and its
+        TSX-V last 0.195.
+
+        Volume is every venue's, less a venue row that can only be a bad print
+        (finding 8, _all_venue_volume). On 2026-09-28 Alpha reported
+        300,173.9K ABX shares and 300,205.5K K shares, so the consolidated
+        rows read 305,390.4K and 306,344.5K against 3,379.6K and 3,641.2K on
+        the TSX, about 90x; b149 took the listing row's volume to shut that
+        out, which also dropped the ATS volume juniors genuinely trade (RPX:
+        397.5K of 1,263.0K on the TSX-V).
         """
         rows = quote_table.find_all('tr')
         header = next((r for r in rows if r.find('th')), None)
@@ -249,13 +328,35 @@ class StockPriceScraper:
             logger.warning(f"Could not parse price for {ticker}")
             return None
 
+        def shares(row):
+            c = dict(columns(row, 'td')).get(header_pos.get('Vol', -1))
+            return self._parse_volume(c.get_text(strip=True)) if c is not None else 0
+
+        # Per-venue rows are recognised as _listing_row recognises them.
+        venues = [(r.find('td').get_text(' ', strip=True), shares(r)) for r in rows
+                  if r is not data_row and r is not listing and not r.find('th') and r.find('td')
+                  and (any(c.startswith('atsrow') for c in (r.get('class') or []))
+                       or r.find('td', class_='syma') is not None)]
+        if listing is None and not self._quote_letter(data_row):
+            # The letter came only from where the company is stored, if at all,
+            # so the listing exchange's own row may be among the venue rows and
+            # a stock trading mostly there (over 1M shares, 10x the ATSs) would
+            # lose its main volume as a bad print. Keep the consolidated figure,
+            # as before b149. When the quote names its exchange ('ABX - T') and
+            # no row matches, that row is simply not on the page and the rest
+            # can be judged. All 86 pages captured 2026-09-28/29 named it.
+            volume = shares(data_row)
+        else:
+            volume = self._all_venue_volume(shares(data_row), venues,
+                                            shares(listing) if listing is not None else None, ticker)
+
         quote_data = {
             'ticker': ticker,
             'close': close,
             'open': None,
             'high': None,
             'low': None,
-            'volume': self._parse_volume(cell('Vol')),
+            'volume': volume,
             'change': self._parse_price(cell('Chg')) or Decimal('0'),
             'change_percent': self._parse_price(cell('%Ch')) or Decimal('0'),
             'last_trade': cell('Last Tr'),

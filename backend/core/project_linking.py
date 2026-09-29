@@ -38,9 +38,24 @@ Rules, in order:
 
   6. A project also matches on its `Project.aliases` (b105): "El Domo" is
      Curipamba, "IBW" is Iberian Belt West. An alias goes through rules 1-5
-     exactly like the name, except that a curated alias of three characters
-     counts ("IBW"; a name needs four), because someone wrote it down for
-     this company on purpose.
+     exactly like the name, with two differences. A curated alias whose stem
+     is three characters counts ("IBW", "PAK Deposit"; a name needs four),
+     because someone wrote it down for this company on purpose. And an alias
+     used as a place does not count: "... the Auld Creek Project in Reefton,
+     New Zealand" and "... Boundary Zone, Macmillan Pass" ("in <alias>", or
+     "<alias>" between a comma and a comma or the end, with no project word
+     after it). An alias is often the town, pass or camp a project is known
+     by, and there the headline names the place.
+
+This module is the one alias rule. The report hunter matches aliases in
+flag headlines through `alias_spans` (review finding 9, 2026-09-29: it had
+its own rule, with separator-insensitive matching, a whole-alias rejection
+when the alias sat in the company's name and no region filter, so the two
+could pick different projects for one headline). The hunter's generic-word
+list is part of `_GENERIC_STEMS` below, and its place check is the second
+difference in rule 6. How each resolves several matched projects still
+differs on purpose: the hunter needs one project to hunt for and keeps the
+longest match, this module returns None (rule 5).
 
 The only live consumer of the link is a label on the public weekly report,
 and a missing label is invisible while a wrong one is a published error, so
@@ -79,6 +94,17 @@ _GENERIC_STEMS = frozenset({
     'cobalt', 'graphite', 'platinum', 'palladium', 'main', 'north', 'south',
     'east', 'west', 'central', 'new', 'flagship', 'exploration', 'mining',
     'mineral', 'minerals', 'resources', 'metals', 'corp', 'district',
+    # The report hunter's generic names (review finding 9), so one list
+    # decides for both which aliases identify nothing. On production names
+    # these only drop two cores, VR Resources' 'critical metals' and 'precious
+    # metals', which would have linked any VR release using those words.
+    'lead', 'antimony', 'molybdenum', 'moly', 'iron', 'tin', 'tungsten',
+    'potash', 'phosphate', 'coal', 'diamond', 'diamonds', 'rare earth',
+    'rare earths', 'precious metals', 'base metals', 'critical minerals',
+    'critical metals', 'polymetallic', 'project', 'projects', 'property',
+    'properties', 'mine', 'mines', 'deposit', 'deposits', 'claims',
+    'concession', 'target', 'targets', 'land package', 'portfolio', 'upper',
+    'lower',
 })
 MIN_STEM_LEN = 4
 
@@ -171,15 +197,20 @@ MIN_ALIAS_LEN = 3
 
 @functools.lru_cache(maxsize=4096)
 def _alias_variants(alias: str) -> tuple[tuple[str, bool], ...]:
-    """Rule 6: an alias's variants, as for a name, plus a bare 3-character
-    alias ("IBW"), which the name rules drop as too short."""
+    """Rule 6: an alias's variants, as for a name, plus a 3-character stem
+    ("IBW", "PAK Deposit" -> "pak"), which the name rules drop as too short."""
     out = _variants(alias)
     if out:
         return out
-    folded = re.sub(r'\s+', ' ', _fold(alias)).strip()
-    if (len(folded) >= MIN_ALIAS_LEN and folded not in _GENERIC_STEMS
-            and folded not in _REGION_STEMS):
-        return ((folded, True),)
+    short = re.sub(r'\s+', ' ', _fold(_GENERIC_TAIL.sub('', (alias or '').strip()))).strip()
+    # Only an alias the name rules dropped for length gets the shorter
+    # minimum. The whole folded alias used to stand in for any alias without
+    # variants, so "Silver Project" -- a name merge_duplicate_projects now
+    # carries into aliases (review finding 3) -- would have matched inside
+    # "Keno Silver Project" in every headline.
+    if (MIN_ALIAS_LEN <= len(short) < MIN_STEM_LEN and short not in _GENERIC_STEMS
+            and short not in _REGION_STEMS):
+        return ((short, True),)
     return ()
 
 
@@ -289,6 +320,38 @@ def _blank_company(text: str, phrase: str) -> str:
     return re.sub(pattern, lambda m: ' ' * len(m.group(0)), text)
 
 
+# Rule 6's place check, taken from the report hunter's (review finding 9): a
+# mention followed by a project word is the project, whatever precedes it
+# ("in the Reefton Project"). Zone and goldfield count here as they did there.
+_USED_AS_PROJECT = re.compile(
+    r'(?:[\s-]+(?:' + _COMMODITIES + r'|oxide|porphyry|tailings)){0,3}'
+    r'[\s-]+(?:' + _TAIL_WORD + r'|zones?|goldfields?)(?![a-z0-9])'
+)
+
+
+def _is_place(text: str, start: int, end: int) -> bool:
+    """Whether the mention at text[start:end] reads as a place: "in X", or
+    ", X" followed by a comma or the end, with no project word after it."""
+    if _USED_AS_PROJECT.match(text, end):
+        return False
+    before = text[:start]
+    if re.search(r'(?<![a-z0-9])in\s+$', before):
+        return True
+    return bool(re.search(r',\s*$', before) and re.match(r'\s*(?:,|$)', text[end:]))
+
+
+def _variant_spans(variant: str, text: str, company: str, is_alias: bool) -> list:
+    """Spans of one variant in `text` (folded, company blanked): whole words
+    (rule 1), the explicit form when the variant is in the company's name
+    (rule 3), and for an alias no place mentions (rule 6)."""
+    explicit = bool(company) and _pattern(variant, False).search(company) is not None
+    spans = [m.span() for m in _pattern(variant, explicit).finditer(text)]
+    if is_alias and not explicit:
+        # An explicit match ends in its project word, so it is never a place.
+        spans = [s for s in spans if not _is_place(text, *s)]
+    return spans
+
+
 def _hits(candidates, text: str, raw: str, company: str) -> dict:
     """{project_id: (spans, matched_via_stem, stem_found_with_accents)}.
 
@@ -298,9 +361,8 @@ def _hits(candidates, text: str, raw: str, company: str) -> dict:
     hits = {}
     for pid, name, variants in candidates:
         spans, via_stem = set(), False
-        for variant, is_stem in variants:
-            explicit = bool(company) and _pattern(variant, False).search(company) is not None
-            found = [m.span() for m in _pattern(variant, explicit).finditer(text)]
+        for variant, is_stem, is_alias in variants:
+            found = _variant_spans(variant, text, company, is_alias)
             if found:
                 spans.update(found)
                 via_stem = via_stem or is_stem
@@ -308,6 +370,25 @@ def _hits(candidates, text: str, raw: str, company: str) -> dict:
             stem = project_stem(name)
             hits[pid] = (frozenset(spans), via_stem, bool(stem) and _find(stem, raw))
     return hits
+
+
+def alias_spans(alias: str, text: str, company_name: str = '') -> list[tuple[int, int]]:
+    """Where `alias` is mentioned in `text` under rule 6, as sorted (start,
+    end) offsets into the accent-folded text; [] when it is not.
+
+    The one alias rule (review finding 9): match_project applies exactly this
+    to a project's aliases, and the report hunter calls it for the aliases in
+    a flag's headline, so the two cannot disagree on whether a headline names
+    an alias. Rule 3 needs `company_name`, as in match_project.
+    """
+    if not isinstance(alias, str):   # Project.aliases is free JSON
+        return []
+    company = _fold(company_name)
+    folded = _blank_company(_fold(text), _company_phrase(company_name))
+    spans = set()
+    for variant, _ in _alias_variants(alias):
+        spans.update(_variant_spans(variant, folded, company, True))
+    return sorted(spans)
 
 
 def _resolve(hits: dict) -> int | None:
@@ -360,9 +441,13 @@ def match_project(
             if stored is None:
                 stored = aliased_projects()
             aliases = stored[pid][2] if pid in stored else ()
-        variants = _variants(name or '')
+        # (text, is_stem, is_alias): an alias text the name already yields
+        # stays a name variant, so rule 6's place check never narrows a name.
+        variants = tuple((text, is_stem, False) for text, is_stem in _variants(name or ''))
         for alias in aliases:
-            variants += tuple(v for v in _alias_variants(alias) if v not in variants)
+            for text, is_stem in _alias_variants(alias):
+                if all(text != v[0] for v in variants):
+                    variants += ((text, is_stem, True),)
         if variants:
             candidates.append((pid, name, variants))
     if not candidates:

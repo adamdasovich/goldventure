@@ -239,6 +239,74 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @action(detail=True, methods=['post'], url_path='approve-pick')
+    def approve_pick(self, request, pk=None):
+        """
+        Queue the Jev pick the nightly hunt held on this flag
+        (hunt_status 'awaiting_approval'), through the same path an automatic
+        queue takes (core/report_queue.py). 201 with the job; 409 with the
+        reason when it cannot be queued, the flag still awaiting approval;
+        400 for a flag that is not awaiting approval.
+        """
+        if not request.user.is_superuser:
+            return Response({'error': 'Superuser only'}, status=status.HTTP_403_FORBIDDEN)
+        from core import report_queue
+        try:
+            flag_id = int(pk)
+        except (TypeError, ValueError):
+            return Response({'error': 'Invalid flag id'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            result = report_queue.approve_pick(flag_id, request.user)
+        except Exception as e:
+            logger.error(f"Error approving the Jev pick on report-flag {pk}: {e}")
+            return Response({'error': 'Failed to approve the pick. Please try again later.'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        if result.refused:
+            code = (status.HTTP_404_NOT_FOUND if result.error.endswith('not found')
+                    else status.HTTP_400_BAD_REQUEST)
+            return Response({'error': result.error}, status=code)
+        if not result.ok:
+            return Response({'error': f'Not queued: {result.error}', 'flag_id': flag_id,
+                             'hunt_status': 'awaiting_approval'},
+                            status=status.HTTP_409_CONFLICT)
+        return Response({
+            'message': 'Pick approved and queued' if result.created
+                       else 'Pick approved; the flag closed on the job already holding it',
+            'flag_id': flag_id,
+            'processing_job_id': result.job.id,
+            'job_status': result.job.status,
+            'job_created': result.created,
+            'report_url': result.url,
+        }, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], url_path='reject-pick')
+    def reject_pick(self, request, pk=None):
+        """
+        Body: { reason?: str }. Return a flag awaiting approval to 'found';
+        its picked URL is never proposed for this flag again.
+        """
+        if not request.user.is_superuser:
+            return Response({'error': 'Superuser only'}, status=status.HTTP_403_FORBIDDEN)
+        from core import report_queue
+        reason = request.data.get('reason', '') if hasattr(request, 'data') else ''
+        try:
+            flag_id = int(pk)
+        except (TypeError, ValueError):
+            return Response({'error': 'Invalid flag id'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            result = report_queue.reject_pick(flag_id, request.user,
+                                              reason if isinstance(reason, str) else '')
+        except Exception as e:
+            logger.error(f"Error rejecting the Jev pick on report-flag {pk}: {e}")
+            return Response({'error': 'Failed to reject the pick. Please try again later.'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        if result.refused:
+            code = (status.HTTP_404_NOT_FOUND if result.error.endswith('not found')
+                    else status.HTTP_400_BAD_REQUEST)
+            return Response({'error': result.error}, status=code)
+        return Response({'message': 'Pick rejected; the flag is back in review',
+                         'flag_id': flag_id, 'rejected_url': result.url})
+
     @action(detail=True, methods=['get'], url_path='job-status')
     def job_status(self, request, pk=None):
         """

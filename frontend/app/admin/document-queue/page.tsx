@@ -45,6 +45,13 @@ interface HuntCandidate {
   jev_pick?: boolean;
   jev_confidence?: number;
   jev_verdict?: string;
+  // Written by core/report_queue.hold_for_approval() on a pick held for
+  // approval, and by reject_pick() on one a superuser turned down.
+  jev_rank?: number;
+  jev_options?: number;
+  jev_gates_passed?: string[];
+  jev_existing_job?: number;
+  approval_rejected?: boolean;
 }
 
 // The fields this page reads from GET /news-flags-reports/?status=pending.
@@ -57,6 +64,7 @@ interface PendingReportFlag {
   project_name: string;
   hunt_status: string;
   last_hunt_at: string | null;
+  review_notes: string;
   candidates: HuntCandidate[];
 }
 
@@ -64,6 +72,40 @@ interface JevPickRow {
   flag: PendingReportFlag;
   pick: HuntCandidate;
   rank: number;
+}
+
+// Since 2026-09-29 a pick only Jev made (no candidate passed the regex gates)
+// is not queued by the nightly hunt: it waits here for Approve or Reject.
+function awaitingRows(flags: PendingReportFlag[]): JevPickRow[] {
+  const rows: JevPickRow[] = [];
+  for (const flag of flags) {
+    if (flag.hunt_status !== "awaiting_approval") continue;
+    const candidates = flag.candidates || [];
+    const index = candidates.findIndex(
+      (c) => c.jev_pick && c.jev_verdict === "awaiting approval",
+    );
+    if (index >= 0)
+      rows.push({
+        flag,
+        pick: candidates[index],
+        rank: candidates[index].jev_rank ?? index + 1,
+      });
+  }
+  return rows;
+}
+
+// A copy of `record` without `key`: per-row state is dropped when a request
+// starts or ends.
+function without<T>(record: Record<number, T>, key: number): Record<number, T> {
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+// A document a superuser rejected at approval stays on the stored shortlist,
+// marked, so the hunt never offers it again; it is not one of the options.
+function offeredCount(candidates: HuntCandidate[]): number {
+  return candidates.filter((c) => !c.approval_rejected).length;
 }
 
 // Flags left 'found' whose shortlist carries a Jev pick: it chose a document
@@ -173,6 +215,13 @@ export default function DocumentQueuePage() {
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [jevPicks, setJevPicks] = useState<JevPickRow[]>([]);
+  const [awaiting, setAwaiting] = useState<JevPickRow[]>([]);
+  // Per-row state for Approve / Reject: which request is in flight, and the
+  // error the endpoint returned, shown on that row.
+  const [pickBusy, setPickBusy] = useState<Record<number, string>>({});
+  const [pickErrors, setPickErrors] = useState<Record<number, string>>({});
+  const [rejectTarget, setRejectTarget] = useState<JevPickRow | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
 
   // Report-flag picks belong to the technical-report views only.
   const showJevPicks = source === "technical" || source === "flags";
@@ -202,19 +251,22 @@ export default function DocumentQueuePage() {
           headers: authHeader(),
         }),
         // Pending report flags carry their shortlist (about 77KB for the 50
-        // pending on 2026-09-29). A failure here must not hide the queue.
-        showJevPicks
-          ? fetch(`${apiBase}/news-flags-reports/?status=pending`, {
-              headers: authHeader(),
-            }).catch(() => null)
-          : Promise.resolve(null),
+        // pending on 2026-09-29). Fetched on every tab, because picks
+        // awaiting approval are shown whichever tab is open. A failure here
+        // must not hide the queue.
+        fetch(`${apiBase}/news-flags-reports/?status=pending`, {
+          headers: authHeader(),
+        }).catch(() => null),
       ]);
       if (!jobsRes.ok) throw new Error("Failed to load the document queue");
       setJobs(await jobsRes.json());
       if (countsRes.ok) setCounts(await countsRes.json());
       const flags: PendingReportFlag[] =
         flagsRes && flagsRes.ok ? await flagsRes.json().catch(() => []) : [];
-      setJevPicks(Array.isArray(flags) ? jevPickRows(flags) : []);
+      setJevPicks(
+        Array.isArray(flags) && showJevPicks ? jevPickRows(flags) : [],
+      );
+      setAwaiting(Array.isArray(flags) ? awaitingRows(flags) : []);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -259,6 +311,70 @@ export default function DocumentQueuePage() {
       setError(e.message);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // POST approve-pick / reject-pick on a flag awaiting approval. On success
+  // the page reloads (an approved pick becomes a pending job below); on
+  // failure the endpoint's reason stays on the row, and the page still
+  // reloads so the flag's notes show what was recorded.
+  const pickAction = async (
+    flagId: number,
+    action: "approve-pick" | "reject-pick",
+    body: Record<string, string> = {},
+  ): Promise<boolean> => {
+    setPickBusy((b) => ({ ...b, [flagId]: action }));
+    setPickErrors((errs) => without(errs, flagId));
+    try {
+      const res = await fetch(
+        `${apiBase}/news-flags-reports/${flagId}/${action}/`,
+        {
+          method: "POST",
+          headers: { ...authHeader(), "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      // A non-JSON body (a proxy error page, say) would otherwise surface as
+      // "Unexpected token <".
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPickErrors((e) => ({
+          ...e,
+          [flagId]: data.error || `Request failed (${res.status})`,
+        }));
+        fetchJobs();
+        return false;
+      }
+      setNotice(
+        action === "approve-pick"
+          ? `Flag #${flagId}: pick approved${
+              data.processing_job_id
+                ? `, job #${data.processing_job_id} (${data.job_status})`
+                : ""
+            }.`
+          : `Flag #${flagId}: pick rejected; the flag is back in review.`,
+      );
+      fetchJobs();
+      return true;
+    } catch (e: unknown) {
+      setPickErrors((errs) => ({
+        ...errs,
+        [flagId]: (e instanceof Error && e.message) || "Request failed",
+      }));
+      return false;
+    } finally {
+      setPickBusy((b) => without(b, flagId));
+    }
+  };
+
+  const confirmReject = async () => {
+    if (!rejectTarget) return;
+    const ok = await pickAction(rejectTarget.flag.id, "reject-pick", {
+      reason: rejectReason,
+    });
+    if (ok) {
+      setRejectTarget(null);
+      setRejectReason("");
     }
   };
 
@@ -361,6 +477,135 @@ export default function DocumentQueuePage() {
         </div>
       )}
 
+      {!loading && !error && awaiting.length > 0 && (
+        <section className="mb-8">
+          <h2 className="text-lg font-semibold text-slate-100 mb-1">
+            Jev picks awaiting your approval ({awaiting.length})
+          </h2>
+          <p className="text-xs text-slate-500 mb-3 max-w-3xl">
+            No candidate passed the regex gates, so Jev chose the document and
+            the pick cleared every gate. It is not queued until you approve it.
+            Approve queues it for the GPU (or closes the flag on the job already
+            holding it); Reject returns the flag to review, and that file is
+            never proposed for this flag again.
+          </p>
+          <div className="space-y-3">
+            {awaiting.map((row) => {
+              const { flag, pick, rank } = row;
+              const busy = pickBusy[flag.id];
+              const rowError = pickErrors[flag.id];
+              return (
+                <div
+                  key={flag.id}
+                  className="bg-slate-800/50 border border-purple-500/40 rounded-lg p-4"
+                >
+                  <div className="flex items-start justify-between gap-4 flex-wrap">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-3 flex-wrap mb-1">
+                        <span className="text-slate-100 font-semibold">
+                          {flag.company_name}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          Flag #{flag.id}
+                        </span>
+                        {flag.news_date && (
+                          <span className="text-xs text-slate-500">
+                            {new Date(flag.news_date).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
+                      <a
+                        href={flag.news_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block text-sm text-slate-300 hover:text-slate-100 break-words"
+                      >
+                        {flag.news_title}
+                      </a>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={!!busy}
+                        onClick={() => pickAction(flag.id, "approve-pick")}
+                      >
+                        {busy === "approve-pick" ? "Approving..." : "Approve"}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!!busy}
+                        onClick={() => {
+                          setRejectTarget(row);
+                          setRejectReason("");
+                        }}
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/50 border border-slate-700 rounded p-3 mt-3">
+                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                      <span className="px-2 py-0.5 rounded text-xs bg-purple-500/20 text-purple-300">
+                        Jev pick
+                      </span>
+                      {typeof pick.jev_confidence === "number" && (
+                        <span className="text-xs text-slate-300">
+                          confidence {pick.jev_confidence.toFixed(2)}
+                        </span>
+                      )}
+                      <span className="text-xs text-slate-500">
+                        candidate {rank} of{" "}
+                        {pick.jev_options ?? offeredCount(flag.candidates)}
+                      </span>
+                      {pick.size_mb ? (
+                        <span className="text-xs text-slate-500">
+                          {pick.size_mb.toFixed(1)} MB
+                        </span>
+                      ) : null}
+                      {pick.jev_existing_job ? (
+                        <span className="text-xs text-slate-500">
+                          on file as job #{pick.jev_existing_job}
+                        </span>
+                      ) : null}
+                    </div>
+                    <a
+                      href={pick.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-gold-400 hover:text-gold-300 break-all"
+                    >
+                      {fileName(pick.url)}
+                    </a>
+                    {pick.jev_gates_passed &&
+                      pick.jev_gates_passed.length > 0 && (
+                        <ul className="text-xs text-slate-400 mt-2 list-disc pl-5 space-y-0.5">
+                          {pick.jev_gates_passed.map((gate) => (
+                            <li key={gate} className="break-words">
+                              {gate}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                  </div>
+                  {flag.review_notes && (
+                    <p className="text-xs text-slate-500 mt-2 break-words whitespace-pre-line">
+                      {flag.review_notes}
+                    </p>
+                  )}
+                  {rowError && (
+                    <p className="text-sm text-red-400 mt-2 break-words">
+                      {rowError}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {!loading && !error && showJevPicks && jevPicks.length > 0 && (
         <section className="mb-8">
           <h2 className="text-lg font-semibold text-slate-100 mb-1">
@@ -419,7 +664,7 @@ export default function DocumentQueuePage() {
                         </span>
                       )}
                       <span className="text-xs text-slate-500">
-                        candidate {rank} of {flag.candidates.length}
+                        candidate {rank} of {offeredCount(flag.candidates)}
                       </span>
                       {pick.size_mb ? (
                         <span className="text-xs text-slate-500">
@@ -634,6 +879,57 @@ export default function DocumentQueuePage() {
                 disabled={submitting}
               >
                 {submitting ? "Cancelling..." : "Cancel job"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rejectTarget && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-800 border border-slate-700 rounded-lg p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
+            <h2 className="text-xl font-bold text-slate-100 mb-2">
+              Reject Jev&apos;s pick?
+            </h2>
+            <p className="text-sm text-slate-400 mb-2 break-words">
+              {fileName(rejectTarget.pick.url)}
+            </p>
+            <p className="text-sm text-amber-300 mb-4">
+              Flag #{rejectTarget.flag.id} goes back to review with its other
+              candidates, and this file is never proposed for it again. Nothing
+              is queued.
+            </p>
+            <label className="block text-sm text-slate-400 mb-2">
+              Reason (optional)
+            </label>
+            <textarea
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              rows={3}
+              placeholder="e.g. the project's older report, not the one this release announces"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-slate-200 mb-4"
+            />
+            {pickErrors[rejectTarget.flag.id] && (
+              <p className="text-sm text-red-400 mb-4 break-words">
+                {pickErrors[rejectTarget.flag.id]}
+              </p>
+            )}
+            <div className="flex gap-2 justify-end">
+              <Button
+                variant="secondary"
+                onClick={() => setRejectTarget(null)}
+                disabled={!!pickBusy[rejectTarget.flag.id]}
+              >
+                Keep it
+              </Button>
+              <Button
+                variant="primary"
+                onClick={confirmReject}
+                disabled={!!pickBusy[rejectTarget.flag.id]}
+              >
+                {pickBusy[rejectTarget.flag.id] === "reject-pick"
+                  ? "Rejecting..."
+                  : "Reject pick"}
               </Button>
             </div>
           </div>

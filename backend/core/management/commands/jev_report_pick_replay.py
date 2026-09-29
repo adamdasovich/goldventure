@@ -92,6 +92,11 @@ class Command(BaseCommand):
                 names.append(name)
         rejected = {canonical_document_url(u) for u in DocumentProcessingJob.objects.filter(
             status='cancelled').values_list('url', flat=True)}
+        # With JEV['REPORT_PICK_REQUIRE_APPROVAL'] on (the default since
+        # 2026-09-29) the hunt holds such a pick for a superuser rather than
+        # queueing it; the replay says which.
+        self.awaiting = report_decisions.approval_required()
+        would_queue = 'jev: would await approval' if self.awaiting else 'jev: would queue'
 
         rows, calls, tokens = [], 0, 0
         for flag in flags:
@@ -107,7 +112,10 @@ class Command(BaseCommand):
             if target.category not in HUNTABLE_CATEGORIES:
                 row['outcome'] = 'not huntable'
                 continue
-            ranked = sorted((score_candidate(_candidate_input(c), target) for c in flag.candidates or []),
+            # A document a superuser rejected for this flag at approval is
+            # never offered again, as in the hunt (report_queue.approval_rejections).
+            ranked = sorted((score_candidate(_candidate_input(c), target) for c in flag.candidates or []
+                             if not c.get('approval_rejected')),
                             key=lambda c: c['score'], reverse=True)[:report_decisions.MAX_OPTIONS]
             row['candidates'] = [{'url': c['url'], 'size_mb': c.get('size_mb'), 'score': c['score']}
                                  for c in ranked]
@@ -168,11 +176,11 @@ class Command(BaseCommand):
                     if canonical_document_url(j.url) == url), None)
                 if variant is not None:
                     row['variant_job'] = f'{variant.id} ({variant.status})'
-            row['outcome'] = f'jev: not queued, {conflict}' if conflict else 'jev: would queue'
+            row['outcome'] = f'jev: not queued, {conflict}' if conflict else would_queue
 
         on_file = {canonical_document_url(u) for u in DocumentProcessingJob.objects.exclude(
             status__in=['failed', 'cancelled']).values_list('url', flat=True)}
-        queue_rows = [r for r in rows if r.get('outcome') == 'jev: would queue']
+        queue_rows = [r for r in rows if r.get('outcome') == would_queue]
         new_docs = sorted({canonical_document_url(r['url']) for r in queue_rows} - on_file)
         # On file, but only under a variant URL: the hunt would run these again.
         reingest = sorted({canonical_document_url(r['url']) for r in queue_rows
@@ -229,7 +237,8 @@ class Command(BaseCommand):
 
     def _print(self, rows, summary, new_docs, gpu_seconds, gpu_hourly):
         w = self.stdout.write
-        order = ['jev: would queue', 'jev: not queued', 'jev: blocked', 'jev: low confidence',
+        order = ['jev: would queue', 'jev: would await approval', 'jev: not queued', 'jev: blocked',
+                 'jev: low confidence',
                  'jev: none', 'regex route picks it', 'no answer', 'not asked', 'not huntable']
         for heading in order:
             group = [r for r in rows if r.get('outcome', '').startswith(heading)]
@@ -262,7 +271,9 @@ class Command(BaseCommand):
         if summary['est_cost_if_all_asked_usd']:
             w(f"Not asked: ~${summary['est_cost_if_all_asked_usd']:.4f} to ask them all")
         runs = len(new_docs) + summary['reingest_documents']
-        w(f"Would queue {summary['would_queue_flags']} flag(s), {len(new_docs)} document(s) not on file"
+        w((f"Would hold {summary['would_queue_flags']} flag(s) for approval; approving them all would queue "
+           if self.awaiting else f"Would queue {summary['would_queue_flags']} flag(s), ")
+          + f"{len(new_docs)} document(s) not on file"
           + (f" plus {summary['reingest_documents']} on file only under a variant URL (ingested again)"
              if summary['reingest_documents'] else '')
           + f": ~{runs} x {gpu_seconds}s = {summary['gpu_hours']:.2f} GPU-hours "

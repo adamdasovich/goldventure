@@ -32,18 +32,23 @@ duplicate is deleted — found from Project's relations, not a hand list. The
 hand list covered ResourceEstimate, EconomicStudy and Document only, so a merge
 set NewsRelease.project to NULL (22 of the 80 outstanding pairs had release
 links on both sides) and cascade-deleted CompanyResource rows, with no record.
-A flagged duplicate passes its flag to the survivor.
+A flagged duplicate passes its flag to the survivor. Every duplicate's
+aliases and name become the survivor's aliases, so a scrape or headline using
+an old name still finds the project (core.claude_validator.find_existing_project,
+core.project_linking).
 
 Usage:
     python manage.py merge_duplicate_projects            # dry run (the default)
     python manage.py merge_duplicate_projects --apply    # write, after a JSON backup
 
 The backup (backend/data_backups/merge_duplicate_projects-<timestamp>.json)
-holds each deleted row and the ids of every row moved off it.
+holds each deleted row, the ids of every row moved off it and the survivor's
+aliases before and after.
 """
 
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
@@ -57,6 +62,7 @@ from django.utils import timezone
 from core.models import (
     Company, NewsRelease, Project, ResourceEstimate,
 )
+from core.project_linking import clear_alias_cache
 
 NOISE_WORDS = {
     # Structural words only. Commodity names are deliberately NOT noise:
@@ -114,8 +120,40 @@ def _project_relations():
     return relations
 
 
+def _alias_key(text):
+    """Case, accents and spacing folded, as upsert_project_rows compares aliases."""
+    decomposed = unicodedata.normalize('NFKD', text or '')
+    plain = ''.join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r'\s+', ' ', plain).strip().casefold()
+
+
+def merged_aliases(survivor, duplicates):
+    """The survivor's aliases after a merge: its own, then each duplicate's
+    aliases and name, whitespace-tidied and without repeats or the
+    survivor's own name.
+
+    Review finding 3: a merge deleted the duplicates' aliases with them, and
+    their names too, so the next scrape reading a duplicate's name ("Ixtaca
+    (Tuligtic Property)") and the linker reading an alias ("El Domo") found
+    nothing to match.
+    """
+    seen = {_alias_key(survivor.name)}
+    out = []
+    for text in list(survivor.aliases or []) + [
+            t for p in duplicates for t in list(p.aliases or []) + [p.name]]:
+        if not isinstance(text, str):
+            continue
+        text = re.sub(r'\s+', ' ', text).strip()
+        key = _alias_key(text)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(text)
+    return out
+
+
 def snapshot(survivor, duplicates):
-    """What a merge will change: each duplicate row and the ids moved off it."""
+    """What a merge will change: each duplicate row, the ids moved off it and
+    the survivor's aliases before and after."""
     ids = [p.id for p in duplicates]
     moved = {}
     for model, field in _project_relations():
@@ -125,13 +163,16 @@ def snapshot(survivor, duplicates):
     return {
         'survivor_id': survivor.id,
         'survivor_name': survivor.name,
+        'survivor_aliases_before': list(survivor.aliases or []),
+        'survivor_aliases_after': merged_aliases(survivor, duplicates),
         'deleted': [model_to_dict(p) for p in duplicates],
         'moved': moved,
     }
 
 
 def merge_into(survivor, duplicates):
-    """Move every row off `duplicates` onto `survivor`, then delete them.
+    """Move every row off `duplicates` onto `survivor`, carry their aliases
+    and names into the survivor's aliases, then delete them.
 
     Returns {relation: rows moved}. Call inside a transaction.
     """
@@ -141,10 +182,19 @@ def merge_into(survivor, duplicates):
         moved[f'{model.__name__}.{field}'] = model._base_manager.filter(
             **{f'{field}__in': ids},
         ).update(**{field: survivor})
+    aliases = merged_aliases(survivor, duplicates)
+    if aliases != list(survivor.aliases or []):
+        # A queryset update, as upsert_project_rows does: Project.save() also
+        # unflags the company's other flagship rows.
+        Project.objects.filter(id=survivor.id).update(aliases=aliases, updated_at=timezone.now())
+        survivor.aliases = aliases
     if any(p.is_flagship for p in duplicates) and not survivor.is_flagship:
         survivor.is_flagship = True
         survivor.save(update_fields=['is_flagship', 'updated_at'])
     Project.objects.filter(id__in=ids).delete()
+    # The update above sends no signal; release linking reads aliases from a
+    # per-process cache that a Project save or delete clears.
+    clear_alias_cache()
     return moved
 
 

@@ -72,6 +72,40 @@ def crawl(company, months):
     return items
 
 
+# Columns core/release_type_decisions.py writes when it classifies a release.
+_PROVENANCE_FIELDS = ('release_type_source', 'jev_release_type', 'jev_release_type_confidence',
+                      'jev_reports_result', 'jev_model')
+_PROVENANCE_BLANK = {'release_type_source': '', 'jev_release_type': '',
+                     'jev_release_type_confidence': None, 'jev_reports_result': None, 'jev_model': ''}
+
+
+def resync_fields(nr, title, new_date, new_type):
+    """
+    The columns one corrected row gets.
+
+    A row classified at creation (release_type_source set) holds a type and a
+    materiality that also weighed whether the headline reports a result;
+    recomputing them from the type alone would put a drill plan back into the
+    signal page's hard news (code review, 2026-09-29). So a date-only fix
+    leaves them alone. A new headline makes the old answer stale: the row takes
+    the keyword type and blank provenance; the --apply run then asks Jev
+    about the new headline itself (Command._reclassify), because the nightly
+    catch-up only covers rows stored in the last 14 days.
+
+    A 'crawler' row keeps its type, materiality and provenance even under a
+    new headline: the crawler's own document type always wins over keywords
+    and Jev in c01, and blanking it would hand the row to Jev (code review 2,
+    finding 5).
+    """
+    fields = {'title': title, 'release_date': new_date}
+    if not nr.release_type_source:
+        fields.update(release_type=new_type, is_material=is_material_release_type(new_type))
+    elif title != nr.title and nr.release_type_source != 'crawler':
+        fields.update(release_type=new_type, is_material=is_material_release_type(new_type),
+                      **_PROVENANCE_BLANK)
+    return fields
+
+
 class Command(BaseCommand):
     help = "Re-crawl one company and fix stored headlines/dates that no longer match their URL."
 
@@ -124,7 +158,11 @@ class Command(BaseCommand):
                     pass
             if title == nr.title and new_date == nr.release_date:
                 continue
-            new_type = classify_release_type(title, company.name) if title != nr.title else nr.release_type
+            # A crawler-typed row keeps its type (resync_fields), so the dry
+            # run shows the type it will really have (finding 5).
+            new_type = (classify_release_type(title, company.name)
+                        if title != nr.title and nr.release_type_source != 'crawler'
+                        else nr.release_type)
             change = (nr, title, new_date, new_type)
             if (nr.id in release_flags or nr.id in report_flags) and not opts['include_flagged']:
                 held.append(change)
@@ -159,18 +197,59 @@ class Command(BaseCommand):
             'company_id': company.id,
             'rows': [
                 {'id': nr.id, 'url': nr.url, 'title': nr.title, 'release_date': nr.release_date,
-                 'release_type': nr.release_type, 'is_material': nr.is_material}
+                 'release_type': nr.release_type, 'is_material': nr.is_material,
+                 **{f: getattr(nr, f) for f in _PROVENANCE_FIELDS}}
                 for nr, _, _, _ in changes
             ],
         }, opts['backup_dir'])
         self.stdout.write(f"Backup written: {path}")
+        blanked = []
         with transaction.atomic():
             for nr, title, new_date, new_type in changes:
-                NewsRelease.objects.filter(id=nr.id).update(
-                    title=title, release_date=new_date, release_type=new_type,
-                    is_material=is_material_release_type(new_type),
-                )
+                fields = resync_fields(nr, title, new_date, new_type)
+                NewsRelease.objects.filter(id=nr.id).update(**fields)
+                if nr.release_type_source and fields.get('release_type_source') == '':
+                    blanked.append((nr.id, title, new_type))
         self.stdout.write(self.style.SUCCESS(f"Corrected {len(changes)} releases."))
+        if blanked:
+            self._reclassify(company, blanked)
+
+    def _reclassify(self, company, blanked):
+        """
+        Ask Jev about the new headlines of rows a classifier had decided.
+
+        These are usually old rows, and the nightly catch-up only covers rows
+        stored in the last 14 days, so waiting for it would leave them on the
+        type-only rule for good (code review, 2026-09-29). A row Jev cannot
+        answer keeps the keyword type and blank provenance; the command prints
+        how to retry them.
+
+        An answer whose release-type part was unreadable is no answer: decide()
+        would store the keyword type with blank provenance, which the row
+        already has, so it counts as unanswered and goes into the retry hint
+        (code review 2, finding 7). The write applies only while the row's
+        provenance is still blank, so it can never replace a type the
+        crawler or the nightly catch-up set in the meantime (finding 5).
+        """
+        from core import release_type_decisions as rtd
+        asked = unanswered = changed = 0
+        for rid, title, keyword_type in blanked:
+            a = rtd.assess(title, company.name)
+            asked += 1
+            if a is None or not a.release_type:
+                unanswered += 1
+                continue
+            decision = rtd.decide(a, keyword_type)
+            n = (NewsRelease.objects.filter(id=rid, release_type_source='')
+                 .update(**rtd.release_fields(a, decision)))
+            changed += 1 - n
+        self.stdout.write(f"Re-asked Jev about {asked} changed headline(s); "
+                          f"{asked - unanswered - changed} classified, {unanswered} left on the keyword type"
+                          + (f", {changed} changed by something else meanwhile and left alone"
+                             if changed else '') + '.')
+        if unanswered:
+            self.stdout.write(f"  Retry: python manage.py jev_release_type_backfill --apply "
+                              f"--company-id {company.id} --max-calls {max(unanswered, 20)}")
 
     # ------------------------------------------------------------------
     # --url-only

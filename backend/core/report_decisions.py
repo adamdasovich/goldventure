@@ -48,6 +48,11 @@ documented weak at stays in code, hard, whatever the confidence:
 Jev unavailable, the step switched off (JEV['REPORT_PICK_ENABLED']), 'none',
 low confidence or any gate failure: the flag stays exactly as the regex route
 left it ('found', for a person).
+
+A pick that clears every gate is not queued either while
+JEV['REPORT_PICK_REQUIRE_APPROVAL'] is on (the default since 2026-09-29): it
+is recorded on the flag as 'awaiting_approval' and queued only when a
+superuser approves it (core/report_queue.py).
 """
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -111,6 +116,16 @@ def is_enabled() -> bool:
 def min_confidence() -> float:
     conf = getattr(settings, 'JEV', {})
     return max(CONFIDENCE_FLOOR, float(conf.get('REPORT_PICK_MIN_CONFIDENCE', 0.70)))
+
+
+def approval_required() -> bool:
+    """
+    A pick that clears every gate waits for a superuser instead of being
+    queued (JEV['REPORT_PICK_REQUIRE_APPROVAL'], on unless switched off).
+    An auto-queued job runs within minutes of the 04:00 hunt, so the morning
+    digest came too late to stop a wrong one (owner decision, 2026-09-29).
+    """
+    return bool(getattr(settings, 'JEV', {}).get('REPORT_PICK_REQUIRE_APPROVAL', True))
 
 
 def _from_announcement(candidate: Dict, news_url: str) -> bool:
@@ -420,10 +435,24 @@ def annotate(candidates: List[Dict], decision: PickDecision) -> None:
                            else f"{decision.verdict}: {'; '.join(decision.reasons)}".rstrip(': '))
 
 
+def _queue_note(confidence: float, rank, options, candidate: Dict) -> str:
+    reasons = '; '.join(candidate.get('score_reasons', []))
+    return (f"Auto-queued by report hunter on Jev's pick (confidence {confidence:.2f}, "
+            f"candidate {rank} of {options}; no candidate passed the regex gates, "
+            f"score {candidate.get('score')}): {reasons}")
+
+
 def queue_note(decision: PickDecision, candidate: Dict) -> str:
     """review_notes for a flag closed on Jev's pick."""
     pick = decision.pick
-    reasons = '; '.join(candidate.get('score_reasons', []))
-    return (f"Auto-queued by report hunter on Jev's pick (confidence {pick.confidence:.2f}, "
-            f"candidate {pick.index + 1} of {pick.options}; no candidate passed the regex gates, "
-            f"score {candidate.get('score')}): {reasons}")
+    return _queue_note(pick.confidence, pick.index + 1, pick.options, candidate)
+
+
+def held_queue_note(candidate: Dict) -> str:
+    """
+    queue_note() rebuilt from what core.report_queue.hold_for_approval stored
+    on the pick, so an approved pick closes its flag with the note an
+    automatic queue writes.
+    """
+    return _queue_note(float(candidate.get('jev_confidence') or 0.0), candidate.get('jev_rank', '?'),
+                       candidate.get('jev_options', '?'), candidate)

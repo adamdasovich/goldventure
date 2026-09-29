@@ -31,7 +31,9 @@ these releases are history.
 
 How it stays safe:
   * Dry run by default; --apply writes.
-  * Rows that already have a release_type_source are skipped unless --force.
+  * Rows that already have a release_type_source are skipped unless --force,
+    except a 'keywords' row with no Jev answer (jev_release_type blank),
+    which the pre-2026-09-29 code stored when Jev never answered.
     'crawler' rows are never retyped, because in c01 the crawler's own type
     wins.
   * --apply writes data_backups/jev_release_type_backfill-<timestamp>.json
@@ -75,6 +77,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from core import financing_decisions, jev
@@ -163,6 +166,8 @@ class Command(BaseCommand):
         parser.add_argument('--since', type=date.fromisoformat, default=None,
                             help='Only releases dated on/after YYYY-MM-DD')
         parser.add_argument('--company-id', type=int, default=None)
+        parser.add_argument('--created-within-days', type=int, default=None,
+                            help='Only releases stored in the last N days (the nightly catch-up uses 14)')
         parser.add_argument('--limit', type=int, default=None, help='At most this many rows')
         parser.add_argument('--batch', type=int, default=200,
                             help='Rows per batch; with --apply each batch is backed up, then written '
@@ -185,11 +190,20 @@ class Command(BaseCommand):
         if opts['force']:
             qs = qs.exclude(release_type_source='crawler')
         else:
-            qs = qs.filter(release_type_source='')
+            # Also 'keywords' rows with no Jev answer: before the 2026-09-29
+            # fix, decide() stored 'keywords' when Jev never answered, so
+            # such a row looks classified but no model has seen it. None on
+            # production that day; this keeps the backfill and the nightly
+            # catch-up from skipping any written before the fix deployed
+            # (code review 2, finding 1).
+            qs = qs.filter(Q(release_type_source='')
+                           | Q(release_type_source='keywords', jev_release_type=''))
         if opts['since']:
             qs = qs.filter(release_date__gte=opts['since'])
         if opts['company_id']:
             qs = qs.filter(company_id=opts['company_id'])
+        if opts.get('created_within_days') is not None:
+            qs = qs.filter(created_at__gte=timezone.now() - timedelta(days=opts['created_within_days']))
         if opts['after_id']:
             qs = qs.filter(id__gt=opts['after_id'])
         return qs

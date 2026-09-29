@@ -23,7 +23,10 @@ from mcp_servers import report_hunter as rh
 
 def _jev(**overrides):
     conf = dict(settings.JEV)
-    conf.update({'ENABLED': True, 'REPORT_PICK_ENABLED': True, 'REPORT_PICK_MIN_CONFIDENCE': 0.70})
+    # These tests cover automatic queueing of a Jev pick; holding it for
+    # approval (the default since 2026-09-29) is in tests_jev_approval.
+    conf.update({'ENABLED': True, 'REPORT_PICK_ENABLED': True, 'REPORT_PICK_MIN_CONFIDENCE': 0.70,
+                 'REPORT_PICK_REQUIRE_APPROVAL': False})
     conf.update(overrides)
     return override_settings(TYPESAFE_API_KEY='test-key', JEV=conf)
 

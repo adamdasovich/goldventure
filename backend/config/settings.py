@@ -252,6 +252,21 @@ JEV = {
     # materiality. Replay: `manage.py jev_release_type_replay`.
     'RELEASE_TYPE_MIN_CONFIDENCE': float(os.getenv('JEV_RELEASE_TYPE_MIN_CONFIDENCE', '0.75')),
     'REPORTS_RESULT_THRESHOLD': float(os.getenv('JEV_REPORTS_RESULT_THRESHOLD', '0.50')),
+    # Per-task caps on release-type calls (core/release_type_decisions.JevBudget).
+    # Onboarding stores up to 48 months of history; past the cap a release
+    # keeps its keyword type with a blank source for the nightly catch-up.
+    'RELEASE_TYPE_MAX_CALLS_PER_TASK': int(os.getenv('JEV_RELEASE_TYPE_MAX_CALLS_PER_TASK', '150')),
+    'RELEASE_TYPE_TIME_BUDGET_S': float(os.getenv('JEV_RELEASE_TYPE_TIME_BUDGET_S', '240')),
+    # Seconds of the morning audit's 280 s soft limit Jev may use; past it the
+    # regex audit runs alone for the remaining documents.
+    'TECH_DOC_TIME_BUDGET_S': float(os.getenv('JEV_TECH_DOC_TIME_BUDGET_S', '150')),
+    # A report pick that only Jev made (no candidate passed the regex gates)
+    # waits for a superuser's Approve on /admin/document-queue instead of
+    # being queued. An auto-queued job runs within minutes of the 04:00 hunt,
+    # so the morning digest arrived too late to stop a wrong one (owner
+    # decision, 2026-09-29). Regex picks still queue on their own. false
+    # restores automatic queueing of Jev picks (core/report_queue.py).
+    'REPORT_PICK_REQUIRE_APPROVAL': os.getenv('JEV_REPORT_PICK_REQUIRE_APPROVAL', 'true').strip().lower() not in ('0', 'false', 'no', 'off'),
 }
 
 # Alpha Vantage API Key
@@ -557,6 +572,7 @@ CELERY_TASK_ROUTES = {
     'core.tasks.auto_discover_and_process_documents_task': {'queue': 'scrape'},
     'core.tasks.hunt_technical_reports_task':           {'queue': 'scrape'},
     'core.tasks.verify_overnight_technical_ingestions_task': {'queue': 'default'},
+    'core.tasks.jev_release_type_catchup_task':         {'queue': 'default'},
     'core.tasks.reconcile_chroma_index_task':           {'queue': 'scrape'},
     'core.tasks.backfill_document_dates_task':          {'queue': 'scrape'},
     'core.tasks.process_company_news_for_rag_task':     {'queue': 'scrape'},
@@ -733,6 +749,13 @@ CELERY_BEAT_SCHEDULE = {
     'verify-overnight-ingestions': {
         'task': 'core.tasks.verify_overnight_technical_ingestions_task',
         'schedule': crontab(hour=7, minute=0),  # 7 AM ET
+    },
+    # Releases stored without a Jev answer (outage, breaker open, or an
+    # onboarding task over its call budget) get classified here; at most 300
+    # a night, created in the last 14 days (core.tasks.jev_release_type_catchup_task).
+    'jev-release-type-catchup': {
+        'task': 'core.tasks.jev_release_type_catchup_task',
+        'schedule': crontab(hour=5, minute=30),  # 5:30 AM ET
     },
 
     # Scrape mining industry news 3 times daily (8 AM, 1 PM, 6 PM ET)
