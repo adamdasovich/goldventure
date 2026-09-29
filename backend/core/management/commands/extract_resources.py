@@ -75,7 +75,7 @@ Return ONLY a JSON object, no prose and no markdown fence, in exactly this shape
 {
   "project_name": "<the project this report covers, or null>",
   "country": "<country, or null>",
-  "primary_commodity": "<gold|silver|copper|lithium|uranium|nickel|zinc|other, or null>",
+  "primary_commodity": "<gold|silver|copper|zinc|lead|nickel|cobalt|lithium|uranium|graphite|manganese|rare_earths|platinum|palladium|iron_ore|tin|vanadium|tungsten|molybdenum|antimony|niobium|tantalum|multi_metal|other, or null>",
   "report_date": "<YYYY-MM-DD of the report, or null>",
   "effective_date": "<YYYY-MM-DD effective date of the estimate, or null>",
   "qualified_person": "<lead QP name, or null>",
@@ -118,7 +118,9 @@ Rules:
 - Use "mni" for a combined Measured & Indicated row.
 - Return an empty mineral_resources list if the excerpts contain no resource table.
 - Set economic_study.study_type to null if the excerpts contain no economic study.
-- Never repeat a Measured & Indicated total as separate Measured and Indicated rows."""
+- Never repeat a Measured & Indicated total as separate Measured and Indicated rows.
+- If the message lists the company's projects already on file and the report
+  covers one of them, return that project_name exactly as listed."""
 
 
 class Command(BaseCommand):
@@ -232,8 +234,19 @@ class Command(BaseCommand):
         selected.sort(key=lambda row: row[0])
         return "\n\n---\n\n".join(text for _, text in selected), len(selected), len(chunks)
 
-    def _ask_claude(self, context):
+    def _ask_claude(self, context, known_projects=()):
         """Call Claude and return parsed JSON, or None."""
+        # The model never saw the company's existing projects, so it named the
+        # asset however the report did and _resolve_project created a new row
+        # whenever that spelling shared no identity tokens with the stored one.
+        # Listing them lets it answer with the stored name.
+        known = ''
+        if known_projects:
+            known = (
+                "Projects already on file for this company:\n"
+                + "\n".join(f"- {name}" for name in known_projects)
+                + "\n\n"
+            )
         # max_tokens caps thinking AND response text together on Claude Opus 5,
         # where thinking is on by default. At 8000 the reasoning ate the budget
         # and the JSON came back truncated mid-object — which surfaced as
@@ -244,7 +257,7 @@ class Command(BaseCommand):
             model=self.model,
             max_tokens=16000,
             system=EXTRACTION_PROMPT,
-            messages=[{"role": "user", "content": f"Report excerpts:\n\n{context}"}],
+            messages=[{"role": "user", "content": f"{known}Report excerpts:\n\n{context}"}],
         )
 
         # Claude Opus 5 thinks by default, so content[0] is a thinking block —
@@ -277,7 +290,11 @@ class Command(BaseCommand):
             self.stdout.write(f"{label} no resource/economic text in {available} chunks")
             return
 
-        data, (tokens_in, tokens_out) = self._ask_claude(context)
+        known_projects = list(
+            Project.objects.filter(company=document.company, is_active=True)
+            .order_by('name').values_list('name', flat=True)[:60]
+        )
+        data, (tokens_in, tokens_out) = self._ask_claude(context, known_projects)
         stats['in_tokens'] += tokens_in
         stats['out_tokens'] += tokens_out
 
@@ -307,26 +324,13 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------
 
-    # Words that carry no identity — reports name the same asset "Ixtaca",
-    # "Ixtaca Project" and "Ixtaca (Tuligtic Property)" interchangeably.
-    # Structural words only. Commodity names are deliberately NOT noise:
-    # stripping them collapses "Nickel Island Property" to "Island", which then
-    # matches the unrelated "Rice Island Property".
-    _NOISE_WORDS = {
-        'project', 'projects', 'property', 'properties', 'deposit', 'deposits',
-        'mine', 'mines', 'complex', 'claims', 'claim', 'the', 'and',
-    }
-
-    @classmethod
-    def _normalize_project_name(cls, name):
-        """Reduce a project name to its identifying tokens."""
-        text = re.sub(r'\([^)]*\)', ' ', name or '')          # drop parentheticals
-        text = re.sub(r'[^a-z0-9\s]', ' ', text.lower())      # drop punctuation
-        tokens = [t for t in text.split() if t and t not in cls._NOISE_WORDS]
-        return frozenset(tokens)
-
     def _resolve_project(self, document, data):
         """Find or create the project this report covers."""
+        from core.claude_validator import (
+            find_existing_project, normalize_commodity, stage_key_from_text,
+        )
+        from mcp_servers.company_scraper import normalize_country
+
         if document.project_id:
             return document.project
 
@@ -334,44 +338,45 @@ class Command(BaseCommand):
         company = document.company
 
         if name:
-            existing = Project.objects.filter(
-                company=company, name__iexact=name
-            ).first()
+            # The shared matching rule: case-insensitive name, identity-token
+            # equality (structural words only -- commodity names are NOT
+            # noise, or "Nickel Island" matches "Rice Island"), then curated
+            # aliases. Exact-name matching alone split Almaden's single Ixtaca
+            # deposit across six Project rows, which duplicated it through
+            # Grade Ranker and made Resource Growth read as six one-report
+            # projects.
+            existing = find_existing_project(company, name)
             if existing:
                 return existing
 
-            # Fall back to identity-token matching before creating anything.
-            # Exact-name matching alone split Almaden's single Ixtaca deposit
-            # across six Project rows, which duplicated it through Grade Ranker
-            # and made Resource Growth read as six one-report projects.
-            candidate = self._normalize_project_name(name)
-            if candidate:
-                for project in Project.objects.filter(company=company):
-                    tokens = self._normalize_project_name(project.name)
-                    if not tokens:
-                        continue
-                    # Equality only. A subset rule looks tempting ("true
-                    # north" vs "true north gold mine") but merges distinct
-                    # siblings — "Northern Uravan District" and "Central
-                    # Uravan District" both contain "Uravan Properties".
-                    if tokens == candidate:
-                        return project
-
-        # Fall back to the company's flagship before inventing a project —
-        # a duplicate project would split its resource history in two.
-        flagship = Project.objects.filter(company=company, is_flagship=True).first()
-        if flagship and not name:
-            return flagship
-
         if not name:
-            return Project.objects.filter(company=company, is_active=True).first()
+            # Fall back to the company's flagship before inventing a project —
+            # a duplicate project would split its resource history in two.
+            # Active only: a hidden project is not where new estimates belong.
+            flagship = Project.objects.filter(
+                company=company, is_flagship=True, is_active=True
+            ).first()
+            if flagship:
+                return flagship
+            # Otherwise only an unambiguous company: with several projects the
+            # old alphabetical .first() attached estimates to whichever name
+            # sorted first.
+            active = list(Project.objects.filter(company=company, is_active=True)[:2])
+            return active[0] if len(active) == 1 else None
 
+        # Nothing invented: blank commodity and country when the report does
+        # not say (this used to default to 'gold'), and a stage the report
+        # itself supports -- its study type, or 'resource' when it states one.
+        study_type = ((data.get('economic_study') or {}).get('study_type') or '')
+        stage = stage_key_from_text(study_type) if study_type else ''
+        if not stage and data.get('mineral_resources'):
+            stage = 'resource'
         return Project.objects.create(
             company=company,
             name=name[:200],
-            country=(data.get('country') or '')[:100],
-            primary_commodity=(data.get('primary_commodity') or 'gold')[:20],
-            project_stage='resource',
+            country=normalize_country(data.get('country') or '')[:100],
+            primary_commodity=normalize_commodity(data.get('primary_commodity')),
+            project_stage=stage,
         )
 
     @staticmethod

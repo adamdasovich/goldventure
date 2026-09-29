@@ -421,16 +421,20 @@ def apply_relevance_threshold(
         score_key: Which score field to threshold on.
 
     Returns:
-        Filtered results. Returns at least 1 result if any exist (never empty
-        when input is non-empty), to avoid "no results found" for edge cases.
+        Filtered results. When nothing clears the bar, the top result alone,
+        copied with `below_threshold: True` — never empty when input is
+        non-empty, but never passed off as a match either.
     """
     if not results:
         return results
 
     filtered = [r for r in results if r.get(score_key, 0) >= min_score]
 
-    # Always return at least the top result to avoid empty responses
+    # Keep the top result so a caller can show the closest passage, but mark
+    # it. Returned unmarked it read as found:true: 339 of 397 companies could
+    # never get an empty result, and unanswerable questions were answered
+    # from the least-bad chunk (precision 10/32 in the 2026-09 survey).
     if not filtered and results:
-        return results[:1]
+        return [{**results[0], 'below_threshold': True}]
 
     return filtered

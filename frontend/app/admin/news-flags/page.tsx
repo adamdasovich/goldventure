@@ -36,6 +36,20 @@ interface NewsReleaseFlag {
   review_notes: string;
 }
 
+/** A recorded round offered by /news-flags/{id}/rounds/ for "Superseded". */
+interface RecordedRound {
+  id: number;
+  financing_type: string;
+  announced_date: string;
+  closing_date: string | null;
+  amount: string | null;
+  is_closed: boolean;
+}
+
+// Same window as the backend's match_round (ROUND_WINDOW_DAYS): a step more
+// than this long before a closing is not treated as part of its round.
+const ROUND_WINDOW_MS = 240 * 86400000;
+
 export default function NewsFlagsPage() {
   const { user } = useAuth();
   const [flags, setFlags] = useState<NewsReleaseFlag[]>([]);
@@ -65,6 +79,14 @@ export default function NewsFlagsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [showCloseFinancingModal, setShowCloseFinancingModal] = useState(false);
   const [closingDate, setClosingDate] = useState("");
+  // "Superseded": link a step of a recorded round to that round instead of
+  // dismissing it (a dismissal puts the title on the suppression list).
+  const [supersedeRounds, setSupersedeRounds] = useState<
+    RecordedRound[] | null
+  >(null);
+  const [supersedeReason, setSupersedeReason] = useState("");
+  const [supersedeChoice, setSupersedeChoice] = useState<number | null>(null);
+  const [supersedeLoading, setSupersedeLoading] = useState(false);
 
   const accessToken =
     typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
@@ -193,35 +215,154 @@ export default function NewsFlagsPage() {
   // For every company that has a FINAL closing in the queue (as Claude read
   // it, or by title wording where nothing was read), select the earlier
   // steps of that round: the announcement, any upsize and any tranche dated
-  // on or before the closing. The closed record is created from the
-  // closing release; these carry nothing it does not. Later releases and
-  // companies with no closing are left alone.
+  // on or before a closing and no more than the round window before it.
+  // This is only a candidate list: "Link selected to their round" matches
+  // each flag to a recorded round on the server and leaves any it cannot
+  // place pending, so two rounds of one company are never folded together
+  // (company and date alone used to be enough to select, and dismiss, a
+  // separate new round).
   const selectSuperseded = () => {
     const byCompany = new Map<number, NewsReleaseFlag[]>();
     for (const f of flags) {
       if (f.status !== "pending") continue;
       byCompany.set(f.company_id, [...(byCompany.get(f.company_id) || []), f]);
     }
+    const day = (iso: string) => new Date(`${iso}T00:00:00`).getTime();
     const ids = new Set<number>();
     for (const list of byCompany.values()) {
-      const finals = list.filter(isFinalClosing);
+      const finals = list.filter(isFinalClosing).map((f) => day(f.news_date));
       if (finals.length === 0) continue;
-      const finalDates = finals.map((f) => f.news_date).sort();
-      const lastFinal = finalDates[finalDates.length - 1];
-      for (const f of list)
-        if (isEarlierStep(f) && f.news_date <= lastFinal) ids.add(f.id);
+      for (const f of list) {
+        if (!isEarlierStep(f)) continue;
+        const t = day(f.news_date);
+        if (finals.some((c) => t <= c && c - t <= ROUND_WINDOW_MS))
+          ids.add(f.id);
+      }
     }
     setSelected(ids);
   };
 
+  // Link each selected flag to the recorded round it is a step of. Flags the
+  // server cannot place on exactly one round stay pending and stay selected.
+  const handleBulkSupersede = async () => {
+    if (selected.size === 0) return;
+    try {
+      setBulkBusy(true);
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/bulk-supersede/`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+          },
+          body: JSON.stringify({ flag_ids: Array.from(selected) }),
+        },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Linking failed");
+      const unmatched: { id: number; company_name: string; reason: string }[] =
+        data.unmatched || [];
+      setNotice({
+        kind: unmatched.length ? "error" : "ok",
+        text:
+          `${data.linked ?? 0} flag(s) linked to their round.` +
+          (unmatched.length
+            ? ` ${unmatched.length} left pending and still selected: ` +
+              unmatched
+                .map((u) => `${u.company_name} (${u.reason})`)
+                .join("; ") +
+              '. Use "Superseded…" on each to pick the round.'
+            : ""),
+      });
+      setSelected(new Set(unmatched.map((u) => u.id)));
+      fetchFlags();
+    } catch (err: any) {
+      setNotice({ kind: "error", text: err.message });
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const openSupersede = async (flag: NewsReleaseFlag) => {
+    setSelectedFlag(flag);
+    setSupersedeRounds([]);
+    setSupersedeReason("Loading recorded rounds…");
+    setSupersedeChoice(null);
+    setSupersedeLoading(true);
+    try {
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/${flag.id}/rounds/`,
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+          },
+        },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Could not load rounds");
+      setSupersedeRounds(data.rounds || []);
+      setSupersedeChoice(data.match_id ?? null);
+      setSupersedeReason(
+        data.match_id
+          ? `Matched round #${data.match_id}.`
+          : data.reason || "No round matched; pick one.",
+      );
+    } catch (err: any) {
+      setSupersedeReason(err.message);
+    } finally {
+      setSupersedeLoading(false);
+    }
+  };
+
+  const closeSupersede = () => {
+    setSupersedeRounds(null);
+    setSelectedFlag(null);
+    setSupersedeChoice(null);
+    setSupersedeReason("");
+  };
+
+  const handleSupersede = async () => {
+    if (!selectedFlag || supersedeChoice === null) return;
+    try {
+      setSubmitting(true);
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/${selectedFlag.id}/supersede/`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+          },
+          body: JSON.stringify({ financing_id: supersedeChoice }),
+        },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Linking failed");
+      setNotice({
+        kind: "ok",
+        text: `Flag linked to financing #${data.created_financing_id}.`,
+      });
+      closeSupersede();
+      fetchFlags();
+    } catch (err: any) {
+      // Shown in the modal too: a refusal (an open round) says which flow
+      // to use instead, and the page notice sits behind the overlay.
+      setSupersedeReason(err.message);
+      setNotice({ kind: "error", text: err.message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleBulkDismiss = async () => {
     if (selected.size === 0) return;
-    // The note is what a later reader sees on the flag; a stale
-    // announcement whose round was never tracked deserves a different one
-    // from a duplicate of a closing.
+    // The note is what a later reader sees on the flag. Steps of a round
+    // already on file are not dismissed: "Link selected to their round"
+    // records them against it.
     const reason = prompt(
-      `Dismiss ${selected.size} flag${selected.size === 1 ? "" : "s"}. Reason (kept on each flag):`,
-      "Superseded by a later release for the same round, or not a financing",
+      `Dismiss ${selected.size} flag${selected.size === 1 ? "" : "s"} as not a financing. Reason (kept on each flag):`,
+      "Not a financing",
     );
     if (reason === null) return;
     try {
@@ -236,9 +377,7 @@ export default function NewsFlagsPage() {
           },
           body: JSON.stringify({
             flag_ids: Array.from(selected),
-            notes:
-              reason.trim() ||
-              "Superseded by a later release for the same round, or not a financing",
+            notes: reason.trim() || "Not a financing",
           }),
         },
       );
@@ -281,8 +420,9 @@ export default function NewsFlagsPage() {
   // Once the closing flag is reviewed it leaves the pending list, so the
   // "select superseded" button can no longer see a closing for that
   // company. Select the round's earlier steps NOW, while the closing flag
-  // is still in hand, so the next click is "Dismiss selected".
+  // is still in hand, so the next click is "Link selected to their round".
   const selectEarlierStepsOf = (closing: NewsReleaseFlag) => {
+    const closedAt = new Date(`${closing.news_date}T00:00:00`).getTime();
     const ids = flags
       .filter(
         (f) =>
@@ -290,6 +430,8 @@ export default function NewsFlagsPage() {
           f.status === "pending" &&
           f.company_id === closing.company_id &&
           f.news_date <= closing.news_date &&
+          closedAt - new Date(`${f.news_date}T00:00:00`).getTime() <=
+            ROUND_WINDOW_MS &&
           isEarlierStep(f),
       )
       .map((f) => f.id);
@@ -302,7 +444,7 @@ export default function NewsFlagsPage() {
     const text =
       (message || "") +
       (n
-        ? ` ${n} earlier step${n === 1 ? "" : "s"} of this round selected: press "Dismiss selected" to clear ${n === 1 ? "it" : "them"}.`
+        ? ` ${n} earlier step${n === 1 ? "" : "s"} of this round selected: press "Link selected to their round" to record ${n === 1 ? "it" : "them"} against it.`
         : "");
     if (text.trim()) setNotice({ kind: "ok", text: text.trim() });
     setShowClosedFinancingModal(false);
@@ -520,10 +662,22 @@ export default function NewsFlagsPage() {
             <Button
               variant="primary"
               size="sm"
+              onClick={handleBulkSupersede}
+              disabled={selected.size === 0 || bulkBusy}
+            >
+              {bulkBusy
+                ? "Working…"
+                : `Link selected to their round (${selected.size})`}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={handleBulkDismiss}
               disabled={selected.size === 0 || bulkBusy}
             >
-              {bulkBusy ? "Dismissing…" : `Dismiss selected (${selected.size})`}
+              {bulkBusy
+                ? "Working…"
+                : `Dismiss selected as not a financing (${selected.size})`}
             </Button>
           </div>
         </div>
@@ -645,6 +799,14 @@ export default function NewsFlagsPage() {
                         className="bg-emerald-600 hover:bg-emerald-700"
                       >
                         + Add Closed Financing
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        onClick={() => openSupersede(flag)}
+                        size="sm"
+                        title="A step of a round already recorded: link it to that round"
+                      >
+                        Superseded…
                       </Button>
                       <Button
                         variant="secondary"
@@ -776,6 +938,80 @@ export default function NewsFlagsPage() {
           onClose={handleCloseClosedFinancingModal}
           onCreateComplete={handleClosedFinancingCreated}
         />
+      )}
+
+      {/* Superseded Modal: link the flag to its recorded round */}
+      {supersedeRounds !== null && selectedFlag && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-800 rounded-lg p-6 max-w-md w-full max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+            <h2 className="text-xl font-bold text-slate-100 mb-2">
+              Superseded: link to round
+            </h2>
+            <p className="text-slate-400 mb-4 text-sm">
+              For a step of a round already on file: any step of a closed round,
+              or the announcement of an open one. The flag is marked reviewed
+              and linked to the round; it is not dismissed, so its title is not
+              suppressed. Linking records nothing the release says, so an
+              upsize, tranche or closing of an open round is refused: record it
+              with Create Financing (upsize) or + Add Closed Financing (tranche,
+              closing).
+            </p>
+            <p className="text-sm text-slate-300 mb-3">{supersedeReason}</p>
+            {supersedeLoading ? null : supersedeRounds.length === 0 ? (
+              <p className="text-sm text-slate-500 mb-4">
+                No recorded rounds for {selectedFlag.company_name} around this
+                release.
+              </p>
+            ) : (
+              <fieldset className="mb-4 space-y-2">
+                <legend className="sr-only">Recorded rounds</legend>
+                {supersedeRounds.map((r) => (
+                  <label
+                    key={r.id}
+                    className="flex items-start gap-3 rounded-lg border border-slate-700 p-3 text-sm text-slate-300 min-h-11"
+                  >
+                    <input
+                      type="radio"
+                      name="supersede-round"
+                      className="mt-1"
+                      checked={supersedeChoice === r.id}
+                      onChange={() => setSupersedeChoice(r.id)}
+                    />
+                    <span>
+                      #{r.id} · {r.financing_type.replace(/_/g, " ")} ·{" "}
+                      {moneyLabel(r.amount)}
+                      <span className="block text-slate-500">
+                        Announced {r.announced_date}
+                        {r.closing_date
+                          ? ` · closed ${r.closing_date}`
+                          : r.is_closed
+                            ? " · closed"
+                            : " · open"}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <div className="flex gap-3">
+              <Button
+                variant="primary"
+                onClick={handleSupersede}
+                disabled={submitting || supersedeChoice === null}
+                className="flex-1"
+              >
+                {submitting ? "Linking..." : "Link to round"}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={closeSupersede}
+                disabled={submitting}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Dismiss Modal */}

@@ -14,6 +14,7 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 django.setup()
 
 from core.models import NewsRelease, Company, Project
+from core.news_classification import classify_release_type, is_material_release_type
 from core.project_linking import match_project
 from django.db import transaction
 
@@ -100,18 +101,25 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
                 # Link the release to the project its title names, if any.
                 # Summary-only matches are picked up later by
                 # `manage.py link_release_projects` once summaries exist.
-                project_id = match_project(company_projects, title)
-                # Create new news release
+                # Classified the same way as the Celery scrape paths. This
+                # stored every release as 'other' / not material, and nothing
+                # ever classified it later.
+                release_type = classify_release_type(title, company.name)
+                # company_name keeps a company-named project ("Omai Gold
+                # Project" at Omai Gold Mines) off every release naming the
+                # company; see project_linking rule 3.
+                project_id = match_project(company_projects, title,
+                                           company_name=company.name, release_type=release_type)
                 NewsRelease.objects.create(
                     company=company,
                     project_id=project_id,
                     title=title,
                     url=url,
                     release_date=release_date,
-                    release_type='other',  # Default type, can be classified later
+                    release_type=release_type,
                     summary='',  # To be filled later
                     full_text='',  # To be extracted later
-                    is_material=False  # To be determined later
+                    is_material=is_material_release_type(release_type),
                 )
                 stats['created'] += 1
 

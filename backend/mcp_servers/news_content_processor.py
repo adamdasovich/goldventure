@@ -107,6 +107,19 @@ def _is_boilerplate_line(line):
     # A markdown link with no prose around it is a menu entry.
     return bool(_LINK_ONLY_LINE.match(stripped))
 
+
+# Shortest body worth storing and embedding. The floor was 50-100 characters,
+# which stored every one of the 29 not-a-release pages in the 2026-09 probe
+# (Westhaven's About page, Electrum's homepage, Silver Tiger stubs); 400 plus
+# the challenge / soft-404 checks and the duplicate check below catches 253
+# of the 463 bodies the summariser later judged NOT_A_RELEASE.
+MIN_BODY_CHARS = 400
+# How much of a body identifies it for the same-company duplicate check.
+# 525 stored bodies were byte-identical within 62 same-company groups
+# (Goldgroup's 10,381-character newsroom page on every release): the site
+# answered each release URL with one template page.
+DUPLICATE_PREFIX_CHARS = 3000
+
 from typing import Dict, List, Optional
 from datetime import datetime
 from bs4 import BeautifulSoup
@@ -501,15 +514,22 @@ class NewsContentProcessor(BaseMCPServer):
                 if any(_is_chrome_name(n) for n in names):
                     element.decompose()
 
-            # Try to find main content area
+            # Main content area: the first candidate, in selector order, that
+            # holds a release's worth of text; else <body>. Taking the first
+            # match outright stopped at an empty wrapper <article> (Squarespace,
+            # some WordPress themes) with the release in a later container —
+            # the failure financing_extraction.html_to_text already fixed for
+            # Q-Gold and Stallion.
             content = None
             for selector in ['article', 'main', '.content', '.post-content', '.entry-content', '#content']:
-                content_elem = soup.select_one(selector)
-                if content_elem:
-                    content = content_elem
+                for content_elem in soup.select(selector):
+                    if len(content_elem.get_text(strip=True)) >= MIN_BODY_CHARS:
+                        content = content_elem
+                        break
+                if content is not None:
                     break
 
-            if not content:
+            if content is None:
                 content = soup.body if soup.body else soup
 
             # Extract text
@@ -567,6 +587,51 @@ class NewsContentProcessor(BaseMCPServer):
 
         return chunks
 
+    # Where each content type keeps its body, for the duplicate check.
+    _BODY_FIELDS = {
+        'news_release': (NewsRelease, 'full_text'),
+        'company_news': (CompanyNews, 'content'),
+    }
+
+    def _body_rejection(self, content_type: str, source_id: int, company,
+                        title: str, text: Optional[str]) -> Optional[str]:
+        """Why a body must not be stored or embedded, or None to keep it.
+
+        The same page checks financing_extraction.unusable() applies before
+        IT stores a body — this path used to check length alone — and a
+        same-company duplicate check: a body already stored for a release
+        with a different headline is the site's template page, not this
+        release.
+        """
+        from core.financing_extraction import looks_like_challenge, looks_like_not_found
+
+        stripped = (text or '').strip()
+        if len(stripped) < MIN_BODY_CHARS:
+            return 'short'
+        if looks_like_challenge(stripped):
+            return 'challenge page'
+        if looks_like_not_found(stripped):
+            return 'not-found page'
+
+        spec = self._BODY_FIELDS.get(content_type)
+        if spec and company is not None:
+            model, field = spec
+            body = self._sanitize_text(text)  # the form _process_news_item stores
+            if len(body) >= DUPLICATE_PREFIX_CHARS:
+                lookup = {f'{field}__startswith': body[:DUPLICATE_PREFIX_CHARS]}
+            else:
+                lookup = {field: body}
+            duplicate = (
+                model.objects.filter(company=company, **lookup)
+                .exclude(id=source_id)
+                # Two rows for one announcement legitimately share a body.
+                .exclude(title__iexact=(title or '').strip())
+                .exists()
+            )
+            if duplicate:
+                return 'same body as a different release'
+        return None
+
     def _process_news_item(
         self,
         content_type: str,
@@ -593,7 +658,13 @@ class NewsContentProcessor(BaseMCPServer):
         if not text and url:
             text = self._fetch_content_from_url(url)
 
-        if not text or len(text) < 50:
+        reason = self._body_rejection(content_type, source_id, company, title, text)
+        if reason:
+            if text:
+                from urllib.parse import urlparse
+                logger.info("[NEWS RAG] not storing %s %s (%s) from %s",
+                            content_type, source_id, reason,
+                            urlparse(url or '').netloc or 'stored text')
             return 0
 
         # Delete existing chunks (a replacement is in hand)
@@ -704,16 +775,25 @@ class NewsContentProcessor(BaseMCPServer):
         """Process news for a company"""
         try:
             # Find company
-            company = Company.objects.filter(Company.name_q(company_name)).first()
+            from .rag_utils import resolve_company
+            company, candidates = resolve_company(company_name)
             if not company:
-                return {"error": f"Company '{company_name}' not found"}
+                return {"error": f"Company '{company_name}' not found",
+                        "candidates": candidates}
 
             processed_count = 0
             chunks_created = 0
             errors = []
 
-            # Process NewsRelease items
-            news_releases = NewsRelease.objects.filter(company=company).order_by('-release_date')[:limit]
+            # Process NewsRelease items. Rows whose page was judged not to be
+            # the release (core/news_summaries.BODY_REJECTED_MARKS) had their
+            # text and chunks removed; re-fetching would store the same junk.
+            from core.news_summaries import BODY_REJECTED_MARKS
+            news_releases = (
+                NewsRelease.objects.filter(company=company)
+                .exclude(summary_model__in=BODY_REJECTED_MARKS)
+                .order_by('-release_date')[:limit]
+            )
             for nr in news_releases:
                 # Skip if already processed (unless reprocess=True)
                 if not reprocess and NewsChunk.objects.filter(news_release=nr).exists():
@@ -781,47 +861,77 @@ class NewsContentProcessor(BaseMCPServer):
     ) -> Dict:
         """Search across processed news content"""
         try:
-            # Build filter
-            where_filter = None
+            # A company the caller named but we cannot pin down is an answer
+            # in itself. Dropping the filter instead searched every issuer:
+            # "Outcrop Silver & Gold Corporation" did not resolve and 4 of 5
+            # results were other companies' headlines, cited as Outcrop's.
+            canonical = None
             if company_name:
-                company = Company.objects.filter(Company.name_q(company_name)).first()
-                if company:
-                    where_filter = {"company_id": company.id}
+                from .rag_utils import resolve_company
+                company, candidates = resolve_company(company_name)
+                if company is None:
+                    return {
+                        "found": False,
+                        "message": (
+                            f"No company matched '{company_name}'."
+                            + (" Did you mean one of: " + "; ".join(candidates) + "?"
+                               if candidates else "")
+                        ),
+                        "candidates": candidates,
+                        "results": [],
+                    }
+                canonical = company.name
 
-            # Query ChromaDB
-            results = self.collection.query(
-                query_texts=[query],
-                n_results=max_results,
-                where=where_filter
+            # The hybrid pipeline (vector + BM25, cross-encoder, relevance
+            # threshold). The raw top-5 vectors this used to return answered a
+            # Heliostar placement question with five forward-looking
+            # disclaimers scoring about -11 on the cross-encoder.
+            from .rag_utils import get_rag_manager
+            hits = get_rag_manager().search_news(
+                query, n_results=max_results, filter_company=canonical
             )
 
-            if not results or not results['documents'] or not results['documents'][0]:
+            if not hits:
                 return {
                     "found": False,
                     "message": f"No news content found for: {query}",
                     "results": []
                 }
 
-            # Format results
             formatted_results = []
-            for idx in range(len(results['documents'][0])):
-                meta = results['metadatas'][0][idx]
-                distance = results['distances'][0][idx] if results.get('distances') else None
-
+            for idx, hit in enumerate(hits, 1):
+                meta = hit.get('metadata') or {}
+                distance = hit.get('distance')
+                rerank = hit.get('rerank_score')
                 formatted_results.append({
-                    "rank": idx + 1,
+                    "rank": idx,
                     # `is not None`: a 0.0 distance is an exact match and must
                     # score 1.0, but bare truthiness treated it as missing
                     "relevance_score": round(1 - distance, 3) if distance is not None else None,
-                    "text": results['documents'][0][idx],
+                    "rerank_score": round(rerank, 3) if rerank is not None else None,
+                    "text": hit.get('text', ''),
                     "source": {
                         "type": meta.get('content_type', 'unknown'),
-                        "title": meta.get('title', 'Unknown'),
+                        "title": hit.get('title') or meta.get('title', 'Unknown'),
                         "url": meta.get('url', ''),
-                        "date": meta.get('date', ''),
-                        "company": meta.get('company', '')
+                        "date": hit.get('date') or meta.get('date', ''),
+                        "company": hit.get('company') or meta.get('company', '')
                     }
                 })
+
+            # apply_relevance_threshold keeps its top hit even when nothing
+            # clears the bar, marked below_threshold. That is not a match.
+            if all(h.get('below_threshold') for h in hits):
+                return {
+                    "found": False,
+                    "query": query,
+                    "message": (
+                        "No news passage is relevant enough to answer this. The "
+                        "closest one is included for reference only."
+                    ),
+                    "below_threshold": True,
+                    "results": formatted_results,
+                }
 
             return {
                 "found": True,

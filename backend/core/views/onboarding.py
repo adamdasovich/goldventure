@@ -838,15 +838,21 @@ def _set_presentation_url(company):
 
 
 def _save_news(company, news_items: list) -> None:
-    """Save scraped news with classification and financing flags.
+    """Save scraped news with classification.
+
+    Creates no financing flags: scrape_company_news_task, which onboarding
+    queues straight after this, flags through _maybe_flag_financing (dismissal
+    gate, Jev, notification). The flag this used to create also created the
+    company's first NewsRelease, which made that task treat a brand-new
+    company as an existing one and use the 7-day window instead of 90.
 
     Creates no processing jobs. PDF news releases used to be queued to the GPU
     from here; the news processor reads their text layer directly now, so the
     content reaches news_chunks through embed_recent_news_for_rag_task instead.
     """
     import re
-    from datetime import datetime, timedelta
-    from core.models import CompanyNews, NewsRelease, NewsReleaseFlag
+    from datetime import datetime
+    from core.models import CompanyNews
 
     # Fallback: use website_crawler if no news from company_scraper
     if not news_items and company and company.website:
@@ -856,7 +862,10 @@ def _save_news(company, news_items: list) -> None:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
-                crawler_news = loop.run_until_complete(crawl_news_releases(company.website, months=12))
+                # Returns (releases, the URL that worked). Iterating the tuple
+                # took the list itself as one item, n.get() raised, and the
+                # fallback never yielded anything.
+                crawler_news, _working_url = loop.run_until_complete(crawl_news_releases(company.website, months=12))
                 news_items = [{'title': n.get('title', ''), 'source_url': n.get('url', ''),
                                'publication_date': n.get('date')} for n in crawler_news]
                 logger.info(f"website_crawler found {len(news_items)} news items")
@@ -901,11 +910,13 @@ def _save_news(company, news_items: list) -> None:
             }
         )
 
-        # Create financing flag for recent financing news
-        if classification['news_type'] == 'financing' and pub_date:
-            cutoff = timezone.now().date() - timedelta(days=7)
-            if pub_date >= cutoff:
-                _create_financing_flag(company, news_url, news_title, pub_date)
+        # No financing flag here. _create_financing_flag, removed 2026-09-28,
+        # put titles through _classify_news and a second 17-keyword list
+        # before Jev ever saw them ("Closes $3M Financing" and tranche
+        # closings never got through), skipped the dismissal gate and the
+        # notification, and created the NewsRelease that switched the
+        # follow-up scrape to the 7-day window. scrape_company_news_task
+        # flags these releases on the same path as every daily scrape.
 
         # PDF news releases are no longer queued to the GPU. The news
         # processor reads a PDF's text layer directly now, so this content
@@ -914,43 +925,21 @@ def _save_news(company, news_items: list) -> None:
         # collection. See the same change in core/tasks.py.
 
 
-def _create_financing_flag(company, news_url, news_title, pub_date):
-    """Create NewsReleaseFlag for financing-related news."""
-    from core.models import NewsRelease, NewsReleaseFlag
-
-    financing_keywords = [
-        'private placement', 'financing', 'funding round', 'capital raise',
-        'bought deal', 'equity financing', 'debt financing', 'flow-through',
-        'warrant', 'subscription', 'offering', 'closes', 'tranche',
-        'non-brokered', 'brokered', 'strategic investment', 'strategic partner'
-    ]
-    detected = [kw for kw in financing_keywords if kw in news_title.lower()]
-    if not detected:
-        return
-
-    # Same decision as the scrape tasks: Jev's verdict with the keyword hit as
-    # the second signal, keyword-only when Jev is unavailable.
-    from core.financing_decisions import assess, decide, flag_defaults
-    assessment = assess(title=news_title, company_name=company.name)
-    should_flag, source, _reason = decide(assessment, detected)
-    if not should_flag:
-        return
-
-    news_release, _ = NewsRelease.upsert_from_scrape(
-        company=company, url=news_url,
-        defaults={'title': news_title, 'release_date': pub_date, 'is_material': True},
-        # get_or_create semantics: an existing release keeps its own fields.
-        update_existing=False,
-    )
-    NewsReleaseFlag.objects.get_or_create(
-        news_release=news_release,
-        defaults=flag_defaults(assessment, detected, source),
-    )
-
-
 def _save_projects(company, projects_data: list):
-    """Save scraped projects to database."""
+    """Save scraped projects to database.
+
+    The one project saver for scraped data: the onboarding task, the
+    failed-discovery retry and the onboard_company command all call it, so a
+    fix here reaches every onboarding path. Matching, codes and stage come
+    from the shared PROJECT WRITE RULES in core.claude_validator.
+    """
     from core.models import Project
+    from core.claude_validator import (
+        find_existing_project, infer_project_stage_from_name,
+        normalize_commodity, tidy_project_name,
+    )
+    # Imported lazily -- company_scraper pulls in crawl4ai at module level.
+    from mcp_servers.company_scraper import normalize_country
 
     import re  # module-level import is absent here; the file imports locally
 
@@ -966,8 +955,11 @@ def _save_projects(company, projects_data: list):
         r'inc|ltd|limited|plc|company|co)\b', ' ', company_norm
     ).strip()
 
+    has_flagship = Project.objects.filter(company=company, is_flagship=True, is_active=True).exists()
+
     for project_data in projects_data:
-        name = (project_data.get('name') or '')[:200]
+        name, trailing_location = tidy_project_name(project_data.get('name') or '')
+        name = name[:200]
         if not name or _is_invalid_project_name(name):
             continue
         name_norm = _norm(name)
@@ -977,34 +969,54 @@ def _save_projects(company, projects_data: list):
         # Prefer what was actually read off the page. The name-based guess is
         # only a fallback: score_commodity() weighs how often each metal is
         # mentioned and counts assay notation heavily, whereas a name tells you
-        # nothing unless it happens to contain the word.
-        scraped_commodity = (project_data.get('commodity') or '').strip().lower()
-        commodity = scraped_commodity or _infer_commodity_from_name(name)
+        # nothing unless it happens to contain the word. Both go through
+        # normalize_commodity, because the name guesser still returns legacy
+        # codes ('ree', 'pgm', 'moly', 'base metals') the model does not define.
+        scraped_commodity = normalize_commodity(project_data.get('commodity'))
+        commodity = scraped_commodity or normalize_commodity(_infer_commodity_from_name(name))
+        country = normalize_country(
+            project_data.get('location') or project_data.get('country') or trailing_location
+        )[:100]
+        make_flagship = bool(project_data.get('is_flagship')) and not has_flagship
 
-        existing = Project.objects.filter(company=company, name=name).first()
+        # One matching rule for every writer (case-insensitive, then identity
+        # tokens, then curated aliases). An exact case-sensitive lookup here
+        # re-created "Ixtaca Project" beside "Ixtaca" on every re-scrape.
+        existing = find_existing_project(company, name)
         if existing:
             if project_data.get('description'):
                 existing.description = (project_data.get('description') or '')[:2000]
-            if project_data.get('location'):
-                existing.country = (project_data.get('location') or '')[:100]
+            # Fill a blank country; never overwrite one on record. A re-scrape
+            # re-labelled Rio Silver's Peruvian projects from whatever the
+            # page footer mentioned.
+            if country and existing.country in ('', 'Unknown'):
+                existing.country = country
             # Only fill a blank; never overwrite a commodity already on record
             # with a fresh guess.
             if scraped_commodity and not existing.primary_commodity:
-                existing.primary_commodity = scraped_commodity[:50]
+                existing.primary_commodity = scraped_commodity
+            if make_flagship and existing.is_active:
+                existing.is_flagship = True
+                has_flagship = True
             existing.save()
         else:
             # Blank, not 'Unknown': 169 projects carried that literal by
             # 2026-09-22 and every location breakdown had to special-case it.
             # `backfill_project_locations` fills blanks from the text that
             # mentions the project.
-            country = (project_data.get('location') or project_data.get('country') or '')[:100]
             Project.objects.create(
                 company=company, name=name,
                 description=(project_data.get('description') or '')[:2000],
                 country=country,
-                project_stage=_infer_project_stage_from_name(name),
-                primary_commodity=commodity[:50],
+                # Shared rule: bare 'mine' / 'mill' no longer read as
+                # production (41 production-stage rows on 2026-09-28, most of
+                # them explorers named after old mines).
+                project_stage=infer_project_stage_from_name(name),
+                primary_commodity=commodity,
+                is_flagship=make_flagship,
             )
+            if make_flagship:
+                has_flagship = True
 
 
 
@@ -1180,10 +1192,20 @@ def retry_failed_discovery(request, discovery_id):
         data = result['data']
         errors = result['errors']
 
-        # Save the company
-        from core.management.commands.onboard_company import Command
-        cmd = Command()
-        company = cmd._save_company_data(data, discovery.website_url, update_existing=True)
+        # Save through the same path as the onboarding task: Claude
+        # validation, then the view savers. This used to call the
+        # onboard_company command's own saver, whose stale copies of the
+        # commodity, name-filter and stage helpers bypassed every fix made
+        # here ('Gold Creek' -> rare earths, 'Mineral Creek' -> production).
+        # The post-save verifier is not run inline: it fetches pages with a
+        # browser and calls Claude, and this request already holds a full
+        # scrape against gunicorn's 300s timeout. _save_news does still run
+        # its crawl_news_releases fallback inline when the scrape found no
+        # news -- a second browser crawl inside this request. Handing the save
+        # to the onboarding Celery task would take both off the request.
+        company = _save_scraped_company_data(
+            data, discovery.website_url, update_existing=True, user=request.user,
+        )
 
         if company:
             job.company = company
@@ -1208,7 +1230,7 @@ def retry_failed_discovery(request, discovery_id):
                 'job_id': job.id,
             })
 
-        # _save_company_data returned nothing: without this branch the view
+        # The saver returned nothing: without this branch the view
         # fell off the end (no HttpResponse -> 500) and left the job 'running'
         job.status = 'failed'
         job.completed_at = timezone.now()

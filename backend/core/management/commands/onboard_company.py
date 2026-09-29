@@ -89,165 +89,12 @@ class Command(BaseCommand):
                     urls.append(line)
         return urls
 
-    def _infer_commodity_from_name(self, name: str) -> str:
-        """
-        Infer the primary commodity from a project name.
-        Looks for commodity keywords in the name and returns the appropriate commodity code.
-        Defaults to 'gold' if no commodity is detected.
-        """
-        name_lower = name.lower()
-
-        # Check for specific commodities in order of specificity
-        # Check compound commodities first
-        if 'gold-silver' in name_lower or 'gold silver' in name_lower:
-            return 'gold'  # Gold-silver projects typically listed as gold primary
-        if 'silver-gold' in name_lower or 'silver gold' in name_lower:
-            return 'silver'
-
-        # Check individual commodities
-        if 'silver' in name_lower:
-            return 'silver'
-        if 'copper' in name_lower:
-            return 'copper'
-        if 'zinc' in name_lower:
-            return 'zinc'
-        if 'nickel' in name_lower:
-            return 'nickel'
-        if 'lithium' in name_lower:
-            return 'lithium'
-        if 'uranium' in name_lower:
-            return 'uranium'
-        if 'cobalt' in name_lower:
-            return 'cobalt'
-        if 'platinum' in name_lower or 'palladium' in name_lower or 'pgm' in name_lower:
-            return 'pgm'
-        if 'rare earth' in name_lower or 'ree' in name_lower:
-            return 'ree'
-        if 'base metal' in name_lower:
-            return 'base metals'
-        if 'gold' in name_lower:
-            return 'gold'
-
-        # Default to gold for mining companies
-        return 'gold'
-
-    def _is_invalid_project_name(self, name: str) -> bool:
-        """
-        Check if a project name is invalid (geochemistry data, sample labels, etc.)
-        Returns True if the name should be filtered out.
-        """
-        import re
-        name_lower = name.lower()
-
-        # Filter out geochemistry/assay data labels
-        # e.g., "Epworth Ag ppm", "Epworth Au ppb", "Epworth Cu pct", "Lake Sed Au Ag"
-        geochemistry_patterns = [
-            r'\b(ppm|ppb|ppt|g/t|oz/t|pct)\b',  # Unit suffixes
-            r'\b(au|ag|cu|pb|zn|ni|co|pt|pd|li|u|mo|w|sn|fe|mn|as|sb|bi|cd|hg)\s+(ppm|ppb|ppt|g/t|pct)\b',  # Element + unit
-            r'\bsed\s+(au|ag|cu|pb|zn)',  # Sediment samples like "Lake Sed Au Ag"
-            r'\b(lake|stream|soil|rock)\s+sed\b',  # Sediment sample types
-        ]
-
-        for pattern in geochemistry_patterns:
-            if re.search(pattern, name_lower):
-                return True
-
-        # Filter out video/presentation/document titles that aren't actual project names
-        media_keywords = [
-            'video presentation', 'technical presentation', 'corporate presentation',
-            'investor presentation', 'press release', 'news release',
-            'annual report', 'quarterly report', 'financial statement',
-            'technical video', 'webinar', 'interview'
-        ]
-        for keyword in media_keywords:
-            if keyword in name_lower:
-                return True
-
-        # Filter out navigation/media page names that aren't actual projects
-        navigation_keywords = [
-            'maps & sections', 'maps and sections', 'maps & figures', 'maps and figures',
-            'photo gallery', 'photo galleries', 'location map', 'project map', 'site map',
-            'image gallery', 'video gallery', 'media gallery', 'downloads', 'documents',
-            'resources', 'overview', 'all projects', 'our projects', 'project list',
-            'feasibility study', 'preliminary economic assessment', 'mineral resource estimate',
-            'technical report', 'ni 43-101'
-        ]
-        for keyword in navigation_keywords:
-            if keyword in name_lower:
-                return True
-
-        # Filter out exact matches for common non-project names
-        exact_invalid_names = [
-            'maps', 'photos', 'gallery', 'galleries', 'videos', 'media',
-            'resources', 'downloads', 'documents', 'overview', 'about',
-            'contact', 'news', 'investors', 'corporate', 'highlights',
-            'properties', 'assets', 'portfolio', 'locations', 'location',
-            'recent posts', 'blog', 'articles', 'events', 'webinars',
-            'subscribe', 'newsletter', 'email signup', 'social media', 'mailing list',
-            'technical information', 'project details', 'exploration',
-            'drill program', 'drilling program', 'exploration program'
-        ]
-        if name_lower.strip() in exact_invalid_names:
-            return True
-
-        # Filter out project names that are actually page section labels
-        section_labels = ['recent posts', 'latest news', 'featured', 'read more', 'learn more']
-        if name_lower.strip() in section_labels:
-            return True
-
-        # Filter out year-based program names (e.g., "2024 Drill Program", "2025 Exploration")
-        year_program_pattern = r'^20\d{2}\s+(drill|drilling|exploration|sampling|field)\s*(program|campaign|season)?'
-        if re.search(year_program_pattern, name_lower):
-            return True
-
-        return False
-
-    def _infer_project_stage_from_name(self, name: str) -> str:
-        """
-        Infer the project stage from a project name.
-        Looks for stage-related keywords in the name.
-        Defaults to 'early_exploration' if no stage is detected.
-        """
-        name_lower = name.lower()
-
-        # Production/Operating indicators
-        if any(kw in name_lower for kw in ['mine', 'operation', 'operating', 'producer', 'producing', 'mill']):
-            return 'production'
-
-        # Development indicators
-        if any(kw in name_lower for kw in ['development', 'construction', 'building']):
-            return 'development'
-
-        # Permitting indicators
-        if any(kw in name_lower for kw in ['permitting', 'permitted']):
-            return 'permitting'
-
-        # Feasibility indicators
-        if any(kw in name_lower for kw in ['feasibility', 'fs ']):
-            return 'fs'
-
-        # PFS indicators
-        if 'pfs' in name_lower or 'pre-feasibility' in name_lower or 'prefeasibility' in name_lower:
-            return 'pfs'
-
-        # PEA indicators
-        if 'pea' in name_lower or 'preliminary economic' in name_lower:
-            return 'pea'
-
-        # Resource stage indicators
-        if any(kw in name_lower for kw in ['resource', 'deposit']):
-            return 'resource'
-
-        # Advanced exploration indicators
-        if any(kw in name_lower for kw in ['advanced', 'drill', 'drilling']):
-            return 'advanced_exploration'
-
-        # Grassroots indicators
-        if any(kw in name_lower for kw in ['grassroots', 'greenfield', 'early stage']):
-            return 'grassroots'
-
-        # Default - most scraped projects are exploration stage
-        return 'early_exploration'
+    # The command used to carry its own copies of the commodity, name-filter
+    # and stage guessers. They had drifted from the view's: 'Gold Creek
+    # Project' came out rare earths ('ree' matched inside "Creek"), any
+    # unrecognised name came out gold, and 'mine' / 'mill' / 'pea' matched
+    # inside "Mineral Creek", "Miller" and "Peak". Projects now go through
+    # core.views.onboarding._save_projects like every other onboarding path.
 
     def _classify_news(self, title: str) -> dict:
         """
@@ -891,45 +738,10 @@ class Command(BaseCommand):
                 f"  Found {material_news_count} material news items (drill results, financings, etc.)"
             ))
 
-        # Save projects
-        projects_data = data.get('projects', [])
-        for project_data in projects_data:
-            if project_data.get('name'):
-                project_name = project_data.get('name')
-
-                # Skip invalid project names (geochemistry data, sample labels, etc.)
-                if self._is_invalid_project_name(project_name):
-                    continue
-
-                # Check if project already exists
-                existing_project = Project.objects.filter(
-                    company=company,
-                    name=project_name
-                ).first()
-
-                if existing_project:
-                    # Only update description and location, preserve commodity and stage
-                    # (to avoid overwriting manual corrections)
-                    if project_data.get('description'):
-                        existing_project.description = project_data.get('description', '')
-                    if project_data.get('location'):
-                        existing_project.country = project_data.get('location', '')
-                    existing_project.save()
-                else:
-                    # New project - infer commodity and stage from name
-                    commodity = self._infer_commodity_from_name(project_name)
-                    stage = self._infer_project_stage_from_name(project_name)
-                    # Default country to empty string if not provided (DB requires non-null)
-                    country = project_data.get('location') or ''
-                    # Ensure description is never None (DB requires non-null)
-                    description = project_data.get('description') or ''
-                    Project.objects.create(
-                        company=company,
-                        name=project_name,
-                        description=description,
-                        country=country,
-                        project_stage=stage,
-                        primary_commodity=commodity,
-                    )
+        # Save projects through the onboarding view's saver: scraped
+        # commodity first, the shared matching rule, blank rather than
+        # guessed values. See the note where the old helpers were.
+        from core.views.onboarding import _save_projects
+        _save_projects(company, data.get('projects', []))
 
         return company

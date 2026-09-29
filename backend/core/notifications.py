@@ -167,13 +167,21 @@ def send_financing_flag_notification(flag, company, news_release):
         elif stage == 'update':
             text += ', an update on a round announced earlier'
             try:
-                from core.financing_decisions import recent_financing
-                existing = recent_financing(company, news_release.release_date)
+                from core.financing_decisions import recent_financings
+                # A round is named only when it is the only one in the
+                # window; the date alone picked the wrong one about half
+                # the time (22 right of 47).
+                on_file = list(recent_financings(company, news_release.release_date)[:3])
             except Exception:  # noqa: BLE001 - the email must go out regardless
-                existing = None
-            if existing is not None:
+                on_file = []
+            if len(on_file) == 1:
+                existing = on_file[0]
                 amount = f'${existing.amount_raised_usd:,.0f}' if existing.amount_raised_usd else 'amount not set'
                 text += f' (on file: {existing.announced_date}, {amount})'
+            elif on_file:
+                count = '3 or more' if len(on_file) > 2 else '2'
+                # recent_financings' window: 120 days before to 14 after.
+                text += f' ({count} rounds on file announced near this release; check which one)'
         jev_line = f'<p style="margin: 0 0 10px 0; color: #856404;"><strong>Jev:</strong> {text}</p>'
 
     # Email content

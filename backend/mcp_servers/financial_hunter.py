@@ -44,7 +44,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
@@ -116,20 +116,39 @@ _KIND_FS = re.compile(
     r'(?<![a-z])(?:interim|annual|audited|unaudited)\s+(?:condensed\s+)?(?:consolidated\s+)?statements?|'
     r'(?<![a-z0-9])f\.?\s?/?s\.?(?![a-z0-9])|'
     r'(?<![a-z])fin(?:ancial)?[\s_-]*stmts?(?![a-z])|'
-    r'(?<![a-z])financials(?![a-z])',
+    r'(?<![a-z])financials(?![a-z])|'
+    r'[ée]tats\s+financiers',
     re.IGNORECASE,
 )
+# The curly apostrophe is what WordPress emits: Prismo's "2023 Q2 Management’s
+# Discussion and Analysis" (#1070) fell through to the row and was catalogued
+# as statements. 'md_a' in a filename normalises to 'md a' (Scottie #1501).
 _KIND_MDA = re.compile(
     r"md\s*&\s*a|md&amp;a|(?<![a-z])mda(?![a-z])|(?<![a-z])md\s*and\s*a(?![a-z])|"
-    r"management'?s?\s+discussion",
+    r"(?<![a-z])md[\s_]+a(?![a-z])|"
+    r"management(?:['’‘`]|\s)?s?\s+discussion|rapport\s+de\s+gestion",
     re.IGNORECASE,
 )
-_KIND_ANNUAL_REPORT = re.compile(r'annual\s+report(?!\s+on\s+form)', re.IGNORECASE)
+# Filenames glue the abbreviation to its neighbours: Tinka's 'TKMDASep30-2025',
+# Freegold's 'fvlmarch_31_2026mdafinal', Erdene's 'FSMDA'. Read only in the
+# filename, where 'MDA' in capitals or 'mda' after a digit means nothing else.
+_FILENAME_MDA = re.compile(r'MDA|(?i:(?<![a-z])mda)')
+_FILENAME_FS = re.compile(r'(?<![A-Z])FS(?![a-z])')
+# 'annual report' but not 'annual reporting': QZM's "Adopts Semi Annual
+# Reporting" news release (#1426) was catalogued and processed as an annual
+# report.
+_KIND_ANNUAL_REPORT = re.compile(r'annual\s+reports?(?![a-z])(?!\s+on\s+form)', re.IGNORECASE)
 _KIND_AIF = re.compile(
     r'annual\s+information\s+form|(?<![a-z])aif(?![a-z])', re.IGNORECASE,
 )
+# US annual forms. A 20-F carries the annual statements and MD&A that the
+# same issuer also posts as separate filings; a 40-F wraps the AIF, statements
+# and MD&A as exhibits. 28 rows on 2026-09-28, two of them GPU-processed as
+# duplicate annual statements (Almaden #270, Fury #3474). Catalogued as
+# 'other_financial', which is not in QUEUE_KINDS, so never queued by itself.
+_US_ANNUAL_FORM = re.compile(r'(?<![a-z0-9])(?:form\s*)?[24]0\s*-?\s*f(?![a-z0-9])', re.IGNORECASE)
 _ANNUAL_HINT = re.compile(
-    r'(?<![a-z])(?:annual|audited|year[\s-]+ended|years?\s+ended|fiscal\s+year|'
+    r'(?<![a-z])(?:annuals?|audited|year[\s-]+ended|years?\s+ended|fiscal\s+year|'
     r'fy\s?\d{2,4}|twelve\s+months|12\s+months|year[\s-]+end)(?![a-z])',
     re.IGNORECASE,
 )
@@ -150,7 +169,41 @@ _NEGATIVE_HINT = re.compile(
     r'notice\s+of\s+(?:annual|special|meeting)|(?<![a-z])agm(?![a-z])|'
     r'code\s+of\s+(?:conduct|ethics)|charter|whistleblower|'
     r'(?<![a-z])esg(?![a-z])|sustainability\s+report|'
-    r'(?<![a-z0-9])nr(?![a-z0-9])',
+    r'(?<![a-z0-9])(?:nr|pr|rns)(?![a-z0-9])|'
+    # Found on the financials pages themselves, 87 of the 297 rows whose
+    # kind came from the row (2026-09-28): Equinox call transcripts, ESTMA
+    # and PFIC statements, XBRL archives, notice-and-access and request
+    # cards, an offering document, climate/tailings reports, an 8-K.
+    r'transcript|webcast|(?:conference|earnings)\s+call|'
+    r'(?<![a-z])estma|(?<![a-z])pfic(?![a-z])|(?<![a-z])xbrl(?![a-z])|'
+    r'(?<![a-z])(?:return|request|reply|ni|proxy|voting)\s*cards?(?![a-z])|'
+    r'notice\s*(?:and|&)\s*access|offering\s+(?:document|memorandum)|'
+    r'(?:company|corporate)\s+overview|climate|stewardship|tailings|'
+    r'annual\s+(?:general\s+)?meeting|'
+    r'(?<![a-z0-9])(?:form\s*)?8\s*-?\s*k(?![a-z0-9])',
+    re.IGNORECASE,
+)
+# 'Results' alone is a results release (Orosur's 'Full-Year-2024-Results',
+# #5134, processed as annual statements); beside a filing word it is not.
+_RESULTS_RELEASE = re.compile(r'(?<![a-z])results?(?![a-z])', re.IGNORECASE)
+_RELEASE_PATH = re.compile(r'/(?:news|press)[-_]?releases?/', re.IGNORECASE)
+
+# French twins of English filings. The path or the row says so; the page
+# heading does not, because on Wallbridge's page the nearest heading of every
+# English link is the language switcher 'Français'. A month name counts only
+# in the French date order ('31 mars 2026'): a bare 'Mars' is as likely a
+# company name. A row that also names the filing in English is bilingual
+# ('Q2 Financial Statements | États financiers'), not French.
+_FRENCH_PATH = re.compile(r'/(?:fr|fr-ca|francais|french)/|[_-](?:fr|fra)\.pdf$', re.IGNORECASE)
+_FRENCH_WORDS = re.compile(
+    r'[ée]tats\s+financiers|rapport\s+de\s+gestion|rapport\s+(?:financier|annuel)|'
+    r'(?<![0-9a-z])\d{1,2}(?:er)?\s+(?:janvier|f[ée]vrier|mars|avril|juin|juillet|ao[uû]t|septembre|octobre|'
+    r'novembre|d[ée]cembre)(?![a-z])',
+    re.IGNORECASE,
+)
+_ENGLISH_FILING = re.compile(
+    r'financial\s+statements?|financials|discussion\s+(?:and|&)\s+analysis|md\s*&\s*a|'
+    r'annual\s+(?:report|information\s+form)',
     re.IGNORECASE,
 )
 
@@ -160,9 +213,18 @@ _SEDAR_HOSTS = ('sedarplus.ca', 'sedar.com', 'sec.gov', 'edgar-online.com',
 _MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
 _MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m})
 _MONTHS['sept'] = 9
+# French: 26 of the 42 rows with no readable date on 2026-09-28 were dated
+# '31 mars 2026' and the like (Wallbridge's French column, Quebec issuers).
+_MONTHS.update({
+    'janv': 1, 'janvier': 1, 'fév': 2, 'fev': 2, 'févr': 2, 'fevr': 2, 'février': 2, 'fevrier': 2,
+    'mars': 3, 'avr': 4, 'avril': 4, 'mai': 5, 'juin': 6, 'juil': 7, 'juillet': 7,
+    'août': 8, 'aout': 8, 'septembre': 9, 'octobre': 10, 'novembre': 11,
+    'déc': 12, 'décembre': 12, 'decembre': 12,
+})
 
-_MONTH_NAME = r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|' \
-              r'aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+_MONTH_NAME = r'(jan(?:uary|vier|v)?|feb(?:ruary)?|f[ée]v(?:rier|r)?|mar(?:ch|s)?|apr(?:il)?|' \
+              r'avr(?:il)?|may|mai|jun(?:e)?|juin|jul(?:y)?|juil(?:let)?|aug(?:ust)?|ao[uû]t|' \
+              r'sep(?:t(?:ember|embre)?)?|oct(?:ober|obre)?|nov(?:ember|embre)?|d[ée]c(?:ember|embre)?)'
 
 # "June 30, 2026", "June 30 2026", "Jun-30-2026", "Jun_30_2026"
 _DATE_MDY = re.compile(
@@ -176,12 +238,22 @@ _DATE_DMY = re.compile(
 )
 # "2026-06-30", "2026_06_30", "2026.06.30", "20260630"
 _DATE_ISO = re.compile(r'(?<!\d)((?:19|20)\d{2})[._-]?(0[1-9]|1[0-2])[._-]?(0[1-9]|[12]\d|3[01])(?!\d)')
+# "2025-September-30": Blue Lagoon's filenames, which fell back to the first
+# date of the listing row and were all catalogued as December 31.
+_DATE_YMD_NAME = re.compile(
+    # Not when a year follows: in '2026 December 31, 2025' the 2026 is a label.
+    rf'(?<!\d)((?:19|20)\d{{2}})[\s._-]*{_MONTH_NAME}[\s._-]*(\d{{1,2}})(?!\d)'
+    rf'(?![\s,._-]*(?:19|20)\d{{2}})',
+    re.IGNORECASE,
+)
 # "30-Jun-26"
 _DATE_DMY_SHORT = re.compile(
     rf'(?<!\d)(\d{{1,2}})[\s._-]*{_MONTH_NAME}[\s._-]*(\d{{2}})(?!\d)', re.IGNORECASE,
 )
-# "09292021" — eight digits, month first (North American filenames).
-_DATE_MDY_DIGITS = re.compile(r'(?<!\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])((?:19|20)\d{2})(?!\d)')
+# "09292021" — eight digits, month first (North American filenames) — and
+# "12-31-2021" (P2 Gold's 'Annua-MDA-12-31-2021.pdf').
+_DATE_MDY_DIGITS = re.compile(
+    r'(?<!\d)(0[1-9]|1[0-2])[._-]?(0[1-9]|[12]\d|3[01])[._-]?((?:19|20)\d{2})(?!\d)')
 
 # Canadian interims are titled for the quarter AND the year to date — "three
 # and six months ended June 30" is Q2 — so the number that names the period
@@ -195,14 +267,21 @@ _YEAR_ENDED = re.compile(r'(?<![a-z])years?[\s-]+end(?:ed|ing)?(?![a-z])', re.IG
 # Quarter labels: with the year after, with the year before, spelled out,
 # and bare ("Financial Statements Q2" under a "2025" heading — the common
 # per-year table layout, where the year is read separately from the row).
+# 'q-1' as well as 'q1': Regulus names its files '2016-q-1-financials.pdf', and
+# all seven took the listing's first date instead (#5384-5390).
 _QUARTER = re.compile(
-    r'(?<![a-z0-9])q(?P<qa>[1-4])[\s._-]*(?:fy)?[\s._-]*(?P<ya>(?:19|20)\d{2})(?!\d)|'
-    r'(?<!\d)(?P<yb>(?:19|20)\d{2})[\s._-]*(?:fy)?[\s._-]*q(?P<qb>[1-4])(?![0-9])|'
+    r'(?<![a-z0-9])q[\s._-]?(?P<qa>[1-4])[\s._-]*(?:fy)?[\s._-]*(?P<ya>(?:19|20)\d{2})(?!\d)|'
+    r'(?<!\d)(?P<yb>(?:19|20)\d{2})[\s._-]*(?:fy)?[\s._-]*q[\s._-]?(?P<qb>[1-4])(?![0-9])|'
     r'(?<![a-z0-9])f(?:y)?(?P<yf>\d{2})[\s._-]*q(?P<qf>[1-4])(?![0-9])|'
     r'(?<![a-z])(?P<qw>first|second|third|fourth)\s+quarter'
     r'(?:\s+(?:of\s+)?(?:fiscal\s+)?(?P<yw>(?:19|20)\d{2}))?|'
-    r'(?<![a-z0-9])q(?P<qc>[1-4])(?![0-9])',
+    r'(?<![a-z0-9])q[\s._-]?(?P<qc>[1-4])(?![0-9])',
     re.IGNORECASE,
+)
+# "for the period ended December 31, 2024": the phrase that names the period
+# a row is about, as opposed to a posting date in the filename beside it.
+_PERIOD_ENDED = re.compile(
+    r'(?<![a-z])(?:period|quarter|years?|months?)[\s-]+end(?:ed|ing)', re.IGNORECASE,
 )
 
 
@@ -265,6 +344,9 @@ def _dates_in(text: str):
     for m in _DATE_ISO.finditer(text):
         found.append((m.start(), _plausible(_safe_date(
             int(m.group(1)), int(m.group(2)), int(m.group(3))))))
+    for m in _DATE_YMD_NAME.finditer(text):
+        found.append((m.start(), _plausible(_safe_date(
+            int(m.group(1)), _MONTHS.get(m.group(2).lower(), 0), int(m.group(3))))))
     for m in _DATE_DMY_SHORT.finditer(text):
         found.append((m.start(), _plausible(_safe_date(
             2000 + int(m.group(3)), _MONTHS.get(m.group(2).lower(), 0), int(m.group(1))))))
@@ -332,13 +414,20 @@ def _period_signals(text: str) -> Dict:
     """What one string says about the period, before any combination."""
     sig = {'period_end': None, 'quarter': None, 'year_from_quarter': None,
            'fiscal_year_label': None, 'bare_year': None, 'posting_date': None,
-           'distinct_quarters': 0, 'reasons': []}
+           'distinct_quarters': 0, 'distinct_dates': 0, 'ended_date': None, 'reasons': []}
     if not text:
         return sig
     lowered = text.lower()
 
     all_dates = _dates_in(text)
-    period_end = next((d for d in all_dates if _is_month_end(d)), None)
+    month_ends = [d for d in all_dates if _is_month_end(d)]
+    period_end = month_ends[0] if month_ends else None
+    sig['distinct_dates'] = len(set(month_ends))
+    # The one date the text introduces as "period / year / months ended";
+    # None when it names none, or several (a listing, or a comparative).
+    ended = {parse_period_end(text[m.end():m.end() + 60]) for m in _PERIOD_ENDED.finditer(lowered)}
+    ended.discard(None)
+    sig['ended_date'] = ended.pop() if len(ended) == 1 else None
 
     # "three and six months ended June 30, 2026" names the period; "compared
     # with the year ended December 31, 2025" further down is a comparative.
@@ -425,12 +514,48 @@ def parse_period(text: str, fye_month: Optional[int] = None,
         return None
 
     out['reasons'].extend(own['reasons'])
-    period_end = pick('period_end')
-    # A row that names several quarters is the whole listing, not this
-    # link's row; its quarter label is noise.
-    if ctx['distinct_quarters'] > 1:
+    # A row that names several quarters, or more than two period ends, is
+    # the whole listing, not this link's row; its quarter label and its first
+    # date are noise. Regulus's row runs 'Fourth Quarter Report - Sep 30, 2015
+    # ... First Quarter Report - Dec 31, 2014', and all seven of its files
+    # were dated Sep 30, 2015 (#5384-5390).
+    if ctx['distinct_quarters'] > 1 or ctx['distinct_dates'] > 2:
         ctx['quarter'] = None
         ctx['year_from_quarter'] = None
+        ctx['period_end'] = None
+        ctx['ended_date'] = None
+    # A month-end in the filename shortly after the period the row names is
+    # the posting date: NorthIsle's 'Northisle_MDA_04302025.pdf' sits in
+    # '4th Quarter Report for the period ended December 31, 2024' (#4815) and
+    # was catalogued as a fiscal-2025 annual filing ending April 30.
+    demote = False
+    if own['period_end'] and ctx['ended_date'] and not own['ended_date']:
+        lag = (own['period_end'] - ctx['ended_date']).days
+        demote = MIN_DAYS_AFTER_PERIOD_END <= lag <= 200
+    # Likewise a month-end the link's own quarter label rules out, when it is
+    # not even a quarter-end of the company's year: Apollo's
+    # 'FS-Q4-2023-Final-for-SEDAR-02.29.2024.pdf' (December year-end) was
+    # posted on a month-end. Blackrock's '2022-02-28-2021-Q4-FS.pdf' names
+    # its fiscal years by their first year, and February is its year-end:
+    # that date stays.
+    q, y = own['quarter'], own['year_from_quarter']
+    if own['period_end'] and q and y and fye_month and not own['ended_date']:
+        years = (y,) if q == 4 else (y - 1, y)
+        demote = demote or (own['period_end'].year not in years
+                            and fiscal_position(own['period_end'], fye_month)[1] is None)
+    if demote:
+        own['posting_date'] = own['posting_date'] or own['period_end']
+        own['period_end'] = None
+        out['reasons'].append(f"{own['posting_date'].isoformat()} read as the posting date")
+    # A year in the link that is far from the row's date wins: First Mining's
+    # '2015yemda.pdf' sits in a row for the year ended Dec 31, 2024 (#3322).
+    own_year = own['year_from_quarter'] or own['fiscal_year_label'] or own['bare_year']
+    if own['period_end'] is None and own_year and ctx['period_end'] \
+            and abs(ctx['period_end'].year - own_year) > 1:
+        ctx['period_end'] = None
+        ctx['year_from_quarter'] = None
+        out['reasons'].append(f'row date ignored: the link says {own_year}')
+    period_end = pick('period_end')
     quarter = pick('quarter')
     year_from_quarter = own['year_from_quarter'] if own['quarter'] else ctx['year_from_quarter']
     fiscal_year = pick('fiscal_year_label')
@@ -482,6 +607,10 @@ def parse_period(text: str, fye_month: Optional[int] = None,
     return out
 
 
+def _norm(text: str) -> str:
+    return re.sub(r'[^a-z0-9&/]+', ' ', (text or '').lower())
+
+
 def classify_candidate(link_text: str, url: str, context: str = '',
                        fye_month: Optional[int] = None, fye_day: Optional[int] = None,
                        on_financials_page: bool = False) -> Dict:
@@ -493,32 +622,70 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     or heading (what the page says about it). Kind comes from the first that
     answers; period from whichever is more specific.
     """
-    filename = urlparse(url or '').path.rsplit('/', 1)[-1]
-    own = f'{link_text or ""} {filename.replace("%20", " ")}'
-    own_norm = re.sub(r'[^a-z0-9&/]+', ' ', own.lower())
-    ctx_norm = re.sub(r'[^a-z0-9&/]+', ' ', (context or '').lower())
+    path = urlparse(url or '').path
+    # Fully decoded: '%2C' left in 'June%2030%2C%202025' hid the date.
+    filename = unquote(path.rsplit('/', 1)[-1])
+    text = link_text or ''
+    own = f'{text} {filename}'
+    own_norm = _norm(own)
+    ctx_norm = _norm(context or '')
+    # The context is 'heading | row'. The row is about this link; the heading
+    # may be about the whole page.
+    heading, sep, row = (context or '').partition(' | ')
+    if not sep:
+        heading, row = '', context or ''
     reasons: List[str] = []
     score = 0
 
     def _hit(pattern, *hays):
         return any(pattern.search(h) for h in hays if h)
 
-    is_negative = _hit(_NEGATIVE_HINT, own, own_norm)
+    def _kinds(raw: str, in_filename: bool = False) -> Tuple[bool, bool, bool, bool]:
+        norm = _norm(raw)
+        fs = _hit(_KIND_FS, raw, norm) or (in_filename and bool(_FILENAME_FS.search(raw)))
+        mda = _hit(_KIND_MDA, raw, norm) or (in_filename and bool(_FILENAME_MDA.search(raw)))
+        return fs, mda, _hit(_KIND_ANNUAL_REPORT, raw, norm), _hit(_KIND_AIF, raw, norm)
+
+    fn_kinds, text_kinds = _kinds(filename, in_filename=True), _kinds(text)
+    has_fs, has_mda, has_ar, has_aif = (a or b for a, b in zip(fn_kinds, text_kinds))
+    us_form = _hit(_US_ANNUAL_FORM, own, own_norm)
+    if has_fs and has_mda:
+        # Statements AND MD&A named between link and filename. The anchor's
+        # own words decide when they name only one — Nuvau's 'Q3 – MD&A'
+        # points at '...-FS-MDA-2025-Q3.pdf' — and its last segment when the
+        # anchor repeats the row title: Corcel's 'Q3 Financial Statements &
+        # MD&A – March 31, 2026 – Download MD&A'. Ten MD&As were catalogued
+        # and processed as statements this way (2026-09-28). Not the
+        # filename: Altius names every upload 'fs_<id>.pdf'.
+        tail = re.split(r'\s[–—-]\s|\|', text)[-1]
+        for fs, mda, _, _ in (_kinds(tail), text_kinds):
+            if fs != mda:
+                if fs and fn_kinds[0] and fn_kinds[1]:
+                    # 'Financial Statements' -> 'Q3-2025-FS-and-MDA.pdf': the
+                    # anchor names the lead part of a combined file. Only an
+                    # anchor naming the MD&A alone overrides such a filename.
+                    break
+                has_fs, has_mda = fs, mda
+                reasons.append(f"the link names only the {'statements' if fs else 'MD&A'}")
+                break
+    names_kind = has_fs or has_mda or has_ar or has_aif or us_form
+
+    is_negative = (_hit(_NEGATIVE_HINT, own, own_norm) or bool(_RELEASE_PATH.search(path))
+                   or (not names_kind and _hit(_RESULTS_RELEASE, own, own_norm)))
     if is_negative:
         reasons.append('reads as a technical/presentation/news/governance document')
         score -= 60
+    is_french = (bool(_FRENCH_PATH.search(path)) or _hit(_FRENCH_WORDS, own, own_norm)
+                 or (_hit(_FRENCH_WORDS, row) and not _hit(_ENGLISH_FILING, row)))
 
-    has_fs = _hit(_KIND_FS, own, own_norm)
-    has_mda = _hit(_KIND_MDA, own, own_norm)
-    has_ar = _hit(_KIND_ANNUAL_REPORT, own, own_norm)
-    has_aif = _hit(_KIND_AIF, own, own_norm)
     from_context = False
-    if not (has_fs or has_mda or has_ar or has_aif):
-        has_fs = _hit(_KIND_FS, context, ctx_norm)
-        has_mda = _hit(_KIND_MDA, context, ctx_norm)
-        has_ar = _hit(_KIND_ANNUAL_REPORT, context, ctx_norm)
-        has_aif = _hit(_KIND_AIF, context, ctx_norm)
-        from_context = has_fs or has_mda or has_ar or has_aif
+    if not names_kind:
+        for part in (row, heading):
+            part_kinds = _kinds(part)
+            if any(part_kinds):
+                has_fs, has_mda, has_ar, has_aif = part_kinds
+                from_context = True
+                break
 
     annual_hint = _hit(_ANNUAL_HINT, own, own_norm) or (not _hit(_INTERIM_HINT, own, own_norm)
                                                            and _hit(_ANNUAL_HINT, context, ctx_norm))
@@ -544,11 +711,17 @@ def classify_candidate(link_text: str, url: str, context: str = '',
         # Unknown; the safer default for a bare "Financial Statements" link on
         # a page that lists quarters is interim.
         is_annual = False
+    if us_form:
+        is_annual = True
+        period['fiscal_quarter'] = 4
     if is_annual and quarter is None:
         period['fiscal_quarter'] = 4
 
     includes_mda = False
-    if has_fs and has_mda:
+    if us_form:
+        kind = 'other_financial'
+        reasons.append('US annual form (20-F / 40-F): catalogued, not queued')
+    elif has_fs and has_mda:
         kind = 'annual_fs' if is_annual else 'interim_fs'
         includes_mda = True
         reasons.append('statements and MD&A in one document')
@@ -587,6 +760,7 @@ def classify_candidate(link_text: str, url: str, context: str = '',
         'is_annual': is_annual,
         'includes_mda': includes_mda,
         'is_negative': is_negative,
+        'is_french': is_french,
         'period_end': period['period_end'],
         'period_end_inferred': period['inferred'],
         'fiscal_year': period['fiscal_year'],
@@ -753,6 +927,34 @@ _FIN_PAGE_PATTERNS = [
     '/filings/',
 ]
 
+_IR_HOST = re.compile(r'(?:investors?|ir)\.[a-z0-9-]+(?:\.[a-z0-9-]+)+$')
+
+
+def _ir_parent(link_host: str) -> str:
+    """'gmin.gold' for 'investors.gmin.gold'; '' for a host that is not an IR host."""
+    return link_host.split('.', 1)[1] if _IR_HOST.match(link_host) else ''
+
+
+def _dominant_link_host(soup, base_url: str) -> str:
+    """
+    The host most of a homepage's links resolve to, an IR host counted as its
+    parent. It is the site's own host unless the site redirects: G2's
+    g2goldfields.com serves gmin.gold's page, 45 of whose links go to
+    gmin.gold, 9 to investors.gmin.gold and 14 are relative (2026-09-28).
+    """
+    counts: Dict[str, int] = {}
+    for link in soup.find_all('a', href=True):
+        try:
+            h = (urlparse(urljoin(base_url, (link.get('href') or '').strip())).hostname or '')
+        except Exception:
+            continue
+        h = h.lower().removeprefix('www.')
+        if h:
+            h = _ir_parent(h) or h
+            counts[h] = counts.get(h, 0) + 1
+    return max(counts, key=counts.get) if counts else ''
+
+
 _PAGE_TIMEOUT_MS = 25000
 _MAX_PAGES_PER_COMPANY = 10
 # Pause between page loads on one site. The crawl is sequential already; this
@@ -775,7 +977,8 @@ def _discover_financial_pages(home_html: str, base_url: str) -> Tuple[List[str],
         soup = BeautifulSoup(home_html or '', 'html.parser')
     except Exception:
         return [], []
-    host = urlparse(base_url).netloc.lower().removeprefix('www.')
+    host = (urlparse(base_url).hostname or '').lower().removeprefix('www.')
+    site_hosts = {h for h in (host, _dominant_link_host(soup, base_url)) if h}
     strong, weak = [], []
     for link in soup.find_all('a', href=True):
         href = (link.get('href') or '').strip()
@@ -789,7 +992,18 @@ def _discover_financial_pages(home_html: str, base_url: str) -> Tuple[List[str],
             full = urljoin(base_url, href)
         except Exception:
             continue
-        if urlparse(full).netloc.lower().removeprefix('www.') != host:
+        # The site's own host, a subdomain of it, or an investor-relations
+        # host: g2goldfields.com now serves gmin.gold, whose statements are on
+        # investors.gmin.gold (a Q4 platform site); dropped as off-site, the
+        # company was 'no_page' after ten page loads. An IR host counts only
+        # when its parent is the site's host or the one the page's links
+        # mostly go to: a link to a partner's or parent's investors site would
+        # otherwise have its filings catalogued, and its page stored as the
+        # financials_url visited first, under this company. It must also pass
+        # the SSRF gate the candidates pass.
+        link_host = (urlparse(full).hostname or '').lower().removeprefix('www.')
+        own_site = bool(host) and (link_host == host or link_host.endswith('.' + host))
+        if not own_site and not (_ir_parent(link_host) in site_hosts and is_safe_candidate_url(full)):
             continue
         if re.search(r'financial|md&a|mda|quarterly|filings|annual[\s-]+report', blob):
             strong.append(full)
@@ -956,22 +1170,58 @@ def rank_financial_candidates(raw: List[Dict], fye_month: Optional[int] = None,
         merged.update(verdict)
         merged['canonical_url'] = key
         ranked.append(merged)
+    ranked = [c for c in ranked if not (c['is_french'] and _has_english_twin(c, ranked))]
     ranked.sort(key=lambda c: (c['score'], c['period_end'] or date.min), reverse=True)
     return ranked
+
+
+def _has_english_twin(french: Dict, ranked: List[Dict]) -> bool:
+    """
+    True when a non-French candidate of the same kind covers the same period.
+    Wallbridge posts every filing in both languages; its French MD&As were
+    GPU-processed and indexed beside the English ones (#6182, #6186, #6190).
+    A French-only filing, with no twin, is kept.
+    """
+    for c in ranked:
+        if c['is_french'] or c['kind'] != french['kind']:
+            continue
+        if french['period_end'] and c['period_end'] == french['period_end']:
+            return True
+        if french['fiscal_quarter'] and (c['fiscal_year'], c['fiscal_quarter']) == \
+                (french['fiscal_year'], french['fiscal_quarter']):
+            return True
+    return False
 
 
 # --------------------------------------------------------------------------
 # Calendar helpers
 # --------------------------------------------------------------------------
 
+# Only annual filings this close to the most recent one teach the year-end.
+YEAR_END_WINDOW_DAYS = 3 * 366
+
+
 def learn_fiscal_year_end(annual_period_ends: List[date]) -> Tuple[Optional[int], Optional[int]]:
-    """Most common (month, day) among the annual statements found."""
+    """
+    Most common (month, day) among the recent annual statements found.
+
+    Recent, because issuers change their year-end and the old one outnumbers
+    the new for a decade: Altius moved from April 30 to December 31 and
+    Gold Terra from January 31 to December 31, and both were learned as the
+    old date from twenty years of archive (2026-09-28). Within the window a
+    single misread date — a posting date taken for a period end — is still
+    outvoted. Ties go to the most recent.
+    """
     if not annual_period_ends:
         return None, None
-    counts: Dict[Tuple[int, int], int] = {}
+    latest = max(annual_period_ends)
+    counts: Dict[Tuple[int, int], Tuple[int, date]] = {}
     for d in annual_period_ends:
-        counts[(d.month, d.day)] = counts.get((d.month, d.day), 0) + 1
-    (month, day), _ = max(counts.items(), key=lambda kv: (kv[1], kv[0]))
+        if (latest - d).days > YEAR_END_WINDOW_DAYS:
+            continue
+        n, last = counts.get((d.month, d.day), (0, d))
+        counts[(d.month, d.day)] = (n + 1, max(last, d))
+    (month, day), _ = max(counts.items(), key=lambda kv: kv[1])
     return month, day
 
 

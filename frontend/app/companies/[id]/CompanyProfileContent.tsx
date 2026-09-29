@@ -90,7 +90,14 @@ const CATEGORY_LABELS: Record<string, string> = {
   indicated: "Indicated",
   inferred: "Inferred",
 };
-const CATEGORY_ORDER = ["proven", "probable", "measured", "mni", "indicated", "inferred"];
+const CATEGORY_ORDER = [
+  "proven",
+  "probable",
+  "measured",
+  "mni",
+  "indicated",
+  "inferred",
+];
 
 const STANDARD_LABELS: Record<string, string> = {
   ni43101: "NI 43-101",
@@ -124,16 +131,24 @@ function fmtGrade(v?: string | number | null, unit = "g/t") {
   return `${n >= 10 ? n.toFixed(1) : n.toFixed(2)} ${unit}`;
 }
 
+// Keyed on Project.PROJECT_STAGES keys. The old map used "prefeasibility" and
+// "feasibility", which the model never stores, so the most advanced profiles
+// read "at the pfs stage". "exploration" stays until the 500 legacy rows are
+// normalised (manage.py normalize_project_stages).
 const STAGE_LABELS: Record<string, string> = {
+  grassroots: "grassroots exploration",
   early_exploration: "early exploration",
   exploration: "exploration",
+  advanced_exploration: "advanced exploration",
   resource: "resource definition",
   pea: "PEA",
-  prefeasibility: "pre-feasibility",
-  feasibility: "feasibility",
+  pfs: "pre-feasibility",
+  fs: "feasibility",
+  permitting: "permitting",
   development: "development",
   production: "production",
   care_maintenance: "care and maintenance",
+  closed: "closed",
 };
 
 // Commodity slugs that have a landing page worth linking to.
@@ -158,7 +173,11 @@ const FACET_SLUGS: Record<string, string> = {
  */
 const COMMODITY_TERMS: Record<string, string[]> = {
   gold: ["grade-g-t", "orogenic-gold", "cut-off-grade"],
-  silver: ["silver-grade-g-t", "silver-ounce-equivalent-ageq", "epithermal-silver-deposit"],
+  silver: [
+    "silver-grade-g-t",
+    "silver-ounce-equivalent-ageq",
+    "epithermal-silver-deposit",
+  ],
   copper: ["porphyry-copper-deposit", "copper-equivalent-cueq"],
   lithium: ["spodumene", "lithium-brine", "battery-grade-lithium"],
   nickel: ["class-1-nickel", "nickel-sulphate"],
@@ -239,7 +258,10 @@ function glossaryTerms(
   for (const anchor of anchors) {
     if (seen.has(anchor) || !hasTermPage(anchor)) continue;
     seen.add(anchor);
-    out.push({ anchor, label: TERM_LABELS[anchor] || anchor.replace(/-/g, " ") });
+    out.push({
+      anchor,
+      label: TERM_LABELS[anchor] || anchor.replace(/-/g, " "),
+    });
     if (out.length >= 8) break;
   }
   return out;
@@ -262,7 +284,9 @@ function fmtMoney(v?: string | number | null, prefix = "$") {
 // Financing amounts are the round's own currency; the Canadian exchanges
 // report in C$. Market cap is a genuine USD figure and keeps a plain "$".
 function financingPrefix(exchange?: string | null) {
-  return ["tsx", "tsxv", "cse"].includes((exchange || "").toLowerCase()) ? "C$" : "$";
+  return ["tsx", "tsxv", "cse"].includes((exchange || "").toLowerCase())
+    ? "C$"
+    : "$";
 }
 
 /** Month + year, for prose where an exact day reads as clutter. */
@@ -365,7 +389,8 @@ function buildSummary(
       .slice()
       .sort((a, b) => (a.announced_date! < b.announced_date! ? 1 : -1))[0];
     let s3 = `${dated.length} financing${dated.length === 1 ? "" : "s"} ${dated.length === 1 ? "is" : "are"} on record`;
-    if (total > 0) s3 += `, totalling approximately ${fmtMoney(total, financingPrefix(company.exchange))}`;
+    if (total > 0)
+      s3 += `, totalling approximately ${fmtMoney(total, financingPrefix(company.exchange))}`;
     if (latest?.announced_date)
       s3 += `, most recently in ${fmtMonthYear(latest.announced_date)}`;
     out.push(s3 + ".");
@@ -382,8 +407,7 @@ function buildSummary(
       (n) => n.release_type === "financing",
     ).length;
     let s4 = `${datedNews.length} press release${datedNews.length === 1 ? "" : "s"} ${datedNews.length === 1 ? "is" : "are"} tracked here`;
-    if (financialCount)
-      s4 += `, ${financialCount} of them financing-related`;
+    if (financialCount) s4 += `, ${financialCount} of them financing-related`;
     if (newest?.release_date)
       s4 += `, with the most recent dated ${fmtDate(newest.release_date)}`;
     out.push(s4 + ".");
@@ -406,7 +430,11 @@ export default function CompanyProfileContent({
   resources?: ResourceRow[];
   related?: RelatedCompanies;
   /** 30-day open-market insider trade counts from SEDI, when filings exist. */
-  insiderSummary?: { buys: number; sells: number; latest: string | null } | null;
+  insiderSummary?: {
+    buys: number;
+    sells: number;
+    latest: string | null;
+  } | null;
 }) {
   const financings = company.financings || [];
   const summary = buildSummary(company, projects, financings, news);
@@ -462,7 +490,9 @@ export default function CompanyProfileContent({
     facts.push([
       "Insider trades (30 days)",
       `${insiderSummary.buys} buy${insiderSummary.buys === 1 ? "" : "s"}, ${insiderSummary.sells} sell${insiderSummary.sells === 1 ? "" : "s"} on the open market` +
-        (insiderSummary.latest ? ` · last filing ${insiderSummary.latest}` : ""),
+        (insiderSummary.latest
+          ? ` · last filing ${insiderSummary.latest}`
+          : ""),
     ]);
 
   // Resource rows in display order: by project, reserves before resources,
@@ -473,7 +503,15 @@ export default function CompanyProfileContent({
   const resourceRows = resources
     .filter((r) => num(r.tonnes))
     .filter((r) => {
-      const key = [r.project, r.category, num(r.tonnes), r.effective_date, num(r.gold_grade_gpt), num(r.silver_grade_gpt), num(r.copper_grade_pct)].join("|");
+      const key = [
+        r.project,
+        r.category,
+        num(r.tonnes),
+        r.effective_date,
+        num(r.gold_grade_gpt),
+        num(r.silver_grade_gpt),
+        num(r.copper_grade_pct),
+      ].join("|");
       if (seenRows.has(key)) return false;
       seenRows.add(key);
       return true;
@@ -487,10 +525,16 @@ export default function CompanyProfileContent({
         ((a.effective_date || "") < (b.effective_date || "") ? 1 : -1),
     )
     .slice(0, 24);
-  const showGold = resourceRows.some((r) => num(r.gold_grade_gpt) || num(r.gold_ounces));
-  const showSilver = resourceRows.some((r) => num(r.silver_grade_gpt) || num(r.silver_ounces));
+  const showGold = resourceRows.some(
+    (r) => num(r.gold_grade_gpt) || num(r.gold_ounces),
+  );
+  const showSilver = resourceRows.some(
+    (r) => num(r.silver_grade_gpt) || num(r.silver_ounces),
+  );
   const showCopper = resourceRows.some((r) => num(r.copper_grade_pct));
-  const resourceProjects = new Set(resourceRows.map((r) => r.project_name || r.project));
+  const resourceProjects = new Set(
+    resourceRows.map((r) => r.project_name || r.project),
+  );
 
   const terms = glossaryTerms(company, projects, financings, commodities);
   const peers = related?.companies || [];
@@ -624,25 +668,43 @@ export default function CompanyProfileContent({
               <table className="w-full text-sm border border-slate-700 rounded-lg overflow-hidden">
                 <thead>
                   <tr className="bg-slate-800/60 text-slate-400">
-                    <th className="text-left font-medium px-4 py-2.5">Project</th>
-                    <th className="text-left font-medium px-4 py-2.5">Category</th>
-                    <th className="text-right font-medium px-4 py-2.5">Tonnes</th>
+                    <th className="text-left font-medium px-4 py-2.5">
+                      Project
+                    </th>
+                    <th className="text-left font-medium px-4 py-2.5">
+                      Category
+                    </th>
+                    <th className="text-right font-medium px-4 py-2.5">
+                      Tonnes
+                    </th>
                     {showGold && (
                       <>
-                        <th className="text-right font-medium px-4 py-2.5">Au g/t</th>
-                        <th className="text-right font-medium px-4 py-2.5">Au oz</th>
+                        <th className="text-right font-medium px-4 py-2.5">
+                          Au g/t
+                        </th>
+                        <th className="text-right font-medium px-4 py-2.5">
+                          Au oz
+                        </th>
                       </>
                     )}
                     {showSilver && (
                       <>
-                        <th className="text-right font-medium px-4 py-2.5">Ag g/t</th>
-                        <th className="text-right font-medium px-4 py-2.5">Ag oz</th>
+                        <th className="text-right font-medium px-4 py-2.5">
+                          Ag g/t
+                        </th>
+                        <th className="text-right font-medium px-4 py-2.5">
+                          Ag oz
+                        </th>
                       </>
                     )}
                     {showCopper && (
-                      <th className="text-right font-medium px-4 py-2.5">Cu %</th>
+                      <th className="text-right font-medium px-4 py-2.5">
+                        Cu %
+                      </th>
                     )}
-                    <th className="text-left font-medium px-4 py-2.5">Effective</th>
+                    <th className="text-left font-medium px-4 py-2.5">
+                      Effective
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -652,7 +714,9 @@ export default function CompanyProfileContent({
                         {r.project_name || "—"}
                       </td>
                       <td className="px-4 py-2.5 text-slate-300">
-                        {CATEGORY_LABELS[r.category || ""] || titleCase(r.category) || "—"}
+                        {CATEGORY_LABELS[r.category || ""] ||
+                          titleCase(r.category) ||
+                          "—"}
                         {r.standard && STANDARD_LABELS[r.standard] && (
                           <span className="ml-2 text-[10px] uppercase tracking-wider text-slate-500">
                             {STANDARD_LABELS[r.standard]}
@@ -757,7 +821,10 @@ export default function CompanyProfileContent({
                             : "—"}
                         </td>
                         <td className="px-4 py-2.5 text-slate-200 tabular-nums">
-                          {fmtMoney(f.amount_raised_usd, financingPrefix(company.exchange)) || "—"}
+                          {fmtMoney(
+                            f.amount_raised_usd,
+                            financingPrefix(company.exchange),
+                          ) || "—"}
                         </td>
                         <td className="px-4 py-2.5 text-slate-300">
                           {f.has_warrants ? "Yes" : "—"}

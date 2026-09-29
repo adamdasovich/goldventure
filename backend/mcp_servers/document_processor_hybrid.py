@@ -144,6 +144,35 @@ class HybridDocumentProcessor(BaseMCPServer):
             self._doc_converter = DocumentConverter()
         return self._doc_converter
 
+    # Tools that download a PDF and run Docling in the calling process.
+    # execute_tool is only reached from the chat clients (tasks.py and the
+    # process_document_rlm command call the _process_* methods directly), and
+    # in chat the calling process is a gunicorn worker: CPU document
+    # processing there is forbidden, and the droplet's memory ceiling already
+    # hung the API once (2026-09-14). The chat registry no longer offers
+    # these; refusing here as well keeps any future client from reopening it.
+    # Processing belongs to the GPU pipeline via DocumentProcessingJob.
+    CPU_PROCESSING_TOOLS = frozenset({
+        "document_process_ni43101_hybrid",
+        "document_extract_resource_tables",
+        "document_extract_economics_hybrid",
+        "document_summarize_structured",
+        "document_process_ni43101_rlm",
+    })
+
+    def execute_tool(self, tool_name: str, parameters: Dict) -> Any:
+        if tool_name in self.CPU_PROCESSING_TOOLS:
+            return {
+                "error": (
+                    f"{tool_name} is not available from chat. Technical reports "
+                    "are processed on the platform's GPU pipeline; use "
+                    "reports_search_technical or reports_get_content for "
+                    "reports already processed."
+                ),
+                "tool": tool_name,
+            }
+        return super().execute_tool(tool_name, parameters)
+
     def _register_tools(self):
         """Register all document processing tools"""
 
@@ -655,15 +684,20 @@ EXTRACTED TABLES ({len(docling_data['tables'])} total tables, showing {len(filte
             project = None
             project_info = extracted_data.get('project_info', {})
             if project_info.get('project_name'):
-                project, created = Project.objects.get_or_create(
-                    company=company,
-                    name=project_info['project_name'],
-                    defaults={
-                        'country': 'Unknown',  # Will be updated from location string if available
-                        'project_stage': 'exploration',
-                        'primary_commodity': 'gold'
-                    }
-                )
+                # Shared matching rule and blank-not-guessed defaults. This
+                # wrote 'Unknown' / 'exploration' / 'gold' for every project a
+                # report created, whatever the report was about, and matched
+                # names exactly, so "Ixtaca Project" re-created "Ixtaca".
+                from core.claude_validator import find_existing_project, report_project_defaults
+                project = find_existing_project(company, project_info['project_name'])
+                if project is None:
+                    project = Project.objects.create(
+                        company=company,
+                        name=str(project_info['project_name'])[:200],
+                        **report_project_defaults(
+                            project_info, extracted_data.get('mineral_resources')
+                        ),
+                    )
                 document.project = project
                 document.save()
 
@@ -1039,15 +1073,18 @@ Structure:
             project_info = extracted_data.get('project_info', {})
             if project_info.get('project_name') or project_name:
                 proj_name = project_info.get('project_name') or project_name
-                project, created = Project.objects.get_or_create(
-                    company=company,
-                    name=proj_name,
-                    defaults={
-                        'country': project_info.get('country', 'Unknown'),
-                        'project_stage': project_info.get('stage', 'exploration'),
-                        'primary_commodity': 'gold'
-                    }
-                )
+                # Same rule as the Docling path above: shared matching, and
+                # blank rather than 'Unknown' / 'exploration' / 'gold'.
+                from core.claude_validator import find_existing_project, report_project_defaults
+                project = find_existing_project(company, proj_name)
+                if project is None:
+                    project = Project.objects.create(
+                        company=company,
+                        name=str(proj_name)[:200],
+                        **report_project_defaults(
+                            project_info, extracted_data.get('mineral_resources')
+                        ),
+                    )
                 document.project = project
                 document.save()
 

@@ -6,16 +6,358 @@ handling edge cases that rule-based systems miss.
 """
 
 import os
+import re
 import json
 import asyncio
 import logging
 import anthropic
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from django.conf import settings
 
 from core.api_utils import extract_url_slug
 
 logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# PROJECT WRITE RULES
+#
+# Five code paths create Project rows: the onboarding view, the
+# onboard_company command, the verifier below, extract_resources and the
+# hybrid document processor. Until 2026-09-28 each had its own idea of what a
+# commodity code, a stage and "the same project" were:
+#   - four different matching rules (exact case-sensitive name, iexact, token
+#     equality, and within-one-scrape only), so every duplicate cleanup was
+#     undone by the next scrape that spelled a name differently;
+#   - commodity codes that are not Project.COMMODITY_TYPES keys ('ree' 8
+#     rows, 'pgm' 5, 'base metals' 2, 'moly' 1), which the companies filter
+#     never matches;
+#   - stages that are not PROJECT_STAGES keys ('exploration' on 500 rows) and
+#     the literal country 'Unknown' (36 rows).
+# Every writer now goes through these helpers. None of them invents a value:
+# when the input gives no signal they return '' and the field stays blank.
+# ============================================================================
+
+# Spellings and legacy codes for the model's commodity keys. The keys
+# themselves are accepted as-is (with '_' read as a space).
+_COMMODITY_ALIASES = {
+    'rare earth': 'rare_earths', 'rare earths': 'rare_earths',
+    'rare earth elements': 'rare_earths', 'ree': 'rare_earths',
+    'rees': 'rare_earths', 'treo': 'rare_earths',
+    'pgm': 'platinum', 'pgms': 'platinum', 'pge': 'platinum', 'pges': 'platinum',
+    'platinum group metals': 'platinum', 'platinum group elements': 'platinum',
+    'moly': 'molybdenum',
+    'base metal': 'multi_metal', 'base metals': 'multi_metal',
+    'polymetallic': 'multi_metal', 'poly metallic': 'multi_metal',
+    'multi metal': 'multi_metal', 'multimetal': 'multi_metal',
+    'multi metals': 'multi_metal', 'multi commodity': 'multi_metal',
+    'iron': 'iron_ore', 'magnetite': 'iron_ore', 'rare metals': 'other',
+}
+
+# Element symbols, trusted only when they are the whole value ("Cu"), never as
+# a word inside a longer one -- "Gold Co" is not cobalt.
+_COMMODITY_SYMBOLS = {
+    'au': 'gold', 'ag': 'silver', 'cu': 'copper', 'zn': 'zinc', 'pb': 'lead',
+    'ni': 'nickel', 'li': 'lithium', 'co': 'cobalt', 'u': 'uranium',
+    'u3o8': 'uranium', 'sn': 'tin', 'w': 'tungsten', 'v': 'vanadium',
+    'mo': 'molybdenum', 'sb': 'antimony', 'nb': 'niobium', 'ta': 'tantalum',
+    'mn': 'manganese', 'pt': 'platinum', 'pd': 'palladium', 'fe': 'iron_ore',
+}
+
+# Real commodities the model has no key for. These are 'other' -- a statement
+# of fact -- whereas an unrecognised string ('unknown', 'n/a') becomes ''.
+_OTHER_COMMODITIES = {
+    'potash', 'phosphate', 'diamond', 'diamonds', 'coal', 'metallurgical coal',
+    'gypsum', 'helium', 'fluorspar', 'fluorite', 'silica', 'frac sand',
+    'magnesium', 'magnesite', 'bismuth', 'germanium', 'gallium', 'indium',
+    'scandium', 'beryllium', 'cesium', 'caesium', 'rubidium', 'titanium',
+    'chromite', 'chromium', 'barite', 'boron', 'borates', 'kaolin',
+    'limestone', 'zeolite', 'industrial minerals', 'gemstones', 'jade',
+    'hydrogen', 'natural hydrogen', 'hafnium', 'zirconium', 'zircon',
+    'tellurium', 'selenium', 'rhenium', 'feldspar', 'mica', 'talc',
+}
+
+
+def _model_keys(attr: str) -> set:
+    # Imported lazily: core.models must not be pulled in at module import.
+    from core.models import Project
+    return {key for key, _ in getattr(Project, attr)}
+
+
+def _fold_key(value: str) -> str:
+    return re.sub(r'[\s_\-]+', ' ', (value or '').strip().lower()).strip(' .')
+
+
+def normalize_commodity(value) -> str:
+    """A Project.COMMODITY_TYPES key for free text or a legacy code, or ''.
+
+    Compound values ("Gold-Copper", "gold, silver") resolve to the metal named
+    first, which is how the industry orders a project's metals.
+    """
+    text = _fold_key(str(value or ''))
+    if not text:
+        return ''
+    keys = _model_keys('COMMODITY_TYPES')
+    lookup = {k.replace('_', ' '): k for k in keys}
+    lookup.update(_COMMODITY_ALIASES)
+
+    def resolve(candidate):
+        candidate = candidate.strip()
+        if candidate in lookup:
+            return lookup[candidate]
+        if candidate in _OTHER_COMMODITIES:
+            return 'other'
+        return ''
+
+    hit = resolve(text) or _COMMODITY_SYMBOLS.get(text.replace(' ', ''), '')
+    if hit:
+        return hit
+    # A value made only of symbols ("Au-Ag", "Cu, Au") is a compound too.
+    # Report mineral types use this form, and it came out '' (review of b58).
+    tokens = [t for t in re.split(r'[\s,/&+;()]+|\band\b', text) if t]
+    if tokens and all(t in _COMMODITY_SYMBOLS for t in tokens):
+        return _COMMODITY_SYMBOLS[tokens[0]]
+    for part in re.split(r'[,/&+;()]|\band\b', text):
+        hit = resolve(part)
+        if hit:
+            return hit
+    words = text.split()
+    # Two-word names first ("rare earth", "iron ore"), then single words.
+    for i in range(len(words) - 1):
+        hit = resolve(f'{words[i]} {words[i + 1]}')
+        if hit:
+            return hit
+    for word in words:
+        hit = resolve(word)
+        if hit:
+            return hit
+    return ''
+
+
+_STAGE_ALIASES = {
+    'early exploration': 'early_exploration', 'early stage': 'early_exploration',
+    'early stage exploration': 'early_exploration',
+    'advanced exploration': 'advanced_exploration',
+    'grassroots exploration': 'grassroots', 'greenfield': 'grassroots',
+    'greenfields': 'grassroots',
+    'resource definition': 'resource', 'resource stage': 'resource',
+    'preliminary economic assessment': 'pea', 'scoping': 'pea',
+    'pre feasibility': 'pfs', 'prefeasibility': 'pfs',
+    'feasibility': 'fs', 'feasibility study': 'fs', 'dfs': 'fs', 'bfs': 'fs',
+    'construction': 'development', 'operation': 'production',
+    'operating': 'production', 'producing': 'production',
+    'producer': 'production', 'care and maintenance': 'care_maintenance',
+    'care & maintenance': 'care_maintenance',
+}
+
+
+def stage_key_from_text(value) -> str:
+    """The PROJECT_STAGES key a source states, or '' when it states none.
+
+    Bare 'exploration' maps to '' on purpose: it does not say which of the
+    three exploration stages applies, and writing it verbatim is how 500 rows
+    came to hold a value the stage filter and badges do not know. What a
+    blank becomes on save is the model's decision, not this function's.
+    """
+    text = _fold_key(str(value or ''))
+    if not text:
+        return ''
+    keys = _model_keys('PROJECT_STAGES')
+    lookup = {k.replace('_', ' '): k for k in keys}
+    lookup.update(_STAGE_ALIASES)
+    return lookup.get(text, '')
+
+
+def infer_project_stage_from_name(name: str, default: str = 'early_exploration') -> str:
+    """Stage implied by a project NAME, else `default`.
+
+    'mine' and 'mill' are deliberately not production signals. Juniors
+    explore old mines and name projects after them, and on 2026-09-28 most of
+    the 41 production-stage projects were explorers tagged that way:
+    Coppermine River, Miller Gold, Mine Centre, Atlanta Gold Mine, Kay Mine,
+    Scottie Gold Mine. Only words that describe current activity count.
+    """
+    name_lower = (name or '').lower()
+
+    def has(*words):
+        return any(
+            re.search(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])', name_lower)
+            for w in words
+        )
+
+    if has('operation', 'operations', 'operating', 'producer', 'producing', 'in production'):
+        return 'production'
+    if has('development', 'construction'):
+        return 'development'
+    if has('permitting', 'permitted'):
+        return 'permitting'
+    # PFS before FS: 'pre-feasibility' contains 'feasibility'.
+    if has('pfs', 'pre-feasibility', 'prefeasibility'):
+        return 'pfs'
+    if has('feasibility', 'fs', 'dfs', 'bfs'):
+        return 'fs'
+    if has('pea', 'preliminary economic'):
+        return 'pea'
+    if has('resource', 'deposit'):
+        return 'resource'
+    if has('advanced', 'drill', 'drilling'):
+        return 'advanced_exploration'
+    if has('grassroots', 'greenfield', 'greenfields', 'early stage', 'early-stage'):
+        return 'grassroots'
+    return default
+
+
+# "(30% interest)", "(100% owned)", "(option to earn 70%)": ownership notes,
+# not part of the name. Left on, the '%' tripped the scraper's assay filter
+# and dropped "Pickle Crow (30% interest)" entirely.
+_OWNERSHIP_PAREN = re.compile(
+    r'\s*\((?=[^)]*(?:\d\s*%|\binterest\b|\bowned\b|\boption\b|\bearn[- ]?in\b|'
+    r'\bjoint venture\b|\bjv\b|\broyalty\b|\bnsr\b))[^)]*\)',
+    re.IGNORECASE,
+)
+# Suffixes that page markup glues to the name: "TahuehuetoMine",
+# "Prospect MountainMine Complex", "JohnsonCamp Mine" are all stored rows.
+_GLUED_SUFFIX = re.compile(r'(?<=[a-z])(?=(?:Mine|Project|Property|Deposit|Complex|Camp)\b)')
+
+
+def tidy_project_name(name: str) -> Tuple[str, str]:
+    """(clean name, country implied by a trailing ", <place>" or '').
+
+    "Klow Property, British Columbia" -> ("Klow Property", "Canada"). A
+    trailing part that is not a recognisable place is left on the name.
+    """
+    text = _OWNERSHIP_PAREN.sub('', name or '')
+    text = _GLUED_SUFFIX.sub(' ', text)
+    text = re.sub(r'\s+', ' ', text).strip(' ,;:-–—')
+    location = ''
+    if ',' in text:
+        head, _, tail = text.partition(',')
+        # Imported lazily: company_scraper pulls in crawl4ai at module level.
+        from mcp_servers.company_scraper import normalize_country
+        country = normalize_country(tail, keep_unknown=False)
+        if country and head.strip():
+            text, location = head.strip(), country
+    return text, location
+
+
+# Structural signs that a string names a feature of a project or a page
+# element rather than a project. From the 2026-09-28 survey, where the scraper
+# and verifier stored 'District Drill Targets', 'Project 3D Animations' and
+# 'Miner Mountain Zones'.
+_NOT_A_PROJECT = [
+    (re.compile(r'\btargets?\b', re.I), 'names drill targets'),
+    (re.compile(r'\bzones\b|\bshowings\b|\banomal(?:y|ies)\b', re.I), 'names zones on a property'),
+    (re.compile(r'\bdrill(?:ing)?\s+(?:results?|program(?:me)?|highlights|holes?|intercepts?)\b', re.I),
+     'names a drill program'),
+    # Plural only for photo/image/figure: "Figure Lake" is a real place name.
+    (re.compile(r'\b(?:animations?|videos?|3d|photos|images|figures|renderings?|gallery|webinars?)\b', re.I),
+     'names media'),
+]
+# Districts that are neither a project nor in company_scraper's region table.
+_DISTRICTS = {'james bay', 'eeyou istchee', 'eeyou istchee james bay', 'sudbury basin'}
+# Group labels ("Nevada Gold Projects") and bare regions ("James Bay") are
+# checked only in strict mode: "Uravan Properties" is a real stored project,
+# so the scraper keeps plurals, but the verifier adds without a human looking.
+_GROUP_LABEL = re.compile(r'\b(?:projects|properties|assets|portfolio|claims\s+group)\s*$', re.I)
+
+
+def project_name_rejection_reason(name: str, company_name: str = '', people=(),
+                                  strict: bool = False) -> str:
+    """Why `name` is not a project, or '' when it passes."""
+    text = (name or '').strip()
+    if len(text) < 3 or not re.search(r'[A-Za-z]{2,}', text):
+        return 'too short'
+    for pattern, reason in _NOT_A_PROJECT:
+        if pattern.search(text):
+            return reason
+    folded = _fold_key(text)
+    for person in people or ():
+        if person and _fold_key(person) == folded:
+            return 'is a person on the team page'
+    if company_name and _fold_key(company_name) == folded:
+        return 'is the company name'
+    if strict:
+        if _GROUP_LABEL.search(text):
+            return 'is a group label, not one project'
+        from mcp_servers.company_scraper import normalize_country
+        if normalize_country(text, keep_unknown=False) and len(text.split()) <= 3 and \
+                not re.search(r'\b(project|property|deposit|mine|claims?|prospect)\b', text, re.I):
+            return 'is a place, not a project'
+        if folded in _DISTRICTS:
+            return 'is a mining district, not a project'
+    return ''
+
+
+def find_existing_project(company, name: str):
+    """The company's project that `name` refers to, or None.
+
+    The one matching rule for every writer, in order: case-insensitive name;
+    identity-token equality after tidying (so "Ixtaca Project" finds
+    "Ixtaca", and "Silver-1 Mine, Ecuador" finds "Silver-1 Mine"); then the
+    curated aliases merge_duplicate_projects keeps for names that share no
+    token. Inactive rows count as matches, so a project hidden in a cleanup is
+    not re-created by the next scrape.
+    """
+    from core.models import Project
+    from core.management.commands.merge_duplicate_projects import (
+        CURATED_ALIASES, identity_tokens,
+    )
+
+    name = (name or '').strip()
+    if not company or not name:
+        return None
+    projects = list(Project.objects.filter(company=company).order_by('-is_active', 'id'))
+    if not projects:
+        return None
+
+    lowered = name.lower()
+    for project in projects:
+        if project.name.lower() == lowered:
+            return project
+
+    target = identity_tokens(tidy_project_name(name)[0])
+    if target:
+        for project in projects:
+            if identity_tokens(tidy_project_name(project.name)[0]) == target:
+                return project
+
+    for alias_company, names in CURATED_ALIASES:
+        if alias_company.lower() != (company.name or '').lower():
+            continue
+        group = {n.lower() for n in names}
+        if lowered in group:
+            for project in projects:
+                if project.name.lower() in group:
+                    return project
+    return None
+
+
+def report_project_defaults(project_info: Dict, mineral_resources=None) -> Dict:
+    """country / project_stage / primary_commodity for a project first seen
+    in a technical report. Blank wherever the report does not say.
+
+    The hybrid processor used to write 'Unknown' / 'exploration' / 'gold' for
+    every project it created, whatever the report was about.
+    """
+    from mcp_servers.company_scraper import normalize_country, score_location
+
+    project_info = project_info or {}
+    commodity = normalize_commodity(project_info.get('primary_commodity'))
+    if not commodity:
+        for row in mineral_resources or []:
+            commodity = normalize_commodity((row or {}).get('mineral_type'))
+            if commodity:
+                break
+    # 'country' is a country name when present; 'location' is a sentence
+    # ("40 km north of Timmins, Ontario"), so it is scored, never stored.
+    country = normalize_country(project_info.get('country') or '')
+    if not country and project_info.get('location'):
+        country = score_location(str(project_info['location'])) or ''
+    return {
+        'country': country[:100],
+        'project_stage': stage_key_from_text(project_info.get('stage')),
+        'primary_commodity': commodity,
+    }
 
 
 def get_claude_client():
@@ -54,10 +396,13 @@ def validate_projects_with_claude(projects: List[Dict], company_name: str) -> Li
         # Fallback to basic filtering if no API key
         return _basic_project_filter(projects)
 
-    project_names = [p.get('name', '') for p in projects if p.get('name')]
+    candidates = [p for p in projects if p.get('name')]
+    project_names = [p['name'] for p in candidates]
 
     if not project_names:
         return []
+
+    numbered = '\n'.join(f'{i}: {json.dumps(name)}' for i, name in enumerate(project_names))
 
     prompt = f"""You are analyzing scraped data from a mining company website ({company_name}).
 
@@ -78,10 +423,11 @@ REAL PROJECT CHARACTERISTICS:
 - Contains: "Mine", "Project", "Property", "Deposit", "Claim", "Belt", "Camp", "District"
 - Examples of REAL projects: "Golden Summit Project", "Shorty Creek Project", "O'Brien Gold Project", "Douay Project", "Swanson Gold Deposit", "Beacon Gold Mill"
 
-Items to evaluate:
-{json.dumps(project_names, indent=2)}
+Items to evaluate (index: name):
+{numbered}
 
-Return a JSON array containing ONLY the names that are REAL mining/exploration projects. Be strict - when in doubt, exclude it.
+Return a JSON array of the INDEXES of the items that are real mining/exploration projects, for example [0, 2, 5].
+Keep an item that reads as the proper name of a place or property even when it has no "Project" suffix. Exclude an item only when it is clearly one of the invalid kinds above.
 
 Respond with ONLY the JSON array, no explanation:"""
 
@@ -96,19 +442,37 @@ Respond with ONLY the JSON array, no explanation:"""
 
         # Parse JSON response
         if result_text.startswith('['):
-            valid_names = json.loads(result_text)
+            answer = json.loads(result_text)
         else:
             # Try to extract JSON array from response
-            import re
             match = re.search(r'\[.*?\]', result_text, re.DOTALL)
-            if match:
-                valid_names = json.loads(match.group())
-            else:
-                valid_names = []
+            answer = json.loads(match.group()) if match else []
 
-        # Filter projects to only include valid names
-        valid_names_lower = [n.lower() for n in valid_names]
-        return [p for p in projects if p.get('name', '').lower() in valid_names_lower]
+        # Indexes, not echoed names. Keeping only exact echoes dropped every
+        # real project the model returned reformatted ("Golden Summit" for
+        # "GOLDEN SUMMIT PROJECT"), and the old prompt's "when in doubt,
+        # exclude it" dropped the rest -- all without a log line. A model that
+        # answers with names anyway is matched on the folded name.
+        keep = set()
+        folded_names = [_fold_key(n) for n in project_names]
+        for item in answer if isinstance(answer, list) else []:
+            if isinstance(item, bool):
+                continue
+            if isinstance(item, int) or (isinstance(item, str) and item.strip().isdigit()):
+                index = int(item)
+                if 0 <= index < len(candidates):
+                    keep.add(index)
+            elif isinstance(item, str):
+                folded = _fold_key(item)
+                keep.update(i for i, name in enumerate(folded_names) if name == folded)
+
+        dropped = [project_names[i] for i in range(len(candidates)) if i not in keep]
+        if dropped:
+            logger.info(
+                f"[CLAUDE VALIDATOR] {company_name}: dropped {len(dropped)} project "
+                f"candidate(s): {dropped}"
+            )
+        return [candidates[i] for i in sorted(keep)]
 
     except Exception as e:
         logger.info(f"[CLAUDE VALIDATOR] Error validating projects: {e}")
@@ -375,6 +739,11 @@ def _basic_project_filter(projects: List[Dict]) -> List[Dict]:
 
         # Check if it's just punctuation or special chars
         if not re.search(r'[a-zA-Z]{3,}', name):
+            continue
+
+        # Structural rejects (drill targets, zones, media). In the
+        # 2026-09-28 survey this filter passed all 55 candidates it was shown.
+        if project_name_rejection_reason(name):
             continue
 
         valid_projects.append(p)
@@ -682,7 +1051,10 @@ def _extract_tradingview_ticker(website_url: str) -> tuple:
     # 1. Plain JSON in script: "symbol": "TSXV:MFG" or "symbol":"TSXV:MFG"
     # 2. URL-encoded in iframe: %22symbol%22%3A%22TSXV%3AMFG%22
 
-    exchange_map = {'TSXV': 'TSXV', 'TSX': 'TSX', 'CSE': 'CSE', 'NEO': 'NEO', 'NYSE': 'NYSE', 'AMEX': 'NYSE'}
+    # Values are Company.EXCHANGE_CHOICES keys, which are lower-case: the
+    # verifier saves this straight into Company.exchange.
+    exchange_map = {'TSXV': 'tsxv', 'TSX': 'tsx', 'CSE': 'cse', 'NEO': 'other',
+                    'NYSE': 'nyse', 'AMEX': 'nyse_american'}
 
     # Pattern 1: Plain JSON format - "symbol": "EXCHANGE:TICKER"
     # Look for TradingView script with symbol
@@ -710,6 +1082,159 @@ def _extract_tradingview_ticker(website_url: str) -> tuple:
                 return ticker_code, exchange_map[exchange_code]
 
     return None, None
+
+
+# ----------------------------------------------------------------------------
+# What the verifier may write on its own.
+#
+# By 2026-09-28 it had logged 480 project auto-adds (442 still on file) at a
+# precision of 0.35-0.45 -- "Klow Property, British Columbia", "Nevada Gold
+# Projects", "James Bay" -- 440 of them with the invalid stage 'exploration',
+# and 57 ticker overwrites: about 20 only appended an exchange suffix
+# (WLF -> WLF.V, which symbol-keyed lookups then miss), two wrote "TSX-V" as a
+# ticker and one wrote the literal "Unknown".
+# ----------------------------------------------------------------------------
+
+MAX_AUTO_ADDED_PROJECTS = 5
+
+_GENERIC_PROJECT_TAIL = re.compile(
+    r'\s+(?:gold|silver|copper)?\s*(?:project|property|properties|deposit|mine|claims?|prospect)$',
+    re.IGNORECASE,
+)
+
+
+def _named_in_text(folded_text: str, name: str) -> bool:
+    """True when the identifying part of `name` occurs in the page text."""
+    stem = _fold_key(_GENERIC_PROJECT_TAIL.sub('', name.strip()))
+    if len(stem) < 3:
+        return False
+    return re.search(r'(?<![a-z0-9])' + re.escape(stem) + r'(?![a-z0-9])', folded_text) is not None
+
+
+def _auto_add_missing_projects(company, entries, page_text: str):
+    """Create the verifier's missing projects that pass the save-time rules.
+
+    Returns (fixes applied, issues for the ones not added).
+    """
+    from core.models import CompanyPerson, Project
+    from mcp_servers.company_scraper import normalize_country
+
+    people = list(CompanyPerson.objects.filter(company=company).values_list('full_name', flat=True))
+    folded_text = _fold_key(page_text or '')
+    fixes, issues = [], []
+
+    for entry in entries if isinstance(entries, list) else []:
+        # The prompt asks for {name, country, province_state} objects;
+        # older responses (and a model ignoring the shape) give bare strings.
+        if isinstance(entry, dict):
+            raw = str(entry.get('name') or '').strip()
+            country = str(entry.get('country') or '').strip()
+            province = str(entry.get('province_state') or '').strip()[:100]
+        else:
+            raw, country, province = str(entry or '').strip(), '', ''
+        if not raw:
+            continue
+
+        name, trailing_location = tidy_project_name(raw)
+        name = name[:200]
+        reason = project_name_rejection_reason(
+            name, company_name=company.name, people=people, strict=True,
+        )
+        if not reason and not _named_in_text(folded_text, name):
+            # Grounding: the verifier sees at most 6,000 characters of page
+            # text, and a name it cannot point to there is a paraphrase or a
+            # guess.
+            reason = 'not found in the fetched website text'
+        if not reason and len(fixes) >= MAX_AUTO_ADDED_PROJECTS:
+            reason = f'over the {MAX_AUTO_ADDED_PROJECTS}-project auto-add limit'
+        if reason:
+            issues.append({
+                'field': 'projects', 'severity': 'info',
+                'message': f"Possible project not auto-added: {raw!r} ({reason})",
+            })
+            continue
+        if find_existing_project(company, name):
+            continue
+
+        Project.objects.create(
+            company=company,
+            name=name,
+            # Blank unless the name states a stage; 'exploration' is not a
+            # PROJECT_STAGES key.
+            project_stage=infer_project_stage_from_name(name, default=''),
+            country=normalize_country(country or trailing_location)[:100],
+            province_state=province,
+        )
+        fixes.append(f'Added project: {name}')
+    return fixes, issues
+
+
+_NOT_TICKERS = {
+    'UNKNOWN', 'NONE', 'NULL', 'TBD', 'NA', 'N/A', 'PRIVATE', 'NOT', 'CAPTURED',
+    'TSX', 'TSXV', 'CSE', 'NEO', 'OTC', 'OTCQB', 'OTCQX', 'NYSE', 'NASDAQ',
+    'ASX', 'AIM', 'US', 'GOLD',
+}
+_EXCHANGE_PREFIX = {
+    'TSXV': 'tsxv', 'TSX': 'tsx', 'CSE': 'cse', 'NEO': 'other', 'NASDAQ': 'nasdaq',
+    'ASX': 'asx', 'NYSE': 'nyse', 'NYSEAMERICAN': 'nyse_american',
+}
+# Yahoo-style suffixes. Company.ticker_symbol holds the bare symbol -- all but
+# 29 companies on 2026-09-28, and those 29 were the verifier's doing -- with
+# the exchange in Company.exchange.
+_TICKER_SUFFIX = {'V': 'tsxv', 'VN': 'tsxv', 'TO': 'tsx', 'CN': 'cse', 'NE': 'other'}
+
+
+def normalize_ticker(value) -> Tuple[str, str]:
+    """(bare ticker, exchange key implied by a prefix/suffix) or ('', '').
+
+    "TSXV: WLF", "WLF.V" and "wlf" all give ('WLF', ...). Anything that is
+    not a plausible symbol -- "Unknown", "TSX-V" -- gives ('', '').
+    """
+    text = re.sub(r'\s+', ' ', str(value or '')).strip().upper()
+    exchange = ''
+    prefixed = re.match(
+        r'^(TSX[ .\-]?V|TSXV|TSX|CSE|NEO|NYSE(?: ?AMERICAN)?|NASDAQ|OTC[A-Z]*|ASX)\s*[: ]\s*([A-Z0-9.]+)$',
+        text,
+    )
+    if prefixed:
+        key = re.sub(r'[ .\-]', '', prefixed.group(1))
+        exchange = _EXCHANGE_PREFIX.get(key, 'otc' if key.startswith('OTC') else '')
+        text = prefixed.group(2)
+    suffixed = re.match(r'^([A-Z0-9]{1,6})\.(V|VN|TO|CN|NE)$', text)
+    if suffixed:
+        text = suffixed.group(1)
+        exchange = exchange or _TICKER_SUFFIX[suffixed.group(2)]
+    if text in _NOT_TICKERS or not re.fullmatch(r'[A-Z][A-Z0-9]{0,5}(?:\.[A-Z]{1,2})?', text):
+        return '', ''
+    return text, exchange
+
+
+def _apply_suggested_ticker(company, suggested, page_text: str):
+    """Apply the verifier's suggested ticker when it is a real, different
+    symbol that the fetched page shows. Returns (fix message, issue)."""
+    if not suggested:
+        return '', None
+    ticker, _exchange = normalize_ticker(suggested)
+    if not ticker:
+        return '', {
+            'field': 'ticker', 'severity': 'info',
+            'message': f"Suggested ticker {str(suggested)[:40]!r} is not a ticker symbol; not applied",
+        }
+    current, _ = normalize_ticker(company.ticker_symbol)
+    if ticker == current:
+        return '', None  # same symbol, only a suffix or case differs
+    if not page_text or not re.search(r'(?<![A-Za-z0-9])' + re.escape(ticker) + r'(?![A-Za-z0-9])', page_text):
+        return '', {
+            'field': 'ticker', 'severity': 'warning',
+            'message': (
+                f"Suggested ticker {ticker} (saved: {company.ticker_symbol or 'none'}) "
+                f"does not appear on the fetched pages; not applied"
+            ),
+        }
+    old_ticker = company.ticker_symbol
+    company.ticker_symbol = ticker
+    company.save(update_fields=['ticker_symbol'])
+    return f'Fixed ticker: {old_ticker} -> {ticker}', None
 
 
 def verify_onboarded_company(company_id: int) -> Dict:
@@ -808,7 +1333,9 @@ VERIFICATION TASK:
    - Look in BOTH the homepage AND the projects page content for project names
    - If you find ANY projects on the website that are NOT in the saved data, you MUST add them to "missing_projects"
    - IMPORTANT: If projects_count is 0 and you find projects on the website, ALL those projects should go in "missing_projects"
-   - Extract project names like "La Plata", "Keno Silver", "Black Pine", etc.
+   - Extract project names like "La Plata", "Keno Silver", "Black Pine", etc., written exactly as the website writes them
+   - A saved project spelled differently on the website (with or without "Project"/"Property", a metal name, a location, or different capitalisation) is NOT missing - do not list it
+   - Do not list regions, districts, groups of projects ("Nevada Gold Projects"), drill targets or zones
 
 3. Check if TICKER/EXCHANGE is correct by looking at the website header (often shows "TSX-V: XXX" or "TSX: XXX").
    IMPORTANT: Canadian companies often have BOTH TSX and NYSE/OTC tickers. Always use the PRIMARY TSX/TSX-V ticker, not the US secondary ticker.
@@ -841,8 +1368,6 @@ IMPORTANT: If saved projects count is 0 but you find projects on the website, pu
         result_text = response.content[0].text.strip()
 
         # Parse JSON - extract the JSON object even if there's extra text
-        import re
-
         # Find the first complete JSON object (handles nested braces)
         def extract_json(text):
             start = text.find('{')
@@ -891,42 +1416,30 @@ IMPORTANT: If saved projects count is 0 but you find projects on the website, pu
             fixes_applied.append('Added missing description')
             logger.info(f"[VERIFICATION] Auto-fixed: Added description for {company.name}")
 
-        # Add missing projects (use get_or_create to prevent TOCTOU race condition)
-        missing_projects = verification.get('missing_projects', [])
-        for entry in missing_projects[:5]:  # Limit to 5 auto-adds
-            # The prompt asks for {name, country, province_state} objects;
-            # older responses (and a model ignoring the shape) give bare strings.
-            if isinstance(entry, dict):
-                project_name = (entry.get('name') or '').strip()
-                project_country = (entry.get('country') or '').strip()[:100]
-                project_province = (entry.get('province_state') or '').strip()[:100]
-            else:
-                project_name = str(entry or '').strip()
-                project_country = project_province = ''
-            if project_name and len(project_name) > 2:
-                # Use get_or_create to avoid race condition between exists() and create()
-                project, created = Project.objects.get_or_create(
-                    company=company,
-                    name__iexact=project_name,
-                    defaults={
-                        'name': project_name,
-                        'project_stage': 'exploration',
-                        'country': project_country,
-                        'province_state': project_province,
-                    }
-                )
-                if created:
-                    fixes_applied.append(f'Added project: {project_name}')
-                    logger.info(f"[VERIFICATION] Auto-fixed: Added project '{project_name}' for {company.name}")
+        # Add missing projects -- only names that pass the save-time filters
+        # and actually appear in the fetched page text; the rest are logged
+        # as issues for a human to look at.
+        if not isinstance(verification.get('issues'), list):
+            verification['issues'] = []
+        page_text = ' '.join(t for t in (website_content, projects_content) if t)
+        added, skipped = _auto_add_missing_projects(
+            company, verification.get('missing_projects') or [], page_text,
+        )
+        fixes_applied.extend(added)
+        verification['issues'].extend(skipped)
+        for fix in added:
+            logger.info(f"[VERIFICATION] Auto-fixed: {fix} for {company.name}")
 
         # Fix ticker if suggested and different (only if not already fixed by TradingView extraction)
-        suggested_ticker = verification.get('suggested_ticker')
-        if suggested_ticker and suggested_ticker != current_data['ticker'] and not extracted_ticker:
-            old_ticker = company.ticker_symbol
-            company.ticker_symbol = suggested_ticker
-            company.save(update_fields=['ticker_symbol'])
-            fixes_applied.append(f'Fixed ticker: {old_ticker} -> {suggested_ticker}')
-            logger.info(f"[VERIFICATION] Auto-fixed: Ticker {old_ticker} -> {suggested_ticker} for {company.name}")
+        if not extracted_ticker:
+            fix, issue = _apply_suggested_ticker(
+                company, verification.get('suggested_ticker'), page_text,
+            )
+            if fix:
+                fixes_applied.append(fix)
+                logger.info(f"[VERIFICATION] Auto-fixed: {fix} for {company.name}")
+            if issue:
+                verification['issues'].append(issue)
 
         # Trigger news scrape if no news captured
         if current_data['news_count'] == 0:

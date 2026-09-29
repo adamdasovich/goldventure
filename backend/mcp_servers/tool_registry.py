@@ -17,10 +17,6 @@ from functools import lru_cache
 from dataclasses import dataclass
 from enum import Enum
 
-# Report-type acronyms, boundary-matched. See the DOCUMENTS trigger in
-# get_recommended_tools for why these cannot live in the substring list.
-_re_report_acronyms = re.compile(r'(?<![a-z0-9])(pea|pfs|dfs|mre)(?![a-z0-9])')
-
 
 class ToolCategory(Enum):
     """Categories for grouping related tools"""
@@ -163,31 +159,26 @@ class ToolRegistry:
             "Get aggregate financing statistics and trends",
             ["analytics", "trends", "statistics", "financing", "aggregate"])
 
-        # Real-time market tools
-        self._register_metadata("alphavantage_get_quote", ToolCategory.MARKET,
-            "Get real-time stock quote for any ticker",
-            ["quote", "real-time", "price", "live", "current"])
+        # No alphavantage_* tools here, deliberately. get_quote and get_daily
+        # write MarketData rows (update_or_create, source 'Alpha Vantage') for
+        # whichever company matches the bare ticker, and Alpha Vantage answers
+        # an unsuffixed TSXV/CSE ticker with any US listing sharing the symbol
+        # (see stock_price_scraper.py). With every tool on every message, any
+        # price question could write a US price into a Canadian company's
+        # public record and spend the non-rotatable Alpha Vantage quota that
+        # fetch_stock_prices_task falls back on. financial_get_market_data
+        # answers price questions from the stored daily prices. Unregistered,
+        # is_chat_tool() refuses them in both clients too.
 
-        self._register_metadata("alphavantage_get_intraday", ToolCategory.MARKET,
-            "Get intraday price data (1min to 60min intervals)",
-            ["intraday", "minute", "hourly", "price", "historical"])
-
-        self._register_metadata("alphavantage_get_daily", ToolCategory.MARKET,
-            "Get daily historical price data",
-            ["daily", "historical", "price", "chart", "history"])
-
-        # Document tools
-        self._register_metadata("document_process_ni43101_hybrid", ToolCategory.DOCUMENTS,
-            "Process NI 43-101 technical reports",
-            ["document", "NI 43-101", "report", "process", "extract", "technical"])
-
-        self._register_metadata("document_extract_resource_tables", ToolCategory.DOCUMENTS,
-            "Extract resource tables from documents",
-            ["table", "extract", "resources", "document"])
-
-        self._register_metadata("document_extract_economics_hybrid", ToolCategory.DOCUMENTS,
-            "Extract economic data (NPV, IRR, capex, opex)",
-            ["economics", "NPV", "IRR", "capex", "opex", "extract"])
+        # No document_* processing tools here, deliberately. Registering
+        # document_process_ni43101_hybrid / document_extract_* put them in
+        # front of any signed-in user: "reported" in the drill-results starter
+        # question matched the old 'report' keyword, and one call downloaded a
+        # PDF and ran Docling inside the gunicorn worker (CPU processing is
+        # forbidden; the droplet's memory ceiling took the API down on
+        # 2026-09-14) and created Projects with gold/exploration defaults.
+        # Reports are processed by the GPU pipeline via DocumentProcessingJob.
+        # Only tools registered here can be offered to or executed by chat.
 
         # NI 43-101 report database-access tools
         self._register_metadata("reports_vector_search", ToolCategory.DOCUMENTS,
@@ -617,105 +608,39 @@ class ToolRegistry:
 
         return tools
 
-    def get_recommended_tools(self, user_query: str) -> List[str]:
+    def is_chat_tool(self, tool_name: str) -> bool:
+        """Whether chat may offer or execute this tool: registered here, full stop.
+
+        The executors route by name prefix (server_for), so without this gate
+        any name a server answers to (document_process_ni43101_hybrid,
+        process_company_news) would run if a tool_use block ever named it.
         """
-        Analyze user query and recommend which tool categories to load.
+        return tool_name in self._tool_metadata
 
-        This helps the ClaudeClient decide which tools to include in the context.
+    def get_chat_tools(self) -> List[Dict]:
+        """Every registered tool's full schema, sorted by name.
+
+        Replaces the per-message keyword router (get_recommended_tools). It
+        chose categories by substring match on the latest message only, and
+        missed whole capabilities: no keyword reached the insider tools, 4 of
+        the 6 company-chatbot starter chips missed the tool they advertise,
+        only 28 of 49 questions preloaded the tool they needed, and 4 of 7
+        follow-ups were misrouted because only the latest message was read.
+        Its substring traps misfired too: 'report' fired on
+        'reported', 'term' on 'Aftermath'. The misses cost extra discovery
+        rounds (four of them, 49s, on 2026-09-15) or a wrong "no data" answer.
+
+        All ~50 tools are ~9k input tokens, which at ~4 assistant messages a
+        day is cents a month. A fixed, sorted list also keeps the tools block
+        byte-identical across messages; tools render first in the prompt, so
+        the old per-message set changed the cache prefix on every category
+        change and lost the cache read.
         """
-        query_lower = user_query.lower()
-        recommended_categories = set()
-
-        # Mining-related keywords
-        if any(kw in query_lower for kw in ["company", "companies", "project", "resource",
-                                            "gold", "silver", "copper", "mine", "mining",
-                                            "ounces", "tonnes", "grade"]):
-            recommended_categories.add(ToolCategory.MINING)
-
-        # Financial keywords
-        if any(kw in query_lower for kw in ["price", "stock", "market cap", "financing",
-                                            "investor", "capital", "shares", "valuation",
-                                            "trading", "volume"]):
-            recommended_categories.add(ToolCategory.FINANCIAL)
-
-        # Real-time market keywords
-        if any(kw in query_lower for kw in ["quote", "real-time", "live", "intraday",
-                                            "current price", "today's price"]):
-            recommended_categories.add(ToolCategory.MARKET)
-
-        # Document keywords.
-        #
-        # "43-101" without the "ni " prefix, plus the report-type vocabulary
-        # users actually type. "Give me the highlights of Nobel Resources
-        # latest 43-101" matched nothing in the original list — the query was
-        # answered with MINING + NEWS tools only, and the assistant reported
-        # that no technical report existed the morning after one was ingested.
-        # The report tools were reachable the whole time; the model was never
-        # handed them and had no reason to go looking.
-        if any(kw in query_lower for kw in ["document", "report", "ni 43-101", "technical",
-                                            "technical report",
-                                            "extract", "process", "pdf",
-                                            "43-101", "43 101", "feasibility",
-                                            "resource estimate", "mineral reserve",
-                                            "scoping study",
-                                            "preliminary economic assessment",
-                                            "economic assessment"]):
-            recommended_categories.add(ToolCategory.DOCUMENTS)
-        # Report-type acronyms need word boundaries, not substring matching:
-        # bare 'pea' in a substring check fires on 'appear' and 'peak', 'mre'
-        # on 'more' — the same trap the flag-detection keywords hit before
-        # moving to boundary regexes. A user who says "the latest PEA" gets
-        # the document tools; one asking where the market appears to peak
-        # does not.
-        if _re_report_acronyms.search(query_lower):
-            recommended_categories.add(ToolCategory.DOCUMENTS)
-
-        # Search/RAG keywords
-        if any(kw in query_lower for kw in ["search", "find", "look for", "drilling",
-                                            "metallurgy", "geology", "infrastructure"]):
-            recommended_categories.add(ToolCategory.SEARCH)
-
-        # News keywords
-        # "drill", "intercept", "reported", "this week" and the rest were
-        # missing: "which gold companies reported drill results this week"
-        # preloaded MINING only, so the model had to discover the news tools
-        # in extra round trips (four of them, 49s, on 2026-09-15).
-        if any(kw in query_lower for kw in ["news", "release", "announcement", "announce",
-                                            "press", "latest", "recent", "drill",
-                                            "intercept", "reported", "this week",
-                                            "last week", "today", "yesterday",
-                                            "update", "what's new", "whats new"]):
-            recommended_categories.add(ToolCategory.NEWS)
-
-        # Glossary keywords
-        if any(kw in query_lower for kw in ["what is", "define", "definition", "glossary",
-                                            "term", "meaning", "explain", "ni 43-101",
-                                            "indicated resource", "feasibility"]):
-            recommended_categories.add(ToolCategory.GLOSSARY)
-
-        # Guide keywords: conceptual / how-to phrasing, plus the topics the
-        # guides actually cover. Overlaps the glossary list on purpose — a
-        # "what is a warrant" question wants the one-line definition AND the
-        # guide that explains how to value it.
-        if any(kw in query_lower for kw in ["how do i", "how to", "how does", "how should",
-                                            "explain", "explained", "understand",
-                                            "interpret", "guide", "beginner", "learn",
-                                            "what does", "what is", "what are", "mean",
-                                            "good or bad", "is it good", "worth",
-                                            "read a", "read an", "evaluate", "assess",
-                                            "warrant", "flow-through", "flow through",
-                                            "private placement", "subscription agreement",
-                                            "g/t", "grade", "drill result", "intercept",
-                                            "inferred", "indicated", "measured",
-                                            "tsxv", "venture exchange", "uranium",
-                                            "critical mineral", "newsletter", "43-101"]):
-            recommended_categories.add(ToolCategory.GUIDES)
-
-        # If no specific categories detected, return common ones
-        if not recommended_categories:
-            recommended_categories = {ToolCategory.MINING, ToolCategory.FINANCIAL}
-
-        return list(recommended_categories)
+        return [
+            schema for schema in (
+                self.get_tool_schema(name) for name in sorted(self._tool_metadata)
+            ) if schema
+        ]
 
 
 # Singleton instance

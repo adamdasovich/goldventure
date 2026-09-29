@@ -108,7 +108,17 @@ export const FACETS: Record<string, FacetConfig> = {
   "rare-earths": {
     slug: "rare-earths",
     label: "Rare Earths",
-    query: ["rare earths", "rare earth", "rare earth elements", "ree", "treo"],
+    // "rare_earths" is the Project model's own key — what the editor and the
+    // /companies filter write. Without it, normalising the 8 legacy "ree" rows
+    // would empty this page.
+    query: [
+      "rare_earths",
+      "rare earths",
+      "rare earth",
+      "rare earth elements",
+      "ree",
+      "treo",
+    ],
     h1: "Rare Earth Mining Companies & Junior REE Stocks",
     intro: [
       "Rare earth element (REE) juniors are strategically important because a handful of magnet metals — neodymium, praseodymium, dysprosium, terbium — are essential to EV motors, wind turbines, and defense systems, yet processing is heavily concentrated in China. Western supply-chain independence is the core investment thesis.",
@@ -137,6 +147,7 @@ export const CRITICAL: FacetConfig = {
     "nickel",
     "cobalt",
     "graphite",
+    "rare_earths",
     "rare earths",
     "rare earth",
     "rare earth elements",

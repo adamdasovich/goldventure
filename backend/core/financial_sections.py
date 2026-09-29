@@ -33,12 +33,40 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 # Statement headings. Order matters where patterns overlap.
 _FS_PATTERNS: List[Tuple[str, re.Pattern]] = [
     ('auditor_report', re.compile(
-        r"independent\s+auditors?'?s?\s+report|report\s+of\s+independent\s+registered|"
-        r"notice\s+of\s+no\s+auditor\s+review|auditors?'?s?\s+report\s+to|"
-        r"management'?s\s+responsibility\s+for\s+financial\s+reporting",
+        r"independent\s+auditors?['’]?s?\s+report|report\s+of\s+independent\s+registered|"
+        r"notice\s+of\s+no\s+auditor\s+review|auditors?['’]?s?\s+report\s+to|"
+        r"management['’]?s\s+responsibility\s+for\s+financial\s+reporting",
         re.IGNORECASE)),
+    # The CAS 700/570/701/720 sub-headings belong to the auditor's report.
+    # Docling often sets the report's own title as a page header that lands
+    # after them (Tier One 5896: Opinion, Basis for Opinion, Material
+    # Uncertainty, Key Audit Matters, then 'INDEPENDENT AUDITOR'S REPORT'),
+    # so on their own they fell to MD&A vocabulary — 'Material Uncertainty
+    # Related to Going Concern' became mda_liquidity in all 26 filings that
+    # carry it, and the weekly report, which reads the going-concern
+    # paragraph from auditor_report ranges, published no material
+    # uncertainty for 10 of 678 filings that have one. Not inside an MD&A
+    # (classify_heading's in_mda), where a going-concern heading is the
+    # MD&A's own liquidity discussion.
+    ('auditor_report', re.compile(
+        r"^(?:our\s+|qualified\s+|adverse\s+|unqualified\s+)?opinions?$|^disclaimer\s+of\s+opinion$|"
+        r"basis\s+for\s+(?:qualified\s+|adverse\s+)?opinion|basis\s+for\s+disclaimer|"
+        r"material\s+uncertaint(?:y|ies)\s+(?:related|relating)\s+to\s+(?:the\s+)?going\s+concern|"
+        r"key\s+audit\s+matters?|emphasis\s+of\s+matters?|what\s+we\s+have\s+audited|"
+        r"information\s+other\s+than\s+the\s+(?:consolidated\s+)?financial\s+statements|"
+        r"responsibilities\s+of\s+management\s+and\s+those\s+charged\s+with\s+governance|"
+        r"auditors?['’]?s?\s+responsibilit(?:y|ies)\s+for\s+the\s+audit|"
+        r"report\s+on\s+the\s+audit\s+of\s+the\s+(?:consolidated\s+)?financial",
+        re.IGNORECASE)),
+    # 'Off-Balance Sheet Arrangements' is an MD&A section (NI 51-102F1 1.8).
+    # Matched as a balance sheet it put 234 MD&A ranges into the statements
+    # regime and let misfiled MD&As (Freegold 1272, Nuvau 1407) pass the
+    # statements audit. The dash class takes the typeset hyphens and dashes
+    # (U+2010-U+2014) too: 'Off–Balance Sheet' with an en dash still read
+    # as a balance sheet when only the ASCII hyphen was excluded.
     ('balance_sheet', re.compile(
-        r'statements?\s+of\s+financial\s+position|balance\s+sheets?', re.IGNORECASE)),
+        r'statements?\s+of\s+financial\s+position|(?<!off[-‐-—\s])balance\s+sheets?',
+        re.IGNORECASE)),
     ('cash_flow', re.compile(r'statements?\s+of\s+cash\s+flows?', re.IGNORECASE)),
     ('equity_changes', re.compile(
         r"statements?\s+of\s+changes\s+in\s+(?:shareholders'?|stockholders'?|"
@@ -57,19 +85,65 @@ _FS_PATTERNS: List[Tuple[str, re.Pattern]] = [
         r'notes\s+to\s+(?:the\s+)?(?:consolidated\s+)?(?:financial\s+)?statements',
         re.IGNORECASE)),
 ]
+_CAS_SUBHEADINGS = _FS_PATTERNS[1][1]
 
+# French statement titles. Wallbridge files its statements in both
+# languages and the English-only patterns found no statement in the French
+# ones, so the finalize audit rejected three real filings (6181, 6185,
+# 6189). Up to four adjectives sit between the noun and its subject:
+# 'États consolidés intermédiaires résumés de la situation financière'.
+# Held to a title's shape (see _title_prefix_ok): French prose names the
+# statements too — 'une comparaison des principaux éléments de l'état de la
+# situation financière' in Wallbridge's own MD&A.
+_FR_GAP = r"\s+(?:[\w'’]+\s+){0,4}?"
+_FS_PATTERNS_FR: List[Tuple[str, re.Pattern]] = [
+    ('auditor_report', re.compile(
+        r"rapport\s+de(?:s|\s+l['’])\s*auditeurs?\s+ind[ée]pendants?", re.IGNORECASE)),
+    ('balance_sheet', re.compile(
+        r'[ée]tats?' + _FR_GAP + r'de\s+la\s+situation\s+financi[èe]re|(?<![a-z])bilans?(?![a-z])',
+        re.IGNORECASE)),
+    ('cash_flow', re.compile(
+        r'(?:[ée]tats?|tableaux?)' + _FR_GAP + r'des\s+flux\s+de\s+tr[ée]sorerie', re.IGNORECASE)),
+    ('equity_changes', re.compile(
+        r"[ée]tats?" + _FR_GAP + r"(?:des\s+variations|de\s+l['’][ée]volution)\s+des\s+capitaux\s+propres",
+        re.IGNORECASE)),
+    ('income_statement', re.compile(
+        r'[ée]tats?' + _FR_GAP + r'(?:du\s+r[ée]sultat|des\s+r[ée]sultats|de\s+la\s+perte|des\s+pertes)',
+        re.IGNORECASE)),
+    ('notes', re.compile(
+        r'notes\s+(?:compl[ée]mentaires\s+|annexes\s+|aff[ée]rentes\s+)?aux\s+[ée]tats\s+financiers',
+        re.IGNORECASE)),
+]
+
+# 'rapport de gestion' is the French MD&A (Wallbridge files both languages).
+# The possessive is optional: Cassiar and Surge title theirs 'Management
+# Discussion and Analysis'. Docling escapes the ampersand ('MD&amp;A',
+# Talisker 5890).
 _MDA_INTRO = re.compile(
-    r"management'?s\s+discussion\s+(?:and|&)\s+analysis|(?<![a-z])md\s*&\s*a(?![a-z])",
+    r"management(?:['’]?s)?\s+discussion\s+(?:and|&(?:amp;)?)\s+analysis|"
+    r"(?<![a-z])md\s*&(?:amp;)?\s*a(?![a-z])|"
+    r"rapport\s+de\s+gestion",
     re.IGNORECASE,
 )
 
 # MD&A section titles, tested against a heading line. Specific before general.
 _MDA_PATTERNS: List[Tuple[str, re.Pattern]] = [
+    # A title that ends in 'risk(s)' is a risk section whatever it opens
+    # with: 'Exploration and Mining Risks' (Nuvau 1407) read as exploration,
+    # 'Liquidity Risk' as liquidity — 142-163 ranges a mda_risks search missed.
+    ('mda_risks', re.compile(r'(?<![a-z])risks?$', re.IGNORECASE)),
     ('mda_related_party', re.compile(r'related\s+part(?:y|ies)', re.IGNORECASE)),
     ('mda_share_data', re.compile(
         r'outstanding\s+share\s+data|share\s+(?:capital|data)|securities\s+outstanding|'
         r'capital\s+stock|shares?\s+outstanding|disclosure\s+of\s+outstanding|'
-        r'outstanding\s+(?:securities|shares|equity)',
+        r'outstanding\s+(?:securities|shares|equity)|'
+        # Share-based plans are share data, not outlook: a bare 'plans?' in
+        # mda_outlook filed 'Stock Option Plan' and 'Shareholder Rights Plan'
+        # there (15 ranges).
+        r'(?:stock|share)\s+options?(?:\s+plans?)?|(?:restricted|performance|deferred)\s+share\s+units?|'
+        r'(?:equity|share|long[-\s]term|omnibus)\s+(?:equity\s+)?(?:based\s+)?(?:incentive|compensation)\s+plans?|'
+        r'omnibus\s+(?:equity\s+)?plans?|(?:shareholders?[\'’]?|share)\s+rights\s+plans?|'
+        r'incentive\s+(?:stock\s+|share\s+)?(?:option\s+)?plans?',
         re.IGNORECASE)),
     ('mda_liquidity', re.compile(
         r'liquidity|capital\s+resources|going\s+concern|financial\s+condition|'
@@ -90,9 +164,12 @@ _MDA_PATTERNS: List[Tuple[str, re.Pattern]] = [
         r'financial\s+instruments?(?:\s+and\s+(?:other\s+)?(?:risk|instruments))?|'
         r'risks?\s+(?:related|relating)\s+to',
         re.IGNORECASE)),
+    # 'plan' only in its outlook senses: a bare 'plans?' matched 42 headings
+    # such as 'Plan View' and 'Plan of Arrangement'.
     ('mda_outlook', re.compile(
-        r'outlook|subsequent\s+events?|(?<![a-z])plans?(?:\s+for|\s+and)?(?![a-z])|'
-        r'proposed\s+transactions?|future\s+(?:plans|outlook|developments)|'
+        r'outlook|subsequent\s+events?|(?<![a-z])plans?\s+(?:for|and\s+(?:outlook|objectives|milestones))|'
+        r'(?:future|business|work|operating|development)\s+plans?|plan\s+of\s+operations?|'
+        r'^(?:our\s+)?plans$|proposed\s+transactions?|future\s+(?:outlook|developments)|'
         r'events\s+after\s+the\s+reporting',
         re.IGNORECASE)),
     ('mda_highlights', re.compile(
@@ -115,7 +192,7 @@ _MDA_PATTERNS: List[Tuple[str, re.Pattern]] = [
         r'date\s+of\s+report|scope\s+of\s+(?:the\s+)?(?:analysis|report)',
         re.IGNORECASE)),
     ('mda_other', re.compile(
-        r'off-?balance|critical\s+accounting|accounting\s+(?:policies|estimates|standards|'
+        r'off[-‐-—\s]?balance|critical\s+accounting|accounting\s+(?:policies|estimates|standards|'
         r'pronouncements)|changes\s+in\s+accounting|forward[-\s]looking|cautionary|'
         r'internal\s+controls?|disclosure\s+controls|qualified\s+person|'
         r'additional\s+information|approval|other\s+information|commitments|contingenc|'
@@ -152,7 +229,11 @@ _STATEMENT_ROW_MARKERS: List[Tuple[str, re.Pattern]] = [
         r'total\s+assets|total\s+liabilities|total\s+(?:current\s+)?(?:assets|liabilities)|'
         r'current\s+assets|current\s+liabilities|non-?current\s+(?:assets|liabilities)|'
         r"total\s+(?:shareholders'?|stockholders'?)?\s*(?:equity|deficiency)|"
-        r'total\s+liabilities\s+and',
+        r'total\s+liabilities\s+and|'
+        # The block captions alone, as a whole cell: North Arrow 4674 prints
+        # 'ASSETS' / 'LIABILITIES' and no 'total' or 'current assets' row.
+        r"(?<=\|)\s*(?:assets|liabilities)\s*:?\s*(?=\|)|"
+        r"liabilities\s+and\s+(?:shareholders['’]?\s+|stockholders['’]?\s+)?(?:equity|deficiency|deficit)",
         re.IGNORECASE)),
     ('income_statement', re.compile(
         r'net\s+(?:loss|income)(?:\s+and\s+comprehensive)?|(?:loss|income)\s+per\s+share|'
@@ -178,18 +259,46 @@ def statement_from_table(text: str) -> Optional[str]:
     statement, and the notes are never consulted (the caller keeps this out
     of the notes regime).
     """
-    rows = [l for l in (text or '').split('\n') if l.lstrip().startswith('|')]
-    if len(rows) < 3:
+    scores = _table_scores(text)
+    if not scores:
         return None
-    joined = '\n'.join(rows).lower()
-    scores = []
-    for section_type, pattern in _STATEMENT_ROW_MARKERS:
-        hits = {m.group(0).lower() for m in pattern.finditer(joined)}
-        scores.append((len(hits), section_type))
-    scores.sort(reverse=True)
-    best, runner = scores[0], scores[1]
+    ranked = sorted(((n, t) for t, n in scores.items()), reverse=True)
+    best, runner = ranked[0], ranked[1]
     if best[0] >= 2 and best[0] > runner[0]:
         return best[1]
+    return None
+
+
+def _table_scores(text: str) -> Dict[str, int]:
+    """Distinct marker hits per statement over a chunk's table rows; {} under three rows."""
+    rows = [l for l in (text or '').split('\n') if l.lstrip().startswith('|')]
+    if len(rows) < 3:
+        return {}
+    joined = '\n'.join(rows).lower()
+    return {
+        section_type: len({re.sub(r'[\s:]+', ' ', m.group(0)).strip()
+                           for m in pattern.finditer(joined)})
+        for section_type, pattern in _STATEMENT_ROW_MARKERS
+    }
+
+
+def table_overrules_heading(text: str, heading_type: str) -> Optional[str]:
+    """
+    The statement a chunk's rows unambiguously are when a statement heading
+    opens the chunk and names another one, or None.
+
+    Docling sometimes hangs the next page's title over a table whose own
+    title was an image: Tier One 5896 chunk 15 opens 'Consolidated
+    Statements of Loss' over a balance sheet (7 balance-sheet markers, 1
+    income), so the filing had no balance-sheet range and the weekly report
+    printed dashes for its cash. Three distinct hits against at most one for
+    the heading's own statement is the bar; anything closer keeps the heading.
+    """
+    scores = _table_scores(text)
+    winner = statement_from_table(text) if scores else None
+    if (winner and winner != heading_type and scores[winner] >= 3
+            and scores.get(heading_type, 0) <= 1):
+        return winner
     return None
 # Markdown heading line, or an inline '## heading' marker left by the old
 # newline-collapsing chunker.
@@ -231,8 +340,52 @@ def _heading_shaped(line: str) -> bool:
 
 FS_TYPES = frozenset(t for t, _ in _FS_PATTERNS)
 
+_STATEMENT_FOOTER = re.compile(
+    r'^(?:see\s+(?:the\s+)?(?:accompanying\s+)?|the\s+accompanying\s+)notes', re.IGNORECASE)
+# Markdown and typographic bullets, and U+F0B7 — the Symbol-font bullet
+# Docling passes through from Word-made PDFs ('-  the consolidated ...').
+_LIST_ITEM = re.compile(r'^(?:[-*•·▪]\s|)')
+_TITLE_CONNECTORS = frozenset({'the', 'and', 'of', 'for', 'a', 'an', 'to', 'on', 'its',
+                               'de', 'du', 'des', 'la', 'le', 'les', 'et'})
 
-def classify_heading(heading: str, in_statements: bool = False) -> Optional[Tuple[str, str]]:
+
+def _title_prefix_ok(h: str, start: int) -> bool:
+    """
+    Before a title a heading carries only a company name or a form number,
+    in title or upper case; a lower-case word ('comprises', 'included in',
+    'une comparaison') means a sentence that names the title.
+    """
+    return not any(w[0].islower() and w.lower() not in _TITLE_CONNECTORS
+                   for w in re.findall(r"[^\W\d_][\w'’]*", h[:start]))
+
+
+def is_mda_title(heading: str) -> bool:
+    """
+    True for a line that is the MD&A's own title ('Management's Discussion
+    and Analysis', a running page header naming it), not prose that names
+    it. The auditor's CAS 720 paragraph — 'Management is responsible for
+    the other information. The other information comprises Management's
+    Discussion and Analysis' — was read as the title and made 44 ranges of
+    pure statements (Aston Bay 1, Eminent 3019) look like combined filings.
+    Same shape rules as a statement title: early in the line, and no
+    closing period unless it is a markdown heading.
+    """
+    if not heading:
+        return False
+    is_md_heading = heading.lstrip().startswith('#')
+    h = re.sub(r'\s+', ' ', heading).strip(' \t:|-–—#*')
+    if not h or len(h) > MAX_HEADING_LEN or _LIST_ITEM.match(heading.lstrip()):
+        return False
+    m = _MDA_INTRO.search(h.lower())
+    if not m or not _title_prefix_ok(h, m.start()):
+        return False
+    if is_md_heading:
+        return True
+    return m.start() <= 70 and not h.endswith('.')
+
+
+def classify_heading(heading: str, in_statements: bool = False,
+                     in_mda: bool = False, in_notes: bool = False) -> Optional[Tuple[str, str]]:
     """
     (section_type, cleaned_heading) for a heading line, or None.
 
@@ -240,7 +393,11 @@ def classify_heading(heading: str, in_statements: bool = False) -> Optional[Tupl
     statements regime (the current section is a statement or the notes),
     only another statement heading, an MD&A title or a numbered note title
     changes section: a balance-sheet line item 'Cash' or a note titled
-    'Exploration and evaluation assets' must not read as MD&A.
+    'Exploration and evaluation assets' must not read as MD&A. Inside an
+    MD&A (in_mda) or the notes (in_notes) the auditor's CAS sub-headings
+    are not looked for: a note's own 'Material uncertainty related to going
+    concern' or a bare 'Opinion' line would reopen the auditor's report
+    after the statements. The report's own title still opens it there.
     """
     if not heading:
         return None
@@ -250,9 +407,21 @@ def classify_heading(heading: str, in_statements: bool = False) -> Optional[Tupl
     low = h.lower()
 
     is_md_heading = heading.lstrip().startswith('#')
+    # The footer under every statement page ('See accompanying notes to the
+    # financial statements') names the notes but opens nothing; read as a
+    # notes heading it switched off the table-row fallback for the next page.
+    if _STATEMENT_FOOTER.match(low):
+        return None
+    # A list item is not a title. The auditor's 'What we have audited' lists
+    # every statement ('- the consolidated statements of cash flows for each
+    # of the years ended ...'), which flipped Axo 2319's report into the
+    # statements and hid its going-concern paragraph there.
+    is_list_item = bool(_LIST_ITEM.match(heading.lstrip()))
     for section_type, pattern in _FS_PATTERNS:
+        if (in_mda or in_notes) and pattern is _CAS_SUBHEADINGS:
+            continue
         m = pattern.search(low)
-        if not m:
+        if not m or is_list_item:
             continue
         # A statement title is a heading or opens the line; prose that
         # mentions a statement ('...were recognized on the Statement of
@@ -262,7 +431,12 @@ def classify_heading(heading: str, in_statements: bool = False) -> Optional[Tupl
         if m.start() > 70 and not is_md_heading:
             continue
         return section_type, h
-    if _MDA_INTRO.search(low):
+    for section_type, pattern in _FS_PATTERNS_FR:
+        m = pattern.search(low)
+        if (m and not is_list_item and _title_prefix_ok(h, m.start())
+                and (is_md_heading or (not h.endswith('.') and m.start() <= 70))):
+            return section_type, h
+    if is_mda_title(heading):
         return 'mda_overview', h
     if in_statements:
         if _NOTE_HEADING.match(h):
@@ -292,6 +466,42 @@ def classify_heading(heading: str, in_statements: bool = False) -> Optional[Tupl
     return None
 
 
+_GOING_CONCERN_HEADING = re.compile(
+    r'material\s+uncertaint(?:y|ies)\s+(?:related|relating)\s+to\s+(?:the\s+)?going\s+concern',
+    re.IGNORECASE)
+
+
+def _same_section(verdict_type: str, line: str, live_type: Optional[str],
+                  overview_open: bool = True) -> bool:
+    """
+    True when a recognised heading continues the section in force rather
+    than opening one.
+
+    * Inside the MD&A, its title again is the running page header: 909
+      ranges in 141 filings were reopened as mda_overview that way (Quartz
+      Mountain 1423's results pages among them). Only once the MD&A has
+      had an overview (overview_open): one that opens with its
+      forward-looking statements and only then sets its title must still
+      start the overview at that title.
+    * Inside the auditor's report, its CAS sub-headings stay one range. The
+      weekly report reads the first three chunks of each auditor_report
+      range for 'material uncertainty' and 'going concern'; a range opened
+      at 'Auditor's Responsibilities for the Audit' would put CAS 570's
+      boilerplate ('whether a material uncertainty exists ... going
+      concern') in front of it and flag every audited filing. The
+      going-concern paragraph is the exception: its own range, so it is
+      always read.
+    """
+    live_type = live_type or ''
+    if (verdict_type == 'mda_overview' and live_type.startswith('mda_') and overview_open
+            and is_mda_title(line)):
+        return True
+    if (verdict_type == 'auditor_report' and live_type == 'auditor_report'
+            and not _GOING_CONCERN_HEADING.search(line)):
+        return True
+    return False
+
+
 def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
                     doc_kind: str = '') -> List[Dict]:
     """
@@ -308,9 +518,12 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
     current_heading = ''
     in_statements = False
     is_mda_doc = doc_kind.endswith('_mda')
+    # Whether the MD&A has had its overview yet (see _same_section).
+    overview_open = False
 
     def _open(section_type: str, heading: str, index: int):
-        nonlocal current_type, current_heading
+        nonlocal current_type, current_heading, overview_open
+        overview_open = overview_open or section_type == 'mda_overview'
         if ranges and ranges[-1]['section_type'] == section_type \
                 and ranges[-1]['heading'] == heading:
             ranges[-1]['last_chunk_index'] = index
@@ -327,16 +540,29 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
         text = text or ''
         # Headings that start a section within this chunk, in text order.
         found: List[Tuple[int, str, str]] = []
+        live_type = current_type
+        overview_open = overview_open or current_type == 'mda_overview'
         for offset, line in _candidate_lines(text):
-            verdict = classify_heading(line, in_statements=in_statements)
+            verdict = classify_heading(line, in_statements=in_statements,
+                                       in_mda=(live_type or '').startswith('mda_'),
+                                       in_notes=live_type == 'notes')
             if verdict:
+                if _same_section(verdict[0], line, live_type, overview_open):
+                    continue
                 found.append((offset, verdict[0], verdict[1]))
+                live_type = verdict[0]
+                overview_open = overview_open or verdict[0] == 'mda_overview'
                 in_statements = verdict[0] in FS_TYPES
 
         # section_title comes from the chunker's '##' line, so judge it as a
         # markdown heading: a long company-name prefix must not read as prose.
-        title_verdict = (classify_heading('## ' + section_title, in_statements=in_statements)
+        title_verdict = (classify_heading('## ' + section_title, in_statements=in_statements,
+                                          in_mda=(live_type or '').startswith('mda_'),
+                                          in_notes=live_type == 'notes')
                          if section_title else None)
+        if title_verdict and _same_section(title_verdict[0], '## ' + section_title, live_type,
+                                           overview_open):
+            title_verdict = None
 
         # A '(continued)' heading is the chunker repeating the heading it
         # split under, not a section starting here; whatever the previous
@@ -373,6 +599,7 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
         opens_with_heading = bool(found and found[0][0] <= early_cut
                                   and not opens_with_notice and not first_is_continued)
         in_mda = (chunk_type or '').startswith('mda_') or (current_type or '').startswith('mda_')
+        by_table = None
         if (not is_mda_doc and not in_mda and not opens_with_heading
                 and chunk_type != 'notes' and current_type != 'notes'):
             by_table = statement_from_table(text)
@@ -385,6 +612,21 @@ def classify_chunks(chunks: Sequence[Tuple[int, str, str]],
                 # genuine statement heading later in the chunk still counts.
                 found = found[1:] if opens_with_notice else found
                 title_verdict = None
+        elif (opens_with_heading and not is_mda_doc and not in_mda
+              and chunk_type in _STATEMENT_TYPES):
+            # A statement heading over another statement's table: the rows
+            # win when they are unambiguous (table_overrules_heading). The
+            # heading still governs what follows — it was the next page's.
+            by_rows = table_overrules_heading(text, chunk_type)
+            if by_rows:
+                chunk_type, chunk_heading = by_rows, f'{by_rows} (from table rows)'
+        if by_table and chunk_type == by_table:
+            # The rows make this chunk a statement, so an MD&A-looking line
+            # inside it is a cross-reference in the table ('Subsequent events
+            # - Note 21' in Heliostar 1206's balance sheet), not a section:
+            # followed, it made the next statements MD&A and switched the
+            # table fallback off for them.
+            found = [f for f in found if not f[1].startswith('mda_')]
         _open(chunk_type, chunk_heading, index)
 
         # A heading later in the chunk governs what follows.
@@ -419,27 +661,74 @@ _STATEMENT_ANY = re.compile(
 _IMAGE_MARKER = re.compile(r'<!--\s*image\s*-->', re.IGNORECASE)
 
 
+# The MD&A sections a news release or a transcript does not have. A
+# release clears 'two MD&A section types' on 'Qualified Person' plus an
+# overview or exploration heading; it has no results or liquidity section.
+_CORE_MDA_TYPES = frozenset({'mda_results', 'mda_liquidity', 'mda_share_data', 'mda_related_party'})
+_MAIN_STATEMENTS = frozenset({'balance_sheet', 'income_statement', 'cash_flow'})
+
+
+def _reads_as_mda(texts: Sequence[str], types: set) -> bool:
+    """An MD&A title set as a heading in the opening chunks, or two core MD&A sections."""
+    if len(types & _CORE_MDA_TYPES) >= 2:
+        return True
+    return any(is_mda_title(line) for text in texts[:12] for _, line in _candidate_lines(text or ''))
+
+
+def audit_document(doc_kind: str, texts: Sequence[str],
+                   ranges: Sequence[Dict]) -> Tuple[bool, str, str]:
+    """
+    (ok, reason, mismatch) for a processed financial document.
+
+    ok says whether the text is a financial filing at all; mismatch, when
+    not empty, says it is the other kind of filing than the catalogue row
+    claims. Evidence is headings and statement tables — the classifier's
+    ranges — never a phrase in prose: 'balance sheet' anywhere in the text
+    let transcripts and MD&As pass as statements, and the auditor's
+    sentence naming the MD&A let statements pass as an MD&A (Aston Bay 10).
+    A statements row whose text is an MD&A, or the reverse, is accepted and
+    flagged instead of rejected: 14-16 real MD&As are catalogued as
+    statements (Freegold 1272, Nuvau 1407, Tinka 6037), and they are the
+    filings, only mis-kinded.
+    """
+    joined = ' '.join(texts[:12])
+    meaningful = len(_IMAGE_MARKER.sub('', joined).strip())
+    if meaningful < 400:
+        return False, f'contains no searchable text ({meaningful} chars beyond image markers)', ''
+    types = {r['section_type'] for r in ranges}
+    if doc_kind in ('annual_fs', 'interim_fs'):
+        if types & _MAIN_STATEMENTS:
+            return True, 'statement headings present', ''
+        if _reads_as_mda(texts, types):
+            return True, 'reads as an MD&A', 'catalogued as financial statements, but the text is an MD&A'
+        return False, 'no balance sheet, income statement or cash-flow statement found', ''
+    if doc_kind in ('annual_mda', 'interim_mda'):
+        if _reads_as_mda(texts, types):
+            return True, 'MD&A headings present', ''
+        if types & _MAIN_STATEMENTS:
+            return True, 'reads as financial statements', \
+                'catalogued as an MD&A, but the text is financial statements'
+        return False, 'no MD&A title and fewer than two core MD&A sections found', ''
+    ok, reason = document_looks_financial(doc_kind, texts, ranges)
+    return ok, reason, ''
+
+
 def document_looks_financial(doc_kind: str, texts: Sequence[str],
                              ranges: Sequence[Dict]) -> Tuple[bool, str]:
     """
     Post-processing audit: does the extracted text read as the filing the
     link said it was? Mirrors the technical pipeline's morning audit, which
-    reverts announcement PDFs that slipped through the URL gates.
+    reverts announcement PDFs that slipped through the URL gates. See
+    audit_document for the statements and MD&A kinds.
     """
+    if doc_kind in ('annual_fs', 'interim_fs', 'annual_mda', 'interim_mda'):
+        ok, reason, _ = audit_document(doc_kind, texts, ranges)
+        return ok, reason
     joined = ' '.join(texts[:12])
     meaningful = len(_IMAGE_MARKER.sub('', joined).strip())
     if meaningful < 400:
         return False, f'contains no searchable text ({meaningful} chars beyond image markers)'
     types = {r['section_type'] for r in ranges}
-    if doc_kind in ('annual_fs', 'interim_fs'):
-        if types & {'balance_sheet', 'income_statement', 'cash_flow'} or _STATEMENT_ANY.search(joined):
-            return True, 'statement headings present'
-        return False, 'no balance sheet, income statement or cash-flow statement found'
-    if doc_kind in ('annual_mda', 'interim_mda'):
-        mda_types = {t for t in types if t.startswith('mda_')}
-        if _MDA_INTRO.search(joined) or len(mda_types) >= 2:
-            return True, 'MD&A headings present'
-        return False, "no MD&A title and fewer than two MD&A sections found"
     if doc_kind == 'annual_report':
         if _STATEMENT_ANY.search(' '.join(texts)) or _MDA_INTRO.search(' '.join(texts)) \
                 or {t for t in types if t.startswith('mda_')}:

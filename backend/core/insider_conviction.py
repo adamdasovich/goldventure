@@ -11,7 +11,8 @@ explained:
                    (0.5% of the float is the full ±30); when the float is
                    unknown, net Canadian dollars against C$500K
   executive   +15 / −10  the CEO or CFO (matched by name against the
-                   company record) bought / sold
+                   company record and the scraped team's CEO/CFO titles)
+                   bought / sold
   repeat      +10 / −5   an insider bought on two or more separate days /
                    sold on two or more
   cluster     +15  two or more insiders bought within ten days, ending in
@@ -100,34 +101,96 @@ def _surname_key(name: str) -> str:
 
 
 def _first_name(name: str) -> str:
-    """'Schultz, Blair' -> 'blair'; 'B. Schultz' -> 'b'; '' when absent."""
+    """'Schultz, Blair' -> 'blair'; 'B. Schultz' -> 'b'; '' when absent.
+
+    Punctuation is stripped from the token: SEDI's 'Johnson, Blayne, Barry'
+    gave 'blayne,', which then never equalled 'blayne'."""
     name = _clean_name(name)
     if not name:
         return ''
     if ',' in name:
-        rest = name.split(',', 1)[1].strip()
-        return rest.split()[0].rstrip('.') if rest else ''
+        rest = name.split(',', 1)[1].replace(',', ' ').strip()
+        return rest.split()[0].strip('.,') if rest else ''
     parts = name.split()
-    return parts[0].rstrip('.') if len(parts) > 1 else ''
+    return parts[0].strip('.,') if len(parts) > 1 else ''
+
+
+# The common English short forms, both ways. A website's 'Rob Smith' is
+# SEDI's 'Smith, Robert'.
+_NICKNAMES = {
+    'rob': 'robert', 'bob': 'robert', 'bobby': 'robert', 'robbie': 'robert',
+    'bill': 'william', 'will': 'william', 'billy': 'william',
+    'jim': 'james', 'jimmy': 'james', 'jamie': 'james',
+    'mike': 'michael', 'mick': 'michael', 'dave': 'david', 'tom': 'thomas',
+    'rick': 'richard', 'rich': 'richard', 'dick': 'richard', 'chris': 'christopher',
+    'dan': 'daniel', 'danny': 'daniel', 'doug': 'douglas', 'greg': 'gregory',
+    'jeff': 'jeffrey', 'joe': 'joseph', 'ken': 'kenneth', 'larry': 'lawrence',
+    'matt': 'matthew', 'pat': 'patrick', 'pete': 'peter', 'ron': 'ronald',
+    'steve': 'stephen', 'tony': 'anthony', 'andy': 'andrew', 'drew': 'andrew',
+    'alex': 'alexander', 'ed': 'edward', 'ted': 'edward', 'fred': 'frederick',
+    'sam': 'samuel', 'tim': 'timothy', 'nick': 'nicholas', 'ben': 'benjamin',
+    'charlie': 'charles', 'chuck': 'charles', 'don': 'donald', 'jon': 'jonathan',
+    'ray': 'raymond', 'gerry': 'gerald', 'jerry': 'gerald', 'phil': 'philip',
+    'stan': 'stanley', 'terry': 'terence', 'wally': 'walter', 'fran': 'francis',
+    'frank': 'francis', 'kate': 'katherine', 'cathy': 'catherine', 'liz': 'elizabeth',
+    'beth': 'elizabeth', 'sue': 'susan', 'jen': 'jennifer', 'jenny': 'jennifer',
+    'nate': 'nathan', 'zach': 'zachary', 'josh': 'joshua', 'jake': 'jacob',
+}
 
 
 def _first_names_agree(a: str, b: str) -> bool:
-    """Full first names must match; an initial on either side matches the
-    other's first letter; a missing first name matches anything."""
+    """Full first names must match, a short form matching its long form; an
+    initial on either side matches the other's first letter; a missing first
+    name matches anything."""
     if not a or not b:
         return True
     if len(a) == 1 or len(b) == 1:
         return a[0] == b[0]
-    return a == b
+    return _NICKNAMES.get(a, a) == _NICKNAMES.get(b, b)
 
 
-def _is_executive(insider_name: str, company) -> bool:
-    """The filer is the CEO or CFO named on the company record. SEDI does not
-    carry titles, so this is a surname + first-name match."""
+# CEO / CFO titles as scraped onto CompanyPerson. The role_type column is not
+# used: about 448 of 1,193 rows carry the wrong one (a whole team page gets the
+# page's type), while the title is the person's own.
+_EXEC_TITLE_RE = re.compile(
+    r'\b(?:c\.?e\.?o|c\.?f\.?o|chief\s+executive|chief\s+financial)\b', re.I)
+# A director's bio title often names a past role ('Director; former CEO of
+# Barrick'), which would credit that person's trades with the executive part.
+_PAST_TITLE_RE = re.compile(r'\b(?:former|formerly|past|previous|previously|retired|emeritus)\b|\bex-', re.I)
+
+
+def _executive_names(company) -> list:
+    """CEO/CFO names for a company: the two company fields, which were set on
+    only 4 and 2 of 368 companies (so 1 of 95 scores ever had a non-zero
+    executive part), plus every scraped team member whose title names the
+    role (CompanyPerson has a CEO title for 93 companies)."""
+    names = [n for n in (company.ceo_name, company.cfo_name) if n]
+    if getattr(company, 'pk', None):
+        from django.db.models import Q
+        from .models import CompanyPerson
+        # Coarse filter in SQL, the word-boundary test in Python (PostgreSQL
+        # reads \b as a backspace, not a word boundary).
+        candidates = (CompanyPerson.objects
+                      .filter(company=company)
+                      .filter(Q(title__icontains='ceo') | Q(title__icontains='cfo')
+                              | Q(title__icontains='c.e.o') | Q(title__icontains='c.f.o')
+                              | Q(title__icontains='chief'))
+                      .values_list('full_name', 'title'))
+        for full_name, title in candidates:
+            if full_name and _EXEC_TITLE_RE.search(title or '') and not _PAST_TITLE_RE.search(title or ''):
+                names.append(full_name)
+    return names
+
+
+def _is_executive(insider_name: str, company, executive_names=None) -> bool:
+    """The filer is the company's CEO or CFO. SEDI does not carry titles, so
+    this is a surname + first-name match against the executive names."""
     key, first = _surname_key(insider_name), _first_name(insider_name)
     if not key:
         return False
-    for exec_name in (company.ceo_name, company.cfo_name):
+    if executive_names is None:
+        executive_names = _executive_names(company)
+    for exec_name in executive_names:
         if exec_name and _surname_key(exec_name) == key and _first_names_agree(first, _first_name(exec_name)):
             return True
     return False
@@ -168,8 +231,9 @@ def compute_conviction(company, today=None) -> Optional[Dict]:
     parts['flow'] = int(round(float(max(Decimal(-1), min(Decimal(1), raw))) * 30))
 
     # executive
-    exec_buy = any(_is_executive(t.insider_name, company) for t in buys)
-    exec_sell = any(_is_executive(t.insider_name, company) for t in sells)
+    executives = _executive_names(company)
+    exec_buy = any(_is_executive(t.insider_name, company, executives) for t in buys)
+    exec_sell = any(_is_executive(t.insider_name, company, executives) for t in sells)
     parts['executive'] = (15 if exec_buy else 0) - (10 if exec_sell else 0)
     if exec_buy or exec_sell:
         notes['executive'] = ('CEO/CFO bought' if exec_buy else '') + (' and ' if exec_buy and exec_sell else '') + ('CEO/CFO sold' if exec_sell else '')

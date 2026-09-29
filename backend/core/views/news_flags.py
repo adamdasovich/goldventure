@@ -96,6 +96,135 @@ from django.db.models import Count, Q
 # NEWS RELEASE FINANCING FLAG VIEWS
 # =============================================================================
 
+# A flag for an earlier step of a round already on file (its announcement, an
+# upsize, a tranche) is not a false positive: the release WAS a financing. Until
+# 2026-09-28 the only way to clear one was to dismiss it, which wrote the title
+# to DismissedNewsURL; on 2026-09-26 alone 10 announcements, 7 upsizes and 2
+# tranche closings went that way. "Superseded" links the flag to its round
+# instead and writes no suppression row.
+ROUND_WINDOW_DAYS = 240   # a step may follow its round's announcement by this much (supersede_recorded_flags)
+ROUND_SLACK_DAYS = 21     # date slack either side, as supersede_recorded_flags allows for closings
+
+# Linking records nothing the release says. That is safe for a CLOSED round,
+# which already holds every earlier step (the rule supersede_recorded_flags
+# follows), and for the announcement of an open round, whose terms are fixed
+# once announced. An upsize, a tranche or the final closing of an OPEN round
+# changes it: linked here, Perseverance's 09-17 upsize to C$10M would leave
+# round #425 reading C$8,000,005, and a closing flag would leave the round open.
+OPEN_ROUND_STAGES = ('announcement',)
+
+
+def _open_round_refusal(financing, stage):
+    step = {
+        'upsize': 'this upsize', 'tranche_closing': 'this tranche',
+        'final_closing': 'this closing', 'other': 'this release',
+    }.get(stage, 'this unread release')
+    return (
+        f'Financing #{financing.id} is still open, and linking {step} would leave the round '
+        'unchanged. Record it through the upsize / tranche / close flow instead: '
+        'Create Financing for an upsize, + Add Closed Financing for a tranche or the closing.'
+    )
+
+
+def _as_decimal(value):
+    from decimal import Decimal, InvalidOperation
+    if value in (None, ''):
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _same_amount(a, b):
+    from decimal import Decimal
+    return a is not None and b is not None and abs(a - b) <= max(Decimal('1'), a * Decimal('0.02'))
+
+
+def match_round(flag):
+    """
+    The recorded round this flag's release is a step of.
+
+    Returns (financing or None, reason). A match needs exactly one candidate:
+    the company's non-deleted rounds announced up to ROUND_WINDOW_DAYS before
+    the release and still running on its date. The stage Claude read narrows
+    that further. An announcement (or an unread release, which may be one)
+    belongs only to a round announced within ROUND_SLACK_DAYS of it: a company
+    announcing a placement seven months after its last one has a new round,
+    and matching on company and date alone (the queue's old "select
+    superseded") folded such rounds together. Where an announcement or a
+    final closing carries an amount, the round's amount must agree too.
+    Any other step matches only a closed round (OPEN_ROUND_STAGES).
+    """
+    from datetime import timedelta
+    from core.models import Financing
+
+    release = flag.news_release
+    d0 = release.release_date
+    terms = flag.extracted_terms or {}
+    stage = terms.get('stage')
+    if stage == 'other':
+        return None, 'Claude read this release as not a step of a financing'
+    slack = timedelta(days=ROUND_SLACK_DAYS)
+    rounds = Financing.objects.filter(
+        company_id=release.company_id, is_deleted=False,
+        announced_date__gte=d0 - timedelta(days=ROUND_WINDOW_DAYS),
+        announced_date__lte=d0 + slack,
+    ).order_by('-announced_date')
+    candidates, open_rounds = [], []
+    for f in rounds:
+        if f.closing_date and f.closing_date < d0 - slack:
+            continue  # closed before this release came out
+        if stage in (None, 'announcement') and abs(f.announced_date - d0) > slack:
+            continue
+        if stage == 'final_closing' and f.closing_date and abs(f.closing_date - d0) > slack:
+            continue
+        if not f.is_closed and stage not in OPEN_ROUND_STAGES:
+            open_rounds.append(f)  # must be updated, not linked
+            continue
+        candidates.append(f)
+    amount = _as_decimal(terms.get('total_amount'))
+    if amount is not None and stage in ('announcement', 'final_closing'):
+        candidates = [
+            f for f in candidates
+            if any(_same_amount(amount, a) for a in (f.amount_raised_usd, f.original_amount, f.amount_closed_to_date))
+        ]
+    if open_rounds and not candidates:
+        return None, _open_round_refusal(open_rounds[0], stage)
+    # An open round in reach still counts toward ambiguity: a tranche dated
+    # between a round that just closed and one still open is more likely the
+    # open one's, and must not be linked to the closed one by elimination.
+    matched = len(candidates) + len(open_rounds)
+    if matched == 1:
+        return candidates[0], ''
+    if not matched:
+        return None, 'No recorded round matches this release'
+    return None, f'{matched} recorded rounds match this release; pick one'
+
+
+def _link_superseded(flag, financing, reviewer, notes=''):
+    flag.status = 'reviewed_financing'
+    flag.reviewed_by = reviewer
+    flag.reviewed_at = timezone.now()
+    flag.created_financing = financing
+    flag.review_notes = notes or (
+        f'Superseded: a step of the round recorded as financing #{financing.id} '
+        f'(announced {financing.announced_date})'
+    )
+    flag.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'created_financing', 'review_notes'])
+
+
+def _parse_flag_ids(request):
+    """(ids, None) or (None, error Response) for the bulk actions."""
+    ids = request.data.get('flag_ids') or []
+    if not isinstance(ids, list) or not ids or len(ids) > 500:
+        return None, Response({'error': 'flag_ids must be a list of 1-500 ids'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        return [int(i) for i in ids], None
+    except (TypeError, ValueError):
+        return None, Response({'error': 'flag_ids must be integers'}, status=status.HTTP_400_BAD_REQUEST)
+
+
 class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
     """
     ViewSet for reviewing news releases flagged for potential financing announcements.
@@ -248,23 +377,23 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
 
         POST /api/news-flags/bulk-dismiss/  {"flag_ids": [..], "notes": "..."}
 
-        Exists for the review queue after a historical backfill, where one
-        round shows up as an announcement, a repricing and a closing: the
-        reviewer approves the closing and clears the rest in one click.
-        Flags that are not pending are skipped, not errored, so a stale
-        selection cannot fail the whole batch.
+        For clearing releases that are not financings at all. Steps of a
+        round already on file go through bulk-supersede, which links them to
+        the round. Flags that are not pending are skipped, not errored, so a
+        stale selection cannot fail the whole batch.
+
+        Writes no DismissedNewsURL rows: a bulk clear is too coarse to feed
+        the suppression list. 521 of 624 financing dismissals carried no note,
+        clustered on bulk days (115 on 03-29, 95 on 08-06, 77 on 09-17, 49 on
+        09-26), and those rows went on to drop later genuine rounds.
         """
         from core.models import NewsReleaseFlag
 
         if not request.user.is_superuser:
             return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
-        ids = request.data.get('flag_ids') or []
-        if not isinstance(ids, list) or not ids or len(ids) > 500:
-            return Response({'error': 'flag_ids must be a list of 1-500 ids'}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            ids = [int(i) for i in ids]
-        except (TypeError, ValueError):
-            return Response({'error': 'flag_ids must be integers'}, status=status.HTTP_400_BAD_REQUEST)
+        ids, error = _parse_flag_ids(request)
+        if error:
+            return error
         notes = (request.data.get('notes') or 'Dismissed in bulk as false positive')[:500]
 
         dismissed, skipped = 0, 0
@@ -272,9 +401,110 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
             if flag.status != 'pending':
                 skipped += 1
                 continue
-            flag.dismiss_as_false_positive(reviewer=request.user, notes=notes)
+            flag.dismiss_as_false_positive(reviewer=request.user, notes=notes, suppress=False)
             dismissed += 1
         return Response({'dismissed': dismissed, 'skipped': skipped, 'requested': len(ids)})
+
+    @action(detail=True, methods=['get'], url_path='rounds')
+    def rounds(self, request, pk=None):
+        """The company's recorded rounds around this release, and the one it matches.
+
+        GET /api/news-flags/{id}/rounds/
+        -> {"match_id": 12 | null, "reason": "...", "rounds": [...]}
+        """
+        from datetime import timedelta
+        from core.models import Financing
+
+        flag = self.get_object()
+        match, reason = match_round(flag)
+        d0 = flag.news_release.release_date
+        rounds = Financing.objects.filter(
+            company_id=flag.news_release.company_id, is_deleted=False,
+            announced_date__gte=d0 - timedelta(days=ROUND_WINDOW_DAYS + 125),
+            announced_date__lte=d0 + timedelta(days=ROUND_SLACK_DAYS),
+        ).order_by('-announced_date')[:15]
+        return Response({
+            'match_id': match.id if match else None,
+            'reason': reason,
+            'rounds': [{
+                'id': f.id,
+                'financing_type': f.financing_type,
+                'announced_date': f.announced_date,
+                'closing_date': f.closing_date,
+                'amount': str(f.amount_raised_usd) if f.amount_raised_usd is not None else None,
+                'is_closed': f.is_closed,
+            } for f in rounds],
+        })
+
+    @action(detail=True, methods=['post'], url_path='supersede')
+    def supersede(self, request, pk=None):
+        """Superseded: link this flag to its recorded round, without dismissing it.
+
+        POST /api/news-flags/{id}/supersede/  {"financing_id": 12?, "notes": "..."?}
+
+        Without financing_id the round is found by match_round(); when none
+        or several match, nothing changes and the response says why. A
+        chosen round that is still open is refused for anything but an
+        announcement (OPEN_ROUND_STAGES).
+        """
+        from core.models import Financing
+
+        flag = self.get_object()
+        if flag.status != 'pending':
+            return Response({'error': 'This flag has already been reviewed'}, status=status.HTTP_400_BAD_REQUEST)
+        financing_id = request.data.get('financing_id')
+        if financing_id:
+            financing = Financing.objects.filter(id=financing_id, is_deleted=False).first()
+            if financing is None or financing.company_id != flag.news_release.company_id:
+                return Response(
+                    {'error': "That financing is not one of this company's recorded rounds"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            stage = (flag.extracted_terms or {}).get('stage')
+            if not financing.is_closed and stage not in OPEN_ROUND_STAGES:
+                return Response(
+                    {'error': _open_round_refusal(financing, stage)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            financing, reason = match_round(flag)
+            if financing is None:
+                return Response({'error': reason}, status=status.HTTP_400_BAD_REQUEST)
+        _link_superseded(flag, financing, request.user, (request.data.get('notes') or '')[:500])
+        return Response({'flag_id': flag.id, 'created_financing_id': financing.id})
+
+    @action(detail=False, methods=['post'], url_path='bulk-supersede')
+    def bulk_supersede(self, request):
+        """Link many pending flags to their recorded rounds.
+
+        POST /api/news-flags/bulk-supersede/  {"flag_ids": [..], "notes": "..."?}
+
+        Each flag is matched on its own (match_round); one with no single
+        matching round is left pending and listed in `unmatched`, so a
+        selection that spans two rounds cannot fold them into one.
+        """
+        from core.models import NewsReleaseFlag
+
+        if not request.user.is_superuser:
+            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+        ids, error = _parse_flag_ids(request)
+        if error:
+            return error
+        notes = (request.data.get('notes') or '')[:500]
+
+        linked, skipped, unmatched = 0, 0, []
+        flags = NewsReleaseFlag.objects.filter(id__in=ids).select_related('news_release__company')
+        for flag in flags:
+            if flag.status != 'pending':
+                skipped += 1
+                continue
+            financing, reason = match_round(flag)
+            if financing is None:
+                unmatched.append({'id': flag.id, 'company_name': flag.news_release.company.name, 'reason': reason})
+                continue
+            _link_superseded(flag, financing, request.user, notes)
+            linked += 1
+        return Response({'linked': linked, 'skipped': skipped, 'unmatched': unmatched, 'requested': len(ids)})
 
     @action(detail=True, methods=['post'], url_path='mark-reviewed')
     def mark_reviewed(self, request, pk=None):

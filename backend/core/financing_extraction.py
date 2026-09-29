@@ -316,6 +316,12 @@ CHALLENGE_MARKERS = (
     'challenge-platform',
     # SiteGround (stallionuranium.com): a captcha page served with HTTP 202
     'you might be a robot', 'complete the captcha', 'sgcaptcha',
+    # newsfilecorp.com ("In order to continue, we need to verify that you're
+    # not a robot": 17 stored bodies on 2026-09-28, 16 of them newsfile) and
+    # Vimeo ("... (and not a spambot). Checking if the site connection is
+    # secure"). Not the bare "in order to continue": 60 real releases say
+    # it, if further down than the 400 characters read.
+    'not a robot', 'not a spambot', 'site connection is secure',
 )
 # A rebuilt site answering an old URL with its own "not found" page, HTTP
 # 200 (qgoldresources.com). Short, and says so at the top.

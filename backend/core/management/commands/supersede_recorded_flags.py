@@ -17,10 +17,15 @@ release date, and the flag's stage (as Claude read it) is announcement,
 upsize or tranche_closing, or it was not read and its title is not a
 closing. Flags read as a final closing are never touched: those are the
 ones the reviewer records from.
+
+The first round to close after the release is only a candidate: see
+`rejection()`. A rejected flag is held back for the reviewer, never
+linked to the next round along.
 """
 import re
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from typing import Optional
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -30,6 +35,116 @@ from core.models import Financing, NewsReleaseFlag
 
 CLOSING_RE = re.compile(r'\b(clos(e|es|ed|ing)|complet(e|es|ed|ion)|final tranche)\b', re.I)
 EARLIER_STAGES = ('announcement', 'upsize', 'tranche_closing')
+
+# An earlier step's amount often differs from the closed total (Tudor Gold
+# announced $8M and closed $11.5M) and its price can move (Tudor $0.95 to
+# $0.80; Sterling and Li-FT repriced too), so neither alone rules a round
+# out. Both at once is what the 2026-09-25/26 run got wrong: Oroco's C$3.6M
+# at $0.20 went to a C$23M bought deal at $0.38, Lahontan's $2M at $0.15 to
+# $13.6M at $0.41, Wealth's $5M at $0.12 to $1.6M at $0.08.
+AMOUNT_RATIO_RANGE = (Decimal('0.5'), Decimal('3'))
+
+
+def _decimal(value) -> Optional[Decimal]:
+    try:
+        d = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return d if d.is_finite() and d > 0 else None
+
+
+def flag_prices(terms: dict) -> set:
+    return {p.normalize() for p in (_decimal(s.get('price')) for s in terms.get('structures') or []) if p}
+
+
+def round_prices(financing: Financing) -> set:
+    prices = {s.price.normalize() for s in financing.structures.all() if s.price}
+    if financing.price_per_share:
+        prices.add(financing.price_per_share.normalize())
+    return prices
+
+
+def rejection(flag: NewsReleaseFlag, candidate: Financing) -> Optional[str]:
+    """Why `candidate` cannot be taken as the round `flag` was a step of,
+    or None when nothing rules it out."""
+    terms = flag.extracted_terms or {}
+    ours, theirs = flag_prices(terms), round_prices(candidate)
+    total = _decimal(terms.get('total_amount'))
+    if ours and theirs and not (ours & theirs) and total and candidate.amount_raised_usd:
+        ratio = candidate.amount_raised_usd / total
+        low, high = AMOUNT_RATIO_RANGE
+        if not low <= ratio <= high:
+            return (f'price {"/".join(map(str, sorted(ours)))} vs {"/".join(map(str, sorted(theirs)))} '
+                    f'and amount {ratio:.2f}x')
+    # Another round announced after this release and before the candidate
+    # closed: the release may be a step of that one, or of a round never
+    # recorded, and the closing order cannot say which. On the 2026-09-28
+    # data 8 of the 195 superseded links fail this (Sonoro's 2025-10-17
+    # upsize went to #147, closed 2025-12-31, past #501 announced 10-22).
+    between = (
+        Financing.objects
+        .filter(company_id=candidate.company_id, is_deleted=False,
+                announced_date__gt=flag.news_release.release_date,
+                announced_date__lt=candidate.closing_date)
+        .exclude(id=candidate.id).order_by('announced_date', 'id').first()
+    )
+    if between is not None:
+        return (f'round #{between.id} was announced {between.announced_date}, '
+                f'after this release and before #{candidate.id} closed')
+    return None
+
+
+def earlier_step_round(flag: NewsReleaseFlag, window: timedelta) -> tuple[Optional[Financing], Optional[str]]:
+    """The closed round an announcement / upsize / tranche flag was a step of:
+    the first to close within `window` after the release, unless
+    `rejection()` rules it out. (None, None) when no round closed in the
+    window; (None, reason) when the first one was rejected."""
+    d0 = flag.news_release.release_date
+    candidate = (
+        Financing.objects
+        .filter(company_id=flag.news_release.company_id, is_closed=True, is_deleted=False,
+                closing_date__gte=d0, closing_date__lte=d0 + window)
+        .prefetch_related('structures').order_by('closing_date', 'id').first()
+    )
+    if candidate is None:
+        return None, None
+    why = rejection(flag, candidate)
+    if why is not None:
+        return None, f'#{candidate.id} (closed {candidate.closing_date}): {why}'
+    return candidate, None
+
+
+def recorded_round(flag: NewsReleaseFlag, window: timedelta) -> tuple[Optional[Financing], Optional[str]]:
+    """The closed round this flag belongs to, whatever its status: what
+    --apply would link it to. (None, reason) when a candidate was rejected;
+    audit_superseded_flags replays the links already made through this."""
+    terms = flag.extracted_terms or {}
+    stage = terms.get('stage')
+    if stage == 'other':
+        return None, None
+    d0 = flag.news_release.release_date
+
+    if stage == 'final_closing':
+        # A closing already on file: same company, closing date within three
+        # weeks, same amount within 2%. Anything looser (a different amount
+        # nearby) is the reviewer's call; the close form shows it.
+        amount = _decimal(terms.get('total_amount'))
+        if amount is None:
+            return None, None
+        for cand in Financing.objects.filter(
+            company_id=flag.news_release.company_id, is_closed=True, is_deleted=False,
+            closing_date__gte=d0 - timedelta(days=21), closing_date__lte=d0 + timedelta(days=21),
+        ).order_by('closing_date', 'id'):
+            if cand.amount_raised_usd is not None and \
+                    abs(cand.amount_raised_usd - amount) <= max(Decimal('1'), amount * Decimal('0.02')):
+                return cand, None
+        return None, None
+
+    if stage is None and CLOSING_RE.search(flag.news_release.title or ''):
+        return None, None
+    if stage is not None and stage not in EARLIER_STAGES:
+        return None, None
+    return earlier_step_round(flag, window)
 
 
 class Command(BaseCommand):
@@ -49,50 +164,13 @@ class Command(BaseCommand):
             qs = qs.filter(news_release__company_id__in=opts['company'])
 
         matches = []
+        held = []
         for flag in qs:
-            terms = flag.extracted_terms or {}
-            stage = terms.get('stage')
-            if stage == 'other':
-                continue
-            d0 = flag.news_release.release_date
-            company = flag.news_release.company
-
-            if stage == 'final_closing':
-                # A closing already on file: same company, closing date
-                # within three weeks, same amount within 2%. Anything looser
-                # (a different amount nearby) is the reviewer's call; the
-                # close form shows it.
-                amount = Decimal(terms['total_amount']) if terms.get('total_amount') else None
-                if amount is None:
-                    continue
-                financing = None
-                for cand in Financing.objects.filter(
-                    company=company, is_closed=True, is_deleted=False,
-                    closing_date__gte=d0 - timedelta(days=21), closing_date__lte=d0 + timedelta(days=21),
-                ):
-                    if abs(cand.amount_raised_usd - amount) <= max(Decimal('1'), amount * Decimal('0.02')):
-                        financing = cand
-                        break
-                if financing is None:
-                    continue
+            financing, why = recorded_round(flag, window)
+            if financing is not None:
                 matches.append((flag, financing))
-                continue
-
-            if stage is None and CLOSING_RE.search(flag.news_release.title or ''):
-                continue
-            if stage is not None and stage not in EARLIER_STAGES:
-                continue
-            financing = (
-                Financing.objects.filter(
-                    company=company, is_closed=True, is_deleted=False,
-                    closing_date__gte=d0, closing_date__lte=d0 + window,
-                )
-                .order_by('closing_date')
-                .first()
-            )
-            if financing is None:
-                continue
-            matches.append((flag, financing))
+            elif why:
+                held.append((flag, why))
 
         for flag, fin in matches:
             self.stdout.write(
@@ -100,7 +178,14 @@ class Command(BaseCommand):
                 f'{(flag.extracted_terms or {}).get("stage") or "unread":<16} -> financing #{fin.id} '
                 f'closed {fin.closing_date} ${fin.amount_raised_usd:,.0f}  | {flag.news_release.title[:50]}'
             )
+        for flag, why in held:
+            self.stdout.write(
+                f'  held #{flag.id:<5} {flag.news_release.company.name[:26]:<26} '
+                f'{flag.news_release.release_date}  {why}'
+            )
         self.stdout.write(f'{len(matches)} flag(s) belong to a round already recorded')
+        if held:
+            self.stdout.write(f'{len(held)} flag(s) held back for the reviewer: the first round to close does not fit')
         if not opts['apply']:
             self.stdout.write('Dry run. Re-run with --apply to mark them reviewed and link them.')
             return

@@ -36,6 +36,13 @@ FLAG_DESCRIPTIONS: Dict[str, Tuple[bool, str]] = {
     'kind_from_context': (False, 'the kind was read from the row/heading, not the link itself'),
     'low_score': (False, 'classification score between the catalogue and queue thresholds'),
     'period_end_inferred': (False, 'the period end was derived from a quarter label and the learned year-end'),
+    # Set by the finalize content audit (tasks_financials). Hard, so every
+    # needs_review() recompute keeps them in the review queue: while only a
+    # wrapper counted them, the hunter's and reclassify's recomputes cleared
+    # needs_review on flagged rows (2026-09-28 review).
+    'content_audit_failed': (True, 'the content audit found no statement or MD&A headings; held at finalize '
+                                   '(Document kept), only flagged by a relabel'),
+    'content_kind_mismatch': (True, 'the text reads as the other filing kind than the row claims'),
 }
 HARD_FLAGS = frozenset(f for f, (hard, _) in FLAG_DESCRIPTIONS.items() if hard)
 
@@ -81,10 +88,17 @@ def candidate_flags(verdict: Dict, today: Optional[date] = None) -> List[str]:
 
 def duplicate_period_flags(rows: Iterable) -> Dict[int, List[str]]:
     """
-    {row_id: ['duplicate_period']} for rows of ONE company that share
-    (doc_kind, fiscal_year, fiscal_quarter). Rows lacking a year are ignored:
-    they already carry period_unknown. Rows have .id, .doc_kind,
-    .fiscal_year, .fiscal_quarter, .status.
+    {row_id: ['duplicate_period']} for rows of ONE company that claim the
+    same period for the same kind. Rows lacking a year are ignored: they
+    already carry period_unknown. Rows have .id, .doc_kind, .fiscal_year,
+    .fiscal_quarter, .period_end, .status.
+
+    Two rows that both carry a period end are duplicates only when the ends
+    match. Keyed on (kind, year, quarter) alone, rows whose quarter was not
+    yet resolvable collided across the whole year: Midland's MD&As for March,
+    June and September 2025 all read (interim_mda, 2025, None). That was the
+    largest source of review flags, 1,037 of ~1,253 (2026-09-28). A row with
+    no period end still collides with any row of its kind, year and quarter.
     """
     groups: Dict[Tuple, List] = {}
     for r in rows:
@@ -93,10 +107,46 @@ def duplicate_period_flags(rows: Iterable) -> Dict[int, List[str]]:
         groups.setdefault((r.doc_kind, r.fiscal_year, r.fiscal_quarter), []).append(r)
     out: Dict[int, List[str]] = {}
     for members in groups.values():
-        if len(members) > 1:
-            for r in members:
-                out[r.id] = ['duplicate_period']
+        undated = [r for r in members if getattr(r, 'period_end', None) is None]
+        by_end: Dict = {}
+        for r in members:
+            if getattr(r, 'period_end', None) is not None:
+                by_end.setdefault(r.period_end, []).append(r)
+        clashing = [r for same in by_end.values() if len(same) > 1 for r in same]
+        if undated and len(members) > 1:
+            clashing = members
+        for r in clashing:
+            out[r.id] = ['duplicate_period']
     return out
+
+
+def content_includes_mda(doc_kind: str, sections_indexed: Iterable[str]) -> bool:
+    """
+    True when a processed statements document is plainly statements AND
+    MD&A by its classified sections: all three primary statements and at
+    least MDA_TYPES_FOR_COMBINED distinct MD&A section types. Amarc's
+    'Financial Report' PDFs (#1961-1969, 7-9 MD&A types) and Dynasty's
+    (#2825, #2827, 7) were combined files the link could not show; plain
+    statements reach 3-4 MD&A-looking types from their notes (capital
+    management, related parties, subsequent events).
+    """
+    types = set(sections_indexed or [])
+    return (doc_kind in FS_KINDS
+            and {'balance_sheet', 'income_statement', 'cash_flow'} <= types
+            and len({t for t in types if t.startswith('mda_')}) >= MDA_TYPES_FOR_COMBINED)
+
+
+MDA_TYPES_FOR_COMBINED = 6
+
+# A classification_reasons entry that marks a row fixed by hand (by an admin
+# or a remediation command). `reclassify_financial_documents` leaves such a
+# row's kind, period and includes_mda alone: re-reading the link would undo
+# a fix the link cannot justify, like Scottie's swapped 'FS' and 'MDA' links.
+HAND_FIXED_MARK = 'classification fixed by hand'
+
+
+def is_hand_fixed(classification_reasons) -> bool:
+    return any(str(r).startswith(HAND_FIXED_MARK) for r in (classification_reasons or []))
 
 
 def year_end_conflict_flags(rows: Iterable, fye_month: Optional[int]) -> Dict[int, List[str]]:

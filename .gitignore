@@ -91,3 +91,6 @@ backend/chromadb_data/
 # IR outreach contact export: third-party email addresses, regenerable from the API.
 # The campaign reads the database directly; see backend/core/management/commands/send_ir_outreach.py
 docs/ir_outreach_contacts.csv
+
+# JSON backups written by the dry-run-by-default data-remediation commands
+backend/data_backups/

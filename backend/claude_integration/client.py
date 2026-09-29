@@ -17,6 +17,7 @@ from mcp_servers.news_content_processor import NewsContentProcessor
 from mcp_servers.ni43101_reports import NI43101ReportsServer
 from mcp_servers.insights_tools import InsightsToolsServer
 from mcp_servers.insiders_tools import InsidersToolsServer
+from mcp_servers.tool_registry import get_registry
 
 # The assistant's model. Sonnet 5 from 2026-09-15 (was claude-sonnet-4-6):
 # current generation, lower per-token price. Non-dated alias on purpose;
@@ -91,7 +92,13 @@ class ClaudeClient:
         tools.extend(self.ni43101_reports_server.get_tool_definitions())
         tools.extend(self.insiders_server.get_tool_definitions())
         tools.extend(self.insights_server.get_tool_definitions())
-        return tools
+        # Same gate as the optimized client: only tools the chat registry
+        # registers. This list used to be every server's full set, so any
+        # request with "optimized": false could have the model run Docling
+        # on the web worker (document_process_*) or fetch and index arbitrary
+        # URLs (process_company_news).
+        registry = get_registry()
+        return [t for t in tools if registry.is_chat_tool(t.get('name'))]
 
     def _route_tool_call(self, tool_name: str, parameters: Dict) -> Any:
         """Route tool call to appropriate MCP server.
@@ -102,6 +109,9 @@ class ClaudeClient:
         "Unknown tool" — the exact drift bug client_optimized fixed, but this
         legacy client still serves the non-optimized path.
         """
+        if not get_registry().is_chat_tool(tool_name):
+            return {'error': f'Tool not available in chat: {tool_name}'}
+
         for prefix in sorted(self.server_map, key=len, reverse=True):
             if tool_name.startswith(prefix):
                 return self.server_map[prefix].execute_tool(tool_name, parameters)
@@ -150,20 +160,9 @@ FINANCIAL DATA:
 - Market comparisons and valuations
 - Financing trends and analytics
 
-REAL-TIME MARKET DATA (Alpha Vantage):
-- Real-time stock quotes for any ticker symbol
-- Intraday price data (minute/hourly intervals)
-- Daily historical price data
-- Automatic caching of fetched data to database
-- Use these tools when market data is not available in the database
-
-DOCUMENT PROCESSING (Hybrid Docling + Claude):
-- Process NI 43-101 technical reports automatically
-- Extract resource estimates, economic studies, project details
-- Use Docling for table extraction + Claude for interpretation
-- Automatically store extracted data in database
-- Generate intelligent summaries and key findings
-- Highest accuracy for complex mining documents
+MARKET DATA:
+- Stored daily prices, volume and market cap via financial_get_market_data
+- There are no live quotes; give the latest stored close and its date
 
 DOCUMENT SEARCH (Semantic Search with RAG):
 - Search across all processed NI 43-101 reports and technical documents
@@ -186,7 +185,6 @@ NEWS CONTENT SEARCH (Semantic Search with RAG):
 - News releases, articles, and company news are chunked and embedded for accurate retrieval
 - Use search_news_content to find relevant news by meaning, not just keywords
 - Use get_news_context to get formatted news context for answering questions
-- Process new news content with process_company_news to add to the searchable index
 - Combines with document search to provide comprehensive answers from all sources
 
 When presenting data:

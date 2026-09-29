@@ -49,7 +49,6 @@ from ..models import (
     GlossaryTerm, GlossaryTermSubmission,
 )
 
-from claude_integration.client import ClaudeClient
 from claude_integration.client_optimized import OptimizedClaudeClient
 
 from ..serializers import (
@@ -198,13 +197,11 @@ def claude_chat(request):
     POST /api/claude/chat/
     {
         "message": "What are our total gold resources?",
-        "conversation_history": [...],  # optional
-        "system_prompt": "...",  # optional
-        "optimized": true  # optional - use token-efficient client
+        "conversation_history": [...],  # optional, see _clean_conversation_history
     }
 
-    The optimized client uses progressive tool discovery and result filtering
-    for significant token savings (50-90% reduction in tool tokens).
+    "system_prompt" and "optimized" are no longer read; see the comment above
+    _validate_chat_request.
 
     Rate limited: 50 messages/day, 100k tokens/day per user (configurable).
     """
@@ -213,27 +210,24 @@ def claude_chat(request):
     if error_response is not None:
         return error_response
 
-    system_prompt = request.data.get('system_prompt')
-    use_optimized = request.data.get('optimized', True)  # Default to optimized
-
     try:
-        # Initialize Claude client (optimized or standard)
-        if use_optimized:
-            client = OptimizedClaudeClient()
-        else:
-            client = ClaudeClient()
+        client = OptimizedClaudeClient()
 
-        # Get response
+        # Server-built prompt only (system_prompt=None -> the default).
         result = client.chat(
             message=message,
             conversation_history=conversation_history,
-            system_prompt=system_prompt
+            system_prompt=None,
         )
 
-        # Record the real cost of the whole tool loop as the API reported it
-        # (the legacy non-optimized client reports no total — fallback).
+        # Record the real cost of the whole tool loop as the API reported it.
         usage.record_usage(
             result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE
+        )
+        _log_assistant_turn(
+            'claude_chat', request.user.id,
+            [tc.get('tool') for tc in result.get('tool_calls', [])],
+            result.get('usage', {}),
         )
 
         # Add usage info to response
@@ -267,16 +261,105 @@ def claude_chat(request):
 
 
 
+# The request body is untrusted, and everything in it reaches the model on
+# the platform's API key.
+#
+# claude_chat and claude_chat_stream used to read "system_prompt" from the
+# body and send it in place of the platform prompt, so any signed-in user
+# could strip it; "optimized": false switched to the legacy client, which
+# handed the model every server's tools, Docling processing included.
+# Neither field is read any more. The frontend never sent either.
+#
+# conversation_history is held by the browser and replayed verbatim. The
+# injection check covered only `message`, and history went through with any
+# role and any content: forged tool_use / tool_result blocks, document blocks
+# with a URL for Anthropic to fetch, or megabytes of text billed to us. The
+# frontend only ever sends {role: "user" | "assistant", content: <string>},
+# so anything else is a 400. Long histories are trimmed from the oldest end
+# rather than refused, so a legitimate long conversation keeps working.
+#
+# A user turn that fails the injection check or the length cap is dropped,
+# not refused. ChatInterface.tsx and CompanyChatbot.tsx keep a message the
+# server refused in local state, followed by their "Sorry, I encountered an
+# error" reply, and replay both as history on every later send. Refusing the
+# whole request there locked the chat after one false positive ("pretend you
+# are an investor...") or one message over the cap, until a page reload.
+# Dropped content still never reaches the model.
+MAX_CHAT_MESSAGE_CHARS = 8000
+MAX_HISTORY_MESSAGES = 20
+MAX_HISTORY_ASSISTANT_CHARS = 16000
+MAX_HISTORY_TOTAL_CHARS = 60000
+
+
+def _clean_conversation_history(raw):
+    """
+    Validate and bound client-held history.
+
+    Returns (history, error): history is a new list of plain
+    {'role', 'content'} dicts, the most recent turns that fit the limits and
+    starting with a user turn; error is a message for a 400, else None.
+    Only a structural problem is an error. A user turn that fails the
+    injection check or the length cap is dropped with the assistant turn
+    that answered it.
+    """
+    if raw in (None, ''):
+        return [], None
+    if not isinstance(raw, list):
+        return None, 'conversation_history must be a list of messages.'
+
+    turns = []
+    drop_reply = False
+    for item in raw:
+        if not isinstance(item, dict):
+            return None, 'Each conversation_history entry must be an object.'
+        role = item.get('role')
+        content = item.get('content')
+        if role not in ('user', 'assistant') or not isinstance(content, str):
+            return None, ('conversation_history entries must have role "user" or '
+                          '"assistant" and text content.')
+        if role == 'user':
+            # Either this was refused when it was sent as `message` (and the
+            # frontend kept it), or the history was edited. Both go.
+            drop_reply = (len(content) > MAX_CHAT_MESSAGE_CHARS
+                          or not check_prompt_injection(content)[0])
+            if drop_reply:
+                continue
+        elif drop_reply:
+            # The frontend's error text for the refused turn, or an answer
+            # to content the model must not see.
+            drop_reply = False
+            continue
+        elif len(content) > MAX_HISTORY_ASSISTANT_CHARS:
+            content = content[:MAX_HISTORY_ASSISTANT_CHARS]
+        # The API rejects empty text blocks.
+        if not content.strip():
+            continue
+        turns.append({'role': role, 'content': content})
+
+    kept = []
+    total = 0
+    for turn in reversed(turns):
+        total += len(turn['content'])
+        if len(kept) >= MAX_HISTORY_MESSAGES or total > MAX_HISTORY_TOTAL_CHARS:
+            break
+        kept.append(turn)
+    kept.reverse()
+
+    # Trimming can cut between a question and its answer.
+    while kept and kept[0]['role'] != 'user':
+        kept.pop(0)
+    return kept, None
+
+
 def _validate_chat_request(request):
     """
     Shared preamble of the four chat views: extract the message, run the
-    injection check, and enforce the daily usage gate.
+    injection check, validate the history, and enforce the daily usage gate.
 
     Returns (message, conversation_history, usage, error_response) — exactly
     one of usage/error_response is None.
     """
     message = request.data.get('message')
-    conversation_history = request.data.get('conversation_history', [])
 
     if not message:
         return None, None, None, Response(
@@ -284,10 +367,31 @@ def _validate_chat_request(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
+    if not isinstance(message, str):
+        return None, None, None, Response(
+            {'error': 'message must be text'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    if len(message) > MAX_CHAT_MESSAGE_CHARS:
+        return None, None, None, Response(
+            {'error': f'Message is too long (maximum {MAX_CHAT_MESSAGE_CHARS:,} characters).'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
     is_safe, _ = check_prompt_injection(message)
     if not is_safe:
         return None, None, None, Response(
             {'error': 'Message contains disallowed content patterns.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    conversation_history, history_error = _clean_conversation_history(
+        request.data.get('conversation_history', [])
+    )
+    if history_error:
+        return None, None, None, Response(
+            {'error': history_error},
             status=status.HTTP_400_BAD_REQUEST
         )
 
@@ -312,13 +416,33 @@ def _usage_remaining(usage) -> dict:
     }
 
 
+def _log_assistant_turn(tag, user_id, tools_called, usage_dict):
+    """
+    One log line per answered message: which tools ran, and the tokens.
+
+    UserAIUsage keeps only daily counters, so nothing recorded which tools a
+    message used; measuring the old keyword router's miss rate (28 of 49
+    questions preloaded the tool they needed) meant rebuilding it by hand
+    from transcripts. The 'core' logger writes to the console, which under
+    gunicorn is journald: `journalctl -u gunicorn | grep assistant_turn`.
+    UserAIUsage totals before 2026-09-12 were a flat 1000 per message and
+    stay estimates; they cannot be reconstructed.
+    """
+    names = [t for t in tools_called if t]
+    logger.info(
+        "assistant_turn %s user=%s tool_calls=%d tools=%s input_tokens=%s output_tokens=%s",
+        tag, user_id, len(names), ','.join(names) or '-',
+        usage_dict.get('input_tokens'), usage_dict.get('output_tokens'),
+    )
+
+
 # Both chat paths record the REAL input+output total the API reported for the
 # whole tool loop (2026-09-12; previously a flat 1000/message because chat()
 # never returned total_tokens). The explorer daily_token_limit was raised to
 # 300k in the same change so the 5-message cap stays the user-facing gate and
 # the token cap is purely an anti-abuse backstop; paid tiers are unlimited (0).
-# The fallback debit covers the two cases with no reported total: a streamed
-# chat aborted before its 'done' event, and the legacy non-optimized client.
+# The fallback debit covers the case with no reported total: a streamed chat
+# aborted before its 'done' event.
 FALLBACK_TOKENS_PER_MESSAGE = 2000
 
 
@@ -329,8 +453,8 @@ def _company_system_prompt(company) -> str:
 
 Today's date is {today}. All dates in the database are real and current — do NOT treat any dates as test data or futuristic.
 
-You have access to tools for company data including projects, resources, financials, news, and documents.
-If you need a tool that isn't loaded, use search_available_tools to find it.
+You have access to tools for company data including projects, resources, financials, insider trades, news, and documents.
+Every tool is available on every message. Check the relevant tool before saying the platform has no data on something.
 
 Company context:
 - Name: {company.name}
@@ -358,6 +482,8 @@ def _sse_chat_response(client, usage, message, conversation_history,
         # producing anything stays free, matching the blocking views.
         recorded = False
         delivered = False
+        # chat_stream announces each tool with a status event before running it.
+        tools_called = []
 
         def record_once(tokens_used):
             nonlocal recorded
@@ -375,11 +501,15 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 conversation_history=conversation_history,
                 system_prompt=system_prompt,
             ):
+                if event.get('type') == 'status':
+                    tools_called.append(event.get('tool'))
                 if event.get('type') == 'done':
                     record_once(
                         event.get('usage', {}).get('total_tokens')
                         or FALLBACK_TOKENS_PER_MESSAGE
                     )
+                    _log_assistant_turn(log_tag, user_id, tools_called,
+                                        event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
                 yield f"data: {json.dumps(event)}\n\n"
                 delivered = True
@@ -425,22 +555,21 @@ def claude_chat_stream(request):
         {"type": "done", "usage": {...}, "usage_remaining": {...}}
         {"type": "error", "error": "readable message"}
 
-    Same auth, injection check, and rate limiting as claude_chat; usage is
-    recorded once per delivered stream. Unlike claude_chat, the 'optimized'
-    flag is ignored — only OptimizedClaudeClient implements streaming.
+    Same auth, injection check, history validation and rate limiting as
+    claude_chat; usage is recorded once per delivered stream.
     """
     message, conversation_history, usage, error_response = _validate_chat_request(request)
     if error_response is not None:
         return error_response
-
-    system_prompt = request.data.get('system_prompt')
 
     return _sse_chat_response(
         client=OptimizedClaudeClient(),
         usage=usage,
         message=message,
         conversation_history=conversation_history,
-        system_prompt=system_prompt,
+        # Server-built prompt only (None -> the default); the body's
+        # system_prompt is ignored, see the comment above _validate_chat_request.
+        system_prompt=None,
         user_id=request.user.id,
         log_tag='claude_chat_stream',
     )
@@ -486,9 +615,10 @@ def company_chat(request, company_id):
     POST /api/companies/{company_id}/chat/
     {
         "message": "What are the latest news releases?",
-        "conversation_history": [...],  # optional
-        "optimized": true  # optional - use token-efficient client
+        "conversation_history": [...],  # optional, see _clean_conversation_history
     }
+
+    "optimized" is no longer read; see the comment above _validate_chat_request.
 
     Rate limited: 50 messages/day, 100k tokens/day per user (configurable).
     """
@@ -497,8 +627,6 @@ def company_chat(request, company_id):
     if error_response is not None:
         return error_response
 
-    use_optimized = request.data.get('optimized', True)  # Default to optimized
-
     try:
         # Get company for context
         company = Company.objects.get(pk=company_id)
@@ -506,10 +634,7 @@ def company_chat(request, company_id):
 
         # Initialize Claude client with company context
         user = request.user if request.user.is_authenticated else None
-        if use_optimized:
-            client = OptimizedClaudeClient(company_id=company_id, user=user)
-        else:
-            client = ClaudeClient(company_id=company_id, user=user)
+        client = OptimizedClaudeClient(company_id=company_id, user=user)
 
         # Get response
         result = client.chat(
@@ -518,10 +643,14 @@ def company_chat(request, company_id):
             system_prompt=system_prompt
         )
 
-        # Record the real cost of the whole tool loop as the API reported it
-        # (the legacy non-optimized client reports no total — fallback).
+        # Record the real cost of the whole tool loop as the API reported it.
         usage.record_usage(
             result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE
+        )
+        _log_assistant_turn(
+            f'company_chat[{company_id}]', request.user.id,
+            [tc.get('tool') for tc in result.get('tool_calls', [])],
+            result.get('usage', {}),
         )
 
         # Add usage info to response

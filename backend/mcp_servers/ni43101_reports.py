@@ -426,16 +426,24 @@ class NI43101ReportsServer(BaseMCPServer):
         has_post_filter = bool(document_type or date_from or date_to)
         multipliers = [4, 8] if has_post_filter else [2, 6]
 
+        from .retrieval_enhancements import apply_relevance_threshold
+
         formatted: List[Dict] = []
+        below_threshold = False
         for multiplier in multipliers:
             fetch_n = max_results * multiplier
-            raw_results = self.rag_manager.search_documents(
+            # Unthresholded, so the exhaustion test below counts what the
+            # pipeline returned rather than what survived the relevance
+            # threshold: a threshold-shortened page read as "corpus
+            # exhausted" and stopped filtered searches before the widen.
+            candidates = self.rag_manager.search_documents(
                 query=query,
                 n_results=fetch_n,
                 filter_company=company_name,
+                threshold=False,
             )
 
-            if not raw_results:
+            if not candidates:
                 return {
                     "found": False,
                     "query": query,
@@ -443,12 +451,30 @@ class NI43101ReportsServer(BaseMCPServer):
                     "results": [],
                 }
 
+            raw_results = apply_relevance_threshold(candidates)
+            below_threshold = all(r.get("below_threshold") for r in raw_results)
             formatted = self._format_visible_results(
                 raw_results, max_results, document_type, date_from, date_to
             )
-            if len(formatted) >= max_results or len(raw_results) < fetch_n:
+            if len(formatted) >= max_results or len(candidates) < fetch_n:
                 # Filled, or the corpus is exhausted — widening can't help.
                 break
+
+        if formatted and below_threshold:
+            # The threshold's marked top hit: the closest passage, not a match.
+            for row in formatted:
+                row["below_threshold"] = True
+            return {
+                "found": False,
+                "below_threshold": True,
+                "query": query,
+                "message": (
+                    "No report passage is relevant enough to answer this. The "
+                    "closest one is included for reference only."
+                ),
+                "total_results": len(formatted),
+                "results": formatted,
+            }
 
         return {
             "found": bool(formatted),
@@ -647,8 +673,12 @@ class NI43101ReportsServer(BaseMCPServer):
                 "Full text was not returned"
                 + (" (include_full_text=false)." if not include_full_text
                    else " because this report has not been processed yet.")
-                + " Use this URL with the document processing tools "
-                "(e.g. document_process_ni43101_hybrid) to extract its content."
+                # This used to tell the model to run document_process_ni43101_hybrid,
+                # which downloaded the PDF and ran Docling inside the gunicorn
+                # worker. Reports are processed on the GPU pipeline only, and
+                # chat cannot start that.
+                + " Give the user this URL to read the report. Processing runs "
+                "on the platform's GPU pipeline and cannot be started from chat."
             ),
         }
 
@@ -909,11 +939,25 @@ class NI43101ReportsServer(BaseMCPServer):
                     "chunk_index": meta.get("chunk_index"),
                 },
             })
-            if len(results) >= max_results:
-                break
+
+        # Cross-encoder over every visible candidate, then the relevance
+        # threshold, as the report search does. Raw vector top-k called any
+        # non-empty collection found:true.
+        from .retrieval_enhancements import apply_relevance_threshold, rerank_results
+
+        results = apply_relevance_threshold(rerank_results(query, results, top_k=max_results))
+        for rank, row in enumerate(results, 1):
+            row["rank"] = rank
+            if row.get("rerank_score") is not None:
+                row["rerank_score"] = round(row["rerank_score"], 3)
+        below_threshold = bool(results) and all(r.get("below_threshold") for r in results)
 
         return {
-            "found": bool(results),
+            "found": bool(results) and not below_threshold,
+            **({"below_threshold": True,
+                "message": "No statement passage is relevant enough to answer this. "
+                           "The closest one is included for reference only."}
+               if below_threshold else {}),
             "query": query,
             "filters_applied": {
                 "company": company.name if company else None,

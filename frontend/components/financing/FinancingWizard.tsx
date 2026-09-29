@@ -90,7 +90,10 @@ const ACCENT = {
 
 const STEP_LABELS = ["Type & Structure", "Offering Details", "Additional Info"];
 const TRANCHE_RE = /\btranche\b/i;
-const FINAL_RE = /\b(final|second and final|completes?|completion)\b/i;
+// Only a tranche title is tested against this, and there "completes" names
+// the act, not the last step: Midland's "Completes a First Tranche" (flag
+// 1150) opened pre-set to the final closing when it matched here.
+const FINAL_RE = /\bfinal\b/i;
 
 export function FinancingWizard({
   mode,

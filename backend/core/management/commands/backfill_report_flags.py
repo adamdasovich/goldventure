@@ -93,6 +93,7 @@ class Command(BaseCommand):
                 title=title,
                 similarity_threshold=NEWS_SIMILARITY_THRESHOLD,
                 reason='report_false_positive',
+                release_date=news.release_date,
             )
             if is_similar:
                 suppressed_dismissed += 1

@@ -205,29 +205,51 @@ class MiningDataServer(BaseMCPServer):
             collection = client.get_collection(
                 "company_profiles", embedding_function=get_embedding_function()
             )
-            results = collection.query(query_texts=[query], n_results=max_results)
+            # Twice what is wanted, for the cross-encoder to choose from.
+            results = collection.query(query_texts=[query], n_results=max_results * 2)
         except Exception as exc:  # noqa: BLE001
             return {"error": f"Company profile search unavailable: {exc}"}
 
         docs = (results.get("documents") or [[]])[0]
         metas = (results.get("metadatas") or [[]])[0]
-        dists = (results.get("distances") or [[]])[0]
+        dists = (results.get("distances") or [[]])[0] or [None] * len(docs)
         if not docs:
             return {"found": False, "query": query,
                     "message": "No company profiles matched."}
 
+        candidates = [
+            {"text": doc or "", "meta": meta or {}, "distance": dist}
+            for doc, meta, dist in zip(docs, metas, dists)
+        ]
+        # Raw vector top-k answered found:true for any non-empty collection,
+        # with the score clamped at 0 so an unrelated profile still looked
+        # like a match. Rerank and threshold as the report search does.
+        from mcp_servers.retrieval_enhancements import (
+            apply_relevance_threshold, rerank_results,
+        )
+        ranked = apply_relevance_threshold(
+            rerank_results(query, candidates, top_k=max_results)
+        )
+
         matches = []
-        for rank, (doc, meta, dist) in enumerate(zip(docs, metas, dists), 1):
-            meta = meta or {}
+        for rank, hit in enumerate(ranked, 1):
+            meta, dist = hit["meta"], hit["distance"]
             matches.append({
                 "rank": rank,
-                "relevance_score": max(0.0, round(1 - dist, 3)),
+                "relevance_score": round(1 - dist, 3) if dist is not None else None,
+                "rerank_score": (round(hit["rerank_score"], 3)
+                                 if hit.get("rerank_score") is not None else None),
                 "company": meta.get("company_name"),
                 "company_id": meta.get("company_id"),
                 "ticker": meta.get("ticker") or None,
                 "exchange": (meta.get("exchange") or "").upper() or None,
-                "profile": (doc or "")[:600],
+                "profile": hit["text"][:600],
             })
+        if all(hit.get("below_threshold") for hit in ranked):
+            return {"found": False, "below_threshold": True, "query": query,
+                    "message": ("No company profile is a close enough match. The "
+                                "nearest one is included for reference only."),
+                    "results": matches}
         return {"found": True, "query": query,
                 "total_results": len(matches), "results": matches}
 

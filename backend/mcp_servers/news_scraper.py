@@ -59,6 +59,64 @@ def _looks_like_tag_list(text):
     return all(_label(p) for p in parts)
 
 
+def _tags_from_list(text):
+    """'Latest Videos,News,VideoSeptember 28, 2026' -> ['Latest Videos',
+    'News', 'Video']. Splitting before the card's date was stripped stored
+    tags like 'VideoSeptember 28', and '2026' on 1,297 rows."""
+    stripped = _TRAILING_DATE.sub('', (text or '').strip()).strip().rstrip(',')
+    return [t.strip() for t in stripped.split(',') if t.strip()]
+
+
+# The Northern Miner's paid content and podcasts, as they appear in its feed.
+# Of 2,097 stored articles on 2026-09-28 this rule matches 168 (sponsored
+# titles, podcasts, and TNM's 'JV' - Joint Venture, its paid-content label -
+# items), with no match on a title lacking 'sponsor', 'podcast' or 'JV'. Every
+# one showed on the homepage as news because is_visible was never written.
+# Editorial videos ('Roundup Video: ...') stay.
+_PROMO_TAGS = frozenset({'promoted content', 'joint venture article'})
+_JV_HEADS = ('jv', 'jv video', 'jv q&a', 'jv article')
+
+
+def is_promotional(title, url='', tags=None):
+    """True for a sponsored/'JV' item or a podcast episode: stored hidden."""
+    title = (title or '').strip()
+    low = title.lower()
+    if low.startswith('sponsored'):
+        return True
+    if any((t or '').strip().lower() in _PROMO_TAGS for t in (tags or [])):
+        return True
+    if '/promoted-content/' in urlparse(url or '').path.lower():
+        return True
+    if ':' in title[:60]:
+        head = ' '.join(low.split(':', 1)[0].split())
+        words = set(re.findall(r'[a-z]+', head))
+        if 'sponsored' in words or 'podcast' in words:
+            return True
+        # 'JV:', 'PDAC JV Video:', 'London Symposium JV Video:'. Anchored on
+        # the end of the head so a news title such as 'Nevada Gold Mines JV:'
+        # is not caught.
+        if head in _JV_HEADS or any(head.endswith(' ' + h) for h in _JV_HEADS[1:]):
+            return True
+    return False
+
+
+# NewsArticle.url and .image_url are URLFields at Django's default 200
+# characters. One longer URL raised DataError inside the save loop, which
+# failed the whole job and its three retries: 583 FailedTaskLog rows since
+# 2026-02-06, and every article after the bad one in a run was never stored.
+URL_MAX_LENGTH = 200
+
+
+def _fit_url(url):
+    """The URL without query/fragment when that is what makes it too long;
+    None when it still does not fit."""
+    url = (url or '').strip()
+    if len(url) <= URL_MAX_LENGTH:
+        return url
+    parsed = urlparse(url)
+    bare = parsed._replace(query='', fragment='').geturl()
+    return bare if len(bare) <= URL_MAX_LENGTH else None
+
 
 # Fix Windows console encoding for Unicode characters
 if sys.platform == 'win32':
@@ -159,9 +217,19 @@ class MiningNewsScraper:
                 urljoin(source_url, '/category/news'),
             ]
 
+            # Mining.com's CloudFront answers this server with HTTP 403
+            # ("Request blocked", checked 2026-09-28); its last stored article
+            # is from 2026-03-21. The source was still stamped 'success, 0
+            # articles' every run, so nothing said the feed had died.
+            refused_status = None
+
             for page_url in pages_to_try:
                 try:
                     result = await crawler.arun(url=page_url, config=crawler_config)
+                    status_code = getattr(result, 'status_code', None)
+                    if status_code in (401, 403, 429):
+                        refused_status = status_code
+                        continue
                     if not result.success:
                         continue
 
@@ -195,6 +263,13 @@ class MiningNewsScraper:
                 except Exception as e:
                     logger.info(f"[{source_name}] Error scraping {page_url}: {str(e)}")
                     continue
+
+            if not self.articles and refused_status:
+                # Raised so scrape_all_sources records the error and the
+                # source is stamped 'failed' rather than 'success'.
+                raise RuntimeError(
+                    f"HTTP {refused_status} from {source_url}: the site is refusing this server"
+                )
 
             # Second pass: fetch dates from article detail pages for articles missing dates
             articles_missing_dates = [a for a in self.articles if not a.get('published_at')]
@@ -544,13 +619,23 @@ async def run_scrape_job(job_id: int = None):
     from django.utils import timezone
     from asgiref.sync import sync_to_async
 
+    from django.db import close_old_connections
+
     # Wrap all Django ORM operations with sync_to_async
+    #
+    # These run on asgiref's long-lived executor thread, whose database
+    # connection Celery's per-task cleanup (main thread only) never checks. A
+    # connection the server had dropped raised "InterfaceError: connection
+    # already closed" at the first query: 126 FailedTaskLog rows, March-July
+    # 2026. The job lookup is that first query, so drop dead connections there.
     @sync_to_async
     def get_job(job_id):
+        close_old_connections()
         return NewsScrapeJob.objects.get(id=job_id)
 
     @sync_to_async
     def create_job():
+        close_old_connections()
         return NewsScrapeJob.objects.create(status='pending', is_scheduled=True)
 
     @sync_to_async
@@ -585,16 +670,20 @@ async def run_scrape_job(job_id: int = None):
         # rather than holding "Analysis,Financing,News" as if it were prose.
         tags = []
         if summary and _looks_like_tag_list(summary):
-            tags = [t.strip() for t in summary.split(',') if t.strip()]
+            tags = _tags_from_list(summary)
             summary = ''
+        # image_url was cut at 500 against a 200-character column. A picture
+        # is optional, so one that does not fit is dropped, never truncated.
+        image_url = _fit_url(image_url) or ''
         NewsArticle.objects.create(
             title=title[:500],
             url=url,
             source=source,
             published_at=published_at,
             summary=summary[:1000] if summary else '',
-            image_url=image_url[:500] if image_url else '',
+            image_url=image_url,
             tags=tags,
+            is_visible=not is_promotional(title, url, tags),
         )
 
     @sync_to_async
@@ -655,8 +744,14 @@ async def run_scrape_job(job_id: int = None):
             if not source:
                 continue
 
+            url = _fit_url(article_data['url'])
+            if url is None:
+                logger.warning(f"Skipping article with a URL over {URL_MAX_LENGTH} characters: "
+                               f"{article_data['url'][:120]}...")
+                continue
+
             # Check if article already exists
-            if await article_exists(article_data['url']):
+            if await article_exists(url):
                 continue
 
             # Parse the published_at date
@@ -668,15 +763,23 @@ async def run_scrape_job(job_id: int = None):
                 except (ValueError, TypeError):
                     pass
 
-            # Create the article
-            await create_article(
-                title=article_data['title'],
-                url=article_data['url'],
-                source=source,
-                published_at=published_at,
-                summary=article_data.get('summary', ''),
-                image_url=article_data.get('image_url', ''),
-            )
+            # Create the article. One bad row is logged and skipped: raising
+            # here failed the job, and the retry scraped every source again
+            # only to stop at the same article.
+            try:
+                await create_article(
+                    title=article_data['title'],
+                    url=url,
+                    source=source,
+                    published_at=published_at,
+                    summary=article_data.get('summary', ''),
+                    image_url=article_data.get('image_url', ''),
+                )
+            except Exception as e:
+                msg = f"Could not store article {url[:120]}: {type(e).__name__}: {str(e)[:200]}"
+                logger.warning(msg)
+                results['errors'].append(msg)
+                continue
             articles_new += 1
 
         # Update source statistics. Sources whose scrape threw are stamped

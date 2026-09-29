@@ -145,8 +145,13 @@ class ParseDateComprehensiveTests(TestCase):
         self.assertEqual(text, "Gold Corp Announces...")
 
     def test_yyyymmdd_embedded(self):
-        date, text = parse_date_comprehensive("20261128 Max Resource Enters Agreement")
-        self.assertEqual(date, "2026-11-28")
+        # A past date. The fixture used to be 20261128, which went red once
+        # parse_date_comprehensive gained reject_if_future (f2f3b36): late
+        # November 2026 is beyond FUTURE_DATE_SLACK_DAYS until then. The
+        # future-date case is covered in tests_fix_j.
+        date, text = parse_date_comprehensive("20251128 Max Resource Enters Agreement")
+        self.assertEqual(date, "2025-11-28")
+        self.assertEqual(text, "20251128 Max Resource Enters Agreement")
 
     def test_yyyy_mm_dd_in_text(self):
         date, text = parse_date_comprehensive("News from 2026-02-10 about gold")
@@ -419,6 +424,15 @@ class AddNewsItemTests(TestCase):
         # May 2026 on.
         self.cutoff_date = datetime(2026, 1, 1)
 
+    def _assert_clears_title_gate(self, *items):
+        # _add_news_item rejects any title is_valid_news_title refuses (under
+        # 20 characters, or link furniture) before it looks at URL or date.
+        # Fixtures like 'Gold Corp Update' (16) fell under that gate when it
+        # moved to the choke point: three tests here failed, and two that
+        # assert False passed for the wrong reason, testing nothing.
+        for news in items:
+            self.assertTrue(is_valid_news_title(news['title']), news['title'])
+
     def test_adds_new_item(self):
         news = {
             'title': 'Gold Corp Announces Results',
@@ -479,78 +493,90 @@ class AddNewsItemTests(TestCase):
     def test_rejects_old_date(self):
         old_date = (self.cutoff_date - timedelta(days=1)).strftime('%Y-%m-%d')
         news = {
-            'title': 'Old Gold Corp News',
+            'title': 'Gold Corp Reports Fourth Quarter Drill Results',
             'url': 'https://goldcorp.com/news/old-results',
             'date': old_date,
             'document_type': 'news_release',
         }
+        self._assert_clears_title_gate(news)
         result = _add_news_item(self.news_by_url, news, self.cutoff_date, "TEST")
         self.assertFalse(result)
+        self.assertEqual(len(self.news_by_url), 0)
+        # The same item dated on the cutoff is kept, so the date is what
+        # rejected it above.
+        on_cutoff = dict(news, date=self.cutoff_date.strftime('%Y-%m-%d'))
+        self.assertTrue(_add_news_item(self.news_by_url, on_cutoff, self.cutoff_date, "TEST"))
 
     def test_accepts_item_without_date(self):
         news = {
-            'title': 'Gold Corp Update',
+            'title': 'Gold Corp Provides Exploration Update',
             'url': 'https://goldcorp.com/news/update',
             'date': None,
             'document_type': 'news_release',
         }
+        self._assert_clears_title_gate(news)
         result = _add_news_item(self.news_by_url, news, self.cutoff_date, "TEST")
         self.assertTrue(result)
 
     def test_updates_undated_with_dated(self):
         """An item with a date should replace an existing item without a date."""
         undated = {
-            'title': 'Gold Corp Results',
+            'title': 'Gold Corp Announces Drill Results',
             'url': 'https://goldcorp.com/news/results',
             'date': None,
             'document_type': 'news_release',
         }
         dated = {
-            'title': 'Gold Corp Results',
+            'title': 'Gold Corp Announces Drill Results',
             'url': 'https://goldcorp.com/news/results',
             'date': '2026-02-10',
             'document_type': 'news_release',
         }
-        _add_news_item(self.news_by_url, undated, self.cutoff_date, "TEST")
+        self._assert_clears_title_gate(undated, dated)
+        self.assertTrue(_add_news_item(self.news_by_url, undated, self.cutoff_date, "TEST"))
         result = _add_news_item(self.news_by_url, dated, self.cutoff_date, "TEST")
         self.assertTrue(result)
         # The stored item should now have the date
+        self.assertEqual(len(self.news_by_url), 1)
         stored = list(self.news_by_url.values())[0]
         self.assertEqual(stored['date'], '2026-02-10')
 
     def test_url_normalization_strips_tracking_params(self):
         """URLs with tracking params should be normalized."""
         news1 = {
-            'title': 'Gold Corp Results',
+            'title': 'Gold Corp Announces Drill Results',
             'url': 'https://goldcorp.com/news/results?utm_source=email',
             'date': '2026-02-10',
             'document_type': 'news_release',
         }
         news2 = {
-            'title': 'Gold Corp Results',
+            'title': 'Gold Corp Announces Drill Results',
             'url': 'https://goldcorp.com/news/results?utm_source=twitter',
             'date': '2026-02-10',
             'document_type': 'news_release',
         }
-        _add_news_item(self.news_by_url, news1, self.cutoff_date, "TEST")
+        self._assert_clears_title_gate(news1, news2)
+        self.assertTrue(_add_news_item(self.news_by_url, news1, self.cutoff_date, "TEST"))
         result = _add_news_item(self.news_by_url, news2, self.cutoff_date, "TEST")
         self.assertFalse(result)  # Should be deduplicated
+        self.assertEqual(list(self.news_by_url), ['https://goldcorp.com/news/results'])
 
     def test_preserves_content_id_params(self):
         """PHP content_id params should be preserved for dedup."""
         news1 = {
-            'title': 'Article One',
+            'title': 'Gold Corp Intersects 45 Metres of Oxide Gold at Main Zone',
             'url': 'https://example.com/index.php?content_id=289',
             'date': '2026-02-10',
             'document_type': 'news_release',
         }
         news2 = {
-            'title': 'Article Two',
+            'title': 'Gold Corp Closes Private Placement of Flow-Through Units',
             'url': 'https://example.com/index.php?content_id=290',
             'date': '2026-02-11',
             'document_type': 'news_release',
         }
-        _add_news_item(self.news_by_url, news1, self.cutoff_date, "TEST")
+        self._assert_clears_title_gate(news1, news2)
+        self.assertTrue(_add_news_item(self.news_by_url, news1, self.cutoff_date, "TEST"))
         result = _add_news_item(self.news_by_url, news2, self.cutoff_date, "TEST")
         self.assertTrue(result)  # Different content_id = different article
         self.assertEqual(len(self.news_by_url), 2)
@@ -887,16 +913,22 @@ class IsSafeUrlTests(TestCase):
 
     def test_dns_rebinding_blocked(self):
         """Private IP resolved via DNS should be blocked."""
-        with patch('core.security_utils.resolve_hostname', return_value='127.0.0.1'):
+        # is_safe_url checks every address from resolve_all_ips. This test
+        # patched resolve_hostname, which it no longer calls, so the lookup
+        # went to live DNS and the test failed. Asserting the call keeps the
+        # patch target honest if the lookup moves again.
+        with patch('core.security_utils.resolve_all_ips', return_value=['127.0.0.1']) as lookup:
             safe, _ = is_safe_url('http://evil.example.com/', resolve_dns=True)
             self.assertFalse(safe)
+        lookup.assert_called_once_with('evil.example.com')
 
 
 class CheckUrlSafetyTests(TestCase):
     """Tests for boolean URL safety wrapper."""
 
     def test_safe_url(self):
-        self.assertTrue(check_url_safety('https://example.com'))
+        with patch('core.security_utils.resolve_all_ips', return_value=['93.184.216.34']):
+            self.assertTrue(check_url_safety('https://example.com'))
 
     def test_unsafe_url(self):
         self.assertFalse(check_url_safety('http://localhost'))
@@ -906,22 +938,22 @@ class IsSafeDocumentUrlTests(TestCase):
     """Tests for document URL validation with allowlist."""
 
     def test_allowed_domain_sedar(self):
-        with patch('core.security_utils.resolve_hostname', return_value='1.2.3.4'):
+        with patch('core.security_utils.resolve_all_ips', return_value=['1.2.3.4']):
             safe, _ = is_safe_document_url('https://sedarplus.ca/doc.pdf')
             self.assertTrue(safe)
 
     def test_allowed_domain_sec(self):
-        with patch('core.security_utils.resolve_hostname', return_value='1.2.3.4'):
+        with patch('core.security_utils.resolve_all_ips', return_value=['1.2.3.4']):
             safe, _ = is_safe_document_url('https://sec.gov/filing.pdf')
             self.assertTrue(safe)
 
     def test_https_pdf_trusted_tld(self):
-        with patch('core.security_utils.resolve_hostname', return_value='1.2.3.4'):
+        with patch('core.security_utils.resolve_all_ips', return_value=['1.2.3.4']):
             safe, _ = is_safe_document_url('https://miningcompany.com/reports/ni43-101.pdf')
             self.assertTrue(safe)
 
     def test_non_pdf_untrusted_blocked(self):
-        with patch('core.security_utils.resolve_hostname', return_value='1.2.3.4'):
+        with patch('core.security_utils.resolve_all_ips', return_value=['1.2.3.4']):
             safe, _ = is_safe_document_url('https://randomsite.xyz/page')
             self.assertFalse(safe)
 
@@ -934,7 +966,7 @@ class ValidateRedirectUrlTests(TestCase):
     """Tests for redirect URL validation (SSRF via redirects)."""
 
     def test_safe_redirect(self):
-        with patch('core.security_utils.resolve_hostname', return_value='1.2.3.4'):
+        with patch('core.security_utils.resolve_all_ips', return_value=['1.2.3.4']):
             safe, _ = validate_redirect_url(
                 'https://example.com/page',
                 'https://example.com/new-page'
@@ -949,7 +981,7 @@ class ValidateRedirectUrlTests(TestCase):
         self.assertFalse(safe)
 
     def test_relative_redirect_resolved(self):
-        with patch('core.security_utils.resolve_hostname', return_value='1.2.3.4'):
+        with patch('core.security_utils.resolve_all_ips', return_value=['1.2.3.4']):
             safe, _ = validate_redirect_url(
                 'https://example.com/page',
                 '/new-page'
@@ -1103,6 +1135,11 @@ class InferCommodityFromNameTests(TestCase):
     def test_uranium_project(self):
         self.assertEqual(_infer_commodity_from_name('Athabasca Uranium'), 'uranium')
 
+    # 'pgm' and 'ree' below are the name guesser's legacy codes, not
+    # Project.COMMODITY_TYPES keys: written raw they fell outside the companies
+    # filter (16 rows on 2026-09-28). _save_projects now passes the guess
+    # through claude_validator.normalize_commodity ('platinum', 'rare_earths');
+    # tests_fix_j checks that every code the guesser emits normalizes to a key.
     def test_pgm_platinum(self):
         self.assertEqual(_infer_commodity_from_name('Platinum Group Discovery'), 'pgm')
 
@@ -1120,9 +1157,13 @@ class InferCommodityFromNameTests(TestCase):
         """Silver-gold combo should return silver."""
         self.assertEqual(_infer_commodity_from_name('Silver Gold Mine'), 'silver')
 
-    def test_default_to_gold(self):
-        """Unknown commodity should default to gold."""
-        self.assertEqual(_infer_commodity_from_name('Mystery Lake Project'), 'gold')
+    def test_unknown_name_returns_blank(self):
+        """A name with no commodity word gives '', not a guess."""
+        # This asserted the old default of 'gold'. That default tagged 594 of
+        # 720 gold projects on no evidence (2026-08-24), Skyharbour's uranium
+        # among them, and was removed; restoring it to make this pass would
+        # bring the mis-tagging back.
+        self.assertEqual(_infer_commodity_from_name('Mystery Lake Project'), '')
 
 
 class IsInvalidProjectNameTests(TestCase):
@@ -1515,38 +1556,11 @@ class NormalizeExchangeTests(TestCase):
 # ONBOARDING HELPER TESTS
 # ============================================================================
 
-@override_settings(TYPESAFE_API_KEY='')
-class CreateFinancingFlagTests(TestCase):
-    """Tests for _create_financing_flag helper (Jev off: keyword path)."""
-
-    def test_no_flag_without_keywords(self):
-        from core.views.onboarding import _create_financing_flag
-        from core.models import Company, NewsReleaseFlag
-        company = Company.objects.create(name='Test Corp', is_active=True)
-        _create_financing_flag(company, 'https://example.com/news/1', 'Drill Results Update', '2026-03-25')
-        self.assertEqual(NewsReleaseFlag.objects.count(), 0)
-
-    def test_flag_created_with_financing_keywords(self):
-        from core.views.onboarding import _create_financing_flag
-        from core.models import Company, NewsReleaseFlag
-        company = Company.objects.create(name='Test Corp', is_active=True)
-        _create_financing_flag(
-            company, 'https://example.com/news/2',
-            'Company Announces Private Placement Financing', '2026-03-25'
-        )
-        self.assertEqual(NewsReleaseFlag.objects.count(), 1)
-        flag = NewsReleaseFlag.objects.first()
-        self.assertIn('private placement', flag.detected_keywords)
-
-    def test_no_duplicate_flags(self):
-        from core.views.onboarding import _create_financing_flag
-        from core.models import Company, NewsReleaseFlag
-        company = Company.objects.create(name='Test Corp', is_active=True)
-        url = 'https://example.com/news/3'
-        title = 'Closes Private Placement Offering'
-        _create_financing_flag(company, url, title, '2026-03-25')
-        _create_financing_flag(company, url, title, '2026-03-25')
-        self.assertEqual(NewsReleaseFlag.objects.count(), 1)
+# CreateFinancingFlagTests lived here. _create_financing_flag was removed from
+# core/views/onboarding.py on 2026-09-28: it skipped the dismissal gate, and the
+# NewsRelease it created switched the follow-up scrape to the 7-day window.
+# Onboarding now saves news only and scrape_company_news_task flags it; that
+# behaviour is tested in tests_fix_a1.OnboardingNewsTests.
 
 
 class SaveProjectsTests(TestCase):

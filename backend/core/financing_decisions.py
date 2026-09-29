@@ -46,9 +46,16 @@ FINANCING_TYPES = {
 # Warrant exercises count: the review queue confirmed every one of them as a
 # financing (they bring cash into the treasury and get a Financing record).
 # The 2026-09-23 replay with them excluded scored all 24 of them below 0.15.
+# LIFE is named because a bare "MILITARY METALS ANNOUNCES LIFE OFFERING"
+# scored 0.58, under the 0.60 flag line, and Claude read Banyan's LIFE
+# offering as "life-of-mine". The 2026-09-28 replay (1,371 reviewed flags,
+# title only) with it named: at 0.60, financings missed 2 -> 1, recall 100%
+# both ways, precision 83% -> 82% (one more true non-financing over the line);
+# "Extends Mine Life" and "Life of Mine Plan" stay at 0.01-0.03.
 IS_FINANCING_INSTRUCTIONS = (
     "Does `headline` (together with `body` when present) announce that `company` is receiving capital? "
-    "Receiving capital means a private placement, bought deal, public or unit offering, flow-through "
+    "Receiving capital means a private placement, bought deal, public or unit offering, an offering under "
+    "the listed issuer financing exemption (a LIFE offering), flow-through "
     "share financing, convertible debenture, loan, bridge or credit facility, sale of a royalty or "
     "stream for cash, a strategic equity investment by another company, or cash proceeds received "
     "from the exercise of warrants or options. Announcing, upsizing, pricing, amending, extending or "
@@ -190,17 +197,29 @@ def flag_defaults(assessment: Optional[FinancingAssessment], keywords: list, sou
     return defaults
 
 
-def recent_financing(company, release_date, days: int = 120):
+def recent_financings(company, release_date, days: int = 120):
     """
-    The company's most recent Financing announced within `days` before the
-    release (or up to 14 days after, for closings recorded ahead of the
-    scrape). None when there is none. What a 'update' stage is an update on.
+    The company's Financings announced within `days` before the release (or
+    up to 14 days after, for closings recorded ahead of the scrape), newest
+    first. Empty when the release has no date.
     """
     from datetime import timedelta
     from core.models import Financing
     if not release_date:
-        return None
+        return Financing.objects.none()
     return (Financing.objects
             .filter(company=company, is_deleted=False,
                     announced_date__range=(release_date - timedelta(days=days), release_date + timedelta(days=14)))
-            .order_by('-announced_date').first())
+            .order_by('-announced_date', '-id'))
+
+
+def recent_financing(company, release_date, days: int = 120):
+    """
+    The round an 'update' stage is an update on, when only one fits the
+    window. None when there is none, and None when there are several: the
+    date cannot choose between them. Picking the most recent was the right
+    round 22 times in 47 (2026-09-28 survey; 70 of 276 companies had two
+    rounds in the window).
+    """
+    rounds = list(recent_financings(company, release_date, days)[:2])
+    return rounds[0] if len(rounds) == 1 else None

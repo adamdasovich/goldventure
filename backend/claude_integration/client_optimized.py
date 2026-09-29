@@ -4,8 +4,10 @@ Optimized Claude API Client with MCP Integration
 Implements token-efficiency strategies from Anthropic's
 "Code execution with MCP: Building more efficient agents" article:
 
-1. Progressive tool discovery - Only load relevant tools based on query
-2. Lazy tool loading - Tools loaded on-demand, not all at once
+1. Fixed tool set - every registered tool, sorted, so the cached prefix holds
+   (per-query tool routing was removed 2026-09-28; see
+   ToolRegistry.get_chat_tools)
+2. Lazy server loading - servers instantiated on first use
 3. In-environment data filtering - Filter results before returning to Claude
 4. Result caching - Cache frequently accessed data
 5. Smart aggregation - Aggregate large results to reduce tokens
@@ -136,74 +138,17 @@ class OptimizedClaudeClient:
 
         return self._servers.get(server_type)
 
-    def _get_tools_for_query(self, query: str) -> List[Dict]:
+    def _get_chat_tools(self) -> List[Dict]:
         """
-        Get relevant tools based on query analysis.
+        Every registered tool, in a fixed sorted order, on every message.
 
-        Instead of loading all 22+ tools, this analyzes the query
-        and loads only the relevant categories.
+        Replaces the keyword router and the search_available_tools / load_tool
+        meta-tools; see ToolRegistry.get_chat_tools for the misses that
+        motivated it. With every tool present the meta-tools only offered the
+        model a detour, so they are no longer sent. Returns a new list: the
+        tool loop appends to it.
         """
-        # Get recommended categories
-        categories = self.registry.get_recommended_tools(query)
-
-        # Get full tool definitions for those categories
-        tools = self.registry.get_tools_for_categories(
-            categories, self.company_id, self.user
-        )
-
-        # Always include the meta-tools for discovery
-        tools.extend(self._get_discovery_tools())
-
-        return tools
-
-    def _get_discovery_tools(self) -> List[Dict]:
-        """
-        Get meta-tools for progressive discovery.
-
-        These allow Claude to search for additional tools if needed.
-        """
-        return [
-            {
-                "name": "search_available_tools",
-                "description": (
-                    "Search for available tools by keyword. Use this if you need "
-                    "a tool that wasn't loaded in the initial context. Returns tool "
-                    "names and descriptions matching the query."
-                ),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "query": {
-                            "type": "string",
-                            "description": "Search query (e.g., 'stock price', 'news', 'document')"
-                        },
-                        "category": {
-                            "type": "string",
-                            "enum": ["mining", "financial", "market", "documents", "news", "search", "glossary", "guides"],
-                            "description": "Optional: filter by tool category"
-                        }
-                    },
-                    "required": ["query"]
-                }
-            },
-            {
-                "name": "load_tool",
-                "description": (
-                    "Load a specific tool by name. Use this after finding a tool "
-                    "via search_available_tools. Returns the full tool schema."
-                ),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "tool_name": {
-                            "type": "string",
-                            "description": "Exact name of the tool to load"
-                        }
-                    },
-                    "required": ["tool_name"]
-                }
-            }
-        ]
+        return list(self.registry.get_chat_tools())
 
     def _route_tool_call(self, tool_name: str, parameters: Dict) -> Any:
         """Route tool call to appropriate server with caching and filtering."""
@@ -237,13 +182,16 @@ class OptimizedClaudeClient:
                 "tool": tool_name,
             }
 
-        # Filter result if too large
+        # Filter result if too large. Lists keep up to 30 rows, with a marker
+        # counting the rest. summarize_lists collapsed any list over 30 to its
+        # first 5 rows: 7-day recent news for 50 companies, 'drill' over 7
+        # days (31 rows) and 'private placement' over 30 days (49) were all
+        # answered from 5 — the homepage's preset questions among them.
         if TokenEstimator.should_filter(result, max_tokens=3000):
             result = DataFilter.filter_result(result, FilterConfig(
                 max_items=30,
                 max_string_length=400,
-                summarize_lists=True,
-                summarize_threshold=15
+                summarize_lists=False,
             ))
 
         # Cache result
@@ -259,6 +207,13 @@ class OptimizedClaudeClient:
         # search_news_releases to document_search because "search_" was tested
         # before "news", and Claude got "Unknown tool" back.
         from mcp_servers.tool_registry import ToolRegistry
+
+        # Only registered tools run. server_for() answers for any name with a
+        # known prefix, which let chat reach document_process_ni43101_hybrid
+        # (Docling on the web worker's CPU) and process_company_news (fetches
+        # and indexes arbitrary URLs).
+        if not self.registry.is_chat_tool(tool_name):
+            return {"error": f"Tool not available in chat: {tool_name}"}
 
         server_type = ToolRegistry.server_for(tool_name)
 
@@ -314,7 +269,7 @@ class OptimizedClaudeClient:
         Send a message to Claude with optimized tool loading.
 
         Key optimizations:
-        1. Tools are selected based on query analysis
+        1. The same sorted tool set on every message (stable cache prefix)
         2. Results are filtered before returning
         3. Caching reduces redundant tool calls
         """
@@ -330,8 +285,7 @@ class OptimizedClaudeClient:
             {"role": "user", "content": message}
         ]
 
-        # Get relevant tools based on query
-        tools = self._get_tools_for_query(message)
+        tools = self._get_chat_tools()
 
         # Track token usage for optimization metrics
         initial_tool_tokens = TokenEstimator.estimate_tokens(tools)
@@ -339,8 +293,8 @@ class OptimizedClaudeClient:
         # Initial API call
         # extra_body: top-level automatic prompt caching (anthropic 0.75.0 has
         # no typed cache_control param, so it must go through the raw body).
-        # Note: load_tool changing the tool set mid-loop invalidates the whole
-        # cache prefix — tools render first.
+        # Tools render first, so the tool list must stay byte-identical from
+        # one message to the next for the prefix to be read from cache.
         response = self.client.messages.create(
             model=ASSISTANT_MODEL,
             max_tokens=max_tokens,
@@ -515,7 +469,7 @@ class OptimizedClaudeClient:
         messages = conversation_history + [
             {"role": "user", "content": message}
         ]
-        tools = self._get_tools_for_query(message)
+        tools = self._get_chat_tools()
 
         all_tool_calls = []
         tools_loaded_dynamically = []
@@ -588,14 +542,15 @@ Today's date is {today}. All dates in the database are real and current — do N
 
 You have access to tools for querying:
 - Mining: companies, projects, resources (gold/silver/copper)
-- Financial: stock prices, market cap, financings, investors
-- Market: real-time quotes via Alpha Vantage
+- Financial: stock prices, market cap, financings, investors (financial_get_market_data has the stored daily prices, volume and market cap; there are no live quotes)
+- Insiders: SEDI insider buying and selling by company, by person, and across the market
+- Industry: metal spot prices and history, mining trade-press news
 - Documents: NI 43-101 reports, technical document search
 - News: company releases, announcements, and cross-company news aggregation
 - Glossary: one-line definitions of mining, reporting and finance terms
 - Guides: the platform's own educational guides (reading an NI 43-101, drill results, grade units, resource categories, financings, warrants, flow-through shares, TSXV, evaluating juniors, uranium, critical minerals). For how-to or conceptual questions, search the guides and link the guide URL in your answer so the reader can go deeper.
 
-IMPORTANT: If you need a tool that isn't available, use search_available_tools to find it, then load_tool to access it.
+Every tool is available on every message. Check the relevant tool before saying the platform has no data on something.
 
 When presenting data:
 - Use clear formatting ($5.2M, commas for thousands)

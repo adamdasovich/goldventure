@@ -241,7 +241,7 @@ def company_news_releases(request, company_id):
             "last_updated": "2025-01-15T10:30:00Z"
         }
 
-    Financial news comes from NewsRelease (flagged financing items with is_material=True).
+    Financial news is the company's releases typed 'financing'.
     Company updates come from NewsRelease (all news), with fallback to CompanyNews if empty.
     """
     from core.models import CompanyNews
@@ -254,10 +254,13 @@ def company_news_releases(request, company_id):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    # Get financial news from NewsRelease (flagged financing items)
+    # Financing releases only. This filtered on is_material, which is also
+    # true of drill, resource, study and M&A releases, so the "financial"
+    # bucket carried any recent result (Discovery Silver's showed its drill
+    # and award releases).
     financial_releases = NewsRelease.objects.filter(
         company=company,
-        is_material=True
+        release_type='financing',
     ).order_by('-release_date')[:5]
     financial_data = NewsReleaseSerializer(financial_releases, many=True).data
 

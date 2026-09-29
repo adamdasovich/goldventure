@@ -216,7 +216,10 @@ def archive_reason(fd, cfg, backfill_cutoff) -> Optional[str]:
         # unknown until the year-end is learned; the fiscal year alone still
         # says whether the filing is inside the window.
         return f'period ended before the {cfg["BACKFILL_YEARS"]}-year backfill window'
-    if fd.classification_score < 60:
+    # The hunter's own constant, not a copy of its value: the two gates
+    # silently diverge the day the threshold is tuned.
+    from mcp_servers.financial_hunter import QUEUE_THRESHOLD
+    if fd.classification_score < QUEUE_THRESHOLD:
         return 'classification score below the queue threshold'
     return None
 
@@ -344,9 +347,11 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
     annual_dates = [c['period_end'] for c in ranked
                     if c['kind'] in ANNUAL_CALENDAR_KINDS and c['period_end']
                     and not c['period_end_inferred']]
+    # A rejected row is not a filing (a transcript, a results release) and
+    # its date says nothing about the year-end.
     annual_dates += [fd.period_end for fd in existing.values()
                      if fd.doc_kind in ANNUAL_CALENDAR_KINDS and fd.period_end
-                     and not fd.period_end_inferred]
+                     and not fd.period_end_inferred and fd.status != 'rejected']
     fye_month, fye_day = learn_fiscal_year_end(annual_dates)
     if fye_month and (fye_month, fye_day) != (state.fiscal_year_end_month, state.fiscal_year_end_day):
         state.fiscal_year_end_month, state.fiscal_year_end_day = fye_month, fye_day
@@ -652,8 +657,24 @@ def _chroma_collection():
         return None
 
 
-def _upsert_chunks(collection, fd, doc, ranges, batch_size: int) -> int:
-    """Re-upsert a document's chunks with section metadata. Returns count."""
+def _upsert_chunks(collection, fd, doc, ranges, batch_size: int, embed_missing: bool = True) -> int:
+    """
+    Write a document's section metadata to ChromaDB. Returns the count of
+    chunks written.
+
+    A chunk the collection already holds gets its metadata updated in place,
+    with no text, so nothing is embedded again. Passing the text to upsert()
+    made Chroma re-embed every chunk through the collection's embedding
+    function on the main droplet (Voyage, or the local model when Voyage is
+    down) just to change one metadata key: a --reprocess over the 918
+    processed filings meant ~82,000 embeddings. Only a chunk the index does
+    not hold yet — the hourly reconcile has not reached it — is upserted
+    with its text, and not even that with embed_missing=False (a bulk
+    relabel leaves it to the reconcile, which reads the same section
+    metadata). update() merges keys: every key present is rewritten,
+    but an optional one that has since gone empty (a fiscal quarter cleared)
+    keeps its old value until the chunk is re-embedded.
+    """
     from .chroma_payload import build_document_payload
     from .financial_sections import section_map
     from .models import DocumentChunk
@@ -664,10 +685,20 @@ def _upsert_chunks(collection, fd, doc, ranges, batch_size: int) -> int:
     done = 0
     for start in range(0, len(rows), batch_size):
         payload = build_document_payload(rows[start:start + batch_size], {doc.id: fd}, sections)
-        if payload['ids']:
-            collection.upsert(ids=payload['ids'], documents=payload['documents'],
-                              metadatas=payload['metadatas'])
-            done += len(payload['ids'])
+        if not payload['ids']:
+            continue
+        present = set(collection.get(ids=payload['ids'], include=[])['ids'])
+        held = [i for i, cid in enumerate(payload['ids']) if cid in present]
+        missing = [i for i, cid in enumerate(payload['ids']) if cid not in present]
+        if held:
+            collection.update(ids=[payload['ids'][i] for i in held],
+                              metadatas=[payload['metadatas'][i] for i in held])
+            done += len(held)
+        if missing and embed_missing:
+            collection.upsert(ids=[payload['ids'][i] for i in missing],
+                              documents=[payload['documents'][i] for i in missing],
+                              metadatas=[payload['metadatas'][i] for i in missing])
+            done += len(missing)
     return done
 
 
@@ -755,15 +786,62 @@ def _revert_document(fd, reason: str, collection=None):
             logger.warning(f"[FIN-FINALIZE] Could not remove {len(chroma_ids)} vectors: {e}")
 
 
-def _learn_period_from_text(fd, chunks) -> None:
+# Review flags the finalize audit sets. Both are hard in financial_quirks.
+# FLAG_DESCRIPTIONS; this tuple is the list of flags a section or catalogue
+# replay must carry over, because neither can recompute them.
+CONTENT_REVIEW_FLAGS = ('content_audit_failed', 'content_kind_mismatch')
+
+
+def _needs_review(flags) -> bool:
+    # Kept as a name: reclassify_financial_documents and
+    # relabel_financial_sections import it.
+    from .financial_quirks import needs_review
+    return needs_review(flags or [])
+
+
+# error_message prefix of a held row. release_held_financial_documents finds
+# held rows by it as well as by the flag, so a replay that loses the flag
+# cannot strand a row as rejected with its Document kept.
+HELD_MESSAGE_PREFIX = 'held by the content audit:'
+
+
+def _hold_document(fd, reason: str):
+    """
+    The finalize audit's rejection, kept reversible. The row is rejected —
+    the list and search tools, the weekly report and the hunter's queue all
+    skip rejected rows — and flagged for review, but the Document, its
+    chunks, its vectors and the completed job stay. The audit used to go
+    through _revert_document, which deleted all of it and cancelled the job;
+    it read English only and so destroyed Wallbridge's three French filings
+    (6181, 6185, 6189) and at least Altius 1580 and Aston Bay 9, and getting
+    any of them back meant a new GPU run. A reviewer who agrees uses the
+    superuser reject, which still tears down; one who disagrees runs
+    `manage.py release_held_financial_documents`.
+    """
+    from .financial_quirks import merge_flags
+
+    fd.status = 'rejected'
+    fd.error_message = f'{HELD_MESSAGE_PREFIX} {reason}'[:2000]
+    fd.review_flags = merge_flags(fd.review_flags, ['content_audit_failed'])
+    fd.needs_review = True
+    fd.save(update_fields=['status', 'error_message', 'review_flags', 'needs_review', 'updated_at'])
+
+
+def _learn_period_from_text(fd, chunks) -> bool:
     """
     Read the period from the filing's own cover — 'for the three and six
     months ended June 30, 2026' — which outranks whatever the link said.
     Fills a missing or inferred period end, the quarter and the year, and
     teaches the company's year-end from an annual filing when it is still
     unknown (1911 Gold's page carries no dates at all; its statements do).
+
+    Returns True when the cover names a quarter the row's kind cannot have
+    — an annual period on an interim row or the reverse. The quarter is
+    not taken then, and that refusal used to be silent: Tinka 6037, an
+    annual MD&A catalogued as interim statements, says 'for the year
+    ended September 30, 2025' on its cover.
     """
-    from .financial_quirks import candidate_flags, merge_flags, needs_review, row_as_verdict
+    from .financial_quirks import candidate_flags, merge_flags, row_as_verdict
     from .models import FinancialHuntState
     from mcp_servers.financial_hunter import parse_period
 
@@ -773,7 +851,7 @@ def _learn_period_from_text(fd, chunks) -> None:
     fye_day = state.fiscal_year_end_day if state else None
     p = parse_period(cover, fye_month, fye_day)
     if not p['period_end'] or p['inferred']:
-        return
+        return False
     changed = []
     if fd.period_end != p['period_end']:
         # The cover names its own period; a date read off the link or the
@@ -781,6 +859,8 @@ def _learn_period_from_text(fd, chunks) -> None:
         fd.period_end, fd.period_end_inferred = p['period_end'], False
         changed += ['period_end', 'period_end_inferred']
     quarter_fits_kind = (p['fiscal_quarter'] == 4) == (fd.doc_kind in ANNUAL_CALENDAR_KINDS)
+    quarter_refused = bool(p['fiscal_quarter'] and fd.fiscal_quarter != p['fiscal_quarter']
+                           and not quarter_fits_kind)
     if p['fiscal_quarter'] and fd.fiscal_quarter != p['fiscal_quarter'] and quarter_fits_kind:
         fd.fiscal_quarter = p['fiscal_quarter']
         changed.append('fiscal_quarter')
@@ -789,9 +869,10 @@ def _learn_period_from_text(fd, chunks) -> None:
         changed.append('fiscal_year')
     if changed:
         kept = [f for f in (fd.review_flags or []) if f in ('sections_incomplete', 'mostly_unclassified',
-                                                            'duplicate_period', 'year_end_conflict')]
+                                                            'duplicate_period', 'year_end_conflict')
+                + CONTENT_REVIEW_FLAGS]
         fd.review_flags = merge_flags(candidate_flags(row_as_verdict(fd)), kept)
-        fd.needs_review = needs_review(fd.review_flags)
+        fd.needs_review = _needs_review(fd.review_flags)
         fd.save(update_fields=changed + ['review_flags', 'needs_review', 'updated_at'])
         logger.info(f"[FIN-FINALIZE] Document {fd.document_id}: period read from the text "
                     f"({', '.join(changed)}): {fd.period_label} {fd.period_end}")
@@ -803,12 +884,18 @@ def _learn_period_from_text(fd, chunks) -> None:
         state.save(update_fields=['fiscal_year_end_month', 'fiscal_year_end_day', 'updated_at'])
         logger.info(f"[FIN-FINALIZE] {fd.company.name}: fiscal year-end learned from the "
                     f"annual statements as {fd.period_end.month}/{fd.period_end.day}")
+    return quarter_refused
 
 
-def finalize_one(fd, collection, cfg, dry_run=False) -> str:
-    """Classify, audit, title and index one document. Returns an outcome tag."""
-    from .financial_quirks import merge_flags, needs_review, section_flags
-    from .financial_sections import classify_chunks, document_looks_financial
+def finalize_one(fd, collection, cfg, dry_run=False, audit=True) -> str:
+    """
+    Classify, audit, title and index one document. Returns an outcome tag.
+
+    audit=False skips the content audit, for a held row a reviewer has
+    released (release_held_financial_documents).
+    """
+    from .financial_quirks import merge_flags, section_flags
+    from .financial_sections import audit_document, classify_chunks
     from .models import FinancialDocumentSection
 
     doc = fd.document
@@ -821,15 +908,22 @@ def finalize_one(fd, collection, cfg, dry_run=False) -> str:
         return 'no_chunks'
 
     ranges = classify_chunks(chunks, fd.doc_kind)
-    ok, reason = document_looks_financial(fd.doc_kind, [c[2] for c in chunks], ranges)
+    ok, reason, mismatch = audit_document(fd.doc_kind, [c[2] for c in chunks], ranges)
+    if not audit:
+        ok, mismatch = True, ''
+    quarter_refused = False
     if ok and not dry_run:
-        _learn_period_from_text(fd, chunks)
+        quarter_refused = _learn_period_from_text(fd, chunks)
     if not ok:
         logger.warning(f"[FIN-FINALIZE] Document {doc.id} ({fd.doc_kind}, {len(chunks)} chunks) "
-                       f"{reason}: {chunks[0][2][:80]!r}")
+                       f"{reason}; held for review: {chunks[0][2][:80]!r}")
         if not dry_run:
-            _revert_document(fd, reason, collection)
-        return 'reverted'
+            _hold_document(fd, reason)
+        return 'held'
+    if mismatch or quarter_refused:
+        logger.warning(f"[FIN-FINALIZE] Document {doc.id}: "
+                       f"{mismatch or 'the cover names a period its kind cannot have'} "
+                       f"({fd.doc_kind} {fd.period_label}, url={fd.source_url!r})")
 
     if dry_run:
         return 'would_finalize'
@@ -850,11 +944,14 @@ def finalize_one(fd, collection, cfg, dry_run=False) -> str:
         doc.save(update_fields=['title', 'document_type', 'document_date', 'updated_at'])
         fd.sections_indexed = sorted({r['section_type'] for r in ranges})
         fd.chunks_count = len(chunks)
-        # Section-level quirks replace any earlier section flags; the
-        # catalogue-time flags stay.
-        kept = [f for f in (fd.review_flags or []) if f not in ('sections_incomplete', 'mostly_unclassified')]
-        fd.review_flags = merge_flags(kept, section_flags(fd.doc_kind, ranges, len(chunks)))
-        fd.needs_review = needs_review(fd.review_flags)
+        # Section-level and content quirks replace any earlier ones; the
+        # catalogue-time flags stay. A content/kind mismatch is flagged, not
+        # rejected: the filing is real, only catalogued as the other kind.
+        kept = [f for f in (fd.review_flags or [])
+                if f not in ('sections_incomplete', 'mostly_unclassified') + CONTENT_REVIEW_FLAGS]
+        fd.review_flags = merge_flags(kept, section_flags(fd.doc_kind, ranges, len(chunks)),
+                                      ['content_kind_mismatch'] if mismatch or quarter_refused else [])
+        fd.needs_review = _needs_review(fd.review_flags)
         if fd.needs_review:
             logger.warning(f"[QUIRK] {fd.company.name} | {','.join(fd.review_flags)} | document "
                            f"{doc.id} {fd.doc_kind} {fd.period_label}: sections={fd.sections_indexed} "

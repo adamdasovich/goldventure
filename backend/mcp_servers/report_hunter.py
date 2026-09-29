@@ -30,10 +30,12 @@ Three things shape the design:
 """
 
 import asyncio
+import calendar
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Dict, List, Optional
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -69,6 +71,15 @@ AUTO_QUEUE_THRESHOLD = 70
 # refused, redirect), goes to human review rather than being lost.
 MIN_AUTO_QUEUE_SIZE_MB = 2.5
 
+# How far before the release a candidate's newest stated date may fall and
+# still be auto-queued as that release's report. Every correct auto-queue on
+# record (40 flags to 2026-09-28) carried a date after the release or within
+# a few months before it; the two wrong ones were 2021 and 2025 files against
+# 2026 releases. Imprecise dates count at their latest (a bare 2025 is
+# 2025-12-31), so this is the same as the old one-year slack for releases in
+# the first half of the year and tighter after.
+VINTAGE_SLACK_DAYS = 180
+
 # --------------------------------------------------------------------------
 # Triage
 # --------------------------------------------------------------------------
@@ -83,16 +94,109 @@ _FILED_PATTERNS = re.compile(
 
 # Forward-looking: the report is intended, commissioned or in progress. There is
 # no document to find, so these never reach a browser.
+#
+# 'targets?' is the verb only: a bare match read the proper noun in
+# "Copalquin Project Target 1 Deposit MRE" as intent and marked a released
+# resource estimate not_expected. 'commission' and 'launch' added after
+# "Newcore Gold Commissions Pre-Feasibility Study" was hunted and auto-queued
+# as though the study existed.
 _FORWARD_PATTERNS = re.compile(
     r'\b(toward|towards|commenc\w*|engag\w*|award\w*|retain\w*|initiat\w*|'
-    r'plans?\s+to|intends?\s+to|expects?\s+to|upcoming|targets?|'
+    r'commission(?:s|ed|ing)?|launch\w*|'
+    r'plans?\s+to|intends?\s+to|expects?\s+to|upcoming|'
+    r'(?<!exploration\s)targets?(?!\s*\d)|targeting|'
     r'is\s+preparing|will\s+(?:complete|deliver|prepare)|on\s+track\s+(?:to|for))\b',
     re.IGNORECASE,
 )
 
+# Bare 'provides' is gone: "Copper Fox Provides PEA and Operational Update"
+# read as results, was hunted, and auto-queued the project's 2021 report.
 _RESULTS_PATTERNS = re.compile(
     r'\b(announc\w*|report\w*|deliver\w*|complet\w*|positive|results?\s+of|'
-    r'receives?|provides?)\b',
+    r'receives?)\b',
+    re.IGNORECASE,
+)
+
+# Releases about a study rather than of one: progress notes, delays,
+# clarifications and investor events. Each names a report in its title, so it
+# is flagged, but none of them publishes the document. About eight of these
+# were being hunted — "Heliostar Provides Progress Update on Ana Paula
+# Feasibility Study", "Mont Sorcier Optimization Studies Delay Bankable
+# Feasibility Study", "Honey Badger ... to Showcase the PC Silver Mine PEA
+# Results at ... Investor Conferences", "1911 Gold Issues Clarification of
+# February 2026 PEA Disclosure". Kept narrow ('update' alone is in half of all
+# genuine resource headlines, and "File Mineral Resource Update on the Rio
+# Grande Project" is a filing) and checked after a genuine filing and never
+# over a stated result: "Alkane Significantly Increases Storheden Mineral
+# Resource and Provides Exploration Update" is the estimate.
+#
+# The provides-update form takes up to two qualifier words, none of which may
+# name a report: "Calibre Provides Mineral Resource Update for Valentine Gold
+# Mine" is the estimate itself, and a forward flag is marked not_expected and
+# never re-triaged, so matching it dropped every such MRE from the hunt.
+_NO_DOCUMENT_EVENT = re.compile(
+    r'\b(webinar|webcast|investor\s+call|conference\s+call|conferences?|showcase\w*|'
+    r'clarif\w*|progress\s+update|operational\s+update|corporate\s+update|'
+    r'provides?\s+(?:an?\s+)?'
+    r'(?:(?!(?:mineral|resources?|reserves?|mre|pea|pfs|dfs|feasibility|'
+    r'prefeasibility|stud(?:y|ies)|estimates?)\b)\w+\s+){0,2}?update|'
+    r'delay\w*|postpone\w*|'
+    r'extension\s+of\s+the\s+(?:preliminary|pea|pfs|dfs|pre-?feasibility|feasibility|'
+    r'technical|mineral\s+resource)|'
+    r'(?:pea|pfs|dfs|study|report|assessment|estimate)\s+timeline|'
+    r'(?:pea|pfs|dfs|study|report|assessment|estimate)\s+(?:remains?\s+|is\s+)?'
+    r'on\s+(?:track|schedule)|'
+    r'due\s+(?:in|by)|by\s+year[\s-]end)\b',
+    re.IGNORECASE,
+)
+
+# A resource or study result stated in the headline. Drill releases are
+# otherwise 'forward' (below), but 7 of the 56 forward flags were resource
+# estimates whose headline also carried a grade or the word drilling: "Minaurum
+# Announces Initial Resource Estimate ... Grading 320 g/t AgEq", "Radisson
+# Demonstrates Meaningful Resource Growth ... with an Updated Mineral Resource
+# Estimate", "West Red Lake Gold Significantly Increases Rowan MRE ... 13 g/t",
+# "Treasure Oakes Announces Completion of NI 43-101 Report and Drilling
+# Permit". The qualifier must sit right before the noun, and 'updated' only —
+# "Drilling Program Underway to Update and Expand Gold Mineral Resources" is
+# work toward an estimate, not one.
+#
+# "Provides Mineral Resource Update" and "Provides Mineral Reserve and
+# Resource Update" state the estimate too (Calibre's Valentine release): the
+# noun sits right before 'update', whereas "Provides Update on the Mineral
+# Resource Estimate" is a progress note and stays out.
+_RESOURCE_RESULT = re.compile(
+    r'\b(?:new|updated|initial|maiden|increases?|increased|adds)\s+'
+    r'(?:(?!results\b|drill)[\w&\'’,.%$-]+\s+){0,3}?'
+    r'(?:mineral\s+resource|resource\s+estimate|mre\b|'
+    r'(?:indicated|inferred|measured)\s+(?:mineral\s+)?(?:resources?|ounces))'
+    r'|(?:mineral\s+resource\s+estimate|resource\s+estimate|mre)\s*(?::|of)\s*[\d$]'
+    r'|\bcompletion\s+of\s+(?:the\s+|an?\s+|its\s+)?(?:ni\s*43-?101|technical\s+report)'
+    r'|\bprovides?\s+(?:an?\s+)?(?:[\w&\'’-]+\s+){0,3}?'
+    r'(?:resources?|reserves?|resource\s+estimate|mre)\s+update\b',
+    re.IGNORECASE,
+)
+
+# A study result stated in the headline. Guards the no-document check the
+# same way _RESOURCE_RESULT does: "Positive PEA Results; Feasibility Study Due
+# in 2027" and "Positive PEA ..., Presents at Conferences" publish the PEA, and
+# the 'due in' / 'conferences' clause would otherwise mark them forward — and
+# a forward flag is never re-triaged. 'positive' only: Honey Badger's
+# "to Showcase the PC Silver Mine PEA Results at ... Conferences" is an
+# investor event about a study already out.
+_STUDY_RESULT = re.compile(
+    r'\bpositive\s+(?:[\w&\'’-]+\s+){0,3}?'
+    r'(?:pea|pfs|dfs|pre-?feasibility|feasibility|preliminary\s+economic|scoping)\b',
+    re.IGNORECASE,
+)
+
+# ...unless the study is what an event presents: "LaFleur Minerals ... Announces
+# Webinar to Present Positive PEA for Beacon Gold Mill Restart" (flag #65) is
+# the webinar, not the PEA.
+_STUDY_AS_EVENT_TOPIC = re.compile(
+    r'\b(?:present|presents|presenting|showcas\w*|discuss\w*|highlight\w*)\s+'
+    r'(?:[\w&\'’-]+\s+){0,5}?'
+    r'(?:pea|pfs|dfs|pre-?feasibility|feasibility|preliminary\s+economic|scoping)\b',
     re.IGNORECASE,
 )
 
@@ -125,7 +229,7 @@ _DRILL_RESULTS = re.compile(
 # Report nouns, used to test what a filing verb is actually filing.
 _REPORT_NOUN = re.compile(
     r'ni\s*43-?101|43-101|technical\s+report|preliminary\s+economic\s+assessment|'
-    r'pre-?feasibility|feasibility\s+study|mineral\s+resource\s+estimate|'
+    r'pre-?feasibility|feasibility\s+study|mineral\s+resource|'
     r'resource\s+estimate|mineral\s+reserve|scoping\s+study|'
     r'(?<![a-z0-9])(?:pea|pfs|dfs|mre)(?![a-z0-9])',
     re.IGNORECASE,
@@ -137,6 +241,11 @@ _REPORT_NOUN = re.compile(
 # report mentioned at the far end of a long headline.
 _FILING_PROXIMITY_AFTER = 70
 _FILING_PROXIMITY_BEFORE = 40
+
+# A report noun ending the text, allowing up to three separator characters
+# ("(PEA) ") — for 'filing' used as a noun right after what is filed.
+_REPORT_NOUN_JUST_BEFORE = re.compile(
+    r'(?:' + _REPORT_NOUN.pattern + r')[^a-z0-9]{0,3}$', re.IGNORECASE)
 
 
 def _is_report_filing(title: str) -> bool:
@@ -150,9 +259,23 @@ def _is_report_filing(title: str) -> bool:
     Semi-annual Interim Financial Statements".
     """
     for verb in _FILED_PATTERNS.finditer(title):
-        window = title[max(0, verb.start() - _FILING_PROXIMITY_BEFORE):
+        # Only the passive forms take their object from before the verb
+        # ("PEA Technical Report Filed", "... Posted to SEDAR+"). "Files" and
+        # "Filing of" file what follows: looking back from them read "Delay
+        # Bankable Feasibility Study, Key ESIA Filing Remains on Schedule" as
+        # a feasibility study being filed, and Globex's release was hunted.
+        word = verb.group(1).lower()
+        passive = word.startswith(('filed', 'published', 'posted', 'available'))
+        before = _FILING_PROXIMITY_BEFORE if passive else 0
+        window = title[max(0, verb.start() - before):
                        verb.end() + _FILING_PROXIMITY_AFTER]
         if _REPORT_NOUN.search(window):
+            return True
+        # The noun form directly after its object: "Announces NI 43-101
+        # Technical Report Filing for Big Project". Adjacent only (up to three
+        # separator characters), which Globex's "Feasibility Study, Key ESIA
+        # Filing" is not.
+        if word == 'filing' and _REPORT_NOUN_JUST_BEFORE.search(title[:verb.start()]):
             return True
     return False
 
@@ -191,13 +314,23 @@ def classify_release(title: str) -> str:
     # placement raised to fund a PEA. Nothing is being filed.
     if _NON_REPORT_CORPORATE.search(title):
         return CATEGORY_FORWARD
+    resource_result = bool(_RESOURCE_RESULT.search(title))
+    # Progress notes, delays, clarifications and investor events about a study.
+    study_result = bool(_STUDY_RESULT.search(title)
+                        and not _STUDY_AS_EVENT_TOPIC.search(title))
+    if _NO_DOCUMENT_EVENT.search(title) and not resource_result and not study_result:
+        return CATEGORY_FORWARD
     # Drill/assay releases mention resource estimates in passing; the release
-    # itself is not a report and there is nothing on the site to find.
+    # itself is not a report and there is nothing on the site to find — unless
+    # the headline states a new estimate outright and nothing marks it as
+    # still to come ("... Moves Toward a Maiden Mineral Resource").
     if _DRILL_RESULTS.search(title):
+        if resource_result and not _FORWARD_PATTERNS.search(title):
+            return CATEGORY_RESULTS
         return CATEGORY_FORWARD
     if _FORWARD_PATTERNS.search(title):
         return CATEGORY_FORWARD
-    if _RESULTS_PATTERNS.search(title):
+    if _RESULTS_PATTERNS.search(title) or resource_result:
         return CATEGORY_RESULTS
     return CATEGORY_UNKNOWN
 
@@ -209,23 +342,38 @@ def classify_release(title: str) -> str:
 # Ordered most specific first — 'feasibility study' must not win on a title that
 # says 'prefeasibility study'.
 _REPORT_TYPE_PATTERNS = [
-    ('pea', re.compile(r'preliminary\s+economic\s+assessment|(?<![a-z0-9])pea(?![a-z0-9])', re.I)),
+    ('pea', re.compile(r'preliminary\s+economic\s+assessment|pre[\s-]?economic\s+assessment|'
+                       r'(?<![a-z0-9])pea(?![a-z0-9])', re.I)),
     # pre[\s-]? rather than pre-?: titles write "Pre Feasibility" with a space,
     # and the separator-collapsed comparison view turns "pre-feasibility" into
     # exactly that — a hyphen-only pattern classified those as dfs.
     ('pfs', re.compile(r'pre[\s-]?feasibility|(?<![a-z0-9])pfs(?![a-z0-9])', re.I)),
     ('dfs', re.compile(r'definitive\s+feasibility|(?<!pre)(?<!pre-)(?<!pre )feasibility\s+study|(?<![a-z0-9])dfs(?![a-z0-9])', re.I)),
-    ('mre', re.compile(r'mineral\s+resource\s+estimate|resource\s+estimate|mineral\s+reserve|(?<![a-z0-9])mre(?![a-z0-9])', re.I)),
+    # Resource wording as well as the estimate noun: the flagger now catches
+    # "Increases Mineral Resources" and "75% Indicated Resource" headlines, and
+    # those are resource updates, not generic 43-101s.
+    ('mre', re.compile(r'mineral\s+resources?|resource\s+estimate|mineral\s+reserve|'
+                       r'maiden\s+resource|(?:indicated|inferred|measured)\s+(?:mineral\s+)?'
+                       r'(?:resources?|ounces)|(?<![a-z0-9])mre(?![a-z0-9])', re.I)),
     ('ni43101', re.compile(r'ni\s*43-?101|43-101|technical\s+report', re.I)),
 ]
 
 
 def detect_report_type(title: str) -> str:
-    """Best-guess report type from the release title, for candidate scoring."""
+    """
+    Best-guess report type from the release title, for candidate scoring.
+
+    Returns '' when the title names no type. It used to fall back to
+    'ni43101', which is not a guess but a wrong answer for the titles that
+    reach it — 8 of 32 typed items in the survey were wrong from the fallback
+    alone ("Engages SRK for Scoping Study", "Announce Scoping Study with KPFF")
+    — and a wrong type feeds the auto-queue type gate. Unknown type means no
+    type match, so such a flag goes to a human rather than to the GPU.
+    """
     for name, pattern in _REPORT_TYPE_PATTERNS:
         if pattern.search(title or ''):
             return name
-    return 'ni43101'
+    return ''
 
 
 # --------------------------------------------------------------------------
@@ -235,12 +383,35 @@ def detect_report_type(title: str) -> str:
 # Project names in the DB carry list numbering and commodity/type suffixes:
 # "3. Black Point Project", "Valeriano Copper-Gold Project".
 _PROJECT_PREFIX = re.compile(r'^\s*\d+[\.\)]\s*')
-_PROJECT_SUFFIX = re.compile(
-    r'\s+(?:gold|silver|copper|zinc|lead|nickel|lithium|uranium|antimony|'
+# Any run of commodity and deposit-style words before the project noun, not
+# just one: "Deloro Nickel-Cobalt Sulphide Project" kept 'deloro nickel-cobalt
+# sulphide', which no headline writes, so Canada Nickel's Deloro filing
+# matched no project and could not auto-queue.
+_PROJECT_DESCRIPTOR = (
+    r'(?:gold|silver|copper|zinc|lead|nickel|lithium|uranium|antimony|'
     r'cobalt|graphite|moly(?:bdenum)?|rare\s+earths?|polymetallic|'
-    r'precious\s+metals?)?[\s-]*(?:project|property|mine|deposit)s?\s*$',
+    r'precious\s+metals?|base\s+metals?|tungsten|tin|tantalum|niobium|'
+    r'manganese|vanadium|platinum|palladium|pg[em]s?|iron|'
+    r'sulphide|sulfide|oxide|porphyry|tailings)'
+)
+# The leading separator is required ('Jasmine' is not 'Jas' + 'mine') but the
+# ones between words are not: New Found Gold's row is 'Hammerdown GoldProject'.
+_PROJECT_SUFFIX = re.compile(
+    r'[\s-]+(?:' + _PROJECT_DESCRIPTOR + r'[\s-]*)*?(?:project|property|mine|deposit)s?\s*$',
     re.IGNORECASE,
 )
+# The same run, read forward from a match in a headline: "PAK Lithium
+# Project", "Rowan Mine". A name followed by one of these is being used as a
+# project, not as a place.
+_PROJECT_WORD_AHEAD = re.compile(
+    r'[\s-]+(?:' + _PROJECT_DESCRIPTOR + r'[\s-]*)*?'
+    r'(?:project|property|mine|deposit|claims?|zone|goldfields?)s?(?![a-z0-9])',
+    re.IGNORECASE,
+)
+# Qualifiers stored after the name: "Sherridon (Manitoba)", "Gabbs Project,
+# Nevada", "Wenot Gold Deposit, Omai Property", "Yellowknife City Gold
+# Project (Northbelt Property)". None of them appears in a headline that way.
+_PROJECT_PAREN = re.compile(r'\s*\([^)]*\)')
 
 
 # Normalized names that identify nothing on their own.
@@ -257,7 +428,7 @@ _GENERIC_PROJECT_NAMES = {
     'cobalt', 'graphite', 'antimony', 'molybdenum', 'moly', 'platinum',
     'palladium', 'iron', 'tin', 'tungsten', 'potash', 'phosphate', 'coal',
     'diamond', 'diamonds', 'rare earth', 'rare earths', 'precious metals',
-    'base metals', 'critical minerals', 'polymetallic',
+    'base metals', 'critical minerals', 'critical metals', 'polymetallic',
     # generic mining nouns left behind when a suffix does not strip cleanly
     'project', 'projects', 'property', 'properties', 'mine', 'mines',
     'deposit', 'deposits', 'claims', 'concession', 'target', 'targets',
@@ -267,9 +438,22 @@ _GENERIC_PROJECT_NAMES = {
 }
 
 
+def _fold(text: str) -> str:
+    """
+    Lowercase with accents removed: 'São Jorge' -> 'sao jorge'.
+
+    Stored names and headlines keep their accents; filenames almost never do.
+    GoldMining's 'Sao-Jorge-Technical-Report-2026.pdf' (15.75MB, the report)
+    scored "does not mention project 'são jorge' (-25)" and sat in review, as
+    did Awalé's Odienné and Anzá reports.
+    """
+    decomposed = unicodedata.normalize('NFKD', text or '')
+    return ''.join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
 def _collapse(text: str) -> str:
-    """Punctuation to single spaces, for separator-insensitive comparison."""
-    return re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9]+', ' ', (text or '').lower())).strip()
+    """Accents folded, punctuation to single spaces, for separator-insensitive comparison."""
+    return re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9]+', ' ', _fold(text))).strip()
 
 
 def normalize_project_name(name: str) -> str:
@@ -277,9 +461,31 @@ def normalize_project_name(name: str) -> str:
     if not name:
         return ''
     cleaned = _PROJECT_PREFIX.sub('', name)
+    cleaned = _PROJECT_PAREN.sub('', cleaned)
+    cleaned = cleaned.split(',')[0]
     cleaned = _PROJECT_SUFFIX.sub('', cleaned)
     cleaned = re.sub(r'[^\w\s-]', ' ', cleaned)
     return re.sub(r'\s+', ' ', cleaned).strip().lower()
+
+
+def _is_place_mention(text: str, match) -> bool:
+    """
+    Whether a project-name match in a headline is the name of a place.
+
+    Project rows are often named after the town or camp they sit in, and the
+    longest match won regardless: 'reefton' was picked for "Positive PEA for
+    the Auld Creek Gold-Antimony Project in Reefton, New Zealand" and
+    'yellowknife' for "... the Crestaurum Deposit, Yellowknife, NWT", so each
+    flag was scored against the wrong project's reports. A name followed by
+    a project noun is a project whatever precedes it.
+    """
+    following = text[match.end():]
+    if _PROJECT_WORD_AHEAD.match(following):
+        return False
+    preceding = text[:match.start()]
+    if re.search(r'(?<![a-z0-9])in\s+$', preceding):
+        return True
+    return bool(re.search(r',\s*$', preceding) and re.match(r'\s*(?:,|$)', following))
 
 
 def match_project(title: str, project_names: List[str], company_name: str = '') -> str:
@@ -299,33 +505,43 @@ def match_project(title: str, project_names: List[str], company_name: str = '') 
     """
     if not title:
         return ''
-    title_lower = title.lower()
-    # Separator-insensitive view, so a project stored as "Loki Flake" still
-    # matches a title writing it "Loki-Flake". Scoring already compares this
-    # way; matching did not, which made the two inconsistent.
-    title_collapsed = _collapse(title)
+    # Accent-folded, punctuation kept (the place check reads commas). Words
+    # are matched across any run of separators, so a project stored as "Loki
+    # Flake" still matches a title writing it "Loki-Flake", and 'são jorge'
+    # matches "Sao Jorge".
+    title_folded = _fold(title)
     company_collapsed = _collapse(company_name)
 
     best = ''
     for raw in project_names:
         normalized = normalize_project_name(raw)
-        # One-word names below 4 characters match too much to be useful.
-        if len(normalized) < 4:
+        key = _collapse(normalized)
+        if len(key) < 2:
             continue
         # A commodity or generic noun is not an identifier. See
         # _GENERIC_PROJECT_NAMES.
-        if normalized in _GENERIC_PROJECT_NAMES:
+        if key in _GENERIC_PROJECT_NAMES:
             continue
         # A project whose name is inside the company's name identifies nothing.
-        if company_collapsed and _collapse(normalized) in company_collapsed:
+        if company_collapsed and (
+                re.search(r'(?<![a-z0-9])' + re.escape(key) + r'(?![a-z0-9])', company_collapsed)
+                if len(key) < 4 else key in company_collapsed):
             continue
-        pattern = r'(?<![a-z0-9])' + re.escape(normalized) + r'(?![a-z0-9])'
-        collapsed_pattern = (r'(?<![a-z0-9])'
-                             + re.escape(_collapse(normalized)) + r'(?![a-z0-9])')
-        if (re.search(pattern, title_lower)
-                or re.search(collapsed_pattern, title_collapsed)):
+        pattern = (r'(?<![a-z0-9])' + r'[^a-z0-9]+'.join(re.escape(t) for t in key.split())
+                   + r'(?![a-z0-9])')
+        for m in re.finditer(pattern, title_folded):
+            if len(key) < 4:
+                # Names under 4 characters match too much on their own, so they
+                # count only when the headline uses them as a project: "PAK
+                # Lithium Project", "JD Project", "Oko Gold Project". Skipping
+                # them outright left those flags with no project at all.
+                if not _PROJECT_WORD_AHEAD.match(title_folded[m.end():]):
+                    continue
+            elif _is_place_mention(title_folded, m):
+                continue
             if len(normalized) > len(best):
                 best = normalized
+            break
     return best
 
 
@@ -407,10 +623,183 @@ _NEGATIVE_HINT = re.compile(
     re.IGNORECASE,
 )
 
+# The news-release subset of _NEGATIVE_HINT. Site-wide discovery matches the
+# rest of that pattern against a link's own text and filename only, because a
+# folder name is not a document's name: Gunnison's '/Presentation/' folder
+# refused 'M3-PN210313.007-Gunnison_OP_HV_PEA_2025_Rev_0.pdf' on 2026-09-16,
+# the only real report among 198 refusals. A press-release folder still
+# refuses, report-shaped filename or not: '/press-releases/PR-11-05-PEA.pdf'
+# is Alderon announcing its PEA.
+_NEWS_MARKER = re.compile(
+    r'news\s+release|press\s+release|(?<![a-z0-9])nr(?![a-z0-9])',
+    re.IGNORECASE,
+)
+
+# Discovery only: files that sit on a company's technical page without being a
+# report. Deliberately not in _NEGATIVE_HINT, which also scores the hunter's
+# announcement-anchored candidates, where none of these was ever a wrong
+# queue. On the discovery side, 8 junk links were queued 2026-09-09..27 (845 s
+# of GPU) and these cover the filenames of four: Cascadia's
+# '2026.09.01-Figure-1-Drill-Plan-Map.pdf', Azimut's 'azm-pr20260519_fig1-2-p',
+# Wallbridge's 'WM_2025_ESG Report_FINAL' and Scottie's
+# 'scot_assessment_report_amended_...' (2,995 chunks, 3,783 s, ~$1.65). ESTMA
+# filings and policies filled the unmatched-PDF bucket in the same logs.
+# Matched against the raw and separator-normalized text, like _NEGATIVE_HINT.
+NON_REPORT_HINT = re.compile(
+    r'(?<![a-z])fig(?:ure)?s?(?![a-z])|drill[\s_-]*plan|'
+    # 'See Plan 2', not 'Mine Plan 2025'.
+    r'(?<![a-z])plan[\s_-]*\d(?!\d)|(?<![a-z])maps?(?![a-z])|'
+    r'(?<![a-z])esg(?![a-z])|sustainability|(?<![a-z])estma(?![a-z])|'
+    r'extractive\s+sector\s+transparency|(?<![a-z])polic(?:y|ies)(?![a-z])|'
+    # A provincial assessment filing. The lookbehinds keep 'preliminary
+    # economic assessment report' and S-K 1300 'initial assessment report' out.
+    r'(?<!economic.)(?<!initial.)assessment[\s_-]*report',
+    re.IGNORECASE,
+)
+
+# Folders that hold government assessment filings and historic reports:
+# Nord's '/lrc-geology-documents/assessment/41P10NE0023/' (a 1987 feasibility
+# study) and Coyote's '/documents/historic-reports/' (an Arizona Geological
+# Survey paper, 179 chunks). Possibly useful, never a current report, so they
+# are held for a person to look at rather than queued.
+_REVIEW_FOLDER = re.compile(
+    r'/(?:assessments?|historic(?:al)?[\s_-]*reports?)/',
+    re.IGNORECASE,
+)
+
+# Subtypes for PDFs found on a company's technical pages, tried in order.
+# Short tokens are boundary-guarded: the crawler used to test 'pea' as a bare
+# substring, so 'peak', 'appear', 'speaker' and 'european' made a PEA.
+_TECH_SUBTYPE_PATTERNS = (
+    ('ni_43_101', re.compile(r'(?<!\d)43[\s_-]*101(?!\d)', re.IGNORECASE)),
+    ('pea', re.compile(r'(?<![a-z0-9])pea(?![a-z0-9])|preliminary[\s_-]*economic',
+                       re.IGNORECASE)),
+    ('feasibility_study', re.compile(
+        r'feasibility|(?<![a-z0-9])(?:pfs|dfs)(?![a-z0-9])', re.IGNORECASE)),
+    ('resource_estimate', re.compile(
+        r'resource[\s_-]*estimat|mineral[\s_-]*resource|(?<![a-z0-9])mre(?![a-z0-9])',
+        re.IGNORECASE)),
+)
+
+
+def technical_link_subtype(link_name: str, pdf_url: str) -> str:
+    """
+    Subtype for a PDF linked from a technical-documents page, judged on the
+    link's own name (its text, or the parent's text when that is too short)
+    and the filename — not the folder path, which describes the page.
+
+    A report keyword wins. Failing that, a name that reads as a figure, map,
+    ESG/ESTMA filing, policy, presentation or financial document is 'other'
+    (or 'presentation'), so it is never a priority candidate. Anything else
+    stays 'technical_report': being on a technical page is the evidence, and
+    33 of the 331 technical documents on file (Equinox's '2022-Valentine.pdf',
+    '2301190926333207-1.pdf') have no report word in their filename at all.
+    """
+    from urllib.parse import unquote
+
+    basename = unquote(urlparse(pdf_url or '').path.rsplit('/', 1)[-1])
+    name = f'{link_name or ""} {basename}'.lower()
+    variants = (name, re.sub(r'[^a-z0-9]+', ' ', name))
+    for subtype, pattern in _TECH_SUBTYPE_PATTERNS:
+        if any(pattern.search(v) for v in variants):
+            return subtype
+    if any(re.search(r'presentation|corporate\s+deck', v) for v in variants):
+        return 'presentation'
+    if any(NON_REPORT_HINT.search(v) or _NEGATIVE_HINT.search(v) for v in variants):
+        return 'other'
+    return 'technical_report'
+
 # Bounded on both sides: an unbounded (19|20)\d{2} pulled '2080' out of the
 # filename '72080004-0-estrades-pea.pdf' and scored that document as newer
 # than the release announcing it.
 _YEAR = re.compile(r'(?<!\d)(19|20)\d{2}(?!\d)')
+
+# Date forms the bare-year pattern cannot see, which left the vintage check
+# blind: Copper Fox's 'van-dyke-ni-43-101-20210226-final-file.pdf' read as
+# undated and auto-queued, five years old, against a 2026 release; Gold
+# Terra's 'slr_20260312' and Heliostar's 'Report-23Jan-26' were unread the
+# other way. Full dates, month-name dates with two- or four-digit years, and
+# year/month upload folders ('/uploads/2025/06/') are read. Bare YYMMDD is
+# not: 'M3PN-230328' in Liberty Gold's Black Pine FS filename is an M3 project
+# number, not 28 March 2023.
+_MONTH_NAME = (r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|'
+               r'july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|'
+               r'dec(?:ember)?)(?![a-z])')
+_MONTH_NUMBER = {name: i for i, name in enumerate(
+    ('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'), 1)}
+# (pattern, group order) most precise first; each match is blanked before the
+# next pattern runs, so '2026-03-09' is one full date, not also a bare 2026.
+_DATE_FORMS = [
+    (re.compile(r'(?<!\d)((?:19|20)\d{2})[-_./]?(0[1-9]|1[0-2])[-_./]?'
+                r'(0[1-9]|[12]\d|3[01])(?!\d)'), 'ymd'),
+    (re.compile(r'(?<![a-z0-9])(\d{1,2})[\s_.-]?' + _MONTH_NAME
+                + r'[\s_.,-]*(\d{4}|\d{2})(?![a-z0-9])', re.I), 'dmy'),
+    (re.compile(r'(?<![a-z])' + _MONTH_NAME + r'[\s_.-]?(\d{1,2})[\s_.,-]+'
+                r'(\d{4}|\d{2})(?![a-z0-9])', re.I), 'mdy'),
+    (re.compile(r'(?<![a-z])' + _MONTH_NAME + r'[\s_.,-]*((?:19|20)\d{2})(?!\d)', re.I), 'my'),
+    (re.compile(r'(?<!\d)((?:19|20)\d{2})[-_/](0[1-9]|1[0-2])(?!\d)'), 'ym'),
+    (_YEAR, 'y'),
+]
+
+
+def _year(value: str) -> int:
+    n = int(value)
+    if n >= 100:
+        return n
+    return 2000 + n if n <= 50 else 1900 + n
+
+
+def _document_dates(text: str) -> List[date]:
+    """
+    Every date a candidate's link text or URL path states, in any form read.
+
+    Imprecise forms resolve to the LAST day they could mean — a bare 2025 is
+    2025-12-31 — so the vintage gate never calls a document older than its
+    name proves it to be.
+    """
+    text = (text or '').lower()
+    found: List[date] = []
+    for pattern, order in _DATE_FORMS:
+        def _take(m, order=order):
+            g = m.groups()
+            try:
+                if order == 'ymd':
+                    found.append(date(int(g[0]), int(g[1]), int(g[2])))
+                elif order == 'dmy':
+                    found.append(date(_year(g[2]), _MONTH_NUMBER[g[1][:3]], int(g[0])))
+                elif order == 'mdy':
+                    found.append(date(_year(g[2]), _MONTH_NUMBER[g[0][:3]], int(g[1])))
+                elif order in ('my', 'ym'):
+                    y, mo = ((int(g[1]), _MONTH_NUMBER[g[0][:3]]) if order == 'my'
+                             else (int(g[0]), int(g[1])))
+                    found.append(date(y, mo, calendar.monthrange(y, mo)[1]))
+                else:
+                    found.append(date(int(m.group(0)), 12, 31))
+            except (ValueError, KeyError):
+                return m.group(0)
+            return ' '
+        text = pattern.sub(_take, text)
+    return found
+
+
+def years_in(text: str) -> List[int]:
+    """Every year a candidate's link text or URL path states, in any form read."""
+    return [d.year for d in _document_dates(text)]
+
+
+def _dating_text(candidate: Dict) -> str:
+    """
+    Link text plus URL path — not the host. Hosts carry the year a site or
+    bucket was set up, not a document date: Orosur's 2019 Anzá report lives
+    on 'wp-orosur-2026.s3...', which read as 2026 and passed the vintage check.
+    """
+    url = candidate.get('url', '') or ''
+    try:
+        parsed = urlparse(url)
+        location = f'{parsed.path} {parsed.query}'
+    except Exception:
+        location = url
+    return f"{candidate.get('text', '') or ''} {location}"
 
 
 def normalize_url(url: str) -> str:
@@ -510,7 +899,10 @@ def extract_candidates(html: str, base_url: str) -> List[Dict]:
 # --------------------------------------------------------------------------
 
 _TYPE_MATCH_PATTERNS = {
-    'pea': re.compile(r'preliminary\s+economic|(?<![a-z0-9])pea(?![a-z0-9])', re.I),
+    # 'pre economic': Kootenay labels its La Cigarra report "Pre Economic
+    # Assessment 43-101 Technical Report" (14.3MB), which failed a PEA flag.
+    'pea': re.compile(r'preliminary\s+economic|pre[\s-]?economic|'
+                      r'(?<![a-z0-9])pea(?![a-z0-9])', re.I),
     'pfs': re.compile(r'pre[\s-]?feasibility|(?<![a-z0-9])pfs(?![a-z0-9])', re.I),
     # Three lookbehinds, one per separator, so a prefeasibility study does not
     # satisfy a definitive feasibility target. Bare 'feasibility' matched
@@ -565,15 +957,21 @@ def score_candidate(candidate: Dict, target: HuntTarget) -> Dict:
     # company with several technical reports there is then nothing to tell them
     # apart — the score alone would happily queue the wrong one.
     project_matched = False
-    if target.project and (target.project in haystack
-                           or target.project in haystack_norm):
+    # Accent-folded on both sides (see _fold), and a name under 4 characters
+    # ('pak', 'jd') must stand as a word — as a substring it is in 'package'.
+    project_key = _collapse(target.project)
+    haystack_folded = _collapse(haystack)
+    if project_key and (
+            re.search(r'(?<![a-z0-9])' + re.escape(project_key) + r'(?![a-z0-9])',
+                      haystack_folded)
+            if len(project_key) < 4 else project_key in haystack_folded):
         score += 40
         project_matched = True
         reasons.append(f"project '{target.project}' matches (+40)")
     elif target.project:
         # Partial match on the distinctive first token.
-        first = target.project.split()[0]
-        if len(first) >= 5 and (first in haystack or first in haystack_norm):
+        first = project_key.split()[0] if project_key else ''
+        if len(first) >= 5 and first in haystack_folded:
             score += 15
             reasons.append(f"partial project match on '{first}' (+15)")
         else:
@@ -591,40 +989,104 @@ def score_candidate(candidate: Dict, target: HuntTarget) -> Dict:
     # block auto-queueing rather than merely cost points: a PEA announcement
     # queued last year's mineral resource estimate for the same project on
     # project and size alone.
+    # Read once here: the filed-report relaxation below needs both, and the
+    # vintage and announcement scoring further down use the same values.
+    dates = _document_dates(_dating_text(candidate)) if target.release_date else []
+    newest_date = max(dates) if dates else None
+    from_announcement = bool(
+        candidate.get('source_page') and target.news_url
+        and normalize_url(candidate['source_page']) == normalize_url(target.news_url))
+
     type_matched = False
     type_pattern = _TYPE_MATCH_PATTERNS.get(target.report_type)
     if type_pattern and _hit(type_pattern):
         score += 25
         type_matched = True
         reasons.append(f'report type {target.report_type} matches (+25)')
+    elif (target.category == CATEGORY_FILED
+          and _hit(_TYPE_MATCH_PATTERNS['ni43101'])
+          and not any(_hit(p) for name, p in _TYPE_MATCH_PATTERNS.items()
+                      if name not in ('ni43101', target.report_type))
+          # Evidence the file belongs to THIS filing. On filing day the site
+          # often still carries only the project's previous generic
+          # 'Technical Report', which names no type either; undated and not
+          # linked from the release, it would take the relaxation, pass every
+          # gate and close the flag on the wrong document (the b39 failure).
+          # So: linked from the announcement, or a stated date within the
+          # vintage window.
+          and (from_announcement
+               or (newest_date is not None and newest_date
+                   >= target.release_date - timedelta(days=VINTAGE_SLACK_DAYS)))):
+        # A release that files the report is filing a technical report, and
+        # companies name the file that way whatever it contains: West Red
+        # Lake's 'WRLG-Rowan-Technical-Report-July-2026.pdf' (10.1MB) for an
+        # MRE filing, Awalé's 'Odienne-NI43101-TR' (25.5MB), Fortuna's Diamba
+        # Sud FS behind "Technical Report" link text. All three sat in review
+        # because the file did not repeat the study type. Only for filings,
+        # and only when the file names no OTHER type — a PEA filing still
+        # never takes the project's 'MRE-TR' file.
+        score += 25
+        type_matched = True
+        reasons.append(f'technical report for a filed {target.report_type or "report"} (+25)')
     else:
-        reasons.append(f'report type {target.report_type} not confirmed')
+        reasons.append(f'report type {target.report_type or "unknown"} not confirmed')
 
     # Right vintage. The report cannot predate the release that announced it,
     # allowing one year of slack for effective-date vs filing-date drift.
+    #
+    # 'vintage_blocked' also blocks auto-queueing. The -25 alone never did:
+    # Laramide's 'NI-43-101-MRE-Update-Westmoreland-2025-F2.pdf' was queued
+    # against a September 2026 filing on project, type and size, and Copper
+    # Fox's 2021 Van Dyke report scored 80 even with the penalty. A document
+    # whose newest stated date is more than VINTAGE_SLACK_DAYS before the
+    # release is an older report. And for a release that is not itself a
+    # filing, an undated document is not trusted either: the report is filed
+    # up to 45 days after results, so what the site holds on the day is
+    # usually the project's previous one — Outcrop's undated
+    # '0723022_santa_ana_mineral_resource_estimate' sat behind its 2026-09-14
+    # MRE announcement.
+    vintage_blocked = False
     if target.release_date:
-        years = [int(m.group(0)) for m in _YEAR.finditer(haystack)]
-        if years:
-            newest = max(years)
-            if newest >= target.release_date.year:
+        if newest_date is not None:
+            newest = newest_date.year
+            release_year = target.release_date.year
+            if newest >= release_year:
                 score += 15
                 reasons.append(f'dated {newest}, at or after the release (+15)')
-            elif newest < target.release_date.year - 1:
+            elif newest < release_year - 1:
                 score -= 25
                 reasons.append(f'dated {newest}, predates the release (-25)')
+            if newest_date < target.release_date - timedelta(days=VINTAGE_SLACK_DAYS):
+                vintage_blocked = True
+                reasons.append(f'dated {newest_date:%Y-%m}: older than a report for this '
+                               f'release, never auto-queued')
+        elif target.category != CATEGORY_FILED:
+            vintage_blocked = True
+            reasons.append('undated, and the release does not file a report: '
+                           'never auto-queued')
 
     # Found on the announcement page itself — strong, since a release that links
     # a document is almost always linking the one it is announcing.
-    if candidate.get('source_page') and target.news_url:
-        if normalize_url(candidate['source_page']) == normalize_url(target.news_url):
-            score += 25
-            reasons.append('linked from the announcement itself (+25)')
+    if from_announcement:
+        score += 25
+        reasons.append('linked from the announcement itself (+25)')
 
     # Wrong kind of document.
     is_negative = _hit(_NEGATIVE_HINT)
     if is_negative:
         score -= 35
         reasons.append('reads as a presentation/financial/news document (-35)')
+    elif (target.category != CATEGORY_FILED and target.release_date
+          and _names_day(haystack_norm, target.release_date)):
+        # A results release's report is filed up to 45 days later; a file
+        # carrying the release's own date is the release. Q2 Metals'
+        # '2026-04-20-Cisco-MRE-vFINAL-1.pdf' (4.6MB, image-heavy) passed
+        # every gate against the 2026-04-20 announcement and was ingested as
+        # the Cisco technical report. Not applied to filings, whose report is
+        # often dated the day it was filed.
+        is_negative = True
+        score -= 35
+        reasons.append("carries the release's own date: the announcement, not the report (-35)")
 
     # A real technical report is megabytes; a summary or a placeholder is not.
     size_mb = candidate.get('size_mb')
@@ -649,7 +1111,31 @@ def score_candidate(candidate: Dict, target: HuntTarget) -> Dict:
     candidate['project_matched'] = project_matched
     candidate['type_matched'] = type_matched
     candidate['is_negative'] = is_negative
+    candidate['vintage_blocked'] = vintage_blocked
+    # Latest date the link states (imprecise forms at their latest), '' when
+    # it states none — kept so a reviewer and the backlog command can tell
+    # "older" from merely "undated".
+    candidate['newest_date'] = newest_date.isoformat() if newest_date else ''
     return candidate
+
+
+_MONTH_WORDS = {
+    1: ('jan', 'january'), 2: ('feb', 'february'), 3: ('mar', 'march'),
+    4: ('apr', 'april'), 5: ('may',), 6: ('jun', 'june'), 7: ('jul', 'july'),
+    8: ('aug', 'august'), 9: ('sep', 'sept', 'september'), 10: ('oct', 'october'),
+    11: ('nov', 'november'), 12: ('dec', 'december'),
+}
+
+
+def _names_day(text_norm: str, day) -> bool:
+    """Whether separator-normalized text names this calendar date."""
+    y, m, d = day.year, day.month, day.day
+    forms = [f'{y} {m:02d} {d:02d}', f'{y}{m:02d}{d:02d}', f'{m:02d} {d:02d} {y}',
+             f'{d:02d} {m:02d} {y}']
+    for word in _MONTH_WORDS[m]:
+        forms += [f'{word} {d} {y}', f'{word} {d:02d} {y}', f'{d} {word} {y}']
+    return any(re.search(r'(?<![a-z0-9])' + re.escape(f) + r'(?![a-z0-9])', text_norm)
+               for f in forms)
 
 
 def is_auto_queueable(candidate: Dict) -> bool:
@@ -679,11 +1165,41 @@ def is_auto_queueable(candidate: Dict) -> bool:
         # project and the report type, so it matched both gates and still
         # cleared the threshold at 90 despite the -35.
         and not candidate.get('is_negative')
+        # An older report of the right project and type is still the wrong
+        # report, and so is an undated one before a results release's report
+        # can exist. See 'vintage_blocked' in score_candidate.
+        and not candidate.get('vintage_blocked')
         # And it must be report-sized, confirmed. The pattern gates above are
         # an arms race against naming conventions — this one is structural.
         and size_mb is not None
         and size_mb >= MIN_AUTO_QUEUE_SIZE_MB
     )
+
+
+def pick_auto_queue_candidate(ranked: List[Dict], rejected_urls=()) -> Optional[Dict]:
+    """
+    The first candidate, in rank order, that may be queued unreviewed.
+
+    Only the top-ranked candidate used to be tested: New Pacific's
+    'Carangas_PEA_FINAL_3.pdf' (15.6MB, score 120) ranked second behind the
+    0.7MB release PDF and sat in review. Candidates a reviewer cancelled
+    before (rejected_urls, canonical form) are passed over.
+
+    The walk stops at a higher-ranked candidate that looks like the report
+    but whose size could not be read. That one may well be the report, and
+    queueing the next one down would put, say, the project's previous report
+    into the vector store ahead of it — so a human decides.
+    """
+    for cand in ranked:
+        if canonical_document_url(cand.get('url', '')) in rejected_urls:
+            continue
+        if is_auto_queueable(cand):
+            return cand
+        if (cand.get('project_matched') and cand.get('type_matched')
+                and not cand.get('is_negative') and not cand.get('vintage_blocked')
+                and cand.get('size_mb') is None):
+            return None
+    return None
 
 
 # Per-host verdict cache for the SSRF gate. is_safe_url resolves DNS by
@@ -735,6 +1251,37 @@ def is_safe_candidate_url(url: str) -> bool:
     return verdict
 
 
+_MAX_SIZE_REDIRECTS = 5
+_SIZE_HEADERS = {'User-Agent': 'Mozilla/5.0 (compatible; GoldVentureBot/1.0)'}
+
+
+def _positive_mb(value) -> Optional[float]:
+    """A byte count header as MB; zero and garbage are unknown, not tiny."""
+    value = (value or '').strip()
+    if value.isdigit() and int(value) > 0:
+        return int(value) / (1024 * 1024)
+    return None
+
+
+def _ranged_get_size_mb(url: str, timeout: int) -> Optional[float]:
+    """
+    Size from a one-byte ranged GET, for servers whose HEAD says nothing.
+
+    Streamed and closed unread: a server that ignores Range answers 200 with
+    the full Content-Length, and the body is never downloaded.
+    """
+    try:
+        with requests.get(url, timeout=timeout, allow_redirects=False, stream=True,
+                          headers={**_SIZE_HEADERS, 'Range': 'bytes=0-0'}) as resp:
+            if resp.status_code == 206:
+                return _positive_mb(resp.headers.get('Content-Range', '').rpartition('/')[2])
+            if resp.status_code == 200:
+                return _positive_mb(resp.headers.get('Content-Length'))
+    except Exception:
+        return None
+    return None
+
+
 def head_size_mb(url: str, timeout: int = 12) -> Optional[float]:
     """
     Content-Length via HEAD, used to separate full reports from summaries.
@@ -742,34 +1289,119 @@ def head_size_mb(url: str, timeout: int = 12) -> Optional[float]:
     Cheap relative to a browser fetch, but still a network round trip, so the
     caller only runs it on candidates that already scored well.
 
-    The URL is SSRF-checked first and redirects are NOT followed. This is a
-    request to an address taken from a scraped page, and it previously ran
-    unchecked with allow_redirects=True — so a link (or a redirect from one)
-    could point at an internal host and we would dial it. Size only nudges the
-    score, so refusing to chase redirects costs a little accuracy and removes
-    the whole class of problem.
+    Redirects are followed by hand, up to five, and every hop is SSRF-checked
+    before it is dialled. This is a request to an address taken from a
+    scraped page: it once ran unchecked with allow_redirects=True, so a link
+    or a redirect from one could point at an internal host. It then refused
+    redirects outright — and since auto-queue needs a confirmed size, every
+    report behind one was blocked for good: 26 'size unconfirmed' refusals
+    from 2026-09-14, about 12 of them genuine (Nisk MRE, Tincorp, La Parrilla,
+    Copalquin; Squarespace serves every file through a /s/ redirect).
+
+    A missing or zero Content-Length (Liberty Gold's Black Pine FS answered
+    0) is unknown, not tiny, and so is a HEAD the server refuses; both fall
+    back to a one-byte ranged GET.
     """
-    if not is_safe_candidate_url(url):
-        return None
-    try:
-        resp = requests.head(url, timeout=timeout, allow_redirects=False,
-                             headers={'User-Agent': 'Mozilla/5.0 (compatible; GoldVentureBot/1.0)'})
-        # >= 300, not >= 400. With redirects off, a 301/302 response passed a
-        # 400-only check and its OWN Content-Length — the redirect stub's few
-        # bytes, not the report's — was returned as the document size. A real
-        # 20MB report behind a www or https redirect then took the "-20 too
-        # small" penalty. A redirect means the size is unknown, so say so.
-        if resp.status_code >= 300:
+    current = url
+    for _hop in range(_MAX_SIZE_REDIRECTS + 1):
+        if not is_safe_candidate_url(current):
             return None
-        length = resp.headers.get('Content-Length')
-        if length and length.isdigit():
-            return int(length) / (1024 * 1024)
-    except Exception:
+        try:
+            resp = requests.head(current, timeout=timeout, allow_redirects=False,
+                                 headers=_SIZE_HEADERS)
+        except Exception:
+            return None
+        # A redirect's own Content-Length is the stub's few bytes, not the
+        # report's — returning it once gave a real 20MB report behind a www
+        # redirect the "-20 too small" penalty. Follow it instead.
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get('Location')
+            if not location:
+                return None
+            current = urljoin(current, location)
+            continue
+        if 200 <= resp.status_code < 300:
+            size = _positive_mb(resp.headers.get('Content-Length'))
+            if size is not None:
+                return size
+            return _ranged_get_size_mb(current, timeout)
+        if resp.status_code in (403, 405, 501):
+            return _ranged_get_size_mb(current, timeout)
         return None
     return None
 
 
-def check_discovered_document(url: str, link_text: str = '') -> tuple:
+# Ceiling on what discovery sends to the GPU unreviewed. Scottie's 178MB
+# assessment report ran 2,995 chunks and 3,783 s of GPU (~$1.65, more than a
+# normal night) on 2026-09-07; the largest genuine reports on file are 56MB
+# (Shovelnose PEA), 51MB (La Libertad) and 45MB (Labola). A bigger file may
+# still be a report, so it is held for review rather than refused.
+MAX_DISCOVERY_SIZE_MB = 100
+
+# Refusal reasons that start with this are documents a person should look at
+# (possibly a report, but not one to queue unseen) rather than plain junk. The
+# discovery task collects them into its result as well as logging them.
+REVIEW_PREFIX = 'held for review: '
+
+# The size-ceiling hold, told apart from the other holds because the discovery
+# walk must stop at it. Candidates are tried newest first, so an oversized
+# file is that subtype's newest; moving on queued the older, superseded report
+# behind it to the GPU on the same visit, and every later visit held the
+# newest again and stopped at the older one already on file. An off-domain
+# or historic-folder hold is a different company's or an old document, so the
+# walk still moves past those.
+OVERSIZE_PREFIX = f'{REVIEW_PREFIX}too large: '
+
+# Shared document hosts that serve a company's own files from a host that is
+# not the company's domain. Every off-domain host among the 135 documents
+# discovery queued 2026-09-05..27 was one of these, except the two wrong ones:
+# www.gov.nl.ca (a Nalcor gas-well report filed under Metals Creek, 646
+# chunks) and www.heliostarmetals.com (Heliostar's Ana Paula PEA, found on
+# Minaurum's site).
+_DOCUMENT_CDN_SUFFIXES = (
+    'amazonaws.com', 'cloudfront.net', 'digitaloceanspaces.com',
+    'website-files.com', 'cdn-website.com', 'q4cdn.com', 'adnetcms.com',
+    'supabase.co', 'filesusr.com', 'wixstatic.com', 'squarespace-cdn.com',
+    'squarespace.com', 'b-cdn.net', 'storage.googleapis.com',
+    'blob.core.windows.net', 'ctfassets.net',
+)
+
+
+def _registrable_domain(host: str) -> str:
+    """'www.gov.nl.ca' -> 'gov.nl.ca'; 'ir.example.com' -> 'example.com'."""
+    parts = (host or '').lower().strip('.').split('.')
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in (
+            'com', 'co', 'net', 'org', 'gov', 'gc', 'ac', 'edu',
+            'on', 'bc', 'ab', 'qc', 'nl', 'ns', 'nb', 'mb', 'sk'):
+        return '.'.join(parts[-3:])
+    return '.'.join(parts[-2:])
+
+
+def is_company_hosted(url: str, company_website: str) -> bool:
+    """
+    Whether a document URL is served by the company itself: its own domain, a
+    subdomain of it, a shared document CDN, or a host carrying the company's
+    domain label ('wp-sitkagold-2024.s3...' for sitkagoldcorp.com is caught by
+    the CDN list; the label covers CDNs not listed). No website to compare
+    against means nothing to check, so True.
+    """
+    host = (urlparse(url or '').hostname or '').lower()
+    site = company_website or ''
+    if site and '://' not in site:
+        site = 'https://' + site
+    site_host = (urlparse(site).hostname or '').lower()
+    if not host or not site_host:
+        return True
+    if _registrable_domain(host) == _registrable_domain(site_host):
+        return True
+    if any(host == s or host.endswith('.' + s) for s in _DOCUMENT_CDN_SUFFIXES):
+        return True
+    label = re.sub(r'[^a-z0-9]', '', _registrable_domain(site_host).split('.')[0])
+    return len(label) >= 5 and label in re.sub(r'[^a-z0-9]', '', host)
+
+
+def check_discovered_document(url: str, link_text: str = '',
+                              company_website: str = '') -> tuple:
     """
     Gate for a document found by site-wide discovery, where there is no
     announcement to score against.
@@ -782,20 +1414,51 @@ def check_discovered_document(url: str, link_text: str = '') -> tuple:
     megabytes — every wrong auto-queue across four supervised incidents was an
     announcement PDF under 2MB while the real reports ran 10-30MB.
 
+    Discovery's own junk added four more checks: figure/map/ESG/assessment
+    names (NON_REPORT_HINT), assessment and historic-report folders, a host
+    that is not the company's, and a size ceiling. The last three are held
+    for review (reason starts with REVIEW_PREFIX), not dismissed as junk.
+
     Returns (ok, reason). On ok=True the reason carries the confirmed size so
     the caller can log it; on False it says which check refused and why, so a
     skipped document is a log line rather than a silent drop.
     """
-    haystack = f'{link_text or ""} {url or ""}'.lower()
-    haystack_norm = re.sub(r'[^a-z0-9]+', ' ', haystack)
-    if _NEGATIVE_HINT.search(haystack) or _NEGATIVE_HINT.search(haystack_norm):
+    from urllib.parse import unquote
+
+    parsed = urlparse(url or '')
+    path = unquote(parsed.path or '')
+    basename = path.rsplit('/', 1)[-1]
+    folders = path[:len(path) - len(basename)]
+    # The document's own name: link text, filename and query string (download
+    # handlers carry the filename there). Folder names are judged separately.
+    own = f'{link_text or ""} {basename} {unquote(parsed.query or "")}'.lower()
+
+    def _hit(pattern, text) -> bool:
+        return bool(pattern.search(text)
+                    or pattern.search(re.sub(r'[^a-z0-9]+', ' ', text)))
+
+    if _hit(_NEGATIVE_HINT, own):
         return False, 'reads as an announcement/presentation/financial document'
+    if _hit(NON_REPORT_HINT, own):
+        return False, 'reads as a figure, map, ESG, policy or assessment file'
+    folder_text = folders.lower()
+    if _hit(_NEGATIVE_HINT, folder_text) and (
+            _hit(_NEWS_MARKER, folder_text) or not _hit(_DOC_TEXT_HINT, own)):
+        return False, 'filed under an announcement/presentation/financial folder'
+    if _REVIEW_FOLDER.search(folder_text):
+        return False, f'{REVIEW_PREFIX}filed under an assessment/historic-reports folder'
+    if not is_company_hosted(url, company_website):
+        return False, (f'{REVIEW_PREFIX}hosted on {parsed.hostname}, not the '
+                       f"company's domain or a document CDN")
 
     size_mb = head_size_mb(url)
     if size_mb is None:
         return False, 'size unconfirmed (HEAD refused, redirected, or unsafe URL)'
     if size_mb < MIN_AUTO_QUEUE_SIZE_MB:
         return False, f'{size_mb:.1f}MB is below the {MIN_AUTO_QUEUE_SIZE_MB}MB report floor'
+    if size_mb > MAX_DISCOVERY_SIZE_MB:
+        return False, (f'{OVERSIZE_PREFIX}{size_mb:.1f}MB is over the '
+                       f'{MAX_DISCOVERY_SIZE_MB}MB discovery ceiling')
     return True, f'{size_mb:.1f}MB confirmed'
 
 
@@ -873,8 +1536,9 @@ def _discover_tech_pages(home_html: str, base_url: str, project: str) -> List[st
         # ("loki flake") while hrefs write it "loki-flake", so a literal
         # substring test never prioritized the hyphenated project URL — and
         # prioritization is the whole point, since the page budget can run out
-        # before an unprioritized project page is reached.
-        if project and project in _collapse(blob):
+        # before an unprioritized project page is reached. Both sides are
+        # collapsed, so the accented 'são jorge' finds '/projects/sao-jorge/'.
+        if project and _collapse(project) in _collapse(blob):
             prioritized.append(full)
         else:
             general.append(full)
@@ -963,9 +1627,12 @@ def rank_candidates(raw: List[Dict], target: HuntTarget, top_n: int = 5) -> List
     """
     Score, deduplicate and rank candidates for one flag.
 
-    Size is only fetched for the leaders: a HEAD per candidate would multiply
-    the network cost of a hunt for information that rarely changes the order
-    outside the top few.
+    Size is fetched for the leaders and for every candidate that already
+    passes the project, type, document-kind and vintage gates — not for the
+    rest: a HEAD per candidate would multiply the network cost of a hunt (one
+    Galway hunt had 149 candidates). Leaders alone was too few, because
+    auto-queue needs a confirmed size and ranks 4-5 never got one:
+    Goldstrike's correct report sat at rank 4.
     """
     deduped, seen = [], set()
     for cand in raw:
@@ -984,10 +1651,16 @@ def rank_candidates(raw: List[Dict], target: HuntTarget, top_n: int = 5) -> List
     scored = sorted((score_candidate(c, target) for c in deduped),
                     key=lambda c: c['score'], reverse=True)
 
-    # Refine the leaders with a size check, then re-sort.
-    for cand in scored[:3]:
-        if cand['score'] <= 0:
+    # Refine with a size check, then re-sort.
+    checked = 0
+    for rank, cand in enumerate(scored):
+        gate_ready = (cand.get('project_matched') and cand.get('type_matched')
+                      and not cand.get('is_negative') and not cand.get('vintage_blocked'))
+        if not (gate_ready or (rank < 3 and cand['score'] > 0)):
             continue
+        if checked >= _MAX_SIZE_CHECKS:
+            break
+        checked += 1
         size = head_size_mb(cand['url'])
         if size is not None:
             cand['size_mb'] = round(size, 2)
@@ -996,3 +1669,9 @@ def rank_candidates(raw: List[Dict], target: HuntTarget, top_n: int = 5) -> List
             cand['score_reasons'] = refreshed['score_reasons']
     scored.sort(key=lambda c: c['score'], reverse=True)
     return scored[:top_n]
+
+
+# Upper bound on size requests per flag. Gate-passing candidates are few — a
+# company publishes about one report per project and type, and older ones fail
+# the vintage gate — so this only guards against a pathological page.
+_MAX_SIZE_CHECKS = 10

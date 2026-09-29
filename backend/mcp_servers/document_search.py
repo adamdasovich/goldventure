@@ -133,18 +133,39 @@ class DocumentSearchServer(BaseMCPServer):
             formatted_results = []
             for idx, result in enumerate(results, 1):
                 meta = result['metadata']
+                distance = result.get('distance')
+                rerank = result.get('rerank_score')
                 formatted_results.append({
                     "rank": idx,
-                    "relevance_score": 1 - result['distance'] if result.get('distance') else None,
+                    # `is not None`: truthiness nulled a 0.0 distance (an exact
+                    # match). BM25-only hits have no distance at all, so the
+                    # cross-encoder score — the one that ranked these — goes
+                    # alongside; it used to be dropped.
+                    "relevance_score": round(1 - distance, 3) if distance is not None else None,
+                    "rerank_score": round(rerank, 3) if rerank is not None else None,
                     "text": result['text'],
                     "source": {
-                        "document_title": meta['document_title'],
-                        "document_date": meta['document_date'],
-                        "company": meta['company'],
-                        "document_type": meta['document_type'],
-                        "document_id": meta['document_id']
+                        "document_title": meta.get('document_title'),
+                        "document_date": meta.get('document_date'),
+                        "company": meta.get('company'),
+                        "document_type": meta.get('document_type'),
+                        "document_id": meta.get('document_id')
                     }
                 })
+
+            # The threshold keeps its top hit, marked, when nothing clears
+            # the bar: show it, but do not call it found.
+            if all(r.get('below_threshold') for r in results):
+                return {
+                    "found": False,
+                    "below_threshold": True,
+                    "message": (
+                        f"No passage is relevant enough to answer: {query}. "
+                        "The closest one is included for reference only."
+                    ),
+                    "query": query,
+                    "results": formatted_results
+                }
 
             return {
                 "found": True,

@@ -331,10 +331,10 @@ def peer_comparison(request):
             return Response({'error': f'Company not found: {company_id}'}, status=404)
         company_id = str(target.id)
 
-        # Find peers: same primary commodity, same exchange
-        flagship = Project.objects.filter(company=target, is_flagship=True).first()
-        if not flagship:
-            flagship = Project.objects.filter(company=target, is_active=True).first()
+        # Find peers: same primary commodity, same exchange. The shared
+        # flagship rule (flag, then most linked releases, then lowest id); the
+        # alphabetical first row it replaced picked the lead asset 13 of 31.
+        flagship = Project.flagship_for(target)
 
         if flagship:
             peer_projects = Project.objects.filter(
@@ -349,6 +349,9 @@ def peer_comparison(request):
         return Response({'error': 'Provide company_id or company_ids'}, status=400)
 
     companies = Company.objects.filter(id__in=company_ids, is_active=True)
+    # flagship_stage read only the flagged row, and 5 of 1,359 projects are
+    # flagged, so it was None for nearly every company.
+    flagships = Project.flagships_for(companies.values_list('id', flat=True))
     results = []
 
     for company in companies:
@@ -401,7 +404,7 @@ def peer_comparison(request):
             'aisc': float(econ.aisc_per_oz) if econ and econ.aisc_per_oz else None,
             'total_financing_usd': float(financing_total),
             'project_count': projects.count(),
-            'flagship_stage': projects.filter(is_flagship=True).values_list('project_stage', flat=True).first(),
+            'flagship_stage': flagships[company.id].project_stage if company.id in flagships else None,
         })
 
     # Insider net over 90 days (open market, CAD), one grouped query.
@@ -489,10 +492,12 @@ def financing_flow(request):
     # By commodity (via projects)
     by_commodity = []
     commodity_ids = {}
+    # One query for every company instead of one per financing, and the shared
+    # flagship rule instead of '-is_flagship' with no tiebreak (arbitrary row
+    # order for the 295 of 300 multi-project companies with no flag).
+    flagships = Project.flagships_for(financings.values_list('company_id', flat=True))
     for f in financings:
-        flagship = Project.objects.filter(
-            company=f.company, is_active=True
-        ).order_by('-is_flagship').first()
+        flagship = flagships.get(f.company_id)
         if flagship:
             comm = flagship.primary_commodity
             if comm not in commodity_ids:
@@ -874,6 +879,9 @@ def portfolio_xray(request):
     country_exposure = {}
     stage_exposure = {}
     total_market_cap = 0
+    # Commodity, country and stage exposure all follow the flagship; the
+    # alphabetical first row it replaced was the lead asset 13 times in 31.
+    flagships = Project.flagships_for(companies.values_list('id', flat=True))
 
     for company in companies:
         projects = Project.objects.filter(company=company, is_active=True)
@@ -890,7 +898,7 @@ def portfolio_xray(request):
             company=company, status__in=['announced', 'closing'], is_deleted=False
         ).count()
 
-        flagship = projects.filter(is_flagship=True).first() or projects.first()
+        flagship = flagships.get(company.id)
 
         holdings.append({
             'company_id': company.id,
@@ -1530,7 +1538,10 @@ def unusual_activity(request):
                 'trailing_avg_volume': int(avg),
                 'volume_ratio': round(ratio, 1),
                 'price_change_pct': float(day.change_percent or 0),
-                'explained': bool(related or related_insiders),
+                # Any release used to count, so an AGM notice or a conference
+                # listing marked a spike "explained" and hid it from the
+                # unexplained count. Nearby routine releases are still listed.
+                'explained': bool(related_insiders or any(n.is_material for n in related)),
                 'related_news': [
                     {
                         'title': n.title,

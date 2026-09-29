@@ -11,7 +11,9 @@ into the same dict under `top_developments`.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
+from datetime import date
 from typing import Any
 
 
@@ -29,6 +31,8 @@ RELEASE_TYPE_WEIGHTS: dict[str, float] = {
 
 TECHNICAL_REPORT_WEIGHT = 1.00  # Document of type ni43101 in window
 FINANCING_CLOSED_WEIGHT = 0.80  # Financing record in window (independent of release)
+
+CURRENCY_PREFIX = {'CAD': 'C$', 'USD': 'US$', 'AUD': 'A$', 'GBP': '£'}
 
 TOP_N_DEVELOPMENTS = 5
 
@@ -55,6 +59,55 @@ def _index_by_company(items: list[dict[str, Any]]) -> dict[int, list[dict[str, A
         cid = it.get('company_id')
         if cid is not None:
             out[cid].append(it)
+    return out
+
+
+# French twins of English releases (Quebec issuers publish both): RFR's EN and
+# FR copies were two separate catalyst candidates, and whichever sorted first
+# could become the published catalyst.
+_FRENCH_WORD_RE = re.compile(
+    r"(?<![\w'])(?:annonce|annoncent|r[ée]sultats|forage|forages|priv[ée]|cl[ôo]ture|"
+    r"soci[ée]t[ée]|mini[èe]re|propri[ée]t[ée]|projet|sondages?|teneurs?|d'une?|"
+    r"de|la|le|les|des|du|et|sur|avec|aux|dans|une)(?![\w'])",   # not 'pour': a gold pour
+    re.IGNORECASE,
+)
+_FRENCH_ACCENT_RE = re.compile(r'[éèêàçùûôî]', re.IGNORECASE)
+
+
+def looks_french(title: str | None) -> bool:
+    """Three French function words, or two plus an accent. One word plus an
+    accent was too loose: 'Silver-Gold Doré at La Parrilla' and '... and
+    Société Générale' are English releases."""
+    words = _FRENCH_WORD_RE.findall(title or '')
+    return len(words) >= 3 or (bool(_FRENCH_ACCENT_RE.search(title or '')) and len(words) >= 2)
+
+
+def dedupe_releases(releases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Drop exact repeats of a title, and French copies of an English release
+    of the same company issued within a day of it. A French-only release is
+    kept. Input order is preserved. Rows need 'title' and 'release_date'
+    (ISO string); 'company_id' when the list mixes companies.
+    """
+    seen: set[tuple] = set()
+    unique = []
+    for r in releases:
+        key = (r.get('company_id'), ' '.join((r.get('title') or '').lower().split()))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(r)
+    english: dict[Any, list[date]] = defaultdict(list)
+    for r in unique:
+        if not looks_french(r.get('title')) and r.get('release_date'):
+            english[r.get('company_id')].append(date.fromisoformat(r['release_date'][:10]))
+    out = []
+    for r in unique:
+        if looks_french(r.get('title')) and r.get('release_date'):
+            d = date.fromisoformat(r['release_date'][:10])
+            if any(abs((d - e).days) <= 1 for e in english[r.get('company_id')]):
+                continue
+        out.append(r)
     return out
 
 
@@ -107,13 +160,23 @@ def _best_event_for_company(
             key=lambda f: f.get('amount_raised_usd', 0) or 0,
         )
         best_weight = FINANCING_CLOSED_WEIGHT
+        # amount_raised_usd is the issuer's own currency (CAD for nearly every
+        # row), and announced_date is when the round was keyed in, not when
+        # it was released: GWM's gloss said '$' and 09-23 for a C$ round
+        # released 09-22. Snapshots from before 2026-09-28 carry neither
+        # field, hence the fallbacks.
+        currency = fin.get('currency') or 'CAD'
+        kind = fin.get('financing_type', '').replace('_', ' ').title()
+        if fin.get('is_life'):
+            kind += ' (LIFE)'
         best_event = {
             'kind': 'financing',
-            'title': f"{fin.get('financing_type', '').replace('_', ' ').title()}: "
-                     f"${(fin.get('amount_raised_usd') or 0)/1e6:.1f}M",
+            'title': f"{kind}: {CURRENCY_PREFIX.get(currency, currency + ' ')}"
+                     f"{(fin.get('amount_raised_usd') or 0)/1e6:.1f}M",
             'financing_type': fin.get('financing_type'),
             'amount_raised_usd': fin.get('amount_raised_usd'),
-            'date': fin.get('announced_date'),
+            'currency': currency,
+            'date': fin.get('release_date') or fin.get('announced_date'),
             'url': fin.get('press_release_url'),
             'lead_agent': fin.get('lead_agent'),
         }
@@ -137,7 +200,7 @@ def rank_top_developments(
     if not movers:
         return []
 
-    releases_by_company = _index_by_company(data.get('material_releases', []))
+    releases_by_company = _index_by_company(dedupe_releases(data.get('material_releases', [])))
     reports_by_company = _index_by_company(data.get('technical_reports', []))
     financings_by_company = _index_by_company(
         data.get('financings', {}).get('items', [])

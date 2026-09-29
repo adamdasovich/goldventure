@@ -1,4 +1,5 @@
 import re
+from datetime import date, timedelta
 from urllib.parse import urlparse
 
 from django.db import models
@@ -80,6 +81,35 @@ def news_url_identity(url):
     return f'{last}?{id_part}' if id_part else last
 
 
+def news_title_key(title, listing_date=None):
+    """
+    A headline with furniture, case, punctuation and spacing folded out, for
+    spotting the same release stored under two URLs. '' when too short to
+    trust: a short key ("AGM Results") is shared by releases that are not the
+    same one. `listing_date` is the row's own date, which decides whether a
+    trailing ", Sep 9, 2025" is furniture (see strip_title_furniture).
+
+    Furniture comes off because rows stored before the crawler stripped it
+    still carry it ("...Private PlacementRead More →"), while the copy a crawl
+    emits today does not. merge_duplicate_releases groups on this key, so a
+    copy it merged away is recognised when a crawl emits that URL again.
+    """
+    # Imported here, not at the top: the crawler pulls in crawl4ai, which
+    # every model import would then pay for. Any process that scrapes has
+    # already loaded it (core.tasks imports it at module level). Where it
+    # cannot be imported (no crawl4ai, or a test that stubs the module) the
+    # key is folded without stripping, which only ever costs a match.
+    try:
+        from mcp_servers.website_crawler import strip_title_furniture
+    except ImportError:
+        strip_title_furniture = None
+    title = title or ''
+    if strip_title_furniture is not None:
+        title = strip_title_furniture(title, listing_date)[0]
+    key = re.sub(r'[^a-z0-9]+', ' ', title.lower()).strip()
+    return key if len(key) >= 20 else ''
+
+
 class ScrapedNewsMixin:
     """
     Match scraped news on what identifies the release, not on the URL alone.
@@ -95,6 +125,42 @@ class ScrapedNewsMixin:
 
     URL_FIELD = 'url'
     DATE_FIELD = 'release_date'
+    TITLE_FIELD = 'title'
+    # Days apart two copies of one headline may be dated and still be one
+    # release; merge_duplicate_releases uses the same window.
+    SAME_HEADLINE_DAYS = 3
+
+    @classmethod
+    def match_same_headline(cls, company, title, published_on):
+        """
+        The stored row carrying this headline within SAME_HEADLINE_DAYS of
+        `published_on`, or None.
+
+        A release on both an HTML page and its PDF has two URLs whose
+        identities never match, and which one a crawl emits depends on the
+        order it met them: 160 such pairs were stored by 2026-09-28, each
+        flagged and summarised twice. merge_duplicate_releases removes one
+        copy; this stops the next crawl that emits the removed URL from
+        storing, and flagging, it again.
+        """
+        if not published_on:
+            return None
+        if isinstance(published_on, str):
+            published_on = date.fromisoformat(published_on[:10])
+        key = news_title_key(title, published_on)
+        if not key:
+            return None
+        window = timedelta(days=cls.SAME_HEADLINE_DAYS)
+        candidates = cls.objects.filter(
+            company=company,
+            **{f'{cls.DATE_FIELD}__range': (published_on - window, published_on + window)},
+        ).only('pk', cls.TITLE_FIELD, cls.URL_FIELD, cls.DATE_FIELD).order_by(cls.DATE_FIELD, 'pk')
+        for candidate in candidates:
+            stored_key = news_title_key(getattr(candidate, cls.TITLE_FIELD),
+                                        getattr(candidate, cls.DATE_FIELD))
+            if stored_key == key:
+                return candidate
+        return None
 
     @classmethod
     def match_scraped(cls, company, url, published_on):
@@ -127,7 +193,8 @@ class ScrapedNewsMixin:
         return None
 
     @classmethod
-    def upsert_from_scrape(cls, company, url, defaults, update_existing=True):
+    def upsert_from_scrape(cls, company, url, defaults, update_existing=True,
+                           create_defaults=None, keep_ids=()):
         """
         Create or update the row for one scraped item. Returns (obj, created),
         like update_or_create.
@@ -136,12 +203,36 @@ class ScrapedNewsMixin:
         `update_existing` is False: a row still pointing at the old host is a
         link that dies when the redirect does. Everything else is left alone in
         that case, so callers wanting get_or_create semantics keep them.
+
+        `keep_ids` are rows treated as if `update_existing` were False. The
+        scrape tasks pass the company's flagged releases: a flag carries a
+        reviewer's verdict on the headline it was shown, so a crawler fix that
+        re-pairs headlines and URLs (Volta, release 18714 behind flag 1163)
+        must not retitle those rows on the next daily run.
+        resync_company_releases --include-flagged is the way to change them.
+
+        `create_defaults` are written only when the row is created and never
+        onto a row that already exists. The scrape tasks put release_type,
+        is_material and release_date there: passed as `defaults`, the daily
+        re-scrape rewrote them on ~1,800 re-seen rows a day, so a hand or model
+        reclassification never stuck and a listing that shows today's date
+        (the CSE page stored as release 16375 in February) was re-dated
+        2026-09-22. The date also serves as the match key when `defaults`
+        does not carry it. A value may be a callable; it is called only when
+        the row is created (update_or_create resolves it), so the scrape's
+        project match is not run for the ~1,800 rows it re-sees each day.
+
+        A URL that matches nothing, carrying a headline stored within
+        SAME_HEADLINE_DAYS under another URL, is that stored row: it is
+        returned unchanged, not created (see match_same_headline).
         """
-        existing = cls.match_scraped(company, url, defaults.get(cls.DATE_FIELD))
+        create_defaults = create_defaults or {}
+        published_on = defaults.get(cls.DATE_FIELD, create_defaults.get(cls.DATE_FIELD))
+        existing = cls.match_scraped(company, url, published_on)
 
         if existing is not None:
             changed = []
-            if update_existing:
+            if update_existing and existing.pk not in keep_ids:
                 for field, value in defaults.items():
                     setattr(existing, field, value)
                 changed = list(defaults)
@@ -152,10 +243,21 @@ class ScrapedNewsMixin:
                 existing.save(update_fields=changed + ['updated_at'])
             return existing, False
 
+        # Not the URL moving (the row keeps the one it has): the other copy
+        # of a release already stored, which must not be stored or flagged
+        # a second time.
+        same = cls.match_same_headline(
+            company, defaults.get(cls.TITLE_FIELD, create_defaults.get(cls.TITLE_FIELD)), published_on,
+        )
+        if same is not None:
+            return same, False
+
         # Nothing matched. update_or_create rather than create, so two workers
-        # racing on the same URL cannot both insert.
+        # racing on the same URL cannot both insert. A worker that loses the
+        # race updates with `defaults` alone, keeping create-only fields.
         return cls.objects.update_or_create(
-            company=company, **{cls.URL_FIELD: url}, defaults=defaults
+            company=company, **{cls.URL_FIELD: url}, defaults=defaults,
+            create_defaults={**defaults, **create_defaults},
         )
 
 
@@ -731,8 +833,15 @@ class NewsReleaseFlag(models.Model):
         self.review_notes = notes
         self.save()
     
-    def dismiss_as_false_positive(self, reviewer, notes=''):
-        """Dismiss as false positive"""
+    def dismiss_as_false_positive(self, reviewer, notes='', suppress=True):
+        """Dismiss as false positive.
+
+        `suppress` records the release in DismissedNewsURL so a duplicate of
+        it is not flagged again. The bulk clear passes False: it was used for
+        steps of rounds already on file (10 announcements, 7 upsizes and 2
+        tranche closings on 2026-09-26 alone), and every row it wrote put a
+        genuine financing title on the suppression list.
+        """
         from django.utils import timezone
 
         self.status = 'reviewed_false_positive'
@@ -741,27 +850,8 @@ class NewsReleaseFlag(models.Model):
         self.review_notes = notes
         self.save()
 
-        # Record URL and title as permanently dismissed to prevent re-flagging
-        if self.news_release and self.news_release.url:
-            url = self.news_release.url
-            title = self.news_release.title or ''
-
-            dismissed, created = DismissedNewsURL.objects.get_or_create(
-                url=url,
-                reason='false_positive',
-                defaults={
-                    'company': self.news_release.company,
-                    'dismissed_by': reviewer,
-                    'title': title,
-                    'normalized_url': DismissedNewsURL.normalize_url(url),
-                    'normalized_title': DismissedNewsURL.normalize_title(title),
-                }
-            )
-            # Update title if record already existed but didn't have title
-            if not created and not dismissed.title and title:
-                dismissed.title = title
-                dismissed.normalized_title = DismissedNewsURL.normalize_title(title)
-                dismissed.save()
+        if suppress:
+            DismissedNewsURL.record(self.news_release, 'false_positive', reviewer)
 
 
 class NewsReportFlag(models.Model):
@@ -911,25 +1001,7 @@ class NewsReportFlag(models.Model):
 
         # Record URL/title as dismissed under the 'report_false_positive' scope
         # so it does NOT suppress financing flags on the same URL (and vice versa).
-        if self.news_release and self.news_release.url:
-            url = self.news_release.url
-            title = self.news_release.title or ''
-
-            dismissed, created = DismissedNewsURL.objects.get_or_create(
-                url=url,
-                reason='report_false_positive',
-                defaults={
-                    'company': self.news_release.company,
-                    'dismissed_by': reviewer,
-                    'title': title,
-                    'normalized_url': DismissedNewsURL.normalize_url(url),
-                    'normalized_title': DismissedNewsURL.normalize_title(title),
-                }
-            )
-            if not created and not dismissed.title and title:
-                dismissed.title = title
-                dismissed.normalized_title = DismissedNewsURL.normalize_title(title)
-                dismissed.save()
+        DismissedNewsURL.record(self.news_release, 'report_false_positive', reviewer)
 
 
 class DismissedNewsURL(models.Model):
@@ -944,6 +1016,18 @@ class DismissedNewsURL(models.Model):
     dismissed_at = models.DateTimeField(auto_now_add=True)
     dismissed_by = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True)
     reason = models.CharField(max_length=100, default="false_positive")
+    # Date of the dismissed release, so a title or slug match can be limited to
+    # releases near it in time (see is_similar_to_dismissed). Null on rows the
+    # 0085 backfill could not join to a NewsRelease.
+    release_date = models.DateField(null=True, blank=True)
+
+    # How far apart two releases may be for a dismissal of one to suppress the
+    # other. True duplicates (a repost, the same release on a second URL) sit
+    # 0-8 days apart; the September 2026 releases the unbounded gate dropped
+    # were 43 (Clean Air closing), 46 (White Gold PEA filing), 199
+    # (Perseverance upsize) and 200 (Grizzly placement) days after the
+    # dismissal they "matched".
+    SUPPRESS_WINDOW_DAYS = 14
 
     class Meta:
         db_table = "dismissed_news_urls"
@@ -953,6 +1037,39 @@ class DismissedNewsURL(models.Model):
 
     def __str__(self):
         return self.url
+
+    @classmethod
+    def record(cls, news_release, reason, reviewer=None):
+        """Record a dismissed release under `reason`; returns the row or None."""
+        if not (news_release and news_release.url):
+            return None
+        url = news_release.url
+        title = news_release.title or ''
+        dismissed, created = cls.objects.get_or_create(
+            url=url,
+            reason=reason,
+            defaults={
+                'company': news_release.company,
+                'dismissed_by': reviewer,
+                'title': title[:500],
+                'normalized_url': cls.normalize_url(url)[:500],
+                'normalized_title': cls.normalize_title(title)[:500],
+                'release_date': news_release.release_date,
+            }
+        )
+        if not created:
+            changed = []
+            # Fill a title the row was created without
+            if not dismissed.title and title:
+                dismissed.title = title[:500]
+                dismissed.normalized_title = cls.normalize_title(title)[:500]
+                changed += ['title', 'normalized_title']
+            if dismissed.release_date is None and news_release.release_date:
+                dismissed.release_date = news_release.release_date
+                changed.append('release_date')
+            if changed:
+                dismissed.save(update_fields=changed)
+        return dismissed
 
     def save(self, *args, **kwargs):
         # Auto-generate normalized fields on save
@@ -974,14 +1091,28 @@ class DismissedNewsURL(models.Model):
         # Parse URL
         parsed = urlparse(url)
 
+        # WordPress puts the post date in the path, so a repost lives under a
+        # different /YYYY/MM/DD/: Capacitor's "Bloom Project update" at
+        # /2026/09/15/...-cad/ and again at /2026/09/23/...-cad-2/. Drop the
+        # date directories so the two share a slug.
+        path = re.sub(r'/(?:19|20)\d{2}/\d{1,2}(?:/\d{1,2})?(?=/)', '', parsed.path)
+
         # Remove query string and fragment
-        normalized = urlunparse((parsed.scheme, parsed.netloc, parsed.path, '', '', ''))
+        normalized = urlunparse((parsed.scheme, parsed.netloc, path, '', '', ''))
 
         # Remove trailing slashes
         normalized = normalized.rstrip('/')
 
         # Remove common WordPress duplicate suffixes like -2, -3, -2-2, etc.
         normalized = re.sub(r'-\d+(-\d+)*$', '', normalized)
+
+        # Keep the query parameter that identifies the release. Without it
+        # every release on a Q4 / index.php?content_id= site normalised to one
+        # address, so one dismissal matched all of them: BeMetals, Aztec and
+        # GoldMining each had rows that did.
+        id_match = _URL_ID_PARAM.search(parsed.query or '')
+        if id_match:
+            normalized = f'{normalized}?{id_match.group(0)}'
 
         return normalized.lower()
 
@@ -1008,52 +1139,77 @@ class DismissedNewsURL(models.Model):
         return normalized
 
     @classmethod
-    def is_similar_to_dismissed(cls, company, url=None, title=None, similarity_threshold=0.85, reason='false_positive'):
+    def is_similar_to_dismissed(cls, company, url=None, title=None, similarity_threshold=0.85,
+                                reason='false_positive', release_date=None, window_days=None):
         """
         Check if a URL or title is similar to any dismissed news for this company,
         within the given dismissal `reason` scope. Financing-flag dismissals
         (reason='false_positive') and report-flag dismissals
         (reason='report_false_positive') are tracked independently.
         Returns (is_similar, matched_dismissed_record) tuple.
+
+        Only the exact URL suppresses unconditionally. A slug or title match
+        suppresses only when the two releases are within `window_days`
+        (default SUPPRESS_WINDOW_DAYS) of each other: a company's next
+        "Announces Private Placement" reads almost exactly like its last one,
+        and with no window every dismissed title suppressed its successors
+        forever. `release_date` is the date of the release being checked;
+        when it is unknown the match counts, as it did before.
         """
+        from datetime import timedelta
         from difflib import SequenceMatcher
 
-        base_qs = cls.objects.filter(reason=reason)
-
-        # Check exact URL match first — scoped to the company like every other
-        # match path here. Unscoped, a URL dismissed for company A suppressed
+        window = timedelta(days=cls.SUPPRESS_WINDOW_DAYS if window_days is None else window_days)
+        # Company-scoped: unscoped, a URL dismissed for company A suppressed
         # flagging of the identical URL for company B (shared newswire hosts).
-        if url:
-            exact = base_qs.filter(company=company, url=url).first()
-            if exact:
-                return True, exact
+        # A company has a few dozen rows at most, so they are compared here.
+        rows = list(cls.objects.filter(company=company, reason=reason).order_by('id'))
 
-            # Check normalized URL match
+        def near(row):
+            if release_date is None:
+                return True
+            if row.release_date is not None:
+                return abs(release_date - row.release_date) <= window
+            # Date unknown (the backfill found no release for 10 of 777 rows).
+            # The dismissed release came out on or before the day it was
+            # dismissed, so one dated more than the window after that day is
+            # certainly outside; anything else is treated as inside.
+            if row.dismissed_at is not None:
+                return release_date <= timezone.localtime(row.dismissed_at).date() + window
+            return True
+
+        # A URL whose identity is '' is a listing or template page (Nevada
+        # Lithium's four dismissals are /news-releases/, /investors/news/, ...)
+        # and says nothing about which release it is; match on title only.
+        if url and news_url_identity(url):
+            for row in rows:
+                if row.url == url:
+                    return True, row
+
+            # Same slug on another address: a repost (-2) or a moved page. The
+            # slug is also what WordPress reuses for the next post with the
+            # same title, so this match is held to the window like a title.
             normalized_url = cls.normalize_url(url)
             if normalized_url:
-                match = base_qs.filter(
-                    company=company,
-                    normalized_url=normalized_url
-                ).first()
-                if match:
-                    return True, match
+                for row in rows:
+                    if row.normalized_url == normalized_url and near(row):
+                        return True, row
 
-        # Check title similarity
+        # Title similarity: the BEST match inside the window, not the first
+        # row over the threshold, so the log and any caller see the dismissal
+        # this release actually resembles.
         if title:
             normalized_title = cls.normalize_title(title)
             if normalized_title:
-                # Get all dismissed titles for this company within this reason scope
-                dismissed_titles = base_qs.filter(
-                    company=company,
-                    normalized_title__isnull=False
-                ).exclude(normalized_title='').values_list('normalized_title', 'id')
-
-                for dismissed_norm_title, dismissed_id in dismissed_titles:
-                    if dismissed_norm_title:
-                        # Calculate similarity ratio
-                        similarity = SequenceMatcher(None, normalized_title, dismissed_norm_title).ratio()
-                        if similarity >= similarity_threshold:
-                            return True, cls.objects.get(id=dismissed_id)
+                best, best_ratio = None, 0.0
+                for row in rows:
+                    if not row.normalized_title or not near(row):
+                        continue
+                    ratio = SequenceMatcher(None, normalized_title, row.normalized_title).ratio()
+                    if ratio >= similarity_threshold and ratio > best_ratio:
+                        best, best_ratio = row, ratio
+                if best is not None:
+                    return True, best
 
         return False, None
 

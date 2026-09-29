@@ -66,9 +66,15 @@ TMX_TYPE_CATEGORY = {
     7: 'private',         # ... under a prospectus exemption (placements)
     6: 'plan',            # ... under a purchase/ownership plan
     9: 'corporate',       # take-over bid, merger or acquisition
+    # Unmapped until 2026-09-28 and filed as 'other': 1,029 rows of 31 (each
+    # holder's balance restated by a split or consolidation, so not a trade),
+    # 4 of 33 and 19 of 11.
+    31: 'corporate',      # stock split or consolidation
+    33: 'open_market',    # short sale: a sale in the market, of borrowed shares
     3: 'transfer',        # gift
     4: 'transfer',        # inheritance / bequest
     10: 'conversion',     # conversion or exchange
+    11: 'compensation',   # compensation for property
     14: 'compensation',   # compensation for services
     15: 'expiry',         # expiration of options
     16: 'expiry',         # expiration of warrants

@@ -154,6 +154,18 @@ REPORT_KEYWORDS = [
     'sk-1300',
     # Catches 'Positive Economic Assessment' etc. where 'preliminary' is absent.
     'economic assessment',
+    # Resource updates headlined without the word 'estimate'. Eight in 120 days
+    # were never flagged: "Silver X Increases Measured and Indicated Resources
+    # 173%", "Lahontan Announces 22% Increase in Mineral Resources at Santa
+    # Fe", "Canada Nickel Announces Initial Mineral Resource at Nesbitt",
+    # "MITHRIL DERISKS TARGET 1 WITH 75% INDICATED RESOURCE", McFarlane,
+    # Stillwater, Nord's Gowganda, Alkane. Over the year before 2026-09-28
+    # these add 50 titles; the drill-results ones among them ("... Drill
+    # Intercepts ... Supporting Mineral Resource Continuity") are triaged as
+    # 'forward' by the hunter and never crawled.
+    'mineral resource',
+    'indicated resource',
+    'inferred resource',
 ]
 
 # Deliberately NOT in the list above: 'metallurgical'. It matches 119 titles in
@@ -173,10 +185,21 @@ import re as _re
 # like 'pea', 'mre', 'pfs', 'dfs' don't substring-match unrelated words
 # (e.g. 'Peak', 'more', 'before'). Longer phrases work fine either way but the
 # uniform regex keeps the logic single-path.
-_REPORT_KEYWORD_PATTERNS = [
-    (kw, _re.compile(r'(?<![a-z0-9])' + _re.escape(kw) + r'(?![a-z0-9])', _re.IGNORECASE))
-    for kw in REPORT_KEYWORDS
-]
+#
+# Plurals are allowed: the trailing boundary rejected "Silvercorp Announces
+# Filing of Updated Technical Reports" and "StrikePoint Gold Files Updated
+# Technical Reports for its Hercules and Cuprite Projects", so neither filing
+# ever reached the hunt.
+def _report_keyword_pattern(kw):
+    body = _re.escape(kw)
+    if kw.endswith('study'):
+        body = body[:-len('study')] + 'stud(?:y|ies)'
+    else:
+        body += 's?'
+    return _re.compile(r'(?<![a-z0-9])' + body + r'(?![a-z0-9])', _re.IGNORECASE)
+
+
+_REPORT_KEYWORD_PATTERNS = [(kw, _report_keyword_pattern(kw)) for kw in REPORT_KEYWORDS]
 
 
 def _detect_report_keywords(title_lower: str):
@@ -220,9 +243,12 @@ def _maybe_flag_report(news_release_obj, company, title, url, release_date, is_n
         title=title,
         similarity_threshold=NEWS_SIMILARITY_THRESHOLD,
         reason='report_false_positive',
+        # Held to a date window: undated, a dismissed PEA-results release
+        # swallowed White Gold's PEA filing 46 days later.
+        release_date=release_date,
     )
     if is_similar:
-        logger.info(f"  [SKIP report] Similar to previously dismissed: {title[:50]}...")
+        logger.info(f"  [SKIP report] Similar to previously dismissed #{_matched.id}: {title[:50]}...")
         return
 
     flag, created = NewsReportFlag.objects.get_or_create(
@@ -272,9 +298,12 @@ def _maybe_flag_financing(news_release_obj, company, title, url, release_date, i
         url=url,
         title=title,
         similarity_threshold=NEWS_SIMILARITY_THRESHOLD,
+        # Held to a date window: undated, dismissed titles dropped Grizzly's
+        # and Perseverance's September 2026 placements ~200 days later.
+        release_date=release_date,
     )
     if is_similar:
-        logger.info(f"  [SKIP] Similar to previously dismissed: {title[:50]}...")
+        logger.info(f"  [SKIP] Similar to previously dismissed #{_matched.id}: {title[:50]}...")
         return None
 
     assessment = assess(title=title, company_name=company.name)
@@ -640,6 +669,24 @@ def scrape_company_news_task(self, company_id):
         if is_new_company:
             logger.info(f"  [ONBOARDING] New company detected - will flag financing from last 90 days")
 
+        # Link each new release to the project its title names. Only the
+        # manual crawl_news path did this, so 1 of the 113 releases stored
+        # 2026-09-22..28 had a project and the weekly report's drill board
+        # lost its project labels. Summary-only mentions are picked up later
+        # by `manage.py link_release_projects`.
+        from functools import partial
+        from core.models import Project, NewsReleaseFlag, NewsReportFlag
+        from core.project_linking import match_project
+        company_projects = list(
+            Project.objects.filter(company=company, is_active=True).values_list('id', 'name')
+        )
+        # Flagged releases keep the headline their reviewer saw; see
+        # upsert_from_scrape's keep_ids.
+        flagged_ids = set(NewsReleaseFlag.objects.filter(news_release__company=company)
+                          .values_list('news_release_id', flat=True))
+        flagged_ids |= set(NewsReportFlag.objects.filter(news_release__company=company)
+                           .values_list('news_release_id', flat=True))
+
         for news in news_releases:
             title = news.get('title', '').strip()
             url = news.get('url', '').strip()
@@ -647,17 +694,10 @@ def scrape_company_news_task(self, company_id):
             doc_type = news.get('document_type')
             release_type = (
                 doc_type if doc_type in VALID_RELEASE_TYPES
-                else classify_release_type(title)
+                else classify_release_type(title, company.name)
             )
-
             # is_material flags genuine catalyst events (drilling, resources,
-            # studies, financings, M&A) — distinct from the local
-            # `is_financial` flag below which is only for financial-statement
-            # press releases used to route documents.
-            is_financial = any(keyword in title.lower() for keyword in [
-                'financial', 'earnings', 'quarter', 'q1', 'q2', 'q3', 'q4',
-                'annual report', 'md&a', 'interim', 'fiscal'
-            ])
+            # studies, financings, M&A).
             is_material = is_material_release_type(release_type)
 
             # Parse date
@@ -690,22 +730,37 @@ def scrape_company_news_task(self, company_id):
                 # for months. Both columns default to '' on create anyway.
                 defaults={
                     'title': title,
+                },
+                # Set once, when the row is created. Re-applying them on every
+                # re-seen release undid reclassifications and re-dated rows
+                # whose listing shows today's date; see upsert_from_scrape.
+                create_defaults={
                     'release_type': release_type,
                     'release_date': release_date,
                     'is_material': is_material,
-                }
+                    # company_name is what stops a project named after its
+                    # company ("Gunnison Project" at Gunnison Copper) from
+                    # being linked to every release that names the company.
+                    # A callable: run only if the row is created.
+                    'project_id': partial(match_project, company_projects, title,
+                                          company_name=company.name, release_type=release_type),
+                },
+                keep_ids=flagged_ids,
             )
 
-            # Also create/update CompanyNews record (used by frontend API)
+            # Also create/update CompanyNews record (used by frontend API).
+            # The date is create-only here too, as on NewsRelease above.
             from core.models import CompanyNews
             news_record, _ = CompanyNews.upsert_from_scrape(
                 company=company,
                 url=url,
                 defaults={
                     "title": title,
+                },
+                create_defaults={
                     "publication_date": release_date,
                     "news_type": "corporate",
-                }
+                },
             )
 
             # PDF news releases are NOT queued to the GPU any more.
@@ -921,6 +976,16 @@ def fetch_stock_prices_task(self):
 
         result = fetch_and_save_stock_prices()
 
+        # A missing quote is only counted as 'skipped' above, which is how
+        # 26 public companies sat on frozen prices for up to six months
+        # (2026-09-28 sweep). Report them after every fetch. Kept out of the
+        # retry path: a failed check must not re-run the whole fetch.
+        try:
+            from mcp_servers.stock_price_scraper import check_price_feed
+            result['price_feed_check'] = check_price_feed()
+        except Exception as exc:
+            logger.error(f"Stale-price check failed: {exc}")
+
         if result['success']:
             logger.info(f"Successfully fetched {result['successful']} stock prices")
             logger.info(f"Failed: {result['failed']}, Skipped: {result['skipped']}")
@@ -1015,8 +1080,10 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
         total_discovered = 0
         total_jobs_created = 0
         total_gated = 0
+        total_previously_cancelled = 0
+        held_for_review = []
         companies_processed = 0
-        
+
         logger.info(f"Auto-discovery task: Processing {len(companies)} companies")
         
         for company in companies:
@@ -1035,10 +1102,11 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
                     documents = [d for d in documents if d['document_type'] in document_types]
 
                 # IMPORTANT: Filter to only important recent documents
-                # Keep: most recent NI 43-101, most recent PEA, recent presentations, recent financials
+                # Keep: the newest technical report of each subtype
                 discovered_count = len(documents)
-                filtered_docs = []
-                seen_types = set()
+                # dedupe key -> every candidate of that subtype, newest first
+                candidates = {}
+                presentations_dropped = 0
 
                 # Technical report types, in the canonical job vocabulary that
                 # crawl_company_website() now guarantees. This list previously
@@ -1049,30 +1117,46 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
                 # dropped without ever being queued.
                 priority_types = ['ni43101', 'pea']
 
-                # Sort by date (newest first) if dates available
-                documents.sort(key=lambda x: x.get('date') or '0000-00-00', reverse=True)
+                # Newest first. Technical-page documents carry no 'date', so
+                # this sort was a no-op for them and crawl order decided which
+                # report of a subtype came first; fall back to the newest year
+                # in the name or upload path ('/uploads/2026/06/...'). The host
+                # is left out: buckets carry their setup year
+                # ('wp-sitkagold-2024.s3...'), and with the walk below
+                # stopping at an oversized newest, a host year could put an
+                # older file first and hold back the real newest.
+                def _recency(d):
+                    if d.get('date'):
+                        return str(d['date'])
+                    path = _re.sub(r'^[a-z][a-z0-9+.-]*://[^/?#]*', '', d.get('url', ''),
+                                   flags=_re.IGNORECASE)
+                    years = _re.findall(r'(?<!\d)(?:19|20)\d{2}(?!\d)',
+                                        f"{d.get('title', '')} {path}")
+                    return max(years) if years else '0000'
+
+                documents.sort(key=_recency, reverse=True)
 
                 for doc in documents:
                     doc_type = doc.get('document_type', 'other')
 
-                    # For technical reports, keep the most recent of each
-                    # distinct subtype. Deduplicating on document_type alone
-                    # would keep one technical document per company, when a
-                    # company can publish an NI 43-101, a feasibility study and
-                    # an MRE that all canonicalize to 'ni43101'.
+                    # Technical reports: every candidate is kept, grouped by
+                    # distinct subtype (a company can publish an NI 43-101, a
+                    # feasibility study and an MRE that all canonicalize to
+                    # 'ni43101'). The first one per subtype that is on file or
+                    # passes the gate wins, below. Deduplicating here, before
+                    # the gate, let a refused figure take the subtype's slot
+                    # and hide the report behind it until the next visit
+                    # ~8 weeks later.
                     if doc_type in priority_types:
                         dedupe_key = doc.get('document_subtype') or doc_type
-                        if dedupe_key not in seen_types:
-                            filtered_docs.append(doc)
-                            seen_types.add(dedupe_key)
-                            logger.info(f"    [KEEP] {dedupe_key} ({doc_type}): {doc.get('title', 'No title')[:50]}")
+                        candidates.setdefault(dedupe_key, []).append(doc)
 
-                    # For presentations, keep most recent only
+                    # Presentations are never queued: the gate refuses every
+                    # one ('presentation' is in its negative pattern), so the
+                    # one-per-company this used to keep was ~150 of the 198
+                    # refusals logged 2026-09-14..27, burying the real ones.
                     elif doc_type == 'presentation':
-                        if 'presentation' not in seen_types:
-                            filtered_docs.append(doc)
-                            seen_types.add('presentation')
-                            logger.info(f"    [KEEP] presentation: {doc.get('title', 'No title')[:50]}")
+                        presentations_dropped += 1
 
                     # Skip old financial statements, news releases (handled separately), and 'other' types
                     elif doc_type in ['financial_statement', 'news_release', 'other']:
@@ -1088,68 +1172,127 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
                             f"{company.name}: {doc.get('title', 'No title')[:50]}"
                         )
 
-                documents = filtered_docs
-                logger.info(f"  Filtered to {len(documents)} important documents (from {discovered_count} discovered)")
-                total_discovered += len(documents)
-                
+                candidate_count = sum(len(group) for group in candidates.values())
+                for dedupe_key, group in candidates.items():
+                    logger.info(
+                        f"    [KEEP] {dedupe_key} ({group[0]['document_type']}): "
+                        f"{group[0].get('title', 'No title')[:50]}"
+                        + (f" (+{len(group) - 1} behind it)" if len(group) > 1 else '')
+                    )
+                logger.info(
+                    f"  Filtered to {candidate_count} technical candidates in "
+                    f"{len(candidates)} subtypes (from {discovered_count} discovered; "
+                    f"{presentations_dropped} presentations dropped)"
+                )
+                total_discovered += candidate_count
+
+                from mcp_servers.report_hunter import (
+                    OVERSIZE_PREFIX, REVIEW_PREFIX, canonical_document_url,
+                )
+
+                # Candidates tried per subtype. Each untried one costs at most
+                # a DB check and a HEAD (12 s timeout), and the task's 2 h
+                # budget covers 20 companies.
+                max_tries_per_subtype = 10
+
                 # Create processing jobs (skip existing)
                 jobs_created = 0
-                for doc in documents:
-                    # Canonical identity: cache-buster params change per page
-                    # render, so raw-URL keys ingested the same PDF repeatedly.
-                    from mcp_servers.report_hunter import canonical_document_url
-                    doc_url = canonical_document_url(doc['url'])
+                for dedupe_key, group in candidates.items():
+                    for tried, doc in enumerate(group):
+                        if tried >= max_tries_per_subtype:
+                            logger.info(f"    [STOP] {dedupe_key}: {len(group) - tried} "
+                                        f"further candidates not tried")
+                            break
+                        title = doc.get('title', 'No title')[:80]
 
-                    # Check if document already exists (either URL form —
-                    # historical rows carry raw URLs)
-                    existing = Document.objects.filter(
-                        company=company,
-                        file_url__in=[doc_url, doc['url']]
-                    ).exists()
+                        # Canonical identity: cache-buster params change per
+                        # page render, so raw-URL keys ingested the same PDF
+                        # repeatedly.
+                        doc_url = canonical_document_url(doc['url'])
+                        url_forms = [doc_url, doc['url']]
 
-                    if existing:
-                        continue
+                        # Already on file (either URL form — historical rows
+                        # carry raw URLs): this subtype's newest is covered.
+                        if Document.objects.filter(company=company,
+                                                   file_url__in=url_forms).exists():
+                            break
 
-                    # Structural gate before anything reaches the GPU.
-                    # Discovery has no announcement to score against, so the
-                    # anchored hunter scoring cannot apply — but the two checks
-                    # that caught every wrong auto-queue do: announcement-
-                    # shaped documents are refused, and the file must have a
-                    # confirmed report-sized Content-Length. Refusals are log
-                    # lines, never silent.
-                    doc_text = f"{doc.get('title', '')} {doc.get('link_text', '')}"
-                    ok, reason = check_discovered_document(doc_url, doc_text)
-                    if not ok:
-                        total_gated += 1
-                        logger.info(
-                            f"    [GATED] {reason}: {doc.get('title', 'No title')[:56]} "
-                            f"({doc['url'][-56:]})"
+                        # Already through the queue. A cancelled job means a
+                        # person or the morning audit rejected this file, and
+                        # it never re-queues; that used to be invisible
+                        # (get_or_create simply returned the old row), so a
+                        # wrong revert was permanent without a trace. Say so,
+                        # and let the next candidate of the subtype be tried.
+                        prior = DocumentProcessingJob.objects.filter(
+                            url__in=url_forms).order_by('-created_at').first()
+                        if prior is not None:
+                            if prior.status in ('cancelled', 'failed'):
+                                logger.info(
+                                    f"    [SKIP-{prior.status.upper()}] job {prior.id}: "
+                                    f"{(prior.error_message or 'no reason recorded')[:200]} "
+                                    f"({doc['url']})"
+                                )
+                            if prior.status == 'cancelled':
+                                total_previously_cancelled += 1
+                                continue
+                            break
+
+                        # Structural gate before anything reaches the GPU.
+                        # Discovery has no announcement to score against, so
+                        # the anchored hunter scoring cannot apply — but the
+                        # checks that caught every wrong auto-queue do. Plain
+                        # refusals and documents held for review are both
+                        # logged with the full URL and the page linking it.
+                        doc_text = f"{doc.get('title', '')} {doc.get('link_text', '')}"
+                        ok, reason = check_discovered_document(doc_url, doc_text,
+                                                               company.website)
+                        if not ok:
+                            total_gated += 1
+                            source_page = doc.get('source_page') or 'unknown page'
+                            if reason.startswith(REVIEW_PREFIX):
+                                held_for_review.append({
+                                    'company': company.name,
+                                    'url': doc['url'],
+                                    'title': title,
+                                    'reason': reason[len(REVIEW_PREFIX):],
+                                    'source_page': source_page,
+                                })
+                                logger.warning(f"    [REVIEW] {reason}: {title} "
+                                               f"({doc['url']}) linked from {source_page}")
+                            else:
+                                logger.info(f"    [GATED] {reason}: {title} "
+                                            f"({doc['url']}) linked from {source_page}")
+                            # An oversized file is this subtype's newest (the
+                            # walk is newest first): stop here rather than
+                            # queue the older, superseded report behind it.
+                            # A figure or an off-domain file says nothing
+                            # about the report behind it, so those move on.
+                            if reason.startswith(OVERSIZE_PREFIX):
+                                logger.info(f"    [STOP] {dedupe_key}: {len(group) - tried - 1} "
+                                            f"older candidates not tried while its newest "
+                                            f"is held for review")
+                                break
+                            continue
+
+                        if dry_run:
+                            jobs_created += 1
+                            logger.info(f"    [DRY-RUN would queue] {reason}: {title} "
+                                        f"({doc_url})")
+                            break
+
+                        # get_or_create against a concurrent run (TOCTOU)
+                        job, job_created = DocumentProcessingJob.objects.get_or_create(
+                            url=doc_url,
+                            defaults={
+                                'document_type': doc['document_type'],
+                                'company_name': company.name,
+                                'status': 'pending'
+                            }
                         )
-                        continue
-
-                    if dry_run:
-                        jobs_created += 1
-                        logger.info(
-                            f"    [DRY-RUN would queue] {reason}: "
-                            f"{doc.get('title', 'No title')[:56]}"
-                        )
-                        continue
-
-                    # Use get_or_create to avoid race condition (TOCTOU vulnerability)
-                    # Only create job if status would be 'pending' (not already completed/processing)
-                    job, job_created = DocumentProcessingJob.objects.get_or_create(
-                        url=doc_url,
-                        defaults={
-                            'document_type': doc['document_type'],
-                            'company_name': company.name,
-                            'status': 'pending'
-                        }
-                    )
-
-                    # Only count if newly created (not existing completed/processing)
-                    if job_created:
-                        jobs_created += 1
-                        logger.info(f"    [QUEUED] {reason}: {doc.get('title', 'No title')[:56]}")
+                        if job_created:
+                            jobs_created += 1
+                            logger.info(f"    [QUEUED] {reason}: {title} ({doc_url})")
+                        break
 
                 total_jobs_created += jobs_created
                 companies_processed += 1
@@ -1181,9 +1324,13 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
             'companies_processed': companies_processed,
             'total_discovered': total_discovered,
             'gated': total_gated,
+            'previously_cancelled': total_previously_cancelled,
+            'held_for_review': held_for_review,
             'jobs_created': total_jobs_created,
             'message': (f'Auto-discovery completed: {companies_processed} companies, '
-                        f'{total_discovered} documents discovered, {total_gated} gated, '
+                        f'{total_discovered} documents discovered, {total_gated} gated '
+                        f'({len(held_for_review)} held for review), '
+                        f'{total_previously_cancelled} previously cancelled, '
                         f'{total_jobs_created} jobs '
                         + ('would be created (dry run)' if dry_run else 'created'))
         }
@@ -1250,6 +1397,19 @@ def scrape_single_company_news_task(self, company_id: int):
         created_count = 0
         updated_count = 0
 
+        # Project links for new releases, and flagged releases kept as their
+        # reviewer saw them; see scrape_company_news_task.
+        from functools import partial
+        from core.models import Project, NewsReleaseFlag, NewsReportFlag
+        from core.project_linking import match_project
+        company_projects = list(
+            Project.objects.filter(company=company, is_active=True).values_list('id', 'name')
+        )
+        flagged_ids = set(NewsReleaseFlag.objects.filter(news_release__company=company)
+                          .values_list('news_release_id', flat=True))
+        flagged_ids |= set(NewsReportFlag.objects.filter(news_release__company=company)
+                           .values_list('news_release_id', flat=True))
+
         for news in news_releases:
             title = news.get('title', '').strip()
             url = news.get('url', '').strip()
@@ -1257,7 +1417,7 @@ def scrape_single_company_news_task(self, company_id: int):
             doc_type = news.get('document_type')
             release_type = (
                 doc_type if doc_type in VALID_RELEASE_TYPES
-                else classify_release_type(title)
+                else classify_release_type(title, company.name)
             )
 
             if not url:
@@ -1283,10 +1443,16 @@ def scrape_single_company_news_task(self, company_id: int):
                 # NOT summary or full_text; see the note at the other call site.
                 defaults={
                     'title': title,
+                },
+                # Create-only, as at the other call site.
+                create_defaults={
                     'release_type': release_type,
                     'release_date': release_date,
                     'is_material': is_material_release_type(release_type),
-                }
+                    'project_id': partial(match_project, company_projects, title,
+                                          company_name=company.name, release_type=release_type),
+                },
+                keep_ids=flagged_ids,
             )
 
             if created:
@@ -3404,6 +3570,44 @@ def check_credentials_task(self, notify=True):
     }
 
 
+# An existing job for the chosen URL older than this, relative to the release,
+# holds a document that was in the corpus before the release announced it.
+# The slack covers a site posting the report a few days ahead of its release.
+_REPORT_JOB_PREDATES_DAYS = 30
+
+
+def _report_job_conflict(job, flag):
+    """
+    Why an EXISTING job for the chosen URL must not close this flag, or ''.
+
+    get_or_create returns a job created long before, and marking the flag
+    processed against it abandons the new report for good: nothing re-hunts a
+    processed flag, and the morning audit only reverts fresh ingestions. Copper
+    Fox's flag #108 closed on its 2021 Van Dyke report this way, and Laramide's
+    #232 on the 2025 Westmoreland MRE for a 2026 filing. A job that predates
+    the release, or that already closed a flag for a release far apart from
+    this one, holds some other event's document.
+    """
+    from datetime import timedelta
+
+    from mcp_servers.report_hunter import FILING_GRACE_DAYS, FILING_WINDOW_DAYS
+
+    release = flag.news_release.release_date
+    if not release:
+        return ''
+    if job.created_at and (job.created_at.date()
+                           < release - timedelta(days=_REPORT_JOB_PREDATES_DAYS)):
+        return (f'existing job {job.id} was created {job.created_at:%Y-%m-%d}, '
+                f'before this {release} release: an older document')
+    span = timedelta(days=FILING_WINDOW_DAYS + FILING_GRACE_DAYS)
+    for other in job.source_report_flags.exclude(id=flag.id).select_related('news_release'):
+        other_release = other.news_release.release_date
+        if other_release and abs(other_release - release) > span:
+            return (f'existing job {job.id} already closed flag {other.id} '
+                    f'({other_release}), {abs(other_release - release).days} days from this release')
+    return ''
+
+
 @shared_task(bind=True, time_limit=3600, soft_time_limit=3480, on_failure=log_task_failure)
 def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run=False,
                                 chain_discovery_limit=None):
@@ -3434,8 +3638,8 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         MAX_HUNT_ATTEMPTS,
         build_target,
         canonical_document_url,
-        is_auto_queueable,
         gather_company_candidates,
+        pick_auto_queue_candidate,
         rank_candidates,
     )
 
@@ -3593,15 +3797,17 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                 'candidates', 'hunt_attempts', 'last_hunt_at',
             ]
 
-            top = safe_ranked[0] if safe_ranked else None
+            # The first candidate in rank order that clears every gate, not
+            # just the leader. See pick_auto_queue_candidate.
+            top = pick_auto_queue_candidate(safe_ranked, rejected_urls)
             # Jobs are keyed on the canonical URL: sites re-render cache-buster
             # params (?v=...) on every visit, and keying on the raw URL
             # ingested the same PDF once per variant.
             top_url = canonical_document_url(top['url']) if top else ''
-            if top and is_auto_queueable(top) and top_url not in rejected_urls:
+            if top:
                 doc_type = 'pea' if target.report_type == 'pea' else 'ni43101'
                 try:
-                    job, _created = DocumentProcessingJob.objects.get_or_create(
+                    job, created = DocumentProcessingJob.objects.get_or_create(
                         url=top_url,
                         defaults={
                             'document_type': doc_type,
@@ -3614,12 +3820,17 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                     # close the flag as processed against a job nothing will
                     # ever run (terminal failures are not retried). Leave the
                     # flag for a human instead: the reviewer sees the ranked
-                    # candidates plus the old job's error and decides.
+                    # candidates plus the old job's error and decides. The same
+                    # for an existing job that holds an older document.
+                    conflict = ''
                     if job.status == 'failed':
+                        conflict = (f"existing job {job.id} for this URL is failed "
+                                    f"({(job.error_message or '')[:60]})")
+                    elif not created:
+                        conflict = _report_job_conflict(job, flag)
+                    if conflict:
                         logger.info(
-                            f"[HUNT] Not auto-queueing flag {flag.id}: existing "
-                            f"job {job.id} for this URL is failed "
-                            f"({(job.error_message or '')[:60]})"
+                            f"[HUNT] Not auto-queueing flag {flag.id}: {conflict}"
                         )
                         flag.hunt_status = 'found'
                         flag.next_hunt_at = now + timedelta(days=backoff_days)
@@ -3698,7 +3909,12 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
 # "Qualified Person".
 _ANNOUNCE_VERB = _re.compile(
     r'\b(announces?|is\s+pleased\s+to\s+(?:announce|report)|'
-    r'reports?\s+(?:results|positive|record|an?\s))',
+    r'reports?\s+(?:results|positive|record|an?\s)|'
+    # "ALDERON RELEASES POSITIVE PRELIMINARY ECONOMIC ASSESSMENT" (document
+    # 440, a 2011 press release filed as a PEA) was kept for want of this
+    # verb. Only with a results-shaped object, so a report's "further to its
+    # news releases dated ..." does not count.
+    r'releases\s+(?:positive|robust|results|updated?|initial|maiden|first|preliminary))',
     _re.IGNORECASE,
 )
 _ANNOUNCE_CORROBORATOR = _re.compile(
@@ -3719,9 +3935,26 @@ _ANNOUNCE_DATELINE = _re.compile(
     _re.IGNORECASE,
 )
 
+# Report furniture, in two strengths. This broad set also turns up in a news
+# release's closing paragraphs — "The PEA was prepared by Kappes, Cassiday",
+# "## Qualified Persons", "Effective Date: December 10, 2024, Report Date:
+# January 24, 2025" — and as an unconditional veto it kept Lahontan's three
+# releases (documents 1004-1006), Koryx's (1893) and Cairo's (1813) in the
+# corpus as technical reports. On a report it sits on the title page, ahead of
+# anything announcement-like, so it now vetoes only when it comes first.
 _REPORT_FURNITURE = _re.compile(
     r'prepared\s+(?:for|by)\s*:?|qualified\s+persons?|effective\s+date\s*:'
     r'|technical\s+report\s+on|report\s+date\s*:',
+    _re.IGNORECASE,
+)
+# Structure no release carries: a colon-labelled title-page block, a contents
+# page, a QP certificate. This vetoes wherever it appears. Replayed on all 331
+# technical documents on file (2026-09-28), the two together flag exactly nine,
+# all releases: 440, 1004-1006, 1813, 1893, 2347-2349.
+_REPORT_STRUCTURE = _re.compile(
+    r'prepared\s+(?:for|by)\s*:|table\s+of\s+contents|'
+    r'certificate\s+of\s+(?:the\s+)?(?:qualified\s+person|author)|'
+    r'date\s+and\s+signature',
     _re.IGNORECASE,
 )
 
@@ -3744,14 +3977,140 @@ _IMAGE_MARKER = _re.compile(r'<!--\s*image\s*-->')
 def _reads_as_announcement(first_chunk_text: str) -> bool:
     """True when a document's opening is a news release, not a report."""
     text = (first_chunk_text or '')[:3000]
-    if _REPORT_FURNITURE.search(text):
+    if _REPORT_STRUCTURE.search(text):
         return False
-    if _ANNOUNCE_VERB.search(text) and _ANNOUNCE_CORROBORATOR.search(text):
-        return True
-    # Dateline route: headline verbs vary endlessly ("REPORTS VISUAL COPPER
-    # MINERALIZATION"), but the "CITY, PROVINCE (Month DD, YYYY):" dateline
-    # plus a ticker or release marker does not.
-    return bool(_ANNOUNCE_DATELINE.search(text) and _ANNOUNCE_CORROBORATOR.search(text))
+    if not _ANNOUNCE_CORROBORATOR.search(text):
+        return False
+    # An announce verb, or the dateline route: headline verbs vary endlessly
+    # ("REPORTS VISUAL COPPER MINERALIZATION"), but the "CITY, PROVINCE
+    # (Month DD, YYYY):" dateline plus a ticker or release marker does not.
+    markers = [m.start() for m in (_ANNOUNCE_VERB.search(text),
+                                   _ANNOUNCE_DATELINE.search(text)) if m]
+    if not markers:
+        return False
+    furniture = _REPORT_FURNITURE.search(text)
+    return not (furniture and furniture.start() < min(markers))
+
+
+# The morning review list: signs that a document is probably not a technical
+# report, but none safe to revert on — a revert cancels the job and a
+# cancelled URL never re-queues, so a wrong one is permanent. These are
+# reported for a person instead. Replayed on the 331 technical documents on
+# file (2026-09-28) they list 15, and all but one (a 2004 diamond evaluation)
+# are real problems: the Nalcor gas-well report (646 chunks), the AZGS paper
+# (179), Wallbridge's ESG report (56), Scottie's assessment report (2,995),
+# two labelled figures (1 and 2 chunks), three decks, the garbled-text Labola
+# reports, the NI 43-101 instrument itself (bcsc.bc.ca), a 1987 study from a
+# government blob store, and duplicate 3403. The old audit skipped everything
+# over 50 chunks without a word.
+_REPORT_IDENTITY = _re.compile(
+    r'43[\s-]?101|technical\s+(?:report|review)|preliminary\s+economic|'
+    r'feasibility|mineral\s+resources?|resource\s+estimat|mineral\s+reserves?|'
+    r's-?k\s*-?1300|scoping\s+study|initial\s+assessment|qualified\s+persons?|'
+    r'jorc|effective\s+date',
+    _re.IGNORECASE,
+)
+_DECK_OPENING = _re.compile(
+    r'this\s+presentation|(?:corporate|investor)\s+presentation|'
+    r'presentation\s+and\s+webcast|(?<![a-z])(?:pea|project|company)\s+presentation',
+    _re.IGNORECASE,
+)
+# Far past any genuine report on file: the longest run 774, 737 and 493 chunks.
+_AUDIT_LONG_CHUNKS = 1500
+_TECHNICAL_DOC_TYPES = ['ni43101', 'pea', 'technical_report']
+
+
+def _technical_review_reasons(doc, texts, count) -> list:
+    """Why `doc` should be looked at by a person; empty when nothing stands out.
+
+    `texts` is at least the document's first chunk, in order."""
+    from urllib.parse import unquote, urlparse
+
+    from django.db.models import Count
+
+    from mcp_servers.report_hunter import (
+        NON_REPORT_HINT, _NEGATIVE_HINT, is_company_hosted)
+
+    from .models import DocumentChunk
+
+    reasons = []
+    opening = ' '.join(texts[:3])
+    if not _REPORT_IDENTITY.search(opening):
+        reasons.append('names no report type, standard or qualified person '
+                       'in its first three chunks')
+    if _DECK_OPENING.search(texts[0][:3000]):
+        reasons.append('opens like a slide deck')
+    if count > _AUDIT_MAX_CHUNKS and _reads_as_announcement(texts[0]):
+        reasons.append('opens like a news release but is too long to revert')
+    basename = unquote(urlparse(doc.file_url or '').path.rsplit('/', 1)[-1]).lower()
+    basename_norm = _re.sub(r'[^a-z0-9]+', ' ', basename)
+    if any(p.search(basename_norm) for p in (NON_REPORT_HINT, _NEGATIVE_HINT)):
+        reasons.append('filename reads as a figure, map, ESG, presentation, '
+                       'financial or news file')
+    website = getattr(doc.company, 'website', '') if doc.company_id else ''
+    if not is_company_hosted(doc.file_url, website):
+        reasons.append(f'hosted on {urlparse(doc.file_url).hostname}, not the '
+                       f"company's domain")
+    if count > _AUDIT_LONG_CHUNKS:
+        reasons.append(f'{count} chunks, twice the longest genuine report')
+    # Same file ingested twice under different URLs (RC Gold's
+    # 'RC-Gold-Technical-Report-2025.pdf' and '...-2025-1.pdf', documents
+    # 3402/3403). Skipped for an opening that is only image markers.
+    if len(_IMAGE_MARKER.sub('', texts[0]).strip()) >= _AUDIT_MIN_TEXT_CHARS:
+        twins = (Document.objects.filter(company_id=doc.company_id,
+                                         document_type__in=_TECHNICAL_DOC_TYPES,
+                                         id__lt=doc.id)
+                 .annotate(n=Count('chunks')).filter(n=count)
+                 .values_list('id', flat=True)[:20])
+        for twin_id in twins:
+            first = (DocumentChunk.objects.filter(document_id=twin_id)
+                     .order_by('chunk_index').values_list('text', flat=True).first())
+            if first == texts[0]:
+                reasons.append(f'same chunk count and opening as document {twin_id}')
+                break
+    return reasons
+
+
+def _revert_technical_document(doc, reason, actor='the morning ingestion audit'):
+    """
+    Undo an ingestion exactly the way the manual morning review did: the job
+    is cancelled (which also bars the URL from ever auto-queueing again; the
+    discovery task logs every later hit on it), any originating flag reopens
+    with its ranked candidates intact, and the document and its chunks are
+    deleted (ChromaDB follows via the DocumentChunk post_delete signal).
+    Returns the deleted document's id.
+    """
+    from django.db import transaction
+
+    from .models import NewsReportFlag
+
+    with transaction.atomic():
+        for job in DocumentProcessingJob.objects.filter(document_id=doc.id):
+            job.status = 'cancelled'
+            job.error_message = (
+                f'Auto-reverted by {actor}: the document {reason}.'
+                if actor == 'the morning ingestion audit' else
+                f'Reverted by {actor}: the document {reason}.'
+            )
+            job.document = None
+            job.save(update_fields=['status', 'error_message', 'document'])
+            for flag in NewsReportFlag.objects.filter(processing_job=job):
+                flag.status = 'pending'
+                flag.hunt_status = 'found' if flag.candidates else 'not_found'
+                flag.processing_job = None
+                flag.report_url = ''
+                flag.report_type = ''
+                flag.reviewed_by = None
+                flag.reviewed_at = None
+                flag.review_notes = (
+                    f'Reopened by {actor}: the auto-queued document '
+                    f'{reason}. Candidates intact.'
+                )
+                flag.save()
+                logger.warning(f"[AUDIT] Flag {flag.id} reopened")
+        doc_id = doc.id  # captured first: delete() sets pk to None
+        doc.delete()
+    return doc_id
 
 
 @shared_task(bind=True, time_limit=300, soft_time_limit=280, on_failure=log_task_failure)
@@ -3773,81 +4132,73 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
 
     Deliberately conservative in three ways: only short documents (a genuine
     report can never trip it past _AUDIT_MAX_CHUNKS), only when report
-    furniture is absent, and everything it does is loudly logged so the
-    morning glance at /admin/document-queue shows exactly what happened.
+    furniture does not come first, and everything it does is loudly logged so
+    the morning glance at /admin/document-queue shows exactly what happened.
+
+    Everything it will not revert but should not stay unseen — no report
+    identity, a deck, a figure-like or off-domain file, a duplicate, anything
+    announcement-shaped over the chunk ceiling — is returned under 'review'
+    and logged as [AUDIT-REVIEW], never changed.
     """
     from datetime import timedelta
-
-    from django.db import transaction
-
-    from .models import Document, DocumentProcessingJob, NewsReportFlag
 
     cutoff = timezone.now() - timedelta(hours=hours)
     candidates = Document.objects.filter(
         created_at__gte=cutoff,
-        document_type__in=['ni43101', 'pea', 'technical_report'],
-    )
+        document_type__in=_TECHNICAL_DOC_TYPES,
+    ).select_related('company')
 
     checked = 0
     reverted = []
+    review = []
     for doc in candidates:
         checked += 1
         chunks = doc.chunks.order_by('chunk_index')
         count = chunks.count()
-        if count == 0 or count > _AUDIT_MAX_CHUNKS:
+        if count == 0:
             continue
-        texts = [chunk.text or '' for chunk in chunks]
-        meaningful_chars = sum(
-            len(_IMAGE_MARKER.sub('', text).strip()) for text in texts
-        )
-        if meaningful_chars < _AUDIT_MIN_TEXT_CHARS:
-            reason = (
-                f'contains no searchable text ({meaningful_chars} chars '
-                f'beyond image markers) — an image-only map or figure PDF'
+        # A long document is only ever reviewed, so its opening is enough.
+        texts = [chunk.text or '' for chunk in
+                 (chunks if count <= _AUDIT_MAX_CHUNKS else chunks[:3])]
+        reason = None
+        if count <= _AUDIT_MAX_CHUNKS:
+            meaningful_chars = sum(
+                len(_IMAGE_MARKER.sub('', text).strip()) for text in texts
             )
-        elif _reads_as_announcement(texts[0]):
-            reason = 'opens like a news release, not a technical report'
-        else:
+            if meaningful_chars < _AUDIT_MIN_TEXT_CHARS:
+                reason = (
+                    f'contains no searchable text ({meaningful_chars} chars '
+                    f'beyond image markers) — an image-only map or figure PDF'
+                )
+            elif _reads_as_announcement(texts[0]):
+                reason = 'opens like a news release, not a technical report'
+
+        if reason is None:
+            reasons = _technical_review_reasons(doc, texts, count)
+            if reasons:
+                review.append({'document': doc.id, 'chunks': count,
+                               'reasons': reasons, 'url': doc.file_url})
+                logger.warning(
+                    f"[AUDIT-REVIEW] Document {doc.id} ({count} chunks, "
+                    f"{doc.company.name}): {'; '.join(reasons)}. "
+                    f"Opens {texts[0][:90]!r} url={doc.file_url}"
+                )
             continue
 
         logger.warning(
             f"[AUDIT] Document {doc.id} ({count} chunks) {reason}: "
-            f"{texts[0][:90]!r} url={doc.file_url[-70:]}"
+            f"{texts[0][:90]!r} url={doc.file_url}"
         )
         if dry_run:
             reverted.append(doc.id)
             continue
-
-        with transaction.atomic():
-            for job in DocumentProcessingJob.objects.filter(document_id=doc.id):
-                job.status = 'cancelled'
-                job.error_message = (
-                    f'Auto-reverted by the morning ingestion audit: the '
-                    f'document {reason}.'
-                )
-                job.document = None
-                job.save(update_fields=['status', 'error_message', 'document'])
-                for flag in NewsReportFlag.objects.filter(processing_job=job):
-                    flag.status = 'pending'
-                    flag.hunt_status = 'found' if flag.candidates else 'not_found'
-                    flag.processing_job = None
-                    flag.report_url = ''
-                    flag.report_type = ''
-                    flag.reviewed_by = None
-                    flag.reviewed_at = None
-                    flag.review_notes = (
-                        f'Reopened by the morning ingestion audit: the '
-                        f'auto-queued document {reason}. Candidates intact.'
-                    )
-                    flag.save()
-                    logger.warning(f"[AUDIT] Flag {flag.id} reopened")
-            doc_id = doc.id  # captured first: delete() sets pk to None
-            doc.delete()
-        reverted.append(doc_id)
+        reverted.append(_revert_technical_document(doc, reason))
 
     logger.info(f"[AUDIT] Checked {checked} overnight technical documents, "
-                f"reverted {len(reverted)}: {reverted or 'none'}")
-    return {'checked': checked, 'reverted': reverted, 'dry_run': dry_run}
+                f"reverted {len(reverted)}: {reverted or 'none'}; "
+                f"{len(review)} for review: {[r['document'] for r in review] or 'none'}")
+    return {'checked': checked, 'reverted': reverted, 'review': review,
+            'dry_run': dry_run}
 
 
 @shared_task(bind=True, time_limit=3300, soft_time_limit=3240, on_failure=log_task_failure)

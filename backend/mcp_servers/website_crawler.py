@@ -6,7 +6,9 @@ Updated: Comprehensive date parsing, external news wire support, title cleaning
 """
 
 import asyncio
+import contextvars
 import logging
+from collections import Counter
 from urllib.parse import urljoin, urlparse
 from typing import List, Dict, Set, Optional, Tuple
 import re
@@ -103,6 +105,120 @@ def reconcile_year_with_url(date_str: Optional[str], url: Optional[str]) -> Opti
     return date_str
 
 
+def reconcile_day_month_with_url(date_str: Optional[str], url: Optional[str]) -> Optional[str]:
+    """Take the URL's date when the parsed one is it with day and month swapped.
+
+    A numeric listing date like "01/08/2026" reads either way. Homeland
+    Uranium's URLs end in the publication date ("...2026-01-08-010502") and
+    five of its releases were stored with day and month swapped (2026-08-01),
+    as was a Renegade Gold release whose URL ends 20251204. When the URL's
+    full date is exactly the parsed date read the other way round, the URL
+    is right.
+    """
+    if not date_str or not url:
+        return date_str
+    m = _URL_FULL_DATE_RE.search(url)
+    if not m:
+        return date_str
+    url_year, url_month, url_day = m.groups()
+    if (url_month != url_day and date_str[:4] == url_year
+            and date_str[5:7] == url_day and date_str[8:10] == url_month):
+        return f"{url_year}-{url_month}-{url_day}"
+    return date_str
+
+
+_TITLE_DATE_RE = re.compile(
+    r'\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(20\d{2})\b',
+    re.IGNORECASE,
+)
+
+
+def reconcile_year_with_title(date_str: Optional[str], title_date: Optional[str]) -> Optional[str]:
+    """Take the year from a full date the site printed in the headline.
+
+    Wolfden lists releases as "Sep 9" and puts the full date in the headline
+    ("Wolfden Announces Grant of Options, Sep 9, 2025"). Once a release's
+    month and day had passed in 2026, the inferred year made it a 2026
+    release: eight 2025 releases, three of them financings, were re-dated
+    into the current year and fell out of every date window a reviewer
+    used. Same month and day, different year: the headline's year wins.
+    """
+    if not date_str or not title_date:
+        return date_str
+    if date_str[5:] == title_date[5:] and date_str[:4] != title_date[:4]:
+        return title_date
+    return date_str
+
+
+# Numeric dates whose day and month could be either way round are resolved
+# per crawl, from the site's own unambiguous dates. The parsers used to pick a
+# fixed reading instead, and not the same one: dotted dates read month-first,
+# slashed dates day-first. Each parse of an unambiguous numeric date adds to
+# this counter ('mdy' / 'dmy'); crawl_news_releases sets it up per crawl.
+_DATE_ORDER_EVIDENCE: contextvars.ContextVar = contextvars.ContextVar(
+    '_DATE_ORDER_EVIDENCE', default=None
+)
+
+
+class AmbiguousDate(str):
+    """A YYYY-MM-DD parsed from a numeric date that also reads the other way.
+
+    `order` is the reading chosen ('mdy' or 'dmy'); `alternate` is the other
+    one. Behaves as a plain string everywhere else.
+    """
+
+    def __new__(cls, value, order, alternate):
+        obj = str.__new__(cls, value)
+        obj.order = order
+        obj.alternate = alternate
+        return obj
+
+
+def _note_date_order(order: str) -> None:
+    evidence = _DATE_ORDER_EVIDENCE.get()
+    if evidence is not None:
+        evidence[order] += 1
+
+
+def _ambiguous_numeric(chosen: str, first: int, second: int, year: str) -> str:
+    """Wrap a reading of `first`/`second` that could be swapped, if it could."""
+    if first == second:
+        return chosen
+    mdy = f"{year}-{first:02d}-{second:02d}"
+    dmy = f"{year}-{second:02d}-{first:02d}"
+    if chosen == mdy:
+        return AmbiguousDate(chosen, 'mdy', dmy)
+    if chosen == dmy:
+        return AmbiguousDate(chosen, 'dmy', mdy)
+    return chosen
+
+
+def resolve_ambiguous_dates(items: List[Dict], evidence) -> int:
+    """Re-read ambiguous numeric dates in the order the site itself uses.
+
+    One reading per crawl: whichever of month-first and day-first the site's
+    unambiguous numeric dates (a component above 12) show more of. With no
+    such evidence, or a tie, dates are left as parsed. A flip that would put
+    a date in the future is not made. Returns the number of dates changed.
+    """
+    if not evidence:
+        return 0
+    mdy, dmy = evidence.get('mdy', 0), evidence.get('dmy', 0)
+    if mdy == dmy:
+        return 0
+    site_order = 'mdy' if mdy > dmy else 'dmy'
+    changed = 0
+    for item in items:
+        value = item.get('date')
+        if isinstance(value, AmbiguousDate) and value.order != site_order:
+            flipped = reject_if_future(value.alternate)
+            if flipped:
+                item['date'] = flipped
+                item['year'] = flipped[:4]
+                changed += 1
+    return changed
+
+
 def reject_if_future(date_str: Optional[str]) -> Optional[str]:
     """Drop a parsed date that lands beyond today + FUTURE_DATE_SLACK_DAYS.
 
@@ -175,10 +291,14 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
                         date_str = ddmm
                 except ValueError:
                     pass
+                date_str = _ambiguous_numeric(date_str, first_int, second_int, year)
+            else:
+                _note_date_order('mdy')
             text = match.group(4).strip() if match.group(4) else ''
             return date_str, text
         # If first > 12, it must be DD.MM.YYYY (European format)
         elif 1 <= second_int <= 12 and 1 <= first_int <= 31:
+            _note_date_order('dmy')
             date_str = f"{year}-{second}-{first}"
             text = match.group(4).strip() if match.group(4) else ''
             return date_str, text
@@ -218,11 +338,13 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
 
         # If first > 12, it MUST be DD/MM/YY (e.g., 13/11/25 = Nov 13)
         if first_int > 12 and 1 <= second_int <= 12:
+            _note_date_order('dmy')
             date_str = f"{year}-{second}-{first}"  # DD/MM -> YYYY-MM-DD
             text = match.group(4).strip()
             return date_str, text
         # If second > 12, it MUST be MM/DD/YY (e.g., 01/25/26 = Jan 25)
         elif second_int > 12 and 1 <= first_int <= 12:
+            _note_date_order('mdy')
             date_str = f"{year}-{first}-{second}"  # MM/DD -> YYYY-MM-DD
             text = match.group(4).strip()
             return date_str, text
@@ -250,7 +372,9 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
                 date_str = dd_mm_date
 
             text = match.group(4).strip()
-            return date_str, text
+            # Either reading may be right; the crawl settles it from the
+            # site's unambiguous dates (resolve_ambiguous_dates).
+            return _ambiguous_numeric(date_str, first_int, second_int, year), text
 
     # Pattern 5: Abbreviated month (Jan 26 2023 or Jan262023 or Dec. 17, 2025)
     match = re.match(
@@ -306,10 +430,12 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
 
         # If first > 12, it MUST be DD/MM format
         if first_int > 12 and 1 <= second_int <= 12:
+            _note_date_order('dmy')
             date_str = f"{year}-{second}-{first}"  # DD/MM -> YYYY-MM-DD
             return date_str, original_text
         # If second > 12, it MUST be MM/DD format
         elif second_int > 12 and 1 <= first_int <= 12:
+            _note_date_order('mdy')
             date_str = f"{year}-{first}-{second}"  # MM/DD -> YYYY-MM-DD
             return date_str, original_text
         # Both <= 12: ambiguous - default to DD/MM (international standard)
@@ -324,10 +450,13 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
                 future_threshold = now + timedelta(days=7)
                 # If DD/MM is far in future but MM/DD is not, use MM/DD
                 if dd_mm_parsed > future_threshold and mm_dd_parsed <= future_threshold:
-                    return mm_dd_date, original_text
-                return dd_mm_date, original_text
+                    date_str = mm_dd_date
+                else:
+                    date_str = dd_mm_date
             except (ValueError, TypeError):
-                return dd_mm_date, original_text
+                date_str = dd_mm_date
+            # Settled per crawl by resolve_ambiguous_dates.
+            return _ambiguous_numeric(date_str, first_int, second_int, year), original_text
 
     return None, original_text
 
@@ -366,24 +495,28 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
 
         # If first > 12, it MUST be DD.MM.YYYY (e.g., 22.01.2026)
         if first_int > 12 and 1 <= second_int <= 12:
+            _note_date_order('dmy')
             return f"{year}-{second.zfill(2)}-{first.zfill(2)}"
         # If second > 12, it MUST be MM.DD.YYYY (e.g., 01.22.2026)
         elif second_int > 12 and 1 <= first_int <= 12:
+            _note_date_order('mdy')
             return f"{year}-{first.zfill(2)}-{second.zfill(2)}"
         # Ambiguous (both <= 12): prefer MM.DD.YYYY for North American mining sites,
         # unless that reading lands in the future and the DD.MM reading doesn't.
         # e.g. Troilus "11.06.2026" scraped in Aug 2026 is 11 June, not 6 November.
+        # The crawl then settles it from the site's own dates.
         elif 1 <= first_int <= 12 and 1 <= second_int <= 31:
             mmdd = f"{year}-{first.zfill(2)}-{second.zfill(2)}"
             ddmm = f"{year}-{second.zfill(2)}-{first.zfill(2)}"
             today = datetime.now().date()
+            chosen = mmdd
             try:
                 if (datetime.strptime(mmdd, '%Y-%m-%d').date() > today
                         and datetime.strptime(ddmm, '%Y-%m-%d').date() <= today):
-                    return ddmm
+                    chosen = ddmm
             except ValueError:
                 pass
-            return mmdd
+            return _ambiguous_numeric(chosen, first_int, second_int, year)
         # Fallback to DD.MM.YYYY
         return f"{year}-{second.zfill(2)}-{first.zfill(2)}"
 
@@ -475,12 +608,15 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
 
         # If first > 12, it MUST be DD/MM format (e.g., 13/11/25 = Nov 13)
         if first_int > 12 and 1 <= second_int <= 12:
+            _note_date_order('dmy')
             return f"{year}-{second.zfill(2)}-{first.zfill(2)}"  # DD/MM -> YYYY-MM-DD
         # If second > 12, it MUST be MM/DD format (e.g., 01/25/26 = Jan 25)
         elif second_int > 12 and 1 <= first_int <= 12:
+            _note_date_order('mdy')
             return f"{year}-{first.zfill(2)}-{second.zfill(2)}"  # MM/DD -> YYYY-MM-DD
         # Both <= 12: ambiguous - default to DD/MM (more common internationally)
-        # But use future date check as sanity validation
+        # But use future date check as sanity validation. The crawl then
+        # settles it from the site's own dates (resolve_ambiguous_dates).
         elif 1 <= first_int <= 12 and 1 <= second_int <= 12:
             dd_mm_date = f"{year}-{second.zfill(2)}-{first.zfill(2)}"  # DD/MM interpretation
             mm_dd_date = f"{year}-{first.zfill(2)}-{second.zfill(2)}"  # MM/DD interpretation
@@ -493,11 +629,13 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
 
                 # If DD/MM is far in future but MM/DD is not, use MM/DD
                 if dd_mm_parsed > future_threshold and mm_dd_parsed <= future_threshold:
-                    return mm_dd_date
-                # Otherwise default to DD/MM (international standard)
-                return dd_mm_date
+                    chosen = mm_dd_date
+                else:
+                    # Otherwise default to DD/MM (international standard)
+                    chosen = dd_mm_date
             except (ValueError, TypeError):
-                return dd_mm_date  # Default to DD/MM on any error
+                chosen = dd_mm_date  # Default to DD/MM on any error
+            return _ambiguous_numeric(chosen, first_int, second_int, year)
         else:
             return f"{year}-{second.zfill(2)}-{first.zfill(2)}"  # Default DD/MM
 
@@ -582,6 +720,126 @@ def clean_news_title(title: str, url: str = '') -> str:
     return title
 
 
+_MONTH_NAMES = (
+    r'(?:January|February|March|April|May|June|July|August|September|October|'
+    r'November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)'
+)
+# "C$12MRead →", "200mRead More →", "DirectorREAD MORE", "NVRead more",
+# "Latest News ReleaseArrow Right".
+_TRAILING_LINK_RE = re.compile(
+    r'\s*(?:(?:read|learn|view)(?:\s*more)?\s*[→»›>]|(?:read|learn|view)\s*more'
+    r'|arrow\s*right|[→»›])\s*$',
+    re.IGNORECASE,
+)
+# A date closing the headline. Glued to it ("SamplingSeptember 10, 2026") it
+# is always furniture. Set off by punctuation it is furniture only when it is
+# the listing's own date (Wolfden's ", Sep 9, 2025" under "Sep 9"): otherwise
+# it is the headline's event date, as in "Notice of Annual General Meeting to
+# be Held Thursday, June 12, 2026" or "... Conference (September 18, 2026)".
+# A date after a plain space is left alone: "Drill Program to Commence
+# September 18, 2026" is headline. Pirate Gold repeats the year ("20262026").
+_DATE_AT_END = (
+    r'(' + _MONTH_NAMES + r')\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\)?(?:\s*20\d{2})?\s*$'
+)
+_GLUED_TRAILING_DATE_RE = re.compile(r'(?<=[^\s,–—|(-])' + _DATE_AT_END, re.IGNORECASE)
+_SEPARATED_TRAILING_DATE_RE = re.compile(r'\s*[,–—|(-]\s*' + _DATE_AT_END, re.IGNORECASE)
+# A weekday before the date makes it prose even on the listing's own day:
+# "... Under Ticker OTMC on Monday, February 2, 2026" (14392) and "... Growth
+# Conference on Wednesday, May 17, 2023" (2725) were listed on those dates.
+_WEEKDAY_AT_END_RE = re.compile(r'\b(?:mon|tues|wednes|thurs|fri|satur|sun)day$', re.IGNORECASE)
+# What is left of a headline that was never one: Westward's "News Release —
+# August 6, 2026Read →". Its date goes whatever the listing says.
+GENERIC_HEADLINE_RE = re.compile(
+    r'^(?:(?:news|press|media)\s*releases?|news|announcements?|press)?$', re.IGNORECASE
+)
+# A category label glued to the headline, with the list position some themes
+# print before it: "FinancingGolden Cariboo ...", "04ExplorationSeptember 1,
+# 2026Scorpio Gold ...", "Drill ResultsGolden Cariboo ...". Case-sensitive:
+# the glue is the only thing that tells a label from a headline's first word.
+_LEADING_CATEGORY_RE = re.compile(
+    r'^\d{0,2}(?:Financing|Exploration|Drill Results|Corporate|Company News|News Releases?|'
+    r'Press Releases?|Operations|Development|Announcements?|Events?|Media)(?=[A-Z0-9])'
+)
+_LEADING_DATE_RE = re.compile(
+    r'^(?:(' + _MONTH_NAMES + r')\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})'
+    r'|(\d{1,2})\s+(' + _MONTH_NAMES + r')\.?,?\s+(20\d{2}))\s*[-–—:|]?\s*',
+    re.IGNORECASE,
+)
+_GLUED_PRESS_RELEASE_RE = re.compile(r'(?<=\S)press\s*release\s*$', re.IGNORECASE)
+
+
+def _month_day_year(month: str, day: str, year: str) -> Optional[str]:
+    month_num = MONTH_MAP.get(month.lower().rstrip('.')[:3])
+    if not month_num:
+        return None
+    try:
+        return datetime(int(year), int(month_num), int(day)).strftime('%Y-%m-%d')
+    except ValueError:
+        return None
+
+
+def strip_title_furniture(title: str, listing_date=None) -> Tuple[str, Optional[str]]:
+    """
+    Remove link, date and category furniture that themes glue to a headline.
+
+    Returns (headline, date) where date is the YYYY-MM-DD the furniture
+    carried, or None. The date is not thrown away: Wolfden's listing shows
+    only "Sep 9" and the headline's ", Sep 9, 2025" is the one place the year
+    appears (see reconcile_year_with_title).
+
+    `listing_date` (YYYY-MM-DD, or a date) is the date the item was listed
+    under. A date set off from the headline by punctuation is removed only
+    when it has the listing date's month and day and no weekday before it;
+    any other is the event the headline announces (a meeting, a record date,
+    a conference) and stays, and is not returned. With no listing date such a
+    date always stays.
+
+    Stored examples, all public headlines in the year to 2026-09-28: Westward
+    Gold's "...Financing to C$12MRead →" (9 rows in 90 days), Golden
+    Cariboo's "FinancingGolden Cariboo Resources Grants OptionsRead More →",
+    Scorpio Gold's "09FinancingJuly 16, 2026Scorpio Gold ...", Pirate Gold's
+    "...StructurePress ReleaseAugust 11, 20262026Read more".
+    """
+    if not title:
+        return title or '', None
+    listing = str(listing_date or '')[:10]
+    text = title.strip()
+    found_date = None
+    for _ in range(4):  # furniture stacks: link, then date, then label
+        before = text
+        text = _TRAILING_LINK_RE.sub('', text).strip()
+        m = _GLUED_TRAILING_DATE_RE.search(text)
+        if m:
+            found_date = found_date or _month_day_year(*m.group(1, 2, 3))
+            text = text[:m.start()].rstrip(' ,–—|(-')
+        else:
+            m = _SEPARATED_TRAILING_DATE_RE.search(text)
+            if m:
+                head = text[:m.start()].rstrip(' ,–—|(-')
+                trailing = _month_day_year(*m.group(1, 2, 3))
+                if (trailing and len(listing) == 10 and trailing[5:] == listing[5:]
+                        and not _WEEKDAY_AT_END_RE.search(head)):
+                    found_date = found_date or trailing
+                    text = head
+                elif GENERIC_HEADLINE_RE.match(head.strip()):
+                    text = head
+        text = _GLUED_PRESS_RELEASE_RE.sub('', text).strip()
+        if text == before:
+            break
+    label = _LEADING_CATEGORY_RE.match(text)
+    if label:
+        text = text[label.end():]
+    m = _LEADING_DATE_RE.match(text)
+    if m and len(text) - m.end() >= 20:
+        if m.group(1):
+            leading = _month_day_year(m.group(1), m.group(2), m.group(3))
+        else:
+            leading = _month_day_year(m.group(5), m.group(4), m.group(6))
+        found_date = leading or found_date
+        text = text[m.end():]
+    return text.strip(), found_date
+
+
 # ============================================================================
 # NEWS TITLE/URL VALIDATION
 # ============================================================================
@@ -601,8 +859,15 @@ JUNK_TITLE_PATTERNS = [
     # renders a featured item as "Read the news release <date>", which was
     # stored verbatim as a headline.
     'read the news release', 'read the full release', 'read the release',
-    'read full story', 'continue reading', 'view the news release'
+    'read full story', 'continue reading', 'view the news release',
+    # Page names stored as headlines: DLP Resources (11883) and Avino
+    # ("Latest News ReleaseArrow Right", 21423).
+    'explore our media library', 'latest news release',
 ]
+
+# Exchange listings strung together ("CSE:GXLD| OTC:GXLDF| FSE:B630", the
+# thecse.com listing page stored as Hi-View release 16375).
+_TICKER_STRING_RE = re.compile(r'^(?:[A-Z]{2,6}\s*:\s*[A-Z0-9.]{1,8}[\s|,/•-]*)+$')
 
 
 def is_valid_news_title(title):
@@ -654,6 +919,8 @@ def is_valid_news_title(title):
     if re.match(r'^\d{4}$', title_clean):
         return False
     if title_clean.startswith('http'):
+        return False
+    if _TICKER_STRING_RE.match(title_clean):
         return False
     return True
 
@@ -771,7 +1038,67 @@ MEDIA_COVERAGE_SITES = [
     # Media commentary/interview sites
     'caesarsreport.com', 'kereport.com', 'themarketmindset.ca',
     'cruxinvestor.com', 'resourcetalks.com',
+    # Found stored as company releases in the year to 2026-09-28: a
+    # canadianminingjournal.com "Mining People" roundup under Sirios, and
+    # Australian trade-press and IPO articles under Waratah and WhiteRock.
+    # 'mining.com.au' is its own domain, not a subdomain of 'mining.com'.
+    'canadianminingjournal.com', 'stockhead.com.au', 'kalkine.com.au',
+    'marketindex.com.au', 'thewest.com.au', 'businessnews.com.au',
+    'miningnews.net', 'mining.com.au', 'smallcaps.com.au', 'news.google.com',
+    'resourcestockdigest.com', 'goldnewsletter.com', 'grafa.com',
+    'miningnewsnorth.com', 'investornews.com', 'lapresse.ca',
+    # Podcast, webinar and conference-call hosts: recordings, not releases.
+    'podcasts.apple.com', 'gotowebinar.com', 'zoom.us', 'choruscall.com',
 ]
+
+# Path fragments of pages that sit among a company's releases but are not
+# releases. Brunswick Exploration files every interview under
+# /brw-in-the-news/ (8 stored by 2026-09-25), and Ore Group publishes each
+# investee's "Live Webinar + Q&A" as a page of its own (5 in July 2026).
+NON_RELEASE_PATH_PATTERNS = (
+    re.compile(r'/brw-in-the-news/', re.I),
+    re.compile(r'-(?:live-)?webinar-(?:live-)?q-?a/?$', re.I),
+)
+
+
+def is_non_release_path(url: str) -> bool:
+    """True when the URL's path marks an interview or event page."""
+    if not url:
+        return False
+    path = urlparse(url.strip()).path or ''
+    return any(p.search(path) for p in NON_RELEASE_PATH_PATTERNS)
+
+
+# Gambling spam published on compromised company sites and crawled as their
+# news: 94 stored rows on 2026-09-28 (BULGOLD 49, Electrum Copper 35,
+# American Lithium 6, Ridgeline Minerals 4), in six languages. "Casino" alone
+# is not spam: it is a Yukon copper-gold deposit that White Gold and GT
+# Resources name in real headlines, as Sitka Gold's Blackjack zone and
+# Goliath's Bingo showing are, so those words count only in gambling phrases.
+# So do "gaming", "bet" and "no deposit": alone they also match "First
+# Nations Gaming Agreement" or a ".../the-big-bet-pays-off" path, and every
+# stored spam row they caught (6 of 94) carries one of the phrases below.
+GAMBLING_SPAM_RE = re.compile(
+    r'\b(?:online (?:casinos?|slots?|pokies)|web based casinos?|casinos? (?:mit|seiten|bonus|no deposit|slot)'
+    r'|casino automatenspiele|slot machines?|slots? games?|free spins?|freispiele'
+    r'|no deposit (?:bonus|casino|free)|games? no deposit|(?:free|mobile|online) bingo|bingo (?:games?|bonus)'
+    r'|(?:online|mobile|casino|live) gaming|gaming (?:sessions?|rapides?)|sessions? de gaming'
+    r'|bdm ?bet|bet(?:ting)? (?:sites?|bonus|odds)|sports? betting'
+    r'|bonus(?:y| \d+%| codes?)|kasyno|kasino\w*|pokies|aviator|crash[- ](?:game|spiel)'
+    r'|plinko|roobet|mobilebet|billionairespin|sportsbook|gewinne|voittojen|storting|avi ?masters'
+    r'|chicken road|golden panda|lucky vibe|playngo|reel kingdom|quick.hit|short.session)\b',
+    re.IGNORECASE,
+)
+
+
+def is_gambling_spam(title: str, url: str = '') -> bool:
+    """True when the headline or the URL path reads as gambling spam.
+
+    The path counts too: Electrum release 18976 carries a real headline over
+    a ".../casino-slot-quick-hit-urban-heist-adventure/" page.
+    """
+    path = re.sub(r'[-_/]+', ' ', urlparse((url or '').strip()).path or '')
+    return bool(GAMBLING_SPAM_RE.search(title or '') or GAMBLING_SPAM_RE.search(path))
 
 
 def is_media_coverage_url(url: str) -> bool:
@@ -1391,6 +1718,9 @@ class MiningDocumentCrawler:
             documents.append({
                 'url': url,
                 'title': title,
+                # The anchor text as found, before the filename fallback
+                # above; the discovery gate reads it alongside the title.
+                'link_text': link_text,
                 'document_type': doc_type,
                 'year': year,
                 'date': full_date,  # Full date if available
@@ -1629,12 +1959,18 @@ async def crawl_technical_documents(url: str) -> List[Dict]:
                         continue
                     seen_urls.add(pdf_url)
 
-                    # Get title from link text or nearby elements
-                    title = link.get_text(strip=True)
+                    # Get title from link text or nearby elements. The anchor's
+                    # own text is kept separately for the discovery gate: the
+                    # parent fallback below can pull in a sibling link's text.
+                    link_text = re.sub(r'\s+', ' ', link.get_text(strip=True)).strip()
+                    title = link_text
                     if not title or len(title) < 10:
-                        # Try parent element
+                        # Try parent element, but only one that holds no other
+                        # link: a shared container's text is every sibling's
+                        # title run together, and it labelled a 'Figure 3'
+                        # link with the PEA listed beside it.
                         parent = link.parent
-                        if parent:
+                        if parent and len(parent.find_all('a', href=True)) <= 1:
                             title = parent.get_text(strip=True)
 
                     # Clean up title
@@ -1647,23 +1983,21 @@ async def crawl_technical_documents(url: str) -> List[Dict]:
                     # caller dedupes on it: a company can publish an NI 43-101,
                     # a feasibility study and an MRE, and collapsing all three to
                     # 'ni43101' before deduplication would keep only one of them.
-                    combined_lower = (title + ' ' + pdf_url).lower()
-                    doc_subtype = 'technical_report'
-
-                    if any(kw in combined_lower for kw in ['ni 43-101', 'ni43-101', '43-101']):
-                        doc_subtype = 'ni_43_101'
-                    elif any(kw in combined_lower for kw in ['pea', 'preliminary economic']):
-                        doc_subtype = 'pea'
-                    elif any(kw in combined_lower for kw in ['feasibility', 'prefeasibility', 'pre-feasibility']):
-                        doc_subtype = 'feasibility_study'
-                    elif any(kw in combined_lower for kw in ['resource estimate', 'mineral resource']):
-                        doc_subtype = 'resource_estimate'
+                    # Judged on the link's name and filename, not the folder
+                    # path, with 'pea' boundary-guarded ('peak', 'speaker');
+                    # figures, maps, ESG files and presentations are labelled
+                    # as what they are instead of 'technical_report', where
+                    # they used to take a real report's dedupe slot.
+                    from mcp_servers.report_hunter import technical_link_subtype
+                    doc_subtype = technical_link_subtype(title, pdf_url)
 
                     doc_type = canonicalize_document_type(doc_subtype)
 
                     technical_docs.append({
                         'url': pdf_url,
                         'title': title if title else 'Technical Document',
+                        'link_text': link_text,
+                        'source_page': tech_url,
                         'document_type': doc_type,
                         'document_subtype': doc_subtype,
                         'source': 'technical_documents_page'
@@ -1735,7 +2069,21 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
         Tuple of (List of news releases, successful_url or None)
     """
     # Use optimized HTML-only extraction (much faster than recursive PDF crawl)
-    html_news, successful_url = await crawl_html_news_pages(url, months=months, custom_news_url=custom_news_url, cached_news_url=cached_news_url)
+    # The date parsers tally the site's unambiguous numeric dates while it
+    # runs; ambiguous ones are then read the same way (one reading per site).
+    evidence_token = _DATE_ORDER_EVIDENCE.set(Counter())
+    try:
+        html_news, successful_url = await crawl_html_news_pages(url, months=months, custom_news_url=custom_news_url, cached_news_url=cached_news_url)
+        evidence = _DATE_ORDER_EVIDENCE.get()
+    finally:
+        _DATE_ORDER_EVIDENCE.reset(evidence_token)
+    flipped = resolve_ambiguous_dates(html_news, evidence)
+    if flipped:
+        logger.info(
+            f"[DATES] {url}: re-read {flipped} ambiguous date(s) as "
+            f"{'month-first' if evidence['mdy'] > evidence['dmy'] else 'day-first'} "
+            f"(site evidence mdy={evidence['mdy']} dmy={evidence['dmy']})"
+        )
 
     # IMPORTANT: Sort by date FIRST (items with dates come before items without)
     # This ensures that when we deduplicate by title, we keep the version WITH the date
@@ -2088,6 +2436,38 @@ def _extract_news_from_element(element, source_url: str, base_url: str) -> Optio
         return None  # Parsing failed - return None to signal no valid news item
 
 
+_SQUARESPACE_DATE_SELECTOR = 'span.sqsrte-text-color--accent strong'
+
+
+def _is_squarespace_pdf(tag) -> bool:
+    href = tag.get('href', '') if tag.name == 'a' else ''
+    return '/s/' in href and '.pdf' in href.lower()
+
+
+def _squarespace_item_pdf(date_span) -> Optional[str]:
+    """
+    The PDF link belonging to the same Squarespace item as `date_span`.
+
+    Climbs from the date to the smallest ancestor holding a /s/*.pdf link,
+    and gives up (None) once an ancestor holds a second release date: past
+    that point any PDF found belongs to a neighbouring release. An item with
+    no PDF of its own is skipped rather than handed someone else's.
+    """
+    for ancestor in date_span.parents:
+        if ancestor.name in (None, '[document]', 'html', 'body'):
+            return None
+        dates_inside = [
+            s for s in ancestor.select(_SQUARESPACE_DATE_SELECTOR)
+            if not s.get_text(strip=True).isdigit()
+        ]
+        if len(dates_inside) > 1:
+            return None
+        link = ancestor.find(_is_squarespace_pdf)
+        if link is not None:
+            return link.get('href')
+    return None
+
+
 # Track seen slugs globally for deduplication across different URL paths
 _seen_slugs: Dict[str, str] = {}  # Map slug -> first URL seen
 
@@ -2107,6 +2487,15 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     # rows whose URL was the listing page rather than an article. Enforcing the
     # shared validators at the choke point means a new strategy cannot
     # reintroduce the same class of defect.
+    #
+    # Furniture comes off first, so a headline is judged (and stored) without
+    # "Read →" or a glued category label, and a furniture-only title such as
+    # Westward's "News Release — August 6, 2026Read →" fails validation. A
+    # separated trailing date comes off only when it is the listing's own
+    # date, so a meeting or record date stays in the headline.
+    title_date = None
+    if news.get("title"):
+        news["title"], title_date = strip_title_furniture(news["title"], news.get("date"))
     if not is_valid_news_title(news.get("title")):
         logger.debug("Rejected news item, bad title: %r", news.get("title"))
         return False
@@ -2115,6 +2504,12 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
         return False
     if is_media_coverage_url(news.get("url")):
         logger.debug("Rejected news item, third-party media URL: %r", news.get("url"))
+        return False
+    if is_non_release_path(news.get("url")):
+        logger.debug("Rejected news item, interview/event page: %r", news.get("url"))
+        return False
+    if is_gambling_spam(news.get("title"), news.get("url")):
+        logger.warning("Rejected news item, gambling spam (compromised site?): %r", news.get("url"))
         return False
 
     # URL normalization: preserve ID-like query params, strip tracking params
@@ -2144,14 +2539,25 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
 
     slug = extract_url_slug(news['url'])
 
-    # A year inferred from today's date loses to a full date in the URL.
-    # Done here, at the choke point, so every strategy gets it.
+    # A year inferred from today's date loses to a full date in the URL or
+    # the headline, and a day/month swap loses to the URL's date. Done here,
+    # at the choke point, so every strategy gets it.
     if news.get('date'):
         corrected = reconcile_year_with_url(news['date'], news['url'])
+        corrected = reconcile_day_month_with_url(corrected, news['url'])
+        corrected = reconcile_year_with_title(corrected, title_date)
         if corrected != news['date']:
-            logger.info(f"[{source}] year from URL: {news['date']} -> {corrected} | {news['url'][-60:]}")
+            logger.info(f"[{source}] date from URL/headline: {news['date']} -> {corrected} | {news['url'][-60:]}")
             news['date'] = corrected
             news['year'] = corrected[:4]
+    elif title_date and reject_if_future(title_date):
+        # A date glued to the headline as furniture beats storing nothing:
+        # undated items are dropped by every caller. Only glued or leading
+        # dates get here; strip_title_furniture never returns a date set off
+        # by punctuation without a listing date, because that one is usually
+        # the event's ("Meeting to be Held Thursday, June 12, 2026").
+        news['date'] = title_date
+        news['year'] = title_date[:4]
 
     # Check date range first
     if news.get('date'):
@@ -3304,11 +3710,13 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # PDF links in /s/*.pdf pattern
                 # ============================================================
                 if 'squarespace' in result.html.lower():
-                    # Find all PDF links first
-                    pdf_links = [a.get('href') for a in soup.find_all('a', href=True) if '/s/' in a.get('href', '') and '.pdf' in a.get('href', '').lower()]
-                    pdf_idx = 0
-
-                    # Find all date spans with accent color
+                    # Each date is paired with the PDF inside its own item
+                    # block (_squarespace_item_pdf). Pairing the n-th date
+                    # with the n-th PDF on the page shifted every Volta
+                    # release by one as soon as an item had no PDF or an
+                    # extra one: "Closing of Non-Brokered LIFE Offering" was
+                    # stored with the met-results PDF (flag 1163), and Volta
+                    # was 8 of the 17 remaining title/body mismatches.
                     for date_span in soup.select('span.sqsrte-text-color--accent strong'):
                         try:
                             date_text = date_span.get_text(strip=True)
@@ -3326,9 +3734,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                 if next_p:
                                     title = next_p.get_text(strip=True)
                                     if title and len(title) > 15:
-                                        # Get PDF link at current index
-                                        pdf_url = pdf_links[pdf_idx] if pdf_idx < len(pdf_links) else None
-                                        pdf_idx += 1
+                                        pdf_url = _squarespace_item_pdf(date_span)
                                         if pdf_url:
                                             pdf_url = urljoin(news_url, pdf_url)
                                             news = {

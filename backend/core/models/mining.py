@@ -1,4 +1,7 @@
-from django.db import models
+from datetime import timedelta
+
+from django.db import models, transaction
+from django.db.models import Count, Q
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
 from decimal import Decimal
@@ -10,6 +13,46 @@ from .users import User, Company
 # ============================================================================
 # MINING PROJECT MODELS
 # ============================================================================
+
+# Stage spellings writers produce that are not PROJECT_STAGES keys. `choices`
+# is not enforced on save, so on 2026-09-28 500 of 1,359 projects carried
+# 'exploration' (440 of the verifier's 442 auto-adds, which hard-code it), plus
+# 'operation', 'feasibility' and 5 blanks. Every stage filter — Grade Ranker,
+# portfolio mix, the assistant's list_projects — treated those rows as having
+# no stage at all.
+_STAGE_ALIASES = {
+    'exploration': 'early_exploration',
+    'early_stage_exploration': 'early_exploration',
+    'grassroots_exploration': 'grassroots',
+    'resource_definition': 'resource',
+    'resource_stage': 'resource',
+    'preliminary_economic_assessment': 'pea',
+    'prefeasibility': 'pfs',
+    'pre_feasibility': 'pfs',
+    'pre_feasibility_study': 'pfs',
+    'feasibility': 'fs',
+    'feasibility_study': 'fs',
+    'dfs': 'fs',
+    'bfs': 'fs',
+    'construction': 'development',
+    'operation': 'production',
+    'operating': 'production',
+    'producing': 'production',
+    'care_and_maintenance': 'care_maintenance',
+}
+# What an unknown or blank stage becomes: the value 726 rows already carry as
+# "nothing better is known".
+DEFAULT_PROJECT_STAGE = 'early_exploration'
+
+
+def normalize_project_stage(value):
+    """Map any stage spelling onto a Project.PROJECT_STAGES key."""
+    key = (value or '').strip().lower().replace('-', '_').replace(' ', '_')
+    valid = {k for k, _ in Project.PROJECT_STAGES}
+    if key in valid:
+        return key
+    return _STAGE_ALIASES.get(key, DEFAULT_PROJECT_STAGE)
+
 
 class Project(models.Model):
     """Mining projects - can be multiple per company"""
@@ -100,6 +143,60 @@ class Project(models.Model):
 
     def __str__(self):
         return f"{self.name} - {self.company.name}"
+
+    def save(self, *args, **kwargs):
+        # Normalised here rather than in each writer: the verifier, both
+        # document-processor paths and onboarding all create through
+        # get_or_create, so this one place covers every one of them.
+        self.project_stage = normalize_project_stage(self.project_stage)
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            # At most one flagship per company. Nothing enforced it — the
+            # serializer and admin accept is_flagship on any row — so two
+            # flagged rows left the profile's "led by" sentence and the SEO
+            # commodity to whichever row sorted first. The newest flag wins.
+            if self.is_flagship:
+                Project.objects.filter(
+                    company_id=self.company_id, is_flagship=True,
+                ).exclude(pk=self.pk).update(is_flagship=False)
+
+    # Linked releases are counted over this window for the flagship fallback.
+    FLAGSHIP_RELEASE_WINDOW_DAYS = 365
+
+    @classmethod
+    def flagships_for(cls, company_ids):
+        """
+        {company_id: Project} — each company's principal active project.
+
+        The one rule every consumer should share: the flagged row, else the
+        project with the most releases linked in the last 12 months, else the
+        lowest id. On 2026-09-28 only 5 of 1,359 projects were flagged, and
+        each consumer fell back differently — the weekly report to lowest id,
+        investor tools to alphabetical, flagship_stage to nothing at all. On a
+        31-company probe against a hand-picked lead asset, most linked
+        releases was right 26 times, lowest id 22 and alphabetical 13.
+        """
+        ids = {int(cid) for cid in company_ids if cid is not None}
+        if not ids:
+            return {}
+        cutoff = timezone.now().date() - timedelta(days=cls.FLAGSHIP_RELEASE_WINDOW_DAYS)
+        rows = (
+            cls.objects.filter(company_id__in=ids, is_active=True)
+            .annotate(recent_releases=Count(
+                'newsrelease', filter=Q(newsrelease__release_date__gte=cutoff),
+            ))
+            .order_by('company_id', '-is_flagship', '-recent_releases', 'id')
+        )
+        out = {}
+        for project in rows:
+            out.setdefault(project.company_id, project)
+        return out
+
+    @classmethod
+    def flagship_for(cls, company):
+        """The principal active project of one company (see flagships_for)."""
+        company_id = getattr(company, 'pk', company)
+        return cls.flagships_for([company_id]).get(company_id)
 
 
 

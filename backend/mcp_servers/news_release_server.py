@@ -3,10 +3,29 @@ News Release MCP Server
 Provides tools for accessing company news releases from the database
 """
 
+import re
 from typing import Dict, List
 from datetime import datetime, timedelta
-from django.db.models import Count, Max, Q
+from django.db.models import BooleanField, Case, Count, Max, Q, Value, When
 from core.models import NewsRelease, Company
+
+
+def keyword_regex(keyword: str) -> str:
+    """PostgreSQL regex for a keyword as a whole word or phrase.
+
+    Substring matching made 'PEA' match 'Peak' and 'Peaks'. The keyword must
+    start a word (\\m) and end one (\\M), allowing only the common endings,
+    so 'drill' still finds 'drilling' and 'PEA' finds 'PEAs'.
+    """
+    kw = (keyword or '').strip()
+    if not kw:
+        return ''
+    pattern = re.escape(kw)
+    if kw[0].isalnum():
+        pattern = r'\m' + pattern
+    if kw[-1].isalnum():
+        pattern += r'(?:s|es|ed|ing|ings)?\M'
+    return pattern
 
 
 class NewsReleaseServer:
@@ -15,6 +34,30 @@ class NewsReleaseServer:
     def __init__(self, company_id: int = None, user=None):
         self.company_id = company_id
         self.user = user
+
+    @staticmethod
+    def _find_company(company_name):
+        """(company, error_response) via the shared resolver.
+
+        `.first()` of a substring match answered for whichever company
+        Postgres returned first; an ambiguous name now says so and lists
+        the candidates.
+        """
+        from mcp_servers.rag_utils import resolve_company
+
+        company, candidates = resolve_company(company_name)
+        if company is not None:
+            return company, None
+        if candidates:
+            return None, {
+                "error": f"'{company_name}' matches more than one company",
+                "candidates": candidates,
+                "suggestion": "Ask again with one of the candidate names",
+            }
+        return None, {
+            "error": f"Company '{company_name}' not found",
+            "suggestion": "Try a different company name or check spelling",
+        }
 
     def get_tool_definitions(self) -> List[Dict]:
         """Return tool definitions for Claude"""
@@ -159,12 +202,9 @@ class NewsReleaseServer:
 
         try:
             # Find company
-            company = Company.objects.filter(Company.name_q(company_name)).first()
-            if not company:
-                return {
-                    "error": f"Company '{company_name}' not found",
-                    "suggestion": "Try a different company name or check spelling"
-                }
+            company, error = self._find_company(company_name)
+            if error:
+                return error
 
             # Get news releases
             cutoff_date = datetime.now().date() - timedelta(days=days_back)
@@ -211,17 +251,15 @@ class NewsReleaseServer:
 
         try:
             # Find company
-            company = Company.objects.filter(Company.name_q(company_name)).first()
-            if not company:
-                return {
-                    "error": f"Company '{company_name}' not found"
-                }
+            company, error = self._find_company(company_name)
+            if error:
+                return error
 
-            # Search in title and URL
+            # Search the title, as a word (keyword_regex) not a substring
             news_releases = NewsRelease.objects.filter(
                 company=company
             ).filter(
-                title__icontains=keyword
+                title__iregex=keyword_regex(keyword)
             ).order_by('-release_date')[:limit]
 
             if not news_releases:
@@ -266,11 +304,9 @@ class NewsReleaseServer:
             end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
 
             # Find company
-            company = Company.objects.filter(Company.name_q(company_name)).first()
-            if not company:
-                return {
-                    "error": f"Company '{company_name}' not found"
-                }
+            company, error = self._find_company(company_name)
+            if error:
+                return error
 
             # Get news releases in date range
             news_releases = NewsRelease.objects.filter(
@@ -387,13 +423,21 @@ class NewsReleaseServer:
             cutoff_date = datetime.now().date() - timedelta(days=days_back)
 
             # Search in title across all companies
+            pattern = keyword_regex(keyword)
+            in_title = Q(title__iregex=pattern)
             news_releases = (
                 NewsRelease.objects
                 .filter(release_date__gte=cutoff_date)
                 # Title OR summary: a drill-results release is often titled
                 # with the intercept but not the word "drill", and the AI
                 # summary (core/news_summaries.py) carries the substance.
-                .filter(Q(title__icontains=keyword) | Q(summary__icontains=keyword))
+                # As words, not substrings ('PEA' matched 'Peak').
+                .filter(in_title | Q(summary__iregex=pattern))
+                # A summary-only hit is weaker: a placement's summary says
+                # its proceeds fund drilling. Say which field matched.
+                .annotate(_in_title=Case(When(in_title, then=Value(True)),
+                                         default=Value(False),
+                                         output_field=BooleanField()))
                 .select_related('company')
                 .order_by('-release_date')[:limit]
             )
@@ -423,6 +467,7 @@ class NewsReleaseServer:
                     # The AI summary, where written: the numbers the model
                     # needs without a second fetch of the full text.
                     "summary": (nr.summary or "")[:600],
+                    "matched_in": "title" if nr._in_title else "summary",
                 })
 
             return {

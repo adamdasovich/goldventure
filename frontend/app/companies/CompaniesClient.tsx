@@ -59,6 +59,24 @@ const COMMODITY_GROUPS = {
   ],
 };
 
+// Legacy spellings stored beside the model keys above (16 rows on
+// 2026-09-28: ree 8, pgm 5, base metals 2, moly 1). The API matches each
+// value whole (ignoring case only), so without these "Rare Earth Elements"
+// missed every "ree" company. Sent alongside the key; the chip still shows
+// the key's label.
+const COMMODITY_ALIASES: Record<string, string[]> = {
+  rare_earths: ["ree", "rare earths", "rare earth", "rare earth elements"],
+  platinum: ["pgm", "pge"],
+  molybdenum: ["moly"],
+  multi_metal: ["base metals"],
+};
+
+function commodityQuery(selected: string[]): string {
+  return selected
+    .flatMap((c) => [c, ...(COMMODITY_ALIASES[c] ?? [])])
+    .join(",");
+}
+
 const PAGE_SIZE = 9;
 
 interface CompaniesClientProps {
@@ -104,7 +122,7 @@ export default function CompaniesClient({
         search: searchQuery || undefined,
         commodity:
           selectedCommodities.length > 0
-            ? selectedCommodities.join(",")
+            ? commodityQuery(selectedCommodities)
             : undefined,
         page: currentPage,
         page_size: PAGE_SIZE,
@@ -589,7 +607,9 @@ export default function CompaniesClient({
                       {company.insider_activity?.direction && (
                         <div className="mt-2 flex items-center justify-between text-sm">
                           <span className="text-slate-400">Insiders 90d</span>
-                          <InsiderActivityBadge activity={company.insider_activity} />
+                          <InsiderActivityBadge
+                            activity={company.insider_activity}
+                          />
                         </div>
                       )}
                       <div className="mt-3 pt-3 border-t border-slate-700 flex items-center justify-between">
@@ -750,7 +770,9 @@ export default function CompaniesClient({
                               {company.project_count || 0}
                             </td>
                             <td className="py-4 px-6">
-                              <InsiderActivityBadge activity={company.insider_activity} />
+                              <InsiderActivityBadge
+                                activity={company.insider_activity}
+                              />
                             </td>
                             <td className="py-4 px-6">
                               {company.website ? (

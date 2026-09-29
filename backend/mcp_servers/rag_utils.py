@@ -8,6 +8,7 @@ Uses Voyage AI for fast embeddings when available, falls back to local model.
 
 import logging
 import os
+import re
 import threading
 
 import chromadb
@@ -25,6 +26,82 @@ from .retrieval_enhancements import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+# Legal-form words that differ between how a name is typed and how it is
+# stored: "Outcrop Silver & Gold Corporation" against the stored "... Corp."
+# matched no resolver, so the news search ran unfiltered (2026-09 survey).
+_LEGAL_FORM_WORDS = frozenset({
+    'corp', 'corporation', 'inc', 'incorporated', 'ltd', 'limited', 'co',
+    'company', 'plc', 'llc', 'sa', 'ag', 'nl', 'the', 'and',
+})
+
+
+def _name_key(name: str) -> str:
+    words = re.findall(r'[a-z0-9]+', (name or '').casefold())
+    return ' '.join(w for w in words if w not in _LEGAL_FORM_WORDS)
+
+
+def resolve_company(name: str, max_candidates: int = 5):
+    """(company, candidates) for a typed company name or ticker.
+
+    One rule for the assistant's tools. Six resolvers used to take `.first()`
+    of a substring match, each with its own ambiguity rule, and 17 first words
+    are shared by 42 companies — "Silver" or "Aston" answered with whichever
+    row Postgres returned first. Here an exact name (current or former),
+    ticker or legal name wins; then a substring match that is unique; then a
+    comparison that ignores legal forms and punctuation. Anything still
+    ambiguous returns no company and up to `max_candidates` names to offer.
+    """
+    from django.db.models import Q
+    from core.models import Company
+
+    term = (name or '').strip()
+    if not term:
+        return None, []
+    qs = Company.objects.filter(is_deleted=False)
+
+    exact = Company.find_by_exact_name(term, queryset=qs)
+    if exact is not None:
+        return exact, []
+    for field in ('ticker_symbol', 'legal_name'):
+        rows = list(qs.filter(**{f'{field}__iexact': term})[:2])
+        if len(rows) == 1:
+            return rows[0], []
+
+    loose = list(
+        qs.filter(Company.name_q(term) | Q(legal_name__icontains=term))
+        .order_by('name')[:max_candidates + 1]
+    )
+    if len(loose) == 1:
+        return loose[0], []
+
+    key = _name_key(term)
+    if key:
+        first = key.split()[0]
+        pool = qs.filter(
+            Q(name__icontains=first) | Q(legal_name__icontains=first)
+            | Q(former_names__icontains=first)
+        ).order_by('name')[:200]
+        same = [
+            c for c in pool
+            if key in {_name_key(c.name), _name_key(c.legal_name)}
+            or key in {_name_key(n) for n in c.former_names_list}
+        ]
+        if len(same) == 1:
+            return same[0], []
+        if same:
+            loose = same
+    return None, [c.name for c in loose[:max_candidates]]
+
+
+# A question about how to read or what a term means, as opposed to a fact
+# about a company. "What is a PEA" is one; "what is the grade" is not.
+_EDUCATIONAL_CUE = re.compile(
+    r"\b(?:how (?:do|does|should|to|can)|explain|what (?:is|are) (?:a|an)\b|"
+    r"what does .+ mean|meaning of|defin(?:e|ition)|difference between|glossary)",
+    re.IGNORECASE,
+)
 
 
 class RAGManager:
@@ -336,23 +413,19 @@ class RAGManager:
         Nobel Resources latest 43-101" came back "no report has been filed".
 
         Every chunk's metadata carries company_id, so resolve the name once
-        and filter on the id. Ambiguous or unknown names fall back to the old
-        literal behaviour — no worse than before.
+        (resolve_company, the shared rule) and filter on the id. Ambiguous or
+        unknown names fall back to the old literal behaviour — no worse than
+        before.
         """
         if not filter_company:
             return None, None
-        from core.models import Company
-        name = filter_company.strip()
-        company = Company.objects.filter(name__iexact=name).first()
-        if not company:
-            matches = list(Company.objects.filter(name__icontains=name)[:2])
-            if len(matches) == 1:
-                company = matches[0]
+        company, _ = resolve_company(filter_company)
         if company:
             return company.id, company.name
-        return None, name
+        return None, filter_company.strip()
 
-    def search_documents(self, query: str, n_results: int = 5, filter_company: str = None) -> List[Dict]:
+    def search_documents(self, query: str, n_results: int = 5, filter_company: str = None,
+                         threshold: bool = True) -> List[Dict]:
         """
         Hybrid search across document chunks: vector (ChromaDB) + BM25 (PostgreSQL),
         merged via Reciprocal Rank Fusion, then re-ranked with a cross-encoder.
@@ -363,6 +436,9 @@ class RAGManager:
             query: User's question or search query
             n_results: Number of results to return
             filter_company: Optional company name to filter results
+            threshold: Apply the relevance threshold. A caller that needs the
+                pre-threshold count (reports_vector_search's widen test)
+                passes False and applies it itself.
 
         Returns:
             List of relevant chunks with metadata and scores
@@ -421,7 +497,8 @@ class RAGManager:
         formatted_results = rerank_results(query, diverse, top_k=n_results)
 
         # --- Relevance threshold (filter out clearly irrelevant results) ---
-        formatted_results = apply_relevance_threshold(formatted_results)
+        if threshold:
+            formatted_results = apply_relevance_threshold(formatted_results)
 
         return formatted_results
 
@@ -438,12 +515,21 @@ class RAGManager:
             Formatted context string to include in Claude prompt
         """
         results = self.search_documents(query, n_results=max_chunks, filter_company=company)
+        # The threshold keeps its top hit, marked, when nothing clears the
+        # bar. Handed over as a "Source" the model cited it as the answer;
+        # leaving it out lets "not in the reports" be said.
+        results = [r for r in results if not r.get('below_threshold')]
 
-        # Educational guides ride along with every document-context call, so
-        # a "how do I read the resource table" question answered through the
+        # Educational guides ride along with document-context calls, so a
+        # "how do I read the resource table" question answered through the
         # report tools still gets the explanatory material. Labelled "Guide"
         # rather than "Source" so the model never cites a guide as a report.
-        guide_results = self._safe_search_guides(query, n_results=min(3, max_chunks))
+        # Not on a fact question about a named company: the -1.0 cutoff let
+        # guides into 2 of 5 such questions (2026-09 survey), as noise.
+        guide_results = []
+        if not company or not self._resolve_company_filter(company)[0] \
+                or _EDUCATIONAL_CUE.search(query or ''):
+            guide_results = self._safe_search_guides(query, n_results=min(3, max_chunks))
 
         if not results and not guide_results:
             return "No relevant document content found."
@@ -744,6 +830,9 @@ class RAGManager:
             n_results=max_chunks,
             filter_company=company
         )
+        # As in get_context_for_query: a below-threshold top hit is not context.
+        for key in ('documents', 'news'):
+            results[key] = [r for r in results[key] if not r.get('below_threshold')]
 
         context_parts = []
 

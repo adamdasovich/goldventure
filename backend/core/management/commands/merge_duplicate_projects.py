@@ -22,22 +22,40 @@ districts into one row. Equality-only leaves a few variants unmerged
 merging two real projects destroys data while a leftover duplicate does not.
 
 Within a group the survivor is the project with the most resource estimates,
-tie-broken by lowest id, so the longest history wins.
+then the most linked news releases, then a filled-in country and commodity,
+then the lowest id. Estimates-then-id alone kept the empty 'Spur Gold Copper
+Project' (0 releases) over 'Spur Project' (127) and 'Gabbs Project, Nevada'
+over 'Gabbs Project' (38).
+
+Every row pointing at a duplicate is moved to the survivor before the
+duplicate is deleted — found from Project's relations, not a hand list. The
+hand list covered ResourceEstimate, EconomicStudy and Document only, so a merge
+set NewsRelease.project to NULL (22 of the 80 outstanding pairs had release
+links on both sides) and cascade-deleted CompanyResource rows, with no record.
+A flagged duplicate passes its flag to the survivor.
 
 Usage:
-    python manage.py merge_duplicate_projects --dry-run
-    python manage.py merge_duplicate_projects
+    python manage.py merge_duplicate_projects            # dry run (the default)
+    python manage.py merge_duplicate_projects --apply    # write, after a JSON backup
+
+The backup (backend/data_backups/merge_duplicate_projects-<timestamp>.json)
+holds each deleted row and the ids of every row moved off it.
 """
 
+import json
 import re
 from collections import defaultdict
+from pathlib import Path
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Count
+from django.forms.models import model_to_dict
+from django.utils import timezone
 
 from core.models import (
-    Company, Document, EconomicStudy, Project, ResourceEstimate,
+    Company, NewsRelease, Project, ResourceEstimate,
 )
 
 NOISE_WORDS = {
@@ -78,49 +96,122 @@ CURATED_ALIASES = [
 ]
 
 
+def _project_relations():
+    """Every foreign key pointing at Project, read from the model.
+
+    Anything but a plain ForeignKey stops the merge: a new one-to-one or
+    many-to-many onto Project needs its own handling, and deleting the
+    duplicate would otherwise cascade or orphan it without a word.
+    """
+    relations = []
+    for rel in Project._meta.related_objects:
+        if rel.many_to_many or rel.one_to_one or not rel.field.concrete:
+            raise RuntimeError(
+                f'merge_duplicate_projects cannot re-point {rel.related_model.__name__}.'
+                f'{rel.field.name} ({type(rel.field).__name__}); add handling first.'
+            )
+        relations.append((rel.related_model, rel.field.name))
+    return relations
+
+
+def snapshot(survivor, duplicates):
+    """What a merge will change: each duplicate row and the ids moved off it."""
+    ids = [p.id for p in duplicates]
+    moved = {}
+    for model, field in _project_relations():
+        rows = model._base_manager.filter(**{f'{field}__in': ids}).values_list('id', field)
+        if rows:
+            moved[f'{model.__name__}.{field}'] = [[rid, pid] for rid, pid in rows]
+    return {
+        'survivor_id': survivor.id,
+        'survivor_name': survivor.name,
+        'deleted': [model_to_dict(p) for p in duplicates],
+        'moved': moved,
+    }
+
+
+def merge_into(survivor, duplicates):
+    """Move every row off `duplicates` onto `survivor`, then delete them.
+
+    Returns {relation: rows moved}. Call inside a transaction.
+    """
+    ids = [p.id for p in duplicates]
+    moved = {}
+    for model, field in _project_relations():
+        moved[f'{model.__name__}.{field}'] = model._base_manager.filter(
+            **{f'{field}__in': ids},
+        ).update(**{field: survivor})
+    if any(p.is_flagship for p in duplicates) and not survivor.is_flagship:
+        survivor.is_flagship = True
+        survivor.save(update_fields=['is_flagship', 'updated_at'])
+    Project.objects.filter(id__in=ids).delete()
+    return moved
+
+
+def write_backup(entries):
+    folder = Path(settings.BASE_DIR) / 'data_backups'
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f'merge_duplicate_projects-{timezone.now():%Y%m%dT%H%M%S}.json'
+    path.write_text(json.dumps(entries, indent=1, default=str, ensure_ascii=False),
+                    encoding='utf-8')
+    return path
+
+
 class Command(BaseCommand):
-    help = "Merge duplicate Project rows created from naming variants."
+    help = "Merge duplicate Project rows created from naming variants (dry run unless --apply)."
 
     def add_arguments(self, parser):
-        parser.add_argument('--dry-run', action='store_true')
+        parser.add_argument('--apply', action='store_true',
+                            help='Merge for real, after a JSON backup. Default is a dry run.')
+        # Kept so an old invocation still does what it says; a dry run is the
+        # default now, and --dry-run wins over --apply.
+        parser.add_argument('--dry-run', action='store_true',
+                            help='Report only (the default).')
 
     def handle(self, *args, **opts):
-        dry_run = opts['dry_run']
-        merged_groups = merged_rows = 0
+        dry_run = opts['dry_run'] or not opts['apply']
+        plan = []
 
         for company in Company.objects.filter(is_deleted=False).iterator():
             projects = list(Project.objects.filter(company=company))
             if len(projects) < 2:
                 continue
 
-            groups = self._group(projects)
-            for survivor, duplicates in groups:
+            for survivor, duplicates in self._group(projects):
                 if not duplicates:
                     continue
-                merged_groups += 1
-                merged_rows += len(duplicates)
-
+                plan.append((survivor, duplicates))
                 names = ', '.join(f'"{p.name}"' for p in duplicates)
                 self.stdout.write(
                     f'  {company.name[:28]:28s} keep "{survivor.name}" '
                     f'<- {len(duplicates)} dup(s): {names}'
                 )
-                if dry_run:
-                    continue
 
-                with transaction.atomic():
-                    ids = [p.id for p in duplicates]
-                    ResourceEstimate.objects.filter(project_id__in=ids).update(project=survivor)
-                    EconomicStudy.objects.filter(project_id__in=ids).update(project=survivor)
-                    Document.objects.filter(project_id__in=ids).update(project=survivor)
-                    Project.objects.filter(id__in=ids).delete()
-
-        self.stdout.write(self.style.SUCCESS(
-            f'\n{merged_groups} group(s), {merged_rows} duplicate project(s) '
-            f'{"would be" if dry_run else ""} merged'
-        ))
+        merged_rows = sum(len(d) for _, d in plan)
         if dry_run:
-            self.stdout.write(self.style.NOTICE('Dry run — nothing written.'))
+            self.stdout.write(self.style.SUCCESS(
+                f'\n{len(plan)} group(s), {merged_rows} duplicate project(s) would be merged'
+            ))
+            self.stdout.write(self.style.NOTICE('Dry run — nothing written. Re-run with --apply.'))
+            return
+        if not plan:
+            self.stdout.write('Nothing to merge.')
+            return
+
+        # The backup is written before anything changes, so a failure part-way
+        # still leaves a record of every group.
+        path = write_backup([snapshot(s, d) for s, d in plan])
+        self.stdout.write(f'Backup: {path}')
+
+        totals = defaultdict(int)
+        for survivor, duplicates in plan:
+            with transaction.atomic():
+                for relation, n in merge_into(survivor, duplicates).items():
+                    totals[relation] += n
+        moved = ', '.join(f'{n} {rel}' for rel, n in sorted(totals.items()) if n) or 'no rows'
+        self.stdout.write(self.style.SUCCESS(
+            f'\n{len(plan)} group(s), {merged_rows} duplicate project(s) merged; moved {moved}'
+        ))
 
     def _group(self, projects):
         """Return [(survivor, [duplicates])] for one company."""
@@ -167,18 +258,28 @@ class Command(BaseCommand):
         for pid in parent:
             clusters[find(pid)].append(by_id[pid])
 
-        counts = {
-            row['project_id']: row['n']
-            for row in ResourceEstimate.objects
-            .filter(project_id__in=by_id)
-            .values('project_id')
-            .annotate(n=Count('id'))
-        }
+        def per_project(model):
+            return {
+                row['project_id']: row['n']
+                for row in model.objects
+                .filter(project_id__in=by_id)
+                .values('project_id')
+                .annotate(n=Count('id'))
+            }
+
+        estimates = per_project(ResourceEstimate)
+        releases = per_project(NewsRelease)
+
+        def completeness(p):
+            country = (p.country or '').strip().lower()
+            return int(bool(country) and country != 'unknown') + int(bool(p.primary_commodity))
 
         result = []
         for members in clusters.values():
             if len(members) < 2:
                 continue
-            members.sort(key=lambda p: (-counts.get(p.id, 0), p.id))
+            members.sort(key=lambda p: (
+                -estimates.get(p.id, 0), -releases.get(p.id, 0), -completeness(p), p.id,
+            ))
             result.append((members[0], members[1:]))
         return result

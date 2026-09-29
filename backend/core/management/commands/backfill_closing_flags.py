@@ -86,7 +86,11 @@ class Command(BaseCommand):
                 title = r.title or ''
                 if not (CLOSING_WORDS.search(title) and FINANCING_WORDS.search(title)) or NOT_A_ROUND.search(title):
                     continue
-                similar, _ = DismissedNewsURL.is_similar_to_dismissed(company=company, url=r.url, title=title)
+                # With the release date: a closing reads like the upsize
+                # dismissed weeks before it (Clean Air, +43 days).
+                similar, _ = DismissedNewsURL.is_similar_to_dismissed(
+                    company=company, url=r.url, title=title, release_date=r.release_date,
+                )
                 if similar:
                     continue
                 seen_release_ids.add(r.id)

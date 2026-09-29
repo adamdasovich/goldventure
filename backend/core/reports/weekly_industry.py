@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from core.reports.financial_filings import get_financial_filings
 from core.reports.insider_activity import get_insider_activity
+from core.reports.scoring import dedupe_releases
 
 from core.models import (
     Company,
@@ -58,6 +59,21 @@ COHORT_METAL = {
     'rare_earths': 'REE', 'pgm': 'XPT', 'platinum': 'XPT', 'palladium': 'XPD',
 }
 MIN_COHORT_SIZE = 5
+
+# Financing amounts are in the issuer's own currency despite the
+# amount_raised_usd column name (see Financing): CAD for TSX/TSX-V/CSE, which
+# is nearly every row. The weekly catalyst labelled them '$' from the USD-named
+# field.
+LISTING_CURRENCY = {
+    'tsx': 'CAD', 'tsxv': 'CAD', 'cse': 'CAD', 'asx': 'AUD', 'aim': 'GBP',
+    'nyse': 'USD', 'nyse_american': 'USD', 'nasdaq': 'USD', 'otc': 'USD',
+}
+
+# Releases shown with each top mover (every type, not just is_material).
+MAX_RELEASES_PER_MOVER = 8
+
+# Baseline days with a traded volume needed before a volume multiple is shown.
+MIN_VOLUME_BASE_DAYS = 5
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +338,7 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
     qs = (
         Financing.objects
         .filter(announced_date__gt=start, announced_date__lte=end, is_deleted=False)
-        .select_related('company')
+        .select_related('company', 'source_news_flag__news_release')
         .order_by('-amount_raised_usd')
     )
 
@@ -352,6 +368,10 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
         pps = _d(f.price_per_share)
         current = _market_price_at(c, week_ending)
         shares_out = c.shares_outstanding if c else None
+        # The release the round was recorded from. announced_date is when the
+        # round was keyed in: GWM's gloss said 09-23 for a 09-22 release.
+        flag = f.source_news_flag
+        release = getattr(flag, 'news_release', None) if flag else None
         items.append({
             'financing_id': f.id,
             'company_id': f.company_id,
@@ -360,6 +380,10 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
             'financing_type': f.financing_type,
             'status': f.status,
             'announced_date': f.announced_date.isoformat(),
+            'release_date': release.release_date.isoformat() if release else None,
+            'is_life': bool(f.is_life),
+            # Native currency of amount_raised_usd (the column name is wrong).
+            'currency': LISTING_CURRENCY.get((c.exchange if c else '') or '', 'CAD'),
             'amount_raised_usd': amount,
             'lead_agent': f.lead_agent,
             'press_release_url': f.press_release_url,
@@ -536,6 +560,91 @@ def get_material_releases(week_ending: date) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# every release of each top mover, with the price reaction around it
+#
+# The catalyst pick reads material_releases only, so a real catalyst typed
+# 'other' or 'corporate' was never seen: 39 of 95 published top developments
+# had no catalyst, and of the 15 of those with a non-material release in the
+# window, 8-10 were real (VLI +50% on 'Vision Lithium Options Red Brook
+# Property to Osisko Metals', typed 'other'; FF +36.4%, TEX +122%, SAM -12.5%).
+# The narrative then printed "no material release in window - move appears
+# technical". These lists let the gloss name what coincided with a move.
+# ---------------------------------------------------------------------------
+
+def _price_reaction(series: list[tuple[date, float]], release_day: date) -> dict[str, Any]:
+    """Close-to-close change on the first trading day on/after a release and on
+    the session after it (a release after the close shows up the next day).
+    Release dates carry no time of day, so both are given."""
+    idx = next((i for i, (d_, _) in enumerate(series) if d_ >= release_day), None)
+    out: dict[str, Any] = {'first_trading_day': None, 'day_return_pct': None, 'next_day_return_pct': None}
+    if idx is None:
+        return out
+    out['first_trading_day'] = series[idx][0].isoformat()
+    if idx > 0:
+        ch = _pct_change(series[idx - 1][1], series[idx][1])
+        out['day_return_pct'] = round(ch, 2) if ch is not None else None
+    if idx + 1 < len(series):
+        ch = _pct_change(series[idx][1], series[idx + 1][1])
+        out['next_day_return_pct'] = round(ch, 2) if ch is not None else None
+    return out
+
+
+def get_mover_releases(week_ending: date, company_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """
+    Every release (all types) of the given companies dated from the window's
+    opening Friday through its closing Friday, deduplicated, newest first,
+    each with the share-price change around it.
+
+    The opening Friday is included although the rest of the report counts
+    from the day after it: a release after that Friday's close moves the
+    week, and dropping it credited the next week instead. Such rows carry
+    `on_opening_day` so the reader knows it counts only if issued after the
+    close. The same ambiguity applies to a closing-Friday release issued
+    after the close; the price reaction shows which it was.
+    """
+    if not company_ids:
+        return {}
+    start, end = get_week_window(week_ending)
+    rows = (
+        NewsRelease.objects
+        .filter(company_id__in=company_ids, release_date__gte=start, release_date__lte=end)
+        .order_by('company_id', '-release_date', 'id')
+        .values('id', 'company_id', 'title', 'release_type', 'release_date', 'url', 'is_material')
+    )
+    type_label = dict(NewsRelease.RELEASE_TYPES)
+
+    series: dict[int, list[tuple[date, float]]] = defaultdict(list)
+    for company_id, day, close in (
+        StockPrice.objects
+        .filter(company_id__in=company_ids,
+                date__gte=start - timedelta(days=WINDOW_TOLERANCE_DAYS),
+                date__lte=end + timedelta(days=WINDOW_TOLERANCE_DAYS))
+        .order_by('company_id', 'date')
+        .values_list('company_id', 'date', 'close_price')
+    ):
+        if close is not None:
+            series[company_id].append((day, float(close)))
+
+    by_company: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        by_company[r['company_id']].append({
+            'release_id': r['id'],
+            'title': r['title'],
+            'release_type': r['release_type'],
+            'type_label': type_label.get(r['release_type'], 'Other'),
+            'is_material': r['is_material'],
+            'release_date': r['release_date'].isoformat(),
+            'url': r['url'],
+            'on_opening_day': r['release_date'] == start,
+            **_price_reaction(series.get(r['company_id'], []), r['release_date']),
+        })
+    return {
+        company_id: dedupe_releases(items)[:MAX_RELEASES_PER_MOVER]
+        for company_id, items in by_company.items()
+    }
+
+
+# ---------------------------------------------------------------------------
 # emerging themes from industry news
 # ---------------------------------------------------------------------------
 
@@ -544,13 +653,26 @@ a an and are as at be by for from has have he her his i in is it its of on or
 that the this to was we were will with you your they them their not but if so
 about into over after before more most some all any new news update report
 results says said per via vs amid amid amid year week day month
+january february march april may june july august september october november
+december
 """.split())
 
 _TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9\-]{2,}")
 
+# Northern Miner cards glue the category list to the date
+# ('Stock Markets/InvestingSeptember 22, 2026'), which made one new token a
+# month: 'investingseptember' was a published theme. Split the glue, and the
+# month names themselves are stopwords (each is "new" against the prior four
+# weeks every month).
+_MONTH_GLUE_RE = re.compile(
+    r'(?<=[a-z])(?=(?:January|February|March|April|May|June|July|August|'
+    r'September|October|November|December)\b)'
+)
+
 
 def _tokens(text: str) -> list[str]:
-    return [t.lower() for t in _TOKEN_RE.findall(text or '') if t.lower() not in _STOPWORDS]
+    text = _MONTH_GLUE_RE.sub(' ', text or '')
+    return [t.lower() for t in _TOKEN_RE.findall(text) if t.lower() not in _STOPWORDS]
 
 
 def get_emerging_themes(week_ending: date, top_n: int = 10) -> list[dict[str, Any]]:
@@ -567,12 +689,16 @@ def get_emerging_themes(week_ending: date, top_n: int = 10) -> list[dict[str, An
     # convention every other collector uses. Starting at midnight made this
     # an 8-day window and double-counted the start day (it is also the last
     # day of the prior baseline window below).
+    # Visible articles only: hidden ones are sponsored content and podcasts,
+    # and 'sponsored' itself was a published theme.
     this_week = NewsArticle.objects.filter(
+        is_visible=True,
         published_at__gt=_aware_dt(start, end_of_day=True),
         published_at__lte=_aware_dt(end, end_of_day=True),
     ).values_list('title', 'summary')
 
     prior = NewsArticle.objects.filter(
+        is_visible=True,
         published_at__gt=_aware_dt(prior_start),
         published_at__lte=_aware_dt(prior_end, end_of_day=True),
     ).values_list('title', 'summary')
@@ -693,10 +819,14 @@ def get_breadth(week_ending: date) -> dict[str, Any]:
         ret = _pct_change(start_px, end_px)
         if ret is None:
             continue
-        wk_vols = [v or 0 for d_, _, v, _ in series if start < d_ <= end]
-        base_vols = [v or 0 for d_, _, v, _ in series if base_start < d_ <= start]
+        # Days with a traded volume only, and at least MIN_VOLUME_BASE_DAYS of
+        # them in the baseline. Until 2026-09-28 every Stockwatch volume was
+        # the ask size; reset_stockwatch_volume zeroes those rows, and zeros
+        # averaged in would have inflated the multiple for four weeks.
+        wk_vols = [v for d_, _, v, _ in series if start < d_ <= end and v]
+        base_vols = [v for d_, _, v, _ in series if base_start < d_ <= start and v]
         wv = mean(wk_vols) if wk_vols else 0
-        bv = mean(base_vols) if base_vols else 0
+        bv = mean(base_vols) if len(base_vols) >= MIN_VOLUME_BASE_DAYS else 0
         rows.append({
             'company_id': company_id,
             'name': c.name,
@@ -825,19 +955,34 @@ def get_warrant_radar(week_ending: date, horizon_days: int = 90) -> dict[str, An
 
 def get_reports_due(week_ending: date) -> list[dict[str, Any]]:
     """Technical reports the report-hunt pipeline expects to be filed on or
-    after the anchor (NI 43-101 s.4.2: 45 days from announcing results)."""
+    after the anchor (NI 43-101 s.4.2: 45 days from announcing results).
+
+    Only flags still open, plus those already submitted for processing (shown
+    as queued). The filter used to read hunt_status alone, and review status
+    lives in another field: on 2026-09-28, 30 of the 54 rows were flags a
+    reviewer had dismissed as not a technical report, listed publicly as
+    reports due.
+    """
+    from django.db.models import Q
+
     from core.models import NewsReportFlag  # local import avoids circular
     out = []
     qs = (
         NewsReportFlag.objects
-        .filter(expected_filing_by__gte=week_ending,
-                hunt_status__in=['pending', 'not_found', 'found', 'auto_queued'])
+        .filter(expected_filing_by__gte=week_ending)
+        .filter(Q(status='pending',
+                  hunt_status__in=['pending', 'not_found', 'found', 'auto_queued'])
+                | Q(status='reviewed_processed'))
         .select_related('news_release', 'news_release__company')
         .order_by('expected_filing_by')
     )
     for flag in qs:
         nr = flag.news_release
         c = nr.company
+        # A submitted flag is queued however it got there: a reviewer's
+        # submission keeps whatever hunt_status the hunt last left, and
+        # 'not_found' or 'exhausted' would read as "not yet filed".
+        hunt_status = 'auto_queued' if flag.status == 'reviewed_processed' else flag.hunt_status
         out.append({
             'flag_id': flag.id,
             'company_id': c.id,
@@ -851,7 +996,7 @@ def get_reports_due(week_ending: date) -> list[dict[str, Any]]:
             'project_name': flag.project_name,
             'expected_by': flag.expected_filing_by.isoformat(),
             'days_left': (flag.expected_filing_by - week_ending).days,
-            'hunt_status': flag.hunt_status,
+            'hunt_status': hunt_status,
         })
     return out
 
@@ -945,9 +1090,11 @@ def collect_weekly_data(week_ending: date) -> dict[str, Any]:
         r['vol_multiple'] = hit.get('vol_multiple')
 
     movers = get_stock_movers(week_ending)
+    mover_releases = get_mover_releases(week_ending, [m['company_id'] for m in movers])
     for m in movers:
         m['slug'] = slugs.get(m['company_id'], '')
         m['vol_multiple'] = (returns.get(str(m['company_id'])) or {}).get('vol_multiple')
+        m['releases_in_window'] = mover_releases.get(m['company_id'], [])
 
     moved = {m['company_id'] for m in movers}
     had_news = {r['company_id'] for r in material}

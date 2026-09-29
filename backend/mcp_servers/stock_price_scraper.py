@@ -9,7 +9,7 @@ import re
 import requests
 from bs4 import BeautifulSoup
 from typing import Dict, List, Optional
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import decimal
 from decimal import Decimal
 from django.conf import settings
@@ -53,6 +53,8 @@ class StockPriceScraper:
         self.alpha_vantage_key = getattr(settings, 'ALPHA_VANTAGE_API_KEY', None)
         self.alpha_vantage_url = "https://www.alphavantage.co/query"
         self.stockwatch_url = "https://www.stockwatch.com/Quote/Detail"
+        # (kind, detail) of the last Stockwatch miss, for the stale-price alarm.
+        self.last_problem = None
         self.session = requests.Session()
         self.session.headers.update({
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
@@ -102,17 +104,9 @@ class StockPriceScraper:
         Fetch stock quote from Stockwatch.com
         URL format: https://www.stockwatch.com/Quote/Detail?V:TICKER
 
-        Stockwatch table structure (approximate cell indices):
-        0: Symbol info (e.g., "BAY- V↑ATS")
-        1: Large number (52-week shares traded or similar) - NOT the price
-        2-4: Bid · Ask (e.g., "0.045", "·", "0.05")
-        5: Volume in thousands (e.g., "655.0")
-        6: Last/Current price (e.g., "0.05")
-        7: Change amount (e.g., "+0.005")
-        8: Change percent (e.g., "11.1")
-        12: Open-High-Low concatenated (e.g., "0.050.050.05")
-        13: 52-week High-Low (e.g., "0.08  0.04")
+        The table is read by its header row; see _parse_quote_table.
         """
+        self.last_problem = None
         try:
             # Format the URL with exchange prefix
             exchange_prefix = self._get_stockwatch_exchange_prefix(exchange)
@@ -129,116 +123,94 @@ class StockPriceScraper:
                 logger.warning(f"No Quote table found for {ticker}")
                 return None
 
-            # Extract all table cells
-            cells = quote_table.find_all('td')
-            cell_texts = [cell.get_text(strip=True) for cell in cells]
-
-            # Initialize data structure
-            quote_data = {
-                'ticker': ticker,
-                'close': None,
-                'open': None,
-                'high': None,
-                'low': None,
-                'volume': 0,
-                'change': Decimal('0'),
-                'change_percent': Decimal('0'),
-                'date': date.today().strftime('%Y-%m-%d'),
-                'source': 'Stockwatch'
-            }
-
-            # Strategy: Use positional parsing based on Stockwatch's table structure
-            # Structure after separator "·": [ask] [vol?] [last_price] [change] [percent] [more_vol] ...
-            # The last price is typically the 2nd numeric value after the ask (index 4 -> 6)
-
-            separator_idx = None
-            for i, text in enumerate(cell_texts):
-                if text == '·':
-                    separator_idx = i
-                    break
-
-            if separator_idx is not None:
-                # After separator: cell[sep+1] = ask, cell[sep+2] = volume?, cell[sep+3] = last price
-                # Actually: sep+1=ask, sep+2=small_vol, sep+3=last_price
-                after_sep = cell_texts[separator_idx + 1:]
-
-                # Find numeric values after separator
-                numeric_values = []
-                for i, text in enumerate(after_sep[:10]):  # Only look at first 10 cells
-                    # Skip cells that start with +/- (these are change values)
-                    if text.startswith('+') or text.startswith('-'):
-                        change = self._parse_price(text)
-                        if change is not None and abs(change) < 100:
-                            quote_data['change'] = change
-                        continue
-
-                    price = self._parse_price(text)
-                    if price and price > 0:
-                        numeric_values.append((i, price))
-
-                # Pattern analysis:
-                # Index 0: Ask price (e.g., 6.42)
-                # Index 1: Volume or small number (0.8 or 655.0)
-                # Index 2: Last price (same or similar to ask)
-                # Index 3+: Change percent, more volume numbers, etc.
-
-                if len(numeric_values) >= 3:
-                    ask_price = numeric_values[0][1]  # First value is ask
-                    second_val = numeric_values[1][1]  # Could be volume or another price
-                    third_val = numeric_values[2][1]   # Could be last price or volume
-
-                    # The last price should be very close to the ask price (within ~5%)
-                    # If third_val is close to ask, it's probably the last price
-                    # Otherwise, second_val might be the price
-
-                    if abs(third_val - ask_price) / max(ask_price, Decimal('0.01')) < Decimal('0.1'):
-                        # Third value is close to ask - it's the price
-                        quote_data['close'] = third_val
-                        quote_data['volume'] = int(second_val * 1000)
-                    elif abs(second_val - ask_price) / max(ask_price, Decimal('0.01')) < Decimal('0.1'):
-                        # Second value is close to ask - it's the price, third is volume
-                        quote_data['close'] = second_val
-                        quote_data['volume'] = int(third_val * 1000)
-                    else:
-                        # Unclear - assume position-based: ask, vol, price
-                        quote_data['close'] = third_val
-                        quote_data['volume'] = int(second_val * 1000)
-
-            # Try to find Open-High-Low from concatenated values like "0.050.050.05"
-            for text in cell_texts:
-                # Pattern: 3 prices concatenated without spaces
-                match = re.match(r'^(\d+\.\d+)(\d+\.\d+)(\d+\.\d+)$', text)
-                if match:
-                    try:
-                        vals = [Decimal(match.group(i)) for i in [1, 2, 3]]
-                        quote_data['open'] = vals[0]
-                        quote_data['high'] = vals[1]
-                        quote_data['low'] = vals[2]
-                        break
-                    except (ValueError, TypeError, decimal.InvalidOperation):
-                        pass
-
-            # Extract change percent from a standalone number near the change
-            for i, text in enumerate(cell_texts):
-                # Look for percent values (usually single or double digit number after change)
-                if quote_data['change'] != Decimal('0'):
-                    try:
-                        pct = Decimal(text)
-                        if -50 < pct < 100:  # Reasonable percent range
-                            quote_data['change_percent'] = pct
-                            break
-                    except (ValueError, TypeError, decimal.InvalidOperation):
-                        pass
-
-            if quote_data['close'] is None or quote_data['close'] <= 0:
-                logger.warning(f"Could not parse price for {ticker}")
-                return None
-
-            return quote_data
+            return self._parse_quote_table(quote_table, ticker)
 
         except Exception as e:
             logger.error(f"Error fetching Stockwatch quote for {ticker}: {e}")
             return None
+
+    def _parse_quote_table(self, quote_table, ticker: str) -> Optional[Dict]:
+        """
+        Read Stockwatch's quote table by its header row. As served on
+        2026-09-28 the header is
+
+            Sym-X | Bid - Ask (colspan 5) | Last | Chg | %Ch | Vol | $Vol |
+            #Tr | Open-Hi-Lo | Year Hi-Lo | Last Tr | News | Delay
+
+        the five Bid - Ask cells being bid size, bid, '·', ask, ask size, and
+        the first data row is the quote consolidated across venues. Sizes and
+        volume are in thousands.
+
+        The positional parse this replaced took the ask SIZE for the day's
+        volume: RPX stored 6,000 shares on a day Stockwatch showed 506,900
+        traded, and every Stockwatch volume stored before this is an ask size.
+        Its price rule could also take the ask size for the close whenever the
+        size happened to sit within 10% of the ask.
+
+        Requires a two-sided quote (the '·' between bid and ask), as the old
+        parse did. A symbol Stockwatch marks DEFUNCT, or one left with only a
+        stale last trade (Urano's UE: no bid or ask, last trade May 07), still
+        carries a Last price, and storing it would mint a fresh row every day
+        at a months-old price.
+        """
+        rows = quote_table.find_all('tr')
+        header = next((r for r in rows if r.find('th')), None)
+        data_row = next((r for r in rows if r.find('td')), None)
+        if header is None or data_row is None:
+            logger.warning(f"Stockwatch quote table for {ticker} has no header or data row")
+            return None
+
+        def columns(row, tag):
+            """[(first column, cell)] honouring colspan."""
+            out, pos = [], 0
+            for cell in row.find_all(tag):
+                out.append((pos, cell))
+                try:
+                    pos += max(1, int(cell.get('colspan', 1)))
+                except (TypeError, ValueError):
+                    pos += 1
+            return out
+
+        header_pos = {cell.get_text(strip=True): pos for pos, cell in columns(header, 'th')}
+        cells = dict(columns(data_row, 'td'))
+        texts = [cell.get_text(strip=True) for cell in cells.values()]
+
+        if 'DEFUNCT' in texts:
+            self.last_problem = ('defunct', 'Stockwatch marks the symbol DEFUNCT')
+            logger.warning(f"Stockwatch marks {ticker} DEFUNCT")
+            return None
+        if '·' not in texts:
+            self.last_problem = ('no_quote', 'no bid/ask on Stockwatch')
+            logger.warning(f"Could not parse price for {ticker}: no two-sided quote")
+            return None
+
+        def cell(name, sep=''):
+            c = cells.get(header_pos.get(name, -1))
+            return c.get_text(sep, strip=True) if c is not None else ''
+
+        close = self._parse_price(cell('Last'))
+        if close is None or close <= 0:
+            self.last_problem = ('no_quote', 'no last price on Stockwatch')
+            logger.warning(f"Could not parse price for {ticker}")
+            return None
+
+        quote_data = {
+            'ticker': ticker,
+            'close': close,
+            'open': None,
+            'high': None,
+            'low': None,
+            'volume': self._parse_volume(cell('Vol')),
+            'change': self._parse_price(cell('Chg')) or Decimal('0'),
+            'change_percent': self._parse_price(cell('%Ch')) or Decimal('0'),
+            'last_trade': cell('Last Tr'),
+            'date': date.today().strftime('%Y-%m-%d'),
+            'source': 'Stockwatch',
+        }
+        ohl = [self._parse_price(p) for p in cell('Open-Hi-Lo', ' ').split()]
+        if len(ohl) == 3 and all(v is not None for v in ohl):
+            quote_data['open'], quote_data['high'], quote_data['low'] = ohl
+        return quote_data
 
     def fetch_quote_alpha_vantage(self, ticker: str, exchange: str) -> Optional[Dict]:
         """
@@ -314,11 +286,15 @@ class StockPriceScraper:
         if exchange in ['tsx', 'tsxv', 'cse']:
             quote = self.fetch_quote_stockwatch(ticker, exchange)
             if quote and self._is_plausible(company, quote):
+                clear_price_problem(company.id)
                 return quote
+            if self.last_problem:
+                record_price_problem(company.id, *self.last_problem)
 
         # Fallback to Alpha Vantage
         quote = self.fetch_quote_alpha_vantage(ticker, exchange)
         if quote and self._is_plausible(company, quote):
+            clear_price_problem(company.id)
             return quote
 
         return None
@@ -368,6 +344,15 @@ class StockPriceScraper:
                 quote.get('source', 'unknown'), company.ticker_symbol,
                 company.exchange, close, previous,
                 ratio if ratio > 1 else 1 / ratio,
+            )
+            # A real share consolidation beyond 5x is rejected the same way,
+            # every day, so the price freezes (CopperEx: 0.55 against a stored
+            # 0.055 from 2026-09-17 on). Recorded for the stale-price alarm,
+            # which reports the ratio so the history can be split-adjusted.
+            record_price_problem(
+                company.id, 'rejected',
+                f"{quote.get('source', 'unknown')} quote {close:g} is "
+                f"{ratio:.2f}x the last stored close {previous:g}",
             )
             return False
 
@@ -511,3 +496,296 @@ def fetch_and_save_stock_prices() -> Dict:
     """
     scraper = StockPriceScraper()
     return scraper.fetch_all_company_prices()
+
+
+# ---------------------------------------------------------------------------
+# Feed-break detection
+#
+# A quote that never arrived was counted as 'skipped' and nothing else, so a
+# dead feed served its last close for months. On 2026-09-28, 26 of 376 public
+# companies had no close since 2026-09-18 or earlier: G2 Goldfields (acquired)
+# since 08-06, Dolly Varden (merged) since 04-06, CopperEx frozen by a 10:1
+# consolidation the plausibility check rejects; Portofino's rename had been
+# caught four months late. The fetch now records why a company got no quote,
+# and check_price_feed() runs after every fetch. It reports; it never
+# deactivates or edits a company.
+# ---------------------------------------------------------------------------
+
+PRICE_FEED_EXCHANGES = ('tsx', 'tsxv', 'cse')   # the listings Stockwatch quotes
+STALE_PRICE_TRADING_DAYS = 3
+# A one-day move this large is either real or a consolidation/split whose
+# history was never adjusted: anything inside MAX_PRICE_RATIO passes the
+# plausibility check with the old closes left in place.
+LARGE_MOVE_RATIO = 1.8
+_PROBLEM_KEY = 'stock_price:problem:{}'
+_ALERTED_KEY = 'stock_price:stale_alerted'
+# Moves already mailed, as 'company_id:date'. find_large_moves reads the
+# newest stored date, so a day whose fetch stores nothing (or a second manual
+# fetch) would otherwise mail the same moves again.
+_MOVES_ALERTED_KEY = 'stock_price:moves_alerted'
+_PROBLEM_TTL = 14 * 86400
+
+
+def record_price_problem(company_id: int, kind: str, detail: str, today: Optional[date] = None) -> None:
+    """Remember why a company got no quote ('defunct', 'no_quote',
+    'rejected'), counting the distinct days it has happened in a row."""
+    from django.core.cache import cache
+    today_s = (today or date.today()).isoformat()
+    key = _PROBLEM_KEY.format(company_id)
+    try:
+        prev = cache.get(key) or {}
+        same = prev.get('kind') == kind
+        if not same and prev.get('last_seen') == today_s:
+            # The first reason of the day stands. A DEFUNCT Stockwatch miss
+            # followed by a rejected Alpha Vantage fallback would otherwise
+            # flip the kind twice a run and reset the count to 1 every day,
+            # so the alarm always said '1 fetch day(s) since <today>'.
+            return
+        days = prev.get('days', 0) if same else 0
+        if not same or prev.get('last_seen') != today_s:
+            days += 1
+        cache.set(key, {
+            'kind': kind,
+            'detail': detail,
+            'first_seen': prev.get('first_seen', today_s) if same else today_s,
+            'last_seen': today_s,
+            'days': days,
+        }, _PROBLEM_TTL)
+    except Exception as exc:  # bookkeeping only: never fail a fetch on the cache
+        logger.debug("Could not record price problem for %s: %s", company_id, exc)
+
+
+def clear_price_problem(company_id: int) -> None:
+    from django.core.cache import cache
+    try:
+        cache.delete(_PROBLEM_KEY.format(company_id))
+    except Exception:
+        pass
+
+
+def get_price_problem(company_id: int) -> Optional[Dict]:
+    from django.core.cache import cache
+    try:
+        return cache.get(_PROBLEM_KEY.format(company_id))
+    except Exception:
+        return None
+
+
+def trading_days_since(last: Optional[date], today: date) -> Optional[int]:
+    """Weekdays after `last` up to and including `today`. Exchange holidays
+    are counted as trading days, which is why the threshold is 3, not 1."""
+    if last is None:
+        return None
+    days = (today - last).days
+    if days <= 0:
+        return 0
+    weeks, rest = divmod(days, 7)
+    n = weeks * 5
+    for i in range(1, rest + 1):
+        if (last + timedelta(days=weeks * 7 + i)).weekday() < 5:
+            n += 1
+    return n
+
+
+def find_stale_prices(today: Optional[date] = None,
+                      trading_days: int = STALE_PRICE_TRADING_DAYS) -> List[Dict]:
+    """Active listed companies the price fetch covers whose newest StockPrice
+    is `trading_days` or more trading days old, or that have none."""
+    from django.db.models import Max
+    from core.models import Company, StockPrice
+
+    today = today or date.today()
+    rows = (
+        Company.objects
+        .filter(is_active=True, is_deleted=False, exchange__in=PRICE_FEED_EXCHANGES)
+        .exclude(ticker_symbol='')
+        .annotate(last=Max('stock_prices__date'))
+        .values_list('id', 'name', 'ticker_symbol', 'exchange', 'last')
+    )
+    out = []
+    for company_id, name, ticker, exchange, last in rows:
+        gap = trading_days_since(last, today)
+        if gap is not None and gap < trading_days:
+            continue
+        last_close = None
+        if last:
+            last_close = (StockPrice.objects.filter(company_id=company_id, date=last)
+                          .values_list('close_price', flat=True).first())
+        out.append({
+            'company_id': company_id,
+            'name': name,
+            'ticker': ticker,
+            'exchange': exchange,
+            'last_date': last.isoformat() if last else None,
+            'last_close': float(last_close) if last_close is not None else None,
+            'trading_days': gap,
+            'problem': get_price_problem(company_id),
+        })
+    out.sort(key=lambda r: r['last_date'] or '')
+    return out
+
+
+def find_large_moves(day: Optional[date] = None, ratio: float = LARGE_MOVE_RATIO) -> List[Dict]:
+    """Closes on `day` (default: the newest stored) that moved `ratio`x or
+    more against the previous stored close, each with any TMX 'stock split or
+    consolidation' insider filing (code 31) in the prior 60 days."""
+    from django.db.models import Max, Q
+    from core.models import InsiderFiling, StockPrice
+
+    if day is None:
+        day = StockPrice.objects.aggregate(d=Max('date'))['d']
+        if day is None:
+            return []
+    up = (ratio - 1) * 100
+    down = (1 / ratio - 1) * 100
+    rows = (
+        StockPrice.objects
+        .filter(date=day, company__is_active=True, company__is_deleted=False)
+        .filter(Q(change_percent__gte=up) | Q(change_percent__lte=down))
+        .select_related('company')
+        .order_by('-change_percent')
+    )
+    out = []
+    for r in rows:
+        split = (InsiderFiling.objects
+                 .filter(company_id=r.company_id, tmx_type_code=31,
+                         transaction_date__gte=day - timedelta(days=60))
+                 .order_by('-transaction_date')
+                 .values_list('transaction_date', flat=True).first())
+        out.append({
+            'company_id': r.company_id,
+            'name': r.company.name,
+            'ticker': r.company.ticker_symbol,
+            'exchange': r.company.exchange,
+            'date': day.isoformat(),
+            'close': float(r.close_price),
+            'change_pct': float(r.change_percent),
+            'tmx_split_filing': split.isoformat() if split else None,
+        })
+    return out
+
+
+def _describe_problem(problem: Optional[Dict]) -> str:
+    if not problem:
+        return ''
+    return (f"; {problem['detail']} ({problem['days']} fetch day(s) since "
+            f"{problem['first_seen']})")
+
+
+def format_price_feed_report(stale: List[Dict], moves: List[Dict]) -> str:
+    lines = []
+    if stale:
+        lines.append(f"Listed companies without a close for {STALE_PRICE_TRADING_DAYS}+ "
+                     f"trading days ({len(stale)}):")
+        for r in stale:
+            where = f"{(r['exchange'] or '').upper()}:{r['ticker']}"
+            if r['last_date']:
+                seen = f"last close {r['last_close']:g} on {r['last_date']}, {r['trading_days']} trading days"
+            else:
+                seen = "no close ever stored"
+            lines.append(f"  {r['name']} ({where}, id {r['company_id']}): {seen}{_describe_problem(r['problem'])}")
+        lines.append('')
+        lines.append("Nothing is deactivated or renamed automatically. "
+                     "`manage.py audit_company_records` lists these with release hints. A rejected "
+                     "quote at a round ratio is usually a share consolidation: split-adjust with "
+                     "`manage.py adjust_price_history`.")
+    if moves:
+        if lines:
+            lines.append('')
+        lines.append(f"One-day moves of {LARGE_MOVE_RATIO:g}x or more on {moves[0]['date']} "
+                     f"(real, or a consolidation/split the history was not adjusted for):")
+        for m in moves:
+            split = f"; TMX split/consolidation filing {m['tmx_split_filing']}" if m['tmx_split_filing'] else ''
+            lines.append(f"  {m['name']} ({(m['exchange'] or '').upper()}:{m['ticker']}, id {m['company_id']}): "
+                         f"{m['change_pct']:+.1f}% to {m['close']:g}{split}")
+    return '\n'.join(lines)
+
+
+def _email_admin(subject: str, body: str) -> bool:
+    """
+    Plain-text alert to the operator. Uses the credential checks' recipient
+    rule rather than EmailService.send_admin_notice: ADMIN_EMAIL is unset in
+    production and falls back to the admin@example.com placeholder, so a
+    notice sent there never reaches anyone.
+    """
+    try:
+        from core.credential_checks import alert_recipient
+        from core.email_service import _get_sendgrid_api_key
+        to = alert_recipient()
+        key = _get_sendgrid_api_key()
+        if not to or not key:
+            logger.error("Price-feed alert not sent (no recipient or SendGrid key): %s", subject)
+            return False
+        from sendgrid import SendGridAPIClient
+        from sendgrid.helpers.mail import Mail
+        message = Mail(
+            from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'info@juniorminingintelligence.com'),
+            to_emails=to,
+            subject=f"[JMI] {subject}",
+            plain_text_content=body,
+        )
+        client = SendGridAPIClient(key)
+        client.client.timeout = 20   # python_http_client defaults to no timeout
+        client.send(message)
+        return True
+    except Exception as exc:
+        logger.error("Price-feed alert failed (%s): %s", type(exc).__name__, exc)
+        return False
+
+
+def check_price_feed(today: Optional[date] = None, send_email: bool = True) -> Dict:
+    """
+    Run after every price fetch. Logs every stale company, and emails when a
+    company newly goes stale or a close moved LARGE_MOVE_RATIO or more (so
+    the same list is not mailed every weekday). Never changes a record.
+    """
+    from django.core.cache import cache
+
+    stale = find_stale_prices(today)
+    moves = find_large_moves()
+    for r in stale:
+        logger.warning(
+            "Stale price: %s (%s:%s, id %s) last close %s on %s, %s trading days%s",
+            r['name'], r['exchange'], r['ticker'], r['company_id'], r['last_close'],
+            r['last_date'], r['trading_days'], _describe_problem(r['problem']),
+        )
+
+    current = {r['company_id'] for r in stale}
+    try:
+        alerted = set(cache.get(_ALERTED_KEY) or [])
+    except Exception:
+        alerted = set()
+    new_ids = current - alerted
+
+    move_keys = {f"{m['company_id']}:{m['date']}" for m in moves}
+    try:
+        moves_alerted = set(cache.get(_MOVES_ALERTED_KEY) or [])
+    except Exception:
+        moves_alerted = set()
+    new_moves = move_keys - moves_alerted
+
+    emailed = False
+    if send_email and (new_ids or new_moves):
+        parts = []
+        if new_ids:
+            parts.append(f"{len(new_ids)} newly stale price(s), {len(stale)} in all")
+        if new_moves:
+            parts.append(f"{len(new_moves)} large one-day move(s)")
+        emailed = _email_admin('Price feed: ' + ', '.join(parts), format_price_feed_report(stale, moves))
+    if send_email:
+        try:
+            cache.set(_ALERTED_KEY, sorted(current if emailed else (alerted & current)), 30 * 86400)
+            if emailed:
+                cutoff = ((today or date.today()) - timedelta(days=30)).isoformat()
+                keep = {k for k in moves_alerted | move_keys if k.split(':', 1)[-1] >= cutoff}
+                cache.set(_MOVES_ALERTED_KEY, sorted(keep), 30 * 86400)
+        except Exception:
+            pass
+
+    return {
+        'stale': len(stale),
+        'newly_stale': sorted(new_ids),
+        'large_moves': len(moves),
+        'new_large_moves': len(new_moves),
+        'emailed': emailed,
+    }

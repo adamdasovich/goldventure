@@ -2,19 +2,34 @@
 Management command to backfill financing flags for historical news releases.
 
 This command scans existing news releases from the past N months and applies the
-financing detection logic retroactively. It creates NewsReleaseFlag records for
-any historical news that matches financing or strategic investment keywords.
+financing detection logic retroactively. A release whose title matches the
+financing or strategic-investment keywords goes through the same two checks as
+the daily scrape (_maybe_flag_financing): the dismissal gate, then Jev's
+verdict with the keyword hit as the second signal (core/financing_decisions).
+
+It used to flag every keyword hit outright: the 2026-09-15 run made 541 flags
+with no dismissal check and no Jev, detection_source left at its default.
 
 Usage:
-    python manage.py backfill_financing_flags --months 3
-    python manage.py backfill_financing_flags --months 6 --dry-run
-    python manage.py backfill_financing_flags --company-id 5
+    python manage.py backfill_financing_flags --months 3            # dry run
+    python manage.py backfill_financing_flags --months 3 --apply
+    python manage.py backfill_financing_flags --company-id 5 --apply
+
+A dry run (the default since 2026-09-28; it used to write unless given
+--dry-run) lists the keyword hits that pass the dismissal gate and asks Jev
+nothing. --apply asks Jev about each one (a title-only call, a fraction of a
+cent) and first writes data_backups/backfill_financing_flags-<timestamp>.json
+with every candidate, then each created flag's id, so a run can be undone.
 """
 
+import json
+from pathlib import Path
+
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 from datetime import timedelta
-from core.models import NewsRelease, NewsReleaseFlag, Company
+from core.models import DismissedNewsURL, NewsRelease, NewsReleaseFlag, Company
 
 
 class Command(BaseCommand):
@@ -33,9 +48,14 @@ class Command(BaseCommand):
             help='Only backfill for specific company ID'
         )
         parser.add_argument(
+            '--apply',
+            action='store_true',
+            help='Ask Jev and create the flags (after a JSON backup). Default is a dry run.'
+        )
+        parser.add_argument(
             '--dry-run',
             action='store_true',
-            help='Show what would be flagged without creating records'
+            help='Accepted for old invocations; a dry run is the default and wins over --apply'
         )
         parser.add_argument(
             '--send-emails',
@@ -46,7 +66,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         months = options['months']
         company_id = options.get('company_id')
-        dry_run = options['dry_run']
+        dry_run = options['dry_run'] or not options['apply']
         send_emails = options['send_emails']
 
         self.stdout.write(self.style.SUCCESS(f'\n{"="*80}'))
@@ -71,54 +91,15 @@ class Command(BaseCommand):
         total_news = queryset.count()
         self.stdout.write(f'[Total] News releases to scan: {total_news}\n')
 
-        # Define detection keywords
-        financing_keywords = [
-            'private placement',
-            'financing',
-            'funding round',
-            'capital raise',
-            'bought deal',
-            'equity financing',
-            'debt financing',
-            'flow-through',
-            'warrant',
-            'subscription',
-            'offering',
-        ]
-
-        # Strategic investment keywords (for major miner investments)
-        strategic_keywords = [
-            'strategic investment',
-            'strategic partner',
-            'equity stake',
-            'strategic alliance',
-            'strategic equity',
-            'cornerstone investor',
-        ]
-
-        # Major miner names to detect
-        major_miners = [
-            'barrick',
-            'newmont',
-            'agnico eagle',
-            'franco-nevada',
-            'kinross',
-            'anglogold ashanti',
-            'gold fields',
-            'wheaton precious metals',
-            'royal gold',
-            'eldorado gold',
-            'iamgold',
-            'endeavour mining',
-            'b2gold',
-            'yamana gold',
-        ]
-
-        all_keywords = financing_keywords + strategic_keywords + major_miners
+        # The daily scrape's keyword lists, not a copy that can drift from them
+        from core.tasks import (
+            ALL_FINANCING_KEYWORDS, MAJOR_MINERS, NEWS_SIMILARITY_THRESHOLD, STRATEGIC_KEYWORDS,
+        )
 
         # Scan news releases
         matches = []
         already_flagged = 0
+        suppressed_dismissed = 0
         processed = 0
 
         for news in queryset:
@@ -133,12 +114,24 @@ class Command(BaseCommand):
                 continue
 
             # Detect keywords in title
-            title_lower = news.title.lower()
-            detected_keywords = [kw for kw in all_keywords if kw in title_lower]
+            title_lower = (news.title or '').lower()
+            detected_keywords = [kw for kw in ALL_FINANCING_KEYWORDS if kw in title_lower]
 
             if detected_keywords:
+                # Same dismissal gate as the scrape path, date window included
+                is_similar, _matched = DismissedNewsURL.is_similar_to_dismissed(
+                    company=news.company,
+                    url=news.url,
+                    title=news.title,
+                    similarity_threshold=NEWS_SIMILARITY_THRESHOLD,
+                    release_date=news.release_date,
+                )
+                if is_similar:
+                    suppressed_dismissed += 1
+                    continue
+
                 # Categorize as financing or strategic investment
-                is_strategic = any(kw in detected_keywords for kw in strategic_keywords + major_miners)
+                is_strategic = any(kw in detected_keywords for kw in STRATEGIC_KEYWORDS + MAJOR_MINERS)
                 category = 'Strategic Investment' if is_strategic else 'Financing'
 
                 matches.append({
@@ -153,7 +146,8 @@ class Command(BaseCommand):
         self.stdout.write(f'{"="*80}\n')
         self.stdout.write(f'Total news releases scanned: {total_news}')
         self.stdout.write(f'Already flagged (skipped): {already_flagged}')
-        self.stdout.write(f'New matches found: {len(matches)}\n')
+        self.stdout.write(f'Suppressed by dismissals: {suppressed_dismissed}')
+        self.stdout.write(f'New keyword matches found: {len(matches)} (Jev decides which become flags)\n')
 
         if not matches:
             self.stdout.write(self.style.WARNING('[Info] No new financing-related news releases found.'))
@@ -181,19 +175,49 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS('CREATING FLAGS'))
             self.stdout.write(f'{"="*80}\n')
 
+            from core.financing_decisions import assess, decide, flag_defaults
+
+            backup_dir = Path(settings.BASE_DIR) / 'data_backups'
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            backup = backup_dir / f'backfill_financing_flags-{timezone.now():%Y%m%d-%H%M%S}.json'
+            record = {
+                'candidates': [{
+                    'release_id': m['news'].id, 'company_id': m['news'].company_id,
+                    'release_date': str(m['news'].release_date), 'title': m['news'].title,
+                    'url': m['news'].url, 'keywords': m['keywords'],
+                } for m in matches],
+                'created_flags': [],
+            }
+            backup.write_text(json.dumps(record, indent=2))
+            self.stdout.write(f'[Backup] {backup}')
+
             created_count = 0
+            jev_suppressed = 0
             for match in matches:
                 news = match['news']
                 keywords = match['keywords']
 
-                flag = NewsReleaseFlag.objects.create(
-                    news_release=news,
-                    detected_keywords=keywords,
-                    status='pending'
-                )
-                created_count += 1
+                # Jev's verdict with the keyword hit as the second signal,
+                # exactly as _maybe_flag_financing decides; keyword-only when
+                # Jev is unavailable.
+                assessment = assess(title=news.title, company_name=news.company.name)
+                should_flag, source, reason = decide(assessment, keywords)
+                if not should_flag:
+                    jev_suppressed += 1
+                    self.stdout.write(f'[Skipped] {news.company.name}: {reason}')
+                    continue
 
-                self.stdout.write(f'[Created] Flag #{flag.id} for {news.company.name}')
+                flag, flag_created = NewsReleaseFlag.objects.get_or_create(
+                    news_release=news,
+                    defaults=flag_defaults(assessment, keywords, source),
+                )
+                if not flag_created:
+                    continue
+                created_count += 1
+                record['created_flags'].append({'model': 'NewsReleaseFlag', 'id': flag.id})
+                backup.write_text(json.dumps(record, indent=2))
+
+                self.stdout.write(f'[Created] Flag #{flag.id} for {news.company.name} ({source}, {reason})')
 
                 # Send email notification if requested
                 if send_emails:
@@ -205,13 +229,14 @@ class Command(BaseCommand):
                         self.stdout.write(self.style.WARNING(f'   [Warning] Failed to send email: {str(e)}'))
 
             self.stdout.write(f'\n{self.style.SUCCESS(f"[Success] Created {created_count} flags")}')
+            self.stdout.write(f'[Info] Not flagged on Jev\'s verdict: {jev_suppressed}')
 
             if not send_emails:
                 self.stdout.write(self.style.WARNING('\n[Info] Email notifications were NOT sent (use --send-emails to enable)'))
 
         else:
             self.stdout.write(f'\n{self.style.WARNING("[Dry Run] No flags were created")}')
-            self.stdout.write(f'   Run without --dry-run to create {len(matches)} flags')
+            self.stdout.write(f'   Re-run with --apply to put {len(matches)} release(s) to Jev and flag the ones it keeps')
 
         # Summary
         self.stdout.write(f'\n{"="*80}')

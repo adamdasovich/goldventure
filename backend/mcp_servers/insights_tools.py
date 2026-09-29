@@ -87,22 +87,14 @@ class InsightsToolsServer(BaseMCPServer):
     @staticmethod
     def _resolve_company(identifier: str):
         """
-        Resolve a name or ticker to a single non-deleted Company.
-        Exact ticker match wins; otherwise a partial match on the current
-        name, any former name, or the legal name.
+        Resolve a name or ticker to a single non-deleted Company, by the
+        shared rule in rag_utils.resolve_company: an exact name, ticker or
+        legal name, else a unique partial match. An ambiguous partial match
+        is None — `.first()` of it answered for an arbitrary company.
         """
-        from core.models import Company
+        from .rag_utils import resolve_company
 
-        ident = (identifier or "").strip()
-        if not ident:
-            return None
-        active = Company.objects.filter(is_deleted=False)
-        match = active.filter(ticker_symbol__iexact=ident).first()
-        if match:
-            return match
-        return active.filter(
-            Company.name_q(ident) | Q(legal_name__icontains=ident)
-        ).first()
+        return resolve_company(identifier)[0]
 
     @staticmethod
     def _ticker_display(company) -> str:
@@ -1082,12 +1074,15 @@ class InsightsToolsServer(BaseMCPServer):
                 "trailing_avg_volume": int(avg),
                 "volume_ratio": round(ratio, 1),
                 "price_change_pct": _f(day.change_percent),
-                "explained": bool(related),
+                # Material releases only: any release used to count, so an AGM
+                # notice or a conference listing "explained" a spike.
+                "explained": any(n.is_material for n in related),
                 "related_news": [
                     {
                         "title": n.title,
                         "date": n.release_date.isoformat(),
                         "type": n.get_release_type_display(),
+                        "material": n.is_material,
                     }
                     for n in related[:3]
                 ],
@@ -1105,8 +1100,9 @@ class InsightsToolsServer(BaseMCPServer):
             "unusual_days": flagged,
             "note": (
                 "Days with volume >= the threshold multiple of the trailing "
-                "20-day average. 'Unexplained' spikes (no news within +/-2 "
-                "days) can signal accumulation, information leaks, or a "
+                "20-day average. 'Unexplained' spikes (no material news "
+                "release within +/-2 days; routine releases are listed but do "
+                "not count) can signal accumulation, information leaks, or a "
                 "sector-wide move."
             ),
         }

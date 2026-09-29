@@ -7,6 +7,7 @@ import asyncio
 import logging
 import re
 import sys
+import unicodedata
 import requests
 from urllib.parse import urljoin, urlparse
 from typing import Dict, List, Optional, Any
@@ -14,6 +15,10 @@ from datetime import datetime
 from bs4 import BeautifulSoup
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
 from core.security_utils import check_url_safety as is_safe_url
+# The project-name rules every Project writer shares (see the PROJECT WRITE
+# RULES block there). claude_validator imports this module only inside
+# functions, so there is no import cycle.
+from core.claude_validator import project_name_rejection_reason, tidy_project_name
 # Shared with website_crawler deliberately. The two scrapers are otherwise
 # independent (see CLAUDE.md), but both had to infer a year for dates published
 # without one, and both got it wrong the same way. One implementation so the
@@ -48,6 +53,11 @@ if sys.platform == 'win32':
 
 # Full-word mentions. Deliberately no bare chemical symbols: \bag\b and \bau\b
 # match German company suffixes and stray initials often enough to matter.
+#
+# Keys are Project.COMMODITY_TYPES keys. They used to be 'moly', 'pgm' and
+# 'ree', which the model does not define, so a project tagged with them fell
+# outside the companies filter. With the name guessers' codes, 16 projects
+# held such a code on 2026-09-28.
 _COMMODITY_WORDS = {
     'gold': ['gold'],
     'silver': ['silver'],
@@ -58,28 +68,43 @@ _COMMODITY_WORDS = {
     'lithium': ['lithium', 'spodumene'],
     'uranium': ['uranium'],
     'cobalt': ['cobalt'],
-    'moly': ['molybdenum'],
+    'molybdenum': ['molybdenum'],
     'graphite': ['graphite'],
     'manganese': ['manganese'],
     'vanadium': ['vanadium'],
     'tin': ['cassiterite'],
     'tungsten': ['tungsten', 'scheelite'],
-    'pgm': ['platinum', 'palladium'],
-    'ree': ['rare earth', 'rare-earth', 'neodymium', 'praseodymium', 'dysprosium'],
+    # These three were missing: NioBay's "Crevier niobium and tantalum
+    # project" scored nothing at all.
+    'antimony': ['antimony', 'stibnite'],
+    'niobium': ['niobium', 'pyrochlore'],
+    'tantalum': ['tantalum', 'tantalite'],
+    'platinum': ['platinum', 'palladium'],
+    # 'ree' as a word: "REE-Niobium" (Bandito) carried no other rare-earth term.
+    'rare_earths': ['rare earth', 'rare earths', 'rare-earth', 'ree', 'rees',
+                    'neodymium', 'praseodymium', 'dysprosium', 'terbium'],
 }
 
 # Assay and grade notation. Strong evidence: nobody writes "g/t Au" casually.
+# Metal-equivalent grades (CuEq, AuEq) count for their metal: Element 29's
+# Elida reads "0.58% CuEq (0.44% Cu, 0.04% Mo, 4.09 g/t Ag)", and without the
+# CuEq form the silver grade outscored copper on a copper porphyry.
 _COMMODITY_ASSAY = {
-    'gold': [r'g/t\s*au\b', r'\bg/t\s*gold\b', r'\boz\s*au\b', r'\bau\s*g/t\b'],
-    'silver': [r'g/t\s*ag\b', r'\bag\s*g/t\b', r'\boz\s*ag\b'],
-    'copper': [r'%\s*cu\b', r'\bcu\s*%'],
-    'zinc': [r'%\s*zn\b', r'\bzn\s*%'],
+    'gold': [r'g/t\s*au(?:eq)?\b', r'\bg/t\s*gold\b', r'\boz\s*au\b', r'\bau(?:eq)?\s*g/t\b'],
+    'silver': [r'g/t\s*ag(?:eq)?\b', r'\bag(?:eq)?\s*g/t\b', r'\boz\s*ag\b'],
+    'copper': [r'%\s*cu(?:eq)?\b', r'\bcu(?:eq)?\s*%'],
+    'zinc': [r'%\s*zn(?:eq)?\b', r'\bzn(?:eq)?\s*%'],
     'lead': [r'%\s*pb\b', r'\bpb\s*%'],
-    'nickel': [r'%\s*ni\b', r'\bni\s*%'],
+    'nickel': [r'%\s*ni(?:eq)?\b', r'\bni(?:eq)?\s*%'],
     'lithium': [r'%\s*li2o\b', r'li\s*2\s*o', r'\bppm\s*li\b'],
-    'uranium': [r'%\s*u3o8\b', r'u\s*3\s*o\s*8', r'\bppm\s*u\b'],
+    'uranium': [r'%\s*e?u3o8\b', r'u\s*3\s*o\s*8', r'\bppm\s*u\b'],
     'cobalt': [r'%\s*co\b'],
-    'ree': [r'%\s*treo\b', r'\btreo\b'],
+    'molybdenum': [r'%\s*mo(?:s2)?\b'],
+    'antimony': [r'%\s*sb\b'],
+    'tungsten': [r'%\s*wo3\b'],
+    'niobium': [r'\bnb\s*2\s*o\s*5\b'],
+    'tantalum': [r'\bta\s*2\s*o\s*5\b'],
+    'rare_earths': [r'%\s*treo\b', r'\btreo\b'],
 }
 
 ASSAY_WEIGHT = 3
@@ -91,6 +116,11 @@ def score_commodity(page_text: str, emphasis_text: str = '') -> Optional[str]:
 
     `emphasis_text` (title, h1) is counted twice: a project page names its
     commodity up top, while the body may mention neighbours and comparisons.
+
+    A tie goes to the metal named first, emphasis before body -- the industry
+    orders a project's metals by importance. It used to go to whichever came
+    first in _COMMODITY_WORDS, so SEGO's Granby, a copper-gold porphyry with
+    four mentions of each, came out gold.
     """
     if not page_text:
         return None
@@ -98,23 +128,35 @@ def score_commodity(page_text: str, emphasis_text: str = '') -> Optional[str]:
     emphasis = (emphasis_text or '').lower()
 
     scores = {}
+    patterns = {}
     for commodity, words in _COMMODITY_WORDS.items():
         score = 0
-        for w in words:
-            pattern = r'\b' + re.escape(w) + r'\b'
+        word_patterns = [r'\b' + re.escape(w) + r'\b' for w in words]
+        for pattern in word_patterns:
             score += len(re.findall(pattern, body))
             score += 2 * len(re.findall(pattern, emphasis))
         for pat in _COMMODITY_ASSAY.get(commodity, []):
             score += ASSAY_WEIGHT * len(re.findall(pat, body))
         if score:
             scores[commodity] = score
+            patterns[commodity] = word_patterns + _COMMODITY_ASSAY.get(commodity, [])
 
     if not scores:
         return None
-    best, best_score = max(scores.items(), key=lambda kv: kv[1])
+    best_score = max(scores.values())
     if best_score < MIN_COMMODITY_SCORE:
         return None
-    return best
+    leaders = [c for c, s in scores.items() if s == best_score]
+    if len(leaders) == 1:
+        return leaders[0]
+
+    combined = emphasis + '\n' + body
+
+    def first_mention(commodity):
+        hits = [m.start() for m in (re.search(p, combined) for p in patterns[commodity]) if m]
+        return min(hits) if hits else len(combined)
+
+    return min(leaders, key=first_mention)
 
 
 # Subnational regions mapped to the country they belong to. The country column
@@ -151,8 +193,27 @@ _COUNTRIES = [
     'South Africa', 'Namibia', 'Botswana', 'Morocco', 'Finland', 'Sweden',
     'Norway', 'Spain', 'Portugal', 'Ireland', 'Serbia', 'Turkey', 'Kazakhstan',
     'Mongolia', 'Indonesia', 'Philippines', 'Papua New Guinea', 'Fiji',
-    'Cambodia', 'Laos', 'Nigeria', 'Cote d\'Ivoire', 'Senegal', 'Guinea',
+    # Accented, as the country writes it. Matching folds accents, so "Cote
+    # d'Ivoire" in page text still counts; the stored spelling had drifted
+    # between the two (4 rows vs 2 on 2026-09-28).
+    'Cambodia', 'Laos', 'Nigeria', 'Côte d\'Ivoire', 'Senegal', 'Guinea',
 ]
+
+
+def _fold_place(text: str) -> str:
+    """Lower-case, accents and curly apostrophes removed, for place matching."""
+    text = unicodedata.normalize('NFKD', text or '')
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return text.replace('’', "'").lower()
+
+
+# Folded once. 'quebec' and 'québec' collapse to one key here, so a page
+# mention is not counted twice.
+_FOLDED_REGIONS = {_fold_place(region): country for region, country in _REGION_TO_COUNTRY.items()}
+_FOLDED_COUNTRIES = {
+    _fold_place(country): ('USA' if country == 'United States' else country)
+    for country in _COUNTRIES
+}
 
 
 def score_location(page_text: str, emphasis_text: str = '') -> Optional[str]:
@@ -163,8 +224,8 @@ def score_location(page_text: str, emphasis_text: str = '') -> Optional[str]:
     """
     if not page_text:
         return None
-    body = page_text.lower()
-    emphasis = (emphasis_text or '').lower()
+    body = _fold_place(page_text)
+    emphasis = _fold_place(emphasis_text or '')
 
     scores = {}
 
@@ -172,12 +233,12 @@ def score_location(page_text: str, emphasis_text: str = '') -> Optional[str]:
         if n:
             scores[country] = scores.get(country, 0) + n
 
-    for country in _COUNTRIES:
-        pattern = r'\b' + re.escape(country.lower()) + r'\b'
+    for folded, country in _FOLDED_COUNTRIES.items():
+        pattern = r'\b' + re.escape(folded) + r'\b'
         n = len(re.findall(pattern, body)) + 2 * len(re.findall(pattern, emphasis))
-        add('USA' if country == 'United States' else country, n)
+        add(country, n)
 
-    for region, country in _REGION_TO_COUNTRY.items():
+    for region, country in _FOLDED_REGIONS.items():
         pattern = r'\b' + re.escape(region) + r'\b'
         n = len(re.findall(pattern, body)) + 2 * len(re.findall(pattern, emphasis))
         add(country, n)
@@ -185,6 +246,53 @@ def score_location(page_text: str, emphasis_text: str = '') -> Optional[str]:
     if not scores:
         return None
     return max(scores.items(), key=lambda kv: kv[1])[0]
+
+
+_NOT_A_PLACE = {
+    'unknown', 'n/a', 'na', 'none', 'null', 'tbd', '-', '--', 'not specified',
+    'not captured', 'not available',
+}
+_COUNTRY_ALIASES = {
+    'us': 'USA', 'u.s': 'USA', 'u.s.a': 'USA', 'united states of america': 'USA',
+    'ivory coast': "Côte d'Ivoire", 'png': 'Papua New Guinea',
+}
+# Words that may sit around place names without making the string something
+# else: "Province of Quebec", "State of Nevada".
+_PLACE_FILLER = r'\b(?:the|of|and|province|state|territory|region|district|near)\b'
+
+
+def normalize_country(value, keep_unknown: bool = True) -> str:
+    """Canonical country for a location string written to Project.country.
+
+    "Nevada" -> "USA", "Ontario, Canada" -> "Canada", "Cote d'Ivoire" ->
+    "Côte d'Ivoire", "Unknown" -> "". A string that is not recognisably a
+    place is returned as given when `keep_unknown`, else ''.
+    """
+    text = re.sub(r'\s+', ' ', str(value or '')).strip(' .,;')
+    if not text:
+        return ''
+    folded = _fold_place(text).strip(' .')
+    if folded in _NOT_A_PLACE:
+        return ''
+    if folded in _COUNTRY_ALIASES:
+        return _COUNTRY_ALIASES[folded]
+    if folded in _FOLDED_COUNTRIES:
+        return _FOLDED_COUNTRIES[folded]
+    if folded in _FOLDED_REGIONS:
+        return _FOLDED_REGIONS[folded]
+
+    # Composites -- "Nevada, USA", "Ontario Canada", "Red Lake, Ontario" --
+    # resolve by weight of mention, but only when nothing else is in the
+    # string: "Peru Gold" is not a location.
+    residue = folded
+    for place in sorted(list(_FOLDED_COUNTRIES) + list(_FOLDED_REGIONS), key=len, reverse=True):
+        residue = re.sub(r'\b' + re.escape(place) + r'\b', ' ', residue)
+    residue = re.sub(_PLACE_FILLER, ' ', residue)
+    if residue != folded and not re.search(r'[a-z]{2,}', residue):
+        found = score_location(text)
+        if found:
+            return found
+    return text if keep_unknown else ''
 
 # ---------------------------------------------------------------------------
 # Company name cleanup
@@ -398,6 +506,149 @@ def clean_company_name(raw: str) -> str:
         text = ' '.join(w if _is_acronym(w) else w.capitalize() for w in words)
 
     return text.strip()
+
+
+# ---------------------------------------------------------------------------
+# Company description validation
+# ---------------------------------------------------------------------------
+
+_BIO_VERBS = (
+    r'(?:continues|brings|has|is|was|serves|served|joined|leads|led|holds|held|'
+    r'spent|worked|oversaw|managed|built|established|founded|pioneered)'
+)
+# Case-SENSITIVE on the name. These ran with re.IGNORECASE, which turned
+# "[A-Z][a-z]+ [A-Z][a-z]+ is" into "any two words, then is", so an opening
+# like "Alaska Silver is a mineral exploration company" was discarded as a
+# person's biography.
+_BIO_START = re.compile(r'^([A-Z][a-z]+)\s+([A-Z][a-z]+)\s+' + _BIO_VERBS + r'\b')
+_BIO_START_HONORIFIC = re.compile(
+    r'^(?:[Mm]rs?|[Mm]s|[Dd]r)\.\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+'
+    r'(?:continues|brings|has|is|was|serves)\b'
+)
+_BIO_START_INITIAL = re.compile(
+    r'^[A-Z][a-z]+\s+[A-Z]\.\s+[A-Z][a-z]+\s+(?:continues|brings|has|is|was|serves)\b'
+)
+# A leading pair containing one of these is a company, a place-and-metal name
+# or a pronoun phrase ("The Company is"), not a person.
+_COMPANY_WORDS = {
+    'gold', 'silver', 'copper', 'nickel', 'lithium', 'uranium', 'zinc', 'cobalt',
+    'graphite', 'metal', 'metals', 'mining', 'mines', 'mineral', 'minerals',
+    'resource', 'resources', 'energy', 'exploration', 'ventures', 'royalty',
+    'royalties', 'capital', 'corp', 'corporation', 'inc', 'ltd', 'limited',
+    'group', 'holdings', 'critical', 'battery', 'rare', 'precious', 'platinum',
+    'palladium', 'vanadium', 'tungsten', 'antimony', 'iron', 'potash',
+    'diamonds', 'the', 'our', 'this', 'we', 'company',
+}
+_DESCRIPTION_GARBAGE = [
+    'page not found', '404', 'sorry', 'apologies',
+    "can't find", "cannot find", 'check your spelling',
+    "couldn't find", "could not find", 'the page you were looking for',
+    'use the navigation', 'explore other pages', 'page does not exist',
+    'this page has been moved', 'page has been removed',
+    'chairman ceo cfo', 'ceo cfo', 'director director',
+    'president vice president', 'corporate secretary',
+    'click here to', 'go back to', 'return to homepage',
+    'sign-up to follow', 'subscribe to', 'newsletter sign up',
+    # Bio indicators
+    'years of experience', 'his career', 'her career', 'his expertise', 'her expertise',
+    'previously served as', 'before joining', 'prior to joining', 'background includes',
+    # Technical/geological content (drill results, resource estimates)
+    'block model', 'exploration target', 'drill program', 'drill hole',
+    'g/t ag', 'g/t au', 'g/t zn', 'g/t cu', 'g/t pb',  # grades
+    'mineral resource', 'ore reserves', 'jorc', 'ni 43-101', 'ni43-101',
+    'inferred resource', 'indicated resource', 'measured resource',
+    'tonnes @', 'mt @', 'zneq', 'aueq', 'ageq', 'cueq',  # equiv grades
+    'omnigeo', 'intercept', 'assay', 'mineralization',
+]
+
+
+def _starts_like_a_bio(desc: str, company_name: str = '') -> bool:
+    if _BIO_START_HONORIFIC.search(desc) or _BIO_START_INITIAL.search(desc):
+        return True
+    match = _BIO_START.search(desc)
+    if not match:
+        return False
+    first, second = match.group(1), match.group(2)
+    if first.lower() in _COMPANY_WORDS or second.lower() in _COMPANY_WORDS:
+        return False
+    # The company's own name opening its own overview.
+    if company_name and f'{first} {second}'.lower() in company_name.lower():
+        return False
+    return True
+
+
+def is_valid_company_description(desc: str, company_name: str = '') -> bool:
+    """True when `desc` reads as a company overview rather than page garbage,
+    a person's bio or technical results."""
+    if not desc or len(desc) < 50:
+        return False
+    if _starts_like_a_bio(desc, company_name):
+        return False
+    desc_lower = desc.lower()
+    if any(ind in desc_lower for ind in _DESCRIPTION_GARBAGE):
+        return False
+    # Check if it looks like a list of roles (many job titles)
+    role_words = ['ceo', 'cfo', 'coo', 'director', 'president', 'chairman', 'secretary', 'officer']
+    role_count = sum(1 for word in role_words if word in desc_lower)
+    if role_count >= 3 and len(desc) < 200:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Filing types from file names
+#
+# On 2026-09-28, 10,824 of 17,848 CompanyDocument rows were 'other', most of
+# them statements behind a link reading "VIEW" whose only clue is the file
+# name: "Q32024_FS.pdf", "MDA-YE-2024.pdf", "2021-aif-vlcl.pdf",
+# "2024-01-17-NR-WR.pdf". The phrase checks in _classify_document need
+# "quarterly" or "financial" spelled out, and 'q2 ' needs a trailing space
+# that "FS-Q2-2025" never has.
+#
+# Only types that queue no GPU work are assigned here. ni43101, pea and
+# presentation create DocumentProcessingJobs on save, so a looser rule for
+# those would spend droplet money on misfiled PDFs.
+# ---------------------------------------------------------------------------
+
+_FILING_PERIOD = re.compile(
+    r'\bq[1-4]\b|\bq[1-4] ?20\d{2}\b|\b20\d{2} ?q[1-4]\b|\bh[12]\b|\binterim\b|\bquarter'
+)
+_FILING_FINANCIAL = re.compile(
+    r'\bmd ?& ?a\b|\bmda\b|\bmdna\b|\bmanagement ?s? discussion\b|\bfinancials?\b'
+    r'|\b(?:consolidated|condensed|interim|quarterly|annual|audited|unaudited) statements?\b'
+)
+# A bare "statement" is financial only beside a quarter: "ESG statement 2023"
+# and "proxy statements 2024" also sit among the stored 'other' rows.
+_FILING_STATEMENT = re.compile(r'\bstatements?\b')
+# "FS" beside a year is also a feasibility study when the name says so in
+# other words: "NI_43_101_FS_2023.pdf", "Project-FS-2023.pdf".
+_FILING_TECHNICAL = re.compile(
+    r'feasib|\b43 101\b|\bni ?43|\btechnical\b|\bpfs\b|\bdfs\b|\bpea\b|\bproject\b'
+)
+_FILING_ANNUAL = re.compile(r'\baif\b|\bannual information form\b|\bannual report\b')
+_FILING_NEWS = re.compile(r'\bnr\b|\bnews release\b|\bpress release\b')
+
+
+def filing_type_from_filename(text: str) -> str:
+    """CompanyDocument.document_type implied by a link's text and URL, or 'other'."""
+    from urllib.parse import unquote
+
+    joined = ' '.join(t for t in re.split(r'[^a-z0-9&]+', unquote(text or '').lower()) if t)
+    if _FILING_ANNUAL.search(joined):
+        return 'annual_report'
+    financial = bool(_FILING_FINANCIAL.search(joined)) or bool(
+        _FILING_STATEMENT.search(joined) and _FILING_PERIOD.search(joined)
+    )
+    # "FS" is financial statements beside a period or year, but it is also
+    # the usual short form of "feasibility study".
+    if not financial and re.search(r'\bfs\b', joined) and not _FILING_TECHNICAL.search(joined) \
+            and re.search(r'20\d{2}|\bye\b|annual|\bq[1-4]', joined):
+        financial = True
+    if financial:
+        return 'quarterly_report' if _FILING_PERIOD.search(joined) else 'financial_report'
+    if _FILING_NEWS.search(joined):
+        return 'news_release'
+    return 'other'
 
 
 
@@ -1655,14 +1906,41 @@ class CompanyDataScraper:
             # Many mining company homepages have "CORPORATE PRESENTATION" buttons linking directly to PDFs
             await self._extract_homepage_documents(soup)
 
-            # Extract flagship project from homepage (many mining companies feature their main project)
+            # Projects the homepage names in its headings. This loop does not
+            # detect the flagship by itself -- _is_valid_project_name rejects a
+            # "Flagship Project" heading as a section title, which is right for
+            # the name but used to throw the signal away with it, so onboarding
+            # never set is_flagship. _find_homepage_flagship reads it instead.
             page_text = soup.get_text()
             project_keywords = ['deposit', 'mine', 'project', 'property']
+
+            flagship_name = self._find_homepage_flagship(soup)
+            if flagship_name:
+                for existing in self.extracted_data['projects']:
+                    if existing.get('name', '').lower() == flagship_name.lower():
+                        existing['is_flagship'] = True
+                        break
+                else:
+                    self.extracted_data['projects'].append({
+                        'name': flagship_name[:200],
+                        'description': '',
+                        'location': None,
+                        'source_url': self.base_url,
+                        'is_flagship': True,
+                    })
 
             # Look for project mentions in headers
             for header in soup.find_all(['h1', 'h2', 'h3']):
                 header_text = header.get_text(strip=True)
                 header_lower = header_text.lower().strip()
+
+                # A flagship heading is a label, not a name, and
+                # _find_homepage_flagship has already read the name it points
+                # to. _is_valid_project_name passes "Flagship Gold Project" and
+                # "Flagship Project: Shorty Creek", so without this they were
+                # stored as projects of their own.
+                if self._parse_flagship_heading(header.get_text(' ', strip=True)) is not None:
+                    continue
 
                 # Use intelligent validation to skip invalid project names
                 if not self._is_valid_project_name(header_text):
@@ -1682,16 +1960,11 @@ class CompanyDataScraper:
                             description = sib_text[:500]
                             break
 
-                    # Determine location
-                    location = None
-                    locations = ['Canada', 'USA', 'United States', 'Mexico', 'Peru', 'Chile',
-                                'Australia', 'Nevada', 'Ontario', 'Quebec', 'British Columbia',
-                                'Puebla', 'Sonora', 'Durango', 'Yukon', 'Alaska']
-                    combined = header_text + ' ' + description
-                    for loc in locations:
-                        if loc.lower() in combined.lower():
-                            location = loc
-                            break
+                    # Scored, not first hit from a fixed list: 'Canada' sat
+                    # first there, which is how Rio Silver's Peruvian projects
+                    # were labelled Canada. The list also returned states and
+                    # provinces ('Nevada') for a country column.
+                    location = score_location(header_text + ' ' + description, header_text)
 
                     project = {
                         'name': header_text[:200],
@@ -1953,53 +2226,9 @@ class CompanyDataScraper:
 
             # Validate and update description if we found something better
             def is_valid_description(desc):
-                """Check if description is valid content, not garbage."""
-                if not desc or len(desc) < 50:
-                    return False
-                desc_lower = desc.lower()
-
-                # Check if it looks like a person bio (starts with a name)
-                # Pattern: "FirstName LastName continues/brings/has/is/serves..."
-                import re
-                bio_start_patterns = [
-                    r'^[A-Z][a-z]+\s+[A-Z][a-z]+\s+(continues|brings|has|is|was|serves|served|joined|leads|led|holds|held|spent|worked|oversaw|managed|built|established|founded|pioneered)\b',
-                    r'^(mr\.|mrs\.|ms\.|dr\.)\s+[A-Z][a-z]+\s+(continues|brings|has|is|was|serves)\b',
-                    r'^[A-Z][a-z]+\s+[A-Z]\.\s+[A-Z][a-z]+\s+(continues|brings|has|is|was|serves)\b',  # "John A. Smith brings..."
-                ]
-                for pattern in bio_start_patterns:
-                    if re.search(pattern, desc, re.IGNORECASE):
-                        return False
-
-                # Garbage indicators (error pages, role lists, etc.)
-                garbage_indicators = [
-                    'page not found', '404', 'sorry', 'apologies',
-                    "can't find", "cannot find", 'check your spelling',
-                    "couldn't find", "could not find", 'the page you were looking for',
-                    'use the navigation', 'explore other pages', 'page does not exist',
-                    'this page has been moved', 'page has been removed',
-                    'chairman ceo cfo', 'ceo cfo', 'director director',
-                    'president vice president', 'corporate secretary',
-                    'click here to', 'go back to', 'return to homepage',
-                    'sign-up to follow', 'subscribe to', 'newsletter sign up',
-                    # Bio indicators
-                    'years of experience', 'his career', 'her career', 'his expertise', 'her expertise',
-                    'previously served as', 'before joining', 'prior to joining', 'background includes',
-                    # Technical/geological content (drill results, resource estimates)
-                    'block model', 'exploration target', 'drill program', 'drill hole',
-                    'g/t ag', 'g/t au', 'g/t zn', 'g/t cu', 'g/t pb',  # grades
-                    'mineral resource', 'ore reserves', 'jorc', 'ni 43-101', 'ni43-101',
-                    'inferred resource', 'indicated resource', 'measured resource',
-                    'tonnes @', 'mt @', 'zneq', 'aueq', 'ageq', 'cueq',  # equiv grades
-                    'omnigeo', 'intercept', 'assay', 'mineralization',
-                ]
-                if any(ind in desc_lower for ind in garbage_indicators):
-                    return False
-                # Check if it looks like a list of roles (many job titles)
-                role_words = ['ceo', 'cfo', 'coo', 'director', 'president', 'chairman', 'secretary', 'officer']
-                role_count = sum(1 for word in role_words if word in desc_lower)
-                if role_count >= 3 and len(desc) < 200:
-                    return False
-                return True
+                return is_valid_company_description(
+                    desc, self.extracted_data['company'].get('name', '')
+                )
 
             # Check if current description is already good (from homepage)
             # Don't replace a good homepage description with content from about pages
@@ -2248,6 +2477,108 @@ class CompanyDataScraper:
         text_lower = text.lower()
         return any(kw in text_lower for kw in title_keywords)
 
+    _FLAGSHIP_LEAD = re.compile(r'^(?:our|the)?\s*flagship(s)?\b', re.IGNORECASE)
+    # Only an explicit separator puts the name in the heading itself. The
+    # first version took any text after 'flagship' as the name, so the common
+    # "Flagship Gold Project" heading produced a project called "Gold Project"
+    # and made it the flagship, and the real name in the next heading was never
+    # read (review of the b127 fix, 2026-09-28). A hyphen or en dash counts
+    # only with spaces round it, because "Silver-Gold" is a descriptor.
+    _FLAGSHIP_SEPARATOR = re.compile(r'\s*[:|—]\s*|\s+[-–]\s+')
+    _PROJECT_WORDS = frozenset({'project', 'property', 'asset', 'deposit', 'mine', 'operation'})
+    _PROJECT_WORDS_PLURAL = frozenset({'projects', 'properties', 'assets', 'deposits', 'mines', 'operations'})
+    # "Flagship Silver-Gold Project in Mexico": a trailing location is part of
+    # the label, not a name.
+    _LABEL_LOCATION_TAIL = re.compile(r'\s+(?:located\s+)?(?:in|at|near)\s+\S.*$', re.IGNORECASE)
+    # Words that describe a project without naming it: every commodity word
+    # score_commodity knows, element symbols, and stage/style adjectives.
+    _PROJECT_DESCRIPTORS = frozenset(
+        {part for key, words in _COMMODITY_WORDS.items()
+         for part in re.split(r'[\s_\-]+', ' '.join([key] + words)) if part}
+        | {
+            'au', 'ag', 'cu', 'zn', 'pb', 'ni', 'co', 'li', 'mo', 'u', 'pgm', 'pge',
+            'pgms', 'pges', 'moly', 'iron', 'ore', 'potash', 'phosphate', 'coal',
+            'diamond', 'diamonds', 'helium', 'metal', 'metals', 'base', 'precious',
+            'polymetallic', 'critical', 'battery', 'mineral', 'minerals', 'mining',
+            'exploration', 'development', 'advanced', 'stage', 'core', 'key',
+            'district', 'scale', 'high', 'grade', 'large', 'open', 'pit',
+            'underground', 'producing', 'production', 'past', 'porphyry',
+            'epithermal', 'vms', 'heap', 'leach', 'bulk', 'tonnage', 'new', 'main',
+            'primary', 'principal', 'and', 'the', 'our', 'a',
+        }
+    )
+
+    @classmethod
+    def _label_words(cls, text: str) -> list:
+        text = cls._LABEL_LOCATION_TAIL.sub('', text or '')
+        return [w for w in re.split(r'[\s\-–—/&,+]+', text.lower()) if w]
+
+    @classmethod
+    def _is_generic_project_label(cls, name: str) -> bool:
+        """True for a name made only of commodity/descriptor words and a
+        generic project word -- 'Gold Project', 'Copper Asset' -- which
+        describes a project without naming it."""
+        return all(
+            w in cls._PROJECT_DESCRIPTORS or w in cls._PROJECT_WORDS
+            or w in cls._PROJECT_WORDS_PLURAL
+            for w in cls._label_words(name)
+        )
+
+    @classmethod
+    def _parse_flagship_heading(cls, text: str):
+        """(plural, name) when the heading is a flagship label, else None.
+
+        name is the text after an explicit separator ("Flagship Project:
+        Golden Summit"), or '' when the heading is only a label ("Flagship
+        Gold Project") and the name has to come from the next heading. A
+        heading with other words and no separator ("Flagship Golden Summit
+        Project") is not read: without a separator the name cannot be told
+        from the label.
+        """
+        lead = cls._FLAGSHIP_LEAD.match((text or '').strip())
+        if not lead:
+            return None
+        tail = text.strip()[lead.end():]
+        sep = cls._FLAGSHIP_SEPARATOR.search(tail)
+        label, name = (tail[:sep.start()], tail[sep.end():].strip()) if sep else (tail, '')
+        plural = bool(lead.group(1))
+        for word in cls._label_words(label):
+            if word in cls._PROJECT_WORDS_PLURAL:
+                plural = True
+            elif word not in cls._PROJECT_WORDS and word not in cls._PROJECT_DESCRIPTORS:
+                return None
+        return plural, name
+
+    def _find_homepage_flagship(self, soup) -> Optional[str]:
+        """Name of the project a homepage presents as its flagship, or None.
+
+        Two layouts: the name in the heading after a separator ("Flagship
+        Project: Golden Summit"), or a label heading ("Flagship Project",
+        "Flagship Gold Project") with the name in the next heading down. A
+        plural heading ("Flagship Projects", Rio Silver's index) names no
+        single flagship and yields None.
+        """
+        headings = soup.find_all(['h1', 'h2', 'h3', 'h4'])
+        for i, header in enumerate(headings):
+            parsed = self._parse_flagship_heading(header.get_text(' ', strip=True))
+            if parsed is None:
+                continue
+            plural, rest = parsed
+            if plural:
+                return None
+            if rest and not self._is_generic_project_label(rest):
+                return rest if self._is_valid_project_name(rest) else None
+            for following in headings[i + 1:i + 3]:
+                text = following.get_text(' ', strip=True)
+                if self._parse_flagship_heading(text) is not None:
+                    break
+                if self._is_generic_project_label(text):
+                    continue
+                if self._is_valid_project_name(text):
+                    return text
+            return None
+        return None
+
     def _is_valid_project_name(self, name: str) -> bool:
         """
         Intelligently validate if a string is a valid project name.
@@ -2265,6 +2596,12 @@ class CompanyDataScraper:
         - Generic descriptive text
         """
         if not name or len(name) < 2:
+            return False
+
+        # Structural rejects shared with the savers and the verifier: drill
+        # targets, zones, media. This stack passed "District Drill Targets"
+        # and "Project 3D Animations" in the 2026-09-28 survey.
+        if project_name_rejection_reason(name):
             return False
 
         name_lower = name.lower().strip()
@@ -2742,7 +3079,7 @@ class CompanyDataScraper:
         elif any(kw in combined for kw in ['financial', 'statement']):
             doc['document_type'] = 'financial_report'
         else:
-            doc['document_type'] = 'other'
+            doc['document_type'] = filing_type_from_filename(combined)
 
         # ENHANCED: Detect presentations by month-year pattern in filename
         # Many companies name presentations like "NPR-December-2025.pdf" or "December 2025 Presentation"
@@ -3045,15 +3382,8 @@ class CompanyDataScraper:
                                     description = sib_text[:500]
                                     break
 
-                            location = None
-                            locations = ['Canada', 'USA', 'United States', 'Mexico', 'Peru', 'Chile',
-                                        'Australia', 'Nevada', 'Ontario', 'Quebec', 'British Columbia',
-                                        'Puebla', 'Sonora', 'Durango', 'Yukon', 'Alaska']
-                            combined_text = header_text + ' ' + description
-                            for loc in locations:
-                                if loc.lower() in combined_text.lower():
-                                    location = loc
-                                    break
+                            # Scored like the homepage path; see the comment there.
+                            location = score_location(header_text + ' ' + description, header_text)
 
                             project = {
                                 'name': header_text[:200],
@@ -4534,9 +4864,16 @@ class CompanyDataScraper:
         # merge them keeping the most detailed information
         merged_projects = {}
         for project in self.extracted_data['projects']:
-            name = project.get('name', '').strip()
+            # Tidy before anything else: an ownership note like "(30%
+            # interest)" carried a '%' into the assay filter below and dropped
+            # "Pickle Crow" outright; "TahuehuetoMine" needs its space back
+            # before it can merge with "Tahuehueto Mine".
+            name, trailing_location = tidy_project_name(project.get('name', '') or '')
             if not name:
                 continue
+            project = dict(project, name=name)
+            if trailing_location and not project.get('location'):
+                project['location'] = trailing_location
 
             name_key = name.lower().replace('-', ' ').replace('_', ' ')
 
@@ -4633,14 +4970,29 @@ class CompanyDataScraper:
             'quebec, canada', 'british columbia, canada', 'yukon, canada',
             # Generic section names
             'overview', 'summary', 'details', 'information', 'data',
+            # Short navigation words, listed because the length floor below
+            # is now 3: at 5 it also dropped real names like "Zymo".
+            'menu', 'logo', 'blog', 'maps', 'more', 'next', 'prev', 'back',
+            'top', 'faq', 'esg', 'home', 'news', 'team', 'about', 'media',
         ]
+
+        # A team member's name is not a project. "David Tafel" reached the
+        # projects list from a card whose markup looked like a project card.
+        people_names = [
+            p.get('full_name', '') for p in self.extracted_data.get('people', [])
+            if p.get('full_name')
+        ]
+        company_name = self.extracted_data.get('company', {}).get('name', '')
 
         for project in merged_projects.values():
             name = project.get('name', '').strip()
             name_lower = name.lower()
 
             # Skip if name is empty or too short
-            if not name or len(name) < 5:
+            if not name or len(name) < 3:
+                continue
+
+            if project_name_rejection_reason(name, company_name=company_name, people=people_names):
                 continue
 
             # Skip if name is too long (likely a tagline or description)

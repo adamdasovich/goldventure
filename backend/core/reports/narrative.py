@@ -1,9 +1,16 @@
 """
 Claude narrative generation for the weekly industry report.
 
-Single API call produces the executive summary plus a one-sentence
-"why it moved" gloss for each of the top developments, grounded in the
-release/report/financing already attached to each candidate by scoring.py.
+Single API call produces the executive summary plus a one-sentence gloss for
+each of the top developments, grounded in the release/report/financing
+attached by scoring.py and every release of the company in the window.
+
+The gloss used to be asked "why this company moved, citing its catalyst", so
+it asserted a cause for whatever the type-weight picker attached (GENM
+"despite - or in reaction to - dilution", BYN's LIFE offering read as life of
+mine), and said "move appears technical" whenever the only releases were not
+is_material. It now states what coincided with the move, with the price
+change that followed each release, and never a cause (2026-09-28).
 """
 
 from __future__ import annotations
@@ -15,10 +22,17 @@ from typing import Any
 import anthropic
 from django.conf import settings
 
+from core.models import Financing, NewsRelease
+
 
 logger = logging.getLogger(__name__)
 
 NARRATIVE_MODEL = 'claude-sonnet-4-6'
+
+DOCUMENT_TYPE_LABELS = {
+    'ni43101': 'NI 43-101 technical report',
+    'pea': 'Preliminary economic assessment (PEA)',
+}
 
 SYSTEM_PROMPT = (
     "You are a mining-industry analyst writing the executive section of a "
@@ -57,10 +71,17 @@ def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
             }
             for m in data.get('metals', [])
         ],
+        # The snapshot's *_usd names are historical: the amounts are each
+        # issuer's own currency, CAD for nearly every row. Passed to the model
+        # under honest names so it does not print US$.
         'financings_summary': {
             'count': data.get('financings', {}).get('count', 0),
-            'total_amount_usd': data.get('financings', {}).get('total_amount_usd', 0),
-            'by_commodity': data.get('financings', {}).get('by_commodity', []),
+            'total_amount_cad': data.get('financings', {}).get('total_amount_usd', 0),
+            'by_commodity': [
+                {'commodity': c.get('commodity'), 'count': c.get('count'),
+                 'amount_cad': c.get('amount_usd')}
+                for c in data.get('financings', {}).get('by_commodity', [])
+            ],
         },
         'technical_reports_count': len(data.get('technical_reports', [])),
         'financial_filings': {
@@ -94,13 +115,46 @@ def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
                 'company_name': d.get('company_name'),
                 'ticker': d.get('ticker'),
                 'weekly_return_pct': d.get('weekly_return_pct'),
+                'window': f"close {d.get('start_date')} to close {d.get('end_date')}",
                 'primary_commodity': d.get('primary_commodity'),
                 'sector_zscore': d.get('sector_zscore'),
-                'catalyst': d.get('catalyst'),
+                'catalyst': _catalyst_for_prompt(d.get('catalyst')),
+                'releases_in_window': [
+                    {
+                        'date': r.get('release_date'),
+                        'title': r.get('title'),
+                        'type': r.get('type_label'),
+                        'on_opening_day': r.get('on_opening_day'),
+                        'first_trading_day': r.get('first_trading_day'),
+                        'day_return_pct': r.get('day_return_pct'),
+                        'next_day_return_pct': r.get('next_day_return_pct'),
+                    }
+                    for r in d.get('releases_in_window') or []
+                ],
             }
             for i, d in enumerate(data.get('top_developments', []))
         ],
     }
+
+
+def _catalyst_for_prompt(catalyst: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The picked catalyst with its internal codes swapped for display words.
+    The model quoted the codes: DSV's gloss said the release was 'classified
+    as drill_results in the data'."""
+    if not catalyst:
+        return None
+    out = {k: v for k, v in catalyst.items()
+           if k not in ('release_type', 'financing_type', 'amount_raised_usd', 'document_type')}
+    if catalyst.get('release_type'):
+        out['type'] = dict(NewsRelease.RELEASE_TYPES).get(catalyst['release_type'], 'Other')
+    if catalyst.get('document_type'):
+        out['type'] = DOCUMENT_TYPE_LABELS.get(catalyst['document_type'], 'Technical report')
+    if catalyst.get('kind') == 'financing':
+        out['type'] = dict(Financing.FINANCING_TYPES).get(catalyst.get('financing_type'), 'Financing')
+        if catalyst.get('amount_raised_usd') is not None:
+            out['amount'] = catalyst.get('amount_raised_usd')
+            out['currency'] = catalyst.get('currency') or 'CAD'
+    return out
 
 
 USER_PROMPT_TEMPLATE = """Below is the structured data for this week's mining industry report.
@@ -109,7 +163,7 @@ Generate a JSON response with EXACTLY this shape:
 {{
   "executive_summary": "<2-3 sentence overview covering the dominant metal move, broad junior performance (use the breadth numbers: share of companies up, median move, and how that compares with the prior week; name the strongest and weakest commodity cohort), and most notable catalyst class. Reference specific numbers from the data only.>",
   "development_glosses": [
-    {{"rank": 1, "gloss": "<one sentence explaining why this company moved, citing its catalyst>"}},
+    {{"rank": 1, "gloss": "<one sentence on what the company published during its move: name the release(s) or catalyst by title and date, with the share-price change that followed (day_return_pct / next_day_return_pct). State timing only, never cause.>"}},
     ...
   ],
   "theme_note": "<one optional sentence on the strongest emerging theme, or null if none stand out>",
@@ -118,7 +172,12 @@ Generate a JSON response with EXACTLY this shape:
 
 Rules:
 - Use exact ticker symbols and numeric values from the data; do not round to different precision.
-- If a top development has no catalyst, the gloss should say so plainly ("no material release in window — move appears technical").
+- Glosses describe what coincided with a move, not why it happened. Never write that a release caused, drove, triggered or explained a move, or that shares moved "on", "after", "despite" or "in reaction to" it; write that the move came in a week in which the company released X on DATE, and give the day_return_pct that followed. Do not speculate about motives, dilution or market reaction.
+- A top development's releases are `catalyst` plus `releases_in_window` (every release of the company in the week, of any type). A release with on_opening_day true was published on the day the week's opening close was struck and belongs to this week only if issued after that close; say so if you cite it.
+- If a top development has no catalyst and no releases_in_window, say plainly that the company published no news release in the window and there is no clear company catalyst. Do not call the move "technical".
+- Refer to releases by their titles. Never mention data fields, types or classifications (no "classified as", no labels such as drill_results).
+- "LIFE" in a financing means the Listed Issuer Financing Exemption, a Canadian prospectus exemption; it has nothing to do with life of mine.
+- Financing amounts are in the stated currency: write C$ for CAD, never a bare $ or US$ for them.
 - The executive_summary must NOT use generic phrases like "the mining sector saw mixed action".
 - Reply with JSON only, no markdown fences, no prose before or after.
 
@@ -192,6 +251,60 @@ def generate_narrative(data: dict[str, Any]) -> dict[str, Any]:
         return _empty_narrative(f'API error: {type(e).__name__}')
 
 
+# A top development with no catalyst and no gloss fell through to render.py's
+# 'No material release in window — move appears technical.' That is the false
+# claim b80 was about (VLI +50% had an option release typed 'other'), and it
+# still printed whenever the Sonnet call failed, returned bad JSON or skipped
+# a rank. Every such development now gets a gloss written from the data in
+# code: timing only, like the prompt asks for, and never 'technical'.
+NO_RELEASE_GLOSS = 'No news release in the window; no clear company catalyst.'
+
+
+def _signed_pct(value: Any) -> str | None:
+    try:
+        return f'{float(value):+.1f}%'
+    except (TypeError, ValueError):
+        return None
+
+
+def fallback_gloss(dev: dict[str, Any]) -> str:
+    """The newest release in the window with the price change around it, or
+    the plain no-release sentence. Plain text: render.py escapes glosses."""
+    releases = dev.get('releases_in_window') or []
+    if not releases:
+        return NO_RELEASE_GLOSS
+    r = releases[0]   # get_mover_releases lists newest first
+    text = f'Latest release in the window: "{r.get("title") or "untitled"}"'
+    if r.get('release_date'):
+        text += f' ({r["release_date"]})'
+    if r.get('on_opening_day'):
+        text += ', on the opening day, so it counts only if issued after that close'
+    day, nxt = _signed_pct(r.get('day_return_pct')), _signed_pct(r.get('next_day_return_pct'))
+    moves = []
+    if day and r.get('first_trading_day'):
+        moves.append(f'{day} on {r["first_trading_day"]}')
+    if nxt:
+        moves.append(f'{nxt} the session after')
+    if moves:
+        text += '; shares ' + ' and '.join(moves)
+    return text + '.'
+
+
+def fill_missing_glosses(narrative: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    """Give every top development without a catalyst a gloss when the model
+    did not. One with a catalyst keeps render.py's catalyst-title fallback."""
+    glosses = [g for g in narrative.get('development_glosses') or [] if g.get('gloss')]
+    have = {g.get('rank') for g in glosses}
+    added = [
+        {'rank': i, 'gloss': fallback_gloss(dev)}
+        for i, dev in enumerate(data.get('top_developments') or [], start=1)
+        if i not in have and not (dev.get('catalyst') or {}).get('title')
+    ]
+    if not added:
+        return narrative
+    return {**narrative, 'development_glosses': sorted(glosses + added, key=lambda g: g['rank'])}
+
+
 def attach_narrative(data: dict[str, Any]) -> dict[str, Any]:
     """Returns a new dict with `narrative` populated."""
-    return {**data, 'narrative': generate_narrative(data)}
+    return {**data, 'narrative': fill_missing_glosses(generate_narrative(data), data)}
