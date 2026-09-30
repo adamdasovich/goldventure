@@ -1670,7 +1670,7 @@ export default function CompanyDetailClient({
 
           {/* Company Details Tabs. pt-6, not py-12: the header above ends
               with the stat strip and its own bottom padding. */}
-          <section className="pt-6 pb-8 px-4 sm:px-6 lg:px-8">
+          <section className="pt-6 pb-6 px-4 sm:px-6 lg:px-8">
             <div className="max-w-7xl mx-auto">
               {/* Tab navigation — sticky below the global nav so users can
                   switch sections without scrolling back. Horizontally
@@ -1976,7 +1976,6 @@ export default function CompanyDetailClient({
                   id="tab-panel-overview"
                   role="tabpanel"
                   aria-labelledby="tab-overview"
-                  className="mb-8"
                 >
                   {/* Heading matches the server-rendered sections below
                       (text-2xl, no subtitle); the other tabs keep 3xl. */}
@@ -2598,12 +2597,12 @@ export default function CompanyDetailClient({
               )}
 
               {/* Company Representative Registration Section — Overview tab */}
-              {/* Last thing in the Overview tab; the section's own bottom
-                  padding and the summary's top padding follow, so no margin
-                  here. Three stacked spacings put 150px between this card
-                  and "About" on 2026-09-30. */}
+              {/* Last thing in the Overview tab. The spacing above belongs to
+                  the card, not the panel, so a registered rep (who never sees
+                  it) gets no empty band; below it only the section's bottom
+                  padding and the summary's top padding remain. */}
               {activeTab === "overview" && !isCompanyRep && (
-                <div>
+                <div className="mt-8">
                   <Card variant="glass-card" className="border-gold-500/30">
                     <CardContent className="p-6">
                       <div className="flex items-start gap-6">

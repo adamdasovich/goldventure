@@ -551,7 +551,7 @@ export default function CompanyProfileContent({
 
   return (
     <div className="bg-slate-900 border-t border-slate-800">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-14 flex flex-col gap-12">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-14 flex flex-col gap-12">
         {/* ---------- summary ---------- */}
         <section id="company-overview">
           <h2 className="text-2xl font-bold text-gold-400 mb-4">
