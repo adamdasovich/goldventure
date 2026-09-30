@@ -211,6 +211,13 @@ class ParserFixTests(SimpleTestCase):
                '2025 Annual Report to Security Holders | Latest Reports', (12, 31))
         self.assertEqual(v['kind'], 'annual_report')
 
+    def test_year_then_month_in_a_filename(self):
+        # 888 ATEX '2025MarMDA.pdf', 2023SepMDA.
+        self.assertEqual(_v('Q2 MD&A', 'https://atexresources.com/_resources/financials/2025MarMDA.pdf',
+                            '| Q2 MD&A Q2 F.S.', (12, 31))['period_end'], date(2025, 3, 31))
+        v = _v('Q4 MD&A', 'https://atexresources.com/_resources/financials/2023SepMDA.pdf', '| Q4 MD&A', (9, 30))
+        self.assertEqual(_got(v), ('annual_mda', 2023, 4, date(2023, 9, 30)))
+
     def test_dated_is_a_signing_date_not_the_period(self):
         # 5089 Orosur (May 31 year-end).
         p = parse_period('Orosur-FS-YE-2024-final-dated-Sep-30-2024.pdf', 5, annual=True)
