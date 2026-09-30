@@ -157,6 +157,49 @@ class ParserFixTests(SimpleTestCase):
                'Annual Filings | AIF', (12, 31))
         self.assertEqual((v['kind'], v['fiscal_year'], v['period_end']), ('aif', 2021, date(2021, 12, 31)))
 
+    def test_six_digit_dates_in_filenames(self):
+        # 7505, 7514, 7523 Strike Point; 7222 South Pacific (2026-09-30 crawl).
+        v = _v('FS', 'https://x.com/wp-content/uploads/2023/08/SKP_FS_211231_Q4_Final_SEDAR.pdf', 'Dec | FS')
+        self.assertEqual(_got(v), ('annual_fs', 2021, 4, date(2021, 12, 31)))
+        self.assertEqual(_v('FS', 'https://x.com/uploads/2019/03/financials-180930.pdf', 'Sept | FS')['period_end'],
+                         date(2018, 9, 30))
+        self.assertEqual(_v('MDA', 'https://x.com/uploads/2018/01/MDA-170331.pdf', 'Mar | MDA')['period_end'],
+                         date(2017, 3, 31))
+        v = _v('Condensed Interim Consolidated', 'https://x.com/Financial/2025/24.06.30_South-Pacific-Metals_FS_final.pdf',
+               'Q2 | Q2 Condensed Interim')
+        self.assertEqual(_got(v), ('interim_fs', 2024, 2, date(2024, 6, 30)))
+        # Six digits that are not a month-end are an id, not a date.
+        self.assertIsNone(_v('FS', 'https://x.com/files/doc-492080.pdf', 'FS')['period_end'])
+
+    def test_a_row_heading_for_the_year_does_not_make_every_file_annual(self):
+        # 7079, 7073, 7065, 7075 Silver X: quarterly files under 'For the year ended December 31, 2024'.
+        ctx = 'For the year ended December 31, 2024 | Financial Statement'
+        v = _v('Financial Statement', 'https://x.com/uploads/2024/08/2024_06_30_Silver-X-Mining-Corporation-FS.pdf', ctx, (12, 31))
+        self.assertEqual(_got(v), ('interim_fs', 2024, 2, date(2024, 6, 30)))
+        v = _v('Financial Statement', 'https://x.com/uploads/2024/11/SILVERX20240515FSQ1-1.pdf', ctx, (12, 31))
+        self.assertEqual(_got(v), ('interim_fs', 2024, 1, date(2024, 3, 31)))
+        v = _v('Financial Statement', 'https://x.com/uploads/2025/05/AGX-FS-1Q25.pdf',
+               'For the year ended December 31, 2025 | Financial Statement', (12, 31))
+        self.assertEqual(_got(v), ('interim_fs', 2025, 1, date(2025, 3, 31)))
+        # The file with nothing of its own is the year's annual statements.
+        v = _v('Financial Statement', 'https://x.com/uploads/2025/04/FS.pdf', ctx, (12, 31))
+        self.assertEqual(_got(v), ('annual_fs', 2024, 4, date(2024, 12, 31)))
+
+    def test_a_ye_row_beats_a_quarter_page_heading(self):
+        # 7215 South Pacific: the annual MD&A in a 'YE' row under a 'Q2' heading.
+        v = _v('Management’s Discussion and Analysis', 'https://x.com/Financial/2026/25.09.30_SMPC_MDA_final.pdf',
+               'Q2 | YE Consolidated Financial Statements Management’s Discussion and Analysis')
+        self.assertEqual(_got(v), ('annual_mda', 2025, 4, date(2025, 9, 30)))
+
+    def test_the_filename_and_row_name_the_kind_when_the_anchor_is_generic(self):
+        # 7586 Targa: every anchor reads 'Financials'.
+        v = _v('Financials', 'https://x.amazonaws.com/media/2026/07/Targa-2026-MDA_FINAL.pdf',
+               'Financial Statements | Management’s Discussion and Analysis for the year ended March 31, 2026', (3, 31))
+        self.assertEqual(v['kind'], 'annual_mda')
+        v = _v('Financials', 'https://x.amazonaws.com/media/2026/07/Targa-2026-FS-FINAL.pdf',
+               'Financial Statements | Consolidated Financial Statements for the year ended March 31, 2026', (3, 31))
+        self.assertEqual(v['kind'], 'annual_fs')
+
     def test_dated_is_a_signing_date_not_the_period(self):
         # 5089 Orosur (May 31 year-end).
         p = parse_period('Orosur-FS-YE-2024-final-dated-Sep-30-2024.pdf', 5, annual=True)
@@ -176,6 +219,16 @@ class ParserFixTests(SimpleTestCase):
 
 
 class SectionHeadingTests(SimpleTestCase):
+
+    def test_a_heading_over_the_limit_keeps_its_title(self):
+        # 4211 Luca: the qualifier made the line too long to be a heading.
+        from core.financial_sections import classify_chunks
+        long = ('## Condensed consolidated interim statements of (loss) earnings and comprehensive (loss) earnings '
+                '(Unaudited - Expressed in thousands of US dollars, except share and per share amounts)\n| Revenue | 1 |')
+        chunks = [(1, 'x', '## Condensed consolidated interim statements of financial position\n| Cash | 1 |'),
+                  (3, long.split('\n')[0][3:], long)]
+        self.assertEqual([r['section_type'] for r in classify_chunks(chunks, 'interim_fs')],
+                         ['balance_sheet', 'income_statement'])
 
     def test_bracketed_loss_is_an_income_statement(self):
         # 5511 Silvercorp, 1507 Scottie, 4211 Luca.

@@ -311,6 +311,21 @@ _INLINE_HEADING = re.compile(r'(?:^|\s)#{1,6}\s+([^#\n]{3,160}?)(?=\s+#{1,6}\s|\
 MAX_HEADING_LEN = 160
 
 
+def _drop_trailing_qualifier(heading: str) -> str:
+    """
+    A heading over MAX_HEADING_LEN with its trailing bracketed qualifiers
+    removed, one at a time, until it fits: Luca's 'statements of (loss)
+    earnings and comprehensive (loss) earnings (Unaudited - Expressed in
+    thousands of US dollars, except share and per share amounts)' (4211)
+    was too long to be a heading at all, so the filing had no income
+    statement. Returned unchanged when it fits or has no such qualifier.
+    """
+    h = heading
+    while len(h) > MAX_HEADING_LEN and h.rstrip().endswith(')') and ' (' in h:
+        h = h.rstrip().rpartition(' (')[0]
+    return h
+
+
 def _candidate_lines(text: str) -> List[Tuple[int, str]]:
     """(offset, heading_text) for every line that could be a heading."""
     out: List[Tuple[int, str]] = []
@@ -320,6 +335,8 @@ def _candidate_lines(text: str) -> List[Tuple[int, str]]:
         pos = 0
         for line in text.split('\n'):
             stripped = line.strip()
+            if stripped.startswith('#'):
+                stripped = _drop_trailing_qualifier(stripped)
             if stripped and len(stripped) <= MAX_HEADING_LEN and _heading_shaped(stripped):
                 # Keep the '#' marker: classify_heading treats a markdown
                 # heading more generously than a bare line.
@@ -404,7 +421,7 @@ def classify_heading(heading: str, in_statements: bool = False,
     """
     if not heading:
         return None
-    h = re.sub(r'\s+', ' ', heading).strip(' \t:|-–—#*')
+    h = re.sub(r'\s+', ' ', _drop_trailing_qualifier(heading)).strip(' \t:|-–—#*')
     if not h or len(h) > MAX_HEADING_LEN:
         return None
     low = h.lower()

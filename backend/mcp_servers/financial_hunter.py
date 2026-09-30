@@ -292,8 +292,12 @@ _QUARTER = re.compile(
     # A two-digit year: K2's 'q2-18-k2-fs-aug29-18-1.pdf', Troilus's
     # 'FS-Q3-24-Apr-30-2024'.
     r'(?<![a-z0-9])q[\s._-]?(?P<qs>[1-4])[._-](?P<ys>[12]\d)(?![0-9])|'
+    # '1Q25' (Silver X's 'AGX-FS-1Q25.pdf').
+    r'(?<![a-z0-9])(?P<qr>[1-4])q(?P<yr>[12]\d)(?![0-9])|'
     r'(?<![a-z])quarter[\s._-]*(?P<qn>[1-4])(?![0-9])|'
-    r'(?<![a-z0-9])q[\s._-]?(?P<qc>[1-4])(?![0-9])',
+    r'(?<![a-z0-9])q[\s._-]?(?P<qc>[1-4])(?![0-9])|'
+    # Glued to the kind before it: Silver X's 'SILVERX20240515FSQ1', 'MDAQ2'.
+    r'(?<=[a-z])q(?P<qh>[1-4])(?![0-9a-z])',
     re.IGNORECASE,
 )
 # "for the period ended December 31, 2024": the phrase that names the period
@@ -317,10 +321,12 @@ def _quarter_and_year(m) -> Tuple[Optional[int], Optional[int]]:
         return int(g['qg']), int(g['yg'])
     if g.get('qs'):
         return int(g['qs']), 2000 + int(g['ys'])
+    if g.get('qr'):
+        return int(g['qr']), 2000 + int(g['yr'])
     if g.get('qn'):
         return int(g['qn']), None
-    if g.get('qc'):
-        return int(g['qc']), None
+    if g.get('qc') or g.get('qh'):
+        return int(g.get('qc') or g.get('qh')), None
     return None, None
 # 'YE' with a year is a fiscal-year label too: 'MDA-YE-2025', K2's 'ye-18-k2-fs'.
 _FISCAL_YEAR = re.compile(r'(?<![a-z0-9])(?:fy|fiscal|ye)[\s._-]*((?:19|20)?\d{2})(?!\d)', re.IGNORECASE)
@@ -616,6 +622,24 @@ def parse_period(text: str, fye_month: Optional[int] = None,
         ctx['period_end'] = None
         ctx['year_from_quarter'] = None
         out['reasons'].append(f'row date ignored: the link says {own_year}')
+    # A row's quarter belongs to the row's own date, not to a link dated
+    # otherwise: Silver X lists every quarterly file under 'For the year
+    # ended December 31, 2024', and the heading's Q4 made them all annual.
+    if own['period_end'] and ctx['period_end'] and own['period_end'] != ctx['period_end']:
+        ctx['quarter'] = None
+        ctx['year_from_quarter'] = None
+    # And a row's date belongs to the row's quarter, not to a link labelled
+    # with another: 'AGX-FS-1Q25.pdf' under that same heading is not
+    # December 31. A link that reads annual with no quarter of its own
+    # ('25.09.30_SMPC_MDA' in a 'YE' row under a 'Q2' page heading) keeps
+    # the year.
+    if own['quarter'] and ctx['quarter'] and own['quarter'] != ctx['quarter']:
+        ctx['period_end'] = None
+        ctx['quarter'] = None
+        ctx['year_from_quarter'] = None
+    if annual and own['quarter'] is None and ctx['quarter'] in (1, 2, 3):
+        ctx['quarter'] = None
+        ctx['year_from_quarter'] = None
     period_end = pick('period_end')
     quarter = pick('quarter')
     year_from_quarter = own['year_from_quarter'] if own['quarter'] else ctx['year_from_quarter']
@@ -712,6 +736,11 @@ _MONTH_YEAR = re.compile(
 _MONTH_DAY = re.compile(rf'(?<![a-z])({_MONTH_TOKEN})[\s._-]*(\d{{1,2}})(?!\d)', re.IGNORECASE)
 # WordPress (and its S3 offload) files uploads by posting month.
 _UPLOAD_MONTH = re.compile(r'/(?:wp-content/uploads|media)/((?:19|20)\d{2})/(0[1-9]|1[0-2])/')
+# A six-digit YYMMDD, on its own between separators: Strike Point's
+# 'SKP_FS_211231_Q4', 'financials-180930'; with dots, South Pacific's
+# '24.06.30_South-Pacific-Metals_FS'. Filename only, and only when it is a
+# month-end: any other six digits are an id.
+_DATE_YYMMDD = re.compile(r'(?<![\d.])([12]\d)[._-]?(0[1-9]|1[0-2])[._-]?(0[1-9]|[12]\d|3[01])(?!\d|\.\d)')
 
 
 def _filename_dates(filename: str) -> str:
@@ -722,9 +751,16 @@ def _filename_dates(filename: str) -> str:
         month, year = _MONTHS[m.group(1).lower()], int(m.group(2))
         return f'{m.group(1)} {calendar.monthrange(year, month)[1]} {year}'
 
+    def yymmdd(m):
+        y, mo, d = 2000 + int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if _safe_date(y, mo, d) and d == calendar.monthrange(y, mo)[1]:
+            return f'{y}-{mo:02d}-{d:02d}'
+        return m.group(0)
+
     name = _GLUED_MONTH.sub(' ', filename)
     name = _MONTH_DAY_SHORT_YEAR.sub(short_year, name)
-    return _MONTH_YEAR.sub(month_year, name)
+    name = _MONTH_YEAR.sub(month_year, name)
+    return _DATE_YYMMDD.sub(yymmdd, name)
 
 
 def _period_end_from_upload(filename: str, path: str) -> Optional[date]:
@@ -807,6 +843,15 @@ def classify_candidate(link_text: str, url: str, context: str = '',
                 has_fs, has_mda = fs, mda
                 reasons.append(f"the link names only the {'statements' if fs else 'MD&A'}")
                 break
+    if has_fs != has_mda and fn_kinds[0] != fn_kinds[1] and (has_fs, has_mda) != fn_kinds[:2]:
+        # The anchor names one kind, the filename the other. Targa's every
+        # anchor reads 'Financials'; 'Targa-2026-MDA_FINAL.pdf' in a row
+        # titled 'Management's Discussion and Analysis' is the MD&A. The
+        # row decides, and only when it agrees with the filename.
+        row_fs, row_mda, _, _ = _kinds(row)
+        if (row_fs, row_mda) == fn_kinds[:2]:
+            has_fs, has_mda = fn_kinds[:2]
+            reasons.append(f"the filename and the row name the {'statements' if has_fs else 'MD&A'}")
     names_kind = has_fs or has_mda or has_ar or has_aif or us_form
 
     is_negative = (_hit(_NEGATIVE_HINT, own, own_norm) or bool(_RELEASE_PATH.search(path))
