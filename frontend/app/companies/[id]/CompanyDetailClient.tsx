@@ -159,6 +159,18 @@ function fmtCompact(v?: string | number | null): string | null {
   return Math.round(n).toLocaleString("en-US");
 }
 
+/** Market cap as "C$16.4M": price × shares in the listing currency. */
+function marketCap(
+  price?: string | number | null,
+  shares?: number | null,
+  exchange?: string | null,
+): string | null {
+  const p = typeof price === "string" ? parseFloat(price) : price;
+  if (!p || Number.isNaN(p) || !shares || shares <= 0) return null;
+  const cap = fmtCompact(p * shares);
+  return cap ? `${listingPrefix(exchange)}${cap}` : null;
+}
+
 /** "multi_metal" → "Multi metal". Commodity keys are snake_case. */
 function titleCase(s?: string | null) {
   if (!s) return "";
@@ -1631,13 +1643,17 @@ export default function CompanyDetailClient({
                       : null
                   }
                 />
+                {/* Price × shares in the listing currency, from the same
+                    quote as the Price entry. The stored market_cap_usd is a
+                    USD conversion on a page where everything else is C$. */}
                 <HeaderStat
                   label="Market cap"
-                  value={
-                    fmtCompact(company.market_cap_usd)
-                      ? `US$${fmtCompact(company.market_cap_usd)}`
-                      : null
-                  }
+                  loading={stockLoading}
+                  value={marketCap(
+                    stockQuote?.price ?? company.current_price,
+                    company.shares_outstanding,
+                    company.exchange,
+                  )}
                 />
                 <HeaderStat
                   label="Shares out"
@@ -1652,8 +1668,9 @@ export default function CompanyDetailClient({
             </div>
           </section>
 
-          {/* Company Details Tabs */}
-          <section className="py-12 px-4 sm:px-6 lg:px-8">
+          {/* Company Details Tabs. pt-6, not py-12: the header above ends
+              with the stat strip and its own bottom padding. */}
+          <section className="pt-6 pb-12 px-4 sm:px-6 lg:px-8">
             <div className="max-w-7xl mx-auto">
               {/* Tab navigation — sticky below the global nav so users can
                   switch sections without scrolling back. Horizontally

@@ -18,9 +18,12 @@ export interface Company {
   fact_sheet_url?: string | null;
   technical_report_url?: string | null;
   logo_url?: string | null;
-  /** USD (backfill_market_cap); decimal string from DRF. */
+  /** USD (backfill_market_cap); decimal string from DRF. The profile page
+   *  shows price × shares in the listing currency instead. */
   market_cap_usd?: string | number | null;
   shares_outstanding?: number | null;
+  /** Last stored close in the listing currency (daily price fetch). */
+  current_price?: string | number | null;
   /** 90-day open-market insider summary (list endpoint only); null when quiet. */
   insider_activity?: import("@/lib/insiders").InsiderActivitySummary | null;
 }

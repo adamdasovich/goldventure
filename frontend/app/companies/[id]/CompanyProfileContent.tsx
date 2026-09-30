@@ -78,6 +78,8 @@ type Company = {
   headquarters_city?: string | null;
   headquarters_country?: string | null;
   market_cap_usd?: string | number | null;
+  /** Last stored close in the listing currency. */
+  current_price?: string | number | null;
   website?: string | null;
   financings?: Financing[];
   news_count?: number | null;
@@ -268,8 +270,8 @@ function fmtMoney(v?: string | number | null, prefix = "$") {
   return `${prefix}${Math.round(n).toLocaleString()}`;
 }
 
-// Financing amounts are the round's own currency; the Canadian exchanges
-// report in C$. Market cap is a genuine USD figure and keeps a plain "$".
+// Financing amounts and market cap are in the listing currency; the
+// Canadian exchanges report in C$.
 function financingPrefix(exchange?: string | null) {
   return ["tsx", "tsxv", "cse"].includes((exchange || "").toLowerCase())
     ? "C$"
@@ -457,9 +459,15 @@ export default function CompanyProfileContent({
         ? `${exchangeLabel(company.exchange)}: ${company.ticker_symbol}`
         : company.ticker_symbol,
     ]);
-  const mc = fmtMoney(company.market_cap_usd);
-  if (mc) facts.push(["Market capitalisation", mc]);
+  // Price × shares in the listing currency, like the header strip. The
+  // stored market_cap_usd is a USD conversion; everything else here is C$.
   const shares = num(company.shares_outstanding);
+  const px = num(company.current_price);
+  const mc =
+    shares && shares > 0 && px && px > 0
+      ? fmtMoney(px * shares, financingPrefix(company.exchange))
+      : null;
+  if (mc) facts.push(["Market capitalisation", mc]);
   if (shares && shares > 0)
     facts.push([
       "Shares outstanding",
