@@ -238,10 +238,14 @@ _STATEMENT_ROW_MARKERS: List[Tuple[str, re.Pattern]] = [
         r"(?<=\|)\s*(?:assets|liabilities)\s*:?\s*(?=\|)|"
         r"liabilities\s+and\s+(?:shareholders['’]?\s+|stockholders['’]?\s+)?(?:equity|deficiency|deficit)",
         re.IGNORECASE)),
+    # '(Loss)' in brackets too: Emerita's untitled income statement (2912)
+    # reads '(Loss) and comprehensive (loss) for the period', '(Loss) per
+    # share', and scored one marker.
     ('income_statement', re.compile(
-        r'net\s+(?:loss|income)(?:\s+and\s+comprehensive)?|(?:loss|income)\s+per\s+share|'
-        r'comprehensive\s+(?:loss|income)|total\s+(?:expenses|operating\s+expenses)|'
-        r'(?:loss|income)\s+before|weighted\s+average\s+number',
+        r'net\s+\(?(?:loss|income)\)?(?:\s+and\s+comprehensive)?|\(?(?:loss|income)\)?\s+per\s+share|'
+        r'comprehensive\s+\(?(?:loss|income)\)?|total\s+(?:expenses|operating\s+expenses)|'
+        r'\(?(?:loss|income)\)?(?:\s+for\s+the\s+(?:period|year))?\s+before|weighted\s+average\s+number|'
+        r'\(?(?:loss|income)\)?\s+and\s+comprehensive',
         re.IGNORECASE)),
     ('equity_changes', re.compile(
         r'number\s+of\s+(?:common\s+)?shares|balance,?\s+(?:beginning|as\s+at|at)|'
@@ -334,9 +338,12 @@ def _candidate_lines(text: str) -> List[Tuple[int, str]]:
     if '\n' in text:
         pos = 0
         for line in text.split('\n'):
-            stripped = line.strip()
-            if stripped.startswith('#'):
-                stripped = _drop_trailing_qualifier(stripped)
+            # Any line, not only a '##' one: Pacifica's statement titles sit
+            # on the line under a company-name heading, '(An Exploration
+            # Stage Company) Condensed Interim Statements of Cash Flows Nine
+            # Months Ended December 31, 2024 and 2023 (Expressed in Canadian
+            # Dollars, Unaudited)', 161 characters (869, 871).
+            stripped = _drop_trailing_qualifier(line.strip())
             if stripped and len(stripped) <= MAX_HEADING_LEN and _heading_shaped(stripped):
                 # Keep the '#' marker: classify_heading treats a markdown
                 # heading more generously than a bare line.

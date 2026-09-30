@@ -94,6 +94,12 @@ from django.db.models import Count, Q
 # HOMEPAGE PLATFORM STATS
 # ============================================================================
 
+# The cache key, named here so check_counts drops the same one it compares
+# against: the command deleted 'platform_stats_v2' after the view had moved
+# to v4, and reported a stale payload as a data problem on every deploy.
+PLATFORM_STATS_CACHE_KEY = 'platform_stats_v4'
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def platform_stats(request):
@@ -110,7 +116,7 @@ def platform_stats(request):
     # Engine card, so the numbers printed there are read, never typed.
     # v4 (2026-09-15): glossary_terms, printed on the platform map's Glossary
     # card, which was hardcoded at 110 for about an hour.
-    cached = cache.get('platform_stats_v4')
+    cached = cache.get(PLATFORM_STATS_CACHE_KEY)
     if cached:
         return Response(cached)
 
@@ -166,7 +172,7 @@ def platform_stats(request):
         'last_price_date': last_price_date.isoformat() if last_price_date else None,
         'last_article_at': last_article_at.isoformat() if last_article_at else None,
     }
-    cache.set('platform_stats_v4', data, 600)  # 10 minutes
+    cache.set(PLATFORM_STATS_CACHE_KEY, data, 600)  # 10 minutes
     return Response(data)
 
 

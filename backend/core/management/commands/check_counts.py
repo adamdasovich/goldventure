@@ -41,6 +41,7 @@ from django.core.management.base import BaseCommand
 from django.test import Client
 
 from core.models import Company, Financing, NewsArticle, NewsRelease, Project
+from core.views.homepage import PLATFORM_STATS_CACHE_KEY
 
 
 class Command(BaseCommand):
@@ -67,7 +68,7 @@ class Command(BaseCommand):
         # scraper ticked. An assertion that cries wolf gets ignored, which is
         # worse than not having it, so drop the key and compare what the
         # endpoint actually computes.
-        cache.delete("platform_stats_v2")
+        cache.delete(PLATFORM_STATS_CACHE_KEY)
         checks = []
 
         def check(label, actual, expected, note=""):

@@ -200,6 +200,17 @@ class ParserFixTests(SimpleTestCase):
                'Financial Statements | Consolidated Financial Statements for the year ended March 31, 2026', (3, 31))
         self.assertEqual(v['kind'], 'annual_fs')
 
+    def test_us_10q_and_10k_are_statements_with_mda(self):
+        # 5313 Perpetua; its glossy annual report (5311) stays an annual report.
+        v = _v('', 'https://x.com/wp-content/uploads/2026/08/Perpetua-2026-Q2-10Q_FINAL.pdf',
+               '2026 Q2 Report | Latest Reports', (12, 31))
+        self.assertEqual((v['kind'], v['fiscal_quarter'], v['includes_mda']), ('interim_fs', 2, True))
+        v = _v('Form 10-K', 'https://x.com/perpetua-10k-2025.pdf', 'Filings |', (12, 31))
+        self.assertEqual((v['kind'], v['includes_mda']), ('annual_fs', True))
+        v = _v('', 'https://x.com/Perpetua-Resources-Annual-Report-to-Security-Holders.pdf',
+               '2025 Annual Report to Security Holders | Latest Reports', (12, 31))
+        self.assertEqual(v['kind'], 'annual_report')
+
     def test_dated_is_a_signing_date_not_the_period(self):
         # 5089 Orosur (May 31 year-end).
         p = parse_period('Orosur-FS-YE-2024-final-dated-Sep-30-2024.pdf', 5, annual=True)
@@ -229,6 +240,27 @@ class SectionHeadingTests(SimpleTestCase):
                   (3, long.split('\n')[0][3:], long)]
         self.assertEqual([r['section_type'] for r in classify_chunks(chunks, 'interim_fs')],
                          ['balance_sheet', 'income_statement'])
+
+    def test_a_statement_title_on_the_line_under_the_company_heading(self):
+        # 869 Pacifica: 161 characters with its qualifier.
+        from core.financial_sections import classify_chunks
+        line = ('(An Exploration Stage Company) Condensed Interim Statements of Cash Flows Nine Months Ended '
+                'December 31, 2024 and 2023 (Expressed in Canadian Dollars, Unaudited)')
+        self.assertGreater(len(line), 160)
+        chunks = [(4, 'Roberto Resources Inc.', '## Roberto Resources Inc.\n(An Exploration Stage Company) Condensed '
+                   'Interim Statements of Financial Position (Expressed in Canadian Dollars, Unaudited)\n| Cash | 1 |'),
+                  (7, 'Roberto Resources Inc.', f'## Roberto Resources Inc.\n{line}\n| Operating activities | 1 |')]
+        self.assertEqual([r['section_type'] for r in classify_chunks(chunks, 'interim_fs')],
+                         ['balance_sheet', 'cash_flow'])
+
+    def test_bracketed_row_labels_make_an_income_statement(self):
+        # 2912 Emerita: an untitled income statement under the company name.
+        from core.financial_sections import statement_from_table
+        rows = ['| Expenses | | |', '| Project evaluation expenses | 8 | 2,301,488 |',
+                '| (Loss) for the period before other items | | |', '| Interest income | | |',
+                '| (Loss) and comprehensive (loss) for the period | | |', '| (Loss) per share | | |',
+                '| Weighted average number of | | |']
+        self.assertEqual(statement_from_table('## Emerita Resources Corp.\n' + '\n'.join(rows)), 'income_statement')
 
     def test_bracketed_loss_is_an_income_statement(self):
         # 5511 Silvercorp, 1507 Scottie, 4211 Luca.

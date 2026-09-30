@@ -147,6 +147,13 @@ _KIND_AIF = re.compile(
 # duplicate annual statements (Almaden #270, Fury #3474). Catalogued as
 # 'other_financial', which is not in QUEUE_KINDS, so never queued by itself.
 _US_ANNUAL_FORM = re.compile(r'(?<![a-z0-9])(?:form\s*)?[24]0\s*-?\s*f(?![a-z0-9])', re.IGNORECASE)
+# A US domestic filer's 10-Q and 10-K are its statements and MD&A in one
+# document, and it posts nothing else: Perpetua's three 10-Qs (5313-5315)
+# were catalogued as annual reports with a quarter. The 10-K is the annual
+# equivalent; Perpetua's glossy 'Annual Report to Security Holders' (5311)
+# wraps it and stays an annual_report.
+_US_10Q = re.compile(r'(?<![a-z0-9])(?:form\s*)?10\s*-?\s*q(?![a-z0-9])', re.IGNORECASE)
+_US_10K = re.compile(r'(?<![a-z0-9])(?:form\s*)?10\s*-?\s*k(?![a-z0-9])', re.IGNORECASE)
 # 'YE' is the filename shorthand for year-end: Kenorland's 'Kenorland-2023-YE-FS',
 # Troilus's 'FS-YE-2023', Apollo's 'MDA-YE-2025' were all catalogued as interims
 # with no quarter (2026-09-29).
@@ -824,6 +831,7 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     fn_kinds, text_kinds = _kinds(filename, in_filename=True), _kinds(text)
     has_fs, has_mda, has_ar, has_aif = (a or b for a, b in zip(fn_kinds, text_kinds))
     us_form = _hit(_US_ANNUAL_FORM, own, own_norm)
+    us_10q, us_10k = _hit(_US_10Q, own, own_norm), _hit(_US_10K, own, own_norm) and not has_ar
     if has_fs and has_mda:
         # Statements AND MD&A named between link and filename. The anchor's
         # own words decide when they name only one — Nuvau's 'Q3 – MD&A'
@@ -852,7 +860,7 @@ def classify_candidate(link_text: str, url: str, context: str = '',
         if (row_fs, row_mda) == fn_kinds[:2]:
             has_fs, has_mda = fn_kinds[:2]
             reasons.append(f"the filename and the row name the {'statements' if has_fs else 'MD&A'}")
-    names_kind = has_fs or has_mda or has_ar or has_aif or us_form
+    names_kind = has_fs or has_mda or has_ar or has_aif or us_form or us_10q or us_10k
 
     is_negative = (_hit(_NEGATIVE_HINT, own, own_norm) or bool(_RELEASE_PATH.search(path))
                    or (not names_kind and _hit(_RESULTS_RELEASE, own, own_norm)))
@@ -903,9 +911,11 @@ def classify_candidate(link_text: str, url: str, context: str = '',
         # Unknown; the safer default for a bare "Financial Statements" link on
         # a page that lists quarters is interim.
         is_annual = False
-    if us_form:
+    if us_form or us_10k:
         is_annual = True
         period['fiscal_quarter'] = 4
+    if us_10q:
+        is_annual = False
     if is_annual and quarter is None:
         period['fiscal_quarter'] = 4
 
@@ -923,6 +933,10 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     if us_form:
         kind = 'other_financial'
         reasons.append('US annual form (20-F / 40-F): catalogued, not queued')
+    elif us_10q or us_10k:
+        kind = 'interim_fs' if us_10q else 'annual_fs'
+        includes_mda = True
+        reasons.append(f"US form {'10-Q' if us_10q else '10-K'}: statements and MD&A in one document")
     elif has_fs and has_mda:
         kind = 'annual_fs' if is_annual else 'interim_fs'
         includes_mda = True
