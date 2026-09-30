@@ -1584,7 +1584,7 @@ export default function CompanyDetailClient({
                   USD (backfill_market_cap) and carries its own prefix. A grid
                   on small screens, a divided row from lg up (HeaderStat owns
                   the dividers). */}
-              <dl className="mt-6 pt-5 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 lg:flex lg:flex-wrap lg:gap-0">
+              <div className="mt-6 pt-5 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 lg:flex lg:flex-wrap lg:gap-0">
                 <HeaderStat
                   label="Price"
                   loading={stockLoading}
@@ -1651,7 +1651,7 @@ export default function CompanyDetailClient({
                   companyId={companyId}
                   onOpen={() => setActiveTab("insiders")}
                 />
-              </dl>
+              </div>
             </div>
           </section>
 

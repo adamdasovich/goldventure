@@ -7,6 +7,10 @@ import type { ReactNode } from "react";
  *
  * The strip is a grid on small screens and a divided flex row from lg up;
  * the horizontal padding and left border only apply in the row layout.
+ *
+ * Markup is spans, not <dl>/<dt>/<dd>: the clickable variant wraps the whole
+ * entry in a <button>, whose content must be phrasing content, and a button
+ * cannot sit between a <dl> and its <dt> either. Each span is display:block.
  */
 export default function HeaderStat({
   label,
@@ -30,11 +34,11 @@ export default function HeaderStat({
   const empty = value === null || value === undefined || value === "";
   const body = (
     <>
-      <dt className="text-[11px] font-medium uppercase tracking-wider text-slate-500 mb-0.5 whitespace-nowrap">
+      <span className="block text-[11px] font-medium uppercase tracking-wider text-slate-500 mb-0.5 whitespace-nowrap transition-colors group-hover:text-gold-400">
         {label}
-      </dt>
-      <dd
-        className={`text-lg font-semibold leading-tight tabular-nums ${
+      </span>
+      <span
+        className={`block text-lg font-semibold leading-tight tabular-nums ${
           loading
             ? "text-slate-500 animate-pulse"
             : empty
@@ -43,9 +47,11 @@ export default function HeaderStat({
         }`}
       >
         {loading ? "---" : empty ? "N/A" : value}
-      </dd>
+      </span>
       {sub && !loading && (
-        <dd className="text-xs text-slate-500 mt-0.5 leading-snug">{sub}</dd>
+        <span className="block text-xs text-slate-500 mt-0.5 leading-snug">
+          {sub}
+        </span>
       )}
     </>
   );
@@ -59,11 +65,9 @@ export default function HeaderStat({
           type="button"
           onClick={onClick}
           title={title}
-          className="block w-full text-left rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 group"
+          className="group block w-full text-left rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
         >
-          <div className="group-hover:[&>dt]:text-gold-400 transition-colors">
-            {body}
-          </div>
+          {body}
         </button>
       </div>
     );
