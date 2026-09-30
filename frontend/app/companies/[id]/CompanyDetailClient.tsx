@@ -52,6 +52,9 @@ interface StockQuote {
   change: number;
   change_percent: number;
   volume: number;
+  /** Null unless the quote came from Yahoo; the other sources don't carry it. */
+  week_52_high: number | null;
+  week_52_low: number | null;
   date: string;
   source: string;
   cached: boolean;
@@ -863,7 +866,6 @@ export default function CompanyDetailClient({
 
   return (
     <div className="min-h-screen">
-
       {/* Navigation */}
       <SiteHeader
         active="/companies"
@@ -1234,7 +1236,6 @@ export default function CompanyDetailClient({
         </div>
       ) : company ? (
         <>
-
           {/* Company Header */}
           <section className="relative py-12 px-4 sm:px-6 lg:px-8 bg-gradient-slate">
             <div className="max-w-7xl mx-auto">
@@ -1652,10 +1653,31 @@ export default function CompanyDetailClient({
                 </Card>
                 <Card variant="glass-card">
                   <CardContent className="py-4">
-                    <div className="text-sm text-slate-400 mb-1">Status</div>
-                    <div className="text-2xl font-bold text-green-400">
-                      Active
+                    <div className="text-sm text-slate-400 mb-1">
+                      52-Week Range
                     </div>
+                    {stockLoading ? (
+                      <div className="text-2xl font-bold text-slate-500 animate-pulse">
+                        ---
+                      </div>
+                    ) : stockQuote?.week_52_low != null &&
+                      stockQuote?.week_52_high != null ? (
+                      // text-xl, not 2xl: two prices plus a dash overrun a
+                      // fifth of the row at md width. Breaks only at the dash.
+                      <div className="text-xl font-bold text-white">
+                        <span className="whitespace-nowrap">
+                          {`$${stockQuote.week_52_low.toFixed(3)}`}
+                        </span>
+                        <span className="text-slate-500 mx-1">–</span>
+                        <span className="whitespace-nowrap">
+                          {`$${stockQuote.week_52_high.toFixed(3)}`}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-2xl font-bold text-slate-500">
+                        N/A
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
                 {/* SEDI insider trades; the tile opens the Insiders tab. */}

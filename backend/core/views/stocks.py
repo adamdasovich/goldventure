@@ -125,8 +125,14 @@ def _normalize_exchange(exchange: str) -> tuple:
     return suffix, code
 
 
-def _build_quote_response(company, price, change, change_pct, volume, date_str, source, cache_ttl=300):
-    """Build, cache, and return a stock quote response."""
+def _build_quote_response(company, price, change, change_pct, volume, date_str, source, cache_ttl=300,
+                          week_52_high=None, week_52_low=None):
+    """Build, cache, and return a stock quote response.
+
+    The 52-week range comes only from Yahoo; the other sources leave it null
+    rather than approximating it from stored history, which for many
+    companies covers less than a year.
+    """
     response_data = {
         'ticker': company.ticker_symbol,
         'exchange': company.exchange,
@@ -134,6 +140,8 @@ def _build_quote_response(company, price, change, change_pct, volume, date_str, 
         'change': change,
         'change_percent': change_pct,
         'volume': volume,
+        'week_52_high': week_52_high,
+        'week_52_low': week_52_low,
         'date': date_str,
         'source': source,
         'cached': False,
@@ -285,13 +293,25 @@ def _get_yahoo_finance_quote(ticker_symbol: str) -> dict:
         if not price or price <= 0:
             return {'error': f'No price data for {ticker_symbol}'}
 
-        previous_close = meta.get('chartPreviousClose', price)
-        change = price - previous_close if previous_close else 0
-        change_percent = (change / previous_close * 100) if previous_close else 0
+        # `chartPreviousClose` is the close before the requested range, so with
+        # range=5d it is a week old and the "daily" change came out as a 5-day
+        # move (BAY showed -7.14% on a flat day). Yahoo reports the session's
+        # own change in `fulldayChange` / `regularMarketChangePercent`; the
+        # previous close is derived from those so all three agree.
+        change = meta.get('fulldayChange')
+        change_percent = meta.get('regularMarketChangePercent')
+        if change is None or change_percent is None:
+            previous_close = meta.get('chartPreviousClose', price)
+            change = price - previous_close if previous_close else 0
+            change_percent = (change / previous_close * 100) if previous_close else 0
+        else:
+            previous_close = price - change
 
         volume = meta.get('regularMarketVolume', 0)
         day_high = meta.get('regularMarketDayHigh', price)
         day_low = meta.get('regularMarketDayLow', price)
+        week_52_high = meta.get('fiftyTwoWeekHigh')
+        week_52_low = meta.get('fiftyTwoWeekLow')
 
         return {
             'price': round(float(price), 4),
@@ -301,6 +321,8 @@ def _get_yahoo_finance_quote(ticker_symbol: str) -> dict:
             'volume': int(volume) if volume else 0,
             'day_high': round(float(day_high), 4),
             'day_low': round(float(day_low), 4),
+            'week_52_high': round(float(week_52_high), 4) if week_52_high else None,
+            'week_52_low': round(float(week_52_low), 4) if week_52_low else None,
             'source': 'yahoo_finance'
         }
     except requests.RequestException as e:
@@ -346,7 +368,9 @@ def stock_quote(request, company_id):
     result = _get_yahoo_finance_quote(api_ticker)
     if 'error' not in result and result.get('price', 0) > 0:
         return _build_quote_response(company, result['price'], result['change'],
-                                     result['change_percent'], result['volume'], str(today), 'yahoo_finance')
+                                     result['change_percent'], result['volume'], str(today), 'yahoo_finance',
+                                     week_52_high=result.get('week_52_high'),
+                                     week_52_low=result.get('week_52_low'))
 
     # 2. StockWatch (Canadian stocks only)
     if exchange_code in ('CSE', 'TSXV', 'TSX'):
