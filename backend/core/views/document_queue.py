@@ -222,6 +222,14 @@ class DocumentQueueViewSet(viewsets.ViewSet):
 
         try:
             with transaction.atomic():
+                # The row locked, then re-read: an approval of a held Jev pick
+                # (core/report_queue.py) locks the job it is about to close a
+                # flag on before its checks, so this waits for that approval
+                # to commit and then sees the flag linked below, and an
+                # approval that starts after this holds the lock sees the job
+                # cancelled and refuses it. Without the lock the two
+                # interleaved and a flag closed on a cancelled job for good.
+                job = DocumentProcessingJob.objects.select_for_update().get(pk=job.pk)
                 # Conditional update, not read-then-save. The GPU worker claims
                 # jobs with "WHERE status='pending' ... FOR UPDATE SKIP LOCKED",
                 # so between the check above and a plain save() the worker can

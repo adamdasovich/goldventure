@@ -302,16 +302,20 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     # Where release_type came from, and Jev's own answer whatever was stored
     # (core/release_type_decisions.py). '' / null on rows stored before
     # 2026-09-29 or while Jev was unavailable, so a replay or backfill can
-    # target exactly the rows no model has seen.
+    # target exactly the rows no model has seen. 'manual' is a hand edit in
+    # the admin: no backfill, catch-up or keyword command ever touches it
+    # (code review 3, B8).
     RELEASE_TYPE_SOURCES = [
         ('jev', 'Jev'),
         ('keywords', 'Keywords'),
         ('crawler', 'Crawler'),
+        ('manual', 'Manual'),
     ]
     release_type_source = models.CharField(
         max_length=10, choices=RELEASE_TYPE_SOURCES, blank=True, default='',
         help_text="What set release_type: Jev at or above the confidence gate, the keyword "
-                  "classifier, or the crawler's own type; '' before 2026-09-29",
+                  "classifier, the crawler's own type, or a hand edit in the admin (never "
+                  "overwritten); '' before 2026-09-29",
     )
     jev_release_type = models.CharField(
         max_length=30, blank=True, default='',
@@ -963,6 +967,10 @@ class NewsReportFlag(models.Model):
         # approval rather than queued (core/report_queue.py). The hunt never
         # revisits a flag in this state.
         ('awaiting_approval', "Jev's pick awaiting approval"),
+        # Approved by a superuser; the next nightly hunt queues it at its
+        # start so the job rides the night's droplet (approve_pick without
+        # process_now). Never re-hunted either.
+        ('approved', 'Approved, queued for the next nightly batch'),
         ('not_found', 'Searched, nothing found yet'),
         ('exhausted', 'Filing window closed without finding a report'),
         ('not_expected', 'Release does not imply a filed report'),

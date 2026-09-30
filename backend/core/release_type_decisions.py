@@ -236,17 +236,29 @@ def assess(title: str, company_name: str = '', body: str = '') -> Optional[Relea
     open or the call failed; the caller then keeps the keyword type and runs
     the financing flag on keywords alone, both exactly as before.
     """
+    return assess_counted(title, company_name, body)[0]
+
+
+def assess_counted(title: str, company_name: str = '',
+                   body: str = '') -> tuple[Optional[ReleaseAssessment], bool]:
+    """
+    assess() plus whether a call went to Jev at all: (assessment, called).
+
+    A blank title, Jev disabled or an open breaker make no call, so the
+    JevBudget of a scrape task must not count them; a call that failed was
+    still made and still cost its time (code review 3, S6).
+    """
     if not (title or '').strip() or not jev.is_enabled() or jev.breaker_open():
-        return None
+        return None, False
     try:
         qs = combined_questions()
     except ImportError as exc:
         jev.logger.warning("Jev unavailable: %s", exc)
-        return None
+        return None, False
     response = jev.ask(financing_decisions.build_state(title, body, company_name), qs,
                        purpose='release_type')
     if response is None:
-        return None
+        return None, True
     assessment = ReleaseAssessment(
         model=str(getattr(response, 'model', '') or ''),
         input_tokens=int(getattr(getattr(response, 'usage', None), 'input_tokens', 0) or 0),
@@ -256,7 +268,7 @@ def assess(title: str, company_name: str = '', body: str = '') -> Optional[Relea
     if part is not None:
         (assessment.release_type, assessment.confidence,
          assessment.probabilities, assessment.reports_result) = part
-    return assessment
+    return assessment, True
 
 
 def thresholds() -> tuple[float, float]:
@@ -279,6 +291,11 @@ class JevBudget:
     type with a blank release_type_source, and the nightly catch-up
     (jev_release_type_catchup_task) asks about it later. The daily scrape
     creates a handful of releases per company and never reaches the cap.
+
+    Only calls that were made count: allow() checks, charge() counts. The
+    first version counted every allow(), so an onboarding run with Jev off
+    or its breaker open "spent" 150 calls having made none, logged so, and
+    kept later releases from Jev once it answered again (code review 3, S6).
     """
 
     def __init__(self, max_calls: Optional[int] = None, max_seconds: Optional[float] = None):
@@ -290,9 +307,19 @@ class JevBudget:
         self.calls = 0
         self._t0 = time.monotonic()
         self.exhausted_logged = False
+        self.unavailable_logged = False
 
     def allow(self) -> bool:
-        """True, and one call counted, while both the count and the clock allow."""
+        """
+        True while Jev can be asked and both the count and the clock allow.
+        Counts nothing; the caller charge()s once a call was really made.
+        """
+        if not jev.is_enabled() or jev.breaker_open():
+            if not self.unavailable_logged:
+                logger.info("Release-type Jev unavailable (disabled, or its breaker is open) after "
+                            "%d calls; releases keep their keyword type with a blank source", self.calls)
+                self.unavailable_logged = True
+            return False
         if self.calls >= self.max_calls or time.monotonic() - self._t0 >= self.max_seconds:
             if not self.exhausted_logged:
                 logger.info("Release-type Jev budget spent (%d calls, %.0fs); later releases "
@@ -300,8 +327,11 @@ class JevBudget:
                             self.calls, time.monotonic() - self._t0)
                 self.exhausted_logged = True
             return False
-        self.calls += 1
         return True
+
+    def charge(self) -> None:
+        """Count one call that went to Jev, answered or not."""
+        self.calls += 1
 
 
 def derive_is_material(release_type: str, reports_result: Optional[float]) -> bool:
@@ -372,7 +402,8 @@ def release_fields(assessment: Optional[ReleaseAssessment], decision: ReleaseTyp
 
 def classify_created_release(release, company_name: str, keyword_type: str,
                              crawler_type: Optional[str] = None,
-                             ask_jev: bool = True) -> Optional[ReleaseAssessment]:
+                             ask_jev: bool = True,
+                             budget: Optional[JevBudget] = None) -> Optional[ReleaseAssessment]:
     """
     Ask Jev about a release the scrape has just created, write the decided
     type, materiality and provenance onto the row, and return the assessment
@@ -381,9 +412,12 @@ def classify_created_release(release, company_name: str, keyword_type: str,
     re-asked, and a stored decision is never overwritten by a later scrape.
 
     ask_jev=False (the task's JevBudget is spent) stores the keyword decision
-    with a blank source, exactly as when Jev is unavailable.
+    with a blank source, exactly as when Jev is unavailable. `budget` is
+    charged one call only when one went to Jev.
     """
-    assessment = assess(release.title, company_name) if ask_jev else None
+    assessment, called = assess_counted(release.title, company_name) if ask_jev else (None, False)
+    if called and budget is not None:
+        budget.charge()
     decision = decide(assessment, keyword_type, crawler_type)
     changed = []
     for name, value in release_fields(assessment, decision).items():

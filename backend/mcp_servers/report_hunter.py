@@ -42,6 +42,10 @@ from urllib.parse import urljoin, urlparse, urlunparse
 import requests
 from bs4 import BeautifulSoup
 
+from core.project_linking import (
+    PROJECT_DESCRIPTOR, alias_spans, aliases_by_name, is_place_mention, project_word_ahead,
+)
+
 logger = logging.getLogger(__name__)
 
 # NI 43-101 s.4.2: the technical report must be filed within 45 days of first
@@ -386,14 +390,9 @@ _PROJECT_PREFIX = re.compile(r'^\s*\d+[\.\)]\s*')
 # Any run of commodity and deposit-style words before the project noun, not
 # just one: "Deloro Nickel-Cobalt Sulphide Project" kept 'deloro nickel-cobalt
 # sulphide', which no headline writes, so Canada Nickel's Deloro filing
-# matched no project and could not auto-queue.
-_PROJECT_DESCRIPTOR = (
-    r'(?:gold|silver|copper|zinc|lead|nickel|lithium|uranium|antimony|'
-    r'cobalt|graphite|moly(?:bdenum)?|rare\s+earths?|polymetallic|'
-    r'precious\s+metals?|base\s+metals?|tungsten|tin|tantalum|niobium|'
-    r'manganese|vanadium|platinum|palladium|pg[em]s?|iron|'
-    r'sulphide|sulfide|oxide|porphyry|tailings)'
-)
+# matched no project and could not auto-queue. The list is
+# core.project_linking's, which reads the same run forward from a mention.
+_PROJECT_DESCRIPTOR = PROJECT_DESCRIPTOR
 # The leading separator is required ('Jasmine' is not 'Jas' + 'mine') but the
 # ones between words are not: New Found Gold's row is 'Hammerdown GoldProject'.
 _PROJECT_SUFFIX = re.compile(
@@ -402,12 +401,9 @@ _PROJECT_SUFFIX = re.compile(
 )
 # The same run, read forward from a match in a headline: "PAK Lithium
 # Project", "Rowan Mine". A name followed by one of these is being used as a
-# project, not as a place.
-_PROJECT_WORD_AHEAD = re.compile(
-    r'[\s-]+(?:' + _PROJECT_DESCRIPTOR + r'[\s-]*)*?'
-    r'(?:project|property|mine|deposit|claims?|zone|goldfields?)s?(?![a-z0-9])',
-    re.IGNORECASE,
-)
+# project, not as a place. One pattern for names here and for aliases in
+# core.project_linking (review 3, S7).
+_PROJECT_WORD_AHEAD = project_word_ahead()
 # Qualifiers stored after the name: "Sherridon (Manitoba)", "Gabbs Project,
 # Nevada", "Wenot Gold Deposit, Omai Property", "Yellowknife City Gold
 # Project (Northbelt Property)". None of them appears in a headline that way.
@@ -478,14 +474,11 @@ def _is_place_mention(text: str, match) -> bool:
     'yellowknife' for "... the Crestaurum Deposit, Yellowknife, NWT", so each
     flag was scored against the wrong project's reports. A name followed by
     a project noun is a project whatever precedes it.
+
+    The rule itself is core.project_linking.is_place_mention, which aliases
+    go through too (review 3, S7).
     """
-    following = text[match.end():]
-    if _PROJECT_WORD_AHEAD.match(following):
-        return False
-    preceding = text[:match.start()]
-    if re.search(r'(?<![a-z0-9])in\s+$', preceding):
-        return True
-    return bool(re.search(r',\s*$', preceding) and re.match(r'\s*(?:,|$)', following))
+    return is_place_mention(text, match.span())
 
 
 def _identifying_key(normalized: str, company_collapsed: str) -> str:
@@ -536,13 +529,6 @@ def _match_project_name(title: str, project_names: List[str], company_name: str 
     title_folded = _fold(title)
     company_collapsed = _collapse(company_name)
     aliases = aliases or {}
-    if aliases:
-        # Aliases go through core.project_linking's rule 6, the one release
-        # linking uses (review finding 9): its generic and region words,
-        # three-character stems, the place check, and an alias inside the
-        # company's name counting only as "<alias> Project". This module's
-        # own alias rule could pick another project for the same headline.
-        from core.project_linking import alias_spans
 
     best, best_raw, best_len = '', '', 0
     for raw in project_names:
@@ -552,15 +538,33 @@ def _match_project_name(title: str, project_names: List[str], company_name: str 
         if canonical_key and _title_mentions(canonical_key, title_folded):
             found, length = normalized, len(normalized)
         else:
+            # Aliases go through core.project_linking's rule 6, the one
+            # release linking uses (review finding 9): its generic and region
+            # words, three-character stems, the place check, and an alias
+            # inside the company's name counting only as "<alias> Project".
+            # This module's own alias rule could pick another project for
+            # the same headline.
             for alias in aliases.get(raw, ()):
                 spans = alias_spans(alias, title, company_name)
                 span_len = max((end - start for start, end in spans), default=0)
-                if span_len > length:
-                    # The stored name is what the flag records, so an alias
-                    # match reports the project ("El Domo" -> 'curipamba'),
-                    # unless the name itself identifies nothing.
-                    found = normalized if canonical_key else normalize_project_name(alias)
-                    length = span_len
+                if span_len <= length:
+                    continue
+                # The stored name is what the flag records, so an alias
+                # match reports the project ("El Domo" -> 'curipamba'),
+                # unless the name itself identifies nothing. Then the alias
+                # stands in, and it goes through the same rule the name
+                # failed (review 3, AL1): 'Dakota Gold Property' at Dakota
+                # Gold Corp. would report 'dakota', which score_candidate
+                # then finds in every URL on dakotagoldcorp.com, and another
+                # project's report auto-queues on the strength of it.
+                if canonical_key:
+                    found = normalized
+                else:
+                    alias_key = normalize_project_name(alias)
+                    if not _identifying_key(alias_key, company_collapsed):
+                        continue
+                    found = alias_key
+                length = span_len
         if found and length > best_len:
             best, best_raw, best_len = found, raw, length
     return best, best_raw
@@ -596,7 +600,6 @@ def _stored_aliases(company_id, project_names: List[str]) -> Dict[str, tuple]:
     if company_id is None:
         return {}
     try:
-        from core.project_linking import aliases_by_name
         wanted = set(project_names)
         return {name: al for name, al in aliases_by_name(company_id).items() if name in wanted}
     except Exception:

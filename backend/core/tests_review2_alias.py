@@ -190,7 +190,8 @@ class AliasVariantTests(SimpleTestCase):
         # every "Keno Silver Project" headline.
         self.assertEqual(pl._alias_variants('Silver Project'), ())
         self.assertEqual(pl._alias_variants('Nevada Projects'), ())
-        self.assertEqual(pl._alias_variants('JD Project'), ())
+        # A one- or two-character stem keeps its whole phrase (review 3, B2).
+        self.assertEqual(pl._alias_variants('JD Project'), (('jd project', True),))
 
     def test_the_hunters_generic_words_are_generic_here(self):
         for word in ('Lead', 'Tin', 'Coal', 'Iron', 'Moly', 'Rare Earths', 'Critical Minerals',

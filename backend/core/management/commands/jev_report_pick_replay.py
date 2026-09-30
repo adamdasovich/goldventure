@@ -19,8 +19,11 @@ calibration). Otherwise Jev picks from the shortlist and the pick is put
 through core.report_decisions.decide(): the confidence threshold in
 settings.JEV and the hard size, vintage, filed-release evidence,
 document-kind, rejected-URL and held-for-size gates, then the existing-job
-checks the hunt applies before queueing (an older job, or for a Jev pick a
-job another flag already holds).
+checks the hunt applies before queueing (core.report_queue.inspect_pick: a
+failed or cancelled job, an older job, or for a Jev pick a job another flag
+already holds). A pick whose document is already on file, under its URL or
+a cache-buster variant of it, closes the flag on that job with no GPU run,
+and is printed and costed so.
 
 Sizes are the ones the last hunt stored. A pick with none is reported as
 'size unconfirmed' unless --head, which sends one HEAD (SSRF-checked, the
@@ -34,7 +37,7 @@ import json
 
 from django.core.management.base import BaseCommand, CommandError
 
-from core import jev, report_decisions
+from core import jev, report_decisions, report_queue
 from core.models import DocumentProcessingJob, NewsReportFlag, Project
 
 PRICE_PER_MTOK = 0.042
@@ -76,7 +79,6 @@ class Command(BaseCommand):
             pick_auto_queue_candidate, score_candidate,
         )
         from core.management.commands.report_hunt_backlog import GPU_HOURLY_USD, GPU_SECONDS_PER_REPORT
-        from core.tasks import _report_job_conflict
 
         if not opts['dry_run'] and not report_decisions.is_enabled():
             raise CommandError('Jev report pick is off (TYPESAFE_API_KEY missing, JEV_ENABLED=false '
@@ -113,9 +115,11 @@ class Command(BaseCommand):
                 row['outcome'] = 'not huntable'
                 continue
             # A document a superuser rejected for this flag at approval is
-            # never offered again, as in the hunt (report_queue.approval_rejections).
+            # never offered again, in any URL form, as in the hunt
+            # (report_queue.approval_rejections).
+            rejections = report_queue.approval_rejections(flag.candidates)
             ranked = sorted((score_candidate(_candidate_input(c), target) for c in flag.candidates or []
-                             if not c.get('approval_rejected')),
+                             if not report_queue.is_rejected(c, rejections)),
                             key=lambda c: c['score'], reverse=True)[:report_decisions.MAX_OPTIONS]
             row['candidates'] = [{'url': c['url'], 'size_mb': c.get('size_mb'), 'score': c['score']}
                                  for c in ranked]
@@ -156,36 +160,30 @@ class Command(BaseCommand):
                 row['outcome'] = f'jev: {decision.verdict}'
                 continue
             # The hunt's own last checks before a job is created, Jev's
-            # other-flag check included.
-            url = canonical_document_url(decision.candidate['url'])
-            job = DocumentProcessingJob.objects.filter(url=url).first()
-            conflict = ''
-            if job is not None:
-                conflict = (f'existing job {job.id} is failed' if job.status == 'failed'
-                            else _report_job_conflict(job, flag)
-                            or report_decisions.job_conflict(job, flag))
-                row['existing_job'] = f'{job.id} ({job.status})'
+            # other-flag check included, on the job found under the URL or
+            # a cache-buster variant of it (made before jobs were keyed
+            # canonically: 97 on 2026-09-28, 20 of them reports, Goldstrike's
+            # '?v=090508' among them). The hunt and approval both close the
+            # flag on such a job with no GPU run.
+            outcome = report_queue.inspect_pick(flag, decision.candidate, by_jev=True)
+            if outcome.job is not None:
+                row['existing_job'] = f'{outcome.job.id} ({outcome.job.status})'
+                if outcome.variant:
+                    row['variant_job'] = row['existing_job']
+            if outcome.conflict:
+                row['outcome'] = f'jev: not queued, {outcome.conflict}'
+            elif outcome.job is not None:
+                row['outcome'] = f'{would_queue}, closes on job {outcome.job.id} ({outcome.job.status})'
             else:
-                # A job stored under a cache-buster variant of this URL (made
-                # before jobs were keyed canonically: 97 on 2026-09-28, 20 of
-                # them reports, Goldstrike's '?v=090508' among them). The
-                # hunt's get_or_create looks up the canonical URL only, so it
-                # would miss this job and ingest the document a second time.
-                variant = next((j for j in DocumentProcessingJob.objects.filter(
-                    url__startswith=url.split('?', 1)[0]).order_by('id')
-                    if canonical_document_url(j.url) == url), None)
-                if variant is not None:
-                    row['variant_job'] = f'{variant.id} ({variant.status})'
-            row['outcome'] = f'jev: not queued, {conflict}' if conflict else would_queue
+                row['outcome'] = would_queue
 
-        on_file = {canonical_document_url(u) for u in DocumentProcessingJob.objects.exclude(
-            status__in=['failed', 'cancelled']).values_list('url', flat=True)}
-        queue_rows = [r for r in rows if r.get('outcome') == would_queue]
-        new_docs = sorted({canonical_document_url(r['url']) for r in queue_rows} - on_file)
-        # On file, but only under a variant URL: the hunt would run these again.
-        reingest = sorted({canonical_document_url(r['url']) for r in queue_rows
-                           if r.get('variant_job')} - set(new_docs))
-        gpu_hours = (len(new_docs) + len(reingest)) * GPU_SECONDS_PER_REPORT / 3600
+        queue_rows = [r for r in rows if r.get('outcome', '').startswith(would_queue)]
+        # Only a pick with no job costs GPU: one already on file closes the
+        # flag on that job.
+        new_docs = sorted({canonical_document_url(r['url']) for r in queue_rows
+                           if not r.get('existing_job')})
+        on_file_rows = sum(1 for r in queue_rows if r.get('existing_job'))
+        gpu_hours = len(new_docs) * GPU_SECONDS_PER_REPORT / 3600
         summary = {
             'flags': len(rows), 'jev_calls': calls, 'input_tokens': tokens,
             'jev_cost_usd': round(tokens / 1e6 * PRICE_PER_MTOK, 5),
@@ -194,7 +192,7 @@ class Command(BaseCommand):
                 / 1e6 * PRICE_PER_MTOK, 5),
             'threshold': report_decisions.min_confidence(),
             'would_queue_flags': len(queue_rows), 'new_documents': len(new_docs),
-            'reingest_documents': len(reingest),
+            'on_file_flags': on_file_rows,
             'gpu_hours': round(gpu_hours, 2), 'gpu_usd': round(gpu_hours * GPU_HOURLY_USD, 2),
             'outcomes': {},
         }
@@ -203,8 +201,7 @@ class Command(BaseCommand):
             summary['outcomes'][key] = summary['outcomes'].get(key, 0) + 1
 
         if opts['json']:
-            self.stdout.write(json.dumps({'summary': summary, 'rows': rows, 'new_documents': new_docs,
-                                          'reingest_documents': reingest},
+            self.stdout.write(json.dumps({'summary': summary, 'rows': rows, 'new_documents': new_docs},
                                          default=str, ensure_ascii=False))
             return
         self._print(rows, summary, new_docs, GPU_SECONDS_PER_REPORT, GPU_HOURLY_USD)
@@ -220,7 +217,9 @@ class Command(BaseCommand):
         for flag in qs:
             if not flag.candidates:
                 continue
-            if self._group(flag) == 'nightly' and not opts['include_found']:
+            # A flag holding a pick (awaiting approval, or approved and
+            # waiting for the nightly hunt) already has Jev's answer.
+            if self._group(flag) == 'held' or (self._group(flag) == 'nightly' and not opts['include_found']):
                 continue
             out.append(flag)
         return out
@@ -231,6 +230,8 @@ class Command(BaseCommand):
             return 'dismissed'
         if flag.status == 'reviewed_processed':
             return 'processed'
+        if flag.hunt_status in report_queue.HELD_STATUSES:
+            return 'held'
         if flag.hunt_status in ('exhausted', 'not_found', 'not_expected'):
             return flag.hunt_status
         return 'nightly'
@@ -259,24 +260,23 @@ class Command(BaseCommand):
                         w(f"      gates: {'; '.join(r['reasons'])}")
                 elif r.get('url'):
                     w(f"      regex pick: {r['url'][:130]}")
-                if r.get('existing_job'):
-                    w(f"      existing job {r['existing_job']}")
                 if r.get('variant_job'):
                     w(f"      job {r['variant_job']} holds this document under a cache-buster URL; "
-                      f"the hunt would not find it and would ingest the document again")
-                if r['outcome'].startswith('jev: not queued'):
+                      f"the flag closes on it with no GPU run")
+                elif r.get('existing_job'):
+                    w(f"      existing job {r['existing_job']}")
+                if r['outcome'].startswith('jev: not queued') or ', closes on job' in r['outcome']:
                     w(f"      {r['outcome']}")
         w(f"\nJev: {summary['jev_calls']} call(s), {summary['input_tokens']:,} input tokens, "
           f"${summary['jev_cost_usd']:.4f}; threshold {summary['threshold']:.2f}")
         if summary['est_cost_if_all_asked_usd']:
             w(f"Not asked: ~${summary['est_cost_if_all_asked_usd']:.4f} to ask them all")
-        runs = len(new_docs) + summary['reingest_documents']
         w((f"Would hold {summary['would_queue_flags']} flag(s) for approval; approving them all would queue "
            if self.awaiting else f"Would queue {summary['would_queue_flags']} flag(s), ")
           + f"{len(new_docs)} document(s) not on file"
-          + (f" plus {summary['reingest_documents']} on file only under a variant URL (ingested again)"
-             if summary['reingest_documents'] else '')
-          + f": ~{runs} x {gpu_seconds}s = {summary['gpu_hours']:.2f} GPU-hours "
+          + (f" and close {summary['on_file_flags']} flag(s) on a job already on file (no GPU run)"
+             if summary['on_file_flags'] else '')
+          + f": ~{len(new_docs)} x {gpu_seconds}s = {summary['gpu_hours']:.2f} GPU-hours "
           f"(${summary['gpu_usd']:.2f} at ${gpu_hourly}/h; the droplet bills by the hour, so a "
           f"night with any job costs at least ${gpu_hourly:.2f})")
         w('Nothing was queued. Dismissed and exhausted flags are not revisited by the nightly hunt; '

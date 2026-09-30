@@ -52,6 +52,10 @@ interface HuntCandidate {
   jev_gates_passed?: string[];
   jev_existing_job?: number;
   approval_rejected?: boolean;
+  // Written by approve_pick(): the pick then waits, jev_verdict 'approved',
+  // for the 04:00 ET hunt to queue it on the nightly droplet.
+  approved_by?: string;
+  approved_at?: string;
 }
 
 // The fields this page reads from GET /news-flags-reports/?status=pending.
@@ -65,6 +69,7 @@ interface PendingReportFlag {
   hunt_status: string;
   last_hunt_at: string | null;
   review_notes: string;
+  report_url: string;
   candidates: HuntCandidate[];
 }
 
@@ -72,6 +77,29 @@ interface JevPickRow {
   flag: PendingReportFlag;
   pick: HuntCandidate;
   rank: number;
+}
+
+// A DateField arrives as 'YYYY-MM-DD'. new Date() reads that as UTC midnight,
+// which is the previous evening in Toronto, so the date showed one day early
+// (2026-01-01 as 12/31/2025). Built from its parts it is local midnight. A
+// full timestamp keeps its zone and goes through new Date() unchanged.
+function formatDateOnly(s: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  const date = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    : new Date(s);
+  return date.toLocaleDateString();
+}
+
+// A candidate no longer on offer: rejected at approval (approval_rejected,
+// verdict 'rejected by <user>'), superseded by a manual submit, or expired.
+// reject_pick() leaves jev_pick on the entry it marks, so without this the
+// document a superuser just turned down came straight back as a held pick.
+function isRetired(c: HuntCandidate): boolean {
+  return (
+    !!c.approval_rejected ||
+    /^(rejected|superseded|expired)\b/.test(c.jev_verdict || "")
+  );
 }
 
 // Since 2026-09-29 a pick only Jev made (no candidate passed the regex gates)
@@ -82,7 +110,8 @@ function awaitingRows(flags: PendingReportFlag[]): JevPickRow[] {
     if (flag.hunt_status !== "awaiting_approval") continue;
     const candidates = flag.candidates || [];
     const index = candidates.findIndex(
-      (c) => c.jev_pick && c.jev_verdict === "awaiting approval",
+      (c) =>
+        c.jev_pick && c.jev_verdict === "awaiting approval" && !isRetired(c),
     );
     if (index >= 0)
       rows.push({
@@ -90,6 +119,30 @@ function awaitingRows(flags: PendingReportFlag[]): JevPickRow[] {
         pick: candidates[index],
         rank: candidates[index].jev_rank ?? index + 1,
       });
+  }
+  return rows;
+}
+
+// Picks a superuser approved without "Process now": the flag sits in
+// 'approved' until the 04:00 ET hunt queues it on the nightly droplet. A flag
+// whose shortlist lost the marked entry is still listed, on its report_url,
+// so the approval can be withdrawn from here.
+function approvedRows(flags: PendingReportFlag[]): JevPickRow[] {
+  const rows: JevPickRow[] = [];
+  for (const flag of flags) {
+    if (flag.hunt_status !== "approved") continue;
+    const candidates = flag.candidates || [];
+    const index = candidates.findIndex(
+      (c) => c.jev_pick && c.jev_verdict === "approved" && !isRetired(c),
+    );
+    if (index >= 0)
+      rows.push({
+        flag,
+        pick: candidates[index],
+        rank: candidates[index].jev_rank ?? index + 1,
+      });
+    else if (flag.report_url)
+      rows.push({ flag, pick: { url: flag.report_url }, rank: 0 });
   }
   return rows;
 }
@@ -102,24 +155,36 @@ function without<T>(record: Record<number, T>, key: number): Record<number, T> {
   return next;
 }
 
-// A document a superuser rejected at approval stays on the stored shortlist,
-// marked, so the hunt never offers it again; it is not one of the options.
-function offeredCount(candidates: HuntCandidate[]): number {
-  return candidates.filter((c) => !c.approval_rejected).length;
+// The options Jev chose among. A document a superuser rejected at approval
+// stays on the stored shortlist, marked, so the hunt never offers it again;
+// it is not one of them. The entry being shown always counts, so the total
+// can never read below its rank.
+function offeredCount(
+  candidates: HuntCandidate[],
+  pick: HuntCandidate,
+): number {
+  return candidates.filter((c) => c === pick || !c.approval_rejected).length;
 }
 
 // Flags left 'found' whose shortlist carries a Jev pick: it chose a document
 // but a gate, the confidence threshold or an existing-job check held it back.
 // Elemes #117 (0.98, held only by the held-for-size gate) is the kind of row
 // this exists for; until now the pick was visible only through the API.
+// Flags awaiting approval or approved have their own sections above.
 function jevPickRows(flags: PendingReportFlag[]): JevPickRow[] {
   const rows: JevPickRow[] = [];
   for (const flag of flags) {
     if (flag.hunt_status !== "found") continue;
     const candidates = flag.candidates || [];
-    const index = candidates.findIndex((c) => c.jev_pick);
+    const index = candidates.findIndex((c) => c.jev_pick && !isRetired(c));
     if (index >= 0)
-      rows.push({ flag, pick: candidates[index], rank: index + 1 });
+      rows.push({
+        flag,
+        pick: candidates[index],
+        // Its place among the offered entries: rejected ones before it, if
+        // any, do not count.
+        rank: offeredCount(candidates.slice(0, index + 1), candidates[index]),
+      });
   }
   return rows;
 }
@@ -142,6 +207,38 @@ function splitVerdict(verdict: string | undefined): {
   return at < 0
     ? { kind: verdict, reason: "" }
     : { kind: verdict.slice(0, at), reason: verdict.slice(at + 2) };
+}
+
+// "approve" and "process-now" both POST approve-pick, with process_now false
+// or true; "reject" POSTs reject-pick.
+type PickAction = "approve" | "process-now" | "reject";
+
+// What the response says happened, told from its fields rather than from the
+// button pressed: approve-pick answers 200 with hunt_status 'approved' when
+// the pick is deferred to tonight's hunt, and 201 with the job when it was
+// queued now, or closed on the job already holding the document.
+function approvalNotice(
+  flagId: number,
+  action: PickAction,
+  status: number,
+  data: {
+    hunt_status?: string;
+    processing_job_id?: number;
+    job_status?: string;
+    job_created?: boolean;
+  },
+): string {
+  if (action === "reject")
+    return `Flag #${flagId}: pick rejected; the flag is back in review.`;
+  if (data.processing_job_id) {
+    const job = `job #${data.processing_job_id} (${data.job_status || "pending"})`;
+    return data.job_created === false
+      ? `Flag #${flagId}: pick approved and closed on ${job}, which already holds the document; nothing new was queued.`
+      : `Flag #${flagId}: pick queued now as ${job}; a GPU droplet starts for it within a minute.`;
+  }
+  if (status === 200 || data.hunt_status === "approved")
+    return `Flag #${flagId}: pick approved; it is queued with tonight's 04:00 ET hunt, not processed now.`;
+  return `Flag #${flagId}: pick approved.`;
 }
 
 const SOURCE_TABS: { value: string; label: string; hint: string }[] = [
@@ -216,9 +313,10 @@ export default function DocumentQueuePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [jevPicks, setJevPicks] = useState<JevPickRow[]>([]);
   const [awaiting, setAwaiting] = useState<JevPickRow[]>([]);
-  // Per-row state for Approve / Reject: which request is in flight, and the
-  // error the endpoint returned, shown on that row.
-  const [pickBusy, setPickBusy] = useState<Record<number, string>>({});
+  const [approved, setApproved] = useState<JevPickRow[]>([]);
+  // Per-row state for Approve / Process now / Reject: which request is in
+  // flight, and the error the endpoint returned, shown on that row.
+  const [pickBusy, setPickBusy] = useState<Record<number, PickAction>>({});
   const [pickErrors, setPickErrors] = useState<Record<number, string>>({});
   const [rejectTarget, setRejectTarget] = useState<JevPickRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -267,6 +365,7 @@ export default function DocumentQueuePage() {
         Array.isArray(flags) && showJevPicks ? jevPickRows(flags) : [],
       );
       setAwaiting(Array.isArray(flags) ? awaitingRows(flags) : []);
+      setApproved(Array.isArray(flags) ? approvedRows(flags) : []);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -314,20 +413,26 @@ export default function DocumentQueuePage() {
     }
   };
 
-  // POST approve-pick / reject-pick on a flag awaiting approval. On success
-  // the page reloads (an approved pick becomes a pending job below); on
-  // failure the endpoint's reason stays on the row, and the page still
-  // reloads so the flag's notes show what was recorded.
+  // POST approve-pick / reject-pick on a flag awaiting approval (reject also
+  // withdraws an approval). Approve alone answers 200 and the pick waits for
+  // tonight's hunt; with process_now it answers 201 and the job is pending
+  // below, or the flag closes on the job already holding the document. On
+  // success the page reloads; on failure the endpoint's reason stays on the
+  // row, and the page still reloads so the flag's notes show what was
+  // recorded.
   const pickAction = async (
     flagId: number,
-    action: "approve-pick" | "reject-pick",
-    body: Record<string, string> = {},
+    action: PickAction,
+    body: Record<string, string | boolean> = {},
   ): Promise<boolean> => {
+    const endpoint = action === "reject" ? "reject-pick" : "approve-pick";
+    if (endpoint === "approve-pick")
+      body = { ...body, process_now: action === "process-now" };
     setPickBusy((b) => ({ ...b, [flagId]: action }));
     setPickErrors((errs) => without(errs, flagId));
     try {
       const res = await fetch(
-        `${apiBase}/news-flags-reports/${flagId}/${action}/`,
+        `${apiBase}/news-flags-reports/${flagId}/${endpoint}/`,
         {
           method: "POST",
           headers: { ...authHeader(), "Content-Type": "application/json" },
@@ -345,15 +450,7 @@ export default function DocumentQueuePage() {
         fetchJobs();
         return false;
       }
-      setNotice(
-        action === "approve-pick"
-          ? `Flag #${flagId}: pick approved${
-              data.processing_job_id
-                ? `, job #${data.processing_job_id} (${data.job_status})`
-                : ""
-            }.`
-          : `Flag #${flagId}: pick rejected; the flag is back in review.`,
-      );
+      setNotice(approvalNotice(flagId, action, res.status, data));
       fetchJobs();
       return true;
     } catch (e: unknown) {
@@ -369,7 +466,7 @@ export default function DocumentQueuePage() {
 
   const confirmReject = async () => {
     if (!rejectTarget) return;
-    const ok = await pickAction(rejectTarget.flag.id, "reject-pick", {
+    const ok = await pickAction(rejectTarget.flag.id, "reject", {
       reason: rejectReason,
     });
     if (ok) {
@@ -485,9 +582,10 @@ export default function DocumentQueuePage() {
           <p className="text-xs text-slate-500 mb-3 max-w-3xl">
             No candidate passed the regex gates, so Jev chose the document and
             the pick cleared every gate. It is not queued until you approve it.
-            Approve queues it for the GPU (or closes the flag on the job already
-            holding it); Reject returns the flag to review, and that file is
-            never proposed for this flag again.
+            Approve holds it for tonight&apos;s hunt; Process now queues it for
+            the GPU at once (either closes the flag on the job already holding
+            it); Reject returns the flag to review, and that file is never
+            proposed for this flag again.
           </p>
           <div className="space-y-3">
             {awaiting.map((row) => {
@@ -510,7 +608,7 @@ export default function DocumentQueuePage() {
                         </span>
                         {flag.news_date && (
                           <span className="text-xs text-slate-500">
-                            {new Date(flag.news_date).toLocaleDateString()}
+                            {formatDateOnly(flag.news_date)}
                           </span>
                         )}
                       </div>
@@ -523,26 +621,44 @@ export default function DocumentQueuePage() {
                         {flag.news_title}
                       </a>
                     </div>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={!!busy}
-                        onClick={() => pickAction(flag.id, "approve-pick")}
-                      >
-                        {busy === "approve-pick" ? "Approving..." : "Approve"}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={!!busy}
-                        onClick={() => {
-                          setRejectTarget(row);
-                          setRejectReason("");
-                        }}
-                      >
-                        Reject
-                      </Button>
+                    <div className="flex flex-col items-end gap-1">
+                      <div className="flex gap-2">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={!!busy}
+                          onClick={() => pickAction(flag.id, "approve")}
+                        >
+                          {busy === "approve" ? "Approving..." : "Approve"}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!!busy}
+                          onClick={() => pickAction(flag.id, "process-now")}
+                        >
+                          {busy === "process-now"
+                            ? "Queueing..."
+                            : "Process now"}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!!busy}
+                          onClick={() => {
+                            setRejectTarget(row);
+                            setRejectReason("");
+                          }}
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                      <p className="text-xs text-slate-500 max-w-sm text-right">
+                        Approve queues it with tonight&apos;s 04:00 ET hunt so
+                        it rides the nightly GPU droplet. Process now starts a
+                        droplet for it right away (about $1.57 per hour, minimum
+                        one hour).
+                      </p>
                     </div>
                   </div>
                   <div className="bg-slate-900/50 border border-slate-700 rounded p-3 mt-3">
@@ -557,7 +673,8 @@ export default function DocumentQueuePage() {
                       )}
                       <span className="text-xs text-slate-500">
                         candidate {rank} of{" "}
-                        {pick.jev_options ?? offeredCount(flag.candidates)}
+                        {pick.jev_options ??
+                          offeredCount(flag.candidates || [], pick)}
                       </span>
                       {pick.size_mb ? (
                         <span className="text-xs text-slate-500">
@@ -606,6 +723,123 @@ export default function DocumentQueuePage() {
         </section>
       )}
 
+      {!loading && !error && approved.length > 0 && (
+        <section className="mb-8">
+          <h2 className="text-lg font-semibold text-slate-100 mb-1">
+            Approved, queued for tonight&apos;s hunt ({approved.length})
+          </h2>
+          <p className="text-xs text-slate-500 mb-3 max-w-3xl">
+            The 04:00 ET hunt queues these on the nightly GPU droplet. Process
+            now starts a droplet for one right away (about $1.57 per hour,
+            minimum one hour); Reject withdraws the approval and returns the
+            flag to review, and that file is never proposed for it again.
+          </p>
+          <div className="space-y-3">
+            {approved.map((row) => {
+              const { flag, pick } = row;
+              const busy = pickBusy[flag.id];
+              const rowError = pickErrors[flag.id];
+              return (
+                <div
+                  key={flag.id}
+                  className="bg-slate-800/50 border border-emerald-500/40 rounded-lg p-4"
+                >
+                  <div className="flex items-start justify-between gap-4 flex-wrap">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-3 flex-wrap mb-1">
+                        <span className="text-slate-100 font-semibold">
+                          {flag.company_name}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          Flag #{flag.id}
+                        </span>
+                        {flag.news_date && (
+                          <span className="text-xs text-slate-500">
+                            {formatDateOnly(flag.news_date)}
+                          </span>
+                        )}
+                      </div>
+                      <a
+                        href={flag.news_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block text-sm text-slate-300 hover:text-slate-100 break-words"
+                      >
+                        {flag.news_title}
+                      </a>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={!!busy}
+                        onClick={() => pickAction(flag.id, "process-now")}
+                      >
+                        {busy === "process-now" ? "Queueing..." : "Process now"}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!!busy}
+                        onClick={() => {
+                          setRejectTarget(row);
+                          setRejectReason("");
+                        }}
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/50 border border-slate-700 rounded p-3 mt-3">
+                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                      <span className="px-2 py-0.5 rounded text-xs bg-emerald-500/20 text-emerald-300">
+                        approved
+                      </span>
+                      {pick.approved_by && (
+                        <span className="text-xs text-slate-400">
+                          by {pick.approved_by}
+                          {pick.approved_at
+                            ? ` on ${new Date(pick.approved_at).toLocaleString()}`
+                            : ""}
+                        </span>
+                      )}
+                      {typeof pick.jev_confidence === "number" && (
+                        <span className="text-xs text-slate-300">
+                          confidence {pick.jev_confidence.toFixed(2)}
+                        </span>
+                      )}
+                      {pick.size_mb ? (
+                        <span className="text-xs text-slate-500">
+                          {pick.size_mb.toFixed(1)} MB
+                        </span>
+                      ) : null}
+                      {pick.jev_existing_job ? (
+                        <span className="text-xs text-slate-500">
+                          on file as job #{pick.jev_existing_job}
+                        </span>
+                      ) : null}
+                    </div>
+                    <a
+                      href={pick.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-gold-400 hover:text-gold-300 break-all"
+                    >
+                      {fileName(pick.url)}
+                    </a>
+                  </div>
+                  {rowError && (
+                    <p className="text-sm text-red-400 mt-2 break-words">
+                      {rowError}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {!loading && !error && showJevPicks && jevPicks.length > 0 && (
         <section className="mb-8">
           <h2 className="text-lg font-semibold text-slate-100 mb-1">
@@ -641,7 +875,7 @@ export default function DocumentQueuePage() {
                     </span>
                     {flag.news_date && (
                       <span className="text-xs text-slate-500">
-                        {new Date(flag.news_date).toLocaleDateString()}
+                        {formatDateOnly(flag.news_date)}
                       </span>
                     )}
                   </div>
@@ -664,7 +898,8 @@ export default function DocumentQueuePage() {
                         </span>
                       )}
                       <span className="text-xs text-slate-500">
-                        candidate {rank} of {offeredCount(flag.candidates)}
+                        candidate {rank} of{" "}
+                        {offeredCount(flag.candidates || [], pick)}
                       </span>
                       {pick.size_mb ? (
                         <span className="text-xs text-slate-500">
@@ -782,10 +1017,7 @@ export default function DocumentQueuePage() {
                     )}
                     {job.source_flag.news_date && (
                       <span>
-                        Announced:{" "}
-                        {new Date(
-                          job.source_flag.news_date,
-                        ).toLocaleDateString()}
+                        Announced: {formatDateOnly(job.source_flag.news_date)}
                       </span>
                     )}
                   </div>
@@ -895,6 +1127,9 @@ export default function DocumentQueuePage() {
               {fileName(rejectTarget.pick.url)}
             </p>
             <p className="text-sm text-amber-300 mb-4">
+              {rejectTarget.flag.hunt_status === "approved"
+                ? "This withdraws the approval before tonight's hunt queues it. "
+                : ""}
               Flag #{rejectTarget.flag.id} goes back to review with its other
               candidates, and this file is never proposed for it again. Nothing
               is queued.
@@ -927,7 +1162,7 @@ export default function DocumentQueuePage() {
                 onClick={confirmReject}
                 disabled={!!pickBusy[rejectTarget.flag.id]}
               >
-                {pickBusy[rejectTarget.flag.id] === "reject-pick"
+                {pickBusy[rejectTarget.flag.id] === "reject"
                   ? "Rejecting..."
                   : "Reject pick"}
               </Button>

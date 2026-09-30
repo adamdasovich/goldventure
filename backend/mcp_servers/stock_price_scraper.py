@@ -50,26 +50,30 @@ class StockPriceScraper:
     MAX_PRICE_RATIO = 5.0
 
     # A per-venue volume row is a bad print, and is left out of the day's
-    # volume, when it is more than BAD_PRINT_RATIO times every other venue
-    # put together AND more than BAD_PRINT_MIN_SHARES (finding 8; see
-    # _all_venue_volume). From Stockwatch pages captured 2026-09-28/29: the
-    # bad prints, all on Alpha, stood 48.9x (K), 57.5x (ABX) and 3,330x (ASM)
-    # every other venue combined and were 300-400 million shares; the
-    # highest genuine row over 10K shares was NCAU's Omega at 2.3x the rest
-    # (60.0K against 25.6K). 10x sits between the two with room either side.
-    # Smaller genuine rows go higher (AXO's MatchNOW: 1.5K, 7.5x the rest),
-    # and on thin juniors one ATS can carry the only trade of the morning
-    # (QZM: 2.0K on Omega, nothing on the TSX-V), infinitely more than the
-    # rest and still real; the share floor keeps those, at 300x under the
-    # smallest bad print seen.
-    # Known limit: a genuine block of over 1M shares crossed on an ATS on a
-    # day the other venues trade under a tenth of it (2M shares against 150K
-    # on the TSX-V) is taken for a bad print, and that day's volume is
-    # understated. None of the 86 pages had one, and trade count cannot tell
-    # them apart: ABX's Alpha print averaged 291K shares a trade, and a real
-    # block is a single trade.
+    # volume, when it is more than BAD_PRINT_RATIO times a reference the bad
+    # rows cannot inflate — the listing exchange's own row, or when the page
+    # has none the median of the other venue rows — AND more than
+    # BAD_PRINT_MIN_SHARES (finding 8, review 3 B4; see _all_venue_volume).
+    # From Stockwatch pages captured 2026-09-28/29: the bad prints, all on
+    # Alpha, were 300-400 million shares and stood 82x (K), 89x (ABX) and
+    # 4,900x (ASM) their TSX rows; the highest genuine row over 10K shares
+    # was NCAU's Omega at 6.7x its TSX-V row (60.0K against 9.0K), and AXO's
+    # MatchNOW stood 7.5x (1.5K against 0.2K). 10x sits between the two.
+    # On thin juniors one ATS can carry the only trade of the morning (QZM:
+    # 2.0K on Omega, nothing on the TSX-V), infinitely more than the listing
+    # row and still real; the share floor keeps those, and with the listing
+    # row at zero it also stands in as the reference, so a row is left out
+    # only above ten times it. The floor was 1M until review 3, which let a
+    # 900K phantom stand on a stock trading 20K; 100K still sits 3,000x
+    # under the smallest bad print seen.
+    # Known limit: a genuine ATS row over 100K shares on a day the listing
+    # exchange trades under a tenth of it (a 2M block crossed on Alpha
+    # against 150K on the TSX-V) is taken for a bad print, and that day's
+    # volume is understated. None of the 86 pages had one, and trade count
+    # cannot tell them apart: ABX's Alpha print averaged 291K shares a
+    # trade, and a real block is a single trade.
     BAD_PRINT_RATIO = 10
-    BAD_PRINT_MIN_SHARES = 1_000_000
+    BAD_PRINT_MIN_SHARES = 100_000
 
     def __init__(self):
         self.alpha_vantage_key = getattr(settings, 'ALPHA_VANTAGE_API_KEY', None)
@@ -204,12 +208,20 @@ class StockPriceScraper:
         held 397.5K of the 1,263.0K it traded that day, OCG's TSX row 597.5K
         of 1,625.3K. The consolidated figure equalled the sum of the venue
         rows on all 84 pages with venue rows captured 2026-09-28/29, so
-        taking the bad row out of it leaves every genuine trade. A row is
-        judged against everything else, not against the listing row alone:
-        on 2026-09-29 AXO's MatchNOW row was 7.5x its TSX-V row and NCAU's
-        Omega row 6.7x, both genuine, and QZM had no TSX-V volume at all.
-        Only non-listing rows are candidates, the listing row being the one
-        b149 already trusted for the whole day's volume.
+        taking the bad rows out of it leaves every genuine trade.
+
+        Each non-listing row is judged against a reference a bad row cannot
+        inflate: the listing row (present on all 86 pages), or without one
+        the median of the other venue rows. Review 2 judged a row against
+        every other row put together, so a second phantom hid the first
+        (TSX 3,380K + Alpha 300,000K + Omega 300,000K kept both, each about
+        1x "the rest"), and its 1M floor let a 900K phantom stand on a stock
+        trading 20K. The listing row is never a candidate, being the one
+        b149 already trusted for the whole day's volume, and a lone venue
+        row with no listing row has nothing to be judged against. A listing
+        row of zero (the exchange has not traded yet) gives no ratio, so
+        the share floor stands in as the reference: rows up to ten times
+        the floor are kept, as review 2 kept them.
 
         Falls back to the listing row's volume when the table cannot be read
         as a total and its parts: no consolidated volume, or venue rows that
@@ -227,13 +239,38 @@ class StockPriceScraper:
                             f"its venue rows ({parts}); using the listing row's")
             return listing_volume
         volume = total
-        for name, shares in venues:
-            if shares > cls.BAD_PRINT_MIN_SHARES and shares > cls.BAD_PRINT_RATIO * (total - shares):
+        for i, (name, shares) in enumerate(venues):
+            if shares <= cls.BAD_PRINT_MIN_SHARES:
+                continue
+            if listing_volume:
+                reference, against = listing_volume, 'the listing row'
+            elif listing_volume is not None:
+                # The listing exchange has not traded yet (QZM at 09:30). A
+                # reference of zero would take out every row over the floor,
+                # genuine or not, so the floor stands in for it: a row is left
+                # out above ten times the floor, which is review 2's 1M.
+                reference, against = cls.BAD_PRINT_MIN_SHARES, 'the share floor (the listing row is empty)'
+            elif total > parts:
+                # No listing row on the page, but the consolidated figure
+                # exceeds the venue rows: the difference is what traded off
+                # them, the missing listing row's own volume as a rule, and a
+                # bad print cannot inflate it. It also judges a lone venue row.
+                reference = total - parts
+                against = f'the volume off the venue rows ({reference:,})'
+            else:
+                # The median of the other rows: one phantom among them moves
+                # it by one rank, where the sum would carry the whole print.
+                others = sorted(s for j, (_, s) in enumerate(venues) if j != i)
+                if not others:
+                    continue
+                mid = len(others) // 2
+                reference = others[mid] if len(others) % 2 else (others[mid - 1] + others[mid]) / 2
+                against = f'the median venue row ({reference:,.0f})'
+            if shares > cls.BAD_PRINT_RATIO * reference:
                 logger.warning(f"Stockwatch {ticker}: leaving out {name}'s {shares:,} shares, "
-                               f"{shares / max(total - shares, 1):,.1f}x every other venue combined")
+                               f"{shares / max(reference, 1):,.1f}x {against}")
                 volume -= shares
-        # At most one row can pass that test while the parts cover the total,
-        # and it can overshoot the total only by rounding.
+        # A dropped row can overshoot the total only by rounding.
         return max(volume, 0)
 
     def _parse_quote_table(self, quote_table, ticker: str, exchange_letter: str = '') -> Optional[Dict]:

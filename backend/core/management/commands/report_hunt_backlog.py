@@ -17,7 +17,10 @@ mcp_servers.report_hunter as it stands — no crawl, no HEAD, no GPU. Sections:
      project or type, an announcement). Copper Fox #108 (2021 Van Dyke
      report for a 2026 release) and Laramide #232 (2025 MRE for a 2026
      filing) are the known two. The job and its document are left alone —
-     they are genuine reports, only attributed to the wrong event.
+     they are genuine reports, only attributed to the wrong event. A pick a
+     person approved (core.report_queue.approve_pick: 'auto_queued' with
+     reviewed_by set) is not re-judged: the project and type patterns are
+     the part Jev and the approver replaced.
   2. Dismissed with a real report in the shortlist. 151 of the 153
      dismissals were one bulk action on 2026-09-11 ("not a technical
      report"), including GoldMining's São Jorge PEA filing (15.75MB report
@@ -52,6 +55,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
+from core import report_queue
 from core.models import DismissedNewsURL, DocumentProcessingJob, NewsReportFlag, Project
 
 # Measured over 319 completed ni43101/pea GPU jobs to 2026-09-28: median 102 s,
@@ -158,12 +162,23 @@ class Command(BaseCommand):
         wrong_queued, dismissed, retriage, unhunted, gaps = [], [], [], [], []
         would_queue, maybe_queue = [], []
         for flag in flags:
+            # A flag holding a Jev pick (awaiting approval, or approved and
+            # waiting for the nightly hunt) is the reviewer's to decide: not
+            # re-scored, never reopened, and not in the GPU estimate.
+            if flag.status == 'pending' and flag.hunt_status in report_queue.HELD_STATUSES:
+                continue
             target, ranked = self._judge(flag, projects.get(flag.news_release.company_id, []))
             huntable = target.category in self.HUNTABLE
             pick = self.pick(ranked, self.rejected) if huntable else None
             ready = [c for c in ranked if _gate_ready(c)] if huntable else []
 
             if flag.status == 'reviewed_processed' and flag.hunt_status == 'auto_queued':
+                # reviewed_by on an auto-queued flag means a person approved
+                # Jev's pick (report_queue.approve_pick); the regex route's
+                # project and type gates are what they overruled, so their
+                # verdict stands.
+                if flag.reviewed_by_id:
+                    continue
                 reason = self._wrong_document(flag, target, ranked)
                 if reason:
                     wrong_queued.append((flag, target, reason))
@@ -198,7 +213,14 @@ class Command(BaseCommand):
 
     def _judge(self, flag, project_names):
         target = self.build_target(flag, project_names)
-        ranked = sorted((self.score(_candidate_input(c), target) for c in (flag.candidates or [])),
+        # A document a superuser rejected for this flag at approval stays on
+        # the shortlist, marked, so the hunt never offers it again
+        # (report_queue.approval_rejections); re-scored here it came back as
+        # the pick and put the flag in sections 2-4. Dropped before scoring,
+        # in every URL form.
+        rejected = report_queue.approval_rejections(flag.candidates)
+        ranked = sorted((self.score(_candidate_input(c), target) for c in (flag.candidates or [])
+                         if not report_queue.is_rejected(c, rejected)),
                         key=lambda c: c['score'], reverse=True)
         return target, ranked
 

@@ -139,6 +139,22 @@ class NewsReleaseAdmin(admin.ModelAdmin):
     list_filter = ['release_type', 'is_material']
     search_fields = ['title', 'company__name']
 
+    def save_model(self, request, obj, form, change):
+        # A hand edit of the type or materiality is final. Without the
+        # 'manual' stamp the nightly catch-up re-typed a corrected row
+        # whose source was still '' (code review 3, B8). Compared against
+        # the stored row, not the form's initial data, so it also holds
+        # when the form is stale; a new row is saved as entered.
+        if change and obj.pk:
+            try:
+                stored = NewsRelease.objects.only('release_type', 'is_material').get(pk=obj.pk)
+            except NewsRelease.DoesNotExist:
+                stored = None
+            if stored is not None and (stored.release_type != obj.release_type
+                                       or stored.is_material != obj.is_material):
+                obj.release_type_source = 'manual'
+        super().save_model(request, obj, form, change)
+
 
 @admin.register(Document)
 class DocumentAdmin(admin.ModelAdmin):

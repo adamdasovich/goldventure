@@ -972,7 +972,7 @@ def get_reports_due(week_ending: date) -> list[dict[str, Any]]:
         .filter(expected_filing_by__gte=week_ending)
         .filter(Q(status='pending',
                   hunt_status__in=['pending', 'not_found', 'found', 'auto_queued',
-                                   'awaiting_approval'])
+                                   'awaiting_approval', 'approved'])
                 | Q(status='reviewed_processed'))
         .select_related('news_release', 'news_release__company')
         .order_by('expected_filing_by')
@@ -984,10 +984,11 @@ def get_reports_due(week_ending: date) -> list[dict[str, Any]]:
         # submission keeps whatever hunt_status the hunt last left, and
         # 'not_found' or 'exhausted' would read as "not yet filed".
         hunt_status = 'auto_queued' if flag.status == 'reviewed_processed' else flag.hunt_status
-        # A Jev pick held for the owner's approval (since 2026-09-29) is a
-        # report identified, as far as a reader is concerned; left out, the
-        # flag would vanish from this public list while it waits.
-        if hunt_status == 'awaiting_approval':
+        # A Jev pick held for the owner's approval (since 2026-09-29), or
+        # approved and waiting for the nightly hunt to queue it, is a report
+        # identified, as far as a reader is concerned; left out, the flag
+        # would vanish from this public list while it waits.
+        if hunt_status in ('awaiting_approval', 'approved'):
             hunt_status = 'found'
         out.append({
             'flag_id': flag.id,

@@ -12,9 +12,11 @@ pick is held for approval instead (JEV['REPORT_PICK_REQUIRE_APPROVAL'],
 core/report_queue.py), and the digest lists those picks first, apart from the
 auto-queued jobs, which have usually run by the time it arrives.
 
-hunt_technical_reports_task builds one entry per flag with entry();
-notifications.send_report_hunt_digest formats and sends them. No entries, no
-email.
+hunt_technical_reports_task builds one entry per flag with entry() (held
+tonight, approved and queued tonight, auto-queued), held_entry() for every
+pick still waiting from an earlier night, and expired_entry() for a hold it
+released; notifications.send_report_hunt_digest formats and sends them. No
+entries, no email.
 """
 from datetime import date
 from typing import Dict, List, Optional, Tuple
@@ -25,14 +27,29 @@ from django.utils.html import escape
 
 
 def entry(flag, company, target, candidate: Dict, job, job_created: bool, job_variant: bool,
-          decision=None, awaiting: bool = False) -> Dict:
+          decision=None, awaiting: bool = False, approved_by: str = '') -> Dict:
     """
     What the digest says about one flag. Plain values only.
 
     awaiting: a Jev pick held for approval; job is then the job that already
     holds the document, or None when approving would create one.
+    approved_by: a pick approved earlier and queued by this run; Jev's
+    confidence, rank and gates are then read from the candidate, where
+    hold_for_approval() stored them (the decision is long gone).
     """
     pick = decision.pick if decision is not None else None
+    by_jev = pick is not None or bool(candidate.get('jev_pick'))
+    if pick is not None:
+        confidence, rank, options = round(pick.confidence, 2), (
+            pick.index + 1 if pick.index is not None else None), pick.options
+        gates = list(decision.passed)
+    elif by_jev:
+        confidence = round(float(candidate.get('jev_confidence') or 0), 2)
+        rank, options = candidate.get('jev_rank'), candidate.get('jev_options')
+        gates = list(candidate.get('jev_gates_passed') or [])
+    else:
+        confidence = rank = options = None
+        gates = []
     return {
         'flag_id': flag.id,
         'company': company.name,
@@ -50,13 +67,51 @@ def entry(flag, company, target, candidate: Dict, job, job_created: bool, job_va
         # The job was found under a cache-buster variant of the URL
         # (report_hunter.find_variant_job), not created or matched exactly.
         'job_url': job.url if (job is not None and job_variant) else '',
-        'by_jev': pick is not None,
-        'confidence': round(pick.confidence, 2) if pick is not None else None,
-        'rank': (pick.index + 1) if pick is not None and pick.index is not None else None,
-        'options': pick.options if pick is not None else None,
-        'gates_passed': list(decision.passed) if pick is not None else [],
+        'by_jev': by_jev,
+        'confidence': confidence,
+        'rank': rank,
+        'options': options,
+        'gates_passed': gates,
         'awaiting': bool(awaiting),
+        'approved_by': approved_by or '',
     }
+
+
+def _flag_head(flag) -> Dict:
+    news = flag.news_release
+    return {
+        'flag_id': flag.id,
+        'company': news.company.name,
+        'title': (news.title or '')[:200],
+        'release_date': str(news.release_date) if news.release_date else '',
+    }
+
+
+def held_entry(flag, today: date) -> Dict:
+    """
+    A flag still holding a pick from an earlier night: awaiting a decision,
+    or approved and not yet queued. Held since the hunt that held it
+    (last_hunt_at, which no later hunt touches while it waits).
+    """
+    from core import report_queue
+
+    pick = report_queue.held_pick(flag) or {}
+    since = flag.last_hunt_at.date() if flag.last_hunt_at else None
+    return dict(_flag_head(flag), **{
+        'still': True,
+        'hunt_status': flag.hunt_status,
+        'url': flag.report_url or pick.get('url', ''),
+        'size_mb': pick.get('size_mb'),
+        'confidence': round(float(pick['jev_confidence']), 2) if pick.get('jev_confidence') else None,
+        'approved_by': pick.get('approved_by', '') if flag.hunt_status == 'approved' else '',
+        'held_since': str(since) if since else '',
+        'days_held': (today - since).days if since else None,
+    })
+
+
+def expired_entry(flag, url: str, days: int) -> Dict:
+    """A hold the hunt released after report_queue.APPROVAL_HOLD_DAYS."""
+    return dict(_flag_head(flag), expired=True, url=url, days_held=days)
 
 
 def _file(url: str) -> str:
@@ -111,20 +166,46 @@ def _describe(lines: List[str], e: Dict) -> None:
         lines.append(f"  Regex pick, score {e['score']}: " + '; '.join(e['score_reasons']))
 
 
+def _still_line(e: Dict) -> str:
+    days = e.get('days_held')
+    held = (f"held {days} day{'s' if days != 1 else ''} (since {e['held_since']})" if days is not None
+            else 'held since an earlier night')
+    if e.get('hunt_status') == 'approved':
+        return f"  {held}; approved by {e.get('approved_by') or '?'}, queued with the next hunt."
+    return f"  {held}, no decision yet."
+
+
 def format_digest(entries: List[Dict], stats: Optional[Dict] = None,
                   day: Optional[date] = None) -> Tuple[str, str, str]:
-    """(subject, plain text, html) for the night's held picks and auto-queues."""
+    """
+    (subject, plain text, html) for the night's held picks, the picks still
+    waiting from earlier nights, approved picks queued, auto-queues and
+    released holds.
+    """
+    from core.report_queue import APPROVAL_HOLD_DAYS
+
     day = day or date.today()
     site = getattr(settings, 'SITE_URL', 'https://juniorminingintelligence.com').rstrip('/')
     queue_page = f'{site}/admin/document-queue'
     awaiting = [e for e in entries if e.get('awaiting')]
-    queued = [e for e in entries if not e.get('awaiting')]
+    still = [e for e in entries if e.get('still')]
+    expired = [e for e in entries if e.get('expired')]
+    approved = [e for e in entries
+                if e.get('approved_by') and not (e.get('awaiting') or e.get('still') or e.get('expired'))]
+    queued = [e for e in entries
+              if not (e.get('awaiting') or e.get('still') or e.get('expired') or e.get('approved_by'))]
     by_jev = sum(1 for e in queued if e['by_jev'])
     parts = []
     if awaiting:
         parts.append(f'{len(awaiting)} awaiting your approval')
+    if still:
+        parts.append(f'{len(still)} still waiting')
+    if approved:
+        parts.append(f'{len(approved)} approved and queued')
     if queued:
         parts.append(f"{len(queued)} auto-queued" + (f", {by_jev} on Jev's pick" if by_jev else ''))
+    if expired:
+        parts.append(f'{len(expired)} released after {APPROVAL_HOLD_DAYS} days')
     subject = f"Report hunt {day:%Y-%m-%d}: " + ', '.join(parts or ['nothing queued'])
 
     lines = [subject, '']
@@ -136,6 +217,28 @@ def format_digest(entries: List[Dict], stats: Optional[Dict] = None,
             _describe(lines, e)
             lines.append(f"  {_awaiting_job_line(e)}")
             lines.append(f"  Approve or reject: {queue_page}")
+            lines.append('')
+    if still:
+        lines.append(f"STILL AWAITING YOUR APPROVAL ({len(still)}): held from earlier nights. A hold "
+                     f"with no decision in {APPROVAL_HOLD_DAYS} days goes back to the hunt.")
+        lines.append('')
+        for e in still:
+            size = f"{e['size_mb']:.1f} MB" if e.get('size_mb') else 'size unknown'
+            lines.append(f"#{e['flag_id']} {e['company']}: {e['title']}"
+                         + (f" ({e['release_date']})" if e['release_date'] else ''))
+            lines.append(f"  Document: {_file(e['url'])} ({size})"
+                         + (f"; Jev confidence {e['confidence']:.2f}" if e.get('confidence') else ''))
+            lines.append(f"  {e['url']}")
+            lines.append(_still_line(e))
+            lines.append(f"  Approve or reject: {queue_page}")
+            lines.append('')
+    if approved:
+        lines.append(f"APPROVED PICKS QUEUED TONIGHT ({len(approved)}): approved earlier, queued at the "
+                     f"start of this hunt so the job rides tonight's GPU droplet.")
+        lines.append('')
+        for e in approved:
+            _describe(lines, e)
+            lines.append(f"  Approved by {e['approved_by']}. {_job_line(e)}")
             lines.append('')
     if queued:
         lines.append(f"AUTO-QUEUED ({len(queued)}):")
@@ -152,10 +255,21 @@ def format_digest(entries: List[Dict], stats: Optional[Dict] = None,
                      f"manage.py audit_technical_corpus --apply --ids <document id>, which cancels "
                      f"the job, reopens the flag and deletes the document. "
                      f"Flags: {site}/admin/news-flags-reports")
+    if expired:
+        lines.append('')
+        lines.append(f"RELEASED AFTER {APPROVAL_HOLD_DAYS} DAYS WITHOUT A DECISION ({len(expired)}): "
+                     f"back in the hunt, crawled again tonight; the pick may come back.")
+        lines.append('')
+        for e in expired:
+            lines.append(f"#{e['flag_id']} {e['company']}: {e['title']}"
+                         + (f" ({e['release_date']})" if e['release_date'] else ''))
+            lines.append(f"  {_file(e['url'])} was held {e['days_held']} days: {e['url']}")
+            lines.append('')
     if stats:
         lines.append('')
         lines.append('Hunt: ' + ', '.join(f'{k} {stats[k]}' for k in (
-            'flags_hunted', 'auto_queued', 'jev_queued', 'awaiting_approval', 'jev_asked',
+            'flags_hunted', 'auto_queued', 'jev_queued', 'awaiting_approval', 'approved_queued',
+            'approved_bounced', 'expired_holds', 'skipped_changed', 'jev_asked',
             'awaiting_review', 'not_found', 'exhausted') if k in stats))
     text = '\n'.join(lines)
     html = ('<pre style="font-family: Menlo, Consolas, monospace; font-size: 13px; '

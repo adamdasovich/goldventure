@@ -815,10 +815,12 @@ def scrape_company_news_task(self, company_id):
                 try:
                     ask_jev = jev_budget.allow()
                     release_assessment = classify_created_release(obj, company.name, keyword_type, crawler_type,
-                                                                  ask_jev=ask_jev)
-                    # Past the budget nothing was asked, so the financing
-                    # flagger keeps its own call (after its window and
-                    # dismissal gates, so only a few releases ever reach it).
+                                                                  ask_jev=ask_jev, budget=jev_budget)
+                    # Past the budget, or with Jev unavailable, nothing was
+                    # asked, so the financing flagger keeps its own call
+                    # (after its window and dismissal gates, so only a few
+                    # releases ever reach it). The budget is charged inside
+                    # classify_created_release, only for a call made.
                     if ask_jev:
                         financing_assessment = release_assessment.financing if release_assessment else None
                 except Exception as e:
@@ -1507,10 +1509,12 @@ def scrape_single_company_news_task(self, company_id: int):
                 try:
                     ask_jev = jev_budget.allow()
                     release_assessment = classify_created_release(obj, company.name, keyword_type, crawler_type,
-                                                                  ask_jev=ask_jev)
-                    # Past the budget nothing was asked, so the financing
-                    # flagger keeps its own call (after its window and
-                    # dismissal gates, so only a few releases ever reach it).
+                                                                  ask_jev=ask_jev, budget=jev_budget)
+                    # Past the budget, or with Jev unavailable, nothing was
+                    # asked, so the financing flagger keeps its own call
+                    # (after its window and dismissal gates, so only a few
+                    # releases ever reach it). The budget is charged inside
+                    # classify_created_release, only for a call made.
                     if ask_jev:
                         financing_assessment = release_assessment.financing if release_assessment else None
                 except Exception as e:
@@ -3784,11 +3788,23 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         'next_hunt_at', 'expected_filing_by',
     ]
 
-    # A flag holding a Jev pick for approval is never re-hunted, targeted or
-    # not: a re-hunt would rewrite the pick a reviewer is about to approve.
-    # Rejecting the pick returns the flag to 'found' and the schedule.
+    # Before the flags are selected, on the scheduled sweep only: a hold
+    # nobody decided on in APPROVAL_HOLD_DAYS goes back to 'found' (and is
+    # crawled below, this run), and every pick a superuser approved is queued
+    # now, so its job rides the droplet this night's batch spins up rather
+    # than one of its own at the hour of the click.
+    expired = []
+    approved = []
+    if not dry_run and not flag_ids:
+        expired = report_queue.expire_stale_holds(now)
+        approved = report_queue.queue_approved_picks()
+
+    # A flag holding a Jev pick, awaiting approval or approved and not yet
+    # queued, is never re-hunted, targeted or not: a re-hunt would rewrite
+    # the pick a reviewer is about to approve. Rejecting the pick returns
+    # the flag to 'found' with a fresh attempt.
     qs = NewsReportFlag.objects.filter(status='pending').exclude(
-        hunt_status='awaiting_approval'
+        hunt_status__in=report_queue.HELD_STATUSES
     ).select_related(
         'news_release__company'
     )
@@ -3812,6 +3828,14 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         # Jev picks that cleared every gate and were held for a superuser
         # (JEV['REPORT_PICK_REQUIRE_APPROVAL']) instead of queued.
         'awaiting_approval': 0,
+        # Approved picks queued at the start of this run, and those the
+        # re-check sent back to awaiting approval; holds released after
+        # APPROVAL_HOLD_DAYS; flags a reviewer changed while the run crawled
+        # (left as the reviewer set them).
+        'approved_queued': sum(1 for a in approved if a.queued),
+        'approved_bounced': sum(1 for a in approved if not a.queued),
+        'expired_holds': len(expired),
+        'skipped_changed': 0,
     }
 
     # Triage first, so a company whose flags all lack a document never gets
@@ -3822,6 +3846,10 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
     # companies — so the per-flag lookup repeated the same query about twice
     # over for no benefit.
     flags = list(qs)
+    # hunt_status as each flag was loaded: a hold or queue at the end of the
+    # run is written only if the row still reads so (a reviewer may have
+    # submitted, dismissed or approved it while the crawl ran).
+    loaded_hunt_status = {f.id: f.hunt_status for f in flags}
     projects_by_company = {}
     company_ids = {f.news_release.company_id for f in flags}
     if company_ids:
@@ -3856,7 +3884,13 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
 
         # Give up once the filing window plus grace has passed with nothing
         # found. Continuing to crawl costs browser time for a report that was
-        # either never filed or is not on the site.
+        # either never filed or is not on the site. A flag with no attempt on
+        # record gets one crawl whatever the date: report_queue.reject_pick,
+        # expire_stale_holds and report_hunt_backlog --apply all set
+        # hunt_attempts back to 0 so the flag is searched once more, since a
+        # flag held for approval is dropped from every hunt and the report
+        # may have been posted meanwhile; rejecting a pick after the window
+        # closed used to mark the flag exhausted here without a crawl.
         window_closed = (
             flag.expected_filing_by
             and today > flag.expected_filing_by
@@ -3901,8 +3935,23 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
 
     # One line per auto-queued flag, and per Jev pick held for approval, for
     # the admin's morning digest (core/report_hunt_digest.py), sent after the
-    # loop.
+    # loop. The approved picks queued at the start, and the holds released,
+    # go in first.
     digest = []
+    for a in approved:
+        if not a.queued:
+            continue
+        try:
+            digest.append(report_hunt_digest.entry(
+                a.flag, a.flag.news_release.company, a.target, a.pick, a.outcome.job,
+                a.outcome.created, a.outcome.variant, approved_by=a.approver))
+        except Exception as e:  # noqa: BLE001 - the digest is a report only
+            logger.warning(f"[HUNT] Digest entry for approved flag {a.flag.id} failed: {e}")
+    for x in expired:
+        try:
+            digest.append(report_hunt_digest.expired_entry(x.flag, x.url, x.days))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[HUNT] Digest entry for expired flag {x.flag.id} failed: {e}")
 
     for entry in by_company.values():
         company = entry['company']
@@ -3923,11 +3972,15 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
             # ranking, so it does not take one of the five places either, and
             # carried on the stored shortlist, marked, so the rejection
             # survives this rewrite of it (report_queue.approval_rejections).
+            # Matched on report_queue.rejection_key, which folds www/bare
+            # host, http/https, case and query twins of one file: the raw
+            # list here holds such twins (the release page and the reports
+            # page link one PDF differently), and rank_candidates only folds
+            # the query below.
             approval_rejected = report_queue.approval_rejections(flag.candidates)
             raw = per_flag.get(flag.id, [])
             if approval_rejected:
-                raw = [c for c in raw
-                       if canonical_document_url(c.get('url', '')) not in approval_rejected]
+                raw = [c for c in raw if not report_queue.is_rejected(c, approval_rejected)]
             ranked = rank_candidates(raw, target)
 
             # Only keep candidates that pass the SSRF gate: a reviewer can
@@ -4007,6 +4060,14 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                             notes=(report_decisions.queue_note(jev_decision, top) if by_jev else
                                    f"Auto-queued by report hunter (score {top['score']}): {reasons}"),
                             save_fields=save_fields)
+                    if outcome.flag_changed:
+                        # A reviewer submitted or dismissed the flag while
+                        # the run crawled: their row stands, nothing of this
+                        # run's is written over it.
+                        logger.warning(f"[REPORT-HUNT] flag {flag.id} changed under the hunt; "
+                                       f"not saved ({outcome.conflict})")
+                        stats['skipped_changed'] += 1
+                        continue
                     if outcome.conflict:
                         # Left for a human, who sees the ranked candidates
                         # plus the old job's error and decides (the reasons
@@ -4027,7 +4088,19 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                         # returns the flag to the hunt when it would have been
                         # due anyway.
                         flag.next_hunt_at = now + timedelta(days=backoff_days)
-                        flag.save(update_fields=save_fields + report_queue.HOLD_FIELDS)
+                        # Written only if the row still reads as it was
+                        # loaded: a flag the reviewer submitted or dismissed
+                        # meanwhile keeps their status, job and notes rather
+                        # than getting this pick's URL and a phantom hold
+                        # over them.
+                        hold_fields = save_fields + report_queue.HOLD_FIELDS
+                        written = NewsReportFlag.objects.filter(
+                            id=flag.id, status='pending', hunt_status=loaded_hunt_status[flag.id],
+                        ).update(**{f: getattr(flag, f) for f in hold_fields})
+                        if not written:
+                            logger.warning(f"[REPORT-HUNT] flag {flag.id} changed under the hunt; not saved")
+                            stats['skipped_changed'] += 1
+                            continue
                         stats['awaiting_approval'] += 1
                         logger.info(
                             f"[HUNT] AWAITING APPROVAL {company.name} "
@@ -4059,11 +4132,17 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
                         logger.warning(f"[HUNT] Digest entry for flag {flag.id} failed: {e}")
                     continue
                 except Exception as e:
+                    # The task's soft limit is not a queue failure: it must
+                    # end the run, as the Jev step above lets it.
+                    if type(e).__name__ == 'SoftTimeLimitExceeded':
+                        raise
                     logger.error(f"[HUNT] Could not queue job for flag {flag.id}: {e}")
-                    # hold_for_approval may have marked the pick before the
-                    # failure; the flag goes back to 'found', so must the pick.
-                    if top.get('jev_verdict') == report_queue.AWAITING_VERDICT:
-                        top['jev_verdict'] = f'passed the gates, not held: {str(e)[:120]}'
+                    # annotate() wrote 'queued' and hold_for_approval
+                    # 'awaiting approval' on the pick before the failure; the
+                    # flag goes back to 'found', so must the pick, or the
+                    # queue page reads 'queued' as "queued, then cancelled".
+                    if by_jev or top.get('jev_verdict'):
+                        top['jev_verdict'] = f'not queued: {type(e).__name__}: {str(e)[:120]}'
                     flag.hunt_status = 'found'
                     flag.next_hunt_at = now + timedelta(days=backoff_days)
                     stats['awaiting_review'] += 1
@@ -4085,8 +4164,21 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
     # arrives, which is why Jev picks are held rather than queued: the c17
     # audit does not revert a genuine report tied to the wrong event. Only the
     # scheduled sweep (no flag_ids: the 04:00 beat run) mails; a targeted
-    # re-hunt is someone at a shell reading these stats. Nothing queued or
-    # held, no email.
+    # re-hunt is someone at a shell reading these stats. Nothing queued,
+    # held or still waiting, no email.
+    if not flag_ids:
+        # Every pick still held from an earlier night, with how long: a hold
+        # was listed in one digest only, and a missed email left it waiting
+        # unseen until it expired.
+        tonight = {e['flag_id'] for e in digest}
+        for held in (NewsReportFlag.objects
+                     .filter(status='pending', hunt_status__in=report_queue.HELD_STATUSES)
+                     .exclude(id__in=tonight)
+                     .select_related('news_release__company').order_by('last_hunt_at', 'id')):
+            try:
+                digest.append(report_hunt_digest.held_entry(held, today))
+            except Exception as e:  # noqa: BLE001 - the digest is a report only
+                logger.warning(f"[HUNT] Digest entry for held flag {held.id} failed: {e}")
     if digest and not flag_ids:
         try:
             from core.notifications import send_report_hunt_digest
@@ -4509,7 +4601,7 @@ def verify_overnight_technical_ingestions_task(self, hours=26, dry_run=False):
 
 
 @shared_task(bind=True, time_limit=1800, soft_time_limit=1740, on_failure=log_task_failure)
-def jev_release_type_catchup_task(self, days: int = 14, max_calls: int = 300):
+def jev_release_type_catchup_task(self, days: int = 14, max_calls: int = 300, time_budget: int = 1500):
     """
     Classify recent releases that were stored without a Jev answer.
 
@@ -4519,9 +4611,16 @@ def jev_release_type_catchup_task(self, days: int = 14, max_calls: int = 300):
     classifies only at creation. Runs jev_release_type_backfill --apply over
     rows stored in the last `days` days, at most `max_calls` of them a night;
     the rest wait for the next night. The command backs up every row it
-    changes and never creates flags.
+    changes, never creates flags, and never touches a 'manual' row.
+
+    `time_budget` (seconds, below the 1740 s soft limit) makes the command
+    stop asking between calls when the API is slow but still answering, write
+    the batch it has and report the rows left; the soft limit is only the
+    backstop, and reaching it ends the task with a summary, not a FAILURE
+    (code review 3, E3).
     """
     from io import StringIO
+    from celery.exceptions import SoftTimeLimitExceeded
     from django.core.management import call_command
     from django.core.management.base import CommandError
     from core import jev
@@ -4530,18 +4629,31 @@ def jev_release_type_catchup_task(self, days: int = 14, max_calls: int = 300):
         logger.info("[JEV-CATCHUP] Jev is off; nothing to do")
         return {'skipped': 'jev disabled'}
     out = StringIO()
+
+    def tail():
+        return [line for line in out.getvalue().strip().splitlines() if line.strip()][-4:]
+
     try:
-        # batch=50: each batch is written as soon as it is answered, so a slow
-        # API that runs into the soft limit loses at most one small batch.
+        # batch=50: each batch is backed up and written as soon as it is
+        # answered, so whatever stops the run loses at most the batch in
+        # flight, and the command writes even that one before it hands the
+        # soft limit back.
         call_command('jev_release_type_backfill', apply=True, created_within_days=days,
-                     limit=max_calls, max_calls=max_calls, batch=50, stdout=out)
+                     limit=max_calls, max_calls=max_calls, batch=50, time_budget=time_budget,
+                     stdout=out)
     except CommandError as e:
         logger.warning(f"[JEV-CATCHUP] {e}")
         return {'error': str(e)[:300]}
-    tail = [line for line in out.getvalue().strip().splitlines() if line.strip()][-4:]
-    for line in tail:
+    except SoftTimeLimitExceeded:
+        logger.warning("[JEV-CATCHUP] soft time limit; rows decided so far were written per batch")
+        lines = tail()
+        for line in lines:
+            logger.info(f"[JEV-CATCHUP] {line}")
+        return {'soft_time_limit': True, 'output': lines}
+    lines = tail()
+    for line in lines:
         logger.info(f"[JEV-CATCHUP] {line}")
-    return {'output': tail}
+    return {'output': lines}
 
 
 @shared_task(bind=True, time_limit=3300, soft_time_limit=3240, on_failure=log_task_failure)

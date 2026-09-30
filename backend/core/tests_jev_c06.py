@@ -540,9 +540,10 @@ class ReplayCommandTests(_Fixture, TestCase):
         job = DocumentProcessingJob.objects.create(url=REPORT + '?v=090508', status='completed')
         out, _, _ = self._call('--json', response=_picks(REPORT_FILE, 0.94))
         data = json.loads(out)
-        self.assertEqual(data['rows'][0]['outcome'], 'jev: would queue')
+        # The flag closes on the job the hunt would find; no GPU run.
+        self.assertEqual(data['rows'][0]['outcome'], f'jev: would queue, closes on job {job.id} (completed)')
         self.assertEqual(data['rows'][0]['variant_job'], f'{job.id} (completed)')
-        self.assertEqual((data['summary']['new_documents'], data['summary']['reingest_documents']), (0, 1))
+        self.assertEqual((data['summary']['new_documents'], data['summary']['on_file_flags']), (0, 1))
         self.assertEqual(DocumentProcessingJob.objects.count(), 1)
 
     def test_always_ask_sends_no_head_for_a_regex_row(self):

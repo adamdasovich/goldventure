@@ -50,15 +50,38 @@ class UnavailableSourceTests(SimpleTestCase):
 # Finding 6: per-task Jev budget
 # ============================================================================
 
+@override_settings(**JEV_ON)
 class JevBudgetTests(SimpleTestCase):
 
+    def setUp(self):
+        jev.reset_client()
+        self.addCleanup(jev.reset_client)
+
     def test_call_cap(self):
+        # allow() checks and counts nothing; only charge() spends (review 3, S6).
         b = rtd.JevBudget(max_calls=2, max_seconds=600)
-        self.assertEqual([b.allow(), b.allow(), b.allow(), b.allow()], [True, True, False, False])
+        self.assertEqual([b.allow(), b.allow(), b.allow()], [True, True, True])
+        self.assertEqual(b.calls, 0)
+        seen = []
+        for _ in range(4):
+            seen.append(b.allow())
+            if seen[-1]:
+                b.charge()
+        self.assertEqual(seen, [True, True, False, False])
         self.assertEqual(b.calls, 2)
 
+    @override_settings(TYPESAFE_API_KEY='')
+    def test_unavailable_jev_is_not_charged(self):
+        jev.reset_client()
+        b = rtd.JevBudget(max_calls=2, max_seconds=600)
+        self.assertFalse(b.allow())
+        self.assertEqual(b.calls, 0)
+
     def test_time_budget(self):
-        with patch('core.release_type_decisions.time.monotonic', side_effect=[0.0, 1.0, 500.0, 600.0, 600.0]):
+        # time.monotonic is one module object, so the patch below would also
+        # feed jev.breaker_open(); keep the breaker out of the sequence.
+        with patch('core.release_type_decisions.jev.breaker_open', return_value=False), \
+             patch('core.release_type_decisions.time.monotonic', side_effect=[0.0, 1.0, 500.0, 600.0, 600.0]):
             b = rtd.JevBudget(max_calls=100, max_seconds=240)
             self.assertTrue(b.allow())
             self.assertFalse(b.allow())
@@ -186,24 +209,29 @@ class BulkCommandTests(TestCase):
             company=company, title='Bulk Metals Commences Drill Program at Hilltop', url=f'https://b.com/{n}',
             release_type='drill_results', is_material=False, release_date=today, release_type_source=source)
         self.jev_row, self.kw_row, self.blank_row = mk(1, 'jev'), mk(2, 'keywords'), mk(3, '')
+        self.crawler_row, self.manual_row = mk(4, 'crawler'), mk(5, 'manual')
 
+    # Since review 3 (AL2) a 'keywords' row is the keyword classifier's own
+    # result and is recomputed with the '' rows; jev, crawler and manual rows
+    # are left alone.
     def test_reclassify_release_types_touches_only_unclassified_rows(self):
         call_command('reclassify_release_types', '--apply', '--backup-dir', self._tmp(), stdout=StringIO())
-        for row in (self.jev_row, self.kw_row):
+        for row in (self.jev_row, self.crawler_row, self.manual_row):
             row.refresh_from_db()
             self.assertEqual((row.release_type, row.is_material), ('drill_results', False))
-        self.blank_row.refresh_from_db()
-        self.assertNotEqual((self.blank_row.release_type, self.blank_row.is_material),
-                            ('drill_results', False))   # the blank row was re-derived
+        for row in (self.kw_row, self.blank_row):
+            row.refresh_from_db()
+            self.assertNotEqual((row.release_type, row.is_material), ('drill_results', False))  # re-derived
 
     def test_classify_news_releases_touches_only_unclassified_rows(self):
-        NewsRelease.objects.filter(id__in=[self.jev_row.id, self.kw_row.id, self.blank_row.id]) \
-            .update(release_type='news_release')
+        ids = [self.jev_row.id, self.kw_row.id, self.blank_row.id, self.crawler_row.id, self.manual_row.id]
+        NewsRelease.objects.filter(id__in=ids).update(release_type='news_release')
         call_command('classify_news_releases', stdout=StringIO())
-        types = dict(NewsRelease.objects.filter(id__in=[self.jev_row.id, self.kw_row.id, self.blank_row.id])
-                     .values_list('id', 'release_type'))
+        types = dict(NewsRelease.objects.filter(id__in=ids).values_list('id', 'release_type'))
         self.assertEqual(types[self.jev_row.id], 'news_release')
-        self.assertEqual(types[self.kw_row.id], 'news_release')
+        self.assertEqual(types[self.crawler_row.id], 'news_release')
+        self.assertEqual(types[self.manual_row.id], 'news_release')
+        self.assertNotEqual(types[self.kw_row.id], 'news_release')
         self.assertNotEqual(types[self.blank_row.id], 'news_release')
 
     def _tmp(self):

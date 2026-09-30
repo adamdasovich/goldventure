@@ -12,6 +12,7 @@ Mirrors the financing-flag flow in news_flags.py but parallel:
 
 import logging
 
+from django.db import transaction
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -20,6 +21,47 @@ from rest_framework.response import Response
 from ..security_utils import is_safe_url
 
 logger = logging.getLogger(__name__)
+
+
+def _locked_pending(flag_id):
+    """
+    The flag row locked for the rest of the transaction, or the 409 to
+    return when it is no longer pending. approve_pick and reject_pick
+    (core/report_queue.py) lock the row; a submit or dismiss that read it
+    unlocked and then did a full save() wrote over a concurrent approval,
+    leaving that approval's job orphaned and still bound for the GPU.
+    """
+    from core.models import NewsReportFlag
+
+    # of=('self',): reviewed_by is nullable, and Postgres refuses FOR UPDATE
+    # on the nullable side of the outer join select_related adds for it.
+    flag = (NewsReportFlag.objects.select_for_update(of=('self',))
+            .select_related('news_release__company', 'reviewed_by').get(pk=flag_id))
+    if flag.status != 'pending':
+        who = flag.reviewed_by.username if flag.reviewed_by else 'the nightly hunt'
+        return None, Response(
+            {'error': f'Flag {flag.id} was {flag.status} by {who} meanwhile; reload the page'},
+            status=status.HTTP_409_CONFLICT)
+    return flag, None
+
+
+def _supersede_held_pick(flag, verdict, report_url=''):
+    """
+    A held Jev pick on a flag a reviewer resolves by hand must not read as
+    held afterwards. Submitting the pick's own URL is an approval by other
+    means; any other URL, or a dismissal, supersedes it.
+    """
+    from core import report_queue
+
+    if flag.hunt_status not in report_queue.HELD_STATUSES:
+        return
+    pick = report_queue.held_pick(flag)
+    if pick is None:
+        return
+    if report_url and report_queue.rejection_key(pick.get('url', '')) == report_queue.rejection_key(report_url):
+        pick['jev_verdict'] = 'queued'
+        return
+    pick['jev_verdict'] = verdict
 
 
 class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
@@ -157,47 +199,57 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         document_type = doc_type_map[report_type]
 
         try:
-            # Reuse an existing pending/processing/completed job for the same
-            # URL — avoids duplicate GPU work when the same report is submitted
-            # twice.
-            job, created = DocumentProcessingJob.objects.get_or_create(
-                url=report_url,
-                defaults={
-                    'document_type': document_type,
-                    'company_name': flag.news_release.company.name,
-                    'status': 'pending',
-                    'created_by': request.user,
-                },
-            )
-            # A failed or cancelled job for this URL is dead: nothing retries a
-            # terminal failure, and linking the flag to it would mark the flag
-            # processed while no document ever arrives. The reviewer just
-            # explicitly asked for this URL, so revive the job rather than
-            # silently attaching a corpse.
-            if not created and job.status in ('failed', 'cancelled'):
-                previous_status = job.status
-                job.status = 'pending'
-                job.document_type = document_type
-                job.error_message = ''
-                job.retry_count = 0
-                job.progress_message = (
-                    f'Resubmitted by {request.user.username} from flag review '
-                    f'(was {previous_status})'
-                )
-                job.started_at = None
-                job.completed_at = None
-                job.save(update_fields=[
-                    'status', 'document_type', 'error_message', 'retry_count',
-                    'progress_message', 'started_at', 'completed_at',
-                ])
+            from core import report_queue
 
-            flag.mark_as_processed(
-                reviewer=request.user,
-                job=job,
-                report_url=report_url,
-                report_type=report_type,
-                notes=notes,
-            )
+            with transaction.atomic():
+                flag, conflict = _locked_pending(flag.pk)
+                if conflict:
+                    return conflict
+                # Reuse an existing pending/processing/completed job for the
+                # same URL — avoids duplicate GPU work when the same report is
+                # submitted twice. The URL is not unique, so the live row wins
+                # and creation is serialised per URL (report_queue).
+                report_queue._lock_url(report_url)
+                job = report_queue.existing_job(report_url, for_update=True)
+                created = job is None
+                if created:
+                    job = DocumentProcessingJob.objects.create(
+                        url=report_url,
+                        document_type=document_type,
+                        company_name=flag.news_release.company.name,
+                        status='pending',
+                        created_by=request.user,
+                    )
+                # A failed or cancelled job for this URL is dead: nothing
+                # retries a terminal failure, and linking the flag to it would
+                # mark the flag processed while no document ever arrives. The
+                # reviewer just explicitly asked for this URL, so revive the
+                # job rather than silently attaching a corpse.
+                if not created and job.status in ('failed', 'cancelled'):
+                    previous_status = job.status
+                    job.status = 'pending'
+                    job.document_type = document_type
+                    job.error_message = ''
+                    job.retry_count = 0
+                    job.progress_message = (
+                        f'Resubmitted by {request.user.username} from flag review '
+                        f'(was {previous_status})'
+                    )
+                    job.started_at = None
+                    job.completed_at = None
+                    job.save(update_fields=[
+                        'status', 'document_type', 'error_message', 'retry_count',
+                        'progress_message', 'started_at', 'completed_at',
+                    ])
+
+                _supersede_held_pick(flag, 'superseded by manual submit', report_url)
+                flag.mark_as_processed(
+                    reviewer=request.user,
+                    job=job,
+                    report_url=report_url,
+                    report_type=report_type,
+                    notes=notes,
+                )
 
             return Response({
                 'message': 'Report submitted for processing',
@@ -227,7 +279,12 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         notes = request.data.get('notes', 'Dismissed as false positive (report)')
 
         try:
-            flag.dismiss_as_false_positive(reviewer=request.user, notes=notes)
+            with transaction.atomic():
+                flag, conflict = _locked_pending(flag.pk)
+                if conflict:
+                    return conflict
+                _supersede_held_pick(flag, 'superseded by dismissal')
+                flag.dismiss_as_false_positive(reviewer=request.user, notes=notes)
             return Response(
                 {'message': 'Flag dismissed successfully', 'flag_id': flag.id},
                 status=status.HTTP_200_OK,
@@ -242,11 +299,16 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=['post'], url_path='approve-pick')
     def approve_pick(self, request, pk=None):
         """
-        Queue the Jev pick the nightly hunt held on this flag
-        (hunt_status 'awaiting_approval'), through the same path an automatic
-        queue takes (core/report_queue.py). 201 with the job; 409 with the
-        reason when it cannot be queued, the flag still awaiting approval;
-        400 for a flag that is not awaiting approval.
+        Approve the Jev pick the nightly hunt held on this flag (hunt_status
+        'awaiting_approval'). Body: { process_now?: bool } (default false).
+
+        By default the flag becomes 'approved' and the 04:00 hunt queues the
+        job on the nightly droplet: 200 with hunt_status 'approved'. With
+        process_now (or on a flag already 'approved') it is queued at once
+        through the same path an automatic queue takes
+        (core/report_queue.py): 201 with the job. 409 with the reason when it
+        cannot be queued, the flag back to awaiting approval; 400 for a flag
+        that is not awaiting approval.
         """
         if not request.user.is_superuser:
             return Response({'error': 'Superuser only'}, status=status.HTTP_403_FORBIDDEN)
@@ -255,8 +317,10 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
             flag_id = int(pk)
         except (TypeError, ValueError):
             return Response({'error': 'Invalid flag id'}, status=status.HTTP_400_BAD_REQUEST)
+        raw = request.data.get('process_now', False) if hasattr(request, 'data') else False
+        process_now = raw is True or str(raw).strip().lower() in ('1', 'true', 'yes')
         try:
-            result = report_queue.approve_pick(flag_id, request.user)
+            result = report_queue.approve_pick(flag_id, request.user, process_now=process_now)
         except Exception as e:
             logger.error(f"Error approving the Jev pick on report-flag {pk}: {e}")
             return Response({'error': 'Failed to approve the pick. Please try again later.'},
@@ -269,6 +333,13 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({'error': f'Not queued: {result.error}', 'flag_id': flag_id,
                              'hunt_status': 'awaiting_approval'},
                             status=status.HTTP_409_CONFLICT)
+        if result.deferred:
+            return Response({
+                'message': "Pick approved; it will be queued with tonight's hunt",
+                'flag_id': flag_id,
+                'hunt_status': 'approved',
+                'report_url': result.url,
+            }, status=status.HTTP_200_OK)
         return Response({
             'message': 'Pick approved and queued' if result.created
                        else 'Pick approved; the flag closed on the job already holding it',
@@ -282,8 +353,9 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=['post'], url_path='reject-pick')
     def reject_pick(self, request, pk=None):
         """
-        Body: { reason?: str }. Return a flag awaiting approval to 'found';
-        its picked URL is never proposed for this flag again.
+        Body: { reason?: str }. Return a flag awaiting approval (or approved
+        and not yet queued) to 'found'; its picked URL is never proposed for
+        this flag again, and the next hunt crawls the flag.
         """
         if not request.user.is_superuser:
             return Response({'error': 'Superuser only'}, status=status.HTTP_403_FORBIDDEN)

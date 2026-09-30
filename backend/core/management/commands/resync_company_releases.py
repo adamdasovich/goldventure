@@ -77,6 +77,8 @@ _PROVENANCE_FIELDS = ('release_type_source', 'jev_release_type', 'jev_release_ty
                       'jev_reports_result', 'jev_model')
 _PROVENANCE_BLANK = {'release_type_source': '', 'jev_release_type': '',
                      'jev_release_type_confidence': None, 'jev_reports_result': None, 'jev_model': ''}
+# Sources a new headline does not unseat: the crawler's own type, a hand edit.
+KEEP_UNDER_NEW_HEADLINE = ('crawler', 'manual')
 
 
 def resync_fields(nr, title, new_date, new_type):
@@ -95,12 +97,13 @@ def resync_fields(nr, title, new_date, new_type):
     A 'crawler' row keeps its type, materiality and provenance even under a
     new headline: the crawler's own document type always wins over keywords
     and Jev in c01, and blanking it would hand the row to Jev (code review 2,
-    finding 5).
+    finding 5). So does a 'manual' row: a hand edit is final (code review 3,
+    B8).
     """
     fields = {'title': title, 'release_date': new_date}
     if not nr.release_type_source:
         fields.update(release_type=new_type, is_material=is_material_release_type(new_type))
-    elif title != nr.title and nr.release_type_source != 'crawler':
+    elif title != nr.title and nr.release_type_source not in KEEP_UNDER_NEW_HEADLINE:
         fields.update(release_type=new_type, is_material=is_material_release_type(new_type),
                       **_PROVENANCE_BLANK)
     return fields
@@ -158,10 +161,11 @@ class Command(BaseCommand):
                     pass
             if title == nr.title and new_date == nr.release_date:
                 continue
-            # A crawler-typed row keeps its type (resync_fields), so the dry
-            # run shows the type it will really have (finding 5).
+            # A crawler-typed or hand-edited row keeps its type
+            # (resync_fields), so the dry run shows the type it will really
+            # have (finding 5).
             new_type = (classify_release_type(title, company.name)
-                        if title != nr.title and nr.release_type_source != 'crawler'
+                        if title != nr.title and nr.release_type_source not in KEEP_UNDER_NEW_HEADLINE
                         else nr.release_type)
             change = (nr, title, new_date, new_type)
             if (nr.id in release_flags or nr.id in report_flags) and not opts['include_flagged']:
@@ -232,24 +236,31 @@ class Command(BaseCommand):
         crawler or the nightly catch-up set in the meantime (finding 5).
         """
         from core import release_type_decisions as rtd
-        asked = unanswered = changed = 0
+        asked = changed = 0
+        unanswered = []
         for rid, title, keyword_type in blanked:
             a = rtd.assess(title, company.name)
             asked += 1
             if a is None or not a.release_type:
-                unanswered += 1
+                unanswered.append(rid)
                 continue
             decision = rtd.decide(a, keyword_type)
             n = (NewsRelease.objects.filter(id=rid, release_type_source='')
                  .update(**rtd.release_fields(a, decision)))
             changed += 1 - n
         self.stdout.write(f"Re-asked Jev about {asked} changed headline(s); "
-                          f"{asked - unanswered - changed} classified, {unanswered} left on the keyword type"
+                          f"{asked - len(unanswered) - changed} classified, {len(unanswered)} left on the "
+                          f"keyword type"
                           + (f", {changed} changed by something else meanwhile and left alone"
                              if changed else '') + '.')
         if unanswered:
+            # Exactly the rows this run blanked and could not answer. A hint
+            # scoped to the company alone selected its whole unclassified
+            # history, which the --max-calls guard then refused (code review
+            # 3, A7).
+            ids = ','.join(str(i) for i in unanswered)
             self.stdout.write(f"  Retry: python manage.py jev_release_type_backfill --apply "
-                              f"--company-id {company.id} --max-calls {max(unanswered, 20)}")
+                              f"--company-id {company.id} --ids {ids} --max-calls {len(unanswered)}")
 
     # ------------------------------------------------------------------
     # --url-only

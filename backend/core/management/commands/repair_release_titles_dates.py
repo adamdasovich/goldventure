@@ -29,10 +29,18 @@ renaming.
 The CompanyNews row stored for the same URL gets the same headline and
 date: the scrape no longer rewrites its date either.
 
---apply writes every changed row's old title and date (and those of the
-CompanyNews rows it touches) to
-data_backups/repair_release_titles_dates-<timestamp>.json first. Run
-reclassify_release_types afterwards: a cleaner headline can change the type.
+--apply writes every changed row's old title, date and type provenance (and
+the title and date of the CompanyNews rows it touches) to
+data_backups/repair_release_titles_dates-<timestamp>.json first.
+
+A cleaner headline can change the type, and a type Jev or the keywords
+decided from the old headline is stale. So a row whose headline changes has
+its release_type_source and jev_* columns blanked (a 'crawler' or 'manual'
+row keeps them: the crawler's own type and a hand edit outlive the
+headline), and the run ends by printing the jev_release_type_backfill
+command that re-asks Jev about exactly those rows (--ids). Run it; the
+nightly catch-up only covers rows stored in the last 14 days (code review 3,
+AL2).
 """
 
 import argparse
@@ -51,6 +59,7 @@ from mcp_servers.website_crawler import (
 )
 
 from ._release_backup import write_backup
+from .resync_company_releases import _PROVENANCE_BLANK, _PROVENANCE_FIELDS, KEEP_UNDER_NEW_HEADLINE
 
 
 def repaired(release):
@@ -141,9 +150,10 @@ class Command(BaseCommand):
                 paired.append((cn, *target))
 
         path = write_backup('repair_release_titles_dates', {
-            'fields': ['title', 'release_date'],
+            'fields': ['title', 'release_date', *_PROVENANCE_FIELDS],
             'rows': [
-                {'id': nr.id, 'title': nr.title, 'release_date': nr.release_date}
+                {'id': nr.id, 'title': nr.title, 'release_date': nr.release_date,
+                 **{f: getattr(nr, f) for f in _PROVENANCE_FIELDS}}
                 for nr, _, _ in changes.values()
             ],
             'company_news': [
@@ -153,12 +163,26 @@ class Command(BaseCommand):
         }, opts['backup_dir'])
         self.stdout.write(f"Backup written: {path}")
 
+        # Rows whose headline changes lose the provenance decided from the
+        # old one, so the backfill selects them again; a crawler or manual
+        # row keeps it (see the module docstring).
+        reask = []
         with transaction.atomic():
             for nr, new_title, new_date in changes.values():
-                NewsRelease.objects.filter(id=nr.id).update(title=new_title, release_date=new_date)
+                fields = {'title': new_title, 'release_date': new_date}
+                if new_title != nr.title and nr.release_type_source not in KEEP_UNDER_NEW_HEADLINE:
+                    fields.update(_PROVENANCE_BLANK)
+                    reask.append(nr.id)
+                NewsRelease.objects.filter(id=nr.id).update(**fields)
             for cn, new_title, new_date in paired:
                 CompanyNews.objects.filter(id=cn.id).update(title=new_title, publication_date=new_date)
         self.stdout.write(self.style.SUCCESS(
             f"Updated {len(changes)} releases ({len(title_changes)} headlines, {len(date_changes)} dates) "
             f"and {len(paired)} CompanyNews rows."
         ))
+        if reask:
+            ids = ','.join(str(i) for i in sorted(reask))
+            self.stdout.write(
+                f"{len(reask)} retitled release(s) have no type provenance now. Re-ask Jev about exactly "
+                f"those rows:\n  python manage.py jev_release_type_backfill --apply --ids {ids} "
+                f"--max-calls {len(reask)}")

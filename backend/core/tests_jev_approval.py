@@ -137,10 +137,14 @@ class _Fixture:
         client.force_authenticate(user)
         return client, user
 
-    def approve(self, flag, superuser=True):
+    def approve(self, flag, superuser=True, process_now=True):
+        # process_now: a plain approve now only marks the pick 'approved' for
+        # the nightly hunt (tests_review3_approval covers that); these tests
+        # are about the queue step itself, so they run it at once.
         client, user = self.client_for(superuser)
+        body = {'process_now': True} if process_now else {}
         with _jev(), mock.patch.object(rh, 'head_size_mb') as head:
-            r = client.post(f'/api/news-flags-reports/{flag.id}/approve-pick/', {}, format='json')
+            r = client.post(f'/api/news-flags-reports/{flag.id}/approve-pick/', body, format='json')
         head.assert_not_called()  # approval re-checks from the stored fields, no request
         flag.refresh_from_db()
         return r, user

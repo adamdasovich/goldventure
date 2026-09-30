@@ -10,6 +10,7 @@ import re
 import json
 import asyncio
 import logging
+import unicodedata
 import anthropic
 from typing import Dict, List, Optional, Tuple
 from django.conf import settings
@@ -288,6 +289,20 @@ def project_name_rejection_reason(name: str, company_name: str = '', people=(),
     return ''
 
 
+def _fold(text: str) -> str:
+    """Accents stripped: 'Anzá' -> 'Anza'. Case is left alone, because
+    tidy_project_name reads capitals ('TahuehuetoMine' -> 'Tahuehueto Mine');
+    the exact comparisons lower-case the result themselves."""
+    decomposed = unicodedata.normalize('NFKD', text or '')
+    return ''.join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _identity(name: str):
+    """identity_tokens of the tidied, accent-folded name."""
+    from core.management.commands.merge_duplicate_projects import identity_tokens
+    return identity_tokens(tidy_project_name(_fold(name))[0])
+
+
 def find_existing_project(company, name: str):
     """The company's project that `name` refers to, or None.
 
@@ -296,13 +311,15 @@ def find_existing_project(company, name: str):
     "Ixtaca", and "Silver-1 Mine, Ecuador" finds "Silver-1 Mine"); then the
     curated aliases merge_duplicate_projects keeps for names that share no
     token; then each project's stored Project.aliases, compared the same two
-    ways as names. Inactive rows count as matches, so a project hidden in a
-    cleanup is not re-created by the next scrape.
+    ways as names. Accents are ignored on both sides ("Anza Project" finds
+    "Anzá Project", "Pepás" finds the alias "Pepas"; review 3, R5:
+    identity_tokens blanks an accented letter, so the two spellings shared
+    no token and a scrape created the accentless twin). Inactive rows count
+    as matches, so a project hidden in a cleanup is not re-created by the
+    next scrape.
     """
     from core.models import Project
-    from core.management.commands.merge_duplicate_projects import (
-        CURATED_ALIASES, identity_tokens,
-    )
+    from core.management.commands.merge_duplicate_projects import CURATED_ALIASES
 
     name = (name or '').strip()
     if not company or not name:
@@ -311,39 +328,39 @@ def find_existing_project(company, name: str):
     if not projects:
         return None
 
-    lowered = name.lower()
+    lowered = _fold(name).lower()
     for project in projects:
-        if project.name.lower() == lowered:
+        if _fold(project.name).lower() == lowered:
             return project
 
-    target = identity_tokens(tidy_project_name(name)[0])
+    target = _identity(name)
     if target:
         for project in projects:
-            if identity_tokens(tidy_project_name(project.name)[0]) == target:
+            if _identity(project.name) == target:
                 return project
 
     for alias_company, names in CURATED_ALIASES:
         if alias_company.lower() != (company.name or '').lower():
             continue
-        group = {n.lower() for n in names}
+        group = {_fold(n).lower() for n in names}
         if lowered in group:
             for project in projects:
-                if project.name.lower() in group:
+                if _fold(project.name).lower() in group:
                     return project
 
     # Stored aliases (review finding 2): a re-scrape reading "El Domo" found
     # no Curipamba row and created a duplicate beside it. Checked last, so a
     # name that matched a row before aliases existed still matches that row.
+    def stored_aliases(project):
+        return [a.strip() for a in project.aliases or () if isinstance(a, str) and a.strip()]
+
     for project in projects:
-        for alias in project.aliases or ():
-            if isinstance(alias, str) and alias.strip() and alias.strip().lower() == lowered:
-                return project
+        if any(_fold(alias).lower() == lowered for alias in stored_aliases(project)):
+            return project
     if target:
         for project in projects:
-            for alias in project.aliases or ():
-                if (isinstance(alias, str) and alias.strip()
-                        and identity_tokens(tidy_project_name(alias)[0]) == target):
-                    return project
+            if any(_identity(alias) == target for alias in stored_aliases(project)):
+                return project
     return None
 
 

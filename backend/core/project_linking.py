@@ -40,22 +40,35 @@ Rules, in order:
      Curipamba, "IBW" is Iberian Belt West. An alias goes through rules 1-5
      exactly like the name, with two differences. A curated alias whose stem
      is three characters counts ("IBW", "PAK Deposit"; a name needs four),
-     because someone wrote it down for this company on purpose. And an alias
-     used as a place does not count: "... the Auld Creek Project in Reefton,
-     New Zealand" and "... Boundary Zone, Macmillan Pass" ("in <alias>", or
-     "<alias>" between a comma and a comma or the end, with no project word
-     after it). An alias is often the town, pass or camp a project is known
-     by, and there the headline names the place.
+     and one whose stem is shorter still counts as its whole phrase ("K2
+     Deposit", "JD Project"; a bare "JD" does not), because someone wrote it
+     down for this company on purpose. And an alias used as a place does not
+     count: "... the Auld Creek Project in Reefton, New Zealand" and "...
+     Boundary Zone, Macmillan Pass" ("in <alias>", or "<alias>" between a
+     comma and a comma or the end, with no project word after it). An alias
+     is often the town, pass or camp a project is known by, and there the
+     headline names the place. The project words are the report hunter's
+     (`PROJECT_WORDS`: project, property, mine, deposit, claims, zone,
+     goldfield), not rule 3's tail words: "in Reefton Prospect" and "in
+     Macmillan Pass District" name the place, as they do for the hunter.
+
+Words are matched across any run of separators — spaces, hyphens, en
+dashes, periods and apostrophes of either kind — so "St. Robert" is found
+in "St Robert", "Kazhiba Main" in "Kazhiba-Main" and "Carey's" in
+"Carey’s" (review 3, D5: a literal pattern lost each of those).
 
 This module is the one alias rule. The report hunter matches aliases in
 flag headlines through `alias_spans` (review finding 9, 2026-09-29: it had
-its own rule, with separator-insensitive matching, a whole-alias rejection
-when the alias sat in the company's name and no region filter, so the two
-could pick different projects for one headline). The hunter's generic-word
-list is part of `_GENERIC_STEMS` below, and its place check is the second
-difference in rule 6. How each resolves several matched projects still
-differs on purpose: the hunter needs one project to hunt for and keeps the
-longest match, this module returns None (rule 5).
+its own rule, with a whole-alias rejection when the alias sat in the
+company's name and no region filter, so the two could pick different
+projects for one headline). The hunter's generic-word list is part of
+`_GENERIC_STEMS` below, and rule 6's place check is `is_place_mention`,
+which the hunter applies to stored names too (review 3, S7: the hunter's
+names and its aliases went through two different place checks, so "in
+Macmillan Pass District" was a place for one and a project for the other).
+How each resolves several matched projects still differs on purpose: the
+hunter needs one project to hunt for and keeps the longest match, this
+module returns None (rule 5).
 
 The only live consumer of the link is a label on the public weekly report,
 and a missing label is invisible while a wrong one is a published error, so
@@ -198,19 +211,28 @@ MIN_ALIAS_LEN = 3
 @functools.lru_cache(maxsize=4096)
 def _alias_variants(alias: str) -> tuple[tuple[str, bool], ...]:
     """Rule 6: an alias's variants, as for a name, plus a 3-character stem
-    ("IBW", "PAK Deposit" -> "pak"), which the name rules drop as too short."""
+    ("IBW", "PAK Deposit" -> "pak"), which the name rules drop as too short,
+    and the whole phrase for a shorter stem with a tail ("K2 Deposit")."""
     out = _variants(alias)
     if out:
         return out
-    short = re.sub(r'\s+', ' ', _fold(_GENERIC_TAIL.sub('', (alias or '').strip()))).strip()
+    whole = re.sub(r'\s+', ' ', _fold((alias or '').strip())).strip()
+    short = _GENERIC_TAIL.sub('', whole).strip()
+    if short in _GENERIC_STEMS or short in _REGION_STEMS or not re.search(r'[a-z0-9]', short):
+        return ()
     # Only an alias the name rules dropped for length gets the shorter
     # minimum. The whole folded alias used to stand in for any alias without
     # variants, so "Silver Project" -- a name merge_duplicate_projects now
     # carries into aliases (review finding 3) -- would have matched inside
     # "Keno Silver Project" in every headline.
-    if (MIN_ALIAS_LEN <= len(short) < MIN_STEM_LEN and short not in _GENERIC_STEMS
-            and short not in _REGION_STEMS):
+    if MIN_ALIAS_LEN <= len(short) < MIN_STEM_LEN:
         return ((short, True),)
+    # A stem of one or two characters is nothing on its own ("JD" is in
+    # "JD Holdings"), but with its tail it is a phrase no headline writes by
+    # accident (review 3, B2: "K2 Deposit" and "JD Project" matched as their
+    # whole phrase until the rule above dropped them with "Silver Project").
+    if len(short) < MIN_ALIAS_LEN and short != whole:
+        return ((whole, True),)
     return ()
 
 
@@ -279,9 +301,19 @@ except Exception:  # Django not configured: pure use, no stored aliases
     pass
 
 
+# A run of the characters that separate the words of a name: a headline
+# writes "Kazhiba-Main", "St Robert" and "Carey’s" for the stored "Kazhiba
+# Main", "St. Robert" and "Carey's". NFKD folding leaves the curly apostrophe
+# and the en dash alone, so both are listed.
+_SEPARATOR = re.compile('[\\s.\'’\\-–]+')
+
+
 @functools.lru_cache(maxsize=8192)
 def _pattern(variant: str, explicit: bool) -> re.Pattern:
-    body = r'(?<![a-z0-9])' + re.escape(variant)
+    tokens = [re.escape(t) for t in _SEPARATOR.split(variant) if t]
+    if not tokens:
+        return re.compile(r'(?!)')     # nothing but separators matches nothing
+    body = r'(?<![a-z0-9])' + _SEPARATOR.pattern.join(tokens)
     if explicit:
         # Rule 3: "gunnison" must read "Gunnison Project" / "Gunnison Copper
         # Project", with at most two commodity words before the generic word.
@@ -320,19 +352,49 @@ def _blank_company(text: str, phrase: str) -> str:
     return re.sub(pattern, lambda m: ' ' * len(m.group(0)), text)
 
 
-# Rule 6's place check, taken from the report hunter's (review finding 9): a
-# mention followed by a project word is the project, whatever precedes it
-# ("in the Reefton Project"). Zone and goldfield count here as they did there.
-_USED_AS_PROJECT = re.compile(
-    r'(?:[\s-]+(?:' + _COMMODITIES + r'|oxide|porphyry|tailings)){0,3}'
-    r'[\s-]+(?:' + _TAIL_WORD + r'|zones?|goldfields?)(?![a-z0-9])'
+# ---------------------------------------------------------------------------
+# The place rule (rule 6), shared with the report hunter
+# ---------------------------------------------------------------------------
+
+# Commodity and deposit-style words that may run between a name and its
+# project word: "PAK Lithium Project", "Deloro Nickel-Cobalt Sulphide
+# Project". The report hunter strips the same run from stored names
+# (its _PROJECT_SUFFIX), so the list lives here and it imports it.
+PROJECT_DESCRIPTOR = (
+    r'(?:gold|silver|copper|zinc|lead|nickel|lithium|uranium|antimony|'
+    r'cobalt|graphite|moly(?:bdenum)?|rare\s+earths?|polymetallic|'
+    r'precious\s+metals?|base\s+metals?|tungsten|tin|tantalum|niobium|'
+    r'manganese|vanadium|platinum|palladium|pg[em]s?|iron|'
+    r'sulphide|sulfide|oxide|porphyry|tailings)'
 )
+# The words that make the mention before them a project, whatever precedes
+# it ("in the Reefton Project", "in Reefton Tantalum Project"). 'district'
+# is not one: "Drills Mactung in Macmillan Pass District" names the pass.
+PROJECT_WORDS = ('project', 'property', 'mine', 'deposit', 'claims?', 'zone', 'goldfields?')
 
 
-def _is_place(text: str, start: int, end: int) -> bool:
-    """Whether the mention at text[start:end] reads as a place: "in X", or
-    ", X" followed by a comma or the end, with no project word after it."""
-    if _USED_AS_PROJECT.match(text, end):
+@functools.lru_cache(maxsize=16)
+def project_word_ahead(words: tuple = PROJECT_WORDS) -> re.Pattern:
+    """A descriptor run and one of `words`, read forward from a mention."""
+    return re.compile(
+        r'[\s-]+(?:' + PROJECT_DESCRIPTOR + r'[\s-]*)*?(?:' + '|'.join(words) + r')s?(?![a-z0-9])',
+        re.IGNORECASE,
+    )
+
+
+def is_place_mention(text: str, span: tuple, words: tuple = PROJECT_WORDS) -> bool:
+    """Whether the mention at text[span] reads as a place: "in X", or ", X"
+    followed by a comma or the end, with no project word after it.
+
+    The one place rule (review 3, S7): the report hunter applies it to
+    stored names and this module to aliases, so one headline cannot read as
+    a place for the one and a project for the other. Project rows are often
+    named after the town or camp they sit in ('reefton' was picked for "...
+    the Auld Creek Project in Reefton, New Zealand"), and a name followed by
+    a project word is a project whatever precedes it.
+    """
+    start, end = span
+    if project_word_ahead(words).match(text, end):
         return False
     before = text[:start]
     if re.search(r'(?<![a-z0-9])in\s+$', before):
@@ -348,7 +410,7 @@ def _variant_spans(variant: str, text: str, company: str, is_alias: bool) -> lis
     spans = [m.span() for m in _pattern(variant, explicit).finditer(text)]
     if is_alias and not explicit:
         # An explicit match ends in its project word, so it is never a place.
-        spans = [s for s in spans if not _is_place(text, *s)]
+        spans = [s for s in spans if not is_place_mention(text, s)]
     return spans
 
 

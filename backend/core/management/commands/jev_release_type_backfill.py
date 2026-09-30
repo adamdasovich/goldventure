@@ -35,7 +35,16 @@ How it stays safe:
     except a 'keywords' row with no Jev answer (jev_release_type blank),
     which the pre-2026-09-29 code stored when Jev never answered.
     'crawler' rows are never retyped, because in c01 the crawler's own type
-    wins.
+    wins. A 'manual' row (a hand edit in the admin) is never selected, not
+    even by --force or --ids.
+  * --ids 1,2,3 names the rows to re-ask whatever their source ('manual'
+    aside): what resync_company_releases and repair_release_titles_dates
+    print after they retitle a classified row.
+  * --time-budget SECONDS stops asking between calls once that much time has
+    passed, writes the batch it has, and reports how many rows are left for
+    the next run (0 = no budget). The nightly catch-up passes 1500 s, under
+    its 1740 s soft time limit; the soft limit itself still writes the batch
+    in flight before it propagates.
   * --apply writes data_backups/jev_release_type_backfill-<timestamp>.json
     before each batch goes to the database: every changed row, with its old
     and new values. Each batch is one transaction, and each UPDATE applies
@@ -158,6 +167,18 @@ def _counts_as_hard(release_type, is_material, source) -> bool:
     return release_type in rtd.RESULT_RELEASE_TYPES and not (is_material is False and source != '')
 
 
+def parse_ids(value) -> list:
+    """--ids as a list of ints, from the command line ('1,2') or call_command (a list)."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = value.split(',')
+    try:
+        return sorted({int(str(v).strip()) for v in value if str(v).strip()})
+    except ValueError:
+        raise CommandError(f'--ids must be a comma-separated list of row ids, not {value!r}')
+
+
 class Command(BaseCommand):
     help = "Re-classify stored releases with Jev, as c01 does for new ones (dry run unless --apply)"
 
@@ -176,6 +197,12 @@ class Command(BaseCommand):
                             help="Also re-ask rows that already have a release_type_source "
                                  "('crawler' rows are never retyped)")
         parser.add_argument('--after-id', type=int, default=0, help='Resume: only rows with a higher id')
+        parser.add_argument('--ids', default=None,
+                            help="Comma-separated row ids to re-ask whatever their source "
+                                 "('manual' rows are still skipped)")
+        parser.add_argument('--time-budget', type=float, default=0.0, dest='time_budget',
+                            help='Stop asking after this many seconds, write the batch in hand and '
+                                 'report the rows left (0 = no budget)')
         parser.add_argument('--max-calls', type=int, default=500,
                             help='Refuse a run that needs more new Jev calls than this (default 500)')
         parser.add_argument('--no-cache', action='store_true',
@@ -186,8 +213,14 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------ rows
 
     def _queryset(self, opts):
-        qs = NewsRelease.objects.exclude(title='')
-        if opts['force']:
+        # A hand edit ('manual') is final: no selection reaches it (B8).
+        qs = NewsRelease.objects.exclude(title='').exclude(release_type_source='manual')
+        ids = parse_ids(opts.get('ids'))
+        if ids:
+            # Named rows, whatever their source: the retry hint of resync and
+            # repair prints exactly the rows they retitled (A7).
+            qs = qs.filter(id__in=ids)
+        elif opts['force']:
             qs = qs.exclude(release_type_source='crawler')
         else:
             # Also 'keywords' rows with no Jev answer: before the 2026-09-29
@@ -213,6 +246,9 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         if opts['batch'] < 1:
             raise CommandError('--batch must be at least 1')
+        if float(opts.get('time_budget') or 0) < 0:
+            raise CommandError('--time-budget must be 0 (none) or a number of seconds')
+        opts['ids'] = parse_ids(opts.get('ids'))
         backup_dir = Path(opts['backup_dir']) if opts['backup_dir'] else BACKUP_DIR
         cache = AnswerCache(None if opts['no_cache'] else backup_dir / ANSWERS_FILE)
         fingerprint = question_fingerprint()
@@ -228,9 +264,11 @@ class Command(BaseCommand):
         seconds = need * EST_SECONDS + (len(ids) - need) * 0.01
         estimate = f'~${cost:.2f}' if cost >= 1 else f'~${cost:.4f}'
         estimate += f', ~{seconds / 60:.0f} min' if seconds >= 120 else f', ~{seconds:.0f} s'
+        which = (f" (--ids: {len(opts['ids'])} rows named, whatever their source)" if opts['ids']
+                 else ' (--force: rows already classified included)' if opts['force']
+                 else ' (not yet classified)')
         self.stdout.write(
-            f"{'APPLY' if opts['apply'] else 'Dry run'}: {len(ids)} releases selected"
-            f"{' (--force: rows already classified included)' if opts['force'] else ' (not yet classified)'}; "
+            f"{'APPLY' if opts['apply'] else 'Dry run'}: {len(ids)} releases selected{which}; "
             f"{len(ids) - need} answers cached, {need} new Jev calls needed "
             f"({estimate}). Gate {min_conf:.2f}, reports_result {rr_cut:.2f}; questions {fingerprint}.")
         if not ids:
@@ -268,6 +306,9 @@ class _Run:
         self.conf = Counter()
         self.public = Counter()
         self.stopped = ''
+        self.rows_left = 0          # selected rows not reached when the run stopped early
+        self.soft_limit = None      # SoftTimeLimitExceeded caught mid-batch, re-raised after the write
+        self.time_budget = float(opts.get('time_budget') or 0)
         self.last_id = opts['after_id'] or 0
         self.tokens = 0
         self.call_seconds = 0.0
@@ -280,7 +321,7 @@ class _Run:
         n_batches = (len(ids) + batch - 1) // batch
         for b, start in enumerate(range(0, len(ids), batch), 1):
             chunk = ids[start:start + batch]
-            decided = self._decide_batch(chunk)
+            decided, unreached = self._decide_batch(chunk)
             written = raced = 0
             if self.opts['apply'] and decided:
                 self._backup(decided)
@@ -297,15 +338,23 @@ class _Run:
                         if self.opts['apply'] else '')
                      + (f'; {rate:.2f} s/call, ~{left * max(rate, 0.01) / 60:.0f} min left' if left else ''))
             if self.stopped:
+                self.rows_left = left + unreached
+                if self.soft_limit is not None:
+                    # The batch in hand is written; the limit belongs to the task.
+                    raise self.soft_limit
                 break
 
     def _decide_batch(self, chunk):
-        """Answers for one batch; returns [(row, old values, new values)] that differ."""
+        """
+        Answers for one batch: ([(row, old values, new values)] that differ,
+        rows of the batch not reached because the run stopped).
+        """
         rows = list(self.cmd._queryset(self.opts).filter(id__in=chunk).select_related('company')
                     .only('id', 'title', 'release_date', 'company__name', *FIELDS).order_by('id'))
         decided = []
+        unreached = i = 0
         try:
-            for r in rows:
+            for i, r in enumerate(rows):
                 company = r.company.name if r.company_id else ''
                 key = answer_key(r.title, company, self.fp)
                 a = self.cache.get(r.id, key)
@@ -315,6 +364,14 @@ class _Run:
                     if not jev.is_enabled() or jev.breaker_open():
                         self.stopped = ('Jev became unavailable (disabled, or its circuit breaker is open '
                                         f'after {jev.BREAKER_FAILURES} consecutive failures)')
+                        unreached = len(rows) - i
+                        break
+                    if self.time_budget and time.monotonic() - self.t0 >= self.time_budget:
+                        # Checked between calls only, so a slow API ends the
+                        # run here and never at the task's soft limit (E3).
+                        self.stopped = (f'time budget ({self.time_budget:.0f} s) spent after '
+                                        f'{self.stats["asked"]} calls')
+                        unreached = len(rows) - i
                         break
                     t = time.monotonic()
                     a = rtd.assess(r.title, company)
@@ -327,6 +384,7 @@ class _Run:
                         if jev.breaker_open():
                             self.stopped = (f'Jev circuit breaker opened after {jev.BREAKER_FAILURES} '
                                             'consecutive failed calls')
+                            unreached = len(rows) - i - 1
                             break
                         continue
                     self.tokens += a.input_tokens
@@ -344,7 +402,17 @@ class _Run:
                     decided.append((r, old, new))
         except KeyboardInterrupt:
             self.stopped = 'interrupted'
-        return decided
+            unreached = len(rows) - i
+        except Exception as exc:
+            # Celery's soft time limit, raised inside the call in flight
+            # (core/jev.py re-raises it by name). Held so go() writes what
+            # this batch decided, then raised again for the task (E3).
+            if type(exc).__name__ != 'SoftTimeLimitExceeded':
+                raise
+            self.stopped = 'soft time limit'
+            self.soft_limit = exc
+            unreached = len(rows) - i
+        return decided, unreached
 
     def _tally(self, r, old, new, a):
         s = self.stats
@@ -388,7 +456,8 @@ class _Run:
             'command': COMMAND,
             'created': timezone.now().isoformat(),
             'options': {k: (v.isoformat() if isinstance(v, date) else v) for k, v in self.opts.items()
-                        if k in ('since', 'company_id', 'limit', 'batch', 'force', 'after_id')},
+                        if k in ('since', 'company_id', 'limit', 'batch', 'force', 'after_id', 'ids',
+                                 'created_within_days', 'time_budget')},
             'fields': list(FIELDS),
             'restore': "Set each row's 'before' values; skip a row whose current values no longer "
                        "equal 'after' (something changed it since).",
@@ -453,7 +522,8 @@ class _Run:
             else:
                 how = f'Re-run with --after-id {self.last_id} to continue.'
             w(self.cmd.style.WARNING(
-                f'\nStopped early: {self.stopped}. Last row decided: id {self.last_id}. {how}'))
+                f'\nStopped early: {self.stopped}; {self.rows_left} rows left for the next run. '
+                f'Last row decided: id {self.last_id}. {how}'))
         if self.opts['apply']:
             if self.backup_path:
                 w(f'Backup written: {self.backup_path}')
