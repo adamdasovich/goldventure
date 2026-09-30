@@ -365,8 +365,8 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
 
     # Year-end: learn from the annual statements seen, on this visit
     # and before, and re-rank so quarter labels resolve to dates.
-    ranked = rank_financial_candidates(result.candidates,
-                                       state.fiscal_year_end_month, state.fiscal_year_end_day)
+    calendar = state.fiscal_calendar()
+    ranked = rank_financial_candidates(result.candidates, calendar.month, calendar.day, calendar=calendar)
     annual_dates = [c['period_end'] for c in ranked
                     if c['kind'] in ANNUAL_CALENDAR_KINDS and c['period_end']
                     and not c['period_end_inferred']]
@@ -375,11 +375,13 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
     annual_dates += [fd.period_end for fd in existing.values()
                      if fd.doc_kind in ANNUAL_CALENDAR_KINDS and fd.period_end
                      and not fd.period_end_inferred and fd.status != 'rejected']
-    fye_month, fye_day = learn_fiscal_year_end(annual_dates)
+    # Only the annuals filed under the current year-end teach it.
+    fye_month, fye_day = learn_fiscal_year_end(calendar.learnable(annual_dates))
     if fye_month and not state.fiscal_year_end_locked \
             and (fye_month, fye_day) != (state.fiscal_year_end_month, state.fiscal_year_end_day):
         state.fiscal_year_end_month, state.fiscal_year_end_day = fye_month, fye_day
-        ranked = rank_financial_candidates(result.candidates, fye_month, fye_day)
+        calendar = state.fiscal_calendar()
+        ranked = rank_financial_candidates(result.candidates, fye_month, fye_day, calendar=calendar)
         logger.info(f"[FIN-HUNT] {company.name}: fiscal year-end learned as {fye_month}/{fye_day}")
 
     # canonical_url is unique across ALL companies. Two company records that
@@ -480,7 +482,8 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
     # Both are recomputed, not accumulated: a duplicate whose twin was
     # rejected since, or a conflict the year-end no longer makes, clears.
     dup = duplicate_period_flags(company_rows)
-    conflict = year_end_conflict_flags(company_rows, state.fiscal_year_end_month, state.fiscal_year_end_locked)
+    conflict = year_end_conflict_flags(company_rows, state.fiscal_year_end_month, state.fiscal_year_end_locked,
+                                       calendar=state.fiscal_calendar())
     for fd in company_rows:
         kept = [f for f in (fd.review_flags or []) if f not in COMPANY_FLAGS]
         flags = merge_flags(kept, dup.get(fd.id, []) if fd.id else [],
@@ -878,13 +881,11 @@ def _learn_period_from_text(fd, chunks) -> bool:
     """
     from .financial_quirks import candidate_flags, merge_flags, row_as_verdict
     from .models import FinancialHuntState
-    from mcp_servers.financial_hunter import parse_period
+    from mcp_servers.financial_hunter import parse_period_era
 
     cover = ' '.join((c[2] or '') for c in chunks[:3])[:4000]
     state = FinancialHuntState.objects.filter(company_id=fd.company_id).first()
-    fye_month = state.fiscal_year_end_month if state else None
-    fye_day = state.fiscal_year_end_day if state else None
-    p = parse_period(cover, fye_month, fye_day)
+    p = parse_period_era(cover, state.fiscal_calendar() if state else None)
     if not p['period_end'] or p['inferred']:
         return False
     changed = []

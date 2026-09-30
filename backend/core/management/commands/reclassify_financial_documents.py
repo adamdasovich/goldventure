@@ -74,7 +74,9 @@ from core.tasks_financials import (
 )
 from django.db.models import Count
 from django.utils import timezone
-from mcp_servers.financial_hunter import classify_candidate, learn_fiscal_year_end, parse_period
+from mcp_servers.financial_hunter import (
+    FiscalCalendar, classify_candidate, learn_fiscal_year_end, parse_period_era,
+)
 
 FIELDS = ('doc_kind', 'fiscal_year', 'fiscal_quarter', 'period_end', 'period_end_inferred', 'includes_mda')
 SNAPSHOT_FIELDS = FIELDS + ('status', 'error_message', 'classification_score', 'classification_reasons',
@@ -111,12 +113,12 @@ def row_snapshot(r) -> dict:
     return {'id': r.id, 'company_id': r.company_id, **{f: getattr(r, f) for f in SNAPSHOT_FIELDS}}
 
 
-def cover_period(r, fye_m, fye_d):
+def cover_period(r, calendar):
     """The period a processed document's own cover names, read as finalize reads it."""
     from core.models import DocumentChunk
     texts = (DocumentChunk.objects.filter(document_id=r.document_id)
              .order_by('chunk_index').values_list('text', flat=True)[:3])
-    p = parse_period(' '.join(t or '' for t in texts)[:4000], fye_m, fye_d)
+    p = parse_period_era(' '.join(t or '' for t in texts)[:4000], calendar)
     return p if p['period_end'] and not p['inferred'] else None
 
 
@@ -228,13 +230,16 @@ class Command(BaseCommand):
             fye_m = state.fiscal_year_end_month if state else None
             fye_d = state.fiscal_year_end_day if state else None
 
-            def replay(m, d, company_rows=company_rows):
+            calendar = state.fiscal_calendar() if state else FiscalCalendar()
+
+            def replay(cal, company_rows=company_rows):
                 return {r.id: classify_candidate(
-                    r.link_text, r.source_url, r.context_text, m, d,
+                    r.link_text, r.source_url, r.context_text, cal.month, cal.day,
                     on_financials_page='on a financials page' in ' '.join(r.classification_reasons or []),
+                    calendar=cal,
                 ) for r in company_rows}
 
-            verdicts = replay(fye_m, fye_d)
+            verdicts = replay(calendar)
             # The year-end as the hunt would learn it: this reading, plus the
             # stored dates the link did not produce (a processed document's
             # own cover, a hand fix, a cover read). Altius and Gold Terra
@@ -248,7 +253,7 @@ class Command(BaseCommand):
                        if r.status != 'rejected' and r.doc_kind in ANNUAL_CALENDAR_KINDS
                        and (r.status == 'processed' or keeps_classification(r))
                        and r.period_end and not r.period_end_inferred]
-            learned = learn_fiscal_year_end(annual + other_annual[company_id])
+            learned = learn_fiscal_year_end(calendar.learnable(annual + other_annual[company_id]))
             if state is not None and not state.fiscal_year_end_locked and learned[0] \
                     and learned != (fye_m, fye_d):
                 self.stdout.write(f"  {company_rows[0].company.name[:40]}: year-end "
@@ -256,7 +261,8 @@ class Command(BaseCommand):
                 state_changes.append((state, (fye_m, fye_d)))
                 fye_m, fye_d = learned
                 state.fiscal_year_end_month, state.fiscal_year_end_day = learned
-                verdicts = replay(fye_m, fye_d)
+                calendar = state.fiscal_calendar()
+                verdicts = replay(calendar)
 
             for r in company_rows:
                 verdict = verdicts[r.id]
@@ -300,7 +306,7 @@ class Command(BaseCommand):
                             # (Altius's 'Q2 2026' rows, 2026-09-29).
                             after['period_end_inferred'] = before['period_end_inferred']
                         if any(after[f] != before[f] for f in ('period_end', 'fiscal_year', 'fiscal_quarter')):
-                            p = cover_period(r, fye_m, fye_d)
+                            p = cover_period(r, calendar)
                             if p:
                                 after['period_end'], after['period_end_inferred'] = p['period_end'], False
                                 if p['fiscal_year']:
@@ -346,7 +352,7 @@ class Command(BaseCommand):
             per_row = candidate_flags  # alias for readability
             dup = duplicate_period_flags(company_rows + others[company_id])
             conflict = year_end_conflict_flags(company_rows + others[company_id], fye_m,
-                                               bool(state and state.fiscal_year_end_locked))
+                                               bool(state and state.fiscal_year_end_locked), calendar=calendar)
             for r in company_rows:
                 flags = merge_flags(
                     per_row({

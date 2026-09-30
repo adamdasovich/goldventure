@@ -329,7 +329,8 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
   "Mark reviewed" fills `reviewed_flags`. Links with no period:
   `read_financial_covers` (pypdf, first two pages). Batch verdicts:
   `apply_financial_decisions FILE`. A wrong learned year-end:
-  `fiscal_year_end_locked` — never for a company that changed year-end. Doc §9.
+  `fiscal_year_end_locked`. A changed year-end: `previous_fiscal_year_end_*` +
+  `fiscal_year_end_changed_after` on the hunt state (`FiscalCalendar`). Doc §9.
 
 ---
 

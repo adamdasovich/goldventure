@@ -1,6 +1,8 @@
 """
 Apply a reviewer's decisions on financial-document rows from a JSON file:
-relabel, reject, mark reviewed, and set (and lock) a company's year-end.
+relabel, reject, mark reviewed, and set (and lock) a company's year-end,
+with the previous year-end and the last period end filed under it when the
+company changed year-end ("previous_month", "previous_day", "changed_after").
 Dry run by default.
 
     python manage.py apply_financial_decisions decisions.json
@@ -98,7 +100,11 @@ class Command(BaseCommand):
                           for fd, _ in rows if fd.document_id],
             'hunt_states': [{'company_id': s.company_id, 'fiscal_year_end_month': s.fiscal_year_end_month,
                              'fiscal_year_end_day': s.fiscal_year_end_day,
-                             'fiscal_year_end_locked': s.fiscal_year_end_locked} for s, _ in year_ends],
+                             'fiscal_year_end_locked': s.fiscal_year_end_locked,
+                             'previous_fiscal_year_end_month': s.previous_fiscal_year_end_month,
+                             'previous_fiscal_year_end_day': s.previous_fiscal_year_end_day,
+                             'fiscal_year_end_changed_after': s.fiscal_year_end_changed_after}
+                            for s, _ in year_ends],
         })
         self.stdout.write(f'Backup written: {path}')
 
@@ -108,10 +114,17 @@ class Command(BaseCommand):
             for state, d in year_ends:
                 state.fiscal_year_end_month, state.fiscal_year_end_day = d['month'], d['day']
                 state.fiscal_year_end_locked = bool(d.get('lock'))
+                if 'previous_month' in d:
+                    state.previous_fiscal_year_end_month = d['previous_month']
+                    state.previous_fiscal_year_end_day = d.get('previous_day')
+                    state.fiscal_year_end_changed_after = _field_value('period_end', d.get('changed_after'))
                 state.notes = (state.notes + '\n' if state.notes else '') + \
-                    f"{today}: year-end {d['month']}/{d['day']}{' (locked)' if d.get('lock') else ''}: {d['why']}"
-                state.save(update_fields=['fiscal_year_end_month', 'fiscal_year_end_day',
-                                          'fiscal_year_end_locked', 'notes', 'updated_at'])
+                    f"{today}: year-end {d['month']}/{d['day']}{' (locked)' if d.get('lock') else ''}" \
+                    + (f", {d['previous_month']}/{d.get('previous_day')} until {d.get('changed_after')}"
+                       if d.get('previous_month') else '') + f": {d['why']}"
+                state.save(update_fields=['fiscal_year_end_month', 'fiscal_year_end_day', 'fiscal_year_end_locked',
+                                          'previous_fiscal_year_end_month', 'previous_fiscal_year_end_day',
+                                          'fiscal_year_end_changed_after', 'notes', 'updated_at'])
             for fd, d in rows:
                 if d['action'] == 'reject':
                     continue
@@ -163,7 +176,10 @@ class Command(BaseCommand):
             plans.append((state, d))
             self.stdout.write(f"  year-end {state.company.name[:30]}: "
                               f"{state.fiscal_year_end_month}/{state.fiscal_year_end_day} -> {d['month']}/{d['day']}"
-                              f"{' locked' if d.get('lock') else ''} ({d['why']})")
+                              f"{' locked' if d.get('lock') else ''}"
+                              + (f", previously {d['previous_month']}/{d.get('previous_day')} until "
+                                 f"{d.get('changed_after')}" if d.get('previous_month') else '')
+                              + f" ({d['why']})")
         return plans
 
     def _plan_rows(self, entries):

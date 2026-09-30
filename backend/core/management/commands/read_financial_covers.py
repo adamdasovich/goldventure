@@ -56,7 +56,9 @@ from core.financial_quirks import (
 from core.management.commands.reclassify_financial_documents import row_snapshot, write_backup
 from core.models import FinancialDocument, FinancialHuntState
 from core.tasks_financials import ANNUAL_CALENDAR_KINDS
-from mcp_servers.financial_hunter import _KIND_FS, _KIND_MDA, learn_fiscal_year_end, parse_period
+from mcp_servers.financial_hunter import (
+    _KIND_FS, _KIND_MDA, FiscalCalendar, learn_fiscal_year_end, parse_period, parse_period_era,
+)
 from mcp_servers.report_hunter import is_safe_candidate_url
 
 COMMAND = 'read_financial_covers'
@@ -129,11 +131,11 @@ def cover_text_plumber(data: bytes) -> str:
     return ' '.join(text.split())[:COVER_CHARS]
 
 
-def read_cover(text: str, fd, fye_month: Optional[int], fye_day: Optional[int]) -> Optional[Dict]:
+def read_cover(text: str, fd, calendar) -> Optional[Dict]:
     """The row's fields as the cover states them, or None when it states no period end."""
     if fd.doc_kind not in FS_KINDS | MDA_KINDS:
         return None
-    p = parse_period(text, fye_month, fye_day)
+    p = parse_period_era(text, calendar)
     if not p['period_end'] or p['inferred']:
         return None
     family = 'fs' if fd.doc_kind in FS_KINDS else 'mda'
@@ -205,18 +207,19 @@ class Command(BaseCommand):
         changes, learned = [], []
         for company_id, company_rows in by_company.items():
             state = states.get(company_id)
-            fye = (state.fiscal_year_end_month, state.fiscal_year_end_day) if state else (None, None)
-            if state is not None and not fye[0] and not state.fiscal_year_end_locked:
-                annual = [c['period_end'] for c in (read_cover(texts[fd.id], fd, None, None)
+            calendar = state.fiscal_calendar() if state else FiscalCalendar()
+            if state is not None and not calendar.month and not state.fiscal_year_end_locked:
+                annual = [c['period_end'] for c in (read_cover(texts[fd.id], fd, FiscalCalendar())
                                                     for fd in company_rows)
                           if c and c['doc_kind'] in ANNUAL_CALENDAR_KINDS]
                 if annual:
                     fye = learn_fiscal_year_end(annual)
                     learned.append((state, fye))
+                    calendar = FiscalCalendar(*fye)
                     self.stdout.write(f'  {company_rows[0].company.name[:40]}: year-end learned from the '
                                       f'covers as {fye[0]}/{fye[1]}')
             for fd in company_rows:
-                after = read_cover(texts[fd.id], fd, *fye)
+                after = read_cover(texts[fd.id], fd, calendar)
                 if after is None:
                     self.stdout.write(f'  #{fd.id:<6} {fd.company.name[:28]:<28} no period end on the cover: '
                                       f'{texts[fd.id][:90]!r}')

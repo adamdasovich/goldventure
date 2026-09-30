@@ -467,6 +467,64 @@ def fiscal_position(period_end: date, fye_month: Optional[int]) -> Tuple[int, Op
     return fiscal_year, quarter
 
 
+@dataclass(frozen=True)
+class FiscalCalendar:
+    """
+    A company's year-end, with the one it had before if it changed.
+
+    `changed_after` is the last period end filed under the previous
+    year-end: a period on or before it reads on the previous calendar, a
+    later one on the current. A filing dated only by its upload month reads
+    on the previous calendar when that month falls within FILING_LAG_DAYS of
+    the change, the time a last old-calendar filing takes to appear. With
+    no change recorded, every date reads on the current year-end, as before.
+    """
+    month: Optional[int] = None
+    day: Optional[int] = None
+    previous_month: Optional[int] = None
+    previous_day: Optional[int] = None
+    changed_after: Optional[date] = None
+
+    FILING_LAG_DAYS = 150
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.changed_after and self.previous_month)
+
+    def before_change(self, d: Optional[date], posted: bool = False) -> bool:
+        if not self.changed or d is None:
+            return False
+        limit = self.changed_after + timedelta(days=self.FILING_LAG_DAYS) if posted else self.changed_after
+        return d <= limit
+
+    def at(self, d: Optional[date], posted: bool = False) -> Tuple[Optional[int], Optional[int]]:
+        """(month, day) in force for a period ending, or a file posted, on `d`."""
+        if self.before_change(d, posted):
+            return self.previous_month, self.previous_day
+        return self.month, self.day
+
+    def learnable(self, annual_dates):
+        """The annual period ends a learner may read: only those after the change."""
+        if not self.changed:
+            return list(annual_dates)
+        return [d for d in annual_dates if d and d > self.changed_after]
+
+
+def parse_period_era(text: str, calendar: Optional['FiscalCalendar'], context: str = '',
+                     annual: bool = False) -> Dict:
+    """
+    parse_period on whichever of the calendar's year-ends the text's own
+    stated period end falls under. A period end read on the current
+    year-end is the same date on the previous one; only its fiscal year and
+    quarter differ, so one re-read settles it.
+    """
+    calendar = calendar or FiscalCalendar()
+    p = parse_period(text, calendar.month, calendar.day, context=context, annual=annual)
+    if p['period_end'] and not p['inferred'] and calendar.before_change(p['period_end']):
+        p = parse_period(text, calendar.previous_month, calendar.previous_day, context=context, annual=annual)
+    return p
+
+
 def _period_signals(text: str) -> Dict:
     """What one string says about the period, before any combination."""
     sig = {'period_end': None, 'quarter': None, 'year_from_quarter': None,
@@ -794,7 +852,8 @@ def _period_end_from_upload(filename: str, path: str) -> Optional[date]:
 
 def classify_candidate(link_text: str, url: str, context: str = '',
                        fye_month: Optional[int] = None, fye_day: Optional[int] = None,
-                       on_financials_page: bool = False) -> Dict:
+                       on_financials_page: bool = False,
+                       calendar: Optional[FiscalCalendar] = None) -> Dict:
     """
     Decide what a linked document is and how sure we are.
 
@@ -884,15 +943,38 @@ def classify_candidate(link_text: str, url: str, context: str = '',
     interim_hint = _hit(_INTERIM_HINT, own, own_norm) or (not annual_hint
                                                              and _hit(_INTERIM_HINT, context, ctx_norm))
 
-    period = parse_period(own, fye_month, fye_day, context=context,
-                          annual=annual_hint and not interim_hint)
-    if period['fiscal_year'] is None:
-        pe = _period_end_from_upload(dated_name, path)
-        if pe:
-            fy, q = fiscal_position(pe, fye_month)
-            period.update(period_end=pe, fiscal_year=fy, fiscal_quarter=q or period['fiscal_quarter'],
-                          inferred=True)
-            period['reasons'].append(f'period end {pe.isoformat()} from the filename and its upload month')
+    if calendar is not None:
+        fye_month, fye_day = calendar.month, calendar.day
+
+    def _read_period(m, d):
+        p = parse_period(own, m, d, context=context, annual=annual_hint and not interim_hint)
+        if p['fiscal_year'] is None:
+            pe = _period_end_from_upload(dated_name, path)
+            if pe:
+                fy, q = fiscal_position(pe, m)
+                p.update(period_end=pe, fiscal_year=fy, fiscal_quarter=q or p['fiscal_quarter'], inferred=True)
+                p['reasons'].append(f'period end {pe.isoformat()} from the filename and its upload month')
+        return p
+
+    period = _read_period(fye_month, fye_day)
+    if calendar is not None and calendar.changed:
+        # Which of the company's two calendars this filing belongs to: its
+        # stated period end, else the month it was uploaded.
+        # A label ('Q3 2023') has no date of its own: the period it names on
+        # the current calendar still says which side of the change it is on,
+        # since a quarter of a year before the change is old-calendar
+        # whichever way it is numbered (Tudor's 'TUD-Q3-2023-FS.pdf',
+        # uploaded in 2025, is December 2022 on its March calendar).
+        stated = period['period_end'] if period['period_end'] and not period['inferred'] else None
+        labelled = period['period_end'] if period['inferred'] else None
+        up = _UPLOAD_MONTH.search(path or '')
+        uploaded = date(int(up.group(1)), int(up.group(2)), 1) if up else None
+        if (stated and calendar.before_change(stated)) or (
+                not stated and labelled and calendar.before_change(labelled)) or (
+                not stated and not labelled and calendar.before_change(uploaded, posted=True)):
+            fye_month, fye_day = calendar.previous_month, calendar.previous_day
+            period = _read_period(fye_month, fye_day)
+            period['reasons'].append(f'read on the year-end before {calendar.changed_after.isoformat()}')
 
     quarter = period['fiscal_quarter']
     if quarter == 4:
@@ -1364,7 +1446,8 @@ def check_financial_candidate(url: str) -> Tuple[bool, Optional[float], str]:
 
 
 def rank_financial_candidates(raw: List[Dict], fye_month: Optional[int] = None,
-                              fye_day: Optional[int] = None) -> List[Dict]:
+                              fye_day: Optional[int] = None,
+                              calendar: Optional[FiscalCalendar] = None) -> List[Dict]:
     """Classify, dedupe on canonical URL, SSRF-gate, and drop the noise."""
     ranked, seen = [], set()
     for cand in raw:
@@ -1377,6 +1460,7 @@ def rank_financial_candidates(raw: List[Dict], fye_month: Optional[int] = None,
         verdict = classify_candidate(
             cand.get('text', ''), cand.get('url', ''), cand.get('context', ''),
             fye_month, fye_day, on_financials_page=cand.get('on_financials_page', False),
+            calendar=calendar,
         )
         if verdict['kind'] is None or verdict['is_negative']:
             continue

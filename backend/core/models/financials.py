@@ -229,6 +229,26 @@ class FinancialHuntState(models.Model):
     # year-end (Tudor, Heliostar, ATEX in 2025): one year-end cannot read
     # both eras (docs/FINANCIAL_DOCUMENTS_PIPELINE.md §9).
     fiscal_year_end_locked = models.BooleanField(default=False)
+    # A change of year-end: the old one, and the last period end filed under
+    # it. Periods up to that date read on the old calendar, later ones on
+    # the current, and a learner only sees the later ones. Tudor and
+    # Heliostar moved March 31 -> December 31 in 2025 (changed_after
+    # 2025-03-31), ATEX September 30 -> December 31 (2024-09-30), South
+    # Pacific December 31 -> March 31 (2023-12-31). Set by a human, through
+    # apply_financial_decisions or the Django admin, from a transition
+    # cover ('fifteen months ended', 'nine months ended ... and the year
+    # ended'). Quarters inside the transition period take the new
+    # calendar's numbering.
+    previous_fiscal_year_end_month = models.PositiveSmallIntegerField(null=True, blank=True)
+    previous_fiscal_year_end_day = models.PositiveSmallIntegerField(null=True, blank=True)
+    fiscal_year_end_changed_after = models.DateField(null=True, blank=True)
+
+    def fiscal_calendar(self):
+        """The mcp_servers.financial_hunter.FiscalCalendar this state describes."""
+        from mcp_servers.financial_hunter import FiscalCalendar
+        return FiscalCalendar(self.fiscal_year_end_month, self.fiscal_year_end_day,
+                              self.previous_fiscal_year_end_month, self.previous_fiscal_year_end_day,
+                              self.fiscal_year_end_changed_after)
     # Most recent period for which any statement was catalogued.
     latest_period_end = models.DateField(null=True, blank=True)
     # The period whose filing we are waiting for, and the deadline by which a

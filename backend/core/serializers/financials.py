@@ -70,7 +70,9 @@ class FinancialHuntStateSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'company', 'company_name', 'company_website', 'hunt_status',
             'hunt_status_label', 'financials_url', 'fiscal_year_end_month',
-            'fiscal_year_end_day', 'latest_period_end', 'awaiting_period_end',
+            'fiscal_year_end_day', 'fiscal_year_end_locked', 'previous_fiscal_year_end_month',
+            'previous_fiscal_year_end_day', 'fiscal_year_end_changed_after',
+            'latest_period_end', 'awaiting_period_end',
             'awaiting_deadline', 'crawl_attempts', 'misses_since_deadline',
             'last_crawl_at', 'next_crawl_at', 'last_result', 'documents_found', 'notes',
         ]

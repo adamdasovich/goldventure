@@ -24,7 +24,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Someday
 
-- [ ] financials -- a year-end change needs a second calendar segment (old year-end + the date it changed): one learned year-end cannot read both eras of Tudor, Heliostar (March to December 2025), ATEX (September to December) or South Pacific (December to March 2025). Until then: no lock, hand-fix post-change rows (`docs/FINANCIAL_DOCUMENTS_PIPELINE.md` §9) <!-- 2026-09-29 -->
+- [ ] financials -- detect a year-end change from a transition cover at finalize ('fifteen months ended March 31, 2025', 'nine months ended December 31, 2025 and the year ended March 31, 2025') and fill `previous_fiscal_year_end_*` / `fiscal_year_end_changed_after` with a review flag, instead of a human entering it <!-- 2026-09-30 -->
 - [~] financials -- `_first_number` returning the note on `| Cash | 5 | 84 |` was reviewed and rejected, not deferred: `| Prepaid | 45 | 60 |` is structurally identical and must return 45, and two figures on a balance sheet are almost always two periods. Do not re-open without a new case <!-- 2026-09-28 -->
 - [~] insiders -- licence-clean replacement for TMX Money before any commercial launch: ASC reseller feed or TMX Datalinx (`docs/INSIDER_ACTIVITY.md`) <!-- 2026-09-27 -->
 - [~] billing -- revive the retired Miner tier (restore its `TIER_PRICING` entry, un-archive in Stripe) if a middle tier is ever wanted <!-- 2026-09-27 -->
@@ -36,6 +36,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-09
 
+- [x] financials -- a changed year-end is two calendars on the hunt state (`FiscalCalendar`); Tudor, Heliostar, ATEX and South Pacific recorded and replayed <!-- 2026-09-30 -->
 - [x] financials -- follow-ups settled: Perpetua 10-Q/10-K forms, Grizzly's mislinked Q2 files rejected, Troilus moved to its bare host (cert lacks www.) and 21 downloads requeued, classifier reads long statement titles / bracketed row labels / 'Note N:' headings (569 chunks relabelled), `check_counts` cache key fixed; queue 0 <!-- 2026-09-30 -->
 - [x] financials -- review queue 786 -> 2 (both queued for the GPU): parser fixes for 20+ filename shapes, queue = live rows only, Mark reviewed, year-end lock, `read_financial_covers`, `apply_financial_decisions` (three files in `c:/tmp/decisions/`); Apollo FYE Nov 30, Blue Lagoon and South Pacific Mar 31, Torr Apr 30 <!-- 2026-09-30 -->
 - [x] infra -- legacy `celery` queue drained (llen 0); `celery-scrape` now consumes `scrape` only <!-- 2026-09-28 -->

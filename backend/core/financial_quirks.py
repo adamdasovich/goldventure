@@ -211,13 +211,14 @@ def is_cover_read(classification_reasons) -> bool:
 
 
 def year_end_conflict_flags(rows: Iterable, fye_month: Optional[int],
-                            locked: bool = False) -> Dict[int, List[str]]:
+                            locked: bool = False, calendar=None) -> Dict[int, List[str]]:
     """
-    Annual filings whose (non-inferred) period end is not in the learned
-    year-end month. With a year-end a human locked, annual filings ending
-    before the first one in its month are from before a change of year-end
-    (Tudor's and Heliostar's March years before December 2025), not
-    conflicts.
+    Annual filings whose (non-inferred) period end is not in the year-end
+    month in force for their date. With a recorded change of year-end
+    (`calendar`, a FiscalCalendar), a filing on or before the change is
+    held to the previous year-end. With a year-end a human locked and no
+    change recorded, annual filings ending before the first one in its
+    month are taken as pre-change rather than conflicts.
     """
     out: Dict[int, List[str]] = {}
     if not fye_month:
@@ -226,9 +227,10 @@ def year_end_conflict_flags(rows: Iterable, fye_month: Optional[int],
     dated = [r for r in rows if r.doc_kind in ('annual_fs', 'annual_mda') and r.period_end
              and not r.period_end_inferred]
     since = min((r.period_end for r in dated if r.period_end.month == fye_month and r.status != 'rejected'),
-                default=None) if locked else None
+                default=None) if locked and not (calendar and calendar.changed) else None
     for r in dated:
-        if r.period_end.month != fye_month and not (since and r.period_end < since):
+        expected = calendar.at(r.period_end)[0] if calendar and calendar.changed else fye_month
+        if r.period_end.month != expected and not (since and r.period_end < since):
             out[r.id] = ['year_end_conflict']
     return out
 

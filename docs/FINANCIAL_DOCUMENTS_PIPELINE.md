@@ -496,12 +496,24 @@ edited through the hunt-state endpoint or Django admin: `financials_url`
 dated annual statement), `hunt_status=disabled`. `fiscal_year_end_locked`
 stops the hunt and the replay re-learning a year-end the learner gets wrong
 (Apollo's posting dates read as a February year-end; Blue Lagoon's December
-quarters as a December one). Do **not** lock a company that changed its
-year-end (Tudor and Heliostar, March to December in 2025; ATEX, September to
-December): one year-end cannot describe both eras, and the old quarter
-labels would be re-read on the new calendar. Leave the learner, hand-fix the
-post-change rows and mark their `year_end_conflict` reviewed; it flips once
-the new year-end's annuals outnumber the old in its three-year window.
+quarters as a December one).
+
+**A company that changed its year-end** gets both calendars on its hunt
+state: `previous_fiscal_year_end_month/day` and
+`fiscal_year_end_changed_after`, the last period end filed under the old
+year-end (`apply_financial_decisions` takes them as `previous_month`,
+`previous_day`, `changed_after` on a `year_ends` entry). The hunter, the
+replay, finalize's cover read and the cover reader all go through
+`FiscalCalendar` (`mcp_servers/financial_hunter.py`): a stated period end on
+or before the change reads on the old year-end, a label ("Q3 2023") by
+the period it names on the current calendar, and an undated file by its
+upload month. The learner only sees annuals after the change, and an old
+annual is no conflict. Quarters inside the transition period take the new
+calendar's numbering. Recorded so far: Tudor and Heliostar (March 31 ->
+December 31 after 2025-03-31), ATEX (September 30 -> December 31 after
+2024-09-30), South Pacific (December 31 -> March 31 after 2023-12-31).
+Detecting the change from a transition cover ("fifteen months ended") is
+on the backlog; until then it is entered by hand.
 
 ---
 

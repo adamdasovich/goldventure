@@ -283,6 +283,49 @@ class SectionHeadingTests(SimpleTestCase):
             self.assertEqual(classify_heading(h)[0], 'income_statement', h)
 
 
+class FiscalCalendarTests(SimpleTestCase):
+    """A company that changed its year-end: Tudor, March 31 -> December 31 after 2025-03-31."""
+
+    TUDOR = None
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from mcp_servers.financial_hunter import FiscalCalendar
+        cls.TUDOR = FiscalCalendar(12, 31, 3, 31, date(2025, 3, 31))
+
+    def _t(self, text, url, ctx):
+        return classify_candidate(text, url, ctx, 12, 31, on_financials_page=True, calendar=self.TUDOR)
+
+    def test_a_stated_date_before_the_change_reads_on_the_old_calendar(self):
+        # 6170 Tudor: 'Annual-FS-03.31.2025' is FY2025 Q4 on the March calendar.
+        v = self._t('FS', 'https://x.amazonaws.com/media/2025/06/Tudor-Gold-Annual-FS-03.31.2025.pdf', 'Annual | FS')
+        self.assertEqual(_got(v), ('annual_fs', 2025, 4, date(2025, 3, 31)))
+        v = self._t('FS', 'https://x.amazonaws.com/media/2025/12/Tudor-Gold-Interim-FS-09-30-2025-FINAL.pdf', 'Reports | FS')
+        self.assertEqual((v['fiscal_year'], v['period_end']), (2025, date(2025, 9, 30)))
+
+    def test_a_label_before_the_change_reads_on_the_old_calendar(self):
+        # 6157 Tudor 'TUD-Q3-2023-FS.pdf', uploaded in 2025: December 31, 2022 on the March calendar.
+        v = self._t('FS', 'https://x.amazonaws.com/media/2025/12/TUD-Q3-2023-FS.pdf', 'Third Quarter Report | FS')
+        self.assertEqual(_got(v), ('interim_fs', 2023, 3, date(2022, 12, 31)))
+        v = self._t('FS', 'https://x.amazonaws.com/media/2026/08/Q2-2026-FS.pdf', 'Second Quarter Report | FS')
+        self.assertEqual(_got(v), ('interim_fs', 2026, 2, date(2026, 6, 30)))
+
+    def test_covers_learning_and_conflicts_follow_the_calendar(self):
+        from mcp_servers.financial_hunter import parse_period_era
+        p = parse_period_era('Consolidated financial statements for the year ended March 31, 2025', self.TUDOR)
+        self.assertEqual((p['fiscal_year'], p['fiscal_quarter']), (2025, 4))
+        p = parse_period_era('for the three and six months ended June 30, 2026', self.TUDOR)
+        self.assertEqual((p['fiscal_year'], p['fiscal_quarter']), (2026, 2))
+        self.assertEqual(self.TUDOR.learnable([date(2024, 3, 31), date(2025, 3, 31), date(2025, 12, 31)]),
+                         [date(2025, 12, 31)])
+        rows = [R(id=i, doc_kind='annual_fs', fiscal_quarter=4, status='processed', period_end=pe,
+                  period_end_inferred=False)
+                for i, pe in ((1, date(2024, 3, 31)), (2, date(2025, 3, 31)), (3, date(2025, 12, 31)),
+                              (4, date(2026, 3, 31)))]
+        self.assertEqual(set(year_end_conflict_flags(rows, 12, calendar=self.TUDOR)), {4})
+
+
 class DuplicateAndReviewTests(SimpleTestCase):
 
     @staticmethod
@@ -541,15 +584,17 @@ class CoverReaderTests(_BackupDir):
 
     def test_the_cover_title_decides_statements_or_mda(self):
         from core.management.commands.read_financial_covers import read_cover
+        from mcp_servers.financial_hunter import FiscalCalendar
+        dec = FiscalCalendar(12, 31)
         row = R(doc_kind='interim_fs', includes_mda=False)
         got = read_cover("Management's Discussion and Analysis for the three and six months ended June 30, 2026. "
-                         'Read with the condensed interim financial statements.', row, 12, 31)
+                         'Read with the condensed interim financial statements.', row, dec)
         self.assertEqual((got['doc_kind'], got['fiscal_quarter']), ('interim_mda', 2))
         # A combined file keeps its kind; no stated period end, no reading.
         combined = R(doc_kind='interim_fs', includes_mda=True)
         self.assertEqual(read_cover("Management's Discussion and Analysis for the three months ended "
-                                    'March 31, 2026', combined, 12, 31)['doc_kind'], 'interim_fs')
-        self.assertIsNone(read_cover('Condensed Interim Financial Statements Q2 2026', row, 12, 31))
+                                    'March 31, 2026', combined, dec)['doc_kind'], 'interim_fs')
+        self.assertIsNone(read_cover('Condensed Interim Financial Statements Q2 2026', row, dec))
 
 
 class DecisionsCommandTests(_BackupDir):
