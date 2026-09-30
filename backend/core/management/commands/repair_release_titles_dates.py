@@ -58,8 +58,11 @@ from mcp_servers.website_crawler import (
     strip_title_furniture,
 )
 
+from core.news_classification import classify_release_type
+from core.release_type_decisions import derive_is_material
+
 from ._release_backup import write_backup
-from .resync_company_releases import _PROVENANCE_BLANK, _PROVENANCE_FIELDS, KEEP_UNDER_NEW_HEADLINE
+from .resync_company_releases import PROVENANCE_BLANK, PROVENANCE_FIELDS, KEEP_UNDER_NEW_HEADLINE
 
 
 def repaired(release):
@@ -150,10 +153,11 @@ class Command(BaseCommand):
                 paired.append((cn, *target))
 
         path = write_backup('repair_release_titles_dates', {
-            'fields': ['title', 'release_date', *_PROVENANCE_FIELDS],
+            'fields': ['title', 'release_date', 'release_type', 'is_material', *PROVENANCE_FIELDS],
             'rows': [
                 {'id': nr.id, 'title': nr.title, 'release_date': nr.release_date,
-                 **{f: getattr(nr, f) for f in _PROVENANCE_FIELDS}}
+                 'release_type': nr.release_type, 'is_material': nr.is_material,
+                 **{f: getattr(nr, f) for f in PROVENANCE_FIELDS}}
                 for nr, _, _ in changes.values()
             ],
             'company_news': [
@@ -171,7 +175,12 @@ class Command(BaseCommand):
             for nr, new_title, new_date in changes.values():
                 fields = {'title': new_title, 'release_date': new_date}
                 if new_title != nr.title and nr.release_type_source not in KEEP_UNDER_NEW_HEADLINE:
-                    fields.update(_PROVENANCE_BLANK)
+                    # The stored type was decided from the old headline; put the
+                    # keyword type of the new one in its place until Jev is
+                    # asked again, as a fresh release is stored.
+                    new_type = classify_release_type(new_title, nr.company.name)
+                    fields.update(PROVENANCE_BLANK, release_type=new_type,
+                                  is_material=derive_is_material(new_type, None))
                     reask.append(nr.id)
                 NewsRelease.objects.filter(id=nr.id).update(**fields)
             for cn, new_title, new_date in paired:

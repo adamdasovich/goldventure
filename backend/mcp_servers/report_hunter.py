@@ -33,7 +33,6 @@ import asyncio
 import calendar
 import logging
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Dict, List, Optional
@@ -44,6 +43,7 @@ from bs4 import BeautifulSoup
 
 from core.project_linking import (
     PROJECT_DESCRIPTOR, alias_spans, aliases_by_name, is_place_mention, project_word_ahead,
+    strip_accents,
 )
 
 logger = logging.getLogger(__name__)
@@ -443,8 +443,7 @@ def _fold(text: str) -> str:
     scored "does not mention project 'são jorge' (-25)" and sat in review, as
     did Awalé's Odienné and Anzá reports.
     """
-    decomposed = unicodedata.normalize('NFKD', text or '')
-    return ''.join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+    return strip_accents(text, lower=True)
 
 
 def _collapse(text: str) -> str:

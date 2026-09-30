@@ -451,6 +451,14 @@ class AL2RepairTests(_TmpDirMixin, TestCase):
         self.assertEqual(self.prov(self.crawler), ('crawler', '', ''))
         self.assertEqual(self.prov(self.manual), ('manual', '', ''))
         self.assertEqual(self.prov(self.clean), ('jev', 'corporate', 'm'))   # headline untouched
+        # The type decided from the old headline gives way to the keyword type
+        # of the new one; rows keeping their provenance keep their type.
+        self.kw.refresh_from_db()
+        self.assertEqual((self.kw.release_type, self.kw.is_material), ('corporate', False))
+        self.crawler.refresh_from_db()
+        self.assertEqual(self.crawler.release_type, 'financing')
+        self.manual.refresh_from_db()
+        self.assertEqual(self.manual.release_type, 'management')
         self.crawler.refresh_from_db()
         self.assertEqual(self.crawler.title, 'Golden Cariboo Closes Placement')
         ids = f'{self.kw.id},{self.jev_row.id}'

@@ -73,9 +73,9 @@ def crawl(company, months):
 
 
 # Columns core/release_type_decisions.py writes when it classifies a release.
-_PROVENANCE_FIELDS = ('release_type_source', 'jev_release_type', 'jev_release_type_confidence',
+PROVENANCE_FIELDS = ('release_type_source', 'jev_release_type', 'jev_release_type_confidence',
                       'jev_reports_result', 'jev_model')
-_PROVENANCE_BLANK = {'release_type_source': '', 'jev_release_type': '',
+PROVENANCE_BLANK = {'release_type_source': '', 'jev_release_type': '',
                      'jev_release_type_confidence': None, 'jev_reports_result': None, 'jev_model': ''}
 # Sources a new headline does not unseat: the crawler's own type, a hand edit.
 KEEP_UNDER_NEW_HEADLINE = ('crawler', 'manual')
@@ -105,7 +105,7 @@ def resync_fields(nr, title, new_date, new_type):
         fields.update(release_type=new_type, is_material=is_material_release_type(new_type))
     elif title != nr.title and nr.release_type_source not in KEEP_UNDER_NEW_HEADLINE:
         fields.update(release_type=new_type, is_material=is_material_release_type(new_type),
-                      **_PROVENANCE_BLANK)
+                      **PROVENANCE_BLANK)
     return fields
 
 
@@ -202,7 +202,7 @@ class Command(BaseCommand):
             'rows': [
                 {'id': nr.id, 'url': nr.url, 'title': nr.title, 'release_date': nr.release_date,
                  'release_type': nr.release_type, 'is_material': nr.is_material,
-                 **{f: getattr(nr, f) for f in _PROVENANCE_FIELDS}}
+                 **{f: getattr(nr, f) for f in PROVENANCE_FIELDS}}
                 for nr, _, _, _ in changes
             ],
         }, opts['backup_dir'])

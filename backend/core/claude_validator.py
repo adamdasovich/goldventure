@@ -10,7 +10,6 @@ import re
 import json
 import asyncio
 import logging
-import unicodedata
 import anthropic
 from typing import Dict, List, Optional, Tuple
 from django.conf import settings
@@ -293,8 +292,8 @@ def _fold(text: str) -> str:
     """Accents stripped: 'Anzá' -> 'Anza'. Case is left alone, because
     tidy_project_name reads capitals ('TahuehuetoMine' -> 'Tahuehueto Mine');
     the exact comparisons lower-case the result themselves."""
-    decomposed = unicodedata.normalize('NFKD', text or '')
-    return ''.join(ch for ch in decomposed if not unicodedata.combining(ch))
+    from core.project_linking import strip_accents
+    return strip_accents(text)
 
 
 def _identity(name: str):

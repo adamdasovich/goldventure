@@ -168,10 +168,20 @@ _LEGAL_SUFFIX = re.compile(
 )
 
 
+def strip_accents(text: str, lower: bool = False) -> str:
+    """
+    Accents removed: 'Anzá' -> 'Anza'; lower=True also lower-cases. The one
+    folding helper for project names, aliases and headlines (the hunter and
+    claude_validator import it rather than carrying their own copies).
+    """
+    decomposed = unicodedata.normalize('NFKD', text or '')
+    plain = ''.join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return plain.lower() if lower else plain
+
+
 def _fold(text: str) -> str:
     """Lower-case and strip accents, so 'Salamón' and 'SALAMON' compare equal."""
-    decomposed = unicodedata.normalize('NFKD', text or '')
-    return ''.join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+    return strip_accents(text, lower=True)
 
 
 def project_core_stem(name: str) -> str | None:
