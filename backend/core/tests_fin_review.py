@@ -262,6 +262,18 @@ class SectionHeadingTests(SimpleTestCase):
                 '| Weighted average number of | | |']
         self.assertEqual(statement_from_table('## Emerita Resources Corp.\n' + '\n'.join(rows)), 'income_statement')
 
+    def test_a_note_titled_note_n_is_a_note_and_a_contents_page_is_not_a_statement(self):
+        # Fury 3406 'Note 11: (Income) loss per share'; Equinox 3128's contents table;
+        # Tier One 5898 'Statements of Change in Equity'.
+        from core.financial_sections import classify_heading, statement_from_table
+        self.assertEqual(classify_heading('## Note 11: (Income) loss per share', in_statements=True)[0], 'notes')
+        contents = ('## Condensed Consolidated Interim Financial Statements CONTENTS\n'
+                    '| Condensed Consolidated Interim Statements of Income and Comprehensive Income | 3 |\n'
+                    '| Condensed Consolidated Interim Statements of Cash Flows | 5 |\n| Notes | 6 |')
+        self.assertIsNone(statement_from_table(contents))
+        self.assertEqual(classify_heading('## Condensed Consolidated Interim Statements of Change in Equity')[0],
+                         'equity_changes')
+
     def test_bracketed_loss_is_an_income_statement(self):
         # 5511 Silvercorp, 1507 Scottie, 4211 Luca.
         from core.financial_sections import classify_heading

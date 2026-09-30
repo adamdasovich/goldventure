@@ -69,7 +69,7 @@ _FS_PATTERNS: List[Tuple[str, re.Pattern]] = [
         re.IGNORECASE)),
     ('cash_flow', re.compile(r'statements?\s+of\s+cash\s+flows?', re.IGNORECASE)),
     ('equity_changes', re.compile(
-        r"statements?\s+of\s+changes\s+in\s+(?:shareholders'?|stockholders'?|"
+        r"statements?\s+of\s+changes?\s+in\s+(?:shareholders'?|stockholders'?|"
         r"share\s*holders'?)?\s*(?:equity|deficiency|deficit)|"
         r"statements?\s+of\s+(?:shareholders'?|stockholders'?)\s+(?:equity|deficiency)",
         re.IGNORECASE)),
@@ -207,6 +207,8 @@ _MDA_PATTERNS: List[Tuple[str, re.Pattern]] = [
 ]
 
 _FRONT_MATTER = re.compile(r'table\s+of\s+contents|^\s*contents\s*$|^\s*index\s*$', re.IGNORECASE)
+# 'CONTENTS' anywhere in a chunk's opening: Equinox's runs on from the title.
+_CONTENTS_PAGE = re.compile(r'(?<![a-z])(?:table\s+of\s+)?contents(?![a-z])', re.IGNORECASE)
 # Where a heading's title ends and its period qualifier begins.
 _QUALIFIER_SPLIT = re.compile(
     r'\s+[-–—:]\s+|\s*\(|\s+(?:as\s+at|as\s+of|for\s+the|ended|ending|at)\s+(?=\w)',
@@ -214,8 +216,11 @@ _QUALIFIER_SPLIT = re.compile(
 )
 
 # A numbered note title: '12. Related party transactions', '3 - Exploration'.
+# 'Note 11: (Income) loss per share' too (Fury 3406): unnumbered by the
+# digit-first form, its per-share table read as the income statement.
 _NOTE_HEADING = re.compile(
-    r'^\s*(?:#{1,6}\s*)?(?:(\d{1,2})\s*[.:\-–)]\s*|(\d{1,2}\.\d{1,2})\s+)([A-Za-z][^\n]{2,120})$'
+    r'^\s*(?:#{1,6}\s*)?(?:notes?\s+)?(?:(\d{1,2})\s*[.:\-–)]\s*|(\d{1,2}\.\d{1,2})\s+)([A-Za-z(][^\n]{2,120})$',
+    re.IGNORECASE,
 )
 # Line items and prose that name a statement, sorted by which statement they
 # belong to. Docling drops a statement title that was set as an image (1911
@@ -244,8 +249,7 @@ _STATEMENT_ROW_MARKERS: List[Tuple[str, re.Pattern]] = [
     ('income_statement', re.compile(
         r'net\s+\(?(?:loss|income)\)?(?:\s+and\s+comprehensive)?|\(?(?:loss|income)\)?\s+per\s+share|'
         r'comprehensive\s+\(?(?:loss|income)\)?|total\s+(?:expenses|operating\s+expenses)|'
-        r'\(?(?:loss|income)\)?(?:\s+for\s+the\s+(?:period|year))?\s+before|weighted\s+average\s+number|'
-        r'\(?(?:loss|income)\)?\s+and\s+comprehensive',
+        r'\(?(?:loss|income)\)?(?:\s+for\s+the\s+(?:period|year))?\s+before|weighted\s+average\s+number',
         re.IGNORECASE)),
     ('equity_changes', re.compile(
         r'number\s+of\s+(?:common\s+)?shares|balance,?\s+(?:beginning|as\s+at|at)|'
@@ -266,6 +270,10 @@ def statement_from_table(text: str) -> Optional[str]:
     statement, and the notes are never consulted (the caller keeps this out
     of the notes regime).
     """
+    # A contents page lists the statements by name, and its rows score as
+    # whichever it names most (Equinox 3128).
+    if _CONTENTS_PAGE.search(text[:400] if text else ''):
+        return None
     scores = _table_scores(text)
     if not scores:
         return None
