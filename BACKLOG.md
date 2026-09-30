@@ -12,7 +12,6 @@ One line per item. Newest sections at top, `Done` at the bottom.
 ## In progress
 
 - [>] financials -- watch `mem_available_min_mb` / `resource_waits_seconds` for a week of nightly runs before raising `MAX_COMPANIES_PER_RUN` above 30 <!-- 2026-09-27, week started 2026-09-23 -->
-- [>] financials -- review queue (786 flagged): parser fixes, queue = live rows only, Mark reviewed, year-end lock, `read_financial_covers`, `apply_financial_decisions` + `c:/tmp/decisions/financial_review_2026-09-29.json`; built and tested, waiting on the owner's OK to deploy and apply <!-- 2026-09-29 -->
 
 ## Waiting on someone else
 
@@ -40,6 +39,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-09
 
+- [x] financials -- review queue 786 -> 2 (both queued for the GPU): parser fixes for 20+ filename shapes, queue = live rows only, Mark reviewed, year-end lock, `read_financial_covers`, `apply_financial_decisions` (three files in `c:/tmp/decisions/`); Apollo FYE Nov 30, Blue Lagoon and South Pacific Mar 31, Torr Apr 30 <!-- 2026-09-30 -->
 - [x] infra -- legacy `celery` queue drained (llen 0); `celery-scrape` now consumes `scrape` only <!-- 2026-09-28 -->
 - [x] assistant -- 60-month news-embedding backfill finished 2026-09-15 (the `_20260914` log was the run killed by the memory hang; the rerun is `backfill_news_60m_20260915_queued.log`): 3,356 items, 0 failed. Coverage now ~61% of both `NewsRelease` (11,282 / 18,570) and `CompanyNews` (9,530 / 15,706); only 47 unembedded rows hold a body, the rest never yielded text <!-- 2026-09-28 -->
 - [x] scraping -- 15 stale company records fixed: 7 renames, 6 ticker/exchange corrections (NFGC, SGLD, GORO, ROCK, OMGA, WUC/CSE), Silver Bow -> SBMT/NYSE American, Red Paramount -> private. Frozen post-change price rows deleted; split-adjusted Goldgroup x4, BeMetals x10, Exploits x5 in StockPrice + MarketData; insider overrides cleared; Chroma profiles re-stored; frontend rebuilt <!-- 2026-09-28 -->
