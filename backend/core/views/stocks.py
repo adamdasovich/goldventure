@@ -297,15 +297,23 @@ def _get_yahoo_finance_quote(ticker_symbol: str) -> dict:
         # range=5d it is a week old and the "daily" change came out as a 5-day
         # move (BAY showed -7.14% on a flat day). Yahoo reports the session's
         # own change in `fulldayChange` / `regularMarketChangePercent`; the
-        # previous close is derived from those so all three agree.
+        # previous close is derived from those so all three agree. When those
+        # keys are missing the prior session is the second-to-last close in
+        # the 5-day series, never chartPreviousClose. (`meta.previousClose` is
+        # null for TSXV symbols, so it is no fallback either.)
         change = meta.get('fulldayChange')
         change_percent = meta.get('regularMarketChangePercent')
-        if change is None or change_percent is None:
-            previous_close = meta.get('chartPreviousClose', price)
+        if change is not None and change_percent is not None:
+            previous_close = price - change
+        else:
+            closes = [
+                c for c in (result.get('indicators', {}).get('quote') or [{}])[0].get('close') or []
+                if c is not None
+            ]
+            previous_close = closes[-2] if len(closes) >= 2 else None
             change = price - previous_close if previous_close else 0
             change_percent = (change / previous_close * 100) if previous_close else 0
-        else:
-            previous_close = price - change
+            previous_close = previous_close or price
 
         volume = meta.get('regularMarketVolume', 0)
         day_high = meta.get('regularMarketDayHigh', price)

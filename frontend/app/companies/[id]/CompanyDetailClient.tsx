@@ -40,6 +40,7 @@ import InsiderActivityPanel from "@/components/company/InsiderActivityPanel";
 import InsiderQuickStat from "@/components/company/InsiderQuickStat";
 import HeaderStat from "@/components/company/HeaderStat";
 import { stageLabel } from "@/lib/projectStages";
+import { listingPrefix, titleCase } from "@/lib/companyFormat";
 
 interface StockQuote {
   ticker: string;
@@ -142,13 +143,6 @@ function EditLinkButton({
   );
 }
 
-/** Quotes on the Canadian exchanges are C$; everything else is shown as $. */
-function listingPrefix(exchange?: string | null) {
-  return ["tsx", "tsxv", "cse"].includes((exchange || "").toLowerCase())
-    ? "C$"
-    : "$";
-}
-
 /** 9078362 → "9.1M"; 252949635 → "253.0M"; 1.2e9 → "1.20B". Null when empty. */
 function fmtCompact(v?: string | number | null): string | null {
   const n = typeof v === "string" ? parseFloat(v) : v;
@@ -169,13 +163,6 @@ function marketCap(
   if (!p || Number.isNaN(p) || !shares || shares <= 0) return null;
   const cap = fmtCompact(p * shares);
   return cap ? `${listingPrefix(exchange)}${cap}` : null;
-}
-
-/** "multi_metal" → "Multi metal". Commodity keys are snake_case. */
-function titleCase(s?: string | null) {
-  if (!s) return "";
-  const t = s.replace(/_/g, " ");
-  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 interface CompanyDetailClientProps {

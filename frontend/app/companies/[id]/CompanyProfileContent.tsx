@@ -3,6 +3,7 @@ import { companyHref } from "@/lib/companyUrl";
 import { hasTermPage } from "@/lib/glossaryTermExtras";
 import { exchangeLabel, tickerLine } from "@/lib/companySeo";
 import { STAGE_LABELS } from "@/lib/projectStages";
+import { listingPrefix, titleCase } from "@/lib/companyFormat";
 import type { RelatedCompanies } from "@/lib/relatedCompanies";
 
 /**
@@ -254,13 +255,6 @@ function glossaryTerms(
   return out;
 }
 
-/** "multi_metal" → "Multi metal". Commodity and stage keys are snake_case. */
-function titleCase(s?: string | null) {
-  if (!s) return "";
-  const t = s.replace(/_/g, " ");
-  return t.charAt(0).toUpperCase() + t.slice(1);
-}
-
 function fmtMoney(v?: string | number | null, prefix = "$") {
   const n = typeof v === "string" ? parseFloat(v) : v;
   if (!n || Number.isNaN(n)) return null;
@@ -268,14 +262,6 @@ function fmtMoney(v?: string | number | null, prefix = "$") {
   if (n >= 1_000_000) return `${prefix}${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${prefix}${(n / 1_000).toFixed(0)}K`;
   return `${prefix}${Math.round(n).toLocaleString()}`;
-}
-
-// Financing amounts and market cap are in the listing currency; the
-// Canadian exchanges report in C$.
-function financingPrefix(exchange?: string | null) {
-  return ["tsx", "tsxv", "cse"].includes((exchange || "").toLowerCase())
-    ? "C$"
-    : "$";
 }
 
 /** Month + year, for prose where an exact day reads as clutter. */
@@ -383,7 +369,7 @@ function buildSummary(
       .sort((a, b) => (a.announced_date! < b.announced_date! ? 1 : -1))[0];
     let s3 = `${dated.length} financing${dated.length === 1 ? "" : "s"} ${dated.length === 1 ? "is" : "are"} on record`;
     if (total > 0)
-      s3 += `, totalling approximately ${fmtMoney(total, financingPrefix(company.exchange))}`;
+      s3 += `, totalling approximately ${fmtMoney(total, listingPrefix(company.exchange))}`;
     if (latest?.announced_date)
       s3 += `, most recently in ${fmtMonthYear(latest.announced_date)}`;
     out.push(s3 + ".");
@@ -465,7 +451,7 @@ export default function CompanyProfileContent({
   const px = num(company.current_price);
   const mc =
     shares && shares > 0 && px && px > 0
-      ? fmtMoney(px * shares, financingPrefix(company.exchange))
+      ? fmtMoney(px * shares, listingPrefix(company.exchange))
       : null;
   if (mc) facts.push(["Market capitalisation", mc]);
   if (shares && shares > 0)
@@ -824,7 +810,7 @@ export default function CompanyProfileContent({
                         <td className="px-4 py-2.5 text-slate-200 tabular-nums">
                           {fmtMoney(
                             f.amount_raised_usd,
-                            financingPrefix(company.exchange),
+                            listingPrefix(company.exchange),
                           ) || "—"}
                         </td>
                         <td className="px-4 py-2.5 text-slate-300">
