@@ -211,12 +211,12 @@ class ParserFixTests(SimpleTestCase):
                '2025 Annual Report to Security Holders | Latest Reports', (12, 31))
         self.assertEqual(v['kind'], 'annual_report')
 
-    def test_year_then_month_in_a_filename(self):
-        # 888 ATEX '2025MarMDA.pdf', 2023SepMDA.
-        self.assertEqual(_v('Q2 MD&A', 'https://atexresources.com/_resources/financials/2025MarMDA.pdf',
-                            '| Q2 MD&A Q2 F.S.', (12, 31))['period_end'], date(2025, 3, 31))
-        v = _v('Q4 MD&A', 'https://atexresources.com/_resources/financials/2023SepMDA.pdf', '| Q4 MD&A', (9, 30))
-        self.assertEqual(_got(v), ('annual_mda', 2023, 4, date(2023, 9, 30)))
+    def test_year_then_month_in_a_filename_is_not_a_date(self):
+        # ATEX's '2025DecMDA.pdf' is December 2024 of its fiscal 2025; Revival's
+        # '2026-Dec' is December 2025. A replay reading them as dates moved 90
+        # rows a year (2026-09-30), so the year is a label and the month nothing.
+        v = _v('Q1 MD&A', 'https://atexresources.com/_resources/financials/2025DecMDA.pdf', '| Q1 MD&A', (9, 30))
+        self.assertNotEqual(v['period_end'], date(2025, 12, 31))
 
     def test_dated_is_a_signing_date_not_the_period(self):
         # 5089 Orosur (May 31 year-end).

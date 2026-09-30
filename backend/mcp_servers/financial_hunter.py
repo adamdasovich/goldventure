@@ -799,10 +799,10 @@ _MONTH_DAY_SHORT_YEAR = re.compile(
 _MONTH_YEAR = re.compile(
     rf'(?<![a-z0-9])({_MONTH_TOKEN})[\s._,()-]*((?:19|20)\d{{2}})(?!\d)', re.IGNORECASE)
 _MONTH_DAY = re.compile(rf'(?<![a-z])({_MONTH_TOKEN})[\s._-]*(\d{{1,2}})(?!\d)', re.IGNORECASE)
-# Year first, no day: ATEX's '2025MarMDA.pdf' (887, 888).
-# Case-sensitive on purpose: the month may run straight into the kind
-# ('MarMDA'), so only a lowercase letter after it rules the match out.
-_YEAR_MONTH = re.compile(rf'(?<!\d)((?:19|20)\d{{2}})[\s._-]*((?i:{_MONTH_TOKEN}))(?![a-z])')
+# A year followed by a month with no day ('2025DecMDA', '2026-Dec') is NOT a
+# date: the year is the fiscal year, so for any non-December year-end the
+# month falls in the calendar year before (ATEX's '2025DecMDA' is December
+# 2024). Tried and reverted 2026-09-30 after a replay moved 90 rows a year.
 # WordPress (and its S3 offload) files uploads by posting month.
 _UPLOAD_MONTH = re.compile(r'/(?:wp-content/uploads|media)/((?:19|20)\d{2})/(0[1-9]|1[0-2])/')
 # A six-digit YYMMDD, on its own between separators: Strike Point's
@@ -826,14 +826,9 @@ def _filename_dates(filename: str) -> str:
             return f'{y}-{mo:02d}-{d:02d}'
         return m.group(0)
 
-    def year_month(m):
-        month, year = _MONTHS[m.group(2).lower()], int(m.group(1))
-        return f'{m.group(2)} {calendar.monthrange(year, month)[1]} {year}'
-
     name = _GLUED_MONTH.sub(' ', filename)
     name = _MONTH_DAY_SHORT_YEAR.sub(short_year, name)
     name = _MONTH_YEAR.sub(month_year, name)
-    name = _YEAR_MONTH.sub(year_month, name)
     return _DATE_YYMMDD.sub(yymmdd, name)
 
 
