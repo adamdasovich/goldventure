@@ -16,6 +16,10 @@ const STAR_PATH =
 /**
  * "Watch" toggle — adds/removes a company from the user's watchlist, which
  * powers the dashboard Daily Briefing.
+ *
+ * Styled as a text link so it sits in the company header's link row
+ * (Website · Presentation · ...) rather than as a button among links; the
+ * filled star and gold colour carry the watched state.
  */
 export default function WatchButton({
   companyId,
@@ -75,10 +79,10 @@ export default function WatchButton({
             ? "Remove from your watchlist"
             : "Add to your watchlist"
       }
-      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition-all disabled:opacity-60 ${
+      className={`inline-flex items-center gap-1.5 text-sm font-medium transition-colors disabled:opacity-60 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 rounded ${
         watched
-          ? "bg-gold-500/15 border-gold-500/40 text-gold-300 hover:bg-gold-500/25"
-          : "bg-slate-800/60 border-slate-700/50 text-slate-300 hover:text-gold-400 hover:border-gold-500/40"
+          ? "text-gold-400 hover:text-gold-300"
+          : "text-slate-300 hover:text-gold-400"
       }`}
     >
       <svg

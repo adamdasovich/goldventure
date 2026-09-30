@@ -5,13 +5,7 @@ import { companyHref } from "@/lib/companyUrl";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -44,6 +38,8 @@ import type { CompanyResource, CompanyAccessRequest } from "@/types/api";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import InsiderActivityPanel from "@/components/company/InsiderActivityPanel";
 import InsiderQuickStat from "@/components/company/InsiderQuickStat";
+import HeaderStat from "@/components/company/HeaderStat";
+import { stageLabel } from "@/lib/projectStages";
 
 interface StockQuote {
   ticker: string;
@@ -58,6 +54,114 @@ interface StockQuote {
   date: string;
   source: string;
   cached: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Header helpers. The header is a row of text links and a stat strip rather
+// than buttons and cards (2026-09-30): the old layout spent a third of the
+// first screen on five numbers and four links.
+// ---------------------------------------------------------------------------
+
+const ICON_EXTERNAL =
+  "M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14";
+const ICON_PRESENTATION =
+  "M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z";
+const ICON_FACT_SHEET =
+  "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z";
+const ICON_REPORT =
+  "M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z";
+const ICON_PENCIL =
+  "M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z";
+
+function HeaderLink({
+  href,
+  label,
+  icon,
+}: {
+  href: string;
+  label: string;
+  icon: string;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1.5 text-slate-300 hover:text-gold-400 transition-colors whitespace-nowrap"
+    >
+      <svg
+        className="w-4 h-4"
+        fill="none"
+        stroke="currentColor"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d={icon}
+        />
+      </svg>
+      {label}
+    </a>
+  );
+}
+
+/** Small pencil beside a header link, for editors. */
+function EditLinkButton({
+  onClick,
+  label,
+}: {
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="p-1 text-slate-500 hover:text-gold-400 rounded transition-colors"
+      title={label}
+      aria-label={label}
+    >
+      <svg
+        className="w-3.5 h-3.5"
+        fill="none"
+        stroke="currentColor"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d={ICON_PENCIL}
+        />
+      </svg>
+    </button>
+  );
+}
+
+/** Quotes on the Canadian exchanges are C$; everything else is shown as $. */
+function listingPrefix(exchange?: string | null) {
+  return ["tsx", "tsxv", "cse"].includes((exchange || "").toLowerCase())
+    ? "C$"
+    : "$";
+}
+
+/** 9078362 → "9.1M"; 252949635 → "253.0M"; 1.2e9 → "1.20B". Null when empty. */
+function fmtCompact(v?: string | number | null): string | null {
+  const n = typeof v === "string" ? parseFloat(v) : v;
+  if (!n || Number.isNaN(n) || n <= 0) return null;
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(0)}K`;
+  return Math.round(n).toLocaleString("en-US");
+}
+
+function titleCase(s?: string | null) {
+  if (!s) return "";
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 interface CompanyDetailClientProps {
@@ -1237,21 +1341,25 @@ export default function CompanyDetailClient({
       ) : company ? (
         <>
           {/* Company Header */}
-          <section className="relative py-12 px-4 sm:px-6 lg:px-8 bg-gradient-slate">
+          <section className="relative py-8 px-4 sm:px-6 lg:px-8 bg-gradient-slate">
             <div className="max-w-7xl mx-auto">
-              <div className="flex items-start justify-between mb-6">
-                <div className="flex-1">
-                  <div className="flex items-center gap-4 mb-3">
+              {/* Header: identity on the left, document links on the right
+                  (below on narrow screens). The forum pill that used to sit
+                  here is gone: the Community Forum tab is in the sticky tab
+                  bar directly beneath, and the floating button remains. */}
+              <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 lg:gap-8">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-3 mb-3">
                     {/* Company Logo */}
                     {company.logo_url ? (
                       <img
                         src={company.logo_url}
                         alt={company.name}
-                        className="w-16 h-16 rounded-lg object-contain bg-white p-2"
+                        className="w-12 h-12 rounded-lg object-contain bg-white p-1.5 shrink-0"
                       />
                     ) : (
-                      <div className="w-16 h-16 rounded-lg bg-gradient-to-br from-gold-500/20 to-copper-500/20 flex items-center justify-center">
-                        <span className="text-2xl font-bold text-gold-400">
+                      <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-gold-500/20 to-copper-500/20 flex items-center justify-center shrink-0">
+                        <span className="text-xl font-bold text-gold-400">
                           {company.name.charAt(0)}
                         </span>
                       </div>
@@ -1260,42 +1368,12 @@ export default function CompanyDetailClient({
                       {company.name}
                     </h1>
                     {/* Ticker & Exchange Info */}
-                    <span className="text-xl font-mono text-gold-400 font-semibold">
-                      {exchangeLabel(company.exchange)}:{company.ticker_symbol}
-                    </span>
-                    <WatchButton
-                      companyId={company.id}
-                      onRequireLogin={() => setShowLogin(true)}
-                    />
-                    {/* Forum discovery pill — surfaces the Community Forum
-                        above the fold so users don't have to scroll the page
-                        to discover it exists. */}
-                    <button
-                      type="button"
-                      onClick={jumpToForum}
-                      aria-label="Jump to community forum"
-                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-gold-500/10 hover:bg-gold-500/20 border border-gold-500/40 text-sm font-medium text-gold-300 hover:text-gold-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full bg-green-400 motion-safe:animate-pulse"
-                        aria-hidden="true"
-                      />
-                      <svg
-                        className="w-4 h-4"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-                        />
-                      </svg>
-                      <span>Join the discussion</span>
-                    </button>
+                    {company.ticker_symbol && (
+                      <span className="shrink-0 px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-sm font-mono text-slate-200">
+                        {exchangeLabel(company.exchange)}:
+                        {company.ticker_symbol}
+                      </span>
+                    )}
                   </div>
                   {/* Editable Description */}
                   {isEditingDescription ? (
@@ -1334,11 +1412,11 @@ export default function CompanyDetailClient({
                   ) : (
                     <div className="flex items-start gap-2 max-w-3xl">
                       {company.description ? (
-                        <p className="text-slate-300 text-lg flex-1">
+                        <p className="text-slate-300 text-base leading-relaxed flex-1">
                           {company.description}
                         </p>
                       ) : canEditCompany ? (
-                        <p className="text-slate-500 text-lg italic flex-1">
+                        <p className="text-slate-500 text-base italic flex-1">
                           No description yet. Click the edit button to add one.
                         </p>
                       ) : null}
@@ -1367,162 +1445,73 @@ export default function CompanyDetailClient({
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-3">
+                {/* Document links as text, not buttons. Editors get a pencil
+                    beside the two links they can change and an "add" link
+                    where one is missing. */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm shrink-0 lg:pt-3 lg:justify-end lg:max-w-md">
+                  <WatchButton
+                    companyId={company.id}
+                    onRequireLogin={() => setShowLogin(true)}
+                  />
+                  {company.website && (
+                    <HeaderLink
+                      href={company.website}
+                      label="Website"
+                      icon={ICON_EXTERNAL}
+                    />
+                  )}
                   {company.presentation_url ? (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="secondary"
-                        onClick={() =>
-                          window.open(company.presentation_url!, "_blank")
-                        }
-                      >
-                        <svg
-                          className="w-4 h-4 mr-2"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"
-                          />
-                        </svg>
-                        Presentation
-                      </Button>
+                    <span className="inline-flex items-center gap-0.5">
+                      <HeaderLink
+                        href={company.presentation_url}
+                        label="Presentation"
+                        icon={ICON_PRESENTATION}
+                      />
                       {canEditCompany && (
-                        <button
-                          type="button"
+                        <EditLinkButton
                           onClick={() => handleEditDocLink("presentation")}
-                          className="p-2 text-slate-400 hover:text-gold-400 hover:bg-slate-700/50 rounded-lg transition-colors"
-                          title="Change presentation link"
-                          aria-label="Change presentation link"
-                        >
-                          <svg
-                            className="w-4 h-4"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                            />
-                          </svg>
-                        </button>
+                          label="Change presentation link"
+                        />
                       )}
-                    </div>
+                    </span>
                   ) : canEditCompany ? (
-                    <Button
-                      variant="ghost"
+                    <button
+                      type="button"
                       onClick={() => handleEditDocLink("presentation")}
-                      className="border border-dashed border-slate-600"
+                      className="text-slate-500 hover:text-gold-400 transition-colors whitespace-nowrap"
                     >
-                      + Add Presentation
-                    </Button>
+                      + Add presentation
+                    </button>
                   ) : null}
                   {company.fact_sheet_url ? (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="secondary"
-                        onClick={() =>
-                          window.open(company.fact_sheet_url!, "_blank")
-                        }
-                      >
-                        <svg
-                          className="w-4 h-4 mr-2"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                          />
-                        </svg>
-                        Fact Sheet
-                      </Button>
+                    <span className="inline-flex items-center gap-0.5">
+                      <HeaderLink
+                        href={company.fact_sheet_url}
+                        label="Fact sheet"
+                        icon={ICON_FACT_SHEET}
+                      />
                       {canEditCompany && (
-                        <button
-                          type="button"
+                        <EditLinkButton
                           onClick={() => handleEditDocLink("fact_sheet")}
-                          className="p-2 text-slate-400 hover:text-gold-400 hover:bg-slate-700/50 rounded-lg transition-colors"
-                          title="Change fact sheet link"
-                          aria-label="Change fact sheet link"
-                        >
-                          <svg
-                            className="w-4 h-4"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                            />
-                          </svg>
-                        </button>
+                          label="Change fact sheet link"
+                        />
                       )}
-                    </div>
+                    </span>
                   ) : canEditCompany ? (
-                    <Button
-                      variant="ghost"
+                    <button
+                      type="button"
                       onClick={() => handleEditDocLink("fact_sheet")}
-                      className="border border-dashed border-slate-600"
+                      className="text-slate-500 hover:text-gold-400 transition-colors whitespace-nowrap"
                     >
-                      + Add Fact Sheet
-                    </Button>
+                      + Add fact sheet
+                    </button>
                   ) : null}
                   {company.technical_report_url && (
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        window.open(company.technical_report_url!, "_blank")
-                      }
-                    >
-                      <svg
-                        className="w-4 h-4 mr-2"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                        />
-                      </svg>
-                      Technical Report
-                    </Button>
-                  )}
-                  {company.website && (
-                    <Button
-                      variant="primary"
-                      onClick={() => window.open(company.website, "_blank")}
-                    >
-                      <svg
-                        className="w-4 h-4 mr-2"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                        />
-                      </svg>
-                      Visit Website
-                    </Button>
+                    <HeaderLink
+                      href={company.technical_report_url}
+                      label="Technical report"
+                      icon={ICON_REPORT}
+                    />
                   )}
                 </div>
               </div>
@@ -1590,102 +1579,74 @@ export default function CompanyDetailClient({
                 </Modal>
               )}
 
-              {/* Quick Stats - Now showing Stock Data */}
-              <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mt-8">
-                <Card variant="glass-card">
-                  <CardContent className="py-4">
-                    <div className="text-sm text-slate-400 mb-1">
-                      Stock Price
-                    </div>
-                    {stockLoading ? (
-                      <div className="text-2xl font-bold text-slate-500 animate-pulse">
-                        ---
-                      </div>
-                    ) : stockQuote ? (
-                      <div className="text-2xl font-bold text-gold-400">
-                        ${stockQuote.price.toFixed(3)}
-                      </div>
-                    ) : (
-                      <div className="text-2xl font-bold text-slate-500">
-                        N/A
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-                <Card variant="glass-card">
-                  <CardContent className="py-4">
-                    <div className="text-sm text-slate-400 mb-1">Change</div>
-                    {stockLoading ? (
-                      <div className="text-2xl font-bold text-slate-500 animate-pulse">
-                        ---
-                      </div>
-                    ) : stockQuote ? (
-                      <div
-                        className={`text-2xl font-bold ${stockQuote.change >= 0 ? "text-green-400" : "text-red-400"}`}
-                      >
-                        {stockQuote.change >= 0 ? "+" : ""}
-                        {stockQuote.change_percent.toFixed(2)}%
-                      </div>
-                    ) : (
-                      <div className="text-2xl font-bold text-slate-500">
-                        N/A
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-                <Card variant="glass-card">
-                  <CardContent className="py-4">
-                    <div className="text-sm text-slate-400 mb-1">Volume</div>
-                    {stockLoading ? (
-                      <div className="text-2xl font-bold text-slate-500 animate-pulse">
-                        ---
-                      </div>
-                    ) : stockQuote ? (
-                      <div className="text-2xl font-bold text-white">
-                        {stockQuote.volume.toLocaleString()}
-                      </div>
-                    ) : (
-                      <div className="text-2xl font-bold text-slate-500">
-                        N/A
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-                <Card variant="glass-card">
-                  <CardContent className="py-4">
-                    <div className="text-sm text-slate-400 mb-1">
-                      52-Week Range
-                    </div>
-                    {stockLoading ? (
-                      <div className="text-2xl font-bold text-slate-500 animate-pulse">
-                        ---
-                      </div>
-                    ) : stockQuote?.week_52_low != null &&
-                      stockQuote?.week_52_high != null ? (
-                      // text-xl, not 2xl: two prices plus a dash overrun a
-                      // fifth of the row at md width. Breaks only at the dash.
-                      <div className="text-xl font-bold text-white">
-                        <span className="whitespace-nowrap">
-                          {`$${stockQuote.week_52_low.toFixed(3)}`}
-                        </span>
-                        <span className="text-slate-500 mx-1">–</span>
-                        <span className="whitespace-nowrap">
-                          {`$${stockQuote.week_52_high.toFixed(3)}`}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="text-2xl font-bold text-slate-500">
-                        N/A
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-                {/* SEDI insider trades; the tile opens the Insiders tab. */}
+              {/* Stat strip. Price is in the listing currency; market cap is
+                  USD (backfill_market_cap) and carries its own prefix. A grid
+                  on small screens, a divided row from lg up (HeaderStat owns
+                  the dividers). */}
+              <dl className="mt-6 pt-5 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 lg:flex lg:flex-wrap lg:gap-0">
+                <HeaderStat
+                  label="Price"
+                  loading={stockLoading}
+                  tone="text-gold-400"
+                  value={
+                    stockQuote
+                      ? `${listingPrefix(company.exchange)}${stockQuote.price.toFixed(3)}`
+                      : null
+                  }
+                  sub={stockQuote?.date}
+                />
+                <HeaderStat
+                  label="Change"
+                  loading={stockLoading}
+                  tone={
+                    stockQuote && stockQuote.change < 0
+                      ? "text-red-400"
+                      : "text-green-400"
+                  }
+                  value={
+                    stockQuote
+                      ? `${stockQuote.change >= 0 ? "+" : ""}${stockQuote.change_percent.toFixed(2)}%`
+                      : null
+                  }
+                  sub={
+                    stockQuote
+                      ? `${stockQuote.change >= 0 ? "+" : ""}${stockQuote.change.toFixed(3)}`
+                      : undefined
+                  }
+                />
+                <HeaderStat
+                  label="Volume"
+                  loading={stockLoading}
+                  value={stockQuote ? stockQuote.volume.toLocaleString() : null}
+                />
+                <HeaderStat
+                  label="52-week range"
+                  loading={stockLoading}
+                  value={
+                    stockQuote?.week_52_low != null &&
+                    stockQuote?.week_52_high != null
+                      ? `${stockQuote.week_52_low.toFixed(3)} – ${stockQuote.week_52_high.toFixed(3)}`
+                      : null
+                  }
+                />
+                <HeaderStat
+                  label="Market cap"
+                  value={
+                    fmtCompact(company.market_cap_usd)
+                      ? `US$${fmtCompact(company.market_cap_usd)}`
+                      : null
+                  }
+                />
+                <HeaderStat
+                  label="Shares out"
+                  value={fmtCompact(company.shares_outstanding)}
+                />
+                {/* SEDI insider trades; opens the Insiders tab. */}
                 <InsiderQuickStat
                   companyId={companyId}
                   onOpen={() => setActiveTab("insiders")}
                 />
-              </div>
+              </dl>
             </div>
           </section>
 
@@ -1998,15 +1959,12 @@ export default function CompanyDetailClient({
                   aria-labelledby="tab-overview"
                   className="mb-12"
                 >
-                  <div className="flex items-center justify-between mb-6">
-                    <div>
-                      <h2 className="text-3xl font-bold text-gold-400 mb-2">
-                        Projects
-                      </h2>
-                      <p className="text-slate-400">
-                        Active mining projects and exploration sites
-                      </p>
-                    </div>
+                  {/* Heading matches the server-rendered sections below
+                      (text-2xl, no subtitle); the other tabs keep 3xl. */}
+                  <div className="flex items-center justify-between mb-4">
+                    <h2 className="text-2xl font-bold text-gold-400">
+                      Projects
+                    </h2>
                     {canEditCompany && (
                       <Button
                         variant="secondary"
@@ -2202,172 +2160,163 @@ export default function CompanyDetailClient({
                     </Card>
                   )}
 
+                  {/* One row per project, styled like the Key facts and
+                      Financing history tables further down. The old cards
+                      invented data for empty fields ("Gold", "Gold exploration
+                      and development project"); an empty cell is a dash. The
+                      Resources column appears only when a project has a
+                      figure, and the actions column only for editors. */}
                   {projects.length > 0 ? (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                      {projects.map((project) => (
-                        <Card
-                          key={project.id}
-                          variant="glass-card"
-                          className="hover:scale-105 transition-transform relative"
-                        >
-                          {/* Edit and Delete buttons for admins */}
-                          {canEditCompany && (
-                            <div className="absolute top-3 right-3 flex gap-2 z-20">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleEditProject(project);
-                                }}
-                                className="p-2 bg-gold-500/30 hover:bg-gold-500/50 rounded-lg text-gold-400 hover:text-gold-300 transition-colors"
-                                title="Edit project"
-                              >
-                                <svg
-                                  className="w-4 h-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                                  />
-                                </svg>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteProject(project.id);
-                                }}
-                                disabled={deletingProjectId === project.id}
-                                className="p-2 bg-red-500/30 hover:bg-red-500/50 rounded-lg text-red-400 hover:text-red-300 transition-colors"
-                                title="Delete project"
-                              >
-                                {deletingProjectId === project.id ? (
-                                  <svg
-                                    className="w-4 h-4 animate-spin"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                  >
-                                    <circle
-                                      className="opacity-25"
-                                      cx="12"
-                                      cy="12"
-                                      r="10"
-                                      stroke="currentColor"
-                                      strokeWidth="4"
-                                    ></circle>
-                                    <path
-                                      className="opacity-75"
-                                      fill="currentColor"
-                                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                    ></path>
-                                  </svg>
-                                ) : (
-                                  <svg
-                                    className="w-4 h-4"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    viewBox="0 0 24 24"
-                                  >
-                                    <path
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      strokeWidth={2}
-                                      d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                                    />
-                                  </svg>
-                                )}
-                              </button>
-                            </div>
-                          )}
-                          <CardHeader>
-                            <div className="flex items-start justify-between mb-2">
-                              <CardTitle className="text-xl text-gold-400">
-                                {project.name}
-                              </CardTitle>
-                              {project.is_flagship && (
-                                <Badge variant="gold">Flagship</Badge>
-                              )}
-                            </div>
-                            {(project.country || project.province_state) && (
-                              <div className="flex items-center gap-2 text-sm text-slate-400 mb-2">
-                                <svg
-                                  className="w-4 h-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"
-                                  />
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"
-                                  />
-                                </svg>
-                                <span>
-                                  {[project.province_state, project.country]
-                                    .filter(Boolean)
-                                    .join(", ")}
-                                </span>
-                              </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm border border-slate-700 rounded-lg overflow-hidden">
+                        <thead>
+                          <tr className="bg-slate-800/60 text-slate-400">
+                            <th className="text-left font-medium px-4 py-2.5">
+                              Project
+                            </th>
+                            <th className="text-left font-medium px-4 py-2.5">
+                              Commodity
+                            </th>
+                            <th className="text-left font-medium px-4 py-2.5">
+                              Location
+                            </th>
+                            <th className="text-left font-medium px-4 py-2.5">
+                              Stage
+                            </th>
+                            {projects.some((p) => p.total_resources_oz) && (
+                              <th className="text-right font-medium px-4 py-2.5">
+                                Resources
+                              </th>
                             )}
-                            <CardDescription className="line-clamp-2">
-                              {project.description ||
-                                "Gold exploration and development project"}
-                            </CardDescription>
-                          </CardHeader>
-                          <CardContent>
-                            <div className="space-y-3">
-                              <div className="flex items-center justify-between text-sm">
-                                <span className="text-slate-400">
-                                  Primary Commodity
-                                </span>
-                                <span className="text-white font-semibold">
-                                  {project.primary_commodity || "Gold"}
-                                </span>
-                              </div>
-                              {project.project_stage && (
-                                <div className="flex items-center justify-between text-sm">
-                                  <span className="text-slate-400">Stage</span>
-                                  <Badge variant="copper">
-                                    {project.project_stage}
-                                  </Badge>
+                            {canEditCompany && (
+                              <th className="px-2 py-2.5">
+                                <span className="sr-only">Actions</span>
+                              </th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {projects.map((project) => (
+                            <tr
+                              key={project.id}
+                              className="border-t border-slate-800 align-top"
+                            >
+                              <td className="px-4 py-2.5">
+                                <div className="text-slate-100 font-medium">
+                                  {project.name}
+                                  {project.is_flagship && (
+                                    <span className="ml-2 text-[10px] uppercase tracking-wider text-gold-400">
+                                      flagship
+                                    </span>
+                                  )}
                                 </div>
-                              )}
-                              {project.total_resources_oz && (
-                                <div className="pt-3 border-t border-slate-700">
-                                  <div className="text-xs text-slate-400 mb-1">
-                                    Total Resources
+                                {project.description && (
+                                  <div className="text-slate-500 text-xs mt-0.5 line-clamp-1 max-w-md">
+                                    {project.description}
                                   </div>
-                                  <div className="text-lg font-bold text-gold-400">
-                                    {formatNumber(project.total_resources_oz)}{" "}
-                                    oz Au
-                                  </div>
-                                </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-300">
+                                {titleCase(project.primary_commodity) || "—"}
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-300 whitespace-nowrap">
+                                {[project.province_state, project.country]
+                                  .filter(Boolean)
+                                  .join(", ") || "—"}
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-300 whitespace-nowrap">
+                                {stageLabel(project.project_stage) || "—"}
+                              </td>
+                              {projects.some((p) => p.total_resources_oz) && (
+                                <td className="px-4 py-2.5 text-slate-200 text-right tabular-nums whitespace-nowrap">
+                                  {project.total_resources_oz
+                                    ? `${formatNumber(project.total_resources_oz)} oz Au`
+                                    : "—"}
+                                </td>
                               )}
-                            </div>
-                          </CardContent>
-                        </Card>
-                      ))}
+                              {canEditCompany && (
+                                <td className="px-2 py-2 whitespace-nowrap text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditProject(project)}
+                                    className="p-1.5 text-slate-500 hover:text-gold-400 rounded transition-colors"
+                                    title="Edit project"
+                                    aria-label={`Edit ${project.name}`}
+                                  >
+                                    <svg
+                                      className="w-4 h-4"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      viewBox="0 0 24 24"
+                                      aria-hidden="true"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d={ICON_PENCIL}
+                                      />
+                                    </svg>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDeleteProject(project.id)
+                                    }
+                                    disabled={deletingProjectId === project.id}
+                                    className="p-1.5 text-slate-500 hover:text-red-400 rounded transition-colors disabled:opacity-60"
+                                    title="Delete project"
+                                    aria-label={`Delete ${project.name}`}
+                                  >
+                                    {deletingProjectId === project.id ? (
+                                      <svg
+                                        className="w-4 h-4 animate-spin"
+                                        fill="none"
+                                        viewBox="0 0 24 24"
+                                        aria-hidden="true"
+                                      >
+                                        <circle
+                                          className="opacity-25"
+                                          cx="12"
+                                          cy="12"
+                                          r="10"
+                                          stroke="currentColor"
+                                          strokeWidth="4"
+                                        ></circle>
+                                        <path
+                                          className="opacity-75"
+                                          fill="currentColor"
+                                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                                        ></path>
+                                      </svg>
+                                    ) : (
+                                      <svg
+                                        className="w-4 h-4"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        viewBox="0 0 24 24"
+                                        aria-hidden="true"
+                                      >
+                                        <path
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                          strokeWidth={2}
+                                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                                        />
+                                      </svg>
+                                    )}
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   ) : (
-                    <Card variant="glass-card">
-                      <CardContent className="py-12 text-center">
-                        <div className="text-slate-400">
-                          No projects data available
-                        </div>
-                      </CardContent>
-                    </Card>
+                    <p className="text-slate-500 text-sm">
+                      No projects on file.
+                    </p>
                   )}
                 </div>
               )}

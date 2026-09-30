@@ -2,6 +2,7 @@ import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
 import { hasTermPage } from "@/lib/glossaryTermExtras";
 import { exchangeLabel, tickerLine } from "@/lib/companySeo";
+import { STAGE_LABELS } from "@/lib/projectStages";
 import type { RelatedCompanies } from "@/lib/relatedCompanies";
 
 /**
@@ -131,25 +132,9 @@ function fmtGrade(v?: string | number | null, unit = "g/t") {
   return `${n >= 10 ? n.toFixed(1) : n.toFixed(2)} ${unit}`;
 }
 
-// Keyed on Project.PROJECT_STAGES keys. The old map used "prefeasibility" and
-// "feasibility", which the model never stores, so the most advanced profiles
-// read "at the pfs stage". "exploration" stays until the 500 legacy rows are
-// normalised (manage.py normalize_project_stages).
-const STAGE_LABELS: Record<string, string> = {
-  grassroots: "grassroots exploration",
-  early_exploration: "early exploration",
-  exploration: "exploration",
-  advanced_exploration: "advanced exploration",
-  resource: "resource definition",
-  pea: "PEA",
-  pfs: "pre-feasibility",
-  fs: "feasibility",
-  permitting: "permitting",
-  development: "development",
-  production: "production",
-  care_maintenance: "care and maintenance",
-  closed: "closed",
-};
+// Stage labels live in lib/projectStages.ts (shared with the interactive
+// table). The old map used "prefeasibility" and "feasibility", which the
+// model never stores, so the most advanced profiles read "at the pfs stage".
 
 // Commodity slugs that have a landing page worth linking to.
 const FACET_SLUGS: Record<string, string> = {

@@ -18,6 +18,9 @@ export interface Company {
   fact_sheet_url?: string | null;
   technical_report_url?: string | null;
   logo_url?: string | null;
+  /** USD (backfill_market_cap); decimal string from DRF. */
+  market_cap_usd?: string | number | null;
+  shares_outstanding?: number | null;
   /** 90-day open-market insider summary (list endpoint only); null when quiet. */
   insider_activity?: import("@/lib/insiders").InsiderActivitySummary | null;
 }
@@ -91,11 +94,7 @@ export interface Financing {
   company: number;
   company_name?: string;
   financing_type:
-    | "private_placement"
-    | "public_offering"
-    | "debt"
-    | "royalty"
-    | "other";
+    "private_placement" | "public_offering" | "debt" | "royalty" | "other";
   amount_raised: number;
   currency: string;
   price_per_share: number;
@@ -154,12 +153,7 @@ export interface CompanyResource {
   project?: number;
   project_name?: string;
   resource_type:
-    | "image"
-    | "video"
-    | "document"
-    | "presentation"
-    | "spreadsheet"
-    | "other";
+    "image" | "video" | "document" | "presentation" | "spreadsheet" | "other";
   category:
     | "hero"
     | "gallery"
@@ -276,17 +270,9 @@ export interface BillingPortalResponse {
 
 // Company Access Request Types
 export type AccessRequestStatus =
-  | "pending"
-  | "approved"
-  | "rejected"
-  | "cancelled";
+  "pending" | "approved" | "rejected" | "cancelled";
 export type AccessRequestRole =
-  | "ir_manager"
-  | "ceo"
-  | "cfo"
-  | "marketing"
-  | "communications"
-  | "other";
+  "ir_manager" | "ceo" | "cfo" | "marketing" | "communications" | "other";
 
 export interface CompanyAccessRequest {
   id: number;
@@ -524,11 +510,7 @@ export interface StoreProductShare {
 }
 
 export type InquiryStatus =
-  | "new"
-  | "contacted"
-  | "negotiating"
-  | "sold"
-  | "closed";
+  "new" | "contacted" | "negotiating" | "sold" | "closed";
 
 export interface StoreProductInquiry {
   id: number;
@@ -546,10 +528,7 @@ export interface StoreProductInquiry {
 }
 
 export type StoreBadgeType =
-  | "founder"
-  | "bronze_collector"
-  | "silver_prospector"
-  | "gold_miner";
+  "founder" | "bronze_collector" | "silver_prospector" | "gold_miner";
 
 export interface UserStoreBadge {
   id: number;
