@@ -268,7 +268,17 @@ class Command(BaseCommand):
     def _targets(self, opts):
         qs = FinancialDocument.objects.select_related('company').order_by('company_id', 'id')
         if opts.get('ids'):
-            rows = list(qs.filter(id__in=opts['ids']).exclude(status='rejected'))
+            # Never a processed or queued row: finalize reads its cover from
+            # the GPU text, and a relabel there must also rebuild its
+            # sections, its Document and its Chroma metadata
+            # (apply_financial_decisions does all three; this command none).
+            wanted = list(qs.filter(id__in=opts['ids']))
+            for fd in wanted:
+                if fd.status in ('processed', 'queued', 'rejected'):
+                    self.stdout.write(f'  #{fd.id} is {fd.status}; not read here'
+                                      + (' (relabel it with apply_financial_decisions)'
+                                         if fd.status == 'processed' else ''))
+            rows = [fd for fd in wanted if fd.status not in ('processed', 'queued', 'rejected')]
         else:
             if opts['include_archived']:
                 base = qs.filter(needs_review=True).exclude(status__in=('processed', 'queued', 'rejected'))

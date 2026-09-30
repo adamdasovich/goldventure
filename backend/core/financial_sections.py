@@ -208,7 +208,10 @@ _MDA_PATTERNS: List[Tuple[str, re.Pattern]] = [
 
 _FRONT_MATTER = re.compile(r'table\s+of\s+contents|^\s*contents\s*$|^\s*index\s*$', re.IGNORECASE)
 # 'CONTENTS' anywhere in a chunk's opening: Equinox's runs on from the title.
-_CONTENTS_PAGE = re.compile(r'(?<![a-z])(?:table\s+of\s+)?contents(?![a-z])', re.IGNORECASE)
+# A contents page: a line, or the end of a heading line, that reads
+# 'CONTENTS' (Equinox's runs on from the title). Not the word inside prose:
+# 'the contents of the escrow account' opens a real balance sheet.
+_CONTENTS_PAGE = re.compile(r'(?:^|\n)[^\n|]*(?<![a-z])(?:table\s+of\s+)?contents\s*(?:\n|$)', re.IGNORECASE)
 # Where a heading's title ends and its period qualifier begins.
 _QUALIFIER_SPLIT = re.compile(
     r'\s+[-–—:]\s+|\s*\(|\s+(?:as\s+at|as\s+of|for\s+the|ended|ending|at)\s+(?=\w)',
@@ -272,7 +275,7 @@ def statement_from_table(text: str) -> Optional[str]:
     """
     # A contents page lists the statements by name, and its rows score as
     # whichever it names most (Equinox 3128).
-    if _CONTENTS_PAGE.search(text[:400] if text else ''):
+    if _CONTENTS_PAGE.search('\n'.join((text or '').split('\n')[:3])):
         return None
     scores = _table_scores(text)
     if not scores:

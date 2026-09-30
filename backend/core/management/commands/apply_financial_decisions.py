@@ -113,7 +113,11 @@ class Command(BaseCommand):
         with transaction.atomic():
             for state, d in year_ends:
                 state.fiscal_year_end_month, state.fiscal_year_end_day = d['month'], d['day']
-                state.fiscal_year_end_locked = bool(d.get('lock'))
+                if 'lock' in d:
+                    # Only an explicit "lock": true/false changes the lock; an
+                    # entry that just corrects the date must not silently
+                    # unlock a year-end a human locked earlier.
+                    state.fiscal_year_end_locked = bool(d['lock'])
                 if 'previous_month' in d:
                     state.previous_fiscal_year_end_month = d['previous_month']
                     state.previous_fiscal_year_end_day = d.get('previous_day')

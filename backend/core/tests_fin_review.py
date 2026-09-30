@@ -260,6 +260,18 @@ class SectionHeadingTests(SimpleTestCase):
         self.assertEqual([r['section_type'] for r in classify_chunks(chunks, 'interim_fs')],
                          ['balance_sheet', 'cash_flow'])
 
+    def test_contents_in_prose_does_not_hide_a_statement(self):
+        # The guard is for a 'CONTENTS' line, not the word inside a note.
+        from core.financial_sections import statement_from_table
+        lines = ['## Statement of Financial Position', 'The contents of the escrow account are restricted.',
+                 '| Total assets | 1 | 2 |', '| Total liabilities | 1 | 2 |', '| Total current assets | 1 | 2 |',
+                 '| Liabilities and equity | 1 | 2 |']
+        self.assertEqual(statement_from_table(chr(10).join(lines)), 'balance_sheet')
+        contents = ['## Condensed Consolidated Interim Financial Statements CONTENTS',
+                    '| Statements of Income and Comprehensive Income | 3 |', '| Statements of Cash Flows | 5 |',
+                    '| Notes | 6 |']
+        self.assertIsNone(statement_from_table(chr(10).join(contents)))
+
     def test_bracketed_row_labels_make_an_income_statement(self):
         # 2912 Emerita: an untitled income statement under the company name.
         from core.financial_sections import statement_from_table
@@ -604,6 +616,21 @@ class CoverReaderTests(_BackupDir):
         self.assertIsNone(read_cover('Condensed Interim Financial Statements Q2 2026', row, dec))
 
 
+class CoverReaderTargetTests(TestCase):
+
+    def test_ids_never_read_a_processed_or_queued_row(self):
+        # finalize reads those covers; a relabel there must also rebuild sections and Chroma.
+        company = _company('Kirkland Lake Discoveries Corp.')
+        done = _fd(company, 'https://kld.com/a.pdf', status='processed', review_flags=['period_unknown'])
+        pending = _fd(company, 'https://kld.com/b.pdf', status='queued', review_flags=['period_unknown'])
+        fresh = _fd(company, 'https://kld.com/c.pdf', review_flags=['period_unknown'])
+        from core.management.commands.read_financial_covers import Command
+        cmd = Command(); cmd.stdout = StringIO()
+        rows = cmd._targets({'ids': [done.id, pending.id, fresh.id], 'include_archived': False, 'limit': None})
+        self.assertEqual([r.id for r in rows], [fresh.id])
+        self.assertIn('apply_financial_decisions', cmd.stdout.getvalue())
+
+
 class DecisionsCommandTests(_BackupDir):
 
     def test_relabel_reject_mark_and_lock(self):
@@ -647,6 +674,12 @@ class DecisionsCommandTests(_BackupDir):
                          ('discovered', False, ['duplicate_period']))
         self.assertEqual((state.fiscal_year_end_month, state.fiscal_year_end_locked), (12, True))
         self.assertIn('locked', state.notes)
+        # A later entry with no "lock" key corrects the date and leaves the lock alone.
+        path.write_text(json.dumps({'year_ends': [{'company_id': tudor.id, 'company': 'Tudor', 'month': 12,
+                                                    'day': 31, 'why': 'same'}], 'rows': []}), encoding='utf-8')
+        call_command('apply_financial_decisions', str(path), '--apply', stdout=StringIO())
+        state.refresh_from_db()
+        self.assertTrue(state.fiscal_year_end_locked)
         # The replay keeps the relabel and the locked year-end.
         self.replay()
         stub.refresh_from_db()
