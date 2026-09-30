@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 from django.conf import settings
 
 from core.api_utils import extract_url_slug
+from core.project_linking import strip_accents
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +293,6 @@ def _fold(text: str) -> str:
     """Accents stripped: 'Anzá' -> 'Anza'. Case is left alone, because
     tidy_project_name reads capitals ('TahuehuetoMine' -> 'Tahuehueto Mine');
     the exact comparisons lower-case the result themselves."""
-    from core.project_linking import strip_accents
     return strip_accents(text)
 
 

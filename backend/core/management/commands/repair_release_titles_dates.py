@@ -26,6 +26,12 @@ nothing but furniture (Westward's "News Release — August 6, 2026Read →") is
 listed and left alone; it is a candidate for audit_junk_releases, not for
 renaming.
 
+A retitled row loses its type provenance so the Jev backfill selects it again
+(the command prints the exact --ids line). Its release_type and is_material are
+recomputed from the new headline only when the keyword classifier owned them
+(source '' or 'keywords'); a Jev-decided type stays until Jev is asked again.
+The backup records the old type and materiality beside the provenance.
+
 The CompanyNews row stored for the same URL gets the same headline and
 date: the scrape no longer rewrites its date either.
 
@@ -58,8 +64,7 @@ from mcp_servers.website_crawler import (
     strip_title_furniture,
 )
 
-from core.news_classification import classify_release_type
-from core.release_type_decisions import derive_is_material
+from core.news_classification import classify_release_type, is_material_release_type
 
 from ._release_backup import write_backup
 from .resync_company_releases import PROVENANCE_BLANK, PROVENANCE_FIELDS, KEEP_UNDER_NEW_HEADLINE
@@ -175,12 +180,16 @@ class Command(BaseCommand):
             for nr, new_title, new_date in changes.values():
                 fields = {'title': new_title, 'release_date': new_date}
                 if new_title != nr.title and nr.release_type_source not in KEEP_UNDER_NEW_HEADLINE:
-                    # The stored type was decided from the old headline; put the
-                    # keyword type of the new one in its place until Jev is
-                    # asked again, as a fresh release is stored.
-                    new_type = classify_release_type(new_title, nr.company.name)
-                    fields.update(PROVENANCE_BLANK, release_type=new_type,
-                                  is_material=derive_is_material(new_type, None))
+                    fields.update(PROVENANCE_BLANK)
+                    # A keyword-owned type followed the old headline, so it is
+                    # recomputed from the new one (as resync_company_releases
+                    # does). A Jev-decided type is kept: stripping furniture
+                    # rarely changes what the release is, and the type it
+                    # leaves stands until the printed backfill re-asks Jev.
+                    if nr.release_type_source in ('', 'keywords'):
+                        new_type = classify_release_type(new_title, nr.company.name)
+                        fields.update(release_type=new_type,
+                                      is_material=is_material_release_type(new_type))
                     reask.append(nr.id)
                 NewsRelease.objects.filter(id=nr.id).update(**fields)
             for cn, new_title, new_date in paired:
