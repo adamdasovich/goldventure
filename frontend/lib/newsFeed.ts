@@ -80,29 +80,40 @@ export function failOrFallback(message: string): void {
   throw new Error(message);
 }
 
-/** One retry after a short pause: the failures seen were single dropped
- *  connections while gunicorn recycled a worker, not sustained outages. */
+/** Two retries, 2s then 5s: the failures seen are dropped connections while
+ *  gunicorn recycles a worker (`--max-requests 5000`; a build's ~5k calls
+ *  push every worker over it), not sustained outages. A recycle takes ~4s,
+ *  so a single 2s retry landed inside it and failed two deploys on
+ *  2026-09-30. */
+const RETRY_PAUSES_MS = [2000, 5000];
+
 export async function fetchWithRetry(
   url: string,
   init: RequestInit & { next?: { revalidate?: number } },
 ): Promise<Response | null> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt <= RETRY_PAUSES_MS.length; attempt++) {
     try {
       const res = await fetch(url, init);
       if (res.ok || res.status === 404) return res;
     } catch {
       // fall through to the retry
     }
-    if (attempt === 0) await new Promise((r) => setTimeout(r, 2000));
+    if (attempt < RETRY_PAUSES_MS.length)
+      await new Promise((r) => setTimeout(r, RETRY_PAUSES_MS[attempt]));
   }
   return null;
 }
 
-export async function fetchReleaseFeed(days: number): Promise<ReleaseFeed | null> {
+export async function fetchReleaseFeed(
+  days: number,
+): Promise<ReleaseFeed | null> {
   try {
-    const res = await fetchWithRetry(`${API_BASE_URL}/news/releases/?days=${days}`, {
-      next: { revalidate: 1800 },
-    });
+    const res = await fetchWithRetry(
+      `${API_BASE_URL}/news/releases/?days=${days}`,
+      {
+        next: { revalidate: 1800 },
+      },
+    );
     if (!res || !res.ok) return null;
     const data = await res.json();
     return {
