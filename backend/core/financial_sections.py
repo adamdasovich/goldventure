@@ -290,8 +290,13 @@ def _table_scores(text: str) -> Dict[str, int]:
     if len(rows) < 3:
         return {}
     joined = '\n'.join(rows).lower()
+    # One marker per phrase, whatever its spelling: an equity statement's
+    # 'Accumulated other comprehensive income (loss)' column read as three
+    # income markers ('comprehensive income', 'comprehensive loss',
+    # 'comprehensive (loss)') and tied its own rows (Tier One 5904).
     return {
-        section_type: len({re.sub(r'[\s:]+', ' ', m.group(0)).strip()
+        section_type: len({re.sub(r'\b(?:loss|income)\b', 'result',
+                                  re.sub(r'[\s:()]+', ' ', m.group(0))).strip()
                            for m in pattern.finditer(joined)})
         for section_type, pattern in _STATEMENT_ROW_MARKERS
     }
