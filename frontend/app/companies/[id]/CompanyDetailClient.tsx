@@ -159,9 +159,11 @@ function fmtCompact(v?: string | number | null): string | null {
   return Math.round(n).toLocaleString("en-US");
 }
 
+/** "multi_metal" → "Multi metal". Commodity keys are snake_case. */
 function titleCase(s?: string | null) {
   if (!s) return "";
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  const t = s.replace(/_/g, " ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 interface CompanyDetailClientProps {
