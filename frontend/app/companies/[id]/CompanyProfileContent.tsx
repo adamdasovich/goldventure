@@ -252,9 +252,11 @@ function glossaryTerms(
   return out;
 }
 
+/** "multi_metal" → "Multi metal". Commodity and stage keys are snake_case. */
 function titleCase(s?: string | null) {
   if (!s) return "";
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  const t = s.replace(/_/g, " ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 function fmtMoney(v?: string | number | null, prefix = "$") {
@@ -318,10 +320,14 @@ function buildSummary(
       ? `${exchangeLabel(company.exchange)}: ${company.ticker_symbol}`
       : null;
 
+  // De-snaked here because these go straight into prose ("a multi_metal-
+  // focused company" read as a bug on the live page).
   const commodities = Array.from(
     new Set(
       projects
-        .map((p) => (p.primary_commodity || "").toLowerCase())
+        .map((p) =>
+          (p.primary_commodity || "").toLowerCase().replace(/_/g, " "),
+        )
         .filter(Boolean),
     ),
   );
@@ -427,7 +433,9 @@ export default function CompanyProfileContent({
   const commodities = Array.from(
     new Set(
       projects
-        .map((p) => (p.primary_commodity || "").toLowerCase())
+        .map((p) =>
+          (p.primary_commodity || "").toLowerCase().replace(/_/g, " "),
+        )
         .filter(Boolean),
     ),
   );
