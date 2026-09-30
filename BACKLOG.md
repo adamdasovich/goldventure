@@ -36,6 +36,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-09
 
+- [x] frontend -- company profile: 52-week range tile (replaces the hardcoded Status tile) from Yahoo's chart meta; the Change tile was a 5-day move (`chartPreviousClose` with `range=5d`), now the session's own change (720a123) <!-- 2026-09-30 -->
 - [x] financials -- a changed year-end is two calendars on the hunt state (`FiscalCalendar`); Tudor, Heliostar, ATEX and South Pacific recorded and replayed <!-- 2026-09-30 -->
 - [x] financials -- follow-ups settled: Perpetua 10-Q/10-K forms, Grizzly's mislinked Q2 files rejected, Troilus moved to its bare host (cert lacks www.) and 21 downloads requeued, classifier reads long statement titles / bracketed row labels / 'Note N:' headings (569 chunks relabelled), `check_counts` cache key fixed; queue 0 <!-- 2026-09-30 -->
 - [x] financials -- review queue 786 -> 2 (both queued for the GPU): parser fixes for 20+ filename shapes, queue = live rows only, Mark reviewed, year-end lock, `read_financial_covers`, `apply_financial_decisions` (three files in `c:/tmp/decisions/`); Apollo FYE Nov 30, Blue Lagoon and South Pacific Mar 31, Torr Apr 30 <!-- 2026-09-30 -->
