@@ -1000,6 +1000,10 @@ def classify_candidate(link_text: str, url: str, context: str = '',
         is_annual = False
     if is_annual and quarter is None:
         period['fiscal_quarter'] = 4
+    if (has_ar or has_aif) and not (has_fs or has_mda):
+        # An annual report or AIF is annual whatever quarter its row names:
+        # Tudor's 'TUD-AIF-12.31.2025' sits in a 'Third Quarter Report' row.
+        is_annual, period['fiscal_quarter'] = True, 4
 
     includes_mda = False
     if has_aif and not (has_fs or has_mda or has_ar) and fye_month and period['period_end'] \
