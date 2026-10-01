@@ -19,7 +19,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Next up
 
-- [ ] frontend -- Management tab: after the first-pass nights, `scrape_management --status`; set `team_url_override` for the `no_page` / `no_people` companies whose site does have a team page <!-- 2026-10-01 -->
+- [ ] scraping -- Management tab: 18 company sites answer the server with a bot challenge (SiteGround "Robot Challenge Screen" sgcaptcha on Liberty Gold, Mayfair, Silver47, Gold X2, Radisson ...; Cloudflare on Fortuna, GR Silver; a loader on Fury Gold), so they are `unreachable` and retried on backoff. Decide whether they need another fetch route; an override cannot help while the challenge stands <!-- 2026-10-01 -->
+- [ ] frontend -- Management tab: 14 `no_page` companies whose sites load (BNT Gold, Discovery Silver, Green Bridge, Kirkland Lake Discoveries, Rio Silver, Trinity One, Hi-View, Lightning, Chesapeake, Star Copper, FPX Nickel, Goldbank, Renforth ...): check each site by hand and set `team_url_override` where a team page exists <!-- 2026-10-01 -->
 - [ ] jev -- approve or reject the two held report picks on /admin/document-queue: Mithril flag 262 and Gold Terra flag 129 (Approve queues with the 04:00 hunt, Process now starts a droplet) <!-- 2026-09-30 -->
 - [ ] jev -- on or after 2026-10-08: re-run step 06's `purge_not_a_release_bodies --apply` and `audit_news_bodies --apply --ids` for the ids the p-news logs (`/root/decisions/p-news/`) list as inside the embed window <!-- 2026-09-30 -->
 - [ ] jev -- review the 14 duplicate release groups where both copies carry the same kind of flag (left unmerged by the b154 merge) <!-- 2026-09-30 -->
@@ -43,6 +44,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 - [x] financials -- morning-after pass 2026-10-01: 23 flagged -> 9 (all queued for the GPU): Abitibi's June 30 year-end locked from its covers, dotted date forms ('31.12.19', '5.28.2018'), Alkane/Mandalay covers read, 25 dead Troilus www jobs cancelled so the cleanup retry stops <!-- 2026-10-01 -->
 
+- [x] frontend -- Management + Financial Statements tabs, third review's 32 findings: per-page retirement, letters-only page hash, run-start scheduling, admin `enabled` switch, read lock, WebForms/accordion/French/redirect/404 handling, matcher trusts only Jev/manual types, Financial Statements filings free (figures gated), free dry runs; 50 tests (6b13310, migration 0100). First pass 2026-10-01: 390 companies, 3,425 people, $11.35 <!-- 2026-10-01 -->
 - [x] frontend -- Management tab news trigger: nightly sweep of 14 days of releases for management changes (classifier type or action+role title test); a hit is read that night, then every 2 days for 14 days until the page changes; "Recent management news" line on the tab (cf41d16, migration 0099) <!-- 2026-10-01 -->
 - [x] frontend -- company profile Financial Statements + Management tabs, Prospector-gated (free in beta), hidden when empty; Management read from company sites by Sonnet 5.5 with page-text checks, nightly 1:30 AM ET, ~$0.03 a company; tab bar scrolls with edge fades (6a98410, 9851f79; `docs/MANAGEMENT_DATA.md`) <!-- 2026-10-01 -->
 
