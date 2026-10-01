@@ -65,12 +65,13 @@ export interface FinancialFiling {
 }
 
 export interface LatestBalanceSheet {
-  filing_id: number;
+  /** Null, with source_url, below Prospector unless the filing is free. */
+  filing_id: number | null;
   period_end: string | null;
   period_label: string;
   doc_kind: string;
   doc_kind_label: string;
-  source_url: string;
+  source_url: string | null;
   cash: number | null;
   working_capital: number | null;
   total_current_assets: number | null;

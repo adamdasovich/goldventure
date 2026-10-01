@@ -16,7 +16,7 @@ from asgiref.sync import sync_to_async
 import re
 from decimal import Decimal
 from core.models import (
-    Company, Project, CompanyPerson, CompanyDocument,
+    Company, Project, CompanyDocument,
     CompanyNews, ScrapingJob, FailedCompanyDiscovery, User,
     DocumentProcessingJob
 )
@@ -591,23 +591,10 @@ class Command(BaseCommand):
         company.calculate_completeness_score()
         company.save()
 
-        # Save people
-        people_data = data.get('people', [])
-        for i, person_data in enumerate(people_data):
-            CompanyPerson.objects.update_or_create(
-                company=company,
-                full_name=person_data.get('full_name'),
-                defaults={
-                    'role_type': person_data.get('role_type', 'executive'),
-                    'title': person_data.get('title', ''),
-                    'biography': person_data.get('biography', ''),
-                    'photo_url': person_data.get('photo_url', ''),
-                    'linkedin_url': person_data.get('linkedin_url', ''),
-                    'source_url': person_data.get('source_url', ''),
-                    'extracted_at': timezone.now(),
-                    'display_order': i,
-                }
-            )
+        # Save people through the onboarding view's saver, which never writes
+        # over a person the Management-tab extractor has verified.
+        from core.views.onboarding import _save_people
+        _save_people(company, data.get('people', []))
 
         # Save documents and create processing jobs for key document types
         documents_data = data.get('documents', [])

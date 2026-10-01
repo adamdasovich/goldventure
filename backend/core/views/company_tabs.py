@@ -39,9 +39,13 @@ GROUP_ORDER = {'management': 0, 'board': 1, 'technical': 2, 'advisor': 3}
 LOCKED_PERSON_FIELDS = ('credentials', 'biography', 'photo_url', 'linkedin_url')
 
 
-def _company_or_404(company_id):
-    company = (Company.objects.filter(pk=company_id, is_deleted=False)
-               .only('id', 'name', 'slug', 'ticker_symbol', 'exchange', 'website').first())
+def _company_or_404(request, company_id):
+    """The same companies the profile endpoint serves (CompanyViewSet):
+    active, not deleted, and approved unless the caller is a superuser."""
+    qs = Company.objects.filter(pk=company_id, is_active=True, is_deleted=False)
+    if not (request.user and request.user.is_superuser):
+        qs = qs.filter(approval_status='approved')
+    company = qs.only('id', 'name', 'slug', 'ticker_symbol', 'exchange', 'website').first()
     if not company:
         return None, Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
     return company, None
@@ -63,7 +67,7 @@ def _gate_meta(request, locked_count: int) -> dict:
 def company_management(request, company_id):
     from core.management_extraction import group_of
 
-    company, missing = _company_or_404(company_id)
+    company, missing = _company_or_404(request, company_id)
     if missing:
         return missing
 
@@ -121,11 +125,11 @@ _FRENCH_APPOINTMENT = re.compile(
 def _recent_management_news(company_id):
     """
     The company's latest releases announcing a management or board change
-    (is_management_news, the nightly news trigger's test), newest first. One
-    per day: bilingual issuers publish the French and English release
-    together, and the English one is kept. Cached an hour per company and
-    newest release, so a new release shows at once and a reclassified one
-    within the hour.
+    (is_management_news, the nightly news trigger's test), newest first.
+    Bilingual issuers publish the French and English release together; the
+    French copy is dropped when an English one is within a day. Cached an
+    hour per company and newest release, so a new release shows at once and
+    a reclassified one within the hour.
     """
     from datetime import timedelta
 
@@ -156,14 +160,14 @@ def _recent_management_news(company_id):
         # Vice-Président Exploration".
         return looks_french(title) or bool(_FRENCH_APPOINTMENT.search(title or ''))
 
-    by_day = {}
-    for r in rows:
-        if not is_management_news(r.title, r.release_type):
-            continue
-        kept = by_day.get(r.release_date)
-        if kept is None or (french(kept.title) and not french(r.title)):
-            by_day[r.release_date] = r
-    picked = sorted(by_day.values(), key=lambda r: (r.release_date, r.id), reverse=True)
+    matches = [r for r in rows if is_management_news(r.title, r.release_type)]
+    english_days = {r.release_date for r in matches if not french(r.title)}
+    one_day = timedelta(days=1)
+    # Only a French copy with an English management release within a day of
+    # it goes; two different English announcements on one day both stay.
+    picked = [r for r in matches
+              if not (french(r.title) and ({r.release_date - one_day, r.release_date,
+                                            r.release_date + one_day} & english_days))]
     result = [{'id': r.id, 'title': r.title, 'release_date': r.release_date, 'url': r.url}
               for r in picked[:RECENT_CHANGES_LIMIT]]
     cache.set(key, result, RECENT_CHANGES_CACHE_S)
@@ -214,7 +218,7 @@ def _latest_balance_sheet(company_id):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def company_financial_statements(request, company_id):
-    company, missing = _company_or_404(company_id)
+    company, missing = _company_or_404(request, company_id)
     if missing:
         return missing
 
@@ -268,6 +272,13 @@ def company_financial_statements(request, company_id):
         if latest:
             for k in ('cash', 'working_capital', 'total_current_assets', 'total_current_liabilities'):
                 latest[k] = None
+            # The strip's link is the filing's PDF: withheld unless that
+            # filing is one of the free periods' (the newest processed
+            # statement can be older than they are).
+            free_ids = {f['id'] for f in filings if not f['is_locked']}
+            if latest['filing_id'] not in free_ids:
+                latest['source_url'] = None
+                latest['filing_id'] = None
 
     return Response({
         'company': {'id': company.id, 'name': company.name, 'slug': company.slug,

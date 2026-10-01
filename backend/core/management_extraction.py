@@ -343,7 +343,10 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
 # ---------------------------------------------------------------------------
 
 # A read finding fewer than this share of the people currently shown retires
-# nobody, when at least SUSPICIOUS_MIN_PREVIOUS were shown.
+# nobody, when at least SUSPICIOUS_MIN_PREVIOUS were shown. Held once only:
+# the next read of the same page text confirms the smaller team
+# (refresh_company passes allow_drop), since a team that really halved
+# would otherwise be held, and re-read with Claude, forever.
 SUSPICIOUS_SHARE = 0.5
 SUSPICIOUS_MIN_PREVIOUS = 4
 
@@ -352,11 +355,12 @@ def is_suspicious_drop(previous: int, found: int) -> bool:
     return previous >= SUSPICIOUS_MIN_PREVIOUS and found < previous * SUSPICIOUS_SHARE
 
 
-def apply_people(company, people: List[Dict], seen_at=None) -> Dict:
+def apply_people(company, people: List[Dict], seen_at=None, allow_drop: bool = False) -> Dict:
     """
     Write `people` (from clean_people) as the company's current team.
-    Returns counts: created, updated, retired, and held (True when a
-    suspicious drop kept the previous team current).
+    Returns counts: created, updated, retired, held (True when a suspicious
+    drop kept the previous team current) and first_read. allow_drop: the
+    drop was held before and the page has not changed since; accept it.
     """
     from .models import CompanyPerson
 
@@ -398,7 +402,7 @@ def apply_people(company, people: List[Dict], seen_at=None) -> Dict:
             stats['created' if created else 'updated'] += 1
 
         stale = [r for r in existing if r.pk not in matched and r.is_current]
-        if is_suspicious_drop(previous_shown, len(people)):
+        if not allow_drop and is_suspicious_drop(previous_shown, len(people)):
             # Retire only the legacy rows; the verified team stays as it was.
             stale = [r for r in stale if r.last_seen_at is None]
             stats['held'] = True

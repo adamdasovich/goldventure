@@ -92,7 +92,10 @@ A sweep instead of a `post_save` signal: the classifier often sets
 
 Up to 8 page loads and 4 team pages per company:
 
-1. `team_url_override` from the state row, if an admin set one.
+1. `team_url_override` from the state row, if an admin set one. It replaces
+   discovery: the page is kept whatever its role-word count (a small team),
+   the team pages it links to are followed, and steps 2-6 run only if it does
+   not load.
 2. Homepage links whose text or path names a team page (`management`,
    `leadership`, `board`, `directors`, `team`, `executives`, `officers`,
    `people`), minus the false friends (`management's discussion`, MD&A,
@@ -159,9 +162,15 @@ win.
 - Everyone not found: `is_current=False`. **Never deleted** —
   `core/insider_conviction.py` reads `CompanyPerson` titles for CEO / CFO.
 - **Suspicious drop:** if at least 4 people were shown and the new read finds
-  fewer than half as many, no verified person is retired, the hash is not
-  stored, and the company is re-read in 3 days. A redesign that hides half the
-  team from discovery looks exactly like mass departures.
+  fewer than half as many, no verified person is retired, the hash is stored
+  as "held" (`'h'` + 63 hex characters, never equal to a real digest), and the
+  company is re-read in 3 days. A redesign that hides half the team from
+  discovery looks exactly like mass departures. Held once only: if the
+  re-read finds the same page text, the smaller team stands and the others
+  are retired, so a team that really halved is not held, and re-read with
+  Claude, forever.
+- **Disabled companies are never read**, by the nightly run, onboarding or
+  the command; a read cannot switch one back on.
 
 ## 3. Schema
 
@@ -277,6 +286,8 @@ order. **Gate:** a Prospector feature, free for every signed-in user while
 `BETA_FREE_ACCESS` is on (`resolve_effective_tier`). Below Prospector everyone
 keeps name, title and group; past the first three, `credentials`,
 `biography`, `photo_url` and `linkedin_url` are null and `is_locked` true.
+Both tab endpoints serve the companies the profile endpoint serves (active,
+not deleted, approved unless the caller is a superuser) and 404 the rest.
 
 The company detail payload carries `management_count` (the displayed people);
 at 0 the profile does not show the tab. The panel renders a Management team
@@ -305,14 +316,14 @@ python manage.py scrape_management --all --apply            # whole first pass n
 python manage.py scrape_management --due --apply            # what tonight would do
 ```
 
-| Symptom                                  | Do                                                                                       |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Company has no Management tab            | `--status`, then `--company X --crawl-only`. `no_page`: set `team_url_override` in admin |
-| Wrong page read (news, a project page)   | Set `team_url_override`, clear `next_crawl_at`, or run `--company X --apply --force`     |
-| Someone missing / departed still shown   | `--company X --apply --force` re-reads; a held suspicious drop says so in `last_result`  |
-| Every company `failed: Claude API error` | Check `ANTHROPIC_API_KEY` in `.env` (rotated keys) and the model id                      |
-| Stop the nightly run                     | `MANAGEMENT_PIPELINE_ENABLED=false` in `.env`, restart celery                            |
-| Stop one company                         | Admin, Management scrape states: status `disabled`                                       |
+| Symptom                                  | Do                                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Company has no Management tab            | `--status`, then `--company X --crawl-only`. `no_page`: set `team_url_override` in admin    |
+| Wrong page read (news, a project page)   | Set `team_url_override`, clear `next_crawl_at`, or run `--company X --apply --force`        |
+| Someone missing / departed still shown   | `--company X --apply --force` re-reads; a held suspicious drop says so in `last_result`     |
+| Every company `failed: Claude API error` | Check `ANTHROPIC_API_KEY` in `.env` (rotated keys) and the model id                         |
+| Stop the nightly run                     | `MANAGEMENT_PIPELINE_ENABLED=false` in `.env`, restart celery                               |
+| Stop one company                         | Admin, Management scrape states: status `disabled` (no read of any kind until changed back) |
 
 Local runs on Windows: crawl4ai's logger crashes on the cp1252 console;
 set `PYTHONIOENCODING=utf-8 PYTHONUTF8=1`.

@@ -96,12 +96,22 @@ _STRONG_ACTION = re.compile(
 _WEAK_ACTION = re.compile(
     r"\b(?:names?|named|elect(?:s|ed|ion)?|welcomes?|hires?|promot(?:es|ed|ion))\b", re.IGNORECASE)
 _OBJECT_ACTION = re.compile(r"\b(?:joins?|strengthens?|adds?|expands?|bolsters?)\b", re.IGNORECASE)
-# A role and a change noun side by side: "Board Changes", "Leadership
-# Transition", "Change of CEO".
+# A role and a change noun side by side: "Board Changes", "Board of Directors
+# Changes", "Chair Transition", "Change of CEO", "Changes to its Board",
+# "Change in Leadership".
 _CHANGE_PHRASE = re.compile(
-    r"\b(?:management|board|leadership|executive|director|ceo|cfo|president)\s+"
-    r"(?:changes?|transition|renewal|succession|appointments?)\b|"
-    r"\bchanges?\s+(?:of|in|to)\s+(?:the\s+)?(?:ceo|cfo|chair\w*|president|board|management|directors?)\b",
+    r"\b(?:management|board(?:\s+of\s+directors)?|leadership|executive|directors?|chair\w*|"
+    r"ceo|cfo|president|team)\s+(?:changes?|transition|renewal|succession|appointments?)\b|"
+    r"\bchanges?\s+(?:of|in|to)\s+(?:(?:the|its|our|their)\s+)?"
+    r"(?:ceo|cfo|chair\w*|president|board|management|directors?|leadership|executive|team|officers?)\b",
+    re.IGNORECASE,
+)
+# "Retirement of Convertible Debentures Held by Directors" retires a security,
+# not a person. Struck from the title before any other test.
+_SECURITY_RETIREMENT = re.compile(
+    r"\bretire(?:s|d|ment)?\s+(?:of\s+)?(?:[\w$%.,-]+\s+){0,3}?"
+    r"(?:debentures?|notes?|debt|loans?|bonds?|shares?|warrants?|options?|facilit(?:y|ies)|units?|"
+    r"royalt(?:y|ies)|streams?)\b",
     re.IGNORECASE,
 )
 # A role and an action do not reach across these: '; CEO Comments',
@@ -144,6 +154,7 @@ def is_management_news(title: str, release_type: str = '') -> bool:
     title = title or ''
     if _NOT_CHANGE.search(title):
         return False
+    title = _SECURITY_RETIREMENT.sub(' ', title)
     strong = weak = False
     for clause in _CLAUSE.split(title):
         if _role_near(clause, _STRONG_ACTION, before=8, after=10) or _CHANGE_PHRASE.search(clause):
@@ -244,7 +255,8 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
             logger.exception(f"[MGMT] Could not record management news for company {company_id}")
             triggered.pop()
     if triggered:
-        logger.info(f"[MGMT] Management news brought {len(triggered)} company(ies) due: "
+        logger.info(f"[MGMT] Management news {'would bring' if dry_run else 'brought'} "
+                    f"{len(triggered)} company(ies) due: "
                     + '; '.join(f"{t['company_id']}: {t['title'][:60]}" for t in triggered[:10]))
     return triggered
 
@@ -275,6 +287,13 @@ def _next_ok(now, cfg, state=None):
 def _next_failure(now, cfg, failures: int):
     backoff = cfg['FAILURE_BACKOFF_DAYS']
     return now + timedelta(days=backoff[min(max(failures, 1), len(backoff)) - 1])
+
+
+def _held_marker(digest: str) -> str:
+    """content_hash for page text whose read was held as a suspicious drop.
+    'h' plus 63 hex characters: never equal to a real 64-character digest,
+    so the unchanged-page shortcut never skips the confirming read."""
+    return 'h' + digest[:63]
 
 
 # The ManagementScrapeState columns a read writes (watch_until only when the
@@ -332,6 +351,13 @@ def refresh_company(company, force: bool = False, dry_run: bool = False,
             state.save()
         return out
 
+    if state.pk and state.status == 'disabled':
+        # An admin's decision; no read of any kind (onboarding, the command,
+        # the nightly run) may switch it back on.
+        out['outcome'] = 'disabled'
+        out['result'] = 'disabled in admin; not read'
+        return out
+
     crawl = asyncio.run(gather_team_pages(company.website, state.team_url_override))
     out['pages'] = [{'url': p.url, 'chars': len(p.text), 'roles': p.role_hits} for p in crawl.pages]
     if not crawl.reached_site:
@@ -374,19 +400,22 @@ def refresh_company(company, force: bool = False, dry_run: bool = False,
         return finish('no_people', f'nobody read from {len(crawl.pages)} page(s)',
                       now + timedelta(days=cfg['NO_PAGE_RECHECK_DAYS']))
 
+    # A drop held on the previous read, of this same page text: confirmed.
+    confirming = state.content_hash == _held_marker(digest)
     if dry_run:
-        out['save'] = {'would_hold': is_suspicious_drop(shown, len(people))}
+        out['save'] = {'would_hold': not confirming and is_suspicious_drop(shown, len(people))}
         return finish('ok', f'{len(people)} people (dry run)', None)
 
-    saved = apply_people(company, people, now)
+    saved = apply_people(company, people, now, allow_drop=confirming)
     out['save'] = saved
     state.team_urls = [p.url for p in crawl.pages]
     state.people_found = len(people)
     if saved['held']:
-        # Do not remember this text as read: the next visit re-reads it.
-        state.content_hash = ''
-        return finish('ok', f'{len(people)} people, {shown} shown before: previous team kept',
-                      now + timedelta(days=cfg['SUSPICIOUS_RECHECK_DAYS']))
+        # Remember the text as held, not read: the next visit re-reads it,
+        # and if the page still says the same, the smaller team stands.
+        state.content_hash = _held_marker(digest)
+        return finish('ok', f'{len(people)} people, {shown} shown before: previous team kept '
+                            f'until a re-read confirms', now + timedelta(days=cfg['SUSPICIOUS_RECHECK_DAYS']))
     state.content_hash = digest
     if state.watch_until and not saved['first_read'] and (saved['created'] or saved['retired']):
         # Someone joined or left against a team already on record: the change
@@ -467,10 +496,13 @@ def refresh_management_task(self, company_ids=None, limit=None, force=False, dry
 @shared_task(bind=True, time_limit=900, soft_time_limit=840, on_failure=log_task_failure)
 def scrape_company_management_task(self, company_id: int, force: bool = True):
     """One company, now (onboarding, or by hand)."""
-    from .models import Company
-    company = eligible_companies().filter(pk=company_id).first() or Company.objects.filter(pk=company_id).first()
-    if not company or not company.website:
-        return {'status': 'skipped', 'reason': 'no such company or no website'}
+    if not pipeline_config()['ENABLED']:
+        return {'status': 'skipped', 'reason': "MANAGEMENT_PIPELINE['ENABLED'] is off"}
+    # Active, not deleted, with a website: an onboarding queued for a company
+    # deactivated or deleted in the minute since must not be crawled.
+    company = eligible_companies().filter(pk=company_id).first()
+    if not company:
+        return {'status': 'skipped', 'reason': 'no such active company with a website'}
     result = refresh_company(company, force=force)
     logger.info(f"[MGMT] {company.name}: {result['outcome']}: {result.get('result', '')}")
     return {k: result.get(k) for k in ('company_id', 'outcome', 'result', 'cost_usd')}

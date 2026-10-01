@@ -355,14 +355,20 @@ function BalanceSheetStrip({
         <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
           Balance sheet at {asAt}
         </h3>
-        <a
-          href={latest.source_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-11 sm:min-h-0 items-center text-xs text-slate-500 hover:text-slate-300 underline underline-offset-2"
-        >
-          {latest.doc_kind_label}, {latest.period_label}
-        </a>
+        {latest.source_url ? (
+          <a
+            href={latest.source_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-11 sm:min-h-0 items-center text-xs text-slate-500 hover:text-slate-300 underline underline-offset-2"
+          >
+            {latest.doc_kind_label}, {latest.period_label}
+          </a>
+        ) : (
+          <span className="text-xs text-slate-500">
+            {latest.doc_kind_label}, {latest.period_label}
+          </span>
+        )}
       </div>
       <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {tiles.map((t) => (

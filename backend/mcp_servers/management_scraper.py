@@ -7,11 +7,14 @@ menu) and renders each as compact text for core/management_extraction.py to
 read with Claude. Nothing here decides who is a person; that is the model's
 job, checked against this text afterwards.
 
-Discovery order: the admin override, then homepage links whose text or path
-names a team page, then About / Corporate pages (the team links on them are
-followed too), then conventional paths, and the homepage itself last (one-page
-sites list the team there). A page counts as a team page when its text carries
-enough role titles (CEO, Director, VP ...) to be one.
+An admin override (ManagementScrapeState.team_url_override) replaces
+discovery: that page is read whatever its role-word count, with the team
+pages it links to, and discovery runs only if it does not load. Otherwise:
+homepage links whose text or path names a team page, then About / Corporate
+pages (the team links on them are followed too), then conventional paths, and
+the homepage itself last (one-page sites list the team there). A discovered
+page counts as a team page when its text carries enough role titles (CEO,
+Director, VP ...) to be one.
 
 The onboarding scraper's heuristic (company_scraper._scrape_team_page, CSS
 selectors plus h3/h4 pairs) is left alone: its names still feed the project
@@ -334,7 +337,9 @@ async def gather_team_pages(website: str, override: str = '') -> TeamPages:
     texts: Set[str] = set()
     site_hosts: Set[str] = set()
 
-    async def visit(crawler, url: str) -> Optional[Tuple[str, RenderedPage]]:
+    async def visit(crawler, url: str, accept: bool = False) -> Optional[Tuple[str, RenderedPage]]:
+        """Fetch and render one page; keep it when it reads as a team page,
+        or whenever `accept` (the admin's override) and it has any text."""
         key = page_key(url)
         if key in seen or result.pages_fetched >= _MAX_PAGES_PER_COMPANY:
             return None
@@ -350,8 +355,9 @@ async def gather_team_pages(website: str, override: str = '') -> TeamPages:
             return None
         result.reached_site = True
         page = render_page(html, url)
+        keep = page.is_team_page or (accept and bool(page.text))
         # Tabbed team widgets serve one page under several URLs.
-        if page.is_team_page and page.text not in texts and len(result.pages) < _MAX_TEAM_PAGES:
+        if keep and page.text not in texts and len(result.pages) < _MAX_TEAM_PAGES:
             texts.add(page.text)
             result.pages.append(page)
         return html, page
@@ -360,7 +366,29 @@ async def gather_team_pages(website: str, override: str = '') -> TeamPages:
         return (len(result.pages) >= _MAX_TEAM_PAGES
                 or result.pages_fetched >= _MAX_PAGES_PER_COMPANY)
 
+    async def drain(crawler, urls: List[str]):
+        # Team pages link to their siblings (Management <-> Board) in a
+        # sub-menu the homepage does not always carry.
+        pending = list(urls)
+        while pending and not full():
+            found = await visit(crawler, pending.pop(0))
+            if found and found[1].is_team_page:
+                more, _ = discover_team_links(found[0], found[1].url, site_hosts)
+                pending.extend(u for u in more if page_key(u) not in seen)
+
     async with AsyncWebCrawler(config=browser_config) as crawler:
+        if override:
+            # The admin's page is read whatever its role-word count (a small
+            # team: "President & CEO", "CFO", "Corporate Secretary"), with the
+            # team pages it links to, and nothing is discovered. Discovery
+            # runs only when the page does not load.
+            found = await visit(crawler, override, accept=True)
+            if found and result.pages:
+                site_hosts = _site_hosts(None, website) | _site_hosts(None, override)
+                more, _ = discover_team_links(found[0], override, site_hosts)
+                await drain(crawler, [u for u in more if page_key(u) not in seen])
+                return _within_budget(result)
+
         home = await visit(crawler, website)
         # The homepage is kept aside, not counted: it is only a team page
         # when nothing better turns up.
@@ -379,19 +407,7 @@ async def gather_team_pages(website: str, override: str = '') -> TeamPages:
             site_hosts = _site_hosts(None, website)
             team, about = [], []
 
-        queue: List[str] = ([override] if override else []) + team
-
-        async def drain(urls: List[str]):
-            # Team pages link to their siblings (Management <-> Board) in a
-            # sub-menu the homepage does not always carry.
-            pending = list(urls)
-            while pending and not full():
-                found = await visit(crawler, pending.pop(0))
-                if found and found[1].is_team_page:
-                    more, _ = discover_team_links(found[0], found[1].url, site_hosts)
-                    pending.extend(u for u in more if page_key(u) not in seen)
-
-        await drain(queue)
+        await drain(crawler, team)
         if not result.pages:
             # About / Corporate pages: a team section, or the links to one.
             for url in about[:3]:
@@ -400,7 +416,7 @@ async def gather_team_pages(website: str, override: str = '') -> TeamPages:
                 found = await visit(crawler, url)
                 if found and not found[1].is_team_page:
                     more, _ = discover_team_links(found[0], found[1].url, site_hosts)
-                    await drain([u for u in more if page_key(u) not in seen])
+                    await drain(crawler, [u for u in more if page_key(u) not in seen])
         if not result.pages:
             for path in _CONVENTIONAL_PATHS:
                 if full() or result.pages:
@@ -409,6 +425,11 @@ async def gather_team_pages(website: str, override: str = '') -> TeamPages:
         if not result.pages and home_page and home_page.is_team_page:
             result.pages.append(home_page)
 
+    return _within_budget(result)
+
+
+def _within_budget(result: TeamPages) -> TeamPages:
+    """Keep pages in order until MAX_TOTAL_CHARS of text."""
     total = 0
     kept = []
     for page in result.pages:

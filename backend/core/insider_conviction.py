@@ -170,8 +170,11 @@ def _executive_names(company) -> list:
         from .models import CompanyPerson
         # Coarse filter in SQL, the word-boundary test in Python (PostgreSQL
         # reads \b as a backspace, not a word boundary).
+        # is_current: the Management-tab extractor keeps people who left the
+        # company's site with the flag cleared (core/management_extraction.py),
+        # and a former CEO's trades are not an executive's.
         candidates = (CompanyPerson.objects
-                      .filter(company=company)
+                      .filter(company=company, is_current=True)
                       .filter(Q(title__icontains='ceo') | Q(title__icontains='cfo')
                               | Q(title__icontains='c.e.o') | Q(title__icontains='c.f.o')
                               | Q(title__icontains='chief'))

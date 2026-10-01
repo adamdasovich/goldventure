@@ -44,6 +44,11 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         'XYZ Names Jane Doe Chief Financial Officer',
         'XYZ Announces Management Changes',
         'Element 29 Announces Election of Randy Smallwood and George Brack to its Board of Directors',
+        # Second review: phrase forms the first matcher missed.
+        'Announces Changes to its Board of Directors',
+        'Board of Directors Changes',
+        'Announces Change in Leadership',
+        'Chair Transition',
     ]
     NOT_CHANGES = [
         'Board of Directors Approves Name Change and Share Consolidation',
@@ -58,6 +63,8 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         'Annual nomination of directors',
         'XYZ Names New Drill Target, CEO to Present at Conference',
         'XYZ Intersects 3.1 g/t Au over 15 m',
+        'Announces Retirement of Convertible Debentures Held by Directors',
+        'XYZ Retires $2.5 Million of Notes Held by the CEO',
     ]
 
     def test_changes(self):
@@ -322,3 +329,148 @@ class TabEndpointTests(TestCase):
         data = self.client.get(f'/api/companies/{self.company.id}/financial-statements/').json()
         keys = {f['period_key'] for f in data['filings']}
         self.assertEqual(keys, {'Q2 2025|', 'Q3 2025|2025-09-30', 'Q3 2025|2024-12-31'})
+
+
+class SecondReviewTests(TestCase):
+    """The second code review's findings (2026-10-01)."""
+
+    def setUp(self):
+        cache.clear()
+        self.company = Company.objects.create(name='Test Gold Corp.', is_active=True, status='public',
+                                              website='https://x.com')
+
+    def _read(self, names, crawl_calls=None):
+        text = '\n'.join(f'{n}\nDirector' for n in names)
+        page = RenderedPage(url='https://x.com/team', text=text, images=set(), linkedin=set(), role_hits=9)
+
+        async def crawl(website, override=''):
+            if crawl_calls is not None:
+                crawl_calls.append(website)
+            return TeamPages(pages=[page], pages_fetched=1, reached_site=True)
+
+        raw = [dict(p, page=1) for p in _people(*names)]
+        usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 100, 'output_tokens': 50}
+        with mock.patch('mcp_servers.management_scraper.gather_team_pages', crawl), \
+                mock.patch('core.management_extraction.call_claude', return_value=(raw, usage)):
+            return refresh_company(self.company)
+
+    def test_a_real_drop_is_held_once_then_confirmed(self):
+        self._read(['Ann One', 'Bob Two', 'Cy Three', 'Di Four', 'Ed Five'])
+        held = self._read(['Ann One', 'Bob Two'])
+        self.assertTrue(held['save']['held'])
+        self.assertTrue(ManagementScrapeState.objects.get(company=self.company).content_hash.startswith('h'))
+        self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 5)
+        confirmed = self._read(['Ann One', 'Bob Two'])          # same page text again
+        self.assertFalse(confirmed['save']['held'])
+        self.assertEqual(confirmed['save']['retired'], 3)
+        self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 2)
+
+    def test_a_disabled_company_is_not_read(self):
+        ManagementScrapeState.objects.create(company=self.company, status='disabled')
+        calls = []
+        result = self._read(['Ann One', 'Bob Two'], crawl_calls=calls)
+        self.assertEqual(result['outcome'], 'disabled')
+        self.assertEqual(calls, [])
+        self.assertEqual(ManagementScrapeState.objects.get(company=self.company).status, 'disabled')
+
+    def test_onboarding_saver_never_overwrites_a_verified_person(self):
+        from core.views.onboarding import _save_people
+        apply_people(self.company, _people('Jane Doe', title='CFO', group='management'))
+        _save_people(self.company, [{'full_name': 'Jane Doe', 'title': 'Yukon Metals Announces',
+                                     'biography': 'junk'}])
+        jane = CompanyPerson.objects.get(company=self.company, full_name='Jane Doe')
+        self.assertEqual(jane.title, 'CFO')
+
+    def test_conviction_ignores_people_who_left(self):
+        from core.insider_conviction import _executive_names
+        CompanyPerson.objects.create(company=self.company, full_name='Old Boss', title='President & CEO',
+                                     role_type='executive', is_current=False)
+        CompanyPerson.objects.create(company=self.company, full_name='New Boss', title='President & CEO',
+                                     role_type='executive')
+        names = _executive_names(self.company)
+        self.assertIn('New Boss', names)
+        self.assertNotIn('Old Boss', names)
+
+    def test_tabs_hide_unapproved_and_inactive_companies(self):
+        pending = Company.objects.create(name='Pending Co', is_active=True, website='https://p.com',
+                                         approval_status='pending')
+        inactive = Company.objects.create(name='Gone Co', is_active=False, website='https://g.com')
+        for company in (pending, inactive):
+            for tab in ('management', 'financial-statements'):
+                self.assertEqual(self.client.get(f'/api/companies/{company.id}/{tab}/').status_code, 404)
+
+    def test_two_english_changes_on_one_day_both_show(self):
+        day = timezone.localdate() - timedelta(days=2)
+        a = NewsRelease.objects.create(company=self.company, release_type='management', release_date=day,
+                                       title='Test Gold Appoints Jane Doe as CFO', url='https://x.com/n/1')
+        b = NewsRelease.objects.create(company=self.company, release_type='corporate', release_date=day,
+                                       title='Test Gold Announces Resignation of Director John Roe',
+                                       url='https://x.com/n/2')
+        data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
+        self.assertEqual({r['id'] for r in data['recent_changes']}, {a.id, b.id})
+
+    def test_locked_balance_sheet_link_follows_the_gate(self):
+        from datetime import date
+        from core.models import FinancialDocumentSection
+
+        def doc(q, year, end, status='discovered'):
+            return FinancialDocument.objects.create(
+                company=self.company, doc_kind='interim_fs', fiscal_year=year, fiscal_quarter=q,
+                period_end=end, source_url=f'https://x.com/{year}-{q}.pdf',
+                canonical_url=f'https://x.com/{year}-{q}.pdf', status=status)
+        for q, end in ((3, date(2026, 9, 30)), (2, date(2026, 6, 30)), (1, date(2026, 3, 31))):
+            doc(q, 2026, end)                                   # the three free periods, unprocessed
+        old = doc(3, 2025, date(2025, 9, 30), status='processed')
+        FinancialDocumentSection.objects.create(financial_document=old, section_type='balance_sheet',
+                                                first_chunk_index=0, last_chunk_index=1)
+        figures = {'cash': 5e6, 'working_capital': 4e6, 'total_current_assets': 6e6,
+                   'total_current_liabilities': 2e6, 'currency': 'CAD'}
+        with mock.patch('core.reports.financial_filings.extract_statement_metrics', return_value=figures):
+            data = self.client.get(f'/api/companies/{self.company.id}/financial-statements/').json()
+        latest = data['latest_balance_sheet']
+        self.assertTrue(data['is_locked'])
+        self.assertIsNone(latest['cash'])
+        self.assertIsNone(latest['source_url'])
+        self.assertIsNone(latest['filing_id'])
+
+    def test_onboarding_task_respects_the_switch_and_eligibility(self):
+        from django.test import override_settings
+        from core.tasks_management import scrape_company_management_task
+        with override_settings(MANAGEMENT_PIPELINE={'ENABLED': False}):
+            self.assertEqual(scrape_company_management_task(self.company.id)['status'], 'skipped')
+        self.company.is_active = False
+        self.company.save(update_fields=['is_active'])
+        self.assertEqual(scrape_company_management_task(self.company.id)['status'], 'skipped')
+
+
+class OverrideDiscoveryTests(SimpleTestCase):
+    """team_url_override replaces discovery and is kept whatever its size."""
+
+    def test_override_is_read_without_discovery(self):
+        import asyncio
+        from mcp_servers import management_scraper
+
+        small_team = ('<html><body><h2>Our Team</h2><p>Jane Doe</p><p>President &amp; CEO</p>'
+                      '<p>John Roe</p><p>CFO</p></body></html>')                 # 2 role words
+        fetched = []
+
+        async def fake_fetch(crawler, url, config):
+            fetched.append(url)
+            return small_team if url == 'https://x.com/people/' else '<html><body>Home</body></html>'
+
+        class Crawler:
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        with mock.patch.object(management_scraper, '_fetch', fake_fetch), \
+                mock.patch.object(management_scraper, 'is_safe_candidate_url', lambda url: True), \
+                mock.patch('crawl4ai.AsyncWebCrawler', Crawler):
+            result = asyncio.run(management_scraper.gather_team_pages('https://x.com', 'https://x.com/people/'))
+        self.assertEqual([p.url for p in result.pages], ['https://x.com/people/'])
+        self.assertEqual(fetched, ['https://x.com/people/'])
