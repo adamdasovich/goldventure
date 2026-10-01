@@ -17,20 +17,27 @@ from .users import Company
 class ManagementScrapeState(models.Model):
     """One row per company: where its team page is and when to read it again."""
 
+    # The outcome of the last read. Written by reads only; an admin's on/off
+    # switch is `enabled`, which no read writes.
     STATUS_CHOICES = [
         ('pending', 'Not yet checked'),
         ('ok', 'Team read'),
+        ('held', 'Big drop on a read page, held for one more read'),
         ('no_page', 'No team page found'),
         ('no_people', 'Team page found, nobody read from it'),
         ('unreachable', 'Website unreachable'),
         ('failed', 'Extraction failed'),
-        ('disabled', 'Disabled'),
     ]
 
     company = models.OneToOneField(
         Company, on_delete=models.CASCADE, related_name='management_scrape_state'
     )
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='pending', db_index=True)
+    enabled = models.BooleanField(
+        default=True, db_index=True,
+        help_text='Off: never read, by the nightly run, onboarding or the command. '
+                  'Admin-owned; no read writes it.',
+    )
     team_url_override = models.URLField(
         max_length=1000, blank=True, default='',
         help_text='Read this page instead of discovering one, for a site whose team page '
@@ -38,9 +45,9 @@ class ManagementScrapeState(models.Model):
     )
     # The pages the last successful read took people from.
     team_urls = models.JSONField(default=list, blank=True)
-    # sha256 of the rendered page text Claude last read. Equal on the next
-    # visit means nothing changed: the people are re-marked as seen and no
-    # call is made.
+    # sha256 of the letters of the page text Claude last read to a settled
+    # answer (a team, nobody, or a repeatable failure). Equal on the next
+    # visit means nothing changed and no call is made.
     content_hash = models.CharField(max_length=64, blank=True, default='')
     people_found = models.PositiveIntegerField(default=0)
 

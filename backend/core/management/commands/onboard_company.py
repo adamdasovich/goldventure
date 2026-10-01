@@ -592,9 +592,11 @@ class Command(BaseCommand):
         company.save()
 
         # Save people through the onboarding view's saver, which never writes
-        # over a person the Management-tab extractor has verified.
-        from core.views.onboarding import _save_people
+        # over a person the Management-tab extractor has verified, and queue
+        # the extractor's read as the view does.
+        from core.views.onboarding import _queue_management_read, _save_people
         _save_people(company, data.get('people', []))
+        _queue_management_read(company)
 
         # Save documents and create processing jobs for key document types
         documents_data = data.get('documents', [])

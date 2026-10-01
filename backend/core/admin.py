@@ -869,18 +869,36 @@ class CompanyPersonAdmin(admin.ModelAdmin):
 
 @admin.register(ManagementScrapeState)
 class ManagementScrapeStateAdmin(admin.ModelAdmin):
-    """Management-tab schedule per company (core/tasks_management.py). Set
-    team_url_override for a site whose team page the discovery misses, and
-    clear next_crawl_at to have it read on the next nightly run."""
-    list_display = ['company', 'status', 'people_found', 'last_crawl_at', 'next_crawl_at',
+    """Management-tab schedule per company (core/tasks_management.py).
+
+    Only the admin's own fields are editable: `enabled`, team_url_override
+    (for a site whose team page discovery misses) and notes. Everything else
+    is written by reads and the news sweep, and a save writes only the fields
+    the form changed, so it cannot revert a read that finished while the form
+    was open. 'Read on the next run' brings a company due."""
+    list_display = ['company', 'enabled', 'status', 'people_found', 'last_crawl_at', 'next_crawl_at',
                     'watch_until', 'last_result']
     list_select_related = ['company']
-    list_filter = ['status']
+    list_filter = ['enabled', 'status']
     search_fields = ['company__name', 'last_result']
     raw_id_fields = ['company']
-    readonly_fields = ['team_urls', 'content_hash', 'last_crawl_at', 'last_extracted_at',
-                       'consecutive_failures', 'model', 'input_tokens', 'output_tokens',
-                       'trigger_release', 'updated_at']
+    readonly_fields = ['status', 'people_found', 'last_result', 'next_crawl_at', 'watch_until',
+                       'trigger_release', 'team_urls', 'content_hash', 'last_crawl_at',
+                       'last_extracted_at', 'consecutive_failures', 'model', 'input_tokens',
+                       'output_tokens', 'updated_at']
+    actions = ['read_on_next_run']
+
+    def save_model(self, request, obj, form, change):
+        if change and form.changed_data:
+            obj.save(update_fields=list(form.changed_data) + ['updated_at'])
+        elif not change:
+            obj.save()
+
+    @admin.action(description='Read on the next run')
+    def read_on_next_run(self, request, queryset):
+        from django.utils import timezone
+        n = queryset.update(next_crawl_at=timezone.now())
+        self.message_user(request, f'{n} company(ies) will be read on the next nightly run.')
 
 
 @admin.register(CompanyDocument)

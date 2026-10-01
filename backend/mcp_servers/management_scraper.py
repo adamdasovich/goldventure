@@ -2,37 +2,55 @@
 Team pages on a company website: management, board, advisors.
 
 Finds the page(s) a junior miner lists its people on ("Management", "Board of
-Directors", "Leadership", "Our Team", usually under an About or Corporate
-menu) and renders each as compact text for core/management_extraction.py to
-read with Claude. Nothing here decides who is a person; that is the model's
-job, checked against this text afterwards.
+Directors", "Leadership", "Our Team", "Équipe", "Conseil d'administration",
+usually under an About or Corporate menu) and renders each as compact text for
+core/management_extraction.py to read with Claude. Nothing here decides who is
+a person; that is the model's job, checked against this text afterwards.
 
-An admin override (ManagementScrapeState.team_url_override) replaces
-discovery: that page is read whatever its role-word count, with the team
-pages it links to, and discovery runs only if it does not load. Otherwise:
-homepage links whose text or path names a team page, then About / Corporate
-pages (the team links on them are followed too), then conventional paths, and
-the homepage itself last (one-page sites list the team there). A discovered
-page counts as a team page when its text carries enough role titles (CEO,
-Director, VP ...) to be one.
+Order of reads:
+  1. An admin override (ManagementScrapeState.team_url_override) replaces
+     discovery: that page is read whatever its role-word count, with the team
+     pages it links to. Discovery runs only if it does not load.
+  2. Last time's team pages (team_urls), with their sibling team links. When
+     every one of them loads, that is the read: a routine recheck costs those
+     pages, not a site sweep.
+  3. Discovery: homepage links whose text or path names a team page, then
+     About / Corporate pages, then conventional paths (only when the site
+     answered at all), and the homepage itself last (one-page sites). Every
+     team page found has its own team links followed, so Management leads to
+     Board wherever it is first reached.
+A page counts as a team page when its text carries enough role titles (CEO,
+Director, VP, Président, Administrateur ...) to be one.
 
-The onboarding scraper's heuristic (company_scraper._scrape_team_page, CSS
-selectors plus h3/h4 pairs) is left alone: its names still feed the project
-guard in claude_validator, but none of its rows is ever displayed.
+A page "loads" only on a 2xx/3xx answer that is neither a bot challenge nor a
+soft 404; crawl4ai itself reports success for any HTML, error pages included.
+Relative links and images resolve against the URL actually served (after
+redirects, or a <base href>), and that URL passes the SSRF gate too.
+
+The onboarding scraper's heuristic (company_scraper._scrape_team_page) is left
+alone: its names still feed the project guard in claude_validator, but none of
+its rows is ever displayed.
 """
 
 import asyncio
 import hashlib
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field
-from typing import List, Optional, Set, Tuple
+from typing import Iterable, List, Optional, Set, Tuple
 from urllib.parse import urljoin, urlparse, urlunparse
 
 from bs4 import BeautifulSoup, NavigableString
 
 from .financial_hunter import _dominant_link_host, _ir_parent
-from .report_hunter import _fetch, is_safe_candidate_url
+from .report_hunter import is_safe_candidate_url
+
+try:  # the nightly task must be able to stop on its soft time limit
+    from celery.exceptions import SoftTimeLimitExceeded
+except ImportError:  # pragma: no cover - celery is installed wherever this runs
+    class SoftTimeLimitExceeded(Exception):
+        pass
 
 logger = logging.getLogger(__name__)
 
@@ -50,14 +68,16 @@ _PER_PAGE_DELAY_S = 1.0
 MAX_PAGE_CHARS = 40_000
 MAX_TOTAL_CHARS = 120_000
 
-# Link text or path naming a team page ...
+# Link text or path naming a team page (English and French) ...
 _TEAM_LINK = re.compile(
-    r'(?<![a-z])(?:management|leadership|board|directors|team|executives?|officers|people)(?![a-z])',
+    r'(?<![a-z])(?:management|leadership|board|directors|team|executives?|officers|people|'
+    r'[ée]quipe|direction|dirigeants|conseil|administrateurs)(?![a-z])',
     re.IGNORECASE,
 )
 # ... or a page that often holds one.
 _ABOUT_LINK = re.compile(
-    r'(?<![a-z])(?:about|corporate|company|who[\s_-]+we[\s_-]+are|governance|overview)(?![a-z])',
+    r'(?<![a-z])(?:about|corporate|company|who[\s_-]+we[\s_-]+are|governance|overview|'
+    r'[àa][\s_-]+propos|entreprise|soci[ée]t[ée]|corporatif|qui[\s_-]+sommes)(?![a-z])',
     re.IGNORECASE,
 )
 # 'Management' also names the MD&A, the information circular, and a dozen
@@ -80,27 +100,32 @@ _CONVENTIONAL_PATHS = [
     '/about/leadership', '/about/board-of-directors', '/about-us/board-of-directors',
     '/corporate/management', '/corporate/board-of-directors', '/corporate/team',
     '/company/management', '/company/team', '/management-team', '/management-and-board',
-    '/directors', '/people',
+    '/directors', '/people', '/equipe', '/notre-equipe', '/direction',
 ]
 
-# Role titles. A team page carries several; a news or project page rarely
-# carries more than the one 'President and CEO' in a quote.
+# Role titles, English and French. A team page carries several; a news or
+# project page rarely carries more than the one 'President and CEO' in a quote.
 _ROLE = re.compile(
     r'(?<![a-z])(?:ceo|cfo|coo|c\.e\.o|c\.f\.o|president|director|chair(?:man|woman|person)?|'
     r'chief|vice[\s-]+president|vp|secretary|geologist|officer|founder|treasurer|'
-    r'general[\s-]+manager)(?![a-z])',
+    r'general[\s-]+manager|'
+    r'pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction|chef\s+des\s+finances|'
+    r'directeur|directrice|administrat(?:eur|rice)s?|secr[ée]taire|g[ée]ologue)(?![a-z])',
     re.IGNORECASE,
 )
 TEAM_PAGE_MIN_ROLES = 4
 
-# Images that are never a headshot.
-_NOT_PHOTO = re.compile(
-    r'logo|icon|favicon|sprite|arrow|social|placeholder|banner|flag|spinner|loader|'
-    r'linkedin|twitter|facebook|youtube|instagram|chevron|close|menu|search|map',
-    re.IGNORECASE,
-)
+# Filename words that are never a headshot. Whole words only: 'barrow',
+# 'sparrow', 'bannerman' and 'closeup' are people and portraits.
+_NOT_PHOTO_WORDS = {
+    'logo', 'icon', 'favicon', 'sprite', 'arrow', 'social', 'placeholder', 'banner', 'flag',
+    'spinner', 'loader', 'linkedin', 'twitter', 'facebook', 'youtube', 'instagram', 'chevron',
+    'close', 'menu', 'search', 'map', 'background',
+}
 _BG_URL = re.compile(r'background(?:-image)?\s*:[^;]*url\(\s*[\'"]?([^\'")]+)[\'"]?\s*\)', re.IGNORECASE)
 _LINKEDIN = re.compile(r'^https?://([a-z]{2,3}\.)?linkedin\.com/(?:in|pub)/', re.IGNORECASE)
+# A headshot rendered at 44-64 px needs no more than this from a srcset.
+_PHOTO_MIN_WIDTH = 160
 
 
 @dataclass
@@ -122,10 +147,21 @@ class TeamPages:
     pages_fetched: int = 0
     reached_site: bool = False
     tried: List[str] = field(default_factory=list)
+    # Pages that should have been read but did not load (a known team page,
+    # the override): the read is partial, and nobody listed only there may be
+    # retired on its evidence.
+    failed: List[str] = field(default_factory=list)
 
     @property
     def total_chars(self) -> int:
         return sum(len(p.text) for p in self.pages)
+
+
+@dataclass
+class _Visit:
+    page: RenderedPage
+    team_links: List[str]
+    about_links: List[str]
 
 
 def page_key(url: str) -> str:
@@ -140,12 +176,26 @@ def page_key(url: str) -> str:
         return (url or '').rstrip('/').lower()
 
 
-def content_hash(pages: List[RenderedPage]) -> str:
+_URL_QUERY = re.compile(r'\?[^\s\]"]*')
+
+
+def _hash_text(text: str) -> str:
+    """The page text as it matters to who is on it: letters only. Share
+    prices, dates, percentages and image cache-busters change daily on half
+    the team pages measured (header quote widgets) and say nothing about the
+    team."""
+    text = _URL_QUERY.sub('', text or '')
+    text = unicodedata.normalize('NFKD', text)
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return ' '.join(re.sub(r'[\W\d_]+', ' ', text.lower()).split())
+
+
+def content_hash(pages: Iterable[RenderedPage]) -> str:
     h = hashlib.sha256()
-    for p in pages:
+    for p in sorted(pages, key=lambda p: page_key(p.url)):
         h.update(page_key(p.url).encode('utf-8'))
         h.update(b'\0')
-        h.update(p.text.encode('utf-8'))
+        h.update(_hash_text(p.text).encode('utf-8'))
         h.update(b'\0')
     return h.hexdigest()
 
@@ -154,14 +204,44 @@ def content_hash(pages: List[RenderedPage]) -> str:
 # Rendering
 # --------------------------------------------------------------------------
 
+def _not_photo(path: str) -> bool:
+    name = path.rsplit('/', 1)[-1].lower()
+    if name.endswith(('.svg', '.gif')):
+        return True
+    stem = name.rsplit('.', 1)[0]
+    return any(re.sub(r'\d+', '', w) in _NOT_PHOTO_WORDS for w in re.split(r'[-_.\s]+', stem) if w)
+
+
+def _pick_srcset(srcset: str) -> str:
+    """One URL from a srcset: the smallest at least _PHOTO_MIN_WIDTH wide.
+    Candidates are separated by a comma AND whitespace; a URL may itself hold
+    commas (Cloudinary 'c_fill,w_300', Wix 'w_160,h_160')."""
+    candidates = []
+    for part in re.split(r',\s+', (srcset or '').strip()):
+        bits = part.strip().split()
+        if not bits:
+            continue
+        width = None
+        if len(bits) > 1 and bits[1].lower().endswith('w'):
+            try:
+                width = int(bits[1][:-1])
+            except ValueError:
+                width = None
+        candidates.append((bits[0].rstrip(','), width))
+    sized = sorted((w, u) for u, w in candidates if w)
+    for width, url in sized:
+        if width >= _PHOTO_MIN_WIDTH:
+            return url
+    if sized:
+        return sized[-1][1]
+    return candidates[0][0] if candidates else ''
+
+
 def _img_src(img, base_url: str) -> str:
-    """The real image URL behind lazy-loading attributes, or ''."""
-    candidates = [img.get('data-src'), img.get('data-lazy-src'), img.get('data-original')]
-    for attr in ('data-srcset', 'srcset', 'data-lazy-srcset'):
-        srcset = img.get(attr)
-        if srcset:
-            candidates.append(srcset.split(',')[0].strip().split(' ')[0])
-    candidates.append(img.get('src'))
+    """The real image URL behind srcset and lazy-loading attributes, or ''."""
+    candidates = [_pick_srcset(img.get(attr) or '')
+                  for attr in ('data-srcset', 'srcset', 'data-lazy-srcset')]
+    candidates += [img.get('data-src'), img.get('data-lazy-src'), img.get('data-original'), img.get('src')]
     for raw in candidates:
         raw = (raw or '').strip()
         if not raw or raw.startswith('data:'):
@@ -170,10 +250,7 @@ def _img_src(img, base_url: str) -> str:
             full = urljoin(base_url, raw)
         except Exception:
             continue
-        if not full.startswith(('http://', 'https://')):
-            continue
-        path = urlparse(full).path.lower()
-        if path.endswith(('.svg', '.gif')) or _NOT_PHOTO.search(path.rsplit('/', 1)[-1]):
+        if not full.startswith(('http://', 'https://')) or _not_photo(urlparse(full).path):
             continue
         return full[:1000]
     return ''
@@ -189,23 +266,48 @@ def _too_small(img) -> bool:
     return False
 
 
-def render_page(html: str, url: str) -> RenderedPage:
+def parse_html(html: str):
+    try:
+        return BeautifulSoup(html or '', 'html.parser')
+    except Exception:
+        return None
+
+
+def _base_url(soup, url: str) -> str:
+    """The page's <base href>, resolved, else its own URL."""
+    base = soup.find('base', href=True) if soup is not None else None
+    if base:
+        try:
+            return urljoin(url, base['href'].strip())
+        except Exception:
+            pass
+    return url
+
+
+def render_page(html: Optional[str], url: str, soup=None) -> RenderedPage:
     """
     The page as plain lines: headings marked '## ', each image as
     '[image <url> alt="..."]' where it sat, each LinkedIn profile link as
-    '[linkedin <url>]'. Navigation, footers, scripts and forms are dropped.
+    '[linkedin <url>]'. Navigation, the site header and footer, sidebars and
+    scripts are dropped. Forms and buttons are unwrapped, not dropped: an
+    ASP.NET page is one <form>, and accordion team cards keep the name and
+    title inside a <button>. Mutates `soup` when one is passed.
     """
     page = RenderedPage(url=url, text='')
-    try:
-        soup = BeautifulSoup(html or '', 'html.parser')
-    except Exception:
+    soup = soup if soup is not None else parse_html(html)
+    if soup is None:
         return page
+    base = _base_url(soup, url)
 
-    for tag in soup(['script', 'style', 'noscript', 'svg', 'iframe', 'form', 'nav', 'footer',
-                     'template', 'select', 'button', 'input', 'head']):
+    for tag in soup(['script', 'style', 'noscript', 'svg', 'iframe', 'nav', 'footer', 'template',
+                     'select', 'option', 'input', 'textarea', 'head', 'aside']):
         tag.decompose()
-    for tag in soup.select('[role="navigation"]'):
+    # The site-wide header (logo, menu, share-price ticker); an article's own
+    # <header> holds the page title and stays.
+    for tag in soup.select('[role="navigation"], [role="banner"], [role="complementary"], body > header'):
         tag.decompose()
+    for tag in soup(['form', 'button']):
+        tag.unwrap()
 
     # Headshots set as a CSS background (Elementor and Divi team widgets).
     for el in soup.find_all(style=_BG_URL):
@@ -213,16 +315,15 @@ def render_page(html: str, url: str) -> RenderedPage:
         if not m:
             continue
         try:
-            full = urljoin(url, m.group(1).strip())
+            full = urljoin(base, m.group(1).strip())
         except Exception:
             continue
-        name = urlparse(full).path.rsplit('/', 1)[-1]
-        if full.startswith(('http://', 'https://')) and not _NOT_PHOTO.search(name):
+        if full.startswith(('http://', 'https://')) and not _not_photo(urlparse(full).path):
             page.images.add(full[:1000])
             el.insert(0, NavigableString(f'\n[image {full[:1000]}]\n'))
 
     for img in soup.find_all('img'):
-        src = '' if _too_small(img) else _img_src(img, url)
+        src = '' if _too_small(img) else _img_src(img, base)
         if not src:
             img.decompose()
             continue
@@ -233,7 +334,7 @@ def render_page(html: str, url: str) -> RenderedPage:
 
     for a in soup.find_all('a', href=True):
         try:
-            href = urljoin(url, (a.get('href') or '').strip())
+            href = urljoin(base, (a.get('href') or '').strip())
         except Exception:
             continue
         if _LINKEDIN.match(href):
@@ -279,14 +380,15 @@ def _own_site(url: str, site_hosts: Set[str]) -> bool:
     return False
 
 
-def discover_team_links(html: str, base_url: str,
+def discover_team_links(html, base_url: str,
                         site_hosts: Optional[Set[str]] = None) -> Tuple[List[str], List[str]]:
     """(team, about) on-site links, in page order. Team links name a team
-    page; about links name a page that often holds one."""
-    try:
-        soup = BeautifulSoup(html or '', 'html.parser')
-    except Exception:
+    page; about links name a page that often holds one. `html` may be an
+    already parsed soup (read before render_page mutates it)."""
+    soup = html if isinstance(html, BeautifulSoup) else parse_html(html)
+    if soup is None:
         return [], []
+    base = _base_url(soup, base_url)
     hosts = site_hosts or _site_hosts(soup, base_url)
     team, about, seen = [], [], set()
     for link in soup.find_all('a', href=True):
@@ -295,7 +397,7 @@ def discover_team_links(html: str, base_url: str,
             continue
         text = link.get_text(' ', strip=True) or ''
         try:
-            full = urljoin(base_url, href).split('#')[0]
+            full = urljoin(base, href).split('#')[0]
         except Exception:
             continue
         if not full.startswith(('http://', 'https://')) or not _own_site(full, hosts):
@@ -309,37 +411,81 @@ def discover_team_links(html: str, base_url: str,
         key = page_key(full)
         if key in seen or key == page_key(base_url):
             continue
-        if _TEAM_LINK.search(blob.replace('-', ' ').replace('_', ' ')):
+        spaced = blob.replace('-', ' ').replace('_', ' ')
+        if _TEAM_LINK.search(spaced):
             seen.add(key)
             team.append(full)
-        elif _ABOUT_LINK.search(blob.replace('-', ' ').replace('_', ' ')):
+        elif _ABOUT_LINK.search(spaced):
             seen.add(key)
             about.append(full)
     return team, about
 
 
-async def gather_team_pages(website: str, override: str = '') -> TeamPages:
+async def _fetch_page(crawler, url: str, config) -> Optional[Tuple[str, str]]:
+    """(html, served URL) for a page that really loaded, else None. Never
+    raises, except the task's soft time limit."""
+    try:
+        result = await crawler.arun(url=url, config=config)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as e:
+        logger.debug(f"[MGMT] fetch failed {url}: {e}")
+        return None
+    if not result or not getattr(result, 'success', False) or not getattr(result, 'html', None):
+        return None
+    status = getattr(result, 'status_code', None)
+    if isinstance(status, int) and not 200 <= status < 400:
+        return None
+    served = getattr(result, 'redirected_url', None) or url
+    if served != url and not is_safe_candidate_url(served):
+        return None
+    return result.html, served
+
+
+def _unusable(soup) -> bool:
+    """A bot challenge or a soft 404 served with HTTP 200."""
+    from core.financing_extraction import looks_like_challenge, looks_like_not_found
+    body = soup.body or soup
+    text = re.sub(r'\s+', ' ', body.get_text(' ', strip=True))[:2500]
+    return looks_like_challenge(text) or looks_like_not_found(text)
+
+
+async def gather_team_pages(website: str, override: str = '',
+                            known_urls: Optional[List[str]] = None, crawler=None) -> TeamPages:
     """
     Fetch a company's team page(s). Returns the pages that read as team pages
     (at most _MAX_TEAM_PAGES), within _MAX_PAGES_PER_COMPANY page loads.
+    `crawler`: an AsyncWebCrawler already started (the nightly run shares one
+    across companies); otherwise one is started and closed here.
     """
-    from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
-
     result = TeamPages()
     if not website:
         return result
     if not website.startswith(('http://', 'https://')):
         website = 'https://' + website
 
-    browser_config = BrowserConfig(headless=True, verbose=False)
-    crawler_config = CrawlerRunConfig(cache_mode="bypass", page_timeout=_PAGE_TIMEOUT_MS)
+    if crawler is None:
+        from crawl4ai import AsyncWebCrawler, BrowserConfig
+        async with AsyncWebCrawler(config=BrowserConfig(headless=True, verbose=False)) as own:
+            return await _gather(own, website, override, known_urls or [], result)
+    return await _gather(crawler, website, override, known_urls or [], result)
+
+
+async def _gather(crawler, website: str, override: str, known_urls: List[str],
+                  result: TeamPages) -> TeamPages:
+    from crawl4ai import CacheMode, CrawlerRunConfig
+
+    crawler_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS)
     seen: Set[str] = set()
     texts: Set[str] = set()
-    site_hosts: Set[str] = set()
+    hosts: Set[str] = set()
+    for u in [website, override, *known_urls]:
+        if u:
+            hosts |= _site_hosts(None, u)
 
-    async def visit(crawler, url: str, accept: bool = False) -> Optional[Tuple[str, RenderedPage]]:
-        """Fetch and render one page; keep it when it reads as a team page,
-        or whenever `accept` (the admin's override) and it has any text."""
+    async def visit(url: str, accept: bool = False) -> Optional[_Visit]:
+        """Fetch, check and render one page; keep it when it reads as a team
+        page, or whenever `accept` (the admin's override) and it has text."""
         key = page_key(url)
         if key in seen or result.pages_fetched >= _MAX_PAGES_PER_COMPANY:
             return None
@@ -350,81 +496,88 @@ async def gather_team_pages(website: str, override: str = '') -> TeamPages:
             await asyncio.sleep(_PER_PAGE_DELAY_S)
         result.pages_fetched += 1
         result.tried.append(url)
-        html = await _fetch(crawler, url, crawler_config)
-        if not html:
+        fetched = await _fetch_page(crawler, url, crawler_config)
+        if not fetched:
+            return None
+        html, served = fetched
+        seen.add(page_key(served))
+        soup = parse_html(html)
+        if soup is None or _unusable(soup):
             return None
         result.reached_site = True
-        page = render_page(html, url)
+        team, about = discover_team_links(soup, served, hosts)
+        page = render_page(None, served, soup=soup)
         keep = page.is_team_page or (accept and bool(page.text))
         # Tabbed team widgets serve one page under several URLs.
         if keep and page.text not in texts and len(result.pages) < _MAX_TEAM_PAGES:
             texts.add(page.text)
             result.pages.append(page)
-        return html, page
+        return _Visit(page, team, about)
 
     def full() -> bool:
         return (len(result.pages) >= _MAX_TEAM_PAGES
                 or result.pages_fetched >= _MAX_PAGES_PER_COMPANY)
 
-    async def drain(crawler, urls: List[str]):
-        # Team pages link to their siblings (Management <-> Board) in a
-        # sub-menu the homepage does not always carry.
-        pending = list(urls)
+    async def drain(urls: List[str]):
+        # Every team page's own team links are followed: Management links to
+        # Board in a sub-menu the homepage does not always carry.
+        pending = [u for u in urls if page_key(u) not in seen]
         while pending and not full():
-            found = await visit(crawler, pending.pop(0))
-            if found and found[1].is_team_page:
-                more, _ = discover_team_links(found[0], found[1].url, site_hosts)
-                pending.extend(u for u in more if page_key(u) not in seen)
+            found = await visit(pending.pop(0))
+            if found and found.page.is_team_page:
+                pending.extend(u for u in found.team_links if page_key(u) not in seen)
 
-    async with AsyncWebCrawler(config=browser_config) as crawler:
-        if override:
-            # The admin's page is read whatever its role-word count (a small
-            # team: "President & CEO", "CFO", "Corporate Secretary"), with the
-            # team pages it links to, and nothing is discovered. Discovery
-            # runs only when the page does not load.
-            found = await visit(crawler, override, accept=True)
-            if found and result.pages:
-                site_hosts = _site_hosts(None, website) | _site_hosts(None, override)
-                more, _ = discover_team_links(found[0], override, site_hosts)
-                await drain(crawler, [u for u in more if page_key(u) not in seen])
-                return _within_budget(result)
+    if override:
+        found = await visit(override, accept=True)
+        if found and result.pages:
+            await drain(found.team_links)
+            return _within_budget(result)
+        result.failed.append(override)
 
-        home = await visit(crawler, website)
-        # The homepage is kept aside, not counted: it is only a team page
-        # when nothing better turns up.
-        home_page = None
-        if home:
-            home_html, home_page = home
-            if home_page in result.pages:
-                result.pages.remove(home_page)
-                texts.discard(home_page.text)
-            try:
-                site_hosts = _site_hosts(BeautifulSoup(home_html, 'html.parser'), website)
-            except Exception:
-                site_hosts = _site_hosts(None, website)
-            team, about = discover_team_links(home_html, website, site_hosts)
-        else:
-            site_hosts = _site_hosts(None, website)
-            team, about = [], []
+    if known_urls and not override:
+        for url in known_urls:
+            if full():
+                break
+            found = await visit(url)
+            if not found or not found.page.is_team_page:
+                result.failed.append(url)
+            else:
+                await drain(found.team_links)
+        if not result.failed:
+            return _within_budget(result)
 
-        await drain(crawler, team)
-        if not result.pages:
-            # About / Corporate pages: a team section, or the links to one.
-            for url in about[:3]:
-                if full():
-                    break
-                found = await visit(crawler, url)
-                if found and not found[1].is_team_page:
-                    more, _ = discover_team_links(found[0], found[1].url, site_hosts)
-                    await drain(crawler, [u for u in more if page_key(u) not in seen])
-        if not result.pages:
-            for path in _CONVENTIONAL_PATHS:
-                if full() or result.pages:
-                    break
-                await visit(crawler, urljoin(website.rstrip('/') + '/', path.lstrip('/')))
-        if not result.pages and home_page and home_page.is_team_page:
-            result.pages.append(home_page)
+    home = await visit(website)
+    # The homepage is kept aside, not counted: it is only a team page when
+    # nothing better turns up.
+    home_page = None
+    team, about = [], []
+    if home:
+        home_page = home.page
+        if home_page in result.pages:
+            result.pages.remove(home_page)
+            texts.discard(home_page.text)
+        team, about = home.team_links, home.about_links
 
+    await drain(team)
+    if not result.pages:
+        # About / Corporate pages: a team section, or the links to one.
+        for url in about[:3]:
+            if full():
+                break
+            found = await visit(url)
+            if found:
+                await drain(found.team_links)
+    if not result.pages and result.reached_site:
+        # Only on a site that answered: on a dead host every path is another
+        # 25 s timeout.
+        for path in _CONVENTIONAL_PATHS:
+            if full() or result.pages:
+                break
+            found = await visit(urljoin(website.rstrip('/') + '/', path.lstrip('/')))
+            if found and found.page.is_team_page:
+                await drain(found.team_links)
+    if not result.pages and home_page and home_page.is_team_page:
+        result.pages.append(home_page)
     return _within_budget(result)
 
 
@@ -439,3 +592,28 @@ def _within_budget(result: TeamPages) -> TeamPages:
         kept.append(page)
     result.pages = kept
     return result
+
+
+class SharedCrawler:
+    """One headless browser for a whole run: started once, used by each
+    company's gather_team_pages through `run`, closed at the end. The nightly
+    run reads up to 40 companies; a browser start per company was the slowest
+    part of an unchanged recheck."""
+
+    def __init__(self):
+        from crawl4ai import AsyncWebCrawler, BrowserConfig
+        self.loop = asyncio.new_event_loop()
+        self.crawler = AsyncWebCrawler(config=BrowserConfig(headless=True, verbose=False))
+        self.loop.run_until_complete(self.crawler.start())
+
+    def gather(self, website: str, override: str = '', known_urls=None) -> TeamPages:
+        return self.loop.run_until_complete(
+            gather_team_pages(website, override, known_urls, crawler=self.crawler))
+
+    def close(self):
+        try:
+            self.loop.run_until_complete(self.crawler.close())
+        except Exception:
+            logger.exception('[MGMT] closing the shared browser failed')
+        finally:
+            self.loop.close()

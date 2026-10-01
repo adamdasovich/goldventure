@@ -8,23 +8,21 @@ Management-tab tasks: who runs each company and who sits on its board.
                                    Claude for the people only when the page
                                    text changed since the last read.
   scrape_company_management_task   one company, now. Queued by onboarding a
-                                   minute after the company is saved, and
-                                   by `manage.py scrape_management`.
+                                   minute after the company is saved.
 
 News trigger: before choosing companies, the nightly run sweeps the last two
-weeks of NewsRelease rows for management changes (the classifier's
-'management' type, or a title pairing an action such as "appoints" with a
-role such as "CFO"; see is_management_news). A company with a new one is
-read first that night and then every two days until its team page shows
-someone joining or leaving, or two weeks pass. A sweep rather than a save
-signal because the classifier often sets release_type later, in bulk
-updates that send no signal.
+weeks of NewsRelease rows for management changes (see is_management_news). A
+company with a new one is read first that night and then every two days until
+its team page shows someone joining or leaving, or two weeks pass. A sweep
+rather than a save signal because the classifier often sets release_type
+later, in bulk updates that send no signal.
 
 Pages: mcp_servers/management_scraper.py. Claude, checks and saving:
-core/management_extraction.py. Schedule and memory: ManagementScrapeState.
-The nightly run samples free memory and load before every company
-(core/resource_guard.py, the financial pipeline's thresholds) and leaves the
-rest for the next night if the box is busy.
+core/management_extraction.py. Schedule and memory: ManagementScrapeState,
+whose `status` is the last read's outcome and whose `enabled` is the admin's
+switch (no read writes it). The nightly run samples free memory and load
+before every company (core/resource_guard.py) and leaves the rest for the
+next night if the box is busy or its time budget is spent.
 
 Everything here is imported by core/tasks.py so Celery's autodiscovery
 registers it; the task names are core.tasks_management.*.
@@ -34,12 +32,15 @@ import asyncio
 import logging
 import random
 import re
+import time
 from datetime import datetime, time as dtime, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
+from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Case, F, IntegerField, Q, Value, When
 from django.utils import timezone
 
@@ -53,8 +54,8 @@ DEFAULT_CONFIG = {
     # drained, a 30-day cycle is ~13 a night.
     'MAX_COMPANIES_PER_RUN': 40,
     # Teams change a few times a year. A month keeps a departure or an
-    # appointment from showing for long, at one page fetch per company when
-    # nothing changed (no Claude call).
+    # appointment from showing for long, at last time's team pages and no
+    # Claude call when nothing changed.
     'RECHECK_DAYS': 30,
     # Spread the first pass's companies over the following month instead of
     # bringing all of them due on one night.
@@ -62,27 +63,43 @@ DEFAULT_CONFIG = {
     'NO_PAGE_RECHECK_DAYS': 30,
     # Retry spacing after consecutive failures (unreachable site, API error).
     'FAILURE_BACKOFF_DAYS': [1, 3, 7, 14, 30],
-    # Re-read soon after a read that found far fewer people than are shown.
+    # Re-read soon after a held drop or a first read that found nobody.
     'SUSPICIOUS_RECHECK_DAYS': 3,
     # News trigger: releases this recent are swept nightly; a matching one
     # watches the company for WATCH_DAYS from its release date, re-reading
-    # every WATCH_RECHECK_DAYS (a page load; Claude only if the text changed).
+    # every WATCH_RECHECK_DAYS (Claude only if the text changed).
     'NEWS_LOOKBACK_DAYS': 14,
     'WATCH_DAYS': 14,
     'WATCH_RECHECK_DAYS': 2,
 }
 
-# A title announcing a change: an action NEAR a role, in the same clause. The
-# action alone also matches "Appoints Market Maker"; the role alone matches
-# every release quoting the CEO; both anywhere in the title matched "Strengthens
-# Balance Sheet; CEO Comments" and "Joins Russell Microcap Index, says
-# President". French titles are common (Midland, Sirios).
-_CHANGE_ROLE = re.compile(
-    r"\b(?:ceo|cfo|coo|cto|chief|president|vice[\s-]+president|vp|chair(?:man|woman|person)?|"
-    r"directors?|board|officers?|corporate\s+secretary|general\s+manager|executive|management|"
-    r"leadership|team|président|vice-président|administrat(?:eur|rice)s?|conseil)\b",
-    re.IGNORECASE,
+# Next visits are scheduled from the run's start minus this, so a company due
+# "in 2 days" is due by the run 2 nights later, not a third (each company is
+# read seconds to minutes after the run starts).
+SCHEDULE_SLACK = timedelta(minutes=10)
+# No two reads of one company at once (nightly vs onboarding vs command).
+READ_LOCK_S = 20 * 60
+# The nightly task's soft limit, and the margin it stops short of it by: a
+# company read can take 8 page loads and a Claude call.
+RUN_SOFT_LIMIT_S = 5280
+RUN_STOP_MARGIN_S = 420
+
+# ---------------------------------------------------------------------------
+# News matcher
+# ---------------------------------------------------------------------------
+
+# One role vocabulary for every rule below, English and French. A title
+# announcing a change has an action NEAR a role, in the same clause: the
+# action alone also matches "Appoints Market Maker", the role alone every
+# release quoting the CEO.
+_ROLE_ALT = (
+    r"ceo|cfo|coo|cto|chief(?:\s+(?:executive|financial|operating|technical|geologist))?(?:\s+officer)?|"
+    r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|board|officers?|"
+    r"corporate\s+secretary|general\s+manager|executive|management|leadership|team|"
+    r"pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction(?:\s+financi[èe]re)?|"
+    r"chef\s+des\s+finances|directeur|directrice|administrat(?:eur|rice)s?|conseil"
 )
+_CHANGE_ROLE = re.compile(rf"\b(?:{_ROLE_ALT})\b", re.IGNORECASE)
 # Unambiguous on their own: the role may come before ("President and CEO to
 # Retire") or after ("Appoints Jane Doe as CFO"), within a few words.
 _STRONG_ACTION = re.compile(
@@ -92,18 +109,16 @@ _STRONG_ACTION = re.compile(
     re.IGNORECASE,
 )
 # Ordinary verbs that announce a change only when a role follows closely:
-# "Strengthens Board", "Names Jane Doe CFO", "Election of Two New Directors".
+# "Names Jane Doe CFO", "Election of Two New Directors".
 _WEAK_ACTION = re.compile(
     r"\b(?:names?|named|elect(?:s|ed|ion)?|welcomes?|hires?|promot(?:es|ed|ion))\b", re.IGNORECASE)
+# ... and these only with the role as their object: "Strengthens Board".
 _OBJECT_ACTION = re.compile(r"\b(?:joins?|strengthens?|adds?|expands?|bolsters?)\b", re.IGNORECASE)
-# A role and a change noun side by side: "Board Changes", "Board of Directors
-# Changes", "Chair Transition", "Change of CEO", "Changes to its Board",
-# "Change in Leadership".
+# A role and a change noun side by side: "Board of Directors Changes", "COO
+# Transition", "Change of Vice President", "Changes to its Board".
 _CHANGE_PHRASE = re.compile(
-    r"\b(?:management|board(?:\s+of\s+directors)?|leadership|executive|directors?|chair\w*|"
-    r"ceo|cfo|president|team)\s+(?:changes?|transition|renewal|succession|appointments?)\b|"
-    r"\bchanges?\s+(?:of|in|to)\s+(?:(?:the|its|our|their)\s+)?"
-    r"(?:ceo|cfo|chair\w*|president|board|management|directors?|leadership|executive|team|officers?)\b",
+    rf"\b(?:{_ROLE_ALT})(?:\s+of\s+directors)?\s+(?:changes?|transition|renewal|succession|appointments?)\b|"
+    rf"\bchanges?\s+(?:of|in|to)\s+(?:(?:the|its|our|their)\s+)?(?:{_ROLE_ALT})\b",
     re.IGNORECASE,
 )
 # "Retirement of Convertible Debentures Held by Directors" retires a security,
@@ -121,6 +136,20 @@ _CLAUSE = re.compile(r"\s*(?:[;:|•]|\s[-–—]\s|,\s*(?:says|said|comments|co
 # board; it is a change only when the title also says so.
 _AGM = re.compile(r"\b(?:annual\s+(?:general\s+)?(?:and\s+special\s+)?meeting|agm|agsm)\b", re.IGNORECASE)
 _NEW = re.compile(r"\bnew\b", re.IGNORECASE)
+# ASX "Change of Director's Interest Notice" (Appendix 3Y) is a director's
+# share dealing, not a change of director: 5 of the 10 title-only matches over
+# the 90 days to 2026-10-01. Never a change, whatever typed it.
+_NOT_CHANGE = re.compile(r"director[’']?s?[’']?\s+interest|interest\s+notice|appendix\s+3[xyz]",
+                         re.IGNORECASE)
+# release_type 'management' is trusted only from these sources. The keyword
+# fallback types "Appoints Market Maker", "Appoints Auditor" and every
+# director's-interest notice as 'management'.
+TRUSTED_TYPE_SOURCES = ('jev', 'manual')
+# A Postgres-side superset of every action is_management_news can match on,
+# for pre-filtering (PostgreSQL reads \b as a backspace, so plain stems). Kept
+# here, beside the action patterns; tests_management checks it covers them.
+CHANGE_STEMS_SQL = (r'(appoint|resign|step|retir|succes|departure|nomm|nomination|mission|name|elect|'
+                    r'welcom|hire|promot|join|strengthen|add|expand|bolster|change|transition|renewal)')
 
 
 def _word_at(text: str, pos: int) -> int:
@@ -140,20 +169,13 @@ def _role_near(clause: str, action_re, before: int, after: int) -> bool:
     return False
 
 
-# ASX "Change of Director's Interest Notice" (Appendix 3Y) is a director's
-# share dealing, not a change of director: 5 of the 10 title-only matches over
-# the 90 days to 2026-10-01.
-_NOT_CHANGE = re.compile(r"director[’']?s?[’']?\s+interest|interest\s+notice|appendix\s+3[xyz]",
-                         re.IGNORECASE)
-
-
-def is_management_news(title: str, release_type: str = '') -> bool:
+def is_management_news(title: str, release_type: str = '', release_type_source: str = '') -> bool:
     """A release announcing someone joining or leaving the team or board."""
-    if release_type == 'management':
-        return True
     title = title or ''
     if _NOT_CHANGE.search(title):
         return False
+    if release_type == 'management' and release_type_source in TRUSTED_TYPE_SOURCES:
+        return True
     title = _SECURITY_RETIREMENT.sub(' ', title)
     strong = weak = False
     for clause in _CLAUSE.split(title):
@@ -171,6 +193,10 @@ def is_management_news(title: str, release_type: str = '') -> bool:
     return weak and (not _AGM.search(title) or bool(_NEW.search(title)))
 
 
+# ---------------------------------------------------------------------------
+# Selection
+# ---------------------------------------------------------------------------
+
 def pipeline_config() -> Dict:
     cfg = dict(DEFAULT_CONFIG)
     cfg.update(getattr(settings, 'MANAGEMENT_PIPELINE', {}) or {})
@@ -178,8 +204,11 @@ def pipeline_config() -> Dict:
 
 
 def eligible_companies():
+    """The companies the pipeline reads: the ones the profile shows (active,
+    not deleted, approved), with a website."""
     from .models import Company
-    return Company.objects.filter(is_active=True, is_deleted=False).exclude(website='')
+    return (Company.objects.filter(is_active=True, is_deleted=False, approval_status='approved')
+            .exclude(website=''))
 
 
 def due_states(now):
@@ -189,9 +218,7 @@ def due_states(now):
     return (
         ManagementScrapeState.objects
         .filter(Q(next_crawl_at__lte=now) | Q(next_crawl_at__isnull=True))
-        .exclude(status='disabled')
-        .filter(company__is_active=True, company__is_deleted=False)
-        .exclude(company__website='')
+        .filter(enabled=True, company__in=eligible_companies())
         .annotate(watched=Case(When(watch_until__gt=now, then=Value(0)), default=Value(1),
                                output_field=IntegerField()))
         .order_by('watched', F('next_crawl_at').asc(nulls_first=True))
@@ -210,13 +237,14 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
     now = now or timezone.now()
     since = timezone.localdate(now) - timedelta(days=cfg['NEWS_LOOKBACK_DAYS'])
     rows = (NewsRelease.objects
-            .filter(release_date__gte=since, company__is_active=True, company__is_deleted=False)
-            .exclude(company__website='')
-            .only('id', 'company_id', 'title', 'release_type', 'release_date')
+            .filter(release_date__gte=since, company__in=eligible_companies())
+            .filter(Q(release_type='management') | Q(title__iregex=CHANGE_STEMS_SQL))
+            .only('id', 'company_id', 'title', 'release_type', 'release_type_source', 'release_date')
             .order_by('company_id', '-release_date', '-id'))
     newest = {}
     for release in rows:
-        if release.company_id not in newest and is_management_news(release.title, release.release_type):
+        if release.company_id not in newest and is_management_news(
+                release.title, release.release_type, release.release_type_source):
             newest[release.company_id] = release
 
     states = {s.company_id: s for s in ManagementScrapeState.objects
@@ -224,7 +252,7 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
     triggered = []
     for company_id, release in newest.items():
         state = states.get(company_id)
-        if state and (state.status == 'disabled' or state.trigger_release_id == release.id):
+        if state and not state.enabled:
             continue
         previous = state.trigger_release if state else None
         if previous and (previous.release_date, previous.id) >= (release.release_date, release.id):
@@ -238,9 +266,8 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
         if dry_run:
             continue
         # Only the trigger's own three columns, one company at a time: a full
-        # save would overwrite whatever an interactive read or an admin wrote
-        # since the states were loaded, and one failure must not cost the
-        # rest of the night's triggers.
+        # save would overwrite whatever a read or an admin wrote since the
+        # states were loaded, and one failure must not cost the rest.
         try:
             obj, created = ManagementScrapeState.objects.get_or_create(
                 company_id=company_id,
@@ -261,232 +288,303 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
     return triggered
 
 
-def select_companies(now, company_ids: Optional[List[int]] = None, limit: int = 40) -> List:
-    """Due states first, then companies never checked."""
+def select_companies(now, limit: int, first_ids: Sequence[int] = ()) -> List:
+    """`first_ids` (tonight's news triggers), then due states, then companies
+    never checked; at most `limit`."""
     base = eligible_companies()
-    if company_ids:
-        return list(base.filter(id__in=company_ids).order_by('id'))
-    ids = list(due_states(now).values_list('company_id', flat=True)[:limit])
+    ids = list(dict.fromkeys(first_ids))
     if len(ids) < limit:
-        ids.extend(base.filter(management_scrape_state__isnull=True)
-                   .order_by('id').values_list('id', flat=True)[:limit - len(ids)])
+        ids += [i for i in due_states(now).values_list('company_id', flat=True)[:limit] if i not in ids]
+    if len(ids) < limit:
+        ids += list(base.filter(management_scrape_state__isnull=True)
+                    .exclude(id__in=ids).order_by('id').values_list('id', flat=True)[:limit - len(ids)])
+    ids = ids[:limit]
     by_id = {c.id: c for c in base.filter(id__in=ids)}
     return [by_id[i] for i in ids if i in by_id]
 
 
-def _next_ok(now, cfg, state=None):
-    """The next visit after a good read: soon while the company is watched
-    after management news, else the monthly recheck."""
-    if state is not None and state.watch_until:
-        if state.watch_until > now:
-            return now + timedelta(days=cfg['WATCH_RECHECK_DAYS'])
-        state.watch_until = None
-    return now + timedelta(days=cfg['RECHECK_DAYS'] + random.uniform(0, cfg['RECHECK_JITTER_DAYS']))
+def plan_run(now, cfg: Optional[Dict] = None, dry_run: bool = False):
+    """The nightly run's plan: the news sweep (recorded unless dry_run), then
+    the companies to read, news triggers first. One definition for the task
+    and for `scrape_management --due`."""
+    cfg = cfg or pipeline_config()
+    triggered = []
+    try:
+        triggered = sweep_management_news(now, cfg, dry_run=dry_run)
+    except Exception:
+        # The monthly schedule still runs without the news trigger.
+        logger.exception("[MGMT] Management-news sweep failed")
+    companies = select_companies(now, cfg['MAX_COMPANIES_PER_RUN'],
+                                 first_ids=[t['company_id'] for t in triggered])
+    return triggered, companies
 
 
-def _next_failure(now, cfg, failures: int):
-    backoff = cfg['FAILURE_BACKOFF_DAYS']
-    return now + timedelta(days=backoff[min(max(failures, 1), len(backoff)) - 1])
+# ---------------------------------------------------------------------------
+# One company
+# ---------------------------------------------------------------------------
 
-
-def _held_marker(digest: str) -> str:
-    """content_hash for page text whose read was held as a suspicious drop.
-    'h' plus 63 hex characters: never equal to a real 64-character digest,
-    so the unchanged-page shortcut never skips the confirming read."""
-    return 'h' + digest[:63]
-
-
-# The ManagementScrapeState columns a read writes (watch_until only when the
-# read changed it).
+# The ManagementScrapeState columns a read writes. Never `enabled`,
+# team_url_override or notes (the admin's), nor trigger_release (the sweep's).
 READ_FIELDS = ['status', 'last_result', 'last_crawl_at', 'consecutive_failures', 'next_crawl_at',
                'team_urls', 'content_hash', 'people_found', 'last_extracted_at', 'model',
-               'input_tokens', 'output_tokens', 'updated_at']
+               'input_tokens', 'output_tokens', 'watch_until', 'updated_at']
+# A failure the same pages would repeat; its page text is remembered so the
+# next visit does not pay to fail again.
+REPEATABLE_PREFIX = 'extraction (repeatable): '
 
 
-def refresh_company(company, force: bool = False, dry_run: bool = False,
-                    cfg: Optional[Dict] = None) -> Dict:
+def _watched(state, at) -> bool:
+    return bool(state.watch_until and state.watch_until > at)
+
+
+def _next_visit(base, cfg, state, days: float):
+    """`days` after `base`, but no later than the watch recheck while the
+    company is watched after management news."""
+    if _watched(state, base):
+        days = min(days, cfg['WATCH_RECHECK_DAYS'])
+    elif state.watch_until:
+        state.watch_until = None
+    return base + timedelta(days=days) - SCHEDULE_SLACK
+
+
+def _next_ok(base, cfg, state):
+    return _next_visit(base, cfg, state, cfg['RECHECK_DAYS'] + random.uniform(0, cfg['RECHECK_JITTER_DAYS']))
+
+
+def _next_failure(base, cfg, state, failures: int):
+    backoff = cfg['FAILURE_BACKOFF_DAYS']
+    return _next_visit(base, cfg, state, backoff[min(max(failures, 1), len(backoff)) - 1])
+
+
+def refresh_company(company, force: bool = False, dry_run: bool = False, preview: bool = False,
+                    cfg: Optional[Dict] = None, schedule_from=None, crawler=None) -> Dict:
     """
     Read one company's team pages and update its people.
 
     force: call Claude even when the page text is unchanged.
-    dry_run: crawl and extract, write nothing. The Claude call is still made
-        (and billed) unless the pages are unchanged.
+    dry_run: crawl and estimate the Claude call; no call, nothing written.
+    preview: crawl and call Claude (billed); nothing written.
+    schedule_from: the nightly run's start, which next visits count from.
+    crawler: a management_scraper.SharedCrawler (the nightly run's browser).
 
     Returns a result dict: outcome, people (as cleaned), dropped, pages,
     usage, save stats.
     """
-    from mcp_servers.management_scraper import content_hash, gather_team_pages
+    from mcp_servers.management_scraper import content_hash, gather_team_pages, page_key
 
     from .management_extraction import (
         ManagementExtractionError, apply_people, call_claude, clean_people,
-        estimate_cost_usd, is_suspicious_drop, mark_seen,
+        estimate_cost_usd, estimate_usage, mark_seen,
     )
     from .models import CompanyPerson, ManagementScrapeState
 
     cfg = cfg or pipeline_config()
+    writes = not (dry_run or preview)
     now = timezone.now()
-    state = (ManagementScrapeState.objects.filter(company=company).first()
-             or ManagementScrapeState(company=company))
-    loaded_watch = state.watch_until
-    out = {'company_id': company.id, 'company': company.name, 'outcome': '', 'pages': [],
+    base = schedule_from or now
+    out = {'company_id': company.id, 'company': company.name, 'outcome': '', 'result': '', 'pages': [],
            'people': [], 'dropped': [], 'usage': None, 'cost_usd': 0.0, 'save': None}
+
+    if writes:
+        state, _ = ManagementScrapeState.objects.get_or_create(company=company)
+    else:
+        state = (ManagementScrapeState.objects.filter(company=company).first()
+                 or ManagementScrapeState(company=company))
+    if not state.enabled:
+        out.update(outcome='disabled', result='switched off in admin; not read')
+        return out
+
+    lock = f'mgmt-read-lock:{company.id}'
+    if writes and not cache.add(lock, 1, READ_LOCK_S):
+        out.update(outcome='busy', result='another read of this company is running')
+        return out
+    loaded_trigger = state.trigger_release_id
 
     def finish(status: str, result: str, next_at, failed: bool = False):
         out['outcome'] = status
         out['result'] = result
-        if dry_run:
+        if not writes:
             return out
         state.status = status
         state.last_result = result[:300]
         state.last_crawl_at = now
         state.consecutive_failures = (state.consecutive_failures + 1) if failed else 0
-        state.next_crawl_at = next_at if not failed else _next_failure(now, cfg, state.consecutive_failures)
-        if state.pk:
-            # Not the admin's team_url_override or notes, nor the news
-            # sweep's trigger_release / watch_until, any of which can change
-            # during the minute this read takes.
-            fields = READ_FIELDS + (['watch_until'] if state.watch_until != loaded_watch else [])
-            state.save(update_fields=fields)
-        else:
-            state.save()
+        state.next_crawl_at = (_next_failure(base, cfg, state, state.consecutive_failures)
+                               if failed else next_at)
+        with transaction.atomic():
+            current = ManagementScrapeState.objects.select_for_update().filter(pk=state.pk).first()
+            if current and current.trigger_release_id != loaded_trigger:
+                # The news sweep ran during this read: its watch and its
+                # "due now" stand.
+                state.watch_until = current.watch_until
+                if current.next_crawl_at and current.next_crawl_at < state.next_crawl_at:
+                    state.next_crawl_at = current.next_crawl_at
+            state.save(update_fields=READ_FIELDS)
         return out
-
-    if state.pk and state.status == 'disabled':
-        # An admin's decision; no read of any kind (onboarding, the command,
-        # the nightly run) may switch it back on.
-        out['outcome'] = 'disabled'
-        out['result'] = 'disabled in admin; not read'
-        return out
-
-    crawl = asyncio.run(gather_team_pages(company.website, state.team_url_override))
-    out['pages'] = [{'url': p.url, 'chars': len(p.text), 'roles': p.role_hits} for p in crawl.pages]
-    if not crawl.reached_site:
-        return finish('unreachable', f'website did not load ({crawl.pages_fetched} attempts)', None, failed=True)
-    if not crawl.pages:
-        return finish('no_page', f'no team page in {crawl.pages_fetched} page(s)',
-                      now + timedelta(days=cfg['NO_PAGE_RECHECK_DAYS']))
-
-    digest = content_hash(crawl.pages)
-    if not force and state.pk and state.status == 'ok' and digest == state.content_hash:
-        if not dry_run:
-            mark_seen(company, now)
-            state.team_urls = [p.url for p in crawl.pages]
-        return finish('ok', f'unchanged; {state.people_found} people', _next_ok(now, cfg, state))
 
     try:
-        raw, usage = call_claude(company.name, company.website, crawl.pages)
-    except ManagementExtractionError as exc:
-        return finish('failed', f'extraction: {exc}', None, failed=True)
-    out['usage'] = usage
-    out['cost_usd'] = estimate_cost_usd(usage['model'], usage['input_tokens'], usage['output_tokens'])
-    people, dropped = clean_people(raw, crawl.pages)
-    out['people'], out['dropped'] = people, dropped
-    if dropped:
-        logger.info(f"[MGMT] {company.name}: dropped {len(dropped)}: {'; '.join(dropped[:8])}")
+        known = [] if state.team_url_override else list(state.team_urls or [])
+        if crawler is not None:
+            crawl = crawler.gather(company.website, state.team_url_override, known)
+        else:
+            crawl = asyncio.run(gather_team_pages(company.website, state.team_url_override, known))
+        out['pages'] = [{'url': p.url, 'chars': len(p.text), 'roles': p.role_hits} for p in crawl.pages]
+        if not crawl.reached_site:
+            return finish('unreachable', f'website did not load ({crawl.pages_fetched} attempts)',
+                          None, failed=True)
+        if not crawl.pages:
+            return finish('no_page', f'no team page in {crawl.pages_fetched} page(s)',
+                          _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
 
-    if not dry_run:
+        digest = content_hash(crawl.pages)
+        unchanged = not force and digest == state.content_hash
+        if unchanged and state.status == 'ok':
+            if writes:
+                mark_seen(company, now)
+                state.team_urls = [p.url for p in crawl.pages]
+            return finish('ok', f'unchanged; {state.people_found} people', _next_ok(base, cfg, state))
+        if unchanged and state.status == 'no_people':
+            return finish('no_people', 'unchanged; nobody read',
+                          _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
+        if unchanged and state.status == 'failed' and state.last_result.startswith(REPEATABLE_PREFIX):
+            return finish('failed', state.last_result, None, failed=True)
+
+        if dry_run:
+            usage = estimate_usage(crawl.pages)
+            out['usage'] = usage
+            out['cost_usd'] = estimate_cost_usd(usage['model'], usage['input_tokens'], usage['output_tokens'])
+            return finish('estimate', f"~${out['cost_usd']:.3f} to read {len(crawl.pages)} page(s)", None)
+
+        try:
+            raw, usage = call_claude(company.name, company.website, crawl.pages)
+        except ManagementExtractionError as exc:
+            if exc.usage:
+                out['usage'] = exc.usage
+                out['cost_usd'] = estimate_cost_usd(exc.usage['model'], exc.usage['input_tokens'],
+                                                    exc.usage['output_tokens'])
+                state.input_tokens = exc.usage['input_tokens']
+                state.output_tokens = exc.usage['output_tokens']
+            if exc.deterministic:
+                state.content_hash = digest
+                return finish('failed', f'{REPEATABLE_PREFIX}{exc}', None, failed=True)
+            return finish('failed', f'extraction: {exc}', None, failed=True)
+        out['usage'] = usage
+        out['cost_usd'] = estimate_cost_usd(usage['model'], usage['input_tokens'], usage['output_tokens'])
+        people, dropped = clean_people(raw, crawl.pages)
+        out['people'], out['dropped'] = people, dropped
+        if dropped:
+            logger.info(f"[MGMT] {company.name}: dropped {len(dropped)}: {'; '.join(dropped[:8])}")
+
         state.model = usage['model'][:60]
         state.input_tokens = usage['input_tokens']
         state.output_tokens = usage['output_tokens']
         state.last_extracted_at = now
+        state.team_urls = [p.url for p in crawl.pages]
+        state.content_hash = digest
 
-    shown = CompanyPerson.displayed(company.id).count()
-    if not people:
-        if shown:
-            # A page that read as a team page but gave nobody, where people
-            # are shown: keep them and look again soon.
-            return finish('no_people', f'nobody read from {len(crawl.pages)} page(s); {shown} kept',
-                          now + timedelta(days=cfg['SUSPICIOUS_RECHECK_DAYS']))
-        return finish('no_people', f'nobody read from {len(crawl.pages)} page(s)',
-                      now + timedelta(days=cfg['NO_PAGE_RECHECK_DAYS']))
+        shown = CompanyPerson.displayed(company.id).count()
+        if not people:
+            # Nothing is retired on a read that names nobody. Look again soon
+            # once; after that, monthly (and free while the text is the same).
+            soon = shown and state.status != 'no_people'
+            days = cfg['SUSPICIOUS_RECHECK_DAYS'] if soon else cfg['NO_PAGE_RECHECK_DAYS']
+            kept = f'; {shown} kept' if shown else ''
+            return finish('no_people', f'nobody read from {len(crawl.pages)} page(s){kept}',
+                          _next_visit(base, cfg, state, days))
 
-    # A drop held on the previous read, of this same page text: confirmed.
-    confirming = state.content_hash == _held_marker(digest)
-    if dry_run:
-        out['save'] = {'would_hold': not confirming and is_suspicious_drop(shown, len(people))}
-        return finish('ok', f'{len(people)} people (dry run)', None)
+        if preview:
+            out['save'] = {'confirming_hold': state.status == 'held'}
+            return finish('ok', f'{len(people)} people (preview)', None)
 
-    saved = apply_people(company, people, now, allow_drop=confirming)
-    out['save'] = saved
-    state.team_urls = [p.url for p in crawl.pages]
-    state.people_found = len(people)
-    if saved['held']:
-        # Remember the text as held, not read: the next visit re-reads it,
-        # and if the page still says the same, the smaller team stands.
-        state.content_hash = _held_marker(digest)
-        return finish('ok', f'{len(people)} people, {shown} shown before: previous team kept '
-                            f'until a re-read confirms', now + timedelta(days=cfg['SUSPICIOUS_RECHECK_DAYS']))
-    state.content_hash = digest
-    if state.watch_until and not saved['first_read'] and (saved['created'] or saved['retired']):
-        # Someone joined or left against a team already on record: the change
-        # the news announced has reached the page. A first read proves
-        # nothing (everyone is new), so the watch runs on.
-        state.watch_until = None
-    return finish('ok', f"{len(people)} people ({saved['created']} new, {saved['retired']} left)",
-                  _next_ok(now, cfg, state))
+        pages_read = {page_key(p.url) for p in crawl.pages}
+        saved = apply_people(company, people, now, pages_read=pages_read,
+                             allow_drop=state.status == 'held')
+        out['save'] = saved
+        state.people_found = len(people)
+        if saved['held']:
+            return finish('held', f'{len(people)} people, {shown} shown before: a read page lost '
+                                  f'over half its people; previous team kept until the next read agrees',
+                          _next_visit(base, cfg, state, cfg['SUSPICIOUS_RECHECK_DAYS']))
+        if state.watch_until and not saved['first_read'] and (saved['created'] or saved['retired']):
+            # Someone joined or left against a team already on record: the
+            # change the news announced has reached the page. A first read
+            # proves nothing (everyone is new), so the watch runs on.
+            state.watch_until = None
+        return finish('ok', f"{len(people)} people ({saved['created']} new, {saved['retired']} left)",
+                      _next_ok(base, cfg, state))
+    finally:
+        if writes:
+            cache.delete(lock)
 
 
-@shared_task(bind=True, time_limit=5400, soft_time_limit=5280, on_failure=log_task_failure)
-def refresh_management_task(self, company_ids=None, limit=None, force=False, dry_run=False):
+# ---------------------------------------------------------------------------
+# Tasks
+# ---------------------------------------------------------------------------
+
+@shared_task(bind=True, time_limit=5400, soft_time_limit=RUN_SOFT_LIMIT_S, on_failure=log_task_failure)
+def refresh_management_task(self):
     """Nightly: read the team pages of the companies due a check."""
+    from mcp_servers.management_scraper import SharedCrawler
+
     from .resource_guard import RunMeter, wait_for_headroom
 
     cfg = pipeline_config()
-    if not cfg['ENABLED'] and not company_ids:
+    if not cfg['ENABLED']:
         logger.info("[MGMT] Disabled by MANAGEMENT_PIPELINE['ENABLED']; nothing to do")
         return {'status': 'disabled'}
 
+    started = time.monotonic()
     now = timezone.now()
-    triggered = []
-    if not company_ids:
-        try:
-            triggered = sweep_management_news(now, cfg, dry_run=dry_run)
-        except Exception:
-            # The monthly schedule still runs without the news trigger.
-            logger.exception("[MGMT] Management-news sweep failed")
-    companies = select_companies(now, company_ids, limit or cfg['MAX_COMPANIES_PER_RUN'])
+    triggered, companies = plan_run(now, cfg)
     meter = RunMeter()
-    stats = {'selected': len(companies), 'ok': 0, 'unchanged': 0, 'no_page': 0, 'no_people': 0,
-             'unreachable': 0, 'failed': 0, 'errors': 0, 'people': 0, 'claude_calls': 0,
-             'input_tokens': 0, 'output_tokens': 0, 'cost_usd': 0.0, 'stopped_for_resources': False,
+    stats = {'selected': len(companies), 'ok': 0, 'unchanged': 0, 'held': 0, 'no_page': 0,
+             'no_people': 0, 'unreachable': 0, 'failed': 0, 'busy': 0, 'errors': 0, 'people': 0,
+             'claude_calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'cost_usd': 0.0,
+             'stopped_for_resources': False, 'stopped_for_time': False,
              'news_triggered': len(triggered)}
-    logger.info(f"[MGMT] {len(companies)} company site(s) to read{' (dry run)' if dry_run else ''}")
+    logger.info(f"[MGMT] {len(companies)} company site(s) to read")
 
-    for position, company in enumerate(companies):
-        ok, waited, snap = wait_for_headroom()
-        meter.observe(snap, waited)
-        if not ok:
-            stats['stopped_for_resources'] = True
-            logger.warning(f"[MGMT] Stopping for resource pressure; {len(companies) - position} "
-                           f"company(ies) stay due for the next run")
-            break
-        try:
-            result = refresh_company(company, force=force, dry_run=dry_run, cfg=cfg)
-        except SoftTimeLimitExceeded:
-            raise
-        except Exception as e:
-            stats['errors'] += 1
-            logger.exception(f"[MGMT] {company.name} failed: {e}")
-            if not dry_run:
+    crawler = SharedCrawler() if companies else None
+    try:
+        for position, company in enumerate(companies):
+            if time.monotonic() - started > RUN_SOFT_LIMIT_S - RUN_STOP_MARGIN_S:
+                stats['stopped_for_time'] = True
+                logger.warning(f"[MGMT] Out of time; {len(companies) - position} company(ies) stay due")
+                break
+            ok, waited, snap = wait_for_headroom()
+            meter.observe(snap, waited)
+            if not ok:
+                stats['stopped_for_resources'] = True
+                logger.warning(f"[MGMT] Stopping for resource pressure; {len(companies) - position} "
+                               f"company(ies) stay due for the next run")
+                break
+            try:
+                result = refresh_company(company, cfg=cfg, schedule_from=now, crawler=crawler)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                stats['errors'] += 1
+                logger.exception(f"[MGMT] {company.name} failed: {e}")
                 from .models import ManagementScrapeState
-                ManagementScrapeState.objects.update_or_create(
-                    company=company,
-                    defaults={'next_crawl_at': now + timedelta(days=1),
-                              'last_result': f'error: {str(e)[:250]}'},
-                )
-            continue
-        outcome = result['outcome']
-        if outcome == 'ok' and result.get('usage') is None:
-            stats['unchanged'] += 1
-        elif outcome in stats:
-            stats[outcome] += 1
-        if result.get('usage'):
-            stats['claude_calls'] += 1
-            stats['input_tokens'] += result['usage']['input_tokens']
-            stats['output_tokens'] += result['usage']['output_tokens']
-            stats['cost_usd'] = round(stats['cost_usd'] + result['cost_usd'], 4)
-        stats['people'] += len(result.get('people') or [])
-        logger.info(f"[MGMT] {company.name}: {outcome}: {result.get('result', '')}")
+                ManagementScrapeState.objects.filter(company=company).update(
+                    next_crawl_at=now + timedelta(days=1) - SCHEDULE_SLACK,
+                    last_result=f'error: {str(e)[:250]}')
+                continue
+            outcome = result['outcome']
+            if outcome == 'ok' and result.get('usage') is None:
+                stats['unchanged'] += 1
+            elif outcome in stats:
+                stats[outcome] += 1
+            if result.get('usage'):
+                stats['claude_calls'] += 1
+                stats['input_tokens'] += result['usage']['input_tokens']
+                stats['output_tokens'] += result['usage']['output_tokens']
+                stats['cost_usd'] = round(stats['cost_usd'] + result['cost_usd'], 4)
+            stats['people'] += len(result.get('people') or [])
+            logger.info(f"[MGMT] {company.name}: {outcome}: {result.get('result', '')}")
+    finally:
+        if crawler is not None:
+            crawler.close()
 
     stats['resources'] = meter.as_dict()
     logger.info(f"[MGMT] Complete: {stats}")
@@ -494,15 +592,16 @@ def refresh_management_task(self, company_ids=None, limit=None, force=False, dry
 
 
 @shared_task(bind=True, time_limit=900, soft_time_limit=840, on_failure=log_task_failure)
-def scrape_company_management_task(self, company_id: int, force: bool = True):
-    """One company, now (onboarding, or by hand)."""
+def scrape_company_management_task(self, company_id: int):
+    """One company, now: queued by onboarding. A company already read with
+    the same page text costs no Claude call."""
     if not pipeline_config()['ENABLED']:
         return {'status': 'skipped', 'reason': "MANAGEMENT_PIPELINE['ENABLED'] is off"}
-    # Active, not deleted, with a website: an onboarding queued for a company
-    # deactivated or deleted in the minute since must not be crawled.
+    # Eligible only: an onboarding queued for a company deactivated, deleted
+    # or still pending approval must not be crawled.
     company = eligible_companies().filter(pk=company_id).first()
     if not company:
-        return {'status': 'skipped', 'reason': 'no such active company with a website'}
-    result = refresh_company(company, force=force)
+        return {'status': 'skipped', 'reason': 'not an eligible company'}
+    result = refresh_company(company)
     logger.info(f"[MGMT] {company.name}: {result['outcome']}: {result.get('result', '')}")
     return {k: result.get(k) for k in ('company_id', 'outcome', 'result', 'cost_usd')}

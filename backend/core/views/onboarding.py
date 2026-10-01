@@ -766,14 +766,17 @@ def _save_people(company, people_data: list):
 
     These rows are never displayed (the Management tab shows only what
     core/tasks_management.py verified); their names still feed the project
-    guard in claude_validator. A name the extractor has verified is skipped,
-    so a re-onboard cannot write the heuristic's title or bio over it.
+    guard in claude_validator. A person the extractor has verified is skipped
+    under any spelling the extractor would fold to the same name ('Mr. John
+    Smith' is 'John Smith'), so a re-onboard cannot write the heuristic's
+    title or bio over them, nor add a parallel row for them.
     """
+    from core.management_extraction import clean_name, name_key
     from core.models import CompanyPerson
-    verified = set(CompanyPerson.objects.filter(company=company, last_seen_at__isnull=False)
-                   .values_list('full_name', flat=True))
+    verified = {name_key(n) for n in CompanyPerson.objects.filter(
+        company=company, last_seen_at__isnull=False).values_list('full_name', flat=True)}
     for i, person in enumerate(people_data):
-        if person.get('full_name', '')[:200] in verified:
+        if name_key(clean_name(person.get('full_name', ''))) in verified:
             continue
         CompanyPerson.objects.update_or_create(
             company=company,

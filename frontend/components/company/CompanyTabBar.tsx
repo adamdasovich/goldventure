@@ -4,7 +4,7 @@
  * The company profile's section tabs. Sticky below the global nav, and a
  * single horizontally scrolling row on every width: nine tabs fit a desktop
  * but not a phone, so the row shows which way more tabs lie (an edge fade,
- * plus a chevron button from sm up) and scrolls the active tab into view —
+ * plus a chevron button on desktop widths) and scrolls the active tab into view —
  * a deep link to ?tab=forum lands on the last tab, off-screen at 375px.
  */
 
@@ -99,7 +99,7 @@ export default function CompanyTabBar<T extends string>({
               aria-controls={`tab-panel-${tab.id}`}
               id={`tab-${tab.id}`}
               onClick={() => onSelect(tab.id)}
-              className={`shrink-0 whitespace-nowrap min-h-11 sm:min-h-0 px-3 xl:px-4 py-2.5 text-sm font-medium rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-inset ${
+              className={`shrink-0 whitespace-nowrap min-h-11 lg:min-h-0 px-3 xl:px-4 py-2.5 text-sm font-medium rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-inset ${
                 isActive
                   ? "bg-gold-500/15 text-gold-300 border border-gold-500/40"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent"
@@ -124,7 +124,7 @@ export default function CompanyTabBar<T extends string>({
             tabIndex={-1}
             aria-hidden="true"
             onClick={() => nudge(-1)}
-            className="pointer-events-auto hidden sm:flex h-8 w-8 items-center justify-center text-slate-400 hover:text-white"
+            className="pointer-events-auto hidden lg:flex h-8 w-8 items-center justify-center text-slate-400 hover:text-white"
           >
             <Chevron direction="left" />
           </button>
@@ -137,7 +137,7 @@ export default function CompanyTabBar<T extends string>({
             tabIndex={-1}
             aria-hidden="true"
             onClick={() => nudge(1)}
-            className="pointer-events-auto hidden sm:flex h-8 w-8 items-center justify-center text-slate-400 hover:text-white"
+            className="pointer-events-auto hidden lg:flex h-8 w-8 items-center justify-center text-slate-400 hover:text-white"
           >
             <Chevron direction="right" />
           </button>

@@ -1691,9 +1691,9 @@ export default function CompanyDetailClient({
                     tab.id === activeTab ||
                     (tab.id !== "financials" && tab.id !== "management") ||
                     (tab.id === "financials" &&
-                      (company.financial_filings_count ?? 0) > 0) ||
+                      Boolean(company.has_financial_filings)) ||
                     (tab.id === "management" &&
-                      (company.management_count ?? 0) > 0),
+                      Boolean(company.has_management)),
                 )}
                 active={activeTab}
                 onSelect={(tab) => setActiveTab(tab)}

@@ -11,12 +11,12 @@
  * first few people only.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   fetchTabJson,
-  formatDay,
+  formatDate,
   initials,
   type CompanyManagement,
   type CompanyPerson,
@@ -28,57 +28,75 @@ interface Props {
   companyName: string;
 }
 
-const CHAIR = /\bchair/i;
+// The chair of the board, not of a committee ("Chair of the Audit Committee").
+const BOARD_CHAIR =
+  /\b(?:chair(?:man|woman|person)?|pr[ée]sidente? du conseil)\b/i;
+const COMMITTEE = /\bcommit|\bcomit[ée]/i;
+
+function chairsTheBoard(title: string): boolean {
+  return BOARD_CHAIR.test(title) && !COMMITTEE.test(title);
+}
 
 export default function ManagementPanel({ companyId, companyName }: Props) {
   // Auth from context, not props: a request sent before AuthContext restores
-  // the token would draw the anonymous teaser for a signed-in user.
+  // the token would draw the anonymous teaser for a signed-in user. Keyed on
+  // being signed in, not on the token itself, which AuthContext replaces
+  // every 50 minutes without changing what the user may see.
   const { isLoading: authLoading, accessToken } = useAuth();
+  const signedIn = Boolean(accessToken);
   const [data, setData] = useState<CompanyManagement | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const hasData = useRef(false);
 
   useEffect(() => {
     if (authLoading) return;
     const controller = new AbortController();
     (async () => {
-      setLoading(true);
+      // A refetch (sign-in) keeps the cards on screen until the new ones land.
+      if (!hasData.current) setLoading(true);
       setError(null);
       try {
         const payload = await fetchTabJson<CompanyManagement>(
           `/companies/${companyId}/management/`,
           controller.signal,
         );
-        if (!controller.signal.aborted) setData(payload);
+        if (!controller.signal.aborted) {
+          hasData.current = true;
+          setData(payload);
+        }
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
+        hasData.current = false;
+        setData(null);
         setError("The management team could not be loaded right now.");
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
     })();
     return () => controller.abort();
-  }, [companyId, accessToken, authLoading]);
+  }, [companyId, signedIn, authLoading]);
 
   const sections = useMemo(() => {
     const people = data?.people ?? [];
-    const management = people.filter((p) => p.group === "management");
-    // The board as a circular lists it: the chair, then the executive
-    // directors, then everyone else, each in the site's own order.
+    // The board as a circular lists it: the chair, then the other directors
+    // in the site's order. Every director is here, whatever group the site
+    // lists them under; those with their own card elsewhere are compact.
     const board = people
       .map((p, i) => ({ p, i }))
-      .filter(
-        ({ p }) =>
-          p.group === "board" || (p.group === "management" && p.is_director),
-      )
+      .filter(({ p }) => p.group === "board" || p.is_director)
       .sort((a, b) => {
-        const ca = CHAIR.test(a.p.title) ? 0 : 1;
-        const cb = CHAIR.test(b.p.title) ? 0 : 1;
+        const ca = chairsTheBoard(a.p.title) ? 0 : 1;
+        const cb = chairsTheBoard(b.p.title) ? 0 : 1;
         return ca - cb || a.i - b.i;
       })
       .map(({ p }) => p);
     return [
-      { key: "management", title: "Management team", people: management },
+      {
+        key: "management",
+        title: "Management team",
+        people: people.filter((p) => p.group === "management"),
+      },
       { key: "board", title: "Board of Directors", people: board },
       {
         key: "technical",
@@ -151,7 +169,7 @@ export default function ManagementPanel({ companyId, companyName }: Props) {
           {data.recent_changes?.length > 0 && (
             <RecentChanges
               news={data.recent_changes}
-              lastChecked={data.last_checked}
+              lastCheckedDate={data.last_checked_date}
             />
           )}
 
@@ -184,13 +202,13 @@ export default function ManagementPanel({ companyId, companyName }: Props) {
                   <PersonCard
                     key={`${section.key}-${person.id}`}
                     person={person}
-                    // An executive director's bio is already on their
-                    // management card; the board card names them only.
+                    // A director with a card in their own section has their
+                    // bio there; the board card names them only.
                     compact={
-                      section.key === "board" && person.group === "management"
+                      section.key === "board" && person.group !== "board"
                     }
                     showDirectorBadge={
-                      section.key === "management" && person.is_director
+                      section.key !== "board" && person.is_director
                     }
                   />
                 ))}
@@ -223,6 +241,7 @@ function Avatar({
         src={person.photo_url}
         alt=""
         loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
         className={`${dims} shrink-0 rounded-full object-cover object-top bg-slate-800 ring-1 ring-slate-700`}
@@ -333,25 +352,21 @@ function PersonCard({
 
 /**
  * The company's latest releases announcing a management or board change.
- * When the newest is more recent than the last read of the team page, says
- * so: the nightly run re-reads that page every two days for two weeks after
- * such a release, and the cards below may not show the change yet.
+ * When the newest is dated on or after the day the cards were last confirmed
+ * (both Eastern dates), says so: the nightly run re-reads the team page every
+ * two days for two weeks after such a release, and the cards may not show
+ * the change yet. Same-day counts: a release has a date, not a time.
  */
 function RecentChanges({
   news,
-  lastChecked,
+  lastCheckedDate,
 }: {
   news: ManagementNews[];
-  lastChecked: string | null;
+  lastCheckedDate: string | null;
 }) {
   const newest = news[0];
-  // By calendar day, release on or after the read's day: a release has a
-  // date, not a time, so one from later the same day as the 01:30 read must
-  // still count as possibly unread. (Over-reporting by a day costs a hedge;
-  // under-reporting hides the note.)
   const pending =
-    !!newest &&
-    (!lastChecked || newest.release_date >= lastChecked.slice(0, 10));
+    !!newest && (!lastCheckedDate || newest.release_date >= lastCheckedDate);
   return (
     <div className="mb-6 rounded-xl border border-gold-500/30 bg-gold-500/5 px-4 py-3">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-gold-300 mb-1.5">
@@ -364,7 +379,7 @@ function RecentChanges({
             className="flex flex-col sm:flex-row sm:gap-3 text-sm"
           >
             <span className="shrink-0 text-slate-500 sm:w-28">
-              {formatDay(item.release_date)}
+              {formatDate(item.release_date)}
             </span>
             {item.url ? (
               <a
@@ -384,9 +399,9 @@ function RecentChanges({
       </ul>
       {pending && (
         <p className="mt-2 text-xs text-slate-400">
-          Announced after the team page was last read. The page is re-checked
-          every two days for two weeks after an announcement, so the list below
-          may not show this change yet.
+          Announced after the team below was last confirmed on the
+          company&apos;s site. The page is re-checked every two days for two
+          weeks after an announcement, so the list may not show this change yet.
         </p>
       )}
     </div>
@@ -425,8 +440,10 @@ function SourceNote({
           {")"}
         </>
       )}
-      {data.last_checked && <>, checked {formatDay(data.last_checked)}</>}.
-      Rechecked monthly.
+      {data.last_checked_date && (
+        <>, confirmed {formatDate(data.last_checked_date)}</>
+      )}
+      . Rechecked monthly.
     </p>
   );
 }

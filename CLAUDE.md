@@ -361,19 +361,28 @@ Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
 - Rows live in `CompanyPerson`. **Only `last_seen_at IS NOT NULL AND
 is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   heuristic's rows are never displayed (half of them were headlines/nav text).
-  Departed people get `is_current=False`, never deleted (`insider_conviction`
-  reads titles).
-- Nightly 1:30 AM ET on `scrape`, 40 companies a run, each rechecked ~monthly;
-  unchanged page text = no Claude call. ~$0.03 a company measured.
-- News trigger: each run first sweeps 14 days of `NewsRelease` for management
-  changes (`release_type='management'` or `is_management_news()` on the
-  title); a hit is read that night, then every 2 days for 14 days until the
-  page shows the change (`trigger_release` / `watch_until` on the state). The
-  same test feeds the tab's "Recent management news" line.
-  Onboarding queues `scrape_company_management_task` (interactive) +60 s.
-- `manage.py scrape_management --status | --company X [--crawl-only] [--apply]
-| --all --apply`. Wrong/missing page: `team_url_override` on
-  `ManagementScrapeState` in admin.
+  A person is retired (`is_current=False`, never deleted) only when the page
+  they were on was read without them, or after 75 days unseen; a page that
+  failed to load retires nobody. A >50% drop on a read page is `held` once.
+- Nightly 1:30 AM ET on `scrape`, 40 companies a run, each rechecked ~monthly
+  from last time's team pages; the page hash is letters-only (share-price
+  widgets change daily), so an unchanged page = no Claude call. ~$0.03 a
+  company measured; first pass 2026-10-01: 390 companies, 3,425 people, $11.35.
+- News trigger: each run first sweeps 14 days of `NewsRelease` with
+  `is_management_news()` (a stored `management` type counts only from Jev or a
+  person; the keyword fallback types market-maker and director's-interest
+  notices `management`); a hit is read that night, then every 2 days for 14
+  days until the page shows the change. Same test feeds the tab's "Recent
+  management news". Onboarding queues `scrape_company_management_task` +60 s.
+- `ManagementScrapeState.enabled` is the admin's switch (no read writes it);
+  `status` is the last read's outcome. Reads take a per-company cache lock.
+- `manage.py scrape_management --status | --company X [--preview | --apply]
+| --due | --all --apply`. The default is a free dry run (pages + cost
+  estimate); `--preview` is billed and writes nothing. Wrong/missing page:
+  `team_url_override` in admin, then the "Read on the next run" action.
+- Financial Statements tab: filings are free at every tier (public PDFs, and
+  `/api/financial-documents/` lists them); only the balance-sheet figures are
+  Prospector-gated.
 
 ---
 

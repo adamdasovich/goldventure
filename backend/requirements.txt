@@ -12,8 +12,9 @@ psycopg2-binary==2.9.9
 djangorestframework-simplejwt==5.3.1
 
 # AI/ML
-# AUDIT 2026-03-30: anthropic 0.18.1 is very old (current: 0.42+), upgrade recommended
-anthropic==0.18.1
+# The version production runs (2026-10-01). Was pinned at 0.18.1, which has
+# no client.beta: a rebuild from this file broke every Management-tab read.
+anthropic==0.75.0
 voyageai>=0.2.0
 typesafe-sdk==0.7.1   # Jev decision model (core/jev.py); Python 3.10+
 

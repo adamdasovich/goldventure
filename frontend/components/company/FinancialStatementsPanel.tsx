@@ -7,17 +7,19 @@
  * the latest balance sheet it processed.
  *
  * Fetches /api/companies/<id>/financial-statements/ with the signed-in token
- * so the Prospector gate applies (free during the beta). Below that tier the
- * latest periods keep their links and the figures show as locked.
+ * so the Prospector gate applies (free during the beta). The filings are the
+ * company's own public PDFs and are always listed; below Prospector only the
+ * balance-sheet figures are withheld.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   fetchTabJson,
-  formatDay,
-  formatStatementMoney,
+  formatDate,
+  formatMoney,
+  moneyPrefix,
   type CompanyFinancialStatements,
   type FinancialFiling,
   type LatestBalanceSheet,
@@ -74,92 +76,91 @@ interface YearGroup {
   periods: PeriodRow[];
 }
 
+/** Year groups and period rows in the server's order (newest first by fiscal
+ *  year, quarter and period end); one row per server period_key, so a
+ *  statement and its MD&A share a row and a year-end change splits one. */
 function groupFilings(filings: FinancialFiling[]): YearGroup[] {
-  const years = new Map<string, Map<string, PeriodRow>>();
+  const years: YearGroup[] = [];
+  const byYear = new Map<string, YearGroup>();
+  const rows = new Map<string, PeriodRow>();
   for (const f of filings) {
     const year =
       f.fiscal_year ?? (f.period_end ? Number(f.period_end.slice(0, 4)) : null);
     const yearKey = year ? String(year) : "undated";
-    if (!years.has(yearKey)) years.set(yearKey, new Map());
-    const periods = years.get(yearKey)!;
-    // The server's key (core/views/company_tabs.py), which the Prospector
-    // gate counts by too: one row per label, split by period end only when
-    // the label names two periods (a year-end change).
-    const periodKey = f.period_key;
-    if (!periods.has(periodKey)) {
-      const label = f.is_annual
-        ? `Annual${f.fiscal_year ? ` · FY${f.fiscal_year}` : ""}`
-        : f.period_label === "unknown period"
-          ? "Undated"
-          : f.period_label;
-      periods.set(periodKey, {
-        key: periodKey,
-        label,
-        sub: f.period_end ? `Period ended ${formatDay(f.period_end)}` : "",
-        docs: [],
-      });
+    let group = byYear.get(yearKey);
+    if (!group) {
+      group = {
+        key: yearKey,
+        label: yearKey === "undated" ? "Undated" : `Fiscal ${yearKey}`,
+        periods: [],
+      };
+      byYear.set(yearKey, group);
+      years.push(group);
     }
-    const row = periods.get(periodKey)!;
+    let row = rows.get(f.period_key);
+    if (!row) {
+      row = { key: f.period_key, label: f.period_name, sub: "", docs: [] };
+      rows.set(f.period_key, row);
+      group.periods.push(row);
+    }
     // The statement may carry the date its undated MD&A lacks, or the reverse.
     if (!row.sub && f.period_end)
-      row.sub = `Period ended ${formatDay(f.period_end)}`;
+      row.sub = `Period ended ${formatDate(f.period_end)}`;
     row.docs.push(f);
   }
-  const out: YearGroup[] = [];
-  for (const [key, periods] of years) {
-    const rows = Array.from(periods.values());
-    for (const r of rows) {
-      r.docs.sort(
-        (a, b) => (KIND_ORDER[a.doc_kind] ?? 9) - (KIND_ORDER[b.doc_kind] ?? 9),
-      );
-    }
-    out.push({
-      key,
-      label: key === "undated" ? "Undated" : `Fiscal ${key}`,
-      periods: rows,
-    });
+  for (const row of rows.values()) {
+    row.docs.sort(
+      (a, b) => (KIND_ORDER[a.doc_kind] ?? 9) - (KIND_ORDER[b.doc_kind] ?? 9),
+    );
   }
-  // The API sends newest first; keep that, with undated filings last.
-  return out.sort((a, b) =>
-    a.key === "undated"
-      ? 1
-      : b.key === "undated"
-        ? -1
-        : Number(b.key) - Number(a.key),
-  );
+  // Undated filings last.
+  return [
+    ...years.filter((y) => y.key !== "undated"),
+    ...years.filter((y) => y.key === "undated"),
+  ];
 }
 
 export default function FinancialStatementsPanel({
   companyId,
   companyName,
 }: Props) {
+  // Keyed on being signed in, not on the token, which AuthContext replaces
+  // every 50 minutes without changing what the user may see.
   const { isLoading: authLoading, accessToken } = useAuth();
+  const signedIn = Boolean(accessToken);
   const [data, setData] = useState<CompanyFinancialStatements | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const hasData = useRef(false);
 
   useEffect(() => {
     if (authLoading) return;
     const controller = new AbortController();
     (async () => {
-      setLoading(true);
+      // A refetch (sign-in) keeps the list on screen until the new one lands.
+      if (!hasData.current) setLoading(true);
       setError(null);
       try {
         const payload = await fetchTabJson<CompanyFinancialStatements>(
           `/companies/${companyId}/financial-statements/`,
           controller.signal,
         );
-        if (!controller.signal.aborted) setData(payload);
+        if (!controller.signal.aborted) {
+          hasData.current = true;
+          setData(payload);
+        }
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") return;
+        hasData.current = false;
+        setData(null);
         setError("Financial statements could not be loaded right now.");
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
     })();
     return () => controller.abort();
-  }, [companyId, accessToken, authLoading]);
+  }, [companyId, signedIn, authLoading]);
 
   const years = useMemo(() => groupFilings(data?.filings ?? []), [data]);
   const visibleYears = showAll ? years : years.slice(0, OPEN_YEARS);
@@ -222,13 +223,11 @@ export default function FinancialStatementsPanel({
             />
           )}
 
-          {data.is_locked && data.locked_count > 0 && (
+          {data.is_locked && data.latest_balance_sheet && (
             <InsiderUnlockBanner
-              heading={`${data.locked_count} older filing${
-                data.locked_count === 1 ? "" : "s"
-              } and the balance-sheet figures`}
-              plural={data.locked_count !== 1}
-              body="Every annual and quarterly filing with its PDF, and cash and working capital from the latest statements, for every company on the platform."
+              heading="The balance-sheet figures"
+              plural
+              body="Cash and working capital from the latest statements, for every company on the platform."
             />
           )}
 
@@ -293,24 +292,6 @@ export default function FinancialStatementsPanel({
 }
 
 function DocChip({ doc }: { doc: FinancialFiling }) {
-  const label = docLabel(doc);
-  if (doc.is_locked || !doc.source_url) {
-    return (
-      <span
-        className="inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-lg border border-slate-800 px-3 text-sm text-slate-500"
-        title="Part of Prospector"
-      >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 20 20"
-          className="w-3.5 h-3.5 fill-current"
-        >
-          <path d="M10 2a4 4 0 0 0-4 4v2H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1h-1V6a4 4 0 0 0-4-4zm-2 6V6a2 2 0 1 1 4 0v2H8z" />
-        </svg>
-        {label}
-      </span>
-    );
-  }
   return (
     <a
       href={doc.source_url}
@@ -325,7 +306,7 @@ function DocChip({ doc }: { doc: FinancialFiling }) {
       >
         <path d="M5 2a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.4a1 1 0 0 0-.3-.7l-4.4-4.4a1 1 0 0 0-.7-.3H5zm6 1.5L15.5 8H12a1 1 0 0 1-1-1V3.5z" />
       </svg>
-      {label}
+      {docLabel(doc)}
       <span className="sr-only"> (PDF, opens in a new tab)</span>
     </a>
   );
@@ -346,8 +327,9 @@ function BalanceSheetStrip({
   ].filter((t) => locked || t.value !== null);
   if (!tiles.length) return null;
   const asAt = latest.period_end
-    ? formatDay(latest.period_end)
+    ? formatDate(latest.period_end)
     : latest.period_label;
+  const prefix = moneyPrefix(latest.currency);
 
   return (
     <div className="mb-8 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
@@ -355,20 +337,14 @@ function BalanceSheetStrip({
         <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
           Balance sheet at {asAt}
         </h3>
-        {latest.source_url ? (
-          <a
-            href={latest.source_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-11 sm:min-h-0 items-center text-xs text-slate-500 hover:text-slate-300 underline underline-offset-2"
-          >
-            {latest.doc_kind_label}, {latest.period_label}
-          </a>
-        ) : (
-          <span className="text-xs text-slate-500">
-            {latest.doc_kind_label}, {latest.period_label}
-          </span>
-        )}
+        <a
+          href={latest.source_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-11 sm:min-h-0 items-center text-xs text-slate-500 hover:text-slate-300 underline underline-offset-2"
+        >
+          {latest.doc_kind_label}, {latest.period_label}
+        </a>
       </div>
       <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {tiles.map((t) => (
@@ -381,7 +357,7 @@ function BalanceSheetStrip({
                   : "text-white"
               }`}
             >
-              {locked ? "•••" : formatStatementMoney(t.value, latest.currency)}
+              {locked ? "•••" : formatMoney(t.value, prefix)}
             </dd>
           </div>
         ))}

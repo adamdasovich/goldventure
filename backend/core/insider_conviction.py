@@ -170,11 +170,21 @@ def _executive_names(company) -> list:
         from .models import CompanyPerson
         # Coarse filter in SQL, the word-boundary test in Python (PostgreSQL
         # reads \b as a backspace, not a word boundary).
-        # is_current: the Management-tab extractor keeps people who left the
-        # company's site with the flag cleared (core/management_extraction.py),
-        # and a former CEO's trades are not an executive's.
-        candidates = (CompanyPerson.objects
-                      .filter(company=company, is_current=True)
+        # Once the Management-tab extractor has read a company
+        # (core/management_extraction.py), only its verified rows count: the
+        # onboarding heuristic's unverified rows hold headlines and stale
+        # names. A verified person who has left still counts while they were
+        # seen within the window, since their trades in it were an
+        # executive's. Before any read, the heuristic's current rows are all
+        # there is.
+        people = CompanyPerson.objects.filter(company=company)
+        if people.filter(last_seen_at__isnull=False).exists():
+            since = timezone.now() - timedelta(days=WINDOW_DAYS)
+            people = people.filter(last_seen_at__isnull=False).filter(
+                Q(is_current=True) | Q(last_seen_at__gte=since))
+        else:
+            people = people.filter(is_current=True)
+        candidates = (people
                       .filter(Q(title__icontains='ceo') | Q(title__icontains='cfo')
                               | Q(title__icontains='c.e.o') | Q(title__icontains='c.f.o')
                               | Q(title__icontains='chief'))

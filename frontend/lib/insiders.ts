@@ -172,7 +172,11 @@ export interface InsiderPerson {
     first_date: string | null;
     last_date: string | null;
   };
-  filings: (InsiderFiling & { company_name?: string; company_slug?: string | null; ticker_symbol?: string | null })[];
+  filings: (InsiderFiling & {
+    company_name?: string;
+    company_slug?: string | null;
+    ticker_symbol?: string | null;
+  })[];
   total_filings: number;
   user_tier: string;
   source: { name: string; url: string };
@@ -278,7 +282,10 @@ export interface InsiderBoard {
  * an expired token is refreshed or the call retried anonymously, and any
  * non-2xx throws.
  */
-export function fetchInsiderJson<T>(path: string, signal: AbortSignal): Promise<T> {
+export function fetchInsiderJson<T>(
+  path: string,
+  signal: AbortSignal,
+): Promise<T> {
   return apiFetch<T>(path, { signal });
 }
 
@@ -310,9 +317,14 @@ export interface InsiderParticipation {
 }
 
 /** "Insiders took C$120K (12% of the round, 3 insiders)". */
-export function participationLabel(p: InsiderParticipation | null | undefined): string {
+export function participationLabel(
+  p: InsiderParticipation | null | undefined,
+): string {
   if (!p) return "";
-  const share = p.share_of_round != null ? `${Math.round(p.share_of_round * 100)}% of the round, ` : "";
+  const share =
+    p.share_of_round != null
+      ? `${Math.round(p.share_of_round * 100)}% of the round, `
+      : "";
   return `Insiders took ${formatMoney(p.value)} (${share}${p.insiders} insider${p.insiders === 1 ? "" : "s"})`;
 }
 
@@ -375,8 +387,13 @@ export function formatMoney(
   if (n === null) return "—";
   const sign = n < 0 ? "−" : "";
   const abs = Math.abs(n);
-  if (compact && abs >= 1_000_000)
-    return `${sign}${prefix}${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2)}M`;
+  // Units are chosen on the rounded value: 999,600 is "1.00M", not "1000K".
+  if (compact && abs >= 999_500_000)
+    return `${sign}${prefix}${(abs / 1_000_000_000).toFixed(2)}B`;
+  if (compact && abs >= 999_500) {
+    const m = abs / 1_000_000;
+    return `${sign}${prefix}${m.toFixed(m >= 9.995 ? 1 : 2)}M`;
+  }
   if (compact && abs >= 10_000)
     return `${sign}${prefix}${(abs / 1_000).toFixed(0)}K`;
   return `${sign}${prefix}${abs.toLocaleString("en-CA", {

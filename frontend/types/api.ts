@@ -26,10 +26,10 @@ export interface Company {
   current_price?: string | number | null;
   /** 90-day open-market insider summary (list endpoint only); null when quiet. */
   insider_activity?: import("@/lib/insiders").InsiderActivitySummary | null;
-  /** Detail endpoint only: people on the Management tab (0 hides the tab). */
-  management_count?: number;
-  /** Detail endpoint only: filings on the Financial Statements tab (0 hides it). */
-  financial_filings_count?: number;
+  /** Detail endpoint only: whether the Management tab has anyone to show. */
+  has_management?: boolean;
+  /** Detail endpoint only: whether the Financial Statements tab has filings. */
+  has_financial_filings?: boolean;
 }
 
 // Project Types

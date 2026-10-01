@@ -163,18 +163,28 @@ class FinancialDocument(models.Model):
         return cls.objects.filter(needs_review=True).exclude(status__in=cls.OUT_OF_REVIEW_STATUSES)
 
     # Archive reasons that still describe a real filing: one older than the
-    # backfill window, or a kind that is catalogued but never queued (the
-    # AIF). The other reasons — the parser reads it as a non-filing, a French
-    # twin, the same PDF at a second address, an edge-blocked host — are rows
-    # a reader should not see.
-    PUBLIC_ARCHIVE_PREFIXES = ('period ended before the', 'kind is catalogued only')
+    # backfill window, a kind that is catalogued but never queued (the AIF),
+    # or a download URL too long for a GPU job. The other reasons — the
+    # parser reads it as a non-filing, a French twin, the same PDF at a second
+    # address, an edge-blocked host — are rows a reader should not see.
+    PUBLIC_ARCHIVE_PREFIXES = ('period ended before the', 'kind is catalogued only', 'URL exceeds the')
+    # archive_reason() returns the first rule that matches, and the period
+    # rule runs before the score rule, so an old row reads 'period ended
+    # before...' whatever it scored; and cleanups re-archive only rows still
+    # 'discovered'. An archived row is therefore listed only at the score a
+    # new row needs to be queued, and never as a French copy.
+    _FRENCH_COPY_SQL = r'(/(fr|fr-ca|francais|french)/|[_-](fr|fra)\.pdf$)'
 
     @classmethod
     def public_filings(cls, company_id):
         """The filings the company page's Financial Statements tab lists."""
+        from mcp_servers.financial_hunter import QUEUE_THRESHOLD
+
         archived_ok = models.Q()
         for prefix in cls.PUBLIC_ARCHIVE_PREFIXES:
             archived_ok |= models.Q(error_message__startswith=prefix)
+        archived_ok &= models.Q(classification_score__gte=QUEUE_THRESHOLD)
+        archived_ok &= ~models.Q(source_url__iregex=cls._FRENCH_COPY_SQL)
         return (cls.objects.filter(company_id=company_id)
                 .exclude(status='rejected')
                 .filter(~models.Q(status='archived') | archived_ok))

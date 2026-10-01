@@ -4,39 +4,43 @@ Company profile tabs: Management and Financial Statements.
   company_management             GET /api/companies/<id>/management/
                                  The people core/tasks_management.py read
                                  off the company's website, grouped
-                                 management / board / technical / advisor.
+                                 management / board / technical / advisor,
+                                 and the company's recent management news.
   company_financial_statements   GET /api/companies/<id>/financial-statements/
                                  The filings the financial pipeline
                                  catalogued, newest period first, plus cash
                                  and working capital from the latest
                                  balance sheet it could read.
 
-Both are Prospector features, free for everyone while BETA_FREE_ACCESS is on
-(resolve_effective_tier short-circuits). Below Prospector the payload keeps
-its shape and the frontend renders what survived beside an unlock banner:
-everyone's name, title and group, with the first FREE_PREVIEW_COUNT people
-in full; the filings of the latest FREE_PREVIEW_COUNT periods with links;
-the balance-sheet date without its figures.
+Prospector features, free for everyone while BETA_FREE_ACCESS is on
+(resolve_effective_tier short-circuits). Below Prospector:
+  - Management keeps everyone's name, title and group, and the first
+    FREE_PREVIEW_COUNT people in full;
+  - Financial Statements keeps every filing (they are the company's own
+    public PDFs, and /api/financial-documents/ lists them anyway) and nulls
+    the balance-sheet figures, which are the platform's work.
 """
 
 import logging
 import re
 
 from django.core.cache import cache
-from django.db.models import F
+from django.db.models import F, Q
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from core.entitlements import FREE_PREVIEW_COUNT, meets_tier, resolve_effective_tier
-from core.models import Company, CompanyPerson, FinancialDocument, ManagementScrapeState
+from core.entitlements import FREE_PREVIEW_COUNT, meets_tier
+from core.models import Company, CompanyPerson, FinancialDocument
 
 logger = logging.getLogger(__name__)
 
 # Management first, then the board, as every team page orders them.
 GROUP_ORDER = {'management': 0, 'board': 1, 'technical': 2, 'advisor': 3}
 LOCKED_PERSON_FIELDS = ('credentials', 'biography', 'photo_url', 'linkedin_url')
+FIGURE_FIELDS = ('cash', 'working_capital', 'total_current_assets', 'total_current_liabilities')
 
 
 def _company_or_404(request, company_id):
@@ -45,21 +49,10 @@ def _company_or_404(request, company_id):
     qs = Company.objects.filter(pk=company_id, is_active=True, is_deleted=False)
     if not (request.user and request.user.is_superuser):
         qs = qs.filter(approval_status='approved')
-    company = qs.only('id', 'name', 'slug', 'ticker_symbol', 'exchange', 'website').first()
+    company = qs.only('id', 'name', 'website').first()
     if not company:
         return None, Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
     return company, None
-
-
-def _gate_meta(request, locked_count: int) -> dict:
-    entitled = meets_tier(request.user)
-    return {
-        'is_locked': not entitled,
-        'required_tier': 'prospector',
-        'preview_count': FREE_PREVIEW_COUNT,
-        'locked_count': 0 if entitled else locked_count,
-        'user_tier': resolve_effective_tier(request.user),
-    }
 
 
 @api_view(['GET'])
@@ -82,44 +75,47 @@ def company_management(request, company_id):
         'biography': p.biography,
         'photo_url': p.photo_url,
         'linkedin_url': p.linkedin_url,
-        'source_url': p.source_url,
         'is_locked': False,
     } for p in rows]
     people.sort(key=lambda p: GROUP_ORDER.get(p['group'], 9))
 
-    meta = _gate_meta(request, max(0, len(people) - FREE_PREVIEW_COUNT))
-    if meta['is_locked']:
+    locked = not meets_tier(request.user)
+    if locked:
         for person in people[FREE_PREVIEW_COUNT:]:
             for field in LOCKED_PERSON_FIELDS:
                 person[field] = None
             person['is_locked'] = True
 
-    state = ManagementScrapeState.objects.filter(company=company).first()
+    # When the cards were last confirmed against the site: the newest
+    # last_seen_at among them (a read that failed confirms nothing). Its
+    # Eastern date is sent too, to compare with release dates, which are
+    # Eastern dates.
+    checked = max((p.last_seen_at for p in rows), default=None)
     return Response({
-        'company': {'id': company.id, 'name': company.name, 'slug': company.slug,
-                    'website': company.website},
+        'company': {'name': company.name, 'website': company.website},
         'people': people,
-        'last_checked': state.last_crawl_at if state else None,
-        'source_urls': (state.team_urls if state else []) or [],
+        'last_checked': checked,
+        'last_checked_date': timezone.localdate(checked) if checked else None,
+        'source_urls': _source_urls(rows),
         # Public news, so outside the gate.
         'recent_changes': _recent_management_news(company.id),
-        **meta,
+        'is_locked': locked,
+        'locked_count': max(0, len(people) - FREE_PREVIEW_COUNT) if locked else 0,
     })
+
+
+def _source_urls(rows):
+    """The pages the displayed people were read from, in display order."""
+    seen = []
+    for p in rows:
+        if p.source_url and p.source_url not in seen:
+            seen.append(p.source_url)
+    return seen
 
 
 RECENT_CHANGES_DAYS = 180
 RECENT_CHANGES_LIMIT = 3
 RECENT_CHANGES_CACHE_S = 60 * 60
-# Postgres-side pre-filter: every stem is_management_news can match on, with
-# no \b (PostgreSQL reads it as a backspace). A superset, so the Python test
-# still decides; it only keeps a year of a busy issuer's releases off the wire.
-_CHANGE_STEMS = (r'(appoint|resign|step|retir|succes|departure|nomm|nomination|mission|name|elect|'
-                 r'welcom|hire|promot|join|strengthen|add|expand|bolster|change|transition|renewal)')
-# French appointment wording ('nommé' and 'nommée' included: é is a word
-# character, so \bnomme\b alone never matched them).
-_FRENCH_APPOINTMENT = re.compile(
-    r"\b(?:nomm[eé]e?s?|au\s+poste\s+de|d[ée]mission(?:ne)?|conseil\s+d['’]administration)\b",
-    re.IGNORECASE)
 
 
 def _recent_management_news(company_id):
@@ -133,12 +129,9 @@ def _recent_management_news(company_id):
     """
     from datetime import timedelta
 
-    from django.db.models import Q
-    from django.utils import timezone
-
     from core.models import NewsRelease
     from core.reports.scoring import looks_french
-    from core.tasks_management import is_management_news
+    from core.tasks_management import CHANGE_STEMS_SQL, is_management_news
 
     newest_id = (NewsRelease.objects.filter(company_id=company_id)
                  .order_by('-id').values_list('id', flat=True).first())
@@ -151,16 +144,17 @@ def _recent_management_news(company_id):
 
     since = timezone.localdate() - timedelta(days=RECENT_CHANGES_DAYS)
     rows = (NewsRelease.objects.filter(company_id=company_id, release_date__gte=since)
-            .filter(Q(release_type='management') | Q(title__iregex=_CHANGE_STEMS))
-            .only('id', 'title', 'release_type', 'release_date', 'url')
+            .filter(Q(release_type='management') | Q(title__iregex=CHANGE_STEMS_SQL))
+            .only('id', 'title', 'release_type', 'release_type_source', 'release_date', 'url')
             .order_by('-release_date', '-id')[:300])
+
     def french(title):
         # looks_french needs two function words plus an accent, and an
         # appointment title has one: "Midland nomme ... au poste de
         # Vice-Président Exploration".
         return looks_french(title) or bool(_FRENCH_APPOINTMENT.search(title or ''))
 
-    matches = [r for r in rows if is_management_news(r.title, r.release_type)]
+    matches = [r for r in rows if is_management_news(r.title, r.release_type, r.release_type_source)]
     english_days = {r.release_date for r in matches if not french(r.title)}
     one_day = timedelta(days=1)
     # Only a French copy with an English management release within a day of
@@ -172,6 +166,13 @@ def _recent_management_news(company_id):
               for r in picked[:RECENT_CHANGES_LIMIT]]
     cache.set(key, result, RECENT_CHANGES_CACHE_S)
     return result
+
+
+# French appointment wording ('nommé' and 'nommée' included: é is a word
+# character, so \bnomme\b alone never matched them).
+_FRENCH_APPOINTMENT = re.compile(
+    r"\b(?:nomm[eé]e?s?|au\s+poste\s+de|d[ée]mission(?:ne)?|conseil\s+d['’]administration)\b",
+    re.IGNORECASE)
 
 
 def _latest_balance_sheet(company_id):
@@ -198,21 +199,65 @@ def _latest_balance_sheet(company_id):
             except Exception:
                 logger.exception('Balance-sheet figures failed for financial document %s', fd.id)
                 m = {}
-            figures = {k: m.get(k) for k in ('cash', 'working_capital', 'total_current_assets',
-                                             'total_current_liabilities', 'currency')}
+            figures = {k: m.get(k) for k in FIGURE_FIELDS + ('currency',)}
             cache.set(key, figures, 60 * 60 * 24)
         if figures.get('cash') is None and figures.get('working_capital') is None:
             continue
         return {
-            'filing_id': fd.id,
             'period_end': fd.period_end,
             'period_label': fd.period_label,
-            'doc_kind': fd.doc_kind,
             'doc_kind_label': fd.get_doc_kind_display(),
             'source_url': fd.source_url,
             **figures,
         }
     return None
+
+
+def _quarter_rank(f) -> int:
+    """Within a fiscal year, the annual filing last-in-time first."""
+    if f['is_annual']:
+        return 4
+    return f['fiscal_quarter'] or 0
+
+
+def _period_keys(filings):
+    """
+    One key per real period, shared by the statement and its MD&A:
+      - the period end, when known (Heliostar's two "Q3 2025"s, Dec 31, 2024
+        and Sep 30, 2025 after its year-end change, stay two periods);
+      - an undated row takes the end of the dated rows with its fiscal year
+        and quarter when there is exactly one;
+      - else its fiscal year and quarter; else its label.
+    A display name per key: the most specific label among its rows (an MD&A
+    whose quarter is unresolved is labelled with the bare year).
+    """
+    ends_by_fq = {}
+    for f in filings:
+        if f['period_end'] and f['fiscal_year']:
+            ends_by_fq.setdefault((f['fiscal_year'], _quarter_rank(f)), set()).add(f['period_end'])
+    for f in filings:
+        if f['period_end']:
+            f['period_key'] = f"end:{f['period_end']}"
+            continue
+        fq = (f['fiscal_year'], _quarter_rank(f))
+        ends = ends_by_fq.get(fq, set())
+        if len(ends) == 1:
+            f['period_key'] = f"end:{next(iter(ends))}"
+        elif f['fiscal_year']:
+            f['period_key'] = f"fq:{fq[0]}:{fq[1]}"
+        else:
+            f['period_key'] = f"label:{f['period_label']}"
+    names = {}
+    for f in filings:
+        current = names.get(f['period_key'])
+        specific = 2 if f['is_annual'] or f['fiscal_quarter'] else 1 if f['fiscal_year'] else 0
+        if current is None or specific > current[0]:
+            names[f['period_key']] = (specific, f)
+    for f in filings:
+        best = names[f['period_key']][1]
+        f['period_name'] = (f"Annual · FY{best['fiscal_year']}" if best['is_annual'] and best['fiscal_year']
+                            else 'Undated' if best['period_label'] == 'unknown period'
+                            else best['period_label'])
 
 
 @api_view(['GET'])
@@ -222,11 +267,8 @@ def company_financial_statements(request, company_id):
     if missing:
         return missing
 
-    rows = (FinancialDocument.public_filings(company.id)
-            .only('id', 'doc_kind', 'fiscal_year', 'fiscal_quarter', 'period_end',
-                  'includes_mda', 'source_url', 'status')
-            .order_by(F('period_end').desc(nulls_last=True), F('fiscal_year').desc(nulls_last=True),
-                      F('fiscal_quarter').desc(nulls_last=True), 'doc_kind', 'id'))
+    rows = FinancialDocument.public_filings(company.id).only(
+        'id', 'doc_kind', 'fiscal_year', 'fiscal_quarter', 'period_end', 'includes_mda', 'source_url')
     labels = dict(FinancialDocument.DOC_KIND_CHOICES)
     filings = [{
         'id': fd.id,
@@ -239,51 +281,25 @@ def company_financial_statements(request, company_id):
         'is_annual': fd.is_annual,
         'includes_mda': fd.includes_mda,
         'source_url': fd.source_url,
-        'is_locked': False,
     } for fd in rows]
+    _period_keys(filings)
+    # Newest first by fiscal year and quarter, then period end: an undated
+    # newest quarter sorts with its year, not after every dated row.
+    filings.sort(key=lambda f: (-(f['fiscal_year'] or (f['period_end'].year if f['period_end'] else 0)),
+                                -_quarter_rank(f),
+                                -(f['period_end'].toordinal() if f['period_end'] else 0),
+                                f['doc_kind'], f['id']))
+    for f in filings:
+        del f['fiscal_quarter']
 
     latest = _latest_balance_sheet(company.id)
-
-    # One period per label, unless the label carries two different period
-    # ends: after a year-end change Heliostar's "Q3 2025" is both Dec 31, 2024
-    # and Sep 30, 2025. A statement dated and its MD&A undated (no learned
-    # year-end yet) stay one period. The panel groups by this key and the gate
-    # counts by it, so the two cannot disagree.
-    ends_by_label = {}
-    for f in filings:
-        if f['period_end']:
-            ends_by_label.setdefault(f['period_label'], set()).add(f['period_end'])
-    for f in filings:
-        split = len(ends_by_label.get(f['period_label'], ())) > 1
-        f['period_key'] = f"{f['period_label']}|{f['period_end'] if split and f['period_end'] else ''}"
-
-    # The gate counts periods, not rows: a quarter is a statement plus an MD&A.
-    periods = []
-    for f in filings:
-        if f['period_key'] not in periods:
-            periods.append(f['period_key'])
-    free_periods = set(periods[:FREE_PREVIEW_COUNT])
-    locked_rows = [f for f in filings if f['period_key'] not in free_periods]
-    meta = _gate_meta(request, len(locked_rows))
-    if meta['is_locked']:
-        for f in locked_rows:
-            f['source_url'] = None
-            f['is_locked'] = True
-        if latest:
-            for k in ('cash', 'working_capital', 'total_current_assets', 'total_current_liabilities'):
-                latest[k] = None
-            # The strip's link is the filing's PDF: withheld unless that
-            # filing is one of the free periods' (the newest processed
-            # statement can be older than they are).
-            free_ids = {f['id'] for f in filings if not f['is_locked']}
-            if latest['filing_id'] not in free_ids:
-                latest['source_url'] = None
-                latest['filing_id'] = None
+    locked = not meets_tier(request.user)
+    if locked and latest:
+        for k in FIGURE_FIELDS:
+            latest[k] = None
 
     return Response({
-        'company': {'id': company.id, 'name': company.name, 'slug': company.slug,
-                    'website': company.website},
         'filings': filings,
         'latest_balance_sheet': latest,
-        **meta,
+        'is_locked': locked,
     })

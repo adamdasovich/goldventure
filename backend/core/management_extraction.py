@@ -14,11 +14,12 @@ it:
   - a photo must be one of the page's own images and a LinkedIn link one of
     its own profile links, or they are dropped.
 
-Saving matches people to existing rows by a folded name. People no longer on
-the site are marked is_current=False, never deleted: insider_conviction reads
-CompanyPerson for CEO / CFO names. A read that finds far fewer people than
-the last one retires nobody, since a redesign that hides half the team from
-discovery looks exactly like that.
+Saving matches people to existing rows by a folded name. A person is retired
+(is_current=False, never deleted: insider_conviction reads CompanyPerson for
+CEO / CFO names) only on evidence: the page they were listed on was read and
+they were not on it, or no read has seen them for STALE_DAYS. A page that
+failed to load retires nobody. Where a read page lost more than half of its
+people, the change is held once and accepted on the next read that agrees.
 """
 
 from __future__ import annotations
@@ -26,8 +27,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import unicodedata
-from typing import Dict, List, Optional, Tuple
+from datetime import timedelta
+from typing import Dict, List, Tuple
 
 from django.conf import settings
 from django.db import transaction
@@ -41,9 +44,17 @@ EXTRACTION_MODEL = getattr(settings, 'MANAGEMENT_EXTRACTION_MODEL', 'claude-sonn
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 # List prices per million tokens, for the cost line in the run summary.
 PRICE_PER_MTOK = {'claude-sonnet-5-5': (2.0, 10.0)}
+# Measured over 12 companies on 2026-09-30, for dry-run estimates only: input
+# tokens per rendered character, prompt overhead, and output per input token.
+TOKENS_PER_CHAR = 0.27
+PROMPT_OVERHEAD_TOKENS = 900
+OUTPUT_PER_INPUT = 0.35
 
 MAX_PEOPLE = 60
 MAX_BIO_CHARS = 1500
+# Our own retries (the SDK's are off, see call_claude).
+API_ATTEMPTS = 3
+API_RETRY_SLEEP_S = (4, 12)
 
 GROUP_TO_ROLE = {
     'management': 'executive',
@@ -93,7 +104,14 @@ OUTPUT_SCHEMA = {
 
 
 class ManagementExtractionError(Exception):
-    pass
+    """deterministic: the same pages would fail the same way (cut off, a
+    decline, an unreadable answer), so the next visit need not ask again
+    unless the page text changed. usage: tokens billed for the failed call."""
+
+    def __init__(self, message: str, usage: Dict = None, deterministic: bool = False):
+        super().__init__(message)
+        self.usage = usage
+        self.deterministic = deterministic
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +127,18 @@ def build_prompt(company_name: str, website: str, pages) -> str:
     return '\n'.join(parts)
 
 
+def _soft_time_limit_in(exc: BaseException):
+    """The Celery soft time limit, when it is what the SDK wrapped."""
+    from celery.exceptions import SoftTimeLimitExceeded
+    seen = 0
+    while exc is not None and seen < 5:
+        if isinstance(exc, SoftTimeLimitExceeded):
+            return exc
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+    return None
+
+
 def call_claude(company_name: str, website: str, pages) -> Tuple[List[Dict], Dict]:
     """Ask Claude for the people. Returns (raw people, usage)."""
     import anthropic
@@ -117,31 +147,45 @@ def call_claude(company_name: str, website: str, pages) -> Tuple[List[Dict], Dic
     client = get_claude_client()
     if client is None:
         raise ManagementExtractionError('ANTHROPIC_API_KEY is not configured')
+    # The SDK retries by catching Exception, which swallows Celery's
+    # SoftTimeLimitExceeded and re-sends (and re-bills) past the task's soft
+    # limit. Retries are done here instead, and the limit is re-raised.
+    client = client.with_options(max_retries=0)
 
-    try:
-        # The installed SDK predates output_config and fallbacks, so both go
-        # through extra_body; the wire format is what the API documents.
-        response = client.beta.messages.create(
-            model=EXTRACTION_MODEL,
-            max_tokens=16000,
-            system=SYSTEM_PROMPT,
-            messages=[{'role': 'user', 'content': build_prompt(company_name, website, pages)}],
-            betas=[FALLBACK_BETA],
-            extra_body={
-                'fallbacks': 'default',
-                'output_config': {
-                    'effort': 'low',
-                    'format': {'type': 'json_schema', 'schema': OUTPUT_SCHEMA},
+    response = None
+    for attempt in range(API_ATTEMPTS):
+        try:
+            # The installed SDK predates output_config and fallbacks, so both
+            # go through extra_body; the wire format is what the API documents.
+            response = client.beta.messages.create(
+                model=EXTRACTION_MODEL,
+                max_tokens=16000,
+                system=SYSTEM_PROMPT,
+                messages=[{'role': 'user', 'content': build_prompt(company_name, website, pages)}],
+                betas=[FALLBACK_BETA],
+                extra_body={
+                    'fallbacks': 'default',
+                    'output_config': {
+                        'effort': 'low',
+                        'format': {'type': 'json_schema', 'schema': OUTPUT_SCHEMA},
+                    },
                 },
-            },
-            timeout=240,
-        )
-    except anthropic.RateLimitError as exc:
-        raise ManagementExtractionError('Claude rate limit') from exc
-    except anthropic.APIStatusError as exc:
-        raise ManagementExtractionError(f'Claude API error {exc.status_code}: {exc.message}') from exc
-    except anthropic.APIConnectionError as exc:
-        raise ManagementExtractionError('Could not reach the Claude API') from exc
+                timeout=240,
+            )
+            break
+        except (anthropic.RateLimitError, anthropic.InternalServerError, anthropic.APIConnectionError) as exc:
+            limit = _soft_time_limit_in(exc)
+            if limit is not None:
+                raise limit
+            if attempt + 1 >= API_ATTEMPTS:
+                if isinstance(exc, anthropic.RateLimitError):
+                    raise ManagementExtractionError('Claude rate limit') from exc
+                if isinstance(exc, anthropic.APIConnectionError):
+                    raise ManagementExtractionError('Could not reach the Claude API') from exc
+                raise ManagementExtractionError(f'Claude API error {exc.status_code}') from exc
+            time.sleep(API_RETRY_SLEEP_S[min(attempt, len(API_RETRY_SLEEP_S) - 1)])
+        except anthropic.APIStatusError as exc:
+            raise ManagementExtractionError(f'Claude API error {exc.status_code}: {exc.message}') from exc
 
     usage = {
         'model': getattr(response, 'model', EXTRACTION_MODEL) or EXTRACTION_MODEL,
@@ -149,17 +193,18 @@ def call_claude(company_name: str, website: str, pages) -> Tuple[List[Dict], Dic
         'output_tokens': getattr(response.usage, 'output_tokens', 0) or 0,
     }
     if response.stop_reason == 'refusal':
-        raise ManagementExtractionError('Claude declined to read these pages')
+        raise ManagementExtractionError('Claude declined to read these pages', usage, deterministic=True)
     if response.stop_reason == 'max_tokens':
-        raise ManagementExtractionError('The answer was cut off at max_tokens')
+        raise ManagementExtractionError('The answer was cut off at max_tokens', usage, deterministic=True)
     text = ''.join(getattr(b, 'text', '') for b in response.content if getattr(b, 'type', '') == 'text')
     try:
         data = json.loads(text)
     except ValueError as exc:
-        raise ManagementExtractionError(f'Unreadable answer (stop_reason={response.stop_reason})') from exc
+        raise ManagementExtractionError(f'Unreadable answer (stop_reason={response.stop_reason})',
+                                        usage, deterministic=True) from exc
     people = data.get('people') if isinstance(data, dict) else None
     if not isinstance(people, list):
-        raise ManagementExtractionError('The answer has no people list')
+        raise ManagementExtractionError('The answer has no people list', usage, deterministic=True)
     return people, usage
 
 
@@ -168,15 +213,26 @@ def estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> floa
     return round(input_tokens * price_in / 1e6 + output_tokens * price_out / 1e6, 4)
 
 
+def estimate_usage(pages) -> Dict:
+    """What a call on these pages would cost, without making it (dry runs)."""
+    chars = sum(len(p.text) for p in pages)
+    input_tokens = int(chars * TOKENS_PER_CHAR) + PROMPT_OVERHEAD_TOKENS
+    output_tokens = int(input_tokens * OUTPUT_PER_INPUT)
+    return {'model': EXTRACTION_MODEL, 'input_tokens': input_tokens, 'output_tokens': output_tokens,
+            'estimated': True}
+
+
 # ---------------------------------------------------------------------------
 # checks
 # ---------------------------------------------------------------------------
 
 def _fold(text: str) -> str:
-    """Accents off, lowercase, every run of non-alphanumerics one space."""
+    """Accents off, lowercase, every run of non-letters/digits one space.
+    Letters of any script survive: a Chinese or Cyrillic name folds to
+    itself, not to ''."""
     text = unicodedata.normalize('NFKD', text or '')
     text = ''.join(c for c in text if not unicodedata.combining(c))
-    return re.sub(r'[^a-z0-9]+', ' ', text.lower()).strip()
+    return ' '.join(re.sub(r'[\W_]+', ' ', text.lower()).split())
 
 
 def name_key(name: str) -> str:
@@ -184,16 +240,28 @@ def name_key(name: str) -> str:
 
 
 # Words that are in no one's name but are in every headline and nav label the
-# old scraper stored as one.
+# old scraper stored as one. Real surnames (Read, More, Senior) are not here.
 _NOT_NAME_WORDS = {
     'announces', 'appoints', 'appointed', 'appointment', 'team', 'management', 'board',
-    'directors', 'director', 'corporate', 'read', 'bio', 'more', 'about', 'contact',
-    'news', 'update', 'project', 'projects', 'advisors', 'advisory', 'company',
-    'officers', 'senior', 'vice', 'president', 'chief', 'officer', 'executive', 'ceo',
-    'cfo', 'resources', 'mining', 'corp', 'inc', 'ltd', 'limited', 'exploration',
-    'metals', 'minerals', 'view', 'profile', 'units', 'assets', 'america', 'our',
+    'directors', 'corporate', 'bio', 'about', 'contact', 'news', 'update', 'project',
+    'projects', 'advisors', 'advisory', 'company', 'officers', 'resources', 'mining', 'corp',
+    'inc', 'ltd', 'limited', 'exploration', 'metals', 'minerals', 'profile', 'units',
+    'assets', 'america', 'our',
 }
-_HONORIFIC = re.compile(r'^(?:mr|mrs|ms|miss|dr|prof|sir|hon)\.?\s+', re.IGNORECASE)
+# Title words: a "name" made of nothing else is a cut-off title ("Senior
+# Vice", "Chief Executive").
+_TITLE_WORDS = {
+    'senior', 'vice', 'president', 'chief', 'officer', 'executive', 'ceo', 'cfo', 'coo',
+    'director', 'chair', 'chairman', 'chairwoman', 'secretary', 'manager', 'general',
+    'financial', 'operating', 'technical', 'independent', 'lead', 'and', 'of', 'the',
+}
+# Interface phrases, not names.
+_UI_PHRASES = {'read more', 'learn more', 'view bio', 'read bio', 'full bio', 'show more',
+               'view profile', 'see more', 'more info'}
+# Honorifics only: 'Hon' with no period is a given name (Hon Kwok Lee).
+_HONORIFIC = re.compile(r'^(?:(?:mr|mrs|ms|miss|dr|prof|sir)\.?|hon\.|the\s+hon(?:ourable|orable)?\.?)\s+',
+                        re.IGNORECASE)
+MAX_NAME_WORDS = 8
 
 
 def clean_name(raw: str) -> str:
@@ -237,14 +305,28 @@ def clean_credentials(raw: str) -> str:
 
 def plausible_name(name: str) -> bool:
     words = name.split()
-    if not 2 <= len(words) <= 6 or len(name) > 80:
+    if not 2 <= len(words) <= MAX_NAME_WORDS or len(name) > 100:
         return False
     if re.search(r'\d|@|https?:|[|<>{}\[\]]', name):
         return False
-    folded = set(_fold(name).split())
-    if folded & _NOT_NAME_WORDS:
+    key = _fold(name)
+    if len(key.replace(' ', '')) < 2 or key in _UI_PHRASES:
+        return False
+    folded = set(key.split())
+    if folded & _NOT_NAME_WORDS or folded <= _TITLE_WORDS:
         return False
     return all(re.search(r'[^\W\d_]', w) for w in words)
+
+
+def _on_page(name: str, folded_pages: str) -> bool:
+    """The name is on the page as written, or surname-first ('SMITH, John'
+    in a board table)."""
+    words = name_key(name).split()
+    if not words:
+        return False
+    if ' '.join(words) in folded_pages:
+        return True
+    return len(words) >= 2 and ' '.join(words[-1:] + words[:-1]) in folded_pages
 
 
 def _match_url(url: str, allowed: set) -> str:
@@ -279,6 +361,24 @@ def _grounded_bio(bio: str, folded_pages: str) -> str:
     return bio
 
 
+# An officer's title: kept over a longer board or technical-page title when
+# the same person is listed twice ('President & CEO' over 'Non-Independent
+# Director'), since it is the one that says what they run.
+_OFFICER_TITLE = re.compile(
+    r'\b(?:ceo|cfo|coo|cto|c\.e\.o|c\.f\.o|chief|president|vice[\s-]+president|vp|'
+    r'corporate\s+secretary|treasurer|general\s+manager|pr[ée]sidente?|chef\s+de\s+la\s+direction)\b',
+    re.IGNORECASE,
+)
+
+
+def _better_title(current: str, candidate: str) -> str:
+    cur_officer = bool(_OFFICER_TITLE.search(current or ''))
+    new_officer = bool(_OFFICER_TITLE.search(candidate or ''))
+    if cur_officer != new_officer:
+        return current if cur_officer else candidate
+    return candidate if len(candidate or '') > len(current or '') else current
+
+
 def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
     """
     Keep what the pages support, merge duplicates. Returns (people, dropped),
@@ -299,7 +399,7 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
         if not name or not plausible_name(name):
             dropped.append(f'{name!r}: not a name')
             continue
-        if key not in folded_pages:
+        if not _on_page(name, folded_pages):
             dropped.append(f'{name!r}: not on the page')
             continue
         group = raw.get('group') if raw.get('group') in GROUP_TO_ROLE else 'management'
@@ -327,9 +427,9 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
         # Listed twice (a management page and a board page): one person.
         if existing['group'] != 'management' and person['group'] == 'management':
             existing['group'] = 'management'
+            existing['source_url'] = person['source_url']
         existing['is_director'] = existing['is_director'] or person['is_director']
-        if len(person['title']) > len(existing['title']):
-            existing['title'] = person['title']
+        existing['title'] = _better_title(existing['title'], person['title'])
         if len(person['biography']) > len(existing['biography']):
             existing['biography'] = person['biography']
         for f in ('credentials', 'photo_url', 'linkedin_url'):
@@ -342,29 +442,39 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
 # saving
 # ---------------------------------------------------------------------------
 
-# A read finding fewer than this share of the people currently shown retires
-# nobody, when at least SUSPICIOUS_MIN_PREVIOUS were shown. Held once only:
-# the next read of the same page text confirms the smaller team
-# (refresh_company passes allow_drop), since a team that really halved
-# would otherwise be held, and re-read with Claude, forever.
+# A read page that lost more than this share of its people, when at least
+# SUSPICIOUS_MIN_PREVIOUS were listed on it, retires nobody from it the first
+# time (held); the next read that agrees confirms (refresh_company passes
+# allow_drop). A page that failed to load never retires anyone.
 SUSPICIOUS_SHARE = 0.5
 SUSPICIOUS_MIN_PREVIOUS = 4
+# A verified person whose page has not been read (moved, renamed, or failing)
+# is retired once no read has seen them for this long.
+STALE_DAYS = 75
 
 
-def is_suspicious_drop(previous: int, found: int) -> bool:
-    return previous >= SUSPICIOUS_MIN_PREVIOUS and found < previous * SUSPICIOUS_SHARE
+def is_suspicious_drop(previous: int, gone: int) -> bool:
+    return previous >= SUSPICIOUS_MIN_PREVIOUS and gone > previous * SUSPICIOUS_SHARE
 
 
-def apply_people(company, people: List[Dict], seen_at=None, allow_drop: bool = False) -> Dict:
+def apply_people(company, people: List[Dict], seen_at=None, pages_read=None,
+                 allow_drop: bool = False) -> Dict:
     """
     Write `people` (from clean_people) as the company's current team.
-    Returns counts: created, updated, retired, held (True when a suspicious
-    drop kept the previous team current) and first_read. allow_drop: the
-    drop was held before and the page has not changed since; accept it.
+
+    pages_read: page_keys of the pages this read covered. A verified person
+    not found is retired only when their own page is among them (or they are
+    STALE_DAYS unseen); None retires every verified person not found.
+    allow_drop: a hold on the previous read is confirmed; retire anyway.
+
+    Returns counts: created, updated, retired, held, first_read.
     """
+    from mcp_servers.management_scraper import page_key
+
     from .models import CompanyPerson
 
     seen_at = seen_at or timezone.now()
+    stale_before = seen_at - timedelta(days=STALE_DAYS)
     # first_read: no verified team to compare with, so every person counts as
     # created and the counts say nothing about a change.
     stats = {'created': 0, 'updated': 0, 'retired': 0, 'held': False, 'first_read': False}
@@ -374,8 +484,8 @@ def apply_people(company, people: List[Dict], seen_at=None, allow_drop: bool = F
         by_key: Dict[str, CompanyPerson] = {}
         for row in sorted(existing, key=lambda r: r.last_seen_at is not None):
             by_key[name_key(row.full_name)] = row
-        previous_shown = sum(1 for r in existing if r.is_current and r.last_seen_at)
-        stats['first_read'] = previous_shown == 0
+        shown = [r for r in existing if r.is_current and r.last_seen_at]
+        stats['first_read'] = not shown
 
         matched = set()
         for position, person in enumerate(people):
@@ -395,20 +505,25 @@ def apply_people(company, people: List[Dict], seen_at=None, allow_drop: bool = F
             row.display_order = position
             row.is_current = True
             row.last_seen_at = seen_at
-            row.last_verified_at = seen_at
-            row.extraction_confidence = 1.0
             row.save()
             matched.add(row.pk)
             stats['created' if created else 'updated'] += 1
 
-        stale = [r for r in existing if r.pk not in matched and r.is_current]
-        if not allow_drop and is_suspicious_drop(previous_shown, len(people)):
-            # Retire only the legacy rows; the verified team stays as it was.
-            stale = [r for r in stale if r.last_seen_at is None]
+        legacy = [r for r in existing if r.pk not in matched and r.is_current and r.last_seen_at is None]
+        missing = [r for r in shown if r.pk not in matched]
+        if pages_read is None:
+            on_read_pages, stale = missing, []
+        else:
+            on_read_pages = [r for r in missing if page_key(r.source_url) in pages_read]
+            stale = [r for r in missing if r not in on_read_pages and r.last_seen_at < stale_before]
+        listed_on_read = sum(1 for r in shown if pages_read is None or page_key(r.source_url) in pages_read)
+        if not allow_drop and is_suspicious_drop(listed_on_read, len(on_read_pages)):
+            on_read_pages = []
             stats['held'] = True
-        if stale:
-            CompanyPerson.objects.filter(pk__in=[r.pk for r in stale]).update(is_current=False)
-            stats['retired'] = sum(1 for r in stale if r.last_seen_at is not None)
+        retire = legacy + on_read_pages + stale
+        if retire:
+            CompanyPerson.objects.filter(pk__in=[r.pk for r in retire]).update(is_current=False)
+            stats['retired'] = len(on_read_pages) + len(stale)
     return stats
 
 

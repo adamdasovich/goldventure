@@ -384,14 +384,23 @@ gives nothing).
 
 Which rows a reader sees is `FinancialDocument.public_filings()`: everything
 but `rejected`, and `archived` only when the reason still describes a real
-filing (`PUBLIC_ARCHIVE_PREFIXES`: older than the backfill window, or a
-catalogue-only kind such as the AIF). Parser non-filings, French twins and
-duplicate addresses stay hidden. The same queryset gives the company detail
-payload its `financial_filings_count`; at 0 the tab is not shown.
+filing (`PUBLIC_ARCHIVE_PREFIXES`: older than the backfill window, a
+catalogue-only kind such as the AIF, or a download URL too long for a GPU job)
+**and** the row scores at the queue threshold and is not a French copy.
+`archive_reason()` returns the first rule that matches, so an old row reads
+'period ended before…' whatever it scored; the score bar keeps old non-filings
+out. The same queryset gives the company detail payload `has_financial_filings`;
+false hides the tab.
 
-Prospector feature, free while `BETA_FREE_ACCESS` is on. Below that tier the
-latest three periods keep their links, older rows lose `source_url`, and the
-balance-sheet figures are nulled (the date stays).
+Rows are grouped into periods by period end when known (a statement and its
+MD&A share one even if only one is dated or its quarter is unresolved; a
+year-end change keeps two "Q3 2025"s apart), labelled with the most specific
+label among them, and sorted newest first by fiscal year, quarter, period end.
+
+Prospector feature, free while `BETA_FREE_ACCESS` is on. **Only the
+balance-sheet figures are gated**; every filing keeps its link at every tier
+(they are the company's own public PDFs, and the AllowAny
+`/api/financial-documents/` above lists them anyway).
 
 ### Assistant tools
 
