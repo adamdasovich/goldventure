@@ -54,12 +54,22 @@ before choosing companies, every nightly run sweeps the last 14 days of
 
 - `release_type == 'management'` (the news classifier's "Management Change";
   100 releases across 79 companies in the 90 days to 2026-10-01), or
-- a title pairing an action (`appoints`, `resigns`, `steps down`, `retires`,
-  `names`, `elects`, `joins`, `strengthens`, French `nomme` ...) with a role
-  (`CEO`, `CFO`, `President`, `Chair`, `Director`, `Board`, `VP` ...), minus
-  ASX "Change of Director's Interest Notice" (share dealings). Over those 90
-  days this added 5 real changes the classifier had filed as corporate or
-  drill results ("AGM Results; Appoints New CFO and Director").
+- a title with an action NEAR a role (`CEO`, `CFO`, `President`, `Chair`,
+  `Director`, `Board`, `VP` ...) in one clause; clauses split on `;` `:` `|`,
+  spaced dashes and ", says". Strong actions (`appoints`, `resigns`, `steps
+down`, `retires`, `succession`, French `nomme`/`démission`) take the role
+  within 8 words before or 10 after; weak ones (`names`, `elects`,
+  `welcomes`, `hires`, `promotes`) only after, within 9, and not across a
+  comma; `joins`/`strengthens`/`adds`/`expands` only within 3 ("Strengthens
+  Board"). Phrases count too ("Board Changes", "Leadership Transition",
+  "Change of CEO"). An AGM's "Election of Directors" counts only when the
+  title says something is new; ASX "Change of Director's Interest Notice"
+  (share dealings) never does. Over those 90 days this added 4 real changes
+  the classifier had filed as corporate or drill results ("AGM Results;
+  Appoints New CFO and Director") and no false ones; on its own it matches 85
+  of the classifier's 100. A code review's false positives ("Board Approves
+  Name Change", "Strengthens Balance Sheet; CEO Comments", "Joins Russell
+  Microcap Index, says President") are fixtures in `core/tests_management.py`.
 
 `is_management_news()` is the one test, shared with the tab's news line. A
 company whose newest matching release is newer than `trigger_release` gets
@@ -67,7 +77,11 @@ company whose newest matching release is newer than `trigger_release` gets
 the monthly queue) and `watch_until = release date + 14 days`. While watched,
 every read schedules the next one 2 days out instead of 30, because a site's
 team page usually changes days after the announcement. The watch ends when a
-read shows someone joining or leaving, or at `watch_until`. Unchanged reads
+read shows someone joining or leaving against a team already on record (a
+company's first verified read counts everyone as new, so it ends nothing), or
+at `watch_until`. The sweep writes only its own three columns and a read only
+the columns it owns, so neither overwrites the other or an admin's
+`team_url_override`. Unchanged reads
 cost a page load and no Claude call, so a watch costs one call (~$0.03) for
 the read that finds the change.
 
