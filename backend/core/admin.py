@@ -22,6 +22,7 @@ from .models import (
     CompanyAccessRequest,
     # Company Onboarding models
     CompanyPerson, CompanyDocument, CompanyNews, ScrapingJob, FailedCompanyDiscovery,
+    ManagementScrapeState,
     # Glossary
     GlossaryTerm, GlossaryTermSubmission,
     # Educational guides (assistant-readable copy of /guides/* pages)
@@ -855,12 +856,30 @@ class CompanyAccessRequestAdmin(admin.ModelAdmin):
 
 @admin.register(CompanyPerson)
 class CompanyPersonAdmin(admin.ModelAdmin):
-    """Admin interface for company people (scraped)"""
-    list_display = ['full_name', 'company', 'role_type', 'title', 'display_order', 'extracted_at']
+    """Admin interface for company people (scraped). Only rows with a
+    last_seen_at and is_current are on the Management tab."""
+    list_display = ['full_name', 'company', 'role_type', 'title', 'is_director', 'is_current',
+                    'last_seen_at', 'display_order']
     list_select_related = ['company']
-    list_filter = ['role_type', 'company', 'extracted_at']
+    list_filter = ['is_current', 'role_type', 'is_director', 'last_seen_at']
     search_fields = ['full_name', 'title', 'company__name']
-    readonly_fields = ['extracted_at']
+    readonly_fields = ['extracted_at', 'last_seen_at']
+    raw_id_fields = ['company']
+
+
+@admin.register(ManagementScrapeState)
+class ManagementScrapeStateAdmin(admin.ModelAdmin):
+    """Management-tab schedule per company (core/tasks_management.py). Set
+    team_url_override for a site whose team page the discovery misses, and
+    clear next_crawl_at to have it read on the next nightly run."""
+    list_display = ['company', 'status', 'people_found', 'last_crawl_at', 'next_crawl_at',
+                    'last_result']
+    list_select_related = ['company']
+    list_filter = ['status']
+    search_fields = ['company__name', 'last_result']
+    raw_id_fields = ['company']
+    readonly_fields = ['team_urls', 'content_hash', 'last_crawl_at', 'last_extracted_at',
+                       'consecutive_failures', 'model', 'input_tokens', 'output_tokens', 'updated_at']
 
 
 @admin.register(CompanyDocument)

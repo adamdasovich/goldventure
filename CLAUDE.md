@@ -348,6 +348,30 @@ renamed / graduated issuers — `/admin/insider-coverage` and
 
 ---
 
+## Management Tab (management / board from company websites)
+
+Profile tab listing each company's management team, board and advisors.
+Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
+
+- `mcp_servers/management_scraper.py` finds and renders the team pages;
+  `core/management_extraction.py` asks Claude Sonnet 5.5 for the people
+  (structured output, server-side refusal fallback) and keeps only what the
+  page text supports (name on the page, bio copied verbatim, photo/LinkedIn
+  among the page's own); `core/tasks_management.py` schedules it.
+- Rows live in `CompanyPerson`. **Only `last_seen_at IS NOT NULL AND
+is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
+  heuristic's rows are never displayed (half of them were headlines/nav text).
+  Departed people get `is_current=False`, never deleted (`insider_conviction`
+  reads titles).
+- Nightly 1:30 AM ET on `scrape`, 40 companies a run, each rechecked ~monthly;
+  unchanged page text = no Claude call. ~$0.03 a company measured.
+  Onboarding queues `scrape_company_management_task` (interactive) +60 s.
+- `manage.py scrape_management --status | --company X [--crawl-only] [--apply]
+| --all --apply`. Wrong/missing page: `team_url_override` on
+  `ManagementScrapeState` in admin.
+
+---
+
 ## Company Onboarding & Verification
 
 Single button click: scrape website → save to DB → scrape news → Claude-powered verification.
@@ -370,6 +394,7 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 | `tasks_financials.hunt_financial_documents_task`     | 4:05 AM ET (shares the GPU droplet) |
 | `tasks_financials.finalize_financial_documents_task` | Every 30 min                        |
 | `tasks_insiders.fetch_insider_filings_task`          | 9:30 PM ET (`default` queue)        |
+| `tasks_management.refresh_management_task`           | 1:30 AM ET (`scrape` queue)         |
 
 ### Celery Workers — three queues, one worker each
 

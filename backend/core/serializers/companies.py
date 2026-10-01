@@ -543,6 +543,9 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
     presentation_url = serializers.SerializerMethodField()
     fact_sheet_url = serializers.SerializerMethodField()
     technical_report_url = serializers.SerializerMethodField()
+    # Whether the profile shows its Management and Financial Statements tabs.
+    management_count = serializers.SerializerMethodField()
+    financial_filings_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Company
@@ -565,8 +568,17 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
             # Method fields
             'project_count', 'news_count',
             'presentation_url', 'fact_sheet_url', 'technical_report_url',
+            'management_count', 'financial_filings_count',
         ]
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score']
+
+    def get_management_count(self, obj):
+        from core.models import CompanyPerson
+        return CompanyPerson.displayed(obj.id).count()
+
+    def get_financial_filings_count(self, obj):
+        from core.models import FinancialDocument
+        return FinancialDocument.public_filings(obj.id).count()
 
     def get_project_count(self, obj):
         if hasattr(obj, '_project_count'):

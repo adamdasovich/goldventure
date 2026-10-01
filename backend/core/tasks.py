@@ -4731,3 +4731,5 @@ def import_guides_task(self):
 from . import tasks_financials  # noqa: E402,F401
 # Insider-activity pipeline (core/tasks_insiders.py), same arrangement.
 from . import tasks_insiders  # noqa: E402,F401
+# Management tab (core/tasks_management.py), same arrangement.
+from . import tasks_management  # noqa: E402,F401

@@ -167,6 +167,10 @@ from .insiders import (  # noqa: F401
     insider_activity_board,
     InsiderPipelineViewSet,
 )
+from .company_tabs import (  # noqa: F401
+    company_financial_statements,
+    company_management,
+)
 from .investor_tools import (  # noqa: F401
     grade_ranker,
     peer_comparison,

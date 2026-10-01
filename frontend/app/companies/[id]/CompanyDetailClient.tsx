@@ -37,6 +37,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import type { CompanyResource, CompanyAccessRequest } from "@/types/api";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import InsiderActivityPanel from "@/components/company/InsiderActivityPanel";
+import ManagementPanel from "@/components/company/ManagementPanel";
+import FinancialStatementsPanel from "@/components/company/FinancialStatementsPanel";
+import CompanyTabBar, {
+  type CompanyTab,
+} from "@/components/company/CompanyTabBar";
 import InsiderQuickStat from "@/components/company/InsiderQuickStat";
 import HeaderStat from "@/components/company/HeaderStat";
 import { stageLabel } from "@/lib/projectStages";
@@ -175,11 +180,28 @@ const TAB_IDS = [
   "events",
   "news",
   "financings",
+  "financials",
+  "management",
   "insiders",
   "resources",
   "forum",
 ] as const;
 type TabId = (typeof TAB_IDS)[number];
+
+// Money tabs together, then the people tabs. Financial Statements and
+// Management are left out for a company with nothing to show on them (most
+// have no catalogued filings yet), which also keeps the row short on a phone.
+const ALL_TABS: CompanyTab<TabId>[] = [
+  { id: "overview", label: "Overview" },
+  { id: "events", label: "Events" },
+  { id: "news", label: "News" },
+  { id: "financings", label: "Financings" },
+  { id: "financials", label: "Financial Statements" },
+  { id: "management", label: "Management" },
+  { id: "insiders", label: "Insiders" },
+  { id: "resources", label: "Resources" },
+  { id: "forum", label: "Community Forum", dot: true },
+];
 
 function readTabFromUrl(): TabId {
   if (typeof window === "undefined") return "overview";
@@ -1660,51 +1682,22 @@ export default function CompanyDetailClient({
           <section className="pt-6 pb-6 px-4 sm:px-6 lg:px-8">
             <div className="max-w-7xl mx-auto">
               {/* Tab navigation — sticky below the global nav so users can
-                  switch sections without scrolling back. Horizontally
-                  scrollable on narrow screens. */}
-              <div
-                role="tablist"
-                aria-label="Company sections"
-                className="sticky top-16 z-30 -mx-4 sm:mx-0 mb-8 flex gap-1 overflow-x-auto bg-slate-900/85 backdrop-blur supports-[backdrop-filter]:bg-slate-900/70 border-b border-slate-800 px-4 sm:px-0 sm:rounded-xl sm:border sm:border-slate-800 sm:bg-slate-900/60 sm:p-1"
-              >
-                {(
-                  [
-                    { id: "overview", label: "Overview" },
-                    { id: "events", label: "Events" },
-                    { id: "news", label: "News" },
-                    { id: "financings", label: "Financings" },
-                    { id: "insiders", label: "Insiders" },
-                    { id: "resources", label: "Resources" },
-                    { id: "forum", label: "Community Forum" },
-                  ] as { id: TabId; label: string }[]
-                ).map((tab) => {
-                  const isActive = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      role="tab"
-                      type="button"
-                      {...{ "aria-selected": isActive }}
-                      aria-controls={`tab-panel-${tab.id}`}
-                      id={`tab-${tab.id}`}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`whitespace-nowrap px-4 py-2.5 text-sm font-medium rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 ${
-                        isActive
-                          ? "bg-gold-500/15 text-gold-300 border border-gold-500/40"
-                          : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent"
-                      }`}
-                    >
-                      {tab.label}
-                      {tab.id === "forum" && (
-                        <span
-                          className="inline-block ml-2 w-2 h-2 rounded-full bg-green-400 motion-safe:animate-pulse align-middle"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                  switch sections without scrolling back. One scrolling row
+                  on every width (components/company/CompanyTabBar). A tab
+                  reached by deep link stays, even with nothing to show. */}
+              <CompanyTabBar
+                tabs={ALL_TABS.filter(
+                  (tab) =>
+                    tab.id === activeTab ||
+                    (tab.id !== "financials" && tab.id !== "management") ||
+                    (tab.id === "financials" &&
+                      (company.financial_filings_count ?? 0) > 0) ||
+                    (tab.id === "management" &&
+                      (company.management_count ?? 0) > 0),
+                )}
+                active={activeTab}
+                onSelect={(tab) => setActiveTab(tab)}
+              />
 
               {/* Speaking Events & Active Financing — Events tab. The Events
                   tab pairs upcoming speaker events with currently-open
@@ -3031,6 +3024,22 @@ export default function CompanyDetailClient({
                   Prospector gate applies (free during the beta). */}
               {activeTab === "insiders" && (
                 <InsiderActivityPanel
+                  companyId={companyId}
+                  companyName={company?.name || "this company"}
+                />
+              )}
+
+              {/* Financial Statements and Management: self-fetching panels
+                  under the same Prospector gate as Insiders (free in beta). */}
+              {activeTab === "financials" && (
+                <FinancialStatementsPanel
+                  companyId={companyId}
+                  companyName={company?.name || "this company"}
+                />
+              )}
+
+              {activeTab === "management" && (
+                <ManagementPanel
                   companyId={companyId}
                   companyName={company?.name || "this company"}
                 />

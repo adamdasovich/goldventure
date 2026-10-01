@@ -657,7 +657,21 @@ def _save_scraped_company_data(data: dict, source_url: str, update_existing: boo
     _set_presentation_url(company)
     _save_news(company, data.get('news', []))
     _save_projects(company, data.get('projects', []))
+    _queue_management_read(company)
     return company
+
+
+def _queue_management_read(company):
+    """Read the team pages for the Management tab a minute from now, once the
+    onboarding crawl is out of the way. A broker hiccup must not fail an
+    onboarding: the nightly run picks up any company never checked."""
+    if not company or not company.website:
+        return
+    try:
+        from core.tasks_management import scrape_company_management_task
+        scrape_company_management_task.apply_async(args=[company.id], countdown=60)
+    except Exception as e:
+        logger.warning(f"Could not queue the management read for company {company.id}: {e}")
 
 
 def _create_or_update_company(data: dict, source_url: str, update_existing: bool):
@@ -748,9 +762,19 @@ def _create_or_update_company(data: dict, source_url: str, update_existing: bool
 
 
 def _save_people(company, people_data: list):
-    """Save scraped people to database."""
+    """Save scraped people to database.
+
+    These rows are never displayed (the Management tab shows only what
+    core/tasks_management.py verified); their names still feed the project
+    guard in claude_validator. A name the extractor has verified is skipped,
+    so a re-onboard cannot write the heuristic's title or bio over it.
+    """
     from core.models import CompanyPerson
+    verified = set(CompanyPerson.objects.filter(company=company, last_seen_at__isnull=False)
+                   .values_list('full_name', flat=True))
     for i, person in enumerate(people_data):
+        if person.get('full_name', '')[:200] in verified:
+            continue
         CompanyPerson.objects.update_or_create(
             company=company,
             full_name=person.get('full_name', '')[:200],

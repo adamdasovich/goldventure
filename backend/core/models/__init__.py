@@ -59,6 +59,7 @@ from .insiders import (  # noqa: F401
     InsiderCoverageState,
     InsiderFetchRun,
 )
+from .management import ManagementScrapeState  # noqa: F401
 from .community import (  # noqa: F401
     InvestorCommunication,
     CompanyMetrics,

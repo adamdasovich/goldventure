@@ -1282,14 +1282,38 @@ class CompanyPerson(models.Model):
     full_name = models.CharField(max_length=200)
     role_type = models.CharField(max_length=30, choices=ROLE_TYPES)
     title = models.CharField(max_length=200, blank=True, help_text="Job title, e.g., 'CEO', 'VP Exploration'")
+    # Professional designations kept out of the name: 'P.Geo., MBA'.
+    credentials = models.CharField(max_length=100, blank=True, default='')
     biography = models.TextField(blank=True)
-    photo_url = models.URLField(blank=True)
+    # 1000 wide: CDN image URLs run well past the URLField default of 200,
+    # and truncating one leaves a broken image rather than no image.
+    photo_url = models.URLField(max_length=1000, blank=True)
     photo_file = models.ImageField(upload_to='company_people/', blank=True, null=True)
-    linkedin_url = models.URLField(blank=True)
+    linkedin_url = models.URLField(max_length=500, blank=True)
     email = models.EmailField(blank=True)
 
+    # Management tab (core/management_extraction.py, 2026-09-30). The rows the
+    # onboarding scraper wrote before then have last_seen_at NULL and are never
+    # displayed: a random 25 of them held 12 headlines, nav labels or
+    # half-names ("Yukon Metals Announces", "Senior Vice").
+    is_director = models.BooleanField(
+        default=False,
+        help_text="Sits on the board, executive directors included: a 'CEO & Director' "
+                  "is role_type executive with this set",
+    )
+    is_current = models.BooleanField(
+        default=True, db_index=True,
+        help_text='Listed on the company website at the last check. People who leave '
+                  'are kept with this cleared, not deleted',
+    )
+    last_seen_at = models.DateTimeField(
+        null=True, blank=True, db_index=True,
+        help_text='When the management extractor last found this person on the site; '
+                  'NULL on rows it has never verified',
+    )
+
     # Extraction metadata
-    source_url = models.URLField(blank=True, help_text="URL where this data was found")
+    source_url = models.URLField(max_length=1000, blank=True, help_text="URL where this data was found")
     extraction_confidence = models.FloatField(
         default=1.0,
         validators=[MinValueValidator(0.0), MaxValueValidator(1.0)],
@@ -1311,6 +1335,12 @@ class CompanyPerson(models.Model):
 
     def __str__(self):
         return f"{self.full_name} - {self.title} ({self.company.name})"
+
+    @classmethod
+    def displayed(cls, company_id):
+        """The people the Management tab shows: verified by the extractor and
+        still on the company's website."""
+        return cls.objects.filter(company_id=company_id, is_current=True, last_seen_at__isnull=False)
 
 
 

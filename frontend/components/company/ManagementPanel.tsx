@@ -1,0 +1,375 @@
+"use client";
+
+/**
+ * Management tab on the company profile: the management team, the board and
+ * any advisors, read off the company's own website by
+ * core/tasks_management.py and checked against the page text.
+ *
+ * Fetches /api/companies/<id>/management/ with the signed-in token so the
+ * Prospector gate applies (free during the beta). Below that tier everyone's
+ * name and title still show; bios, photos and LinkedIn links survive for the
+ * first few people only.
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
+import { useAuth } from "@/contexts/AuthContext";
+import {
+  fetchTabJson,
+  formatDay,
+  initials,
+  type CompanyManagement,
+  type CompanyPerson,
+} from "@/lib/companyTabs";
+
+interface Props {
+  companyId: string | number;
+  companyName: string;
+}
+
+const CHAIR = /\bchair/i;
+
+export default function ManagementPanel({ companyId, companyName }: Props) {
+  // Auth from context, not props: a request sent before AuthContext restores
+  // the token would draw the anonymous teaser for a signed-in user.
+  const { isLoading: authLoading, accessToken } = useAuth();
+  const [data, setData] = useState<CompanyManagement | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (authLoading) return;
+    const controller = new AbortController();
+    (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const payload = await fetchTabJson<CompanyManagement>(
+          `/companies/${companyId}/management/`,
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setData(payload);
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        setError("The management team could not be loaded right now.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [companyId, accessToken, authLoading]);
+
+  const sections = useMemo(() => {
+    const people = data?.people ?? [];
+    const management = people.filter((p) => p.group === "management");
+    // The board as a circular lists it: the chair, then the executive
+    // directors, then everyone else, each in the site's own order.
+    const board = people
+      .map((p, i) => ({ p, i }))
+      .filter(
+        ({ p }) =>
+          p.group === "board" || (p.group === "management" && p.is_director),
+      )
+      .sort((a, b) => {
+        const ca = CHAIR.test(a.p.title) ? 0 : 1;
+        const cb = CHAIR.test(b.p.title) ? 0 : 1;
+        return ca - cb || a.i - b.i;
+      })
+      .map(({ p }) => p);
+    return [
+      { key: "management", title: "Management team", people: management },
+      { key: "board", title: "Board of Directors", people: board },
+      {
+        key: "technical",
+        title: "Technical team",
+        people: people.filter((p) => p.group === "technical"),
+      },
+      {
+        key: "advisor",
+        title: "Advisors",
+        people: people.filter((p) => p.group === "advisor"),
+      },
+    ].filter((s) => s.people.length > 0);
+  }, [data]);
+
+  return (
+    <div
+      id="tab-panel-management"
+      role="tabpanel"
+      aria-labelledby="tab-management"
+      className="mb-12"
+    >
+      <div className="mb-6">
+        <h2 className="text-3xl font-bold text-gold-400 mb-2">Management</h2>
+        <p className="text-slate-400">
+          The people running {companyName} and the board overseeing them, as the
+          company lists them on its website.
+        </p>
+      </div>
+
+      {loading && (
+        <div
+          className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
+          aria-hidden="true"
+        >
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div
+              key={i}
+              className="h-32 rounded-xl border border-slate-800 bg-slate-900/50 motion-safe:animate-pulse"
+            />
+          ))}
+        </div>
+      )}
+      {error && !loading && (
+        <p className="text-red-300 py-8 text-center">{error}</p>
+      )}
+
+      {data && !loading && data.people.length === 0 && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-slate-400">
+          We have not read {companyName}&apos;s team page yet.
+          {data.company.website && (
+            <>
+              {" "}
+              It is usually under About or Corporate on{" "}
+              <a
+                href={data.company.website}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-gold-300 hover:text-gold-200 underline underline-offset-2"
+              >
+                the company&apos;s website
+              </a>
+              .
+            </>
+          )}
+        </div>
+      )}
+
+      {data && !loading && data.people.length > 0 && (
+        <>
+          {data.is_locked && data.locked_count > 0 && (
+            <InsiderUnlockBanner
+              heading={`Biographies, photos and LinkedIn profiles for ${data.locked_count} more ${
+                data.locked_count === 1 ? "person" : "people"
+              }`}
+              body="Read the background of every officer and director, for every company on the platform."
+            />
+          )}
+
+          {sections.map((section) => (
+            <section
+              key={section.key}
+              className="mb-10"
+              aria-labelledby={`mgmt-${section.key}`}
+            >
+              <h3
+                id={`mgmt-${section.key}`}
+                className="flex items-baseline gap-2 text-xl font-semibold text-white mb-4"
+              >
+                {section.title}
+                <span className="text-sm font-normal text-slate-500">
+                  {section.people.length}
+                </span>
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {section.people.map((person) => (
+                  <PersonCard
+                    key={`${section.key}-${person.id}`}
+                    person={person}
+                    // An executive director's bio is already on their
+                    // management card; the board card names them only.
+                    compact={
+                      section.key === "board" && person.group === "management"
+                    }
+                    showDirectorBadge={
+                      section.key === "management" && person.is_director
+                    }
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+
+          <SourceNote data={data} companyName={companyName} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Avatar({
+  person,
+  size,
+}: {
+  person: CompanyPerson;
+  size: "sm" | "lg";
+}) {
+  const [failed, setFailed] = useState(false);
+  const dims = size === "lg" ? "w-16 h-16 text-lg" : "w-11 h-11 text-sm";
+  if (person.photo_url && !failed) {
+    return (
+      // Company-hosted headshots: plain <img>, not next/image, so a site's
+      // image server answers directly and a dead link falls back to initials.
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={person.photo_url}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`${dims} shrink-0 rounded-full object-cover object-top bg-slate-800 ring-1 ring-slate-700`}
+      />
+    );
+  }
+  return (
+    <div
+      aria-hidden="true"
+      className={`${dims} shrink-0 rounded-full bg-gradient-to-br from-gold-500/25 to-copper-500/20 ring-1 ring-gold-500/30 flex items-center justify-center font-semibold text-gold-200`}
+    >
+      {initials(person.name)}
+    </div>
+  );
+}
+
+function PersonCard({
+  person,
+  compact,
+  showDirectorBadge,
+}: {
+  person: CompanyPerson;
+  compact: boolean;
+  showDirectorBadge: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const bio = compact ? "" : person.biography || "";
+  const long = bio.length > 260;
+
+  return (
+    <article className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 flex gap-4 min-w-0">
+      <Avatar person={person} size={compact ? "sm" : "lg"} />
+      <div className="min-w-0 flex-1">
+        <h4 className="font-semibold text-white leading-snug break-words">
+          {person.name}
+          {person.credentials && (
+            <span className="font-normal text-slate-500 text-sm">
+              , {person.credentials}
+            </span>
+          )}
+        </h4>
+        {person.title && (
+          <p className="text-sm text-gold-300 leading-snug mt-0.5 break-words">
+            {person.title}
+          </p>
+        )}
+        {showDirectorBadge && (
+          <span className="inline-block mt-1.5 rounded-full border border-slate-700 px-2 py-0.5 text-[11px] uppercase tracking-wide text-slate-400">
+            Also a director
+          </span>
+        )}
+
+        {bio && (
+          <div className="mt-2">
+            <p
+              id={`bio-${person.id}`}
+              className={`text-sm text-slate-300 leading-relaxed whitespace-pre-line ${
+                expanded || !long ? "" : "line-clamp-4"
+              }`}
+            >
+              {bio}
+            </p>
+            {long && (
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                aria-expanded={expanded}
+                aria-controls={`bio-${person.id}`}
+                className="mt-1 min-h-11 sm:min-h-0 text-sm text-gold-300 hover:text-gold-200 focus:outline-none focus-visible:underline"
+              >
+                {expanded ? "Show less" : "Read more"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {person.is_locked && (
+          <p className="mt-2 text-xs text-slate-500">
+            Biography and photo are part of Prospector.
+          </p>
+        )}
+
+        {person.linkedin_url && (
+          <a
+            href={person.linkedin_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex min-h-11 sm:min-h-0 items-center gap-1.5 text-sm text-slate-400 hover:text-slate-200"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="w-4 h-4 fill-current"
+            >
+              <path d="M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.06 2.06 0 1 1 0-4.13 2.06 2.06 0 0 1 0 4.13zM7.12 20.45H3.56V9h3.56v11.45zM22.22 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.73C24 .77 23.2 0 22.22 0z" />
+            </svg>
+            LinkedIn
+            <span className="sr-only">
+              {" "}
+              profile of {person.name} (opens in a new tab)
+            </span>
+          </a>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function SourceNote({
+  data,
+  companyName,
+}: {
+  data: CompanyManagement;
+  companyName: string;
+}) {
+  const pages = data.source_urls.length
+    ? data.source_urls
+    : [data.company.website].filter(Boolean);
+  return (
+    <p className="text-xs text-slate-500 border-t border-slate-800 pt-4">
+      From {companyName}&apos;s website
+      {pages.length > 0 && (
+        <>
+          {" ("}
+          {pages.map((url, i) => (
+            <span key={url}>
+              {i > 0 && ", "}
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-2 hover:text-slate-300 break-all"
+              >
+                {pageLabel(url)}
+              </a>
+            </span>
+          ))}
+          {")"}
+        </>
+      )}
+      {data.last_checked && <>, checked {formatDay(data.last_checked)}</>}.
+      Rechecked monthly.
+    </p>
+  );
+}
+
+/** "https://x.com/about-us/board-of-directors/" -> "board of directors". */
+function pageLabel(url: string): string {
+  try {
+    const parts = new URL(url).pathname.split("/").filter(Boolean);
+    const last = parts[parts.length - 1] || new URL(url).hostname;
+    return decodeURIComponent(last)
+      .replace(/[-_]+/g, " ")
+      .replace(/\.\w+$/, "");
+  } catch {
+    return url;
+  }
+}

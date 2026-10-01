@@ -372,6 +372,27 @@ POST /api/admin/financial-pipeline/hunt-state/   {"company_id": 42, "hunt_status
 `/admin/document-queue` has a **Financial filings** tab (source=`financial`)
 for cancelling a job before the GPU picks it up.
 
+### Company profile: Financial Statements tab (2026-09-30)
+
+`GET /api/companies/<id>/financial-statements/` (`core/views/company_tabs.py`)
+backs the profile tab (`frontend/components/company/FinancialStatementsPanel.tsx`):
+the filings newest period first, plus cash, working capital and current
+assets / liabilities from the newest processed statement whose balance sheet
+reads (`extract_statement_metrics`, the weekly report's parser; cached a day
+per document version, and the next two statements are tried when the newest
+gives nothing).
+
+Which rows a reader sees is `FinancialDocument.public_filings()`: everything
+but `rejected`, and `archived` only when the reason still describes a real
+filing (`PUBLIC_ARCHIVE_PREFIXES`: older than the backfill window, or a
+catalogue-only kind such as the AIF). Parser non-filings, French twins and
+duplicate addresses stay hidden. The same queryset gives the company detail
+payload its `financial_filings_count`; at 0 the tab is not shown.
+
+Prospector feature, free while `BETA_FREE_ACCESS` is on. Below that tier the
+latest three periods keep their links, older rows lose `source_url`, and the
+balance-sheet figures are nulled (the date stays).
+
 ### Assistant tools
 
 `reports_financials_list` and `reports_financials_search` on the NI 43-101

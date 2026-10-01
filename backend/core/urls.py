@@ -94,6 +94,11 @@ urlpatterns = [
     path('companies/<int:company_id>/stock-quote/', views.stock_quote, name='stock_quote'),
     # Insider activity: Prospector feature, teaser below that tier (free in beta).
     path('companies/<int:company_id>/insider-activity/', views.company_insider_activity, name='company_insider_activity'),
+    # Profile tabs, same gate: management/board off the company's website,
+    # and the financial filings the pipeline catalogued.
+    path('companies/<int:company_id>/management/', views.company_management, name='company_management'),
+    path('companies/<int:company_id>/financial-statements/', views.company_financial_statements,
+         name='company_financial_statements'),
     path('insiders/recent/', views.insider_activity_board, name='insider_activity_board'),
     # Insider profile pages (public, indexable): index, sitemap feed, one person.
     path('insiders/people/', views.insider_people_index, name='insider_people_index'),

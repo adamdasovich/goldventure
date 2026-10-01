@@ -12,6 +12,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 ## In progress
 
 - [>] financials -- watch `mem_available_min_mb` / `resource_waits_seconds` for a week of nightly runs before raising `MAX_COMPANIES_PER_RUN` above 30 <!-- 2026-09-27, week started 2026-09-23 -->
+- [>] frontend -- company profile Financial Statements + Management tabs: built and verified on 12 live sites (`docs/MANAGEMENT_DATA.md`); waiting on commit, deploy (migration 0098, celery restart, frontend rebuild) and the ~$13 first pass (`scrape_management --all --apply`) <!-- 2026-09-30 -->
 
 ## Waiting on someone else
 

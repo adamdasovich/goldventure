@@ -594,6 +594,9 @@ CELERY_TASK_ROUTES = {
     # Insider-activity fetch (core/tasks_insiders.py): ~200 small JSON
     # requests to TMX Money, no browser, so the default worker carries it.
     'core.tasks_insiders.fetch_insider_filings_task':          {'queue': 'default'},
+    # Management tab (core/tasks_management.py): a crawl4ai browser crawl of
+    # each company's team pages plus one Claude call when they changed.
+    'core.tasks_management.refresh_management_task':           {'queue': 'scrape'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from
@@ -601,6 +604,8 @@ CELERY_TASK_ROUTES = {
     'core.tasks.scrape_and_save_company_task':          {'queue': 'interactive'},
     'core.tasks.scrape_company_website_task':           {'queue': 'interactive'},
     'core.tasks.scrape_company_news_task':              {'queue': 'interactive'},
+    # Queued by onboarding a minute after the company is saved.
+    'core.tasks_management.scrape_company_management_task':    {'queue': 'interactive'},
 }
 
 # Celery Beat Schedule - Periodic Tasks
@@ -831,6 +836,15 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': crontab(hour=21, minute=30),  # 9:30 PM ET
     },
 
+    # Management and board members for the profile's Management tab. Each
+    # company comes due about monthly (MANAGEMENT_PIPELINE below); a site
+    # whose team page text is unchanged costs a page load and no Claude
+    # call. 1:30 AM ET is the quietest hour on the scrape queue.
+    'refresh-company-management-daily': {
+        'task': 'core.tasks_management.refresh_management_task',
+        'schedule': crontab(hour=1, minute=30),  # 1:30 AM ET
+    },
+
     'reconcile-chroma-index-hourly': {
         'task': 'core.tasks.reconcile_chroma_index_task',
         'schedule': crontab(minute=20),
@@ -974,6 +988,18 @@ INSIDER_PIPELINE = {
     'ENABLED': os.environ.get('INSIDER_PIPELINE_ENABLED', 'true').lower() == 'true',
     'MAX_COMPANIES_PER_RUN': int(os.environ.get('INSIDER_MAX_COMPANIES_PER_RUN', '600')),
 }
+
+# ----------------------------------------------------------------------------
+# Management tab (core/tasks_management.py). Environment knobs only; the
+# schedule defaults are DEFAULT_CONFIG there. Claude Sonnet 5.5 reads each
+# changed team page: $0.013-0.058 a company, $0.032 mean, over 12 measured
+# on 2026-09-30 (list prices).
+# ----------------------------------------------------------------------------
+MANAGEMENT_PIPELINE = {
+    'ENABLED': os.environ.get('MANAGEMENT_PIPELINE_ENABLED', 'true').lower() == 'true',
+    'MAX_COMPANIES_PER_RUN': int(os.environ.get('MANAGEMENT_MAX_COMPANIES_PER_RUN', '40')),
+}
+MANAGEMENT_EXTRACTION_MODEL = os.environ.get('MANAGEMENT_EXTRACTION_MODEL', 'claude-sonnet-5-5')
 
 LOGGING = {
     'version': 1,

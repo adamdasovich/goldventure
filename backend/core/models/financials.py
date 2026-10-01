@@ -162,6 +162,23 @@ class FinancialDocument(models.Model):
         """The rows the admin 'Needs Review' tab lists."""
         return cls.objects.filter(needs_review=True).exclude(status__in=cls.OUT_OF_REVIEW_STATUSES)
 
+    # Archive reasons that still describe a real filing: one older than the
+    # backfill window, or a kind that is catalogued but never queued (the
+    # AIF). The other reasons — the parser reads it as a non-filing, a French
+    # twin, the same PDF at a second address, an edge-blocked host — are rows
+    # a reader should not see.
+    PUBLIC_ARCHIVE_PREFIXES = ('period ended before the', 'kind is catalogued only')
+
+    @classmethod
+    def public_filings(cls, company_id):
+        """The filings the company page's Financial Statements tab lists."""
+        archived_ok = models.Q()
+        for prefix in cls.PUBLIC_ARCHIVE_PREFIXES:
+            archived_ok |= models.Q(error_message__startswith=prefix)
+        return (cls.objects.filter(company_id=company_id)
+                .exclude(status='rejected')
+                .filter(~models.Q(status='archived') | archived_ok))
+
     @property
     def is_annual(self):
         return self.doc_kind in ('annual_fs', 'annual_mda', 'annual_report', 'aif')
