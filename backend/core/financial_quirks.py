@@ -138,8 +138,11 @@ def duplicate_period_flags(rows: Iterable) -> Dict[int, List[str]]:
     return out
 
 
-# How far along a row is; the one furthest along is kept of a same-document pair.
-_STATUS_RANK = {'processed': 0, 'queued': 1, 'failed': 2, 'discovered': 3, 'archived': 4}
+# How far along a row is; the one furthest along is kept of a same-document
+# pair. A failed row ranks below a discovered one: the discovered copy will
+# be queued on the next visit, the failed one only by hand, and the archive
+# reason is not one a replay undoes (code review, 2026-09-30).
+_STATUS_RANK = {'processed': 0, 'queued': 1, 'discovered': 2, 'failed': 3, 'archived': 4}
 
 
 def same_document_ids(rows: Iterable) -> Dict[int, int]:

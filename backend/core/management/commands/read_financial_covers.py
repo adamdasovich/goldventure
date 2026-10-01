@@ -287,6 +287,12 @@ class Command(BaseCommand):
                     .exclude(status__in=('processed', 'queued'))
             rows = [fd for fd in base.filter(doc_kind__in=sorted(FS_KINDS | MDA_KINDS))
                     if set(fd.review_flags or []) & set(TARGET_FLAGS) - set(fd.reviewed_flags or [])]
-        rows = [fd for fd in rows
-                if not is_hand_fixed(fd.classification_reasons) and not is_cover_read(fd.classification_reasons)]
-        return rows[:opts['limit']] if opts.get('limit') else rows
+        kept = []
+        for fd in rows:
+            if is_hand_fixed(fd.classification_reasons) or is_cover_read(fd.classification_reasons):
+                if opts.get('ids'):
+                    self.stdout.write(f'  #{fd.id} was {"fixed by hand" if is_hand_fixed(fd.classification_reasons) else "read from its cover"} '
+                                      f'already; not read again (relabel it with apply_financial_decisions)')
+                continue
+            kept.append(fd)
+        return kept[:opts['limit']] if opts.get('limit') else kept

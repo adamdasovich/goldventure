@@ -793,7 +793,13 @@ def _norm(text: str) -> str:
 # a row or on a cover a bare 'March 2026' is as often a posting month.
 _MONTH_TOKEN = (r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|'
                 r'sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)')
-_GLUED_MONTH = re.compile(rf'(?<=[a-z])(?={_MONTH_TOKEN}[._-]?\d)', re.IGNORECASE)
+# After a capital ('FINANCIALSJAN312019', 'TKMDAMar31') any digit may follow;
+# after a lowercase letter only a full day-and-year date does ('fvlmarch_31_
+# 2026'), or 'Delmar2024' and 'Trojan2024' would yield a March and a January
+# (code review, 2026-09-30).
+_GLUED_MONTH = re.compile(
+    rf'(?<=[A-Z])(?=(?i:{_MONTH_TOKEN})[._-]?\d)|'
+    rf'(?<=[a-z])(?=(?i:{_MONTH_TOKEN})[._-]?(?:0?[1-9]|[12]\d|3[01])[._-]+(?:19|20)\d\d(?!\d))')
 _MONTH_DAY_SHORT_YEAR = re.compile(
     rf'(?<![a-z])({_MONTH_TOKEN})[\s._-]*(\d{{1,2}})[\s._-]+(\d{{2}})(?![\da-z])', re.IGNORECASE)
 _MONTH_YEAR = re.compile(

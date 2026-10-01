@@ -218,6 +218,16 @@ class ParserFixTests(SimpleTestCase):
         v = _v('Q1 MD&A', 'https://atexresources.com/_resources/financials/2025DecMDA.pdf', '| Q1 MD&A', (9, 30))
         self.assertNotEqual(v['period_end'], date(2025, 12, 31))
 
+    def test_a_word_ending_in_a_month_is_not_a_date(self):
+        # 'Delmar2024', 'Trojan2024' name a project and a year, not March or January.
+        self.assertIsNone(_v('FS', 'https://x.com/files/Delmar2024-FS.pdf', 'FS', (12, 31))['period_end'])
+        self.assertEqual(_v('FS', 'https://x.com/files/Trojan2024-FS.pdf', 'FS', (12, 31))['fiscal_year'], 2024)
+        # The glued forms that are dates still read.
+        self.assertEqual(_v('FS', 'https://x.com/fvlmarch_31_2026fsfinal.pdf', 'FS', (12, 31))['period_end'],
+                         date(2026, 3, 31))
+        self.assertEqual(_v('', 'https://tinkaresources.com/wp-content/uploads/2026/01/TKMDASep30-2025.pdf',
+                            'FS |', (9, 30))['period_end'], date(2025, 9, 30))
+
     def test_dated_is_a_signing_date_not_the_period(self):
         # 5089 Orosur (May 31 year-end).
         p = parse_period('Orosur-FS-YE-2024-final-dated-Sep-30-2024.pdf', 5, annual=True)
@@ -379,6 +389,12 @@ class DuplicateAndReviewTests(SimpleTestCase):
         y2 = self._row(6040, fiscal_year=2026, period_end=date(2026, 3, 31),
                        canonical_url='https://t.com/2026/05/TKMDAMar31.pdf')
         self.assertEqual(same_document_ids([y1, y2]), {})
+
+    def test_a_discovered_copy_is_kept_over_a_failed_one(self):
+        # The discovered row queues on the next visit; the failed one only by hand.
+        failed = self._row(1, status='failed', canonical_url='https://www.x.com/f.pdf')
+        found = self._row(2, canonical_url='https://x.com/f.pdf')
+        self.assertEqual(same_document_ids([failed, found]), {1: 2})
 
     def test_reviewed_flags_no_longer_ask(self):
         self.assertTrue(needs_review(['year_end_conflict', 'period_end_inferred']))
