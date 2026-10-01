@@ -48,7 +48,6 @@ aliases before and after.
 
 import json
 import re
-import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
@@ -62,7 +61,7 @@ from django.utils import timezone
 from core.models import (
     Company, NewsRelease, Project, ResourceEstimate,
 )
-from core.project_linking import clear_alias_cache
+from core.project_linking import clear_alias_cache, strip_accents
 
 NOISE_WORDS = {
     # Structural words only. Commodity names are deliberately NOT noise:
@@ -122,9 +121,7 @@ def _project_relations():
 
 def _alias_key(text):
     """Case, accents and spacing folded, as upsert_project_rows compares aliases."""
-    decomposed = unicodedata.normalize('NFKD', text or '')
-    plain = ''.join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return re.sub(r'\s+', ' ', plain).strip().casefold()
+    return re.sub(r'\s+', ' ', strip_accents(text)).strip().casefold()
 
 
 def merged_aliases(survivor, duplicates):

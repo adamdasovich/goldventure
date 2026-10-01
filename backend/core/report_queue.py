@@ -368,16 +368,27 @@ def is_rejected(candidate: Dict, rejections: Dict[str, Dict]) -> bool:
     return bool(rejections) and rejection_key((candidate or {}).get('url', '')) in rejections
 
 
-def _recheck(pick: Dict, target) -> str:
+def _cancelled_urls() -> set:
+    """Every cancelled job's URL, canonical: the hunt's cancelled-URL gate."""
+    from core.models import DocumentProcessingJob
+    from mcp_servers.report_hunter import canonical_document_url
+
+    return {canonical_document_url(u) for u in DocumentProcessingJob.objects.filter(
+        status='cancelled').values_list('url', flat=True)}
+
+
+def _recheck(pick: Dict, target, cancelled: Optional[set] = None) -> str:
     """
     Why a held pick may no longer be queued, or ''. The stored fields are
     re-scored with the hunter as it stands and put through the same size,
     vintage, document-kind and cancelled-URL gates the hunt applied; no
     request is sent. A job cancelled for this URL since the hunt blocks it,
     as it would have blocked the hunt.
+
+    cancelled: _cancelled_urls(), loaded once by a caller rechecking many
+    picks; looked up here when omitted.
     """
-    from core.models import DocumentProcessingJob
-    from mcp_servers.report_hunter import canonical_document_url, score_candidate
+    from mcp_servers.report_hunter import score_candidate
 
     url = pick.get('url', '') or ''
     rescored = score_candidate({
@@ -388,8 +399,7 @@ def _recheck(pick: Dict, target) -> str:
         # A 0.0 is a server that answered Content-Length: 0, i.e. unknown.
         'size_mb': pick.get('size_mb') or None,
     }, target)
-    rejected = {canonical_document_url(u) for u in DocumentProcessingJob.objects.filter(
-        status='cancelled').values_list('url', flat=True)}
+    rejected = cancelled if cancelled is not None else _cancelled_urls()
     failures = report_decisions.gate_failures(rescored, target, rejected)
     size = report_decisions.size_failure(rescored)
     if size:
@@ -439,12 +449,18 @@ def _queue_held(flag, target, pick: Dict, *, approver: str, reviewer, queued_by:
 
 
 def _back_to_awaiting(flag, pick: Optional[Dict], note: str) -> None:
-    """The flag shows on /admin/document-queue again, with the reason."""
+    """
+    The flag shows on /admin/document-queue again, with the reason.
+    last_hunt_at restarts expire_stale_holds' clock: the note asks the
+    reviewer to decide again, and a pick held 20 days, approved, then
+    bounced by the nightly hunt was otherwise released the next night.
+    """
     flag.hunt_status = 'awaiting_approval'
+    flag.last_hunt_at = timezone.now()
     if pick is not None:
         pick['jev_verdict'] = AWAITING_VERDICT
     _append_note(flag, note)
-    flag.save(update_fields=['hunt_status', 'candidates', 'review_notes'])
+    flag.save(update_fields=['hunt_status', 'last_hunt_at', 'candidates', 'review_notes'])
 
 
 def approve_pick(flag_id: int, user, process_now: bool = False) -> PickReview:
@@ -523,6 +539,9 @@ def queue_approved_picks(reviewer_lookup=None) -> List[ApprovedOutcome]:
     out = []
     ids = list(NewsReportFlag.objects.filter(status='pending', hunt_status='approved')
                .order_by('id').values_list('id', flat=True))
+    # Once per run, not per flag; queue_report_pick() still re-checks the
+    # matched job's status under its row lock.
+    cancelled = _cancelled_urls() if ids else set()
     for flag_id in ids:
         with transaction.atomic():
             flag = _locked_flag(flag_id)
@@ -535,7 +554,7 @@ def queue_approved_picks(reviewer_lookup=None) -> List[ApprovedOutcome]:
                 reason = 'no held Jev pick is recorded on the flag'
                 outcome = None
             else:
-                reason = _recheck(pick, target)
+                reason = _recheck(pick, target, cancelled)
                 outcome = None
                 if not reason:
                     outcome = _queue_held(flag, target, pick, approver=approver or '?',

@@ -44,7 +44,8 @@ def entry(flag, company, target, candidate: Dict, job, job_created: bool, job_va
             pick.index + 1 if pick.index is not None else None), pick.options
         gates = list(decision.passed)
     elif by_jev:
-        confidence = round(float(candidate.get('jev_confidence') or 0), 2)
+        raw = candidate.get('jev_confidence')
+        confidence = round(float(raw), 2) if raw is not None else None
         rank, options = candidate.get('jev_rank'), candidate.get('jev_options')
         gates = list(candidate.get('jev_gates_passed') or [])
     else:
@@ -90,8 +91,9 @@ def _flag_head(flag) -> Dict:
 def held_entry(flag, today: date) -> Dict:
     """
     A flag still holding a pick from an earlier night: awaiting a decision,
-    or approved and not yet queued. Held since the hunt that held it
-    (last_hunt_at, which no later hunt touches while it waits).
+    or approved and not yet queued. Held since the hunt that held it, or the
+    approval that bounced back to awaiting (last_hunt_at; no later hunt
+    touches it while it waits).
     """
     from core import report_queue
 
@@ -159,8 +161,13 @@ def _describe(lines: List[str], e: Dict) -> None:
     lines.append(f"  Document: {_file(e['url'])} ({size})")
     lines.append(f"  {e['url']}")
     if e['by_jev']:
-        lines.append(f"  JEV PICK: confidence {e['confidence']:.2f}, candidate {e['rank']} "
-                     f"of {e['options']}; no candidate passed the regex gates.")
+        # jev_rank / jev_options are written by hold_for_approval() only, so
+        # a candidate Jev picked but never held has neither: say what is known.
+        known = ', '.join(x for x in (
+            e['confidence'] is not None and f"confidence {e['confidence']:.2f}",
+            e['rank'] is not None and f"candidate {e['rank']}"
+            + (f" of {e['options']}" if e['options'] else '')) if x)
+        lines.append(f"  JEV PICK: {known + '; ' if known else ''}no candidate passed the regex gates.")
         lines.append('  Gates passed: ' + '; '.join(e['gates_passed']))
     else:
         lines.append(f"  Regex pick, score {e['score']}: " + '; '.join(e['score_reasons']))

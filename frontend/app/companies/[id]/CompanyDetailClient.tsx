@@ -1602,8 +1602,8 @@ export default function CompanyDetailClient({
                 </Modal>
               )}
 
-              {/* Stat strip. Price is in the listing currency; market cap is
-                  USD (backfill_market_cap) and carries its own prefix. A grid
+              {/* Stat strip. Price and market cap are both in the listing
+                  currency (market cap is price × shares, see marketCap). A grid
                   on small screens, a divided row from lg up (HeaderStat owns
                   the dividers). */}
               <div className="mt-6 pt-5 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 lg:flex lg:flex-wrap lg:gap-0">
