@@ -236,6 +236,23 @@ class ParserFixTests(SimpleTestCase):
         self.assertEqual(_got(v), ('interim_fs', 2018, 1, date(2018, 3, 31)))
         # Version numbers are not dates.
         self.assertIsNone(_v('FS', 'https://x.com/fs-v2.1.3.pdf', 'FS', (12, 31))['period_end'])
+        self.assertEqual(_got(_v('', 'https://x.com/FS-Q2-v1.2.10-Final.pdf', 'FS', (12, 31))),
+                         ('interim_fs', None, 2, None))
+        # Either order fits: not guessed, so the label's quarter is not rewritten.
+        self.assertEqual(_got(_v('', 'https://x.com/Q3-FS-2.10.21-Final.pdf', 'FS', (12, 31))),
+                         ('interim_fs', None, 3, None))
+        self.assertEqual(_got(_v('', 'https://x.com/FS-Q3-1.12.2019-Final.pdf', 'FS', (12, 31))),
+                         ('interim_fs', None, 3, None))
+        # A date right before the extension still reads.
+        v = _v('', 'https://aurania.com/uploads/2018/05/Clean-Aurania-FS-Q1-5.28.2018.pdf', 'MD&A | F.S.', (12, 31))
+        self.assertEqual(_got(v), ('interim_fs', 2018, 1, date(2018, 3, 31)))
+        v = _v('', 'https://aurania.com/uploads/2020/04/ARU-Annual-FS-year-ended-31.12.19.pdf', 'MD&A | F.S.', (12, 31))
+        self.assertEqual(_got(v), ('annual_fs', 2019, 4, date(2019, 12, 31)))
+        # A two-digit month after the quarter label is the posting date's, not a year.
+        self.assertEqual(_got(_v('', 'https://x.com/FS-Q1-11.29.2018-Final.pdf', 'FS', (6, 30))),
+                         ('interim_fs', 2019, 1, date(2018, 9, 30)))
+        self.assertEqual(_got(_v('', 'https://x.com/FS-Q4-10.25.2018-Final.pdf', 'FS', (6, 30))),
+                         ('annual_fs', 2018, 4, date(2018, 6, 30)))
 
     def test_dated_is_a_signing_date_not_the_period(self):
         # 5089 Orosur (May 31 year-end).
@@ -494,20 +511,21 @@ class ReviewQueueTests(_BackupDir):
         self.assertFalse(fd.needs_review)
 
     def test_replay_archives_a_second_address_and_clears_twin_duplicates(self):
-        # A recent period, inside the three-year backfill window whatever today is.
-        kept = _fd(self.company, 'https://www.newpacific.com/uploads/2025/11/FINAL-FY2026-Q1-NUAG-IFRS-FS.pdf',
-                   'Sept 30, 2025 First Quarter Consolidated Interim Financial Statements', '2026 Fiscal Year |',
-                   fiscal_year=2026, fiscal_quarter=1, period_end=date(2025, 9, 30))
-        second = _fd(self.company, 'https://newpacific.com/uploads/2025/11/FINAL-FY2026-Q1-NUAG-IFRS-FS.pdf',
-                     'Sept 30, 2025 First Quarter Consolidated Interim Financial Statements', '2026 Fiscal Year |',
-                     fiscal_year=2026, fiscal_quarter=1, period_end=date(2025, 9, 30))
-        english = _fd(self.company, 'https://wallbridgemining.com/_resources/financials/wmcl_2025-q1_fs.pdf',
-                      '', 'Français | Mar 31, 2025 1st Quarter Financial Statements',
-                      fiscal_year=2025, fiscal_quarter=1, period_end=date(2025, 3, 31),
+        # Last year's periods: inside the three-year backfill window whatever today is.
+        y = date.today().year - 1
+        kept = _fd(self.company, f'https://www.newpacific.com/uploads/{y}/11/FINAL-FY{y + 1}-Q1-NUAG-IFRS-FS.pdf',
+                   f'Sept 30, {y} First Quarter Consolidated Interim Financial Statements', f'{y + 1} Fiscal Year |',
+                   fiscal_year=y + 1, fiscal_quarter=1, period_end=date(y, 9, 30))
+        second = _fd(self.company, f'https://newpacific.com/uploads/{y}/11/FINAL-FY{y + 1}-Q1-NUAG-IFRS-FS.pdf',
+                     f'Sept 30, {y} First Quarter Consolidated Interim Financial Statements', f'{y + 1} Fiscal Year |',
+                     fiscal_year=y + 1, fiscal_quarter=1, period_end=date(y, 9, 30))
+        english = _fd(self.company, f'https://wallbridgemining.com/_resources/financials/wmcl_{y}-q1_fs.pdf',
+                      '', f'Français | Mar 31, {y} 1st Quarter Financial Statements',
+                      fiscal_year=y, fiscal_quarter=1, period_end=date(y, 3, 31),
                       review_flags=['duplicate_period'], needs_review=True)
-        _fd(self.company, 'https://wallbridgemining.com/_resources/financials/fr/FS_20250331.pdf', '',
-            'Français | 31 mars 2025 États financiers', fiscal_year=2025, fiscal_quarter=1,
-            period_end=date(2025, 3, 31), status='archived',
+        _fd(self.company, f'https://wallbridgemining.com/_resources/financials/fr/FS_{y}0331.pdf', '',
+            f'Français | 31 mars {y} États financiers', fiscal_year=y, fiscal_quarter=1,
+            period_end=date(y, 3, 31), status='archived',
             error_message='French twin of an English filing already catalogued')
         self.replay()
         kept.refresh_from_db()

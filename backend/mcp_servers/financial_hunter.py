@@ -267,11 +267,13 @@ _DATE_DMY_SHORT = re.compile(
 # "12-31-2021" (P2 Gold's 'Annua-MDA-12-31-2021.pdf').
 _DATE_MDY_DIGITS = re.compile(
     r'(?<!\d)(0[1-9]|1[0-2])[._-]?(0[1-9]|[12]\d|3[01])[._-]?((?:19|20)\d{2})(?!\d)')
-# Dotted with a one-digit month, '5.28.2018' (Aurania 8225, Apollo's
-# '3.13.2025'), and day.month.yy, '31.12.19' (Aurania 8224). Dots only: with
-# dashes or nothing between them the digits are the forms above.
-_DATE_MDY_DOTS = re.compile(r'(?<![\d.])([1-9]|1[0-2])\.([1-9]|[12]\d|3[01])\.((?:19|20)\d{2})(?![\d.])')
-_DATE_DMY_DOTS_SHORT = re.compile(r'(?<![\d.])(0?[1-9]|[12]\d|3[01])\.(0?[1-9]|1[0-2])\.(\d{2})(?![\d.])')
+# Dotted digits: month first at Apollo ('3.13.2025', '10.29.24') and on
+# Aurania's '5.28.2018' (8225), day first at Orosur ('27.04.26', '29.1.25')
+# and on Aurania's '31.12.19' (8224). Read only when one part is over 12 and
+# so must be the day: '2.10.21' is either, and is left unread (the row goes
+# to review) rather than guessed. Not after a 'v' ('v1.2.10' is a version)
+# or inside a longer dotted number; the dot of '.pdf' may follow.
+_DATE_DOTS = re.compile(r'(?<![\dvV])(?<!\d\.)(\d{1,2})\.(\d{1,2})\.((?:19|20)\d{2}|\d{2})(?!\d|\.\d)')
 
 # Canadian interims are titled for the quarter AND the year to date — "three
 # and six months ended June 30" is Q2 — so the number that names the period
@@ -302,8 +304,9 @@ _QUARTER = re.compile(
     # 'APGOQ32022MDA.pdf'.
     r'(?<!\d)q(?P<qg>[1-4])(?P<yg>(?:19|20)\d{2})(?!\d)|'
     # A two-digit year: K2's 'q2-18-k2-fs-aug29-18-1.pdf', Troilus's
-    # 'FS-Q3-24-Apr-30-2024'.
-    r'(?<![a-z0-9])q[\s._-]?(?P<qs>[1-4])[._-](?P<ys>[12]\d)(?![0-9])|'
+    # 'FS-Q3-24-Apr-30-2024'. Not the month of a date that follows:
+    # 'FS-Q1-11.29.2018' is Q1 posted November 29, not Q1 2011.
+    r'(?<![a-z0-9])q[\s._-]?(?P<qs>[1-4])[._-](?!1[0-2][._-]\d{1,2}[._-]\d{2})(?P<ys>[12]\d)(?![0-9])|'
     # '1Q25' (Silver X's 'AGX-FS-1Q25.pdf').
     r'(?<![a-z0-9])(?P<qr>[1-4])q(?P<yr>[12]\d)(?![0-9])|'
     r'(?<![a-z])quarter[\s._-]*(?P<qn>[1-4])(?![0-9])|'
@@ -407,12 +410,16 @@ def _dates_with_pos(text: str):
     for m in _DATE_MDY_DIGITS.finditer(text):
         found.append((m.start(), _plausible(_safe_date(
             int(m.group(3)), int(m.group(1)), int(m.group(2))))))
-    for m in _DATE_MDY_DOTS.finditer(text):
-        found.append((m.start(), _plausible(_safe_date(
-            int(m.group(3)), int(m.group(1)), int(m.group(2))))))
-    for m in _DATE_DMY_DOTS_SHORT.finditer(text):
-        found.append((m.start(), _plausible(_safe_date(
-            2000 + int(m.group(3)), int(m.group(2)), int(m.group(1))))))
+    for m in _DATE_DOTS.finditer(text):
+        a, b, y = int(m.group(1)), int(m.group(2)), m.group(3)
+        year = int(y) if len(y) == 4 else 2000 + int(y)
+        if a > 12 >= b:
+            d = _safe_date(year, b, a)
+        elif b > 12 >= a:
+            d = _safe_date(year, a, b)
+        else:
+            d = None
+        found.append((m.start(), _plausible(d)))
     return [(p, d) for p, d in sorted(found, key=lambda t: t[0]) if d]
 
 
