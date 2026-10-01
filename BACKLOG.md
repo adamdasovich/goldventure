@@ -12,7 +12,6 @@ One line per item. Newest sections at top, `Done` at the bottom.
 ## In progress
 
 - [>] financials -- watch `mem_available_min_mb` / `resource_waits_seconds` for a week of nightly runs before raising `MAX_COMPANIES_PER_RUN` above 30 <!-- 2026-09-27, week started 2026-09-23 -->
-- [>] frontend -- company profile Financial Statements + Management tabs: built and verified on 12 live sites (`docs/MANAGEMENT_DATA.md`); waiting on commit, deploy (migration 0098, celery restart, frontend rebuild) and the ~$13 first pass (`scrape_management --all --apply`) <!-- 2026-09-30 -->
 
 ## Waiting on someone else
 
@@ -20,6 +19,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Next up
 
+- [ ] frontend -- Management tab: after the first-pass nights, `scrape_management --status`; set `team_url_override` for the `no_page` / `no_people` companies whose site does have a team page <!-- 2026-10-01 -->
 - [ ] jev -- approve or reject the two held report picks on /admin/document-queue: Mithril flag 262 and Gold Terra flag 129 (Approve queues with the 04:00 hunt, Process now starts a droplet) <!-- 2026-09-30 -->
 - [ ] jev -- on or after 2026-10-08: re-run step 06's `purge_not_a_release_bodies --apply` and `audit_news_bodies --apply --ids` for the ids the p-news logs (`/root/decisions/p-news/`) list as inside the embed window <!-- 2026-09-30 -->
 - [ ] jev -- review the 14 duplicate release groups where both copies carry the same kind of flag (left unmerged by the b154 merge) <!-- 2026-09-30 -->
@@ -38,6 +38,10 @@ One line per item. Newest sections at top, `Done` at the bottom.
 ---
 
 ## Done
+
+### 2026-10
+
+- [x] frontend -- company profile Financial Statements + Management tabs, Prospector-gated (free in beta), hidden when empty; Management read from company sites by Sonnet 5.5 with page-text checks, nightly 1:30 AM ET, ~$0.03 a company; tab bar scrolls with edge fades (6a98410, 9851f79; `docs/MANAGEMENT_DATA.md`) <!-- 2026-10-01 -->
 
 ### 2026-09
 
