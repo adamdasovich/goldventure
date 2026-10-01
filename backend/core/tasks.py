@@ -3792,8 +3792,9 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
     # same top candidate, auto-queue it again, and the reviewer would cancel it
     # again — an endless loop that spends GPU time on every pass. A rejected URL
     # can still be picked by hand; it just never auto-queues. Loaded once and
-    # shared with the approved picks' re-check.
-    rejected_urls = report_queue.cancelled_urls()
+    # shared with the approved picks' re-check; a dry run returns before
+    # either, so it skips the query.
+    rejected_urls = set() if dry_run else report_queue.cancelled_urls()
 
     # Before the flags are selected, on the scheduled sweep only: a hold
     # nobody decided on in APPROVAL_HOLD_DAYS goes back to 'found' (and is

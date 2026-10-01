@@ -154,10 +154,7 @@ class Command(BaseCommand):
             names = projects.setdefault(cid, [])
             if len(names) < 40:  # the hunt's own per-company cap
                 names.append(name)
-        self.rejected = {
-            canonical_document_url(u) for u in
-            DocumentProcessingJob.objects.filter(status='cancelled').values_list('url', flat=True)
-        }
+        self.rejected = report_queue.cancelled_urls()
 
         wrong_queued, dismissed, retriage, unhunted, gaps = [], [], [], [], []
         would_queue, maybe_queue = [], []

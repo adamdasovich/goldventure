@@ -368,7 +368,7 @@ def decide(pick: Optional[ReportPick], candidates: List[Dict], target, rejected_
     cand = candidates[idx]
     failures = gate_failures(cand, target, rejected_urls)
     from mcp_servers.report_hunter import held_for_size
-    held = held_for_size(candidates, set(rejected_urls or ()))
+    held = held_for_size(candidates, rejected_urls or ())
     if held is not None and held is not cand:
         failures.append(f'c{candidates.index(held) + 1} passes every regex gate but size, '
                         f'so the regex route left the choice to a person')

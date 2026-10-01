@@ -38,7 +38,7 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 
 from core import jev, report_decisions, report_queue
-from core.models import DocumentProcessingJob, NewsReportFlag, Project
+from core.models import NewsReportFlag, Project
 
 PRICE_PER_MTOK = 0.042
 EST_TOKENS_PER_CALL = 2300  # median of the 57 probe calls, 2026-09-28
@@ -92,8 +92,7 @@ class Command(BaseCommand):
             names = projects.setdefault(cid, [])
             if len(names) < 40:  # the hunt's own per-company cap
                 names.append(name)
-        rejected = {canonical_document_url(u) for u in DocumentProcessingJob.objects.filter(
-            status='cancelled').values_list('url', flat=True)}
+        rejected = report_queue.cancelled_urls()
         # With JEV['REPORT_PICK_REQUIRE_APPROVAL'] on (the default since
         # 2026-09-29) the hunt holds such a pick for a superuser rather than
         # queueing it; the replay says which.
