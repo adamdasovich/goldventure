@@ -19,6 +19,10 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Next up
 
+- [ ] jev -- approve or reject the two held report picks on /admin/document-queue: Mithril flag 262 and Gold Terra flag 129 (Approve queues with the 04:00 hunt, Process now starts a droplet) <!-- 2026-09-30 -->
+- [ ] jev -- on or after 2026-10-08: re-run step 06's `purge_not_a_release_bodies --apply` and `audit_news_bodies --apply --ids` for the ids the p-news logs (`/root/decisions/p-news/`) list as inside the embed window <!-- 2026-09-30 -->
+- [ ] jev -- review the 14 duplicate release groups where both copies carry the same kind of flag (left unmerged by the b154 merge) <!-- 2026-09-30 -->
+- [ ] financing -- review Perseverance #425 upsize <!-- 2026-09-30 -->
 - [ ] seo -- mid-October: re-check GSC against the 2026-09-10 baseline and the 2026-09-14 news surface <!-- 2026-09-27 -->
 - [ ] infra -- drop the `baseline-browser-mapping` grep filter from `deploy.sh` after the next Next.js upgrade (on 16.0.10) <!-- 2026-09-27 -->
 
