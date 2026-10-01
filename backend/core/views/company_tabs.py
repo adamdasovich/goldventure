@@ -20,6 +20,7 @@ the balance-sheet date without its figures.
 """
 
 import logging
+import re
 
 from django.core.cache import cache
 from django.db.models import F
@@ -104,42 +105,69 @@ def company_management(request, company_id):
 
 RECENT_CHANGES_DAYS = 180
 RECENT_CHANGES_LIMIT = 3
+RECENT_CHANGES_CACHE_S = 60 * 60
+# Postgres-side pre-filter: every stem is_management_news can match on, with
+# no \b (PostgreSQL reads it as a backspace). A superset, so the Python test
+# still decides; it only keeps a year of a busy issuer's releases off the wire.
+_CHANGE_STEMS = (r'(appoint|resign|step|retir|succes|departure|nomm|nomination|mission|name|elect|'
+                 r'welcom|hire|promot|join|strengthen|add|expand|bolster|change|transition|renewal)')
+# French appointment wording ('nommé' and 'nommée' included: é is a word
+# character, so \bnomme\b alone never matched them).
+_FRENCH_APPOINTMENT = re.compile(
+    r"\b(?:nomm[eé]e?s?|au\s+poste\s+de|d[ée]mission(?:ne)?|conseil\s+d['’]administration)\b",
+    re.IGNORECASE)
 
 
 def _recent_management_news(company_id):
     """
     The company's latest releases announcing a management or board change
-    (the same test the nightly news trigger uses), newest first. One per
-    day: bilingual issuers put out the French and English release together,
-    and the English one is kept.
+    (is_management_news, the nightly news trigger's test), newest first. One
+    per day: bilingual issuers publish the French and English release
+    together, and the English one is kept. Cached an hour per company and
+    newest release, so a new release shows at once and a reclassified one
+    within the hour.
     """
     from datetime import timedelta
 
+    from django.db.models import Q
     from django.utils import timezone
 
     from core.models import NewsRelease
+    from core.reports.scoring import looks_french
     from core.tasks_management import is_management_news
+
+    newest_id = (NewsRelease.objects.filter(company_id=company_id)
+                 .order_by('-id').values_list('id', flat=True).first())
+    if newest_id is None:
+        return []
+    key = f'company-management-news:{company_id}:{newest_id}'
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
 
     since = timezone.localdate() - timedelta(days=RECENT_CHANGES_DAYS)
     rows = (NewsRelease.objects.filter(company_id=company_id, release_date__gte=since)
+            .filter(Q(release_type='management') | Q(title__iregex=_CHANGE_STEMS))
             .only('id', 'title', 'release_type', 'release_date', 'url')
             .order_by('-release_date', '-id')[:300])
+    def french(title):
+        # looks_french needs two function words plus an accent, and an
+        # appointment title has one: "Midland nomme ... au poste de
+        # Vice-Président Exploration".
+        return looks_french(title) or bool(_FRENCH_APPOINTMENT.search(title or ''))
+
     by_day = {}
     for r in rows:
         if not is_management_news(r.title, r.release_type):
             continue
         kept = by_day.get(r.release_date)
-        if kept is None or (_looks_french(kept.title) and not _looks_french(r.title)):
+        if kept is None or (french(kept.title) and not french(r.title)):
             by_day[r.release_date] = r
     picked = sorted(by_day.values(), key=lambda r: (r.release_date, r.id), reverse=True)
-    return [{'id': r.id, 'title': r.title, 'release_date': r.release_date, 'url': r.url}
-            for r in picked[:RECENT_CHANGES_LIMIT]]
-
-
-def _looks_french(title: str) -> bool:
-    import re
-    return bool(re.search(r"\b(?:nomme|nomination|démission|annonce|au poste de|conseil d)\b",
-                          title or '', re.IGNORECASE))
+    result = [{'id': r.id, 'title': r.title, 'release_date': r.release_date, 'url': r.url}
+              for r in picked[:RECENT_CHANGES_LIMIT]]
+    cache.set(key, result, RECENT_CHANGES_CACHE_S)
+    return result
 
 
 def _latest_balance_sheet(company_id):
@@ -212,18 +240,26 @@ def company_financial_statements(request, company_id):
 
     latest = _latest_balance_sheet(company.id)
 
-    # The gate counts periods, not rows: a quarter is a statement plus an MD&A.
-    # Keyed by label and date together, as the panel groups them: after a
-    # year-end change one label names two periods.
-    def period_key(f):
-        return (f['period_label'], f['period_end'])
+    # One period per label, unless the label carries two different period
+    # ends: after a year-end change Heliostar's "Q3 2025" is both Dec 31, 2024
+    # and Sep 30, 2025. A statement dated and its MD&A undated (no learned
+    # year-end yet) stay one period. The panel groups by this key and the gate
+    # counts by it, so the two cannot disagree.
+    ends_by_label = {}
+    for f in filings:
+        if f['period_end']:
+            ends_by_label.setdefault(f['period_label'], set()).add(f['period_end'])
+    for f in filings:
+        split = len(ends_by_label.get(f['period_label'], ())) > 1
+        f['period_key'] = f"{f['period_label']}|{f['period_end'] if split and f['period_end'] else ''}"
 
+    # The gate counts periods, not rows: a quarter is a statement plus an MD&A.
     periods = []
     for f in filings:
-        if period_key(f) not in periods:
-            periods.append(period_key(f))
+        if f['period_key'] not in periods:
+            periods.append(f['period_key'])
     free_periods = set(periods[:FREE_PREVIEW_COUNT])
-    locked_rows = [f for f in filings if period_key(f) not in free_periods]
+    locked_rows = [f for f in filings if f['period_key'] not in free_periods]
     meta = _gate_meta(request, len(locked_rows))
     if meta['is_locked']:
         for f in locked_rows:

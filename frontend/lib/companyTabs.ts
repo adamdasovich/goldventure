@@ -55,6 +55,9 @@ export interface FinancialFiling {
   fiscal_quarter: number | null;
   period_end: string | null;
   period_label: string;
+  /** One period per key: the label, plus the period end when the label
+   *  names two periods (a year-end change). Grouped and gated by it. */
+  period_key: string;
   is_annual: boolean;
   includes_mda: boolean;
   source_url: string | null;

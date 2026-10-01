@@ -345,10 +345,13 @@ function RecentChanges({
   lastChecked: string | null;
 }) {
   const newest = news[0];
+  // By calendar day, release on or after the read's day: a release has a
+  // date, not a time, so one from later the same day as the 01:30 read must
+  // still count as possibly unread. (Over-reporting by a day costs a hedge;
+  // under-reporting hides the note.)
   const pending =
     !!newest &&
-    (!lastChecked ||
-      new Date(`${newest.release_date}T00:00:00`) > new Date(lastChecked));
+    (!lastChecked || newest.release_date >= lastChecked.slice(0, 10));
   return (
     <div className="mb-6 rounded-xl border border-gold-500/30 bg-gold-500/5 px-4 py-3">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-gold-300 mb-1.5">

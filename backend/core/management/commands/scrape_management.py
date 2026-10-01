@@ -61,8 +61,19 @@ class Command(BaseCommand):
         elif opts['all']:
             companies = list(eligible_companies().order_by('id'))
         elif opts['due']:
-            companies = select_companies(timezone.now(), None,
-                                         opts['limit'] or pipeline_config()['MAX_COMPANIES_PER_RUN'])
+            # As the nightly run does: the news sweep first (recorded only
+            # with --apply), its companies ahead of the monthly queue.
+            from core.tasks_management import sweep_management_news
+            now = timezone.now()
+            limit = opts['limit'] or pipeline_config()['MAX_COMPANIES_PER_RUN']
+            news_ids = [t['company_id'] for t in sweep_management_news(now, dry_run=not opts['apply'])]
+            if news_ids:
+                self.stdout.write(f'{len(news_ids)} company(ies) brought due by management news')
+            queued = select_companies(now, None, limit)
+            by_id = {c.id: c for c in eligible_companies().filter(id__in=news_ids)}
+            companies = [by_id[i] for i in news_ids if i in by_id]
+            companies += [c for c in queued if c.id not in by_id]
+            companies = companies[:limit]
         else:
             raise CommandError('Name --company, --all, --due or --status')
         if opts['limit']:

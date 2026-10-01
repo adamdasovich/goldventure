@@ -82,10 +82,10 @@ function groupFilings(filings: FinancialFiling[]): YearGroup[] {
     const yearKey = year ? String(year) : "undated";
     if (!years.has(yearKey)) years.set(yearKey, new Map());
     const periods = years.get(yearKey)!;
-    // The period-end date, not the label: a company that changed its
-    // year-end has two different "Q3 2025"s (Heliostar: Dec 31, 2024 under
-    // the old March year-end, Sep 30, 2025 under the new December one).
-    const periodKey = `${f.period_label}|${f.period_end ?? ""}`;
+    // The server's key (core/views/company_tabs.py), which the Prospector
+    // gate counts by too: one row per label, split by period end only when
+    // the label names two periods (a year-end change).
+    const periodKey = f.period_key;
     if (!periods.has(periodKey)) {
       const label = f.is_annual
         ? `Annual${f.fiscal_year ? ` · FY${f.fiscal_year}` : ""}`
@@ -99,7 +99,11 @@ function groupFilings(filings: FinancialFiling[]): YearGroup[] {
         docs: [],
       });
     }
-    periods.get(periodKey)!.docs.push(f);
+    const row = periods.get(periodKey)!;
+    // The statement may carry the date its undated MD&A lacks, or the reverse.
+    if (!row.sub && f.period_end)
+      row.sub = `Period ended ${formatDay(f.period_end)}`;
+    row.docs.push(f);
   }
   const out: YearGroup[] = [];
   for (const [key, periods] of years) {

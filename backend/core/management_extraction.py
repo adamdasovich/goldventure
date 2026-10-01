@@ -361,7 +361,9 @@ def apply_people(company, people: List[Dict], seen_at=None) -> Dict:
     from .models import CompanyPerson
 
     seen_at = seen_at or timezone.now()
-    stats = {'created': 0, 'updated': 0, 'retired': 0, 'held': False}
+    # first_read: no verified team to compare with, so every person counts as
+    # created and the counts say nothing about a change.
+    stats = {'created': 0, 'updated': 0, 'retired': 0, 'held': False, 'first_read': False}
     with transaction.atomic():
         existing = list(CompanyPerson.objects.select_for_update().filter(company=company))
         # Verified rows win a name clash with a legacy row of the same name.
@@ -369,6 +371,7 @@ def apply_people(company, people: List[Dict], seen_at=None) -> Dict:
         for row in sorted(existing, key=lambda r: r.last_seen_at is not None):
             by_key[name_key(row.full_name)] = row
         previous_shown = sum(1 for r in existing if r.is_current and r.last_seen_at)
+        stats['first_read'] = previous_shown == 0
 
         matched = set()
         for position, person in enumerate(people):

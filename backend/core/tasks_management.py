@@ -72,24 +72,62 @@ DEFAULT_CONFIG = {
     'WATCH_RECHECK_DAYS': 2,
 }
 
-# A title announcing a change: an action and a role, both. The action alone
-# also matches "Appoints Market Maker" and "Appoints Auditor"; the role alone
-# matches every release quoting the CEO. French titles are common
-# (Midland, Sirios); the English twin usually arrives the same day.
-_CHANGE_ACTION = re.compile(
-    r"\b(?:appoint(?:s|ed|ment|ments)?|resign(?:s|ed|ation)?|steps?\s+down|stepping\s+down|"
-    r"retire(?:s|d|ment)?|names?|named|elect(?:s|ed|ion)?|welcomes?|hires?|promot(?:es|ed|ion)|"
-    r"joins?|succession|successor|departure|transition|changes?|renewal|"
-    r"strengthens?|adds?|expands?|bolsters?|"
-    r"nomme|nommé|nommée|nomination|démission|demission)\b",
-    re.IGNORECASE,
-)
+# A title announcing a change: an action NEAR a role, in the same clause. The
+# action alone also matches "Appoints Market Maker"; the role alone matches
+# every release quoting the CEO; both anywhere in the title matched "Strengthens
+# Balance Sheet; CEO Comments" and "Joins Russell Microcap Index, says
+# President". French titles are common (Midland, Sirios).
 _CHANGE_ROLE = re.compile(
     r"\b(?:ceo|cfo|coo|cto|chief|president|vice[\s-]+president|vp|chair(?:man|woman|person)?|"
     r"directors?|board|officers?|corporate\s+secretary|general\s+manager|executive|management|"
     r"leadership|team|président|vice-président|administrat(?:eur|rice)s?|conseil)\b",
     re.IGNORECASE,
 )
+# Unambiguous on their own: the role may come before ("President and CEO to
+# Retire") or after ("Appoints Jane Doe as CFO"), within a few words.
+_STRONG_ACTION = re.compile(
+    r"\b(?:appoint(?:s|ed|ment|ments)?|resign(?:s|ed|ation)?|steps?\s+down|stepping\s+down|"
+    r"retire(?:s|d|ment)?|succession|successor|departure|"
+    r"nomme|nommé|nommée|nomination\s+(?:de|d['’])|démission|demission)\b",
+    re.IGNORECASE,
+)
+# Ordinary verbs that announce a change only when a role follows closely:
+# "Strengthens Board", "Names Jane Doe CFO", "Election of Two New Directors".
+_WEAK_ACTION = re.compile(
+    r"\b(?:names?|named|elect(?:s|ed|ion)?|welcomes?|hires?|promot(?:es|ed|ion))\b", re.IGNORECASE)
+_OBJECT_ACTION = re.compile(r"\b(?:joins?|strengthens?|adds?|expands?|bolsters?)\b", re.IGNORECASE)
+# A role and a change noun side by side: "Board Changes", "Leadership
+# Transition", "Change of CEO".
+_CHANGE_PHRASE = re.compile(
+    r"\b(?:management|board|leadership|executive|director|ceo|cfo|president)\s+"
+    r"(?:changes?|transition|renewal|succession|appointments?)\b|"
+    r"\bchanges?\s+(?:of|in|to)\s+(?:the\s+)?(?:ceo|cfo|chair\w*|president|board|management|directors?)\b",
+    re.IGNORECASE,
+)
+# A role and an action do not reach across these: '; CEO Comments',
+# ', says President', ' - Q3 Results'.
+_CLAUSE = re.compile(r"\s*(?:[;:|•]|\s[-–—]\s|,\s*(?:says|said|comments|commented)\b)\s*", re.IGNORECASE)
+# Every company's AGM release names an "Election of Directors" of the same
+# board; it is a change only when the title also says so.
+_AGM = re.compile(r"\b(?:annual\s+(?:general\s+)?(?:and\s+special\s+)?meeting|agm|agsm)\b", re.IGNORECASE)
+_NEW = re.compile(r"\bnew\b", re.IGNORECASE)
+
+
+def _word_at(text: str, pos: int) -> int:
+    return len(re.findall(r"\S+", text[:pos]))
+
+
+def _role_near(clause: str, action_re, before: int, after: int) -> bool:
+    """An action in `clause` with a role at most `before` words ahead of it
+    or `after` words behind it."""
+    roles = [_word_at(clause, m.start()) for m in _CHANGE_ROLE.finditer(clause)]
+    if not roles:
+        return False
+    for m in action_re.finditer(clause):
+        at = _word_at(clause, m.start())
+        if any(-before <= r - at <= after for r in roles):
+            return True
+    return False
 
 
 # ASX "Change of Director's Interest Notice" (Appendix 3Y) is a director's
@@ -104,8 +142,22 @@ def is_management_news(title: str, release_type: str = '') -> bool:
     if release_type == 'management':
         return True
     title = title or ''
-    return bool(_CHANGE_ACTION.search(title) and _CHANGE_ROLE.search(title)
-                and not _NOT_CHANGE.search(title))
+    if _NOT_CHANGE.search(title):
+        return False
+    strong = weak = False
+    for clause in _CLAUSE.split(title):
+        if _role_near(clause, _STRONG_ACTION, before=8, after=10) or _CHANGE_PHRASE.search(clause):
+            strong = True
+            break
+        # A comma ends a weak action's reach too: "Names New Drill Target,
+        # CEO to Present at ..." is not a change.
+        for part in clause.split(','):
+            if (_role_near(part, _WEAK_ACTION, before=0, after=9)
+                    or _role_near(part, _OBJECT_ACTION, before=0, after=3)):
+                weak = True
+    if strong:
+        return True
+    return weak and (not _AGM.search(title) or bool(_NEW.search(title)))
 
 
 def pipeline_config() -> Dict:
@@ -160,10 +212,10 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
               .filter(company_id__in=newest).select_related('trigger_release')}
     triggered = []
     for company_id, release in newest.items():
-        state = states.get(company_id) or ManagementScrapeState(company_id=company_id)
-        if state.status == 'disabled' or state.trigger_release_id == release.id:
+        state = states.get(company_id)
+        if state and (state.status == 'disabled' or state.trigger_release_id == release.id):
             continue
-        previous = state.trigger_release
+        previous = state.trigger_release if state else None
         if previous and (previous.release_date, previous.id) >= (release.release_date, release.id):
             continue
         watch_end = timezone.make_aware(
@@ -174,10 +226,23 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
                           'release_date': release.release_date, 'title': release.title})
         if dry_run:
             continue
-        state.trigger_release = release
-        state.watch_until = max(state.watch_until or watch_end, watch_end)
-        state.next_crawl_at = now
-        state.save()
+        # Only the trigger's own three columns, one company at a time: a full
+        # save would overwrite whatever an interactive read or an admin wrote
+        # since the states were loaded, and one failure must not cost the
+        # rest of the night's triggers.
+        try:
+            obj, created = ManagementScrapeState.objects.get_or_create(
+                company_id=company_id,
+                defaults={'trigger_release': release, 'watch_until': watch_end, 'next_crawl_at': now})
+            if not created:
+                ManagementScrapeState.objects.filter(pk=obj.pk).update(
+                    trigger_release=release,
+                    watch_until=max(obj.watch_until or watch_end, watch_end),
+                    next_crawl_at=now,
+                )
+        except Exception:
+            logger.exception(f"[MGMT] Could not record management news for company {company_id}")
+            triggered.pop()
     if triggered:
         logger.info(f"[MGMT] Management news brought {len(triggered)} company(ies) due: "
                     + '; '.join(f"{t['company_id']}: {t['title'][:60]}" for t in triggered[:10]))
@@ -212,6 +277,13 @@ def _next_failure(now, cfg, failures: int):
     return now + timedelta(days=backoff[min(max(failures, 1), len(backoff)) - 1])
 
 
+# The ManagementScrapeState columns a read writes (watch_until only when the
+# read changed it).
+READ_FIELDS = ['status', 'last_result', 'last_crawl_at', 'consecutive_failures', 'next_crawl_at',
+               'team_urls', 'content_hash', 'people_found', 'last_extracted_at', 'model',
+               'input_tokens', 'output_tokens', 'updated_at']
+
+
 def refresh_company(company, force: bool = False, dry_run: bool = False,
                     cfg: Optional[Dict] = None) -> Dict:
     """
@@ -236,6 +308,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False,
     now = timezone.now()
     state = (ManagementScrapeState.objects.filter(company=company).first()
              or ManagementScrapeState(company=company))
+    loaded_watch = state.watch_until
     out = {'company_id': company.id, 'company': company.name, 'outcome': '', 'pages': [],
            'people': [], 'dropped': [], 'usage': None, 'cost_usd': 0.0, 'save': None}
 
@@ -249,7 +322,14 @@ def refresh_company(company, force: bool = False, dry_run: bool = False,
         state.last_crawl_at = now
         state.consecutive_failures = (state.consecutive_failures + 1) if failed else 0
         state.next_crawl_at = next_at if not failed else _next_failure(now, cfg, state.consecutive_failures)
-        state.save()
+        if state.pk:
+            # Not the admin's team_url_override or notes, nor the news
+            # sweep's trigger_release / watch_until, any of which can change
+            # during the minute this read takes.
+            fields = READ_FIELDS + (['watch_until'] if state.watch_until != loaded_watch else [])
+            state.save(update_fields=fields)
+        else:
+            state.save()
         return out
 
     crawl = asyncio.run(gather_team_pages(company.website, state.team_url_override))
@@ -308,8 +388,10 @@ def refresh_company(company, force: bool = False, dry_run: bool = False,
         return finish('ok', f'{len(people)} people, {shown} shown before: previous team kept',
                       now + timedelta(days=cfg['SUSPICIOUS_RECHECK_DAYS']))
     state.content_hash = digest
-    if state.watch_until and (saved['created'] or saved['retired']):
-        # The change the news announced has reached the page.
+    if state.watch_until and not saved['first_read'] and (saved['created'] or saved['retired']):
+        # Someone joined or left against a team already on record: the change
+        # the news announced has reached the page. A first read proves
+        # nothing (everyone is new), so the watch runs on.
         state.watch_until = None
     return finish('ok', f"{len(people)} people ({saved['created']} new, {saved['retired']} left)",
                   _next_ok(now, cfg, state))
