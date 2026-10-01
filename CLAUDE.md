@@ -365,6 +365,11 @@ is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   reads titles).
 - Nightly 1:30 AM ET on `scrape`, 40 companies a run, each rechecked ~monthly;
   unchanged page text = no Claude call. ~$0.03 a company measured.
+- News trigger: each run first sweeps 14 days of `NewsRelease` for management
+  changes (`release_type='management'` or `is_management_news()` on the
+  title); a hit is read that night, then every 2 days for 14 days until the
+  page shows the change (`trigger_release` / `watch_until` on the state). The
+  same test feeds the tab's "Recent management news" line.
   Onboarding queues `scrape_company_management_task` (interactive) +60 s.
 - `manage.py scrape_management --status | --company X [--crawl-only] [--apply]
 | --all --apply`. Wrong/missing page: `team_url_override` on

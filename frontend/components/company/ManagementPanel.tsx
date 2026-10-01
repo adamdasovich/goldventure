@@ -20,6 +20,7 @@ import {
   initials,
   type CompanyManagement,
   type CompanyPerson,
+  type ManagementNews,
 } from "@/lib/companyTabs";
 
 interface Props {
@@ -147,6 +148,13 @@ export default function ManagementPanel({ companyId, companyName }: Props) {
 
       {data && !loading && data.people.length > 0 && (
         <>
+          {data.recent_changes?.length > 0 && (
+            <RecentChanges
+              news={data.recent_changes}
+              lastChecked={data.last_checked}
+            />
+          )}
+
           {data.is_locked && data.locked_count > 0 && (
             <InsiderUnlockBanner
               heading={`Biographies, photos and LinkedIn profiles for ${data.locked_count} more ${
@@ -320,6 +328,65 @@ function PersonCard({
         )}
       </div>
     </article>
+  );
+}
+
+/**
+ * The company's latest releases announcing a management or board change.
+ * When the newest is more recent than the last read of the team page, says
+ * so: the nightly run re-reads that page every two days for two weeks after
+ * such a release, and the cards below may not show the change yet.
+ */
+function RecentChanges({
+  news,
+  lastChecked,
+}: {
+  news: ManagementNews[];
+  lastChecked: string | null;
+}) {
+  const newest = news[0];
+  const pending =
+    !!newest &&
+    (!lastChecked ||
+      new Date(`${newest.release_date}T00:00:00`) > new Date(lastChecked));
+  return (
+    <div className="mb-6 rounded-xl border border-gold-500/30 bg-gold-500/5 px-4 py-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-gold-300 mb-1.5">
+        Recent management news
+      </h3>
+      <ul className="space-y-1">
+        {news.map((item) => (
+          <li
+            key={item.id}
+            className="flex flex-col sm:flex-row sm:gap-3 text-sm"
+          >
+            <span className="shrink-0 text-slate-500 sm:w-28">
+              {formatDay(item.release_date)}
+            </span>
+            {item.url ? (
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-11 sm:min-h-0 inline-flex items-center text-slate-200 hover:text-gold-200 underline-offset-2 hover:underline"
+              >
+                {item.title}
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            ) : (
+              <span className="text-slate-200">{item.title}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {pending && (
+        <p className="mt-2 text-xs text-slate-400">
+          Announced after the team page was last read. The page is re-checked
+          every two days for two weeks after an announcement, so the list below
+          may not show this change yet.
+        </p>
+      )}
+    </div>
   );
 }
 

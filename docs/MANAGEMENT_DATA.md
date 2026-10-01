@@ -35,6 +35,7 @@ shown**: the tab reads only rows the new extractor verified.
 ```
 nightly 1:30 AM ET (scrape queue)        onboarding (+60 s, interactive queue)
   refresh_management_task                  scrape_company_management_task
+    0. sweep_management_news()  (§2a)                 |
               \                                   /
                refresh_company(company)
                  1. gather_team_pages(website, override)   crawl4ai
@@ -44,6 +45,34 @@ nightly 1:30 AM ET (scrape queue)        onboarding (+60 s, interactive queue)
                  5. apply_people(company, people) CompanyPerson rows
                  6. ManagementScrapeState         status, hash, next visit
 ```
+
+### 2a. News trigger (`sweep_management_news`, added 2026-10-01)
+
+The monthly recheck alone could leave a new CEO off the tab for a month. So
+before choosing companies, every nightly run sweeps the last 14 days of
+`NewsRelease` rows for management changes:
+
+- `release_type == 'management'` (the news classifier's "Management Change";
+  100 releases across 79 companies in the 90 days to 2026-10-01), or
+- a title pairing an action (`appoints`, `resigns`, `steps down`, `retires`,
+  `names`, `elects`, `joins`, `strengthens`, French `nomme` ...) with a role
+  (`CEO`, `CFO`, `President`, `Chair`, `Director`, `Board`, `VP` ...), minus
+  ASX "Change of Director's Interest Notice" (share dealings). Over those 90
+  days this added 5 real changes the classifier had filed as corporate or
+  drill results ("AGM Results; Appoints New CFO and Director").
+
+`is_management_news()` is the one test, shared with the tab's news line. A
+company whose newest matching release is newer than `trigger_release` gets
+`next_crawl_at = now` (read first that night: watched companies sort ahead of
+the monthly queue) and `watch_until = release date + 14 days`. While watched,
+every read schedules the next one 2 days out instead of 30, because a site's
+team page usually changes days after the announcement. The watch ends when a
+read shows someone joining or leaving, or at `watch_until`. Unchanged reads
+cost a page load and no Claude call, so a watch costs one call (~$0.03) for
+the read that finds the change.
+
+A sweep instead of a `post_save` signal: the classifier often sets
+`release_type` later, through bulk `update()`s that send no signal.
 
 ### Discovery (`gather_team_pages`)
 
@@ -141,15 +170,16 @@ Shown on the tab: `CompanyPerson.displayed(company_id)` =
 
 ### `management_scrape_states` (`ManagementScrapeState`), one per company
 
-| Field                                    | Meaning                                                                      |
-| ---------------------------------------- | ---------------------------------------------------------------------------- |
-| `status`                                 | `pending`, `ok`, `no_page`, `no_people`, `unreachable`, `failed`, `disabled` |
-| `team_url_override`                      | Admin-set page to read instead of discovering one                            |
-| `team_urls`                              | Pages the last successful read used (shown as the source on the tab)         |
-| `content_hash`                           | sha256 of the rendered text; equal next time = no Claude call                |
-| `next_crawl_at`                          | When the nightly run picks it up; NULL = due                                 |
-| `last_result`, `consecutive_failures`    | What happened, for the admin and the backoff                                 |
-| `model`, `input_tokens`, `output_tokens` | The last Claude call                                                         |
+| Field                                    | Meaning                                                                                                         |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `status`                                 | `pending`, `ok`, `no_page`, `no_people`, `unreachable`, `failed`, `disabled`                                    |
+| `team_url_override`                      | Admin-set page to read instead of discovering one                                                               |
+| `team_urls`                              | Pages the last successful read used (shown as the source on the tab)                                            |
+| `content_hash`                           | sha256 of the rendered text; equal next time = no Claude call                                                   |
+| `next_crawl_at`                          | When the nightly run picks it up; NULL = due                                                                    |
+| `last_result`, `consecutive_failures`    | What happened, for the admin and the backoff                                                                    |
+| `model`, `input_tokens`, `output_tokens` | The last Claude call                                                                                            |
+| `trigger_release`, `watch_until`         | News trigger (§2a, migration 0099): the newest release that brought it due, and the end of its two-day rechecks |
 
 ## 4. Schedule and cost
 
@@ -162,6 +192,7 @@ in `core/tasks_management.py`.
 | read, or unchanged                             | 30 days + 0-6 days jitter                    |
 | no team page / nobody on it                    | 30 days                                      |
 | suspicious drop, `no_people` with people shown | 3 days                                       |
+| read or unchanged while watched after news     | 2 days (until the change shows, or 14 days)  |
 | unreachable / API error                        | 1, 3, 7, 14, 30 days on consecutive failures |
 
 Never-checked companies fill whatever the due ones leave of the 40, so the
@@ -211,6 +242,14 @@ leaves the rest due for the next night when the box is busy.
     "https://.../about-us/management/",
     "https://.../board-of-directors/"
   ],
+  "recent_changes": [
+    {
+      "id": 18234,
+      "title": "Heliostar Appoints ... as Chief Financial Officer",
+      "release_date": "2026-09-14",
+      "url": "https://..."
+    }
+  ],
   "is_locked": false,
   "required_tier": "prospector",
   "preview_count": 3,
@@ -231,6 +270,13 @@ section, a Board of Directors section (chair first, then executive directors
 as compact cards, then the rest) and Technical team / Advisors when present.
 Headshots are plain `<img>` from the company's server (CSP allows `https:`),
 falling back to initials if one fails to load.
+
+`recent_changes` (outside the gate: it is public news) is up to three
+management-change releases from the last 180 days, by `is_management_news`,
+one per day (bilingual issuers publish French and English twins; English is
+kept). The panel shows them above the cards as "Recent management news",
+linking each release, and when the newest is dated after the last read of the
+team page it says the cards may not show that change yet.
 
 ## 6. Operations
 

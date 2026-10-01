@@ -96,8 +96,50 @@ def company_management(request, company_id):
         'people': people,
         'last_checked': state.last_crawl_at if state else None,
         'source_urls': (state.team_urls if state else []) or [],
+        # Public news, so outside the gate.
+        'recent_changes': _recent_management_news(company.id),
         **meta,
     })
+
+
+RECENT_CHANGES_DAYS = 180
+RECENT_CHANGES_LIMIT = 3
+
+
+def _recent_management_news(company_id):
+    """
+    The company's latest releases announcing a management or board change
+    (the same test the nightly news trigger uses), newest first. One per
+    day: bilingual issuers put out the French and English release together,
+    and the English one is kept.
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from core.models import NewsRelease
+    from core.tasks_management import is_management_news
+
+    since = timezone.localdate() - timedelta(days=RECENT_CHANGES_DAYS)
+    rows = (NewsRelease.objects.filter(company_id=company_id, release_date__gte=since)
+            .only('id', 'title', 'release_type', 'release_date', 'url')
+            .order_by('-release_date', '-id')[:300])
+    by_day = {}
+    for r in rows:
+        if not is_management_news(r.title, r.release_type):
+            continue
+        kept = by_day.get(r.release_date)
+        if kept is None or (_looks_french(kept.title) and not _looks_french(r.title)):
+            by_day[r.release_date] = r
+    picked = sorted(by_day.values(), key=lambda r: (r.release_date, r.id), reverse=True)
+    return [{'id': r.id, 'title': r.title, 'release_date': r.release_date, 'url': r.url}
+            for r in picked[:RECENT_CHANGES_LIMIT]]
+
+
+def _looks_french(title: str) -> bool:
+    import re
+    return bool(re.search(r"\b(?:nomme|nomination|démission|annonce|au poste de|conseil d)\b",
+                          title or '', re.IGNORECASE))
 
 
 def _latest_balance_sheet(company_id):

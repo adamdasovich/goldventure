@@ -31,11 +31,20 @@ export interface CompanyPerson {
   is_locked: boolean;
 }
 
+/** A release announcing a management or board change (newest first, 180 days). */
+export interface ManagementNews {
+  id: number;
+  title: string;
+  release_date: string;
+  url: string;
+}
+
 export interface CompanyManagement extends TabGate {
   company: { id: number; name: string; slug: string; website: string };
   people: CompanyPerson[];
   last_checked: string | null;
   source_urls: string[];
+  recent_changes: ManagementNews[];
 }
 
 export interface FinancialFiling {

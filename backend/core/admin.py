@@ -873,13 +873,14 @@ class ManagementScrapeStateAdmin(admin.ModelAdmin):
     team_url_override for a site whose team page the discovery misses, and
     clear next_crawl_at to have it read on the next nightly run."""
     list_display = ['company', 'status', 'people_found', 'last_crawl_at', 'next_crawl_at',
-                    'last_result']
+                    'watch_until', 'last_result']
     list_select_related = ['company']
     list_filter = ['status']
     search_fields = ['company__name', 'last_result']
     raw_id_fields = ['company']
     readonly_fields = ['team_urls', 'content_hash', 'last_crawl_at', 'last_extracted_at',
-                       'consecutive_failures', 'model', 'input_tokens', 'output_tokens', 'updated_at']
+                       'consecutive_failures', 'model', 'input_tokens', 'output_tokens',
+                       'trigger_release', 'updated_at']
 
 
 @admin.register(CompanyDocument)

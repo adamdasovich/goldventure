@@ -50,6 +50,20 @@ class ManagementScrapeState(models.Model):
     last_result = models.CharField(max_length=300, blank=True, default='')
     consecutive_failures = models.PositiveSmallIntegerField(default=0)
 
+    # News trigger (2026-10-01). A release announcing a management change
+    # brings the company due on the next nightly run, then keeps it on a
+    # short recheck until watch_until: the site's team page usually changes
+    # days after the announcement, not the same day.
+    trigger_release = models.ForeignKey(
+        'core.NewsRelease', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+        help_text='The newest release that brought this company due (core.tasks_management.sweep_management_news)',
+    )
+    watch_until = models.DateTimeField(
+        null=True, blank=True,
+        help_text='Until then the team page is re-read every couple of days; cleared once '
+                  'a read shows someone joining or leaving',
+    )
+
     # The last Claude call, for cost tracking.
     model = models.CharField(max_length=60, blank=True, default='')
     input_tokens = models.PositiveIntegerField(default=0)
