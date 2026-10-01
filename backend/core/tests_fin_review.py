@@ -228,6 +228,15 @@ class ParserFixTests(SimpleTestCase):
         self.assertEqual(_v('', 'https://tinkaresources.com/wp-content/uploads/2026/01/TKMDASep30-2025.pdf',
                             'FS |', (9, 30))['period_end'], date(2025, 9, 30))
 
+    def test_dotted_digit_dates(self):
+        # 8224 Aurania 'year-ended-31.12.19'; 8225 'FS-Q1-V8-5.28.2018' (a posting date).
+        v = _v('', 'https://aurania.com/uploads/2020/04/ARU-Annual-FS-year-ended-31.12.19-1.pdf', 'MD&A | F.S.', (12, 31))
+        self.assertEqual(_got(v), ('annual_fs', 2019, 4, date(2019, 12, 31)))
+        v = _v('', 'https://aurania.com/uploads/2018/05/Clean-Aurania-FS-Q1-V8-5.28.2018-Final.pdf', 'MD&A | F.S.', (12, 31))
+        self.assertEqual(_got(v), ('interim_fs', 2018, 1, date(2018, 3, 31)))
+        # Version numbers are not dates.
+        self.assertIsNone(_v('FS', 'https://x.com/fs-v2.1.3.pdf', 'FS', (12, 31))['period_end'])
+
     def test_dated_is_a_signing_date_not_the_period(self):
         # 5089 Orosur (May 31 year-end).
         p = parse_period('Orosur-FS-YE-2024-final-dated-Sep-30-2024.pdf', 5, annual=True)
@@ -485,12 +494,13 @@ class ReviewQueueTests(_BackupDir):
         self.assertFalse(fd.needs_review)
 
     def test_replay_archives_a_second_address_and_clears_twin_duplicates(self):
-        kept = _fd(self.company, 'https://www.newpacific.com/uploads/2023/11/FINAL-FY2024-Q1-NUAG-IFRS-FS.pdf',
-                   'Sept 30, 2023 First Quarter Consolidated Interim Financial Statements', '2024 Fiscal Year |',
-                   fiscal_year=2024, fiscal_quarter=1, period_end=date(2023, 9, 30))
-        second = _fd(self.company, 'https://newpacific.com/uploads/2023/11/FINAL-FY2024-Q1-NUAG-IFRS-FS.pdf',
-                     'Sept 30, 2023 First Quarter Consolidated Interim Financial Statements', '2024 Fiscal Year |',
-                     fiscal_year=2024, fiscal_quarter=1, period_end=date(2023, 9, 30))
+        # A recent period, inside the three-year backfill window whatever today is.
+        kept = _fd(self.company, 'https://www.newpacific.com/uploads/2025/11/FINAL-FY2026-Q1-NUAG-IFRS-FS.pdf',
+                   'Sept 30, 2025 First Quarter Consolidated Interim Financial Statements', '2026 Fiscal Year |',
+                   fiscal_year=2026, fiscal_quarter=1, period_end=date(2025, 9, 30))
+        second = _fd(self.company, 'https://newpacific.com/uploads/2025/11/FINAL-FY2026-Q1-NUAG-IFRS-FS.pdf',
+                     'Sept 30, 2025 First Quarter Consolidated Interim Financial Statements', '2026 Fiscal Year |',
+                     fiscal_year=2026, fiscal_quarter=1, period_end=date(2025, 9, 30))
         english = _fd(self.company, 'https://wallbridgemining.com/_resources/financials/wmcl_2025-q1_fs.pdf',
                       '', 'Français | Mar 31, 2025 1st Quarter Financial Statements',
                       fiscal_year=2025, fiscal_quarter=1, period_end=date(2025, 3, 31),

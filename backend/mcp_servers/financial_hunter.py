@@ -267,6 +267,11 @@ _DATE_DMY_SHORT = re.compile(
 # "12-31-2021" (P2 Gold's 'Annua-MDA-12-31-2021.pdf').
 _DATE_MDY_DIGITS = re.compile(
     r'(?<!\d)(0[1-9]|1[0-2])[._-]?(0[1-9]|[12]\d|3[01])[._-]?((?:19|20)\d{2})(?!\d)')
+# Dotted with a one-digit month, '5.28.2018' (Aurania 8225, Apollo's
+# '3.13.2025'), and day.month.yy, '31.12.19' (Aurania 8224). Dots only: with
+# dashes or nothing between them the digits are the forms above.
+_DATE_MDY_DOTS = re.compile(r'(?<![\d.])([1-9]|1[0-2])\.([1-9]|[12]\d|3[01])\.((?:19|20)\d{2})(?![\d.])')
+_DATE_DMY_DOTS_SHORT = re.compile(r'(?<![\d.])(0?[1-9]|[12]\d|3[01])\.(0?[1-9]|1[0-2])\.(\d{2})(?![\d.])')
 
 # Canadian interims are titled for the quarter AND the year to date — "three
 # and six months ended June 30" is Q2 — so the number that names the period
@@ -402,6 +407,12 @@ def _dates_with_pos(text: str):
     for m in _DATE_MDY_DIGITS.finditer(text):
         found.append((m.start(), _plausible(_safe_date(
             int(m.group(3)), int(m.group(1)), int(m.group(2))))))
+    for m in _DATE_MDY_DOTS.finditer(text):
+        found.append((m.start(), _plausible(_safe_date(
+            int(m.group(3)), int(m.group(1)), int(m.group(2))))))
+    for m in _DATE_DMY_DOTS_SHORT.finditer(text):
+        found.append((m.start(), _plausible(_safe_date(
+            2000 + int(m.group(3)), int(m.group(2)), int(m.group(1))))))
     return [(p, d) for p, d in sorted(found, key=lambda t: t[0]) if d]
 
 
@@ -750,6 +761,12 @@ def parse_period(text: str, fye_month: Optional[int] = None,
                 out['reasons'].append(f'year-end inferred from posting date {posted.isoformat()}')
             else:
                 quarter = 4
+        if fiscal_year is None and quarter and posted and fye_month:
+            # A quarter label and a posting date, no year: Aurania's
+            # 'FS-Q1-V8-5.28.2018'. The fiscal year is the one the quarter
+            # that closed before the posting belongs to.
+            fiscal_year = fiscal_position(last_quarter_end_before(posted, fye_month), fye_month)[0]
+            out['reasons'].append(f'fiscal year from posting date {posted.isoformat()}')
         # Derive the period end from a quarter label plus the year-end.
         if out['period_end'] is None and fiscal_year and quarter and fye_month:
             end_month = (fye_month - (4 - quarter) * 3 - 1) % 12 + 1
