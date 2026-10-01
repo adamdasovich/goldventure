@@ -41,6 +41,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-10
 
+- [x] financials -- morning-after pass 2026-10-01: 23 flagged -> 9 (all queued for the GPU): Abitibi's June 30 year-end locked from its covers, dotted date forms ('31.12.19', '5.28.2018'), Alkane/Mandalay covers read, 25 dead Troilus www jobs cancelled so the cleanup retry stops <!-- 2026-10-01 -->
+
 - [x] frontend -- Management tab news trigger: nightly sweep of 14 days of releases for management changes (classifier type or action+role title test); a hit is read that night, then every 2 days for 14 days until the page changes; "Recent management news" line on the tab (cf41d16, migration 0099) <!-- 2026-10-01 -->
 - [x] frontend -- company profile Financial Statements + Management tabs, Prospector-gated (free in beta), hidden when empty; Management read from company sites by Sonnet 5.5 with page-text checks, nightly 1:30 AM ET, ~$0.03 a company; tab bar scrolls with edge fades (6a98410, 9851f79; `docs/MANAGEMENT_DATA.md`) <!-- 2026-10-01 -->
 
