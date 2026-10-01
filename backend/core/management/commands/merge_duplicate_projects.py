@@ -61,7 +61,8 @@ from django.utils import timezone
 from core.models import (
     Company, NewsRelease, Project, ResourceEstimate,
 )
-from core.project_linking import clear_alias_cache, strip_accents
+from core.management.commands.upsert_project_rows import fold
+from core.project_linking import clear_alias_cache
 
 NOISE_WORDS = {
     # Structural words only. Commodity names are deliberately NOT noise:
@@ -119,11 +120,6 @@ def _project_relations():
     return relations
 
 
-def _alias_key(text):
-    """Case, accents and spacing folded, as upsert_project_rows compares aliases."""
-    return re.sub(r'\s+', ' ', strip_accents(text)).strip().casefold()
-
-
 def merged_aliases(survivor, duplicates):
     """The survivor's aliases after a merge: its own, then each duplicate's
     aliases and name, whitespace-tidied and without repeats or the
@@ -134,14 +130,14 @@ def merged_aliases(survivor, duplicates):
     (Tuligtic Property)") and the linker reading an alias ("El Domo") found
     nothing to match.
     """
-    seen = {_alias_key(survivor.name)}
+    seen = {fold(survivor.name)}
     out = []
     for text in list(survivor.aliases or []) + [
             t for p in duplicates for t in list(p.aliases or []) + [p.name]]:
         if not isinstance(text, str):
             continue
         text = re.sub(r'\s+', ' ', text).strip()
-        key = _alias_key(text)
+        key = fold(text)
         if key and key not in seen:
             seen.add(key)
             out.append(text)

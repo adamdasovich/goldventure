@@ -3763,7 +3763,7 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
     from datetime import timedelta
 
     from core import report_decisions, report_hunt_digest, report_queue
-    from core.models import NewsReportFlag, DocumentProcessingJob, Project
+    from core.models import NewsReportFlag, Project
     from core.security_utils import is_safe_url
     from mcp_servers.report_hunter import (
         AUTO_QUEUE_THRESHOLD,
@@ -3773,7 +3773,6 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         HUNT_BACKOFF_DAYS,
         MAX_HUNT_ATTEMPTS,
         build_target,
-        canonical_document_url,
         gather_company_candidates,
         head_size_mb,
         pick_auto_queue_candidate,
@@ -3788,6 +3787,14 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         'next_hunt_at', 'expected_filing_by',
     ]
 
+    # Documents a superuser already rejected from the queue. Cancelling a job
+    # returns its flag to review, so without this the next hunt would rank the
+    # same top candidate, auto-queue it again, and the reviewer would cancel it
+    # again — an endless loop that spends GPU time on every pass. A rejected URL
+    # can still be picked by hand; it just never auto-queues. Loaded once and
+    # shared with the approved picks' re-check.
+    rejected_urls = report_queue.cancelled_urls()
+
     # Before the flags are selected, on the scheduled sweep only: a hold
     # nobody decided on in APPROVAL_HOLD_DAYS goes back to 'found' (and is
     # crawled below, this run), and every pick a superuser approved is queued
@@ -3797,7 +3804,7 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
     approved = []
     if not dry_run and not flag_ids:
         expired = report_queue.expire_stale_holds(now)
-        approved = report_queue.queue_approved_picks()
+        approved = report_queue.queue_approved_picks(cancelled=rejected_urls)
 
     # A flag holding a Jev pick, awaiting approval or approved and not yet
     # queued, is never re-hunted, targeted or not: a re-hunt would rewrite
@@ -3922,17 +3929,6 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         stats['companies_to_crawl'] = len(by_company)
         return stats
 
-    # Documents a superuser already rejected from the queue. Cancelling a job
-    # returns its flag to review, so without this the next hunt would rank the
-    # same top candidate, auto-queue it again, and the reviewer would cancel it
-    # again — an endless loop that spends GPU time on every pass. A rejected URL
-    # can still be picked by hand; it just never auto-queues.
-    rejected_urls = {
-        canonical_document_url(u)
-        for u in DocumentProcessingJob.objects.filter(status='cancelled')
-                                               .values_list('url', flat=True)
-    }
-
     # One line per auto-queued flag, and per Jev pick held for approval, for
     # the admin's morning digest (core/report_hunt_digest.py), sent after the
     # loop. The approved picks queued at the start, and the holds released,
@@ -3949,7 +3945,7 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
             logger.warning(f"[HUNT] Digest entry for approved flag {a.flag.id} failed: {e}")
     for x in expired:
         try:
-            digest.append(report_hunt_digest.expired_entry(x.flag, x.url, x.days))
+            digest.append(report_hunt_digest.expired_entry(x.flag, x.url, x.days, x.bounced_on))
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[HUNT] Digest entry for expired flag {x.flag.id} failed: {e}")
 

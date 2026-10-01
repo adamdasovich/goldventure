@@ -250,7 +250,7 @@ def gate_failures(candidate: Dict, target, rejected_urls=()) -> List[str]:
     from mcp_servers.report_hunter import CATEGORY_FILED, canonical_document_url
 
     failures = []
-    if canonical_document_url(candidate.get('url', '')) in set(rejected_urls or ()):
+    if canonical_document_url(candidate.get('url', '')) in (rejected_urls or ()):
         failures.append('a reviewer cancelled this URL before')
     if candidate.get('is_negative'):
         failures.append('reads as a news release, presentation or financial document')

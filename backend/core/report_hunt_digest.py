@@ -91,29 +91,32 @@ def _flag_head(flag) -> Dict:
 def held_entry(flag, today: date) -> Dict:
     """
     A flag still holding a pick from an earlier night: awaiting a decision,
-    or approved and not yet queued. Held since the hunt that held it, or the
-    approval that bounced back to awaiting (last_hunt_at; no later hunt
-    touches it while it waits).
+    or approved and not yet queued. Held since the hunt that held it
+    (last_hunt_at, which no later hunt touches while it waits); bounced_on
+    is the night the hunt sent an approved pick back.
     """
     from core import report_queue
 
     pick = report_queue.held_pick(flag) or {}
     since = flag.last_hunt_at.date() if flag.last_hunt_at else None
+    bounced = report_queue.bounced_at(pick)
     return dict(_flag_head(flag), **{
         'still': True,
         'hunt_status': flag.hunt_status,
         'url': flag.report_url or pick.get('url', ''),
         'size_mb': pick.get('size_mb'),
         'confidence': round(float(pick['jev_confidence']), 2) if pick.get('jev_confidence') else None,
-        'approved_by': pick.get('approved_by', '') if flag.hunt_status == 'approved' else '',
+        'approved_by': pick.get('approved_by', '') if flag.hunt_status == 'approved' or bounced else '',
         'held_since': str(since) if since else '',
         'days_held': (today - since).days if since else None,
+        'bounced_on': str(bounced.date()) if bounced else '',
     })
 
 
-def expired_entry(flag, url: str, days: int) -> Dict:
+def expired_entry(flag, url: str, days: int, bounced_on: Optional[date] = None) -> Dict:
     """A hold the hunt released after report_queue.APPROVAL_HOLD_DAYS."""
-    return dict(_flag_head(flag), expired=True, url=url, days_held=days)
+    return dict(_flag_head(flag), expired=True, url=url, days_held=days,
+                bounced_on=str(bounced_on) if bounced_on else '')
 
 
 def _file(url: str) -> str:
@@ -161,8 +164,9 @@ def _describe(lines: List[str], e: Dict) -> None:
     lines.append(f"  Document: {_file(e['url'])} ({size})")
     lines.append(f"  {e['url']}")
     if e['by_jev']:
-        # jev_rank / jev_options are written by hold_for_approval() only, so
-        # a candidate Jev picked but never held has neither: say what is known.
+        # Every pick reaching here carries these today (hold_for_approval()
+        # writes rank and options); one that is missing is left out, not
+        # printed as None.
         known = ', '.join(x for x in (
             e['confidence'] is not None and f"confidence {e['confidence']:.2f}",
             e['rank'] is not None and f"candidate {e['rank']}"
@@ -179,6 +183,9 @@ def _still_line(e: Dict) -> str:
             else 'held since an earlier night')
     if e.get('hunt_status') == 'approved':
         return f"  {held}; approved by {e.get('approved_by') or '?'}, queued with the next hunt."
+    if e.get('bounced_on'):
+        return (f"  {held}; approved by {e.get('approved_by') or '?'}, sent back on {e['bounced_on']} "
+                f"when the hunt could not queue it (reason in the flag's notes); no decision since.")
     return f"  {held}, no decision yet."
 
 
@@ -270,7 +277,9 @@ def format_digest(entries: List[Dict], stats: Optional[Dict] = None,
         for e in expired:
             lines.append(f"#{e['flag_id']} {e['company']}: {e['title']}"
                          + (f" ({e['release_date']})" if e['release_date'] else ''))
-            lines.append(f"  {_file(e['url'])} was held {e['days_held']} days: {e['url']}")
+            lines.append(f"  {_file(e['url'])} was held {e['days_held']} days"
+                         + (f" (approved, sent back on {e['bounced_on']})" if e.get('bounced_on') else '')
+                         + f": {e['url']}")
             lines.append('')
     if stats:
         lines.append('')

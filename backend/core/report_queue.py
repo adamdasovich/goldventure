@@ -34,7 +34,7 @@ caller's transaction, so two approvals of one URL cannot both insert.
 """
 import logging
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
@@ -119,6 +119,7 @@ class ExpiredHold:
     flag: object
     url: str
     days: int
+    bounced_on: Optional[date] = None   # approved, then sent back by the hunt
 
 
 def report_type_for(target) -> str:
@@ -334,6 +335,21 @@ def hold_for_approval(flag, target, candidate: Dict, decision, outcome: PickOutc
         f"/admin/document-queue.{on_file}"))
 
 
+def bounced_at(pick: Optional[Dict]) -> Optional[datetime]:
+    """
+    When the nightly hunt sent this approved pick back to awaiting approval
+    (queue_approved_picks), or None. expire_stale_holds counts the hold
+    from then, not from last_hunt_at.
+    """
+    raw = (pick or {}).get('bounced_at')
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 def held_pick(flag) -> Optional[Dict]:
     """
     The candidate hold_for_approval() recorded on the flag (awaiting a
@@ -368,7 +384,7 @@ def is_rejected(candidate: Dict, rejections: Dict[str, Dict]) -> bool:
     return bool(rejections) and rejection_key((candidate or {}).get('url', '')) in rejections
 
 
-def _cancelled_urls() -> set:
+def cancelled_urls() -> set:
     """Every cancelled job's URL, canonical: the hunt's cancelled-URL gate."""
     from core.models import DocumentProcessingJob
     from mcp_servers.report_hunter import canonical_document_url
@@ -385,7 +401,7 @@ def _recheck(pick: Dict, target, cancelled: Optional[set] = None) -> str:
     request is sent. A job cancelled for this URL since the hunt blocks it,
     as it would have blocked the hunt.
 
-    cancelled: _cancelled_urls(), loaded once by a caller rechecking many
+    cancelled: cancelled_urls(), loaded once by a caller rechecking many
     picks; looked up here when omitted.
     """
     from mcp_servers.report_hunter import score_candidate
@@ -399,7 +415,7 @@ def _recheck(pick: Dict, target, cancelled: Optional[set] = None) -> str:
         # A 0.0 is a server that answered Content-Length: 0, i.e. unknown.
         'size_mb': pick.get('size_mb') or None,
     }, target)
-    rejected = cancelled if cancelled is not None else _cancelled_urls()
+    rejected = cancelled if cancelled is not None else cancelled_urls()
     failures = report_decisions.gate_failures(rescored, target, rejected)
     size = report_decisions.size_failure(rescored)
     if size:
@@ -449,18 +465,12 @@ def _queue_held(flag, target, pick: Dict, *, approver: str, reviewer, queued_by:
 
 
 def _back_to_awaiting(flag, pick: Optional[Dict], note: str) -> None:
-    """
-    The flag shows on /admin/document-queue again, with the reason.
-    last_hunt_at restarts expire_stale_holds' clock: the note asks the
-    reviewer to decide again, and a pick held 20 days, approved, then
-    bounced by the nightly hunt was otherwise released the next night.
-    """
+    """The flag shows on /admin/document-queue again, with the reason."""
     flag.hunt_status = 'awaiting_approval'
-    flag.last_hunt_at = timezone.now()
     if pick is not None:
         pick['jev_verdict'] = AWAITING_VERDICT
     _append_note(flag, note)
-    flag.save(update_fields=['hunt_status', 'last_hunt_at', 'candidates', 'review_notes'])
+    flag.save(update_fields=['hunt_status', 'candidates', 'review_notes'])
 
 
 def approve_pick(flag_id: int, user, process_now: bool = False) -> PickReview:
@@ -522,7 +532,7 @@ def approve_pick(flag_id: int, user, process_now: bool = False) -> PickReview:
         return PickReview(False, reason, url=flag.report_url)
 
 
-def queue_approved_picks(reviewer_lookup=None) -> List[ApprovedOutcome]:
+def queue_approved_picks(reviewer_lookup=None, cancelled: Optional[set] = None) -> List[ApprovedOutcome]:
     """
     Queue every pick approve_pick() deferred: the nightly hunt calls this at
     its start, before crawling, so the jobs go on the droplet the night's
@@ -532,6 +542,9 @@ def queue_approved_picks(reviewer_lookup=None) -> List[ApprovedOutcome]:
     appended, so it shows on /admin/document-queue again.
 
     reviewer_lookup(username) -> User or None; the default looks the name up.
+    cancelled: cancelled_urls(), when the caller (the hunt) has it already.
+    A pick sent back gets bounced_at, which restarts expire_stale_holds'
+    clock for it.
     """
     from core.models import NewsReportFlag, User
 
@@ -541,7 +554,8 @@ def queue_approved_picks(reviewer_lookup=None) -> List[ApprovedOutcome]:
                .order_by('id').values_list('id', flat=True))
     # Once per run, not per flag; queue_report_pick() still re-checks the
     # matched job's status under its row lock.
-    cancelled = _cancelled_urls() if ids else set()
+    if cancelled is None:
+        cancelled = cancelled_urls() if ids else set()
     for flag_id in ids:
         with transaction.atomic():
             flag = _locked_flag(flag_id)
@@ -563,6 +577,10 @@ def queue_approved_picks(reviewer_lookup=None) -> List[ApprovedOutcome]:
                         out.append(ApprovedOutcome(flag, target, pick, approver, outcome))
                         continue
                     reason = outcome.conflict
+            if pick is not None:
+                # The note asks for a new decision on a hold that may already
+                # be 20 days old: without this it was released the next night.
+                pick['bounced_at'] = timezone.now().isoformat(timespec='seconds')
             _back_to_awaiting(flag, pick,
                               f'The nightly hunt did not queue the pick approved by {approver or "?"}: '
                               f'{reason}. Back to awaiting approval: approve it again, reject it, or '
@@ -579,7 +597,9 @@ def expire_stale_holds(now=None) -> List[ExpiredHold]:
     crawls it the same night. A held flag is otherwise dropped from every
     hunt, and a wrong pick nobody looked at left the real report (posted
     weeks later) unsearched for good. The pick is not marked rejected: Jev
-    may propose it again, and the nightly digest keeps asking.
+    may propose it again, and the nightly digest keeps asking. A pick that
+    was approved and then sent back by the hunt counts from that night
+    (bounced_at), since a decision was made and a new one was asked for.
     """
     from core.models import NewsReportFlag
 
@@ -596,6 +616,9 @@ def expire_stale_holds(now=None) -> List[ExpiredHold]:
                     or not flag.last_hunt_at or flag.last_hunt_at > cutoff):
                 continue
             pick = held_pick(flag)
+            bounced = bounced_at(pick)
+            if bounced is not None and bounced > cutoff:
+                continue
             url = pick['url'] if pick is not None else flag.report_url
             days = (now - flag.last_hunt_at).days
             if pick is not None:
@@ -605,12 +628,14 @@ def expire_stale_holds(now=None) -> List[ExpiredHold]:
             flag.next_hunt_at = None
             flag.report_url = ''
             flag.report_type = ''
-            _append_note(flag, f"Jev's pick {url or '(none recorded)'} was held {days} days with no "
-                               f"decision; released to the hunt, which crawls the flag again tonight.")
+            held = (f"was held {days} days: approved, sent back by the nightly hunt on {bounced.date()}, "
+                    f"and no decision since" if bounced else f"was held {days} days with no decision")
+            _append_note(flag, f"Jev's pick {url or '(none recorded)'} {held}; released to the hunt, "
+                               f"which crawls the flag again tonight.")
             flag.save(update_fields=['candidates', 'hunt_status', 'hunt_attempts', 'next_hunt_at',
                                      'report_url', 'report_type', 'review_notes'])
             logger.info(f"[REPORT-PICK] Flag {flag.id}: hold expired after {days} days: {url[:90]}")
-            out.append(ExpiredHold(flag, url, days))
+            out.append(ExpiredHold(flag, url, days, bounced.date() if bounced else None))
     return out
 
 
