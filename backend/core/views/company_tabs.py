@@ -171,12 +171,17 @@ def company_financial_statements(request, company_id):
     latest = _latest_balance_sheet(company.id)
 
     # The gate counts periods, not rows: a quarter is a statement plus an MD&A.
+    # Keyed by label and date together, as the panel groups them: after a
+    # year-end change one label names two periods.
+    def period_key(f):
+        return (f['period_label'], f['period_end'])
+
     periods = []
     for f in filings:
-        if f['period_label'] not in periods:
-            periods.append(f['period_label'])
+        if period_key(f) not in periods:
+            periods.append(period_key(f))
     free_periods = set(periods[:FREE_PREVIEW_COUNT])
-    locked_rows = [f for f in filings if f['period_label'] not in free_periods]
+    locked_rows = [f for f in filings if period_key(f) not in free_periods]
     meta = _gate_meta(request, len(locked_rows))
     if meta['is_locked']:
         for f in locked_rows:

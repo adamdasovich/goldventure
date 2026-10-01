@@ -82,7 +82,10 @@ function groupFilings(filings: FinancialFiling[]): YearGroup[] {
     const yearKey = year ? String(year) : "undated";
     if (!years.has(yearKey)) years.set(yearKey, new Map());
     const periods = years.get(yearKey)!;
-    const periodKey = f.period_label;
+    // The period-end date, not the label: a company that changed its
+    // year-end has two different "Q3 2025"s (Heliostar: Dec 31, 2024 under
+    // the old March year-end, Sep 30, 2025 under the new December one).
+    const periodKey = `${f.period_label}|${f.period_end ?? ""}`;
     if (!periods.has(periodKey)) {
       const label = f.is_annual
         ? `Annual${f.fiscal_year ? ` · FY${f.fiscal_year}` : ""}`
