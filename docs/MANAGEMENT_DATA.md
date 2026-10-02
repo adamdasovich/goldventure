@@ -129,7 +129,10 @@ appointment release names as many as a small team page):
   (`looks_like_post`: WordPress body class `single-post` or
   `single-<news|press|release…>`, schema.org `NewsArticle` / `BlogPosting`;
   not `Article`, which some SEO plugins put on ordinary pages). A stored team
-  URL that turns out to be one fails, and discovery replaces it.
+  URL that turns out to be one is dropped (`refused`), not failed: no
+  `partial` wait, and discovery runs only when no known team page is left
+  (Rackla, Niobay and Premier American each had a release stored beside their
+  real pages on 2026-10-02).
 
 A page loads only on HTTP 2xx/3xx that is neither a bot challenge nor a soft
 404 (`financing_extraction.looks_like_challenge / looks_like_not_found`);

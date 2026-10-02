@@ -499,6 +499,9 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             crawl = asyncio.run(gather_team_pages(company.website, override, known,
                                                   exclude=exclude, deadline=deadline))
         out['pages'] = [{'url': p.url, 'chars': len(p.text), 'roles': p.role_hits} for p in crawl.pages]
+        if crawl.refused:
+            logger.info(f"[MGMT] {company.name}: release page(s) dropped from the team pages: "
+                        f"{', '.join(crawl.refused)}")
         if crawl.out_of_time:
             return deferred('out of time before the read finished; due on the next run')
         if not crawl.reached_site:

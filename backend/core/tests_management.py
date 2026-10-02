@@ -377,15 +377,23 @@ class DiscoveryTests(SimpleTestCase):
         self.assertEqual(result.failed, [])
         self.assertEqual(fetched, ['https://x.com/management', 'https://x.com/board'])
 
-    def test_a_stored_release_fails_and_discovery_finds_the_team(self):
+    def test_a_stored_release_is_refused_and_discovery_finds_the_team(self):
         home = '<html><body><a href="/about-us/management">Management</a></body></html>'
         release = 'https://x.com/xyz-appoints-jane-doe-as-executive-chairman'
         result, _ = _gather({'https://x.com': home, release: RELEASE,
                              'https://x.com/about-us/management': TEAM, 'https://x.com/board': BOARD},
                             known=[release])
-        self.assertEqual(result.failed, [release])
+        self.assertEqual((result.refused, result.failed), ([release], []))
         self.assertEqual({p.url for p in result.pages},
                          {'https://x.com/about-us/management', 'https://x.com/board'})
+
+    def test_a_release_stored_beside_the_team_pages_is_dropped_without_a_sweep(self):
+        release = 'https://x.com/xyz-strengthens-board-of-directors/'
+        result, fetched = _gather({'https://x.com/management': TEAM, 'https://x.com/board': BOARD},
+                                  known=['https://x.com/management', 'https://x.com/board', release],
+                                  exclude=release_keys([release], 'https://x.com'))
+        self.assertEqual((result.refused, result.failed), ([release], []))
+        self.assertEqual(fetched, ['https://x.com/management', 'https://x.com/board'])
 
     def test_the_companys_own_releases_are_never_loaded(self):
         home = ('<html><body><a href="/board-changes/">Board Changes</a>'
@@ -597,12 +605,12 @@ class ApplyPeopleTests(TestCase):
         self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 0)
 
 
-def _crawl_returning(pages, calls=None, failed=(), reached=True):
+def _crawl_returning(pages, calls=None, failed=(), reached=True, refused=()):
     async def crawl(website, override='', known_urls=None, crawler=None, exclude=None, deadline=None):
         if calls is not None:
             calls.append({'website': website, 'known': list(known_urls or [])})
         return TeamPages(pages=pages, pages_fetched=max(1, len(pages)), reached_site=reached,
-                         failed=list(failed))
+                         failed=list(failed), refused=list(refused))
     return crawl
 
 
@@ -617,11 +625,11 @@ class RefreshTests(TestCase):
         return RenderedPage(url='https://x.com/team', text='\n'.join(f'{n}\nDirector' for n in names),
                             images=set(), linkedin=set(), role_hits=9)
 
-    def _read(self, names, claude=None, failed=(), reached=True, calls=None, **kwargs):
+    def _read(self, names, claude=None, failed=(), reached=True, calls=None, refused=(), **kwargs):
         raw = [dict(p, page=1) for p in _people(*names)]
         usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 100, 'output_tokens': 50}
         claude = claude or mock.Mock(return_value=(raw, usage))
-        crawl = _crawl_returning([self._page(names)] if names else [], calls, failed, reached)
+        crawl = _crawl_returning([self._page(names)] if names else [], calls, failed, reached, refused)
         with mock.patch('mcp_servers.management_scraper.gather_team_pages', crawl), \
                 mock.patch('core.management_extraction.call_claude', claude):
             return refresh_company(self.company, **kwargs)
@@ -700,6 +708,11 @@ class RefreshTests(TestCase):
         again = self._read(['Ann One', 'Bob Two'], claude=claude, failed=['https://x.com/board'])
         self.assertEqual(again['outcome'], 'ok')                # twice: the pages that load are the team
         self.assertEqual(claude.call_count, 1)                   # and their text is unchanged
+
+    def test_a_refused_release_does_not_wait_a_night(self):
+        self._read(['Ann One', 'Bob Two'])
+        result = self._read(['Ann One', 'Bob Two'], refused=['https://x.com/xyz-strengthens-board/'])
+        self.assertEqual(result['outcome'], 'ok')
 
     def test_an_outage_between_two_reads_costs_no_call(self):
         claude = mock.Mock(return_value=([dict(p, page=1) for p in _people('Ann One', 'Bob Two')],

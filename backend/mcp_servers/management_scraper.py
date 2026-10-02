@@ -15,7 +15,8 @@ Order of reads:
      every one of them loads as a team page, that is the read: a routine
      recheck costs those pages, not a site sweep. A page reached earlier in
      the same read (one known page's sibling is the next known page) counts
-     as loaded.
+     as loaded. A known page that is a release is dropped (`refused`), not
+     failed: the others still make the read.
   3. Discovery: homepage links labelled as a team page, then About /
      Corporate pages, then conventional paths (only when the site answered
      at all), and the homepage itself last (one-page sites). Every team page
@@ -187,6 +188,9 @@ class TeamPages:
     # override that did not load or no longer reads as a team page): the read
     # is partial, and nobody listed only there may be retired on its evidence.
     failed: List[str] = field(default_factory=list)
+    # Known pages dropped for good, not failed: one of the company's own
+    # releases, or a page marked up as a post. Nothing to wait for.
+    refused: List[str] = field(default_factory=list)
     # The caller's deadline passed before the read finished.
     out_of_time: bool = False
 
@@ -718,13 +722,17 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         loaded = []
         for url in known_urls:
             found = await visit(url)
-            if not found or not found.page.is_team_page:
-                result.failed.append(url)
-            else:
+            if found and found.page.is_team_page:
                 loaded.append(found)
+            elif page_key(url) in exclude or (found and found.page.is_post):
+                # A release stored as a team page before releases were
+                # refused: dropped, and the read goes on without it.
+                result.refused.append(url)
+            else:
+                result.failed.append(url)
         for found in loaded:
             await drain(found.team_links)
-        if not result.failed:
+        if not result.failed and result.pages:
             return _within_budget(result)
 
     home = await visit(website)
