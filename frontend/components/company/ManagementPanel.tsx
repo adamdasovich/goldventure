@@ -21,53 +21,12 @@ import {
   type CompanyPerson,
   type ManagementNews,
 } from "@/lib/companyTabs";
+import { chairsTheBoard } from "@/lib/boardChair";
 import { releaseHref } from "@/lib/newsReleases";
 
 interface Props {
   companyId: string | number;
   companyName: string;
-}
-
-// The chair of the board: not a vice-chair, and not the chair of a committee,
-// which the title says by linking the chair to it: "Chair of the Audit & Risk
-// Committee", "Audit Committee Chair", "Director (Chair, Audit Committee)",
-// "Chair - Audit Committee". A committee further on is a seat the chair also
-// holds ("Chairman and Audit Committee Member", "Chair, Director and Member of
-// the Audit Committee"), so the chair is the board's.
-const CHAIR = /\b(?:chair(?:man|woman|person)?|pr[ée]sidente? du conseil)\b/gi;
-// One word may sit between ("Vice Executive Chairman", "Audit Committee
-// Executive Chairman"), but not a conjunction ("Audit Committee and Chairman").
-const VICE_BEFORE = /\bvice[\s-]+(?:\S+\s+)?$/i;
-const COMMITTEE_BEFORE =
-  /\b(?:commit|comit)\S*\s+(?:(?!(?:and|et)\b)[^\s&,]+\s+)?$/i;
-const OF_THE_BOARD_AFTER = /^\s+of\s+(?:the\s+)?board(?!['’]s)\b/i;
-// How a chair is linked to the committee that follows: "of", a comma, a dash,
-// a colon or a bracket.
-const LINKED_AFTER = /^(?:\s+(?:of|du|de)\b|\s*[,:(–-])/i;
-// Where the chair's own phrase ends: a semicolon, or the next role ("…,
-// Director", "… and Member of …", "… et membre du …"). A comma or "and" inside
-// a committee's name ("Compensation, Nominating and Governance Committee")
-// does not end it.
-const PHRASE_END =
-  /;|(?:,|\s(?:and|&|et))\s+(?=(?:member|director|chief|ceo|cfo|coo|president|officer|founder|interim|lead\s+director|independent\s+director|secretary|treasurer|membre|administrat|chef|pr[ée]sident|directeu?r|directrice)\b)/i;
-const COMMITTEE = /commit|comit/i;
-
-function chairsTheBoard(title: string): boolean {
-  for (const m of title.matchAll(CHAIR)) {
-    const at = m.index ?? 0;
-    const before = title.slice(0, at);
-    const after = title.slice(at + m[0].length);
-    if (VICE_BEFORE.test(before) || COMMITTEE_BEFORE.test(before)) continue;
-    if (OF_THE_BOARD_AFTER.test(after)) return true;
-    if (!LINKED_AFTER.test(after)) return true;
-    const end = after.search(PHRASE_END);
-    const phrase = end < 0 ? after : after.slice(0, end);
-    // "(Audit Committee Member)" sits on the committee; it does not chair it.
-    if (COMMITTEE.test(phrase) && !/\b(?:members?|membre)\b/i.test(phrase))
-      continue;
-    return true;
-  }
-  return false;
 }
 
 // The empty tab, by what the last read found.
@@ -108,13 +67,9 @@ export default function ManagementPanel({ companyId, companyName }: Props) {
     // in the site's order. Every director is here, whatever group the site
     // lists them under; those with their own card elsewhere are compact.
     const board = people
-      .map((p, i) => ({ p, i }))
+      .map((p, i) => ({ p, i, chair: chairsTheBoard(p.title) ? 0 : 1 }))
       .filter(({ p }) => p.group === "board" || p.is_director)
-      .sort((a, b) => {
-        const ca = chairsTheBoard(a.p.title) ? 0 : 1;
-        const cb = chairsTheBoard(b.p.title) ? 0 : 1;
-        return ca - cb || a.i - b.i;
-      })
+      .sort((a, b) => a.chair - b.chair || a.i - b.i)
       .map(({ p }) => p);
     return [
       {

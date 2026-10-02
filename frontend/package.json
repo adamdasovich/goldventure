@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:unit": "node --experimental-strip-types --test tests/unit/*.test.mjs",
     "test:mobile": "playwright test",
     "test:mobile:report": "playwright show-report"
   },
