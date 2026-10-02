@@ -91,9 +91,9 @@ def company_management(request, company_id):
     # last_seen_at among them (a read that failed confirms nothing). Its
     # Eastern date is sent too, to compare with release dates, which are
     # Eastern dates.
-    # Confirmed by a read: an admin-locked row's date may be an admin's save.
-    checked = (max((p.last_seen_at for p in rows if not p.admin_locked), default=None)
-               or max((p.last_seen_at for p in rows), default=None))
+    # Reads stamp locked rows too, and a row an admin adds or shows is dated
+    # like the company's other cards, so every card's date is a read's.
+    checked = max((p.last_seen_at for p in rows), default=None)
     # A read saw someone possibly join or leave, and the recheck that would
     # confirm it is due within days (status 'held'). Not after any other
     # outcome: a failed or empty recheck can put the next look weeks out.

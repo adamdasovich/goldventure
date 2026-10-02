@@ -27,7 +27,8 @@ from core.models import (
 )
 from core.tasks_management import (
     CHANGE_STEMS_SQL, RUN_LOCK, _next_ok, due_states, eligible_companies, is_management_news, night_after,
-    MIN_CONFIRM_GAP, RunLock, confirmable, pending_map, pipeline_config, read_now_mark, refresh_company,
+    MIN_CONFIRM_GAP, CacheLock, RunLock, confirmable, pending_map, pipeline_config, read_now_mark,
+    refresh_company,
     refresh_management_task, scrape_company_management_task, stored_pending, sweep_management_news,
 )
 from mcp_servers import management_scraper
@@ -329,8 +330,10 @@ class ScraperTests(SimpleTestCase):
 
     def test_a_query_names_a_release_whatever_its_path(self):
         keys = release_keys(['/news/releases/index.php?content_id=1141', '/en/?p=55', '/management/?lang=en',
-                             '/index.php?page_id=4'], 'https://x.com')
-        self.assertEqual(keys, {'x.com/news/releases/index.php?content_id=1141', 'x.com/en?p=55'})
+                             '/index.php?page_id=4', '/about/management/?hsLang=en', '/team/?ver=2',
+                             '/index.php?option=com_content&view=article&id=123'], 'https://x.com')
+        self.assertEqual(keys, {'x.com/news/releases/index.php?content_id=1141', 'x.com/en?p=55',
+                                'x.com/index.php?option=com_content&view=article&id=123'})
 
     def test_three_cut_pages_all_fit(self):
         pages = [RenderedPage(url=f'https://x.com/{n}', text='x' * MAX_PAGE_CHARS + '\n[... page truncated]')
@@ -361,15 +364,33 @@ class PendingChangeTests(SimpleTestCase):
         per_key = pending_map({'add': {'ann one': old.isoformat()}, 'remove': {'bob two': now.isoformat()}}, now)
         self.assertEqual(confirmable(per_key, now), {'add': {'ann one'}, 'remove': set()})
 
-    def test_stored_names_keep_their_first_sighting(self):
+    def test_stored_names_keep_their_first_sighting_and_the_rest_drop(self):
         now = timezone.now()
         seen = now - timedelta(hours=5)
         pmap = {'add': {'ann one': seen}, 'remove': {'old one': seen}}
-        stored = stored_pending(pmap, {'add': ['ann one', 'new one'], 'remove': []}, now,
-                                keep={'remove': ['old one']})
+        stored = stored_pending(pmap, {'add': ['ann one', 'new one'], 'remove': []}, now)
         self.assertEqual(stored, {'add': {'ann one': seen.isoformat(), 'new one': now.isoformat()},
-                                  'remove': {'old one': seen.isoformat()}})
+                                  'remove': {}})
         self.assertGreater(MIN_CONFIRM_GAP, timedelta(hours=5))
+
+
+class CacheLockTests(SimpleTestCase):
+    def test_a_redis_lock_that_is_no_longer_ours_is_neither_renewed_nor_released(self):
+        class LockError(Exception):
+            pass
+
+        lock = mock.Mock()
+        lock.acquire.return_value = True
+        lock.reacquire.side_effect = LockError('not owned')
+        lock.release.side_effect = LockError('not owned')
+        fake_cache = mock.Mock(lock=mock.Mock(return_value=lock))
+        with mock.patch('core.tasks_management.cache', fake_cache):
+            held = CacheLock('mgmt-run-lock', 60, 'nightly')
+            self.assertTrue(held.acquire())
+            lock.acquire.assert_called_once_with(blocking=False)
+            self.assertFalse(held.renew())
+            held.release()                              # swallowed: someone else's now
+        fake_cache.lock.assert_called_once_with('mgmt-run-lock', timeout=60, thread_local=False)
 
 
 class _FakeCrawler:
@@ -1081,14 +1102,76 @@ class RefreshTests(TestCase):
         self.assertEqual(forced['save']['retired'], 0)
         self.assertIn('Cy Three', _shown(self.company))
 
-    def test_a_no_page_night_keeps_the_rest_of_a_pending_change(self):
+    def test_a_no_page_night_holds_only_its_own_change(self):
         release = 'https://x.com/xyz-appoints-zed-quoted-as-ceo/'
         apply_people(self.company, _people('Ann One', 'Bob Two') + _people('Zed Quoted', source=release))
         self._read(['Ann One'], force=True)                      # Bob seen leaving /team
         self.assertEqual(list(self._state().pending_change['remove']), ['bob two'])
         result = self._read([], refused=[release])
         pending = self._state().pending_change
-        self.assertEqual((result['outcome'], sorted(pending['remove'])), ('held', ['bob two', 'zed quoted']))
+        # Bob's page was not read: he drops out (and stays shown), as on any
+        # read that does not see him leave again.
+        self.assertEqual((result['outcome'], list(pending['remove'])), ('held', ['zed quoted']))
+        self.assertIn('Bob Two', _shown(self.company))
+
+    def test_a_no_page_night_with_nothing_of_its_own_is_not_held(self):
+        release = 'https://x.com/xyz-appoints-zed-quoted-as-ceo/'
+        apply_people(self.company, _people('Ann One', 'Bob Two'))
+        self._read(['Ann One'], force=True)                      # Bob pending from /team
+        result = self._read([], refused=[release])               # nobody was read from the release
+        self.assertEqual(result['outcome'], 'no_page')
+        self.assertGreater(self._state().next_crawl_at, timezone.now() + timedelta(days=20))
+
+    def test_a_read_that_skips_a_page_drops_its_pending_names(self):
+        apply_people(self.company, _people('Ann One', 'Bob Two', source='https://x.com/board'))
+        crawl = _crawl_returning([RenderedPage(url='https://x.com/board', text='Ann One\nDirector', role_hits=9)])
+        raw = [dict(p, page=1) for p in _people('Ann One', source='https://x.com/board')]
+        claude = mock.Mock(return_value=(raw, {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
+        with mock.patch('mcp_servers.management_scraper.gather_team_pages', crawl), \
+                mock.patch('core.management_extraction.call_claude', claude):
+            refresh_company(self.company, force=True)
+        self.assertEqual(list(self._state().pending_change['remove']), ['bob two'])
+        self._read(['Ann One'], force=True)                      # only /team read: Bob's /board is not
+        self.assertEqual(self._state().pending_change['remove'], {})
+        self.assertIn('Bob Two', _shown(self.company))
+
+    def test_a_confirming_read_that_fails_keeps_the_answer_for_the_text(self):
+        from core.management_extraction import ManagementExtractionError
+        self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        self._read(['Ann One', 'Bob Two'])                       # Cy pending removal
+        self._age_pending()
+        stored = self._state()
+        declined = mock.Mock(side_effect=ManagementExtractionError('declined', deterministic=True))
+        self.assertEqual(self._read(['Ann One', 'Bob Two'], claude=declined)['outcome'], 'failed')
+        state = self._state()
+        self.assertEqual((state.content_hash, state.content_outcome), (stored.content_hash, 'ok'))
+        empty = mock.Mock(return_value=([], {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
+        self.assertEqual(self._read(['Ann One', 'Bob Two'], claude=empty)['outcome'], 'failed')
+        self.assertEqual(self._state().content_outcome, 'ok')
+        self.assertIn('Cy Three', _shown(self.company))
+        # And the next read asks again, and confirms.
+        self._read(['Ann One', 'Bob Two'])
+        self.assertNotIn('Cy Three', _shown(self.company))
+
+    def test_a_read_that_raises_counts_one_more_failure(self):
+        self._read(['Ann One', 'Bob Two'])
+        ManagementScrapeState.objects.filter(company=self.company).update(consecutive_failures=2)
+        with mock.patch('core.management_extraction.apply_people', side_effect=RuntimeError('boom')), \
+                self.assertLogs('core.tasks_management', 'ERROR'):
+            self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        self.assertEqual(self._state().consecutive_failures, 3)
+
+    def test_a_read_releases_only_its_own_lock(self):
+        key = f'mgmt-read-lock:{self.company.id}'
+
+        def claude(*args, **kwargs):
+            # This read's lock expires and another read takes it.
+            cache.delete(key)
+            cache.add(key, 'other', 60)
+            return [dict(p, page=1) for p in _people('Ann One')], \
+                {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}
+        self._read(['Ann One'], claude=mock.Mock(side_effect=claude))
+        self.assertEqual(cache.get(key), 'other')
 
     def test_an_unchanged_held_read_does_not_see_whom_it_holds_as_leaving(self):
         self._read(['Ann One', 'Bob Two', 'Cy Three'])
@@ -1248,12 +1331,22 @@ class TabEndpointTests(TestCase):
             self.assertFalse(self.client.get(url).json()['change_pending'], change)
 
     def test_an_admin_save_is_not_a_confirmation(self):
+        from core.admin import CompanyPersonAdmin
         apply_people(self.company, _people('Ann One'))
+        CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=9))
         seen = CompanyPerson.objects.get(full_name='Ann One').last_seen_at
-        CompanyPerson.objects.create(company=self.company, full_name='Zed Added', role_type='executive',
-                                     admin_locked=True, last_seen_at=timezone.now() + timedelta(days=5))
+        row = CompanyPerson(company=self.company, full_name='Zed Added', role_type='executive')
+        CompanyPersonAdmin(CompanyPerson, None).save_model(None, row, SimpleNamespace(changed_data=[], initial={}),
+                                                           False)
         data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
         self.assertEqual(data['last_checked_date'], timezone.localdate(seen).isoformat())
+
+    def test_last_checked_counts_reads_of_locked_rows(self):
+        apply_people(self.company, _people('Ann One', 'Bob Two'))
+        CompanyPerson.objects.filter(full_name='Bob Two').update(last_seen_at=timezone.now() - timedelta(days=40))
+        CompanyPerson.objects.filter(full_name='Ann One').update(admin_locked=True)
+        data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
+        self.assertEqual(data['last_checked_date'], timezone.localdate().isoformat())
 
     def test_last_checked_is_the_last_confirmation(self):
         apply_people(self.company, _people('Ann One', 'Bob Two'))
@@ -1374,6 +1467,37 @@ class OnboardingAndConvictionTests(TestCase):
         self.assertIsNone(row.last_seen_at)
         self.assertEqual(_shown(self.company), set())
 
+    def test_show_on_the_tab_publishes_an_onboarding_row(self):
+        from core.admin import CompanyPersonAdmin
+        apply_people(self.company, _people('Ann One'))
+        row = CompanyPerson.objects.create(company=self.company, full_name='Jane Doe', role_type='executive',
+                                           title='CFO')
+        CompanyPersonAdmin(CompanyPerson, None).save_model(
+            None, row, SimpleNamespace(changed_data=['show_on_tab'], initial={},
+                                       cleaned_data={'show_on_tab': True}), True)
+        row.refresh_from_db()
+        self.assertTrue(row.admin_locked)
+        self.assertEqual(row.last_seen_at, CompanyPerson.objects.get(full_name='Ann One').last_seen_at)
+        self.assertIn('Jane Doe', _shown(self.company))
+
+    def test_a_reonboard_leaves_an_admins_unverified_row_alone(self):
+        from core.views.onboarding import _save_people
+        row = CompanyPerson.objects.create(company=self.company, full_name='John Smith', role_type='executive',
+                                           title='Chief Financial Officer', admin_locked=True,
+                                           read_name_key='john smith')
+        _save_people(self.company, [{'full_name': 'John Smith', 'title': 'Read more'}])
+        row.refresh_from_db()
+        self.assertEqual(row.title, 'Chief Financial Officer')
+        self.assertEqual(CompanyPerson.objects.filter(company=self.company).count(), 1)
+
+    def test_conviction_ignores_a_person_the_admin_hid(self):
+        from core.insider_conviction import _executive_names
+        apply_people(self.company, _people('Real Boss', 'Wrong Boss', title='President & CEO', group='management'))
+        CompanyPerson.objects.filter(full_name='Wrong Boss').update(is_current=False, admin_locked=True)
+        names = _executive_names(self.company)
+        self.assertIn('Real Boss', names)
+        self.assertNotIn('Wrong Boss', names)
+
     def _form(self, instance=None, **data):
         from core.admin import CompanyPersonAdminForm
         fields = {'company': self.company.pk, 'full_name': 'Jane Doe', 'role_type': 'executive',
@@ -1385,6 +1509,10 @@ class OnboardingAndConvictionTests(TestCase):
         apply_people(self.company, _people('Jane Doe'))
         self.assertFalse(self._form(full_name='Dr. Jane Doe').is_valid())
         self.assertTrue(self._form(full_name='Zed Other').is_valid())
+        CompanyPerson.objects.create(company=self.company, full_name='Old Row', role_type='executive')
+        form = self._form(full_name='Old Row')
+        self.assertFalse(form.is_valid())
+        self.assertIn("Show on the tab", str(form.errors))
 
     def test_the_admin_form_refuses_an_edit_a_read_overtook(self):
         apply_people(self.company, _people('Jane Doe', title='Director'))

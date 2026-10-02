@@ -34,6 +34,7 @@ registers it; the task names are core.tasks_management.*.
 """
 
 import asyncio
+import copy
 import logging
 import random
 import re
@@ -82,7 +83,9 @@ DEFAULT_CONFIG = {
 }
 
 # No two reads of one company at once (nightly vs onboarding vs command).
-READ_LOCK_S = 20 * 60
+# Longer than the longest read: 8 page loads, three 240 s Claude attempts and
+# a browser restart come to ~19 minutes.
+READ_LOCK_S = 30 * 60
 # The nightly task's soft limit, and the margin it stops short of it by: a
 # company read can take 8 page loads and a Claude call.
 RUN_SOFT_LIMIT_S = 5280
@@ -463,44 +466,69 @@ def confirmable(pmap: Dict, now) -> Dict[str, set]:
             for side, names in pmap.items()}
 
 
-def stored_pending(pmap: Dict, unconfirmed: Dict, now, keep: Optional[Dict] = None) -> Dict:
+def stored_pending(pmap: Dict, unconfirmed: Dict, now) -> Dict:
     """pending_change after a read: each name it saw change and did not apply,
-    with the time it was first seen (kept when it was already pending), plus
-    `keep`: pending names this read did not look at."""
-    out = {}
-    for side in ('add', 'remove'):
-        names = {key: pmap[side].get(key) or now for key in unconfirmed.get(side) or []}
-        for key in (keep or {}).get(side) or []:
-            names.setdefault(key, pmap[side].get(key) or now)
-        out[side] = {key: seen.isoformat() for key, seen in sorted(names.items())}
-    return out
+    with the time it was first seen (kept when it was already pending). A
+    pending name this read did not see change again drops out, whatever the
+    reason (back on the page, or its page not read): the safe direction, as
+    nobody is shown or retired on one sighting."""
+    return {side: {key: (pmap[side].get(key) or now).isoformat() for key in sorted(unconfirmed.get(side) or [])}
+            for side in ('add', 'remove')}
 
 
-class RunLock:
+class CacheLock:
+    """A lock in the cache that only its holder extends or releases. On
+    Redis it is django-redis's lock (redis-py's Lock: token compare-and-set
+    in Lua, so an expiry between a check and a write cannot hand one holder's
+    lock to another); on a cache without one (the tests' local memory) a
+    token compared before each write, which is atomic enough in one process."""
+
+    def __init__(self, name: str, ttl_s: int, owner: str = ''):
+        import uuid
+        self.name = name
+        self.ttl_s = ttl_s
+        self.token = f'{owner}:{uuid.uuid4().hex}'
+        make = getattr(cache, 'lock', None)
+        self._lock = make(name, timeout=ttl_s, thread_local=False) if make else None
+
+    def acquire(self) -> bool:
+        if self._lock is not None:
+            return bool(self._lock.acquire(blocking=False))
+        return cache.add(self.name, self.token, self.ttl_s)
+
+    def renew(self) -> bool:
+        """Back to a full ttl_s; False when the lock is no longer ours."""
+        if self._lock is not None:
+            try:
+                return bool(self._lock.reacquire())
+            except Exception:  # redis.exceptions.LockError: expired or taken
+                return False
+        if cache.get(self.name) != self.token:
+            return False
+        cache.set(self.name, self.token, self.ttl_s)
+        return True
+
+    def release(self):
+        if self._lock is not None:
+            try:
+                self._lock.release()
+            except Exception:  # not ours any more: nothing to release
+                pass
+            return
+        if cache.get(self.name) == self.token:
+            cache.delete(self.name)
+
+
+class RunLock(CacheLock):
     """mgmt-run-lock: one management run at a time, the nightly task or a
     bulk `scrape_management --apply`, which would otherwise read the same due
-    companies together. It carries its holder's token, so only the holder
-    releases it, and the holder renews it before each company, so a run of
+    companies together. The holder renews it before each company, so a run of
     any length keeps it; a run that finds it gone stops."""
 
     TTL_S = 30 * 60
 
     def __init__(self, owner: str):
-        import uuid
-        self.token = f'{owner}:{uuid.uuid4().hex}'
-
-    def acquire(self) -> bool:
-        return cache.add(RUN_LOCK, self.token, self.TTL_S)
-
-    def renew(self) -> bool:
-        if cache.get(RUN_LOCK) != self.token:
-            return False
-        cache.set(RUN_LOCK, self.token, self.TTL_S)
-        return True
-
-    def release(self):
-        if cache.get(RUN_LOCK) == self.token:
-            cache.delete(RUN_LOCK)
+        super().__init__(RUN_LOCK, self.TTL_S, owner)
 
 
 def _release_urls(company) -> List[str]:
@@ -514,14 +542,6 @@ def _release_urls(company) -> List[str]:
 def _keys_of(page) -> set:
     from mcp_servers.management_scraper import page_key
     return set(page.keys) or {page_key(page.url)}
-
-
-# What a read keeps in memory before saving it; restored from the database
-# when the read raises, so the memo never pairs a new digest with an old
-# answer.
-_MEMO_FIELDS = ['status', 'content_hash', 'content_outcome', 'pending_change', 'team_urls',
-                'team_urls_website', 'people_found', 'watch_until', 'model', 'input_tokens',
-                'output_tokens', 'last_extracted_at']
 
 
 def refresh_company(company, force: bool = False, dry_run: bool = False, preview: bool = False,
@@ -567,12 +587,15 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         out.update(outcome='disabled', result='switched off in admin; not read')
         return out
 
-    lock = f'mgmt-read-lock:{company.id}'
-    if writes and not cache.add(lock, 1, READ_LOCK_S):
+    read_lock = CacheLock(f'mgmt-read-lock:{company.id}', READ_LOCK_S, 'read')
+    if writes and not read_lock.acquire():
         out.update(outcome='busy', result='another read of this company is running')
         return out
     loaded_trigger = state.trigger_release_id
     loaded_next = state.next_crawl_at
+    # What a read that raises puts back before recording its failure: the
+    # state as loaded, not whatever this read had changed in memory.
+    loaded_fields = {name: copy.deepcopy(getattr(state, name)) for name in READ_FIELDS}
 
     def finish(status: str, result: str, next_at, failed: bool = False):
         out['outcome'] = status
@@ -641,16 +664,13 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                 # People an earlier read took from a release stored as a team
                 # page: gone from it, by the same two-read rule, even though
                 # no team page turned up tonight. The rest of a pending change
-                # (other pages' names) waits for a read of those pages.
+                # drops out, as on any read that does not see it again.
                 saved = apply_people(company, [], now, pages_read=crawl.refused_keys, pending=to_confirm)
-                confirmed = set(saved['confirmed']['remove'])
-                state.pending_change = stored_pending(
-                    pmap, saved['pending'], now,
-                    keep={'add': list(pmap['add']), 'remove': [k for k in pmap['remove'] if k not in confirmed]})
+                state.pending_change = stored_pending(pmap, saved['pending'], now)
                 state.people_found = CompanyPerson.displayed(company.id).count()
                 leaving = (f"no team page in {crawl.pages_fetched} page(s); from dropped release page(s): "
                            f"{saved['retired']} left, {len(saved['pending']['remove'])} to confirm")
-                if state.pending_change['remove']:
+                if saved['held']:
                     return finish('held', leaving, _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
                 return finish('no_page', leaving, _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
             return finish('no_page', f'no team page in {crawl.pages_fetched} page(s)',
@@ -692,6 +712,9 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             return finish('failed', f'{REPEATABLE_PREFIX}the page text that failed last time',
                           None, failed=True)
 
+        # Called only to confirm a pending change on text already answered
+        # 'ok': whatever this call gets, that answer stands for this text.
+        confirming_only = settled == 'ok'
         if dry_run:
             usage = estimate_usage(crawl.pages)
             out['usage'] = usage
@@ -715,10 +738,12 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                                                     exc.usage['output_tokens'])
                 state.input_tokens = exc.usage['input_tokens']
                 state.output_tokens = exc.usage['output_tokens']
-            if exc.deterministic:
+            if exc.deterministic and not confirming_only:
                 state.content_hash = digest
                 state.content_outcome = 'repeatable'
                 return finish('failed', f'{REPEATABLE_PREFIX}{exc}', None, failed=True)
+            # A confirming read of text already answered keeps that answer:
+            # it is retried on the failure backoff, not remembered as failing.
             return finish('failed', f'extraction: {exc}', None, failed=True)
         out['usage'] = usage
         out['cost_usd'] = estimate_cost_usd(usage['model'], usage['input_tokens'], usage['output_tokens'])
@@ -736,6 +761,12 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         state.content_hash = digest
 
         shown = CompanyPerson.displayed(company.id).count()
+        if not people and confirming_only:
+            # The same text named a team before: a one-off empty answer, not
+            # an empty page. The team and the pending change stay as they
+            # were, and the confirming read is retried on the failure backoff.
+            return finish('failed', 'the confirming read named nobody; the team and the change stay as they '
+                                    'were', None, failed=True)
         if not people:
             # Nothing is retired on a read that names nobody. Look again soon
             # once; after that, monthly (and free while the text is the same).
@@ -783,14 +814,16 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         if not writes:
             raise
         logger.exception(f"[MGMT] {company.name}: read failed: {e}")
-        # Back to what is stored: this read's memo and pending change were
-        # not saved with it. A known page still waiting stays 'partial'.
-        state.refresh_from_db(fields=_MEMO_FIELDS)
+        # Back to the state as loaded (no database read: the database may be
+        # what failed): this read's memo, pending change and failure count
+        # were not saved. A known page still waiting stays 'partial'.
+        for name, value in loaded_fields.items():
+            setattr(state, name, copy.deepcopy(value))
         return finish('partial' if state.status == 'partial' else 'failed',
                       f'error: {str(e)[:250]}', None, failed=True)
     finally:
         if writes:
-            cache.delete(lock)
+            read_lock.release()
 
 
 # ---------------------------------------------------------------------------

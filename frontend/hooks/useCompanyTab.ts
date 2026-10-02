@@ -41,6 +41,9 @@ export function useCompanyTab<T>(path: string, errorText: string) {
           setData(payload);
         }
       } catch (err) {
+        // A superseded request's error (apiFetch can turn an aborted body
+        // read into an ApiError) belongs to no state on screen.
+        if (controller.signal.aborted) return;
         if (err instanceof Error && err.name === "AbortError") return;
         if (shown.current?.signedIn && !signedIn) {
           // Signed out: what was fetched signed in may not stay.

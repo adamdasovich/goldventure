@@ -767,16 +767,20 @@ def _save_people(company, people_data: list):
 
     These rows are never displayed (the Management tab shows only what
     core/tasks_management.py verified); their names still feed the project
-    guard in claude_validator. A person the extractor has verified is skipped
-    under any spelling the extractor would fold to the same name ('Mr. John
+    guard in claude_validator. A person the extractor has verified, or an
+    admin has edited, is skipped under any spelling the extractor would fold
+    to the same name ('Mr. John
     Smith' is 'John Smith'), so a re-onboard cannot write the heuristic's
     title or bio over them, nor add a parallel row for them.
     """
     from core.management_extraction import clean_name, name_key
     from core.models import CompanyPerson
     verified = set()
-    for full_name, read_key in CompanyPerson.objects.filter(
-            company=company, last_seen_at__isnull=False).values_list('full_name', 'read_name_key'):
+    # Verified rows, and rows an admin edited (admin_locked, verified or
+    # not): neither may be rewritten by the heuristic.
+    protected = CompanyPerson.objects.filter(company=company).filter(
+        Q(last_seen_at__isnull=False) | Q(admin_locked=True))
+    for full_name, read_key in protected.values_list('full_name', 'read_name_key'):
         # The site's spelling, which an admin's correction of full_name keeps.
         verified.add(name_key(full_name))
         if read_key:

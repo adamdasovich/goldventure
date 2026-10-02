@@ -136,9 +136,10 @@ appointment release names as many as a small team page):
   excluded, because they are not releases: a stored "release" whose path is a
   bare team or About-style label such as `/management/` or `/about-us/` (a
   page a nav link points at), the website itself (`/en/` on a website at
-  `/en/`), and a WordPress page by id (`?page_id=12`) or a language switch
-  (`?lang=`). A URL whose query names the page (`?p=45`,
-  `index.php?content_id=1141`) is a release whatever its path says;
+  `/en/`), and a WordPress page by id (`?page_id=12`). A URL whose query
+  names an item by number (`?p=45`, `index.php?content_id=1141`, `&id=123`)
+  is a release whatever its path says; a nav link's language or version
+  switch (`?hsLang=en`, `?ver=2`) does not make one;
 - a page whose own markup dates it as a post is not a team page
   (`looks_like_post`: WordPress body class `single-post` or
   `single-<news|press|release…>`, schema.org `NewsArticle` / `BlogPosting`;
@@ -246,8 +247,16 @@ longer board or technical-page title (else the longer), the longer bio wins.
   first read (nobody shown yet) applies at once. Each pending name carries the
   time a read first saw it change (`pending_change`), and a read confirms it
   only at least 12 hours later (`MIN_CONFIRM_GAP`): a read sooner (an
-  overlapping run, a re-onboard, the command) is the same look. A name not
-  seen again drops out; a new one starts its own clock.
+  overlapping run, a re-onboard, the command) is the same look. A name a read
+  does not see change again drops out, whatever the reason (back on the page,
+  or its page not loaded that night): the safe direction, since nobody is
+  shown or retired on one sighting. A new one starts its own clock. A night
+  that finds no team page is `held` only for a change it saw itself (people
+  read from a dropped release), so a pending name can never keep a company
+  on a 2-day loop. A confirming call on text already answered (the page
+  unchanged) that fails, or names nobody, leaves that answer and the pending
+  change as they were and is retried on the failure backoff: it never
+  replaces the memo, which would stop every later read from asking.
 - An unchanged read (`mark_seen`) confirms only the people whose page it read,
   never one whose leaving is pending. Someone whose page is no longer read
   ages, and is retired at `STALE_DAYS` (the last answer for that unchanged
@@ -262,12 +271,15 @@ longer board or technical-page title (else the longer), the longer bio wins.
   never retire it, and a hidden one stays hidden. A rename keeps the site's
   spelling in `read_name_key`, so the next read still matches the row.
   Editing an onboarding row the extractor never verified locks it but does not
-  publish it. A person added in admin is shown at once, locked and dated like
-  the company's other cards (so the tab's "confirmed" date stays a read's,
-  which also skips locked rows). The form refuses a second row for a person
-  who already has one, and an edit a read overtook while the form was open
-  (`updated_at`; a read that retires someone bumps it). Clear `admin_locked`
-  to hand a row back.
+  publish it; its **Show on the tab** box does (and a re-onboard never
+  rewrites a locked row). A person added in admin is shown at once. Either
+  way the row is locked and dated like the company's other cards, so the
+  tab's "confirmed" date stays a read's. The form refuses a second row for a
+  person who already has one (pointing at Show on the tab when that row is
+  unverified), and an edit a read overtook while the form was open: it
+  compares `updated_at` (which a retirement bumps) under a row lock held
+  until the save commits. Clear `admin_locked` to hand a row back. A row an
+  admin hid also leaves the insider conviction score's executives.
 - Legacy rows not matched are always retired (they were never shown).
 
 ## 3. Schema
@@ -308,8 +320,11 @@ presses differ, so a press made while a read is in flight is seen (NULL was
 not, when the read had itself loaded NULL). The sweep
 writes its three columns with `.update()`, one company at a time. The admin
 form edits only `enabled`, the override and notes, and saves only changed
-fields. A per-company cache lock (`mgmt-read-lock:<id>`, 20 min) stops two
-reads of one company at once (nightly vs onboarding vs the command).
+fields. A per-company lock (`mgmt-read-lock:<id>`, 30 min, longer than the
+longest read) stops two reads of one company at once (nightly vs onboarding
+vs the command). Both it and the run lock are `CacheLock`s: on Redis,
+django-redis's lock (redis-py `Lock`, whose extend and release compare the
+holder's token atomically), so only a lock's holder can renew or release it.
 
 ## 4. Schedule and cost
 
@@ -343,10 +358,10 @@ memory/load headroom (`core/resource_guard.py`); what it leaves stays due.
 A read that raises, from any caller, is recorded inside `refresh_company`
 like any failure, with its memo and pending change put back as stored.
 One run at a time: the nightly task and `scrape_management --due/--all
---apply` share a cache lock (`mgmt-run-lock`, `RunLock`). It holds its run's
-token, so only that run releases it, and the run renews it before each
-company, so a run of any length keeps it; a run that finds it gone stops. The
-command takes it before the news sweep writes anything.
+--apply` share a lock (`mgmt-run-lock`, `RunLock`, a `CacheLock` held 30
+min at a time). Only its holder renews or releases it; the run renews it
+before each company, so a run of any length keeps it, and a run that finds it
+gone stops. The command takes it before the news sweep writes anything.
 
 One Chromium serves the whole run (`SharedCrawler`). It is replaced before a
 company once it is 5 minutes old, because `core.tasks.cleanup_browser_processes_task`
@@ -409,8 +424,9 @@ for the 7 AM news crawl's load).
   look weeks out. A held read stamps the people it matched, so `last_checked`
   alone would hide the note just as the change reaches the site; the panel
   says "a possible change … checked again within a few days" whenever this is
-  true, with or without recent news. `last_checked` skips admin-locked rows,
-  whose date may be an admin's save.
+  true, with or without recent news. `last_checked` counts every card: reads
+  stamp locked rows too, and a row an admin adds or shows is dated like the
+  others, so no card's date is an admin's save.
 - **Gate:** Prospector, free for every signed-in user while `BETA_FREE_ACCESS`
   is on; anonymous visitors still get the teaser. Below it everyone keeps
   name, title and group; past the first three, credentials, bio, photo and
@@ -426,7 +442,11 @@ first, committee chairs not counted as chair; directors with a card elsewhere
 compact), Technical team and Advisors. Both panels fetch through
 `frontend/hooks/useCompanyTab.ts`: refetched only when the user signs in or
 out (not on AuthContext's 50-minute token refresh), keeping their content on
-screen while it does and when that refetch fails.
+screen while it does. A refetch that fails shows the error, keeps the old
+content only when it is no more than the user may now see (the teaser after
+signing in), and drops what was fetched signed in once the user has signed
+out. Another company starts empty, and a superseded request's error is
+ignored.
 
 ## 6. Operations
 
@@ -441,15 +461,15 @@ python manage.py scrape_management --due                     # tonight's plan (f
 python manage.py scrape_management --all --apply             # a whole pass (~$13)
 ```
 
-| Symptom                                  | Do                                                                                                                                                 |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Company has no Management tab            | `--status`, then `--company X`. `no_page`: set `team_url_override` in admin                                                                        |
-| Wrong page read (news, a project page)   | Set `team_url_override`, then the admin action "Read on the next run"                                                                              |
-| Someone missing / departed still shown   | `held`: the change applies on a read 12 h+ after the first; `--company X --apply --force` then (sooner confirms nothing). Or edit the row in admin |
-| One person wrong (a consultant, a typo)  | Edit the row or untick `is_current` in Company People; the row is then `admin_locked`                                                              |
-| Every company `failed: Claude API error` | Check `ANTHROPIC_API_KEY` in `.env` (rotated keys) and the model id                                                                                |
-| Stop the nightly run                     | `MANAGEMENT_PIPELINE_ENABLED=false` in `.env`, restart celery                                                                                      |
-| Stop one company                         | Admin, Management scrape states: untick `enabled`                                                                                                  |
+| Symptom                                  | Do                                                                                                                                                                                                                      |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Company has no Management tab            | `--status`, then `--company X`. `no_page`: set `team_url_override` in admin                                                                                                                                             |
+| Wrong page read (news, a project page)   | Set `team_url_override`, then the admin action "Read on the next run"                                                                                                                                                   |
+| Someone missing / departed still shown   | `held`: the change applies on a read 12 h+ after the first; `--company X --apply --force` then (sooner confirms nothing). Or in admin: untick `is_current`, or add the person (an unverified row: tick Show on the tab) |
+| One person wrong (a consultant, a typo)  | Edit the row or untick `is_current` in Company People; the row is then `admin_locked`                                                                                                                                   |
+| Every company `failed: Claude API error` | Check `ANTHROPIC_API_KEY` in `.env` (rotated keys) and the model id                                                                                                                                                     |
+| Stop the nightly run                     | `MANAGEMENT_PIPELINE_ENABLED=false` in `.env`, restart celery                                                                                                                                                           |
+| Stop one company                         | Admin, Management scrape states: untick `enabled`                                                                                                                                                                       |
 
 Local runs on Windows: crawl4ai's logger crashes on the cp1252 console; set
 `PYTHONIOENCODING=utf-8 PYTHONUTF8=1`.

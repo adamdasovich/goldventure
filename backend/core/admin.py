@@ -858,8 +858,13 @@ class CompanyAccessRequestAdmin(admin.ModelAdmin):
 class CompanyPersonAdminForm(forms.ModelForm):
     """Two checks a plain form would not make: an edit a read overtook (the
     row changed after the form was opened, and saving it would put back what
-    the read changed, locked), and a new person who already has a row."""
+    the read changed, locked), and a new person who already has a row. Plus
+    the one way to put an unverified row on the tab: 'Show on the tab'."""
     loaded_version = forms.CharField(widget=forms.HiddenInput, required=False)
+    show_on_tab = forms.BooleanField(
+        required=False, label='Show on the tab',
+        help_text="For a row the extractor has never verified (an onboarding row, or one added here): "
+                  "show it on the Management tab, locked against reads.")
 
     class Meta:
         model = CompanyPerson
@@ -869,22 +874,34 @@ class CompanyPersonAdminForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if self.instance.pk and self.instance.updated_at:
             self.fields['loaded_version'].initial = self.instance.updated_at.isoformat()
+        if self.instance.pk and self.instance.last_seen_at is not None:
+            self.fields['show_on_tab'].disabled = True
+            self.fields['show_on_tab'].help_text = 'Already on the tab while current.'
 
     def clean(self):
+        from django.db import transaction
+
         from core.management_extraction import clean_name, name_key, row_key
         cleaned = super().clean()
         loaded = cleaned.get('loaded_version')
-        if (self.instance.pk and loaded and self.instance.updated_at
-                and loaded != self.instance.updated_at.isoformat()):
-            raise forms.ValidationError('A read changed this person while the form was open. '
-                                        'Reload the page and make the edit again.')
+        if self.instance.pk and loaded:
+            # Locked until the save commits (the admin's change view is one
+            # transaction), so no read can slip in between check and save.
+            rows = CompanyPerson.objects.filter(pk=self.instance.pk)
+            if transaction.get_connection().in_atomic_block:
+                rows = rows.select_for_update()
+            current = rows.values_list('updated_at', flat=True).first()
+            if current and loaded != current.isoformat():
+                raise forms.ValidationError('A read changed this person while the form was open. '
+                                            'Reload the page and make the edit again.')
         if not self.instance.pk and cleaned.get('company') and cleaned.get('full_name'):
             key = name_key(clean_name(cleaned['full_name']))
             for row in CompanyPerson.objects.filter(company=cleaned['company']).only(
-                    'id', 'full_name', 'read_name_key'):
+                    'id', 'full_name', 'read_name_key', 'last_seen_at'):
                 if key in (row_key(row), name_key(clean_name(row.full_name))):
+                    hint = " and tick 'Show on the tab'" if row.last_seen_at is None else ''
                     raise forms.ValidationError(f'This company already has a row for {row.full_name} '
-                                                f'(id {row.pk}): edit that one instead.')
+                                                f'(id {row.pk}): edit that one instead{hint}.')
         return cleaned
 
 
@@ -911,24 +928,27 @@ class CompanyPersonAdmin(admin.ModelAdmin):
         from django.utils import timezone
 
         from core.management_extraction import clean_name, name_key
+        publish = not change or bool(getattr(form, 'cleaned_data', {}).get('show_on_tab'))
         if not change:
-            # A person the extractor missed, added by hand: shown at once
-            # (displayed() needs last_seen_at) and kept by every read; dated
-            # like the company's other cards, so the tab's "confirmed" date
-            # stays a read's. Keyed as the extractor would key the name.
+            # A person the extractor missed, added by hand: shown at once and
+            # kept by every read. Keyed as the extractor would key the name.
             obj.admin_locked = True
             obj.read_name_key = obj.read_name_key or name_key(clean_name(obj.full_name))
-            if obj.is_current and obj.last_seen_at is None:
-                latest = CompanyPerson.displayed(obj.company_id).aggregate(m=Max('last_seen_at'))['m']
-                obj.last_seen_at = latest or timezone.now()
-        elif self.LOCKING_FIELDS & set(form.changed_data) and 'admin_locked' not in form.changed_data:
-            # Only locked, never published: an onboarding row the extractor
-            # never verified (last_seen_at NULL) stays off the tab.
+        elif (self.LOCKING_FIELDS & set(form.changed_data) and 'admin_locked' not in form.changed_data) \
+                or publish:
             obj.admin_locked = True
         if change and 'full_name' in form.changed_data and not obj.read_name_key:
             # Reads match the row by the name as the site spells it: keep the
             # one before this correction.
             obj.read_name_key = name_key(clean_name(form.initial.get('full_name') or ''))
+        if publish and obj.is_current and obj.last_seen_at is None:
+            # On the tab (displayed() needs last_seen_at), dated like the
+            # company's other cards so the tab's "confirmed" date stays a
+            # read's. Otherwise an unverified row stays off the tab: a
+            # locking edit alone never publishes one.
+            obj.read_name_key = obj.read_name_key or name_key(clean_name(obj.full_name))
+            latest = CompanyPerson.displayed(obj.company_id).aggregate(m=Max('last_seen_at'))['m']
+            obj.last_seen_at = latest or timezone.now()
         super().save_model(request, obj, form, change)
 
 

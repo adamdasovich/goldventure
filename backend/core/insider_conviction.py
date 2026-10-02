@@ -177,7 +177,9 @@ def _executive_names(company) -> list:
         # seen within the window, since their trades in it were an
         # executive's. Before any read, the heuristic's current rows are all
         # there is.
-        people = CompanyPerson.objects.filter(company=company)
+        # An admin's hiding of a row (admin_locked, not current) says it was
+        # never this company's executive: it does not count at all.
+        people = CompanyPerson.objects.filter(company=company).exclude(admin_locked=True, is_current=False)
         if people.filter(last_seen_at__isnull=False).exists():
             since = timezone.now() - timedelta(days=WINDOW_DAYS)
             people = people.filter(last_seen_at__isnull=False).filter(

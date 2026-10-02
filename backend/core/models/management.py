@@ -62,8 +62,10 @@ class ManagementScrapeState(models.Model):
     # Equal on the next visit means nothing changed and no call is made.
     content_hash = models.CharField(max_length=64, blank=True, default='')
     content_outcome = models.CharField(max_length=12, choices=OUTCOME_CHOICES, blank=True, default='')
-    # A team change one read showed and the next must confirm (status
-    # 'held'): name keys {'add': [...], 'remove': [...]}.
+    # A team change one read showed and a later one must confirm (status
+    # 'held'): {'add': {name key: first-seen ISO time}, 'remove': {...}}
+    # (core.tasks_management.pending_map also reads the list form stored
+    # until 2026-10-02).
     pending_change = models.JSONField(default=dict, blank=True)
     people_found = models.PositiveIntegerField(default=0)
 

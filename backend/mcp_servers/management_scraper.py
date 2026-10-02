@@ -561,6 +561,9 @@ def discover_team_links(html, base_url: str,
     return team, about
 
 
+_ITEM_ID_PARAM = re.compile(r'(?:^|&)(?:p|id|nid|post|article|news|item|[a-z]+_id)=\d+(?:&|$)', re.IGNORECASE)
+
+
 def loose_key(url_or_key: str) -> str:
     """A page_key without its scheme: a release stored as http:// is the
     same page served over https://."""
@@ -585,11 +588,11 @@ def release_keys(urls: Iterable[str], website: str) -> Set[str]:
         except Exception:
             continue
         parsed = urlparse(full)
-        query = parsed.query.lower()
-        # A query names the page ('index.php?content_id=1141', '?p=45'),
-        # whatever the path's words; a WordPress page by id or a language
-        # switch does not make a release.
-        by_query = bool(query) and not query.startswith(('page_id=', 'lang='))
+        # A query that names an item by number ('index.php?content_id=1141',
+        # '?p=45', '?option=com_content&id=12') makes the URL a release,
+        # whatever the path's words. Not a WordPress page by id, nor a nav
+        # link's language or version switch ('?hsLang=en', '?ver=2').
+        by_query = bool(_ITEM_ID_PARAM.search(re.sub(r'(?:^|&)page_id=\d+', '', parsed.query)))
         if not by_query:
             words = _label_words(_last_segment(parsed.path))
             if not words or all(w in _TEAM_LABEL_WORDS or w in _ABOUT_LABEL_WORDS for w in words):
