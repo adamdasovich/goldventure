@@ -127,7 +127,8 @@ class ManagementExtractionError(Exception):
     decline, an unreadable answer), so the next visit need not ask again
     unless the page text changed. usage: tokens billed for the failed call.
     out_of_time: no attempt (or no further attempt) fits before the
-    caller's deadline; nothing was answered, and nothing should be recorded."""
+    caller's deadline; nothing was answered, and nothing should be recorded
+    (usage may still hold what an earlier call in the same read billed)."""
 
     def __init__(self, message: str, usage: Dict = None, deterministic: bool = False,
                  out_of_time: bool = False):
@@ -141,13 +142,30 @@ class ManagementExtractionError(Exception):
 # the call
 # ---------------------------------------------------------------------------
 
-def build_prompt(company_name: str, website: str, pages) -> str:
+# Asked when the full answer did not fit max_tokens: bios are most of the
+# output (~590 tokens a person with them, a fraction of that without).
+BRIEF_NOTE = ('These pages list too many people to answer with biographies: leave biography '
+              'empty ("") for everyone.')
+
+
+def build_prompt(company_name: str, website: str, pages, brief: bool = False) -> str:
     parts = [f'Company: {company_name}', f'Website: {website}', '', '<pages>']
     for i, page in enumerate(pages, 1):
         parts.append(f'=== Page {i}: {page.url} ===')
         parts.append(page.text)
     parts.append('</pages>')
+    if brief:
+        parts += ['', BRIEF_NOTE]
     return '\n'.join(parts)
+
+
+def _add_usage(first: Dict, second: Dict) -> Dict:
+    if not first:
+        return second
+    if not second:
+        return first
+    return dict(second, input_tokens=first['input_tokens'] + second['input_tokens'],
+                output_tokens=first['output_tokens'] + second['output_tokens'])
 
 
 def _soft_time_limit_in(exc: BaseException):
@@ -177,12 +195,17 @@ def _retryable(exc) -> bool:
     return exc.status_code in RETRYABLE_STATUS or exc.status_code >= 500
 
 
-def call_claude(company_name: str, website: str, pages, deadline: float = None) -> Tuple[List[Dict], Dict]:
+def call_claude(company_name: str, website: str, pages, deadline: float = None,
+                brief: bool = False) -> Tuple[List[Dict], Dict]:
     """Ask Claude for the people. Returns (raw people, usage).
 
     deadline: a time.monotonic() by which every attempt must have ended (the
     task's soft limit, less a margin). An attempt gets the time left, up to
-    API_TIMEOUT_S, and none starts with less than MIN_ATTEMPT_S."""
+    API_TIMEOUT_S, and none starts with less than MIN_ATTEMPT_S.
+
+    An answer cut off at max_tokens is asked once more with brief=True (no
+    biographies); usage then covers both calls and has 'brief': True, and
+    the people come back with every biography empty."""
     import anthropic
     from .claude_validator import get_claude_client
 
@@ -208,7 +231,7 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None) 
                 model=EXTRACTION_MODEL,
                 max_tokens=16000,
                 system=SYSTEM_PROMPT,
-                messages=[{'role': 'user', 'content': build_prompt(company_name, website, pages)}],
+                messages=[{'role': 'user', 'content': build_prompt(company_name, website, pages, brief)}],
                 betas=[FALLBACK_BETA],
                 extra_body={
                     'fallbacks': 'default',
@@ -246,7 +269,17 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None) 
     if response.stop_reason == 'refusal':
         raise ManagementExtractionError('Claude declined to read these pages', usage, deterministic=True)
     if response.stop_reason == 'max_tokens':
-        raise ManagementExtractionError('The answer was cut off at max_tokens', usage, deterministic=True)
+        if brief:
+            raise ManagementExtractionError('The answer was cut off at max_tokens, also without biographies',
+                                            usage, deterministic=True)
+        # A large team: the same text would be cut off every time, so ask
+        # for the people without their bios rather than for nothing.
+        try:
+            people, again = call_claude(company_name, website, pages, deadline=deadline, brief=True)
+        except ManagementExtractionError as exc:
+            exc.usage = _add_usage(usage, exc.usage)
+            raise
+        return people, dict(_add_usage(usage, again), brief=True)
     text = ''.join(getattr(b, 'text', '') for b in response.content if getattr(b, 'type', '') == 'text')
     try:
         data = json.loads(text)
@@ -256,6 +289,11 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None) 
     people = data.get('people') if isinstance(data, dict) else None
     if not isinstance(people, list):
         raise ManagementExtractionError('The answer has no people list', usage, deterministic=True)
+    if brief:
+        usage['brief'] = True
+        for person in people:
+            if isinstance(person, dict):
+                person['biography'] = ''
     return people, usage
 
 
@@ -313,6 +351,13 @@ _UI_PHRASES = {'read more', 'learn more', 'view bio', 'read bio', 'full bio', 's
 _HONORIFIC = re.compile(r'^(?:(?:mr|mrs|ms|miss|dr|prof|sir)\.?|hon\.|the\s+hon(?:ourable|orable)?\.?)\s+',
                         re.IGNORECASE)
 MAX_NAME_WORDS = 8
+# Scripts written without spaces between words (Han, kana, Hangul, Thai):
+# a name there is one token ('王建国'), and it runs into the text beside it.
+_UNSPACED = re.compile(r'[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]')
+# One-word "names" that are labels, not people (a mononym is kept).
+_NOT_MONONYM = {'leadership', 'overview', 'governance', 'careers', 'home', 'vacant', 'tbd', 'tba',
+                'none', 'position', 'founder', 'founders', 'staff', 'people', 'personnel', 'investors',
+                'contact', 'biography', 'biographies', 'menu', 'search', 'close', 'open', 'photo'}
 
 
 _ROMAN = {'ii', 'iii', 'iv'}
@@ -373,8 +418,17 @@ def clean_credentials(raw: str) -> str:
 
 def plausible_name(name: str) -> bool:
     words = name.split()
-    if not 2 <= len(words) <= MAX_NAME_WORDS or len(name) > 100:
+    if not words or len(words) > MAX_NAME_WORDS or len(name) > 100:
         return False
+    if len(words) == 1:
+        # A name in a script without spaces ('王建国'), or a mononym
+        # ('Sukarno'): capitalised, and not a label.
+        word = words[0]
+        if _UNSPACED.search(word):
+            if len(word) < 2:
+                return False
+        elif len(word) < 3 or not word[0].isupper() or _fold(word) in _NOT_MONONYM:
+            return False
     if re.search(r'\d|@|https?:|[|<>{}\[\]]', name):
         return False
     key = _fold(name)
@@ -387,14 +441,24 @@ def plausible_name(name: str) -> bool:
 
 
 def _on_page(name: str, folded_pages: str) -> bool:
-    """The name is on the page as written, or surname-first ('SMITH, John'
-    in a board table)."""
+    """The name is on the page as whole words: as written, surname-first
+    ('SMITH, John' in a board table), or with up to two words between two of
+    its own ('John (Jack) Smith', 'John A. Smith' for 'John Smith'). A name
+    in a script without spaces is matched as it is written, inside a run."""
     words = name_key(name).split()
     if not words:
         return False
-    if ' '.join(words) in folded_pages:
+    if _UNSPACED.search(name):
+        return ' '.join(words) in folded_pages
+    padded = f' {folded_pages} '
+    if f" {' '.join(words)} " in padded:
         return True
-    return len(words) >= 2 and ' '.join(words[-1:] + words[:-1]) in folded_pages
+    if len(words) < 2:
+        return False
+    if f" {' '.join(words[-1:] + words[:-1])} " in padded:
+        return True
+    between = r'(?: \S+){0,2} '
+    return re.search(r' ' + between.join(map(re.escape, words)) + r' ', padded) is not None
 
 
 def _match_url(url: str, allowed: set) -> str:
@@ -412,6 +476,35 @@ def _match_url(url: str, allowed: set) -> str:
     return hits[0] if len(hits) == 1 else ''
 
 
+# Words a period follows without ending a sentence ('Mr. Smith', 'Acme Inc.
+# of Vancouver', 'B.Sc. in Geology').
+_ABBREVIATIONS = {
+    'mr', 'mrs', 'ms', 'dr', 'prof', 'hon', 'jr', 'sr', 'st', 'mt', 'ft', 'inc', 'ltd', 'corp', 'co',
+    'no', 'nos', 'vs', 'etc', 'approx', 'dept', 'univ', 'assoc', 'bros', 'gen', 'gov', 'rev', 'sen',
+    'rep', 'est', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
+    'mme', 'mlle', 'm', 'me', 'cie', 'ltée', 'ltee', 'msc', 'bsc', 'phd', 'mba', 'eng', 'geo',
+}
+
+
+def _sentence_end(text: str) -> int:
+    """Where the last whole sentence in `text` ends (after its closing
+    quote or bracket, if any); -1 when there is none."""
+    best = -1
+    for m in re.finditer(r'[.!?][”"’»)\]]*(?=\s)', text):
+        after = text[m.end():].lstrip().lstrip('“"‘«([')
+        if after[:1].isalpha() and not after[:1].isupper():
+            continue  # 'Acme Inc. of Vancouver': mid-sentence
+        if text[m.start()] == '.':
+            word = re.search(r'(\S+)$', text[:m.start()])
+            word = word.group(1).lstrip('(“"‘«[').lower() if word else ''
+            # An initial ('John A.'), a dotted abbreviation ('B.Sc.',
+            # 'U.S.'), or a listed one ('Mr.').
+            if len(word) <= 1 or '.' in word or word in _ABBREVIATIONS:
+                continue
+        best = m.end()
+    return best
+
+
 def _grounded_bio(bio: str, folded_pages: str) -> str:
     bio = re.sub(r'\s+', ' ', bio or '').strip()
     if len(bio) < 40:
@@ -424,8 +517,8 @@ def _grounded_bio(bio: str, folded_pages: str) -> str:
         return ''
     if len(bio) > MAX_BIO_CHARS:
         cut = bio[:MAX_BIO_CHARS]
-        end = max(cut.rfind('. '), cut.rfind('.”'))
-        bio = cut[:end + 1] if end > 200 else cut.rstrip() + '…'
+        end = _sentence_end(cut)
+        bio = cut[:end] if end > 200 else cut.rstrip() + '…'
     return bio
 
 
@@ -527,7 +620,7 @@ def row_key(row) -> str:
 
 
 def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pending=None,
-                 beyond_cut=None) -> Dict:
+                 beyond_cut=None, keep_bios: bool = False) -> Dict:
     """
     Write `people` (from clean_people) as the company's current team.
 
@@ -544,6 +637,12 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
     pending: {'add': [name keys], 'remove': [name keys]}.
     beyond_cut: page_key -> folded text past MAX_PAGE_CHARS on a page cut
     short. Someone named there was never sent to Claude: still listed.
+    keep_bios: the read asked for no biographies (a team too large to answer
+    with them); a person's bio on record is kept, not emptied.
+
+    A read that names nobody retires nobody, the onboarding heuristic's
+    legacy rows included (they are a fallback for the insider conviction
+    score); a read that names a team retires those at once.
 
     Returns counts: created, updated, retired, first_read; held (some change
     awaits the next read); pending (the name keys of that change) and
@@ -604,7 +703,8 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
                 row.title = person['title']
                 row.credentials = person['credentials']
                 row.is_director = person['is_director']
-                row.biography = person['biography']
+                if person['biography'] or not keep_bios:
+                    row.biography = person['biography']
                 row.photo_url = person['photo_url']
                 row.linkedin_url = person['linkedin_url']
                 row.is_current = True
@@ -617,9 +717,10 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
             stats['created' if created or key in added else 'updated'] += 1
 
         # An admin's row keeps whatever visibility the admin gave it: no read
-        # retires it (clearing admin_locked hands it back).
-        legacy = [r for r in existing if r.pk not in matched and r.is_current and r.last_seen_at is None
-                  and not r.admin_locked]
+        # retires it (clearing admin_locked hands it back). Legacy rows go
+        # only when a team was read to replace them.
+        legacy = [r for r in existing if people and r.pk not in matched and r.is_current
+                  and r.last_seen_at is None and not r.admin_locked]
         gone, past_cut = [], []
         for r in shown:
             if row_key(r) in answer or r.admin_locked:

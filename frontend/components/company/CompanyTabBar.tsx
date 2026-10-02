@@ -54,10 +54,9 @@ export default function CompanyTabBar<T extends string>({
   }, [measure, tabs.length]);
 
   // Horizontal only: scrollIntoView would also scroll the page to the bar.
-  useEffect(() => {
+  const reveal = useCallback((button: HTMLElement) => {
     const row = rowRef.current;
-    const button = row?.querySelector<HTMLElement>(`#tab-${active}`);
-    if (!row || !button) return;
+    if (!row) return;
     const start = button.offsetLeft;
     const end = start + button.offsetWidth;
     if (start >= row.scrollLeft && end <= row.scrollLeft + row.clientWidth)
@@ -69,7 +68,42 @@ export default function CompanyTabBar<T extends string>({
       left: start - (row.clientWidth - button.offsetWidth) / 2,
       behavior: reduce ? "auto" : "smooth",
     });
-  }, [active, tabs.length]);
+  }, []);
+
+  useEffect(() => {
+    const button = rowRef.current?.querySelector<HTMLElement>(`#tab-${active}`);
+    if (button) reveal(button);
+  }, [active, tabs.length, reveal]);
+
+  // The WAI-ARIA tabs pattern the roles announce: one Tab stop (the active
+  // tab), arrows and Home/End move between tabs. Activation is manual (Enter
+  // or Space, the button's own): arrowing past a tab does not load its panel.
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const buttons = Array.from(
+      rowRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [],
+    );
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    const last = buttons.length - 1;
+    const next =
+      e.key === "ArrowRight"
+        ? at === last
+          ? 0
+          : at + 1
+        : e.key === "ArrowLeft"
+          ? at === 0
+            ? last
+            : at - 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? last
+              : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    buttons[next].focus({ preventScroll: true });
+    reveal(buttons[next]);
+  };
 
   const nudge = (direction: 1 | -1) => {
     const row = rowRef.current;
@@ -86,6 +120,7 @@ export default function CompanyTabBar<T extends string>({
         ref={rowRef}
         role="tablist"
         aria-label="Company sections"
+        onKeyDown={onKeyDown}
         className="relative flex gap-1 overflow-x-auto px-4 sm:p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tabs.map((tab) => {
@@ -98,6 +133,7 @@ export default function CompanyTabBar<T extends string>({
               {...{ "aria-selected": isActive }}
               aria-controls={`tab-panel-${tab.id}`}
               id={`tab-${tab.id}`}
+              tabIndex={isActive ? 0 : -1}
               onClick={() => onSelect(tab.id)}
               className={`shrink-0 whitespace-nowrap min-h-11 lg:min-h-0 px-3 xl:px-4 py-2.5 text-sm font-medium rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-inset ${
                 isActive

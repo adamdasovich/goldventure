@@ -114,10 +114,14 @@ RUN_LOCK = 'mgmt-run-lock'
 # announcing a change has an action NEAR a role, in the same clause: the
 # action alone also matches "Appoints Market Maker", the role alone every
 # release quoting the CEO.
+_TEAM_ADVISER = (r"advisory\s+(?:board|committee|council)|"
+                  r"(?:technical|strategic|senior|special|geological|exploration|mining|metallurgical)"
+                  r"\s+advis[oe]rs?")
 _ROLE_ALT = (
     r"ceo|cfo|coo|cto|chief(?:\s+(?:executive|financial|operating|technical|geologist))?(?:\s+officer)?|"
-    r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|board|officers?|"
-    r"corporate\s+secretary|general\s+manager|executive|management|leadership|team|"
+    r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|board(?!\s+lots?\b)|"
+    r"officers?|corporate\s+secretary|general\s+manager|executive|management|leadership|team|"
+    rf"{_TEAM_ADVISER}|"
     r"treasurer|tr[ée]sori(?:er|[èe]re)|"
     r"pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction(?:\s+financi[èe]re)?|"
     r"chef\s+des\s+finances|chef\s+de\s+l['’]exploitation|g[ée]ologue\s+en\s+chef|"
@@ -131,7 +135,7 @@ _PERSON_ROLE_ALT = (
     r"ceo|cfo|coo|cto|chief(?:\s+(?:executive|financial|operating|technical|geologist))?(?:\s+officer)?|"
     r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|officers?|"
     r"corporate\s+secretary|general\s+manager|treasurer|board\s+members?|"
-    r"(?:management|leadership|executive)\s+team|"
+    rf"(?:management|leadership|executive)\s+team|{_TEAM_ADVISER}|"
     r"pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction(?:\s+financi[èe]re)?|"
     r"chef\s+des\s+finances|chef\s+de\s+l['’]exploitation|directeur|directrice|administrat(?:eur|rice)s?"
 )
@@ -149,7 +153,10 @@ _STRONG_ACTION = re.compile(
 # Ordinary verbs that announce a change only when a role follows closely:
 # "Names Jane Doe CFO", "Election of Two New Directors", "Joins Board".
 _WEAK_ACTION = re.compile(
-    r"\b(?:names?|named|elect(?:s|ed|ion)?|welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b",
+    r"\b(?:names?|named|"
+    r"elect(?:s|ed)?(?!\s+to\s+(?!(?:the|its|our|their|serve|join|lead|chair|succeed|replace)\b)"
+    rf"(?!(?:{_ROLE_ALT})\b)[^\W\d_])|election|"
+    r"welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b",
     re.IGNORECASE)
 # A weak action does not reach past these: "Welcomes Shareholders to Site
 # Visit with Management Team" is a visit.
@@ -178,7 +185,9 @@ _CHANGE_PHRASE = re.compile(
     r"\b(?:announc\w*|introduc\w*)\s+(?:(?:the|its|a|an|two|three)\s+)?"
     rf"(?:new|interim|incoming|acting)\s+(?:{_PERSON_ROLE_ALT})\b|"
     r"\b(?:management|leadership|board|executive)\s+(?:team\s+)?"
-    r"(?:update|restructuring|reorgani[sz]ation)\b",
+    r"(?:update|restructuring|reorgani[sz]ation)\b|"
+    r"\btransition(?:s|ed|ing)?\s+(?:of\s+)?(?:[\w.'’-]+\s+){0,4}?(?:to|into)\s+(?:the\s+)?"
+    rf"(?:(?:role|position|office)\s+of\s+)?(?:new\s+|interim\s+)?(?:{_PERSON_ROLE_ALT})\b",
     re.IGNORECASE,
 )
 # "Retirement of Convertible Debentures Held by Directors" retires a security,
@@ -187,6 +196,31 @@ _SECURITY_RETIREMENT = re.compile(
     r"\bretir\w*\s+(?:of\s+)?(?:[\w$%.,-]+\s+){0,3}?"
     r"(?:debentures?|notes?|debt|loans?|bonds?|shares?|warrants?|options?|facilit(?:y|ies)|units?|"
     r"royalt(?:y|ies)|streams?)\b",
+    re.IGNORECASE,
+)
+# Also struck: actions that change nobody. A re-appointment or re-election
+# keeps whoever held the seat ("Re-Appointment of Auditors" in every AGM
+# release); an appointment of auditors, a scrutineer, a transfer agent,
+# registrar or market maker names a firm; and a trip ("CEO Leaves for Site
+# Visit", "Executive Chairman Departs for PDAC") is not a departure.
+_NOT_A_PERSON_CHANGE = re.compile(
+    r"\bre-?(?:appoint|elect)\w*|"
+    r"\bappoint\w*\s+(?:of\s+)?(?:[\w&.,'’-]+\s+){0,6}?(?:as\s+)?(?:the\s+)?(?:company['’]?s\s+)?"
+    r"(?:auditors?|scrutineers?|transfer\s+agents?|registrars?|market\s+makers?)\b|"
+    r"\b(?:leav(?:es|ing)|depart(?:s|ed|ing))\s+(?:for|to)\s+(?:the\s+)?(?:[\w&'’-]+\s+){0,3}?"
+    r"(?:site|visits?|tours?|trips?|conferences?|pdac|roadshows?|forums?|summits?|events?|shows?|expos?|"
+    r"conventions?|meetings?)\b",
+    re.IGNORECASE,
+)
+# A release type of 'management' is not trusted for an outside adviser
+# engaged ('Engages Dino Ghoussias of Grade Resource Partners as Project
+# Financing Advisor', which Jev typed 'management') when the title names no
+# role the tab lists: the title decides. 'Engages ... as Strategic Advisor'
+# is still trusted, and so is 'Community Engagement Teams' (not a hiring).
+_OUTSIDE_ADVISER = re.compile(
+    r"\b(?:engag(?:es|ed|ing)|retain(?:s|ed|ing)?)\b|\bconsult(?:ants?|ing|ancy)\b|"
+    r"\b(?:financial|financing|legal|marketing|investor\s+relations|ir|communications?|m&a|"
+    r"capital\s+markets?)\s+(?:advis[oe]rs?|counsel)\b",
     re.IGNORECASE,
 )
 # A role and an action do not reach across these: '; CEO Comments',
@@ -236,9 +270,10 @@ def is_management_news(title: str, release_type: str = '', release_type_source: 
     title = title or ''
     if _NOT_CHANGE.search(title):
         return False
-    if release_type == 'management' and release_type_source in TRUSTED_TYPE_SOURCES:
+    if (release_type == 'management' and release_type_source in TRUSTED_TYPE_SOURCES
+            and not (_OUTSIDE_ADVISER.search(title) and not _CHANGE_ROLE.search(title))):
         return True
-    title = _SECURITY_RETIREMENT.sub(' ', title)
+    title = _NOT_A_PERSON_CHANGE.sub(' ', _SECURITY_RETIREMENT.sub(' ', title))
     strong = weak = False
     for clause in _CLAUSE.split(title):
         if _role_near(clause, _STRONG_ACTION, before=8, after=10) or _CHANGE_PHRASE.search(clause):
@@ -764,14 +799,16 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                                      deadline=(deadline + WORK_STOP_MARGIN_S - CALL_END_MARGIN_S
                                                if deadline is not None else None))
         except ManagementExtractionError as exc:
-            if exc.out_of_time:
-                return deferred(f'{exc}; due on the next run')
             if exc.usage:
+                # Billed even when out of time: a cut-off answer, before the
+                # brief one could be asked.
                 out['usage'] = exc.usage
                 out['cost_usd'] = estimate_cost_usd(exc.usage['model'], exc.usage['input_tokens'],
                                                     exc.usage['output_tokens'])
                 state.input_tokens = exc.usage['input_tokens']
                 state.output_tokens = exc.usage['output_tokens']
+            if exc.out_of_time:
+                return deferred(f'{exc}; due on the next run')
             if confirming_only:
                 return confirm_failed(str(exc))
             if exc.deterministic:
@@ -822,8 +859,11 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                     beyond_cut[key] = _fold(p.cut_text)
         # A release dropped from the team pages counts as read for who is
         # gone (nobody is listed there any more), never for who is seen.
+        # A team too large to answer with bios was read without them: the
+        # bios on record stay.
+        brief = bool(usage.get('brief'))
         saved = apply_people(company, people, now, pending=to_confirm, beyond_cut=beyond_cut,
-                             pages_read=pages_read | set(listed) | crawl.refused_keys)
+                             pages_read=pages_read | set(listed) | crawl.refused_keys, keep_bios=brief)
         out['save'] = saved
         state.content_outcome = 'ok'
         state.pending_change = stored_pending(pmap, saved['pending'], now)
@@ -834,6 +874,8 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             # proves nothing (everyone is new), so the watch runs on.
             state.watch_until = None
         done = f"{len(people)} people ({saved['created']} new, {saved['retired']} left)"
+        if brief:
+            done += ', read without bios (too many people for one answer)'
         if saved['held']:
             change = saved['pending']
             return finish('held', f"{done}; to confirm on the next read: {len(change['add'])} joining, "

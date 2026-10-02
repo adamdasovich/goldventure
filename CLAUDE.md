@@ -356,8 +356,10 @@ Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
 - `mcp_servers/management_scraper.py` finds and renders the team pages;
   `core/management_extraction.py` asks Claude Sonnet 5.5 for the people
   (structured output, server-side refusal fallback) and keeps only what the
-  page text supports (name on the page, bio copied verbatim, photo/LinkedIn
-  among the page's own); `core/tasks_management.py` schedules it.
+  page text supports (name on the page as whole words, a bio whose first 80
+  folded characters are on the page, photo/LinkedIn among the page's own);
+  `core/tasks_management.py` schedules it. An answer cut off at max_tokens is
+  asked again without bios, and the bios on record are kept.
 - Rows live in `CompanyPerson`. **Only `last_seen_at IS NOT NULL AND
 is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   heuristic's rows are never displayed (half of them were headlines/nav text).

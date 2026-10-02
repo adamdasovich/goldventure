@@ -49,6 +49,10 @@ export interface CompanyManagement {
   checks_enabled: boolean;
   /** The team page is being re-read every two days after management news (watch_until ahead). */
   news_watch: boolean;
+  /** What the last read found ('no_page', 'no_people', 'failed' ...); null before any read. */
+  last_read_outcome: string | null;
+  /** That read's Eastern date, YYYY-MM-DD. */
+  last_read_date: string | null;
   source_urls: string[];
   recent_changes: ManagementNews[];
   is_locked: boolean;

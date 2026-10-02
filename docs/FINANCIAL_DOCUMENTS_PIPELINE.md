@@ -399,10 +399,19 @@ issuer certificate", opens fine in a browser and stays listed).
 out. The same queryset gives the company detail payload `has_financial_filings`;
 false hides the tab.
 
-Rows are grouped into periods by period end when known (a statement and its
-MD&A share one even if only one is dated or its quarter is unresolved; a
-year-end change keeps two "Q3 2025"s apart), labelled with the most specific
-label among them, and sorted newest first by fiscal year, quarter, period end.
+Rows are grouped into periods (`_period_keys`) by period end when known; a
+year-end change keeps two "Q3 2025"s apart. An undated row joins the dated
+rows with its own fiscal year and quarter when they have exactly one period
+end between them. Otherwise it gets a row of its own by fiscal year and
+quarter: an interim MD&A with a year but no quarter or end sits on a row
+labelled with the bare year, not beside the dated Q2 statement of that year.
+Each period is labelled with the most specific label among its rows, and
+periods sort newest first by fiscal year, quarter, then period end.
+A period shows one chip per kind (`_one_per_kind`). It keeps the row furthest
+along (processed first), then the first found. Two chips with the same label
+were a re-upload (`...-FS-1.pdf`), a copy in a second folder, or an old release
+dated into the period: on 2026-10-02 there were 182 such rows, nearly all
+archived rows past the backfill window.
 
 Prospector feature, free for signed-in users while `BETA_FREE_ACCESS` is on
 (anonymous visitors still get the teaser). **Only the balance-sheet figures

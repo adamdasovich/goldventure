@@ -18,8 +18,8 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from core.management_extraction import (
-    _better_title, apply_people, clean_credentials, clean_name, clean_people, clean_title, mark_seen,
-    name_key, plausible_name,
+    _better_title, _fold, _grounded_bio, _on_page, apply_people, clean_credentials, clean_name, clean_people,
+    clean_title, mark_seen, name_key, plausible_name,
 )
 from core.models import (
     Company, CompanyPerson, FinancialDocument, FinancialDocumentSection, ManagementScrapeState,
@@ -88,6 +88,14 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         # Fifth review: object actions with ordinary words between.
         'XYZ Adds Seasoned Mining Executive to Board',
         'XYZ Strengthens Technical Team',
+        # Tenth review: a transition into a role, advisers the tab lists,
+        # and the joining sense of "elected to".
+        'Alaska Silver Announces Transition of Aaron Schutt to CEO',
+        'XYZ Appoints Jane Doe to Advisory Board',
+        'XYZ Appoints Jane Doe as Technical Advisor',
+        'Jane Doe Elected to the Board',
+        'Jane Doe Elected to Serve as Chair',
+        'CFO Departs to Pursue Other Opportunities',
     ]
     NOT_CHANGES = [
         'Board of Directors Approves Name Change and Share Consolidation',
@@ -116,6 +124,15 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         'XYZ Retiring Convertible Debentures Held by Directors',
         'Chris Beer, Interim CEO of Atex Resources, Featured on Master Class on Investing in Copper',
         'XYZ Adds Drill Crew and Expands Exploration Team',
+        # Tenth review: a strong action on a firm in an AGM title, a trip,
+        # a trading unit, and "elects to" as a decision.
+        'Announces Results of Annual General Meeting, Including Election of Directors and Re-Appointment of '
+        'Auditors',
+        'Announces Appointment of Scrutineer and Election of Directors at AGM',
+        'XYZ CEO Leaves for Site Visit',
+        'Executive Chairman Departs for PDAC',
+        'Announces Changes to Board Lot Size',
+        'Elects to Accelerate Warrants Held by Directors',
     ]
 
     def test_changes(self):
@@ -131,6 +148,15 @@ class ManagementNewsMatcherTests(SimpleTestCase):
     def test_stored_type_counts_only_from_jev_or_a_person(self):
         self.assertTrue(is_management_news('Corporate Update', 'management', 'jev'))
         self.assertTrue(is_management_news('Corporate Update', 'management', 'manual'))
+        # Jev's misfile of 2026-10-02: an outside adviser engaged faces the title test.
+        self.assertFalse(is_management_news('Scottie Resources Engages Dino Ghoussias of Grade Resource Partners '
+                                            'as Project Financing Advisor', 'management', 'jev'))
+        # ... but not one the tab lists, nor a team that does community engagement.
+        for title in ('Star Copper Engages former Teck Resources Exploration Manager Klaus Heppe as Strategic '
+                      'Advisor',
+                      'Metallic Minerals Strengthens Exploration and Community Engagement Teams with Strategic '
+                      'Appointments'):
+            self.assertTrue(is_management_news(title, 'management', 'jev'), title)
         # The keyword fallback types these 'management'; the title decides.
         for title in ('XYZ Appoints Auditor', 'XYZ Appoints Red Cloud as Market Maker'):
             self.assertFalse(is_management_news(title, 'management', 'keywords'))
@@ -169,13 +195,33 @@ class CleaningTests(SimpleTestCase):
                          'Chef des finances')
         self.assertEqual(_better_title('Administrateur', 'Directeur général'), 'Directeur général')
 
+    def test_a_name_is_on_the_page_as_whole_words(self):
+        page = _fold('Ann Lindsay, CEO. John (Jack) Smith, CFO. J. Patrick (Pat) Smith. Mary A. Jones. '
+                     '我们的团队：王建国先生。 ROE, Richard')
+        self.assertFalse(_on_page('Ann Li', page))                 # a truncated name
+        for name in ('Ann Lindsay', 'John Smith', 'Jack Smith', 'J. Patrick Smith', 'Mary Jones', '王建国',
+                     'Richard Roe'):
+            self.assertTrue(_on_page(name, page), name)
+        self.assertFalse(_on_page('John Jones', page))
+
+    def test_a_long_bio_is_cut_at_a_real_sentence_end(self):
+        bio = ' '.join(['Mr. Smith has over 30 years in mining, including senior roles.'] * 40)
+        cut = _grounded_bio(bio, _fold(bio))
+        self.assertLessEqual(len(cut), 1500)
+        self.assertTrue(cut.endswith('senior roles.'), cut[-30:])
+        quoted = ' '.join(['He says “we build mines.”'] * 80)
+        self.assertTrue(_grounded_bio(quoted, _fold(quoted)).endswith('mines.”'))
+        degree = ' '.join(['He holds a B.Sc. from UBC and was at Acme Inc. in Vancouver for years.'] * 30)
+        self.assertTrue(_grounded_bio(degree, _fold(degree)).endswith('for years.'))
+
     def test_names(self):
         for junk in ('Yukon Metals Announces', 'Senior Vice', 'High Potential Assets', 'South America',
-                     'Read Bio Manish Grigo 2', 'Read More', 'Chief Executive'):
+                     'Read Bio Manish Grigo 2', 'Read More', 'Chief Executive', 'Leadership', 'Vacant', 'Jo',
+                     'sukarno'):
             self.assertFalse(plausible_name(junk), junk)
         for real in ('Laurence (Laurie) Marsland', 'Gary O’Connor', 'Mary-Lynn Oke', 'Jean-Francois Montreuil',
                      'David Read', 'Peter Senior', 'Thomas More', 'Ma. del Carmen Pérez de la Fuente García',
-                     '王 伟'):
+                     '王 伟', '王建国', 'Sukarno'):
             self.assertTrue(plausible_name(real), real)
         self.assertEqual(clean_name('Hon Kwok Lee'), 'Hon Kwok Lee')
         self.assertEqual(clean_name('The Hon. Jane Doe'), 'Jane Doe')
@@ -266,10 +312,17 @@ class ScraperTests(SimpleTestCase):
                                       'https://c.com/upload/c_fill,w_600/j.jpg 600w'),
                          'https://c.com/upload/c_fill,w_300/j.jpg')
         for person in ('/john-barrow.jpg', '/d-sparrow.png', '/Ian-Bannerman.jpg', '/Scott-Maple.jpg',
-                       '/jane-doe-closeup.jpg', '/Peter-Flagg.jpg'):
+                       '/jane-doe-closeup.jpg', '/Peter-Flagg.jpg', '/close-up-portrait.jpg', '/john-banner.jpg',
+                       '/jane-close.jpg', '/mike-search.jpg'):
             self.assertFalse(_not_photo(person), person)
-        for icon in ('/site-logo.png', '/icon-arrow.jpg', '/linkedin.png', '/logo2.jpg'):
+        for icon in ('/site-logo.png', '/icon-arrow.jpg', '/linkedin.png', '/logo2.jpg', '/menu-close.png',
+                     '/home-banner-bg.jpg', '/banner2.jpg'):
             self.assertTrue(_not_photo(icon), icon)
+
+    def test_a_mobile_linkedin_link_is_a_profile(self):
+        page = render_page('<html><body><p>Jane Doe, CFO <a href="https://m.linkedin.com/in/janedoe">in</a></p>'
+                           '</body></html>', 'https://x.com/team')
+        self.assertEqual(page.linkedin, {'https://m.linkedin.com/in/janedoe'})
 
     def test_hash_ignores_share_prices_and_dates(self):
         def page(price, day):
@@ -772,6 +825,25 @@ class ApplyPeopleTests(TestCase):
         cy = CompanyPerson.objects.get(full_name='Cy Three')
         self.assertLess(cy.last_seen_at, timezone.now() - timedelta(days=29))   # not re-stamped
 
+    def test_a_read_naming_nobody_keeps_the_legacy_rows(self):
+        legacy = CompanyPerson.objects.create(company=self.company, full_name='Tim Clark', title='CEO',
+                                              role_type='executive')
+        apply_people(self.company, [])
+        legacy.refresh_from_db()
+        self.assertTrue(legacy.is_current)                      # still the conviction score's fallback
+        apply_people(self.company, _people('Ann One'))
+        legacy.refresh_from_db()
+        self.assertFalse(legacy.is_current)                     # a team was read to replace it
+
+    def test_a_read_without_bios_keeps_the_bios_on_record(self):
+        apply_people(self.company, [dict(p, biography='Ann has thirty years in mining.')
+                                    for p in _people('Ann One')])
+        apply_people(self.company, _people('Ann One'), keep_bios=True)
+        self.assertEqual(CompanyPerson.objects.get(full_name='Ann One').biography,
+                         'Ann has thirty years in mining.')
+        apply_people(self.company, _people('Ann One'))          # a full read that has none empties it
+        self.assertEqual(CompanyPerson.objects.get(full_name='Ann One').biography, '')
+
     def test_legacy_rows_are_never_displayed(self):
         CompanyPerson.objects.create(company=self.company, full_name='Yukon Metals Announces', role_type='executive')
         self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 0)
@@ -1199,6 +1271,24 @@ class RefreshTests(TestCase):
         self.assertEqual(empty.call_count, 1)
         self.assertEqual(_shown(self.company), set())
 
+    def test_a_no_page_night_keeps_the_conviction_fallback(self):
+        from core.insider_conviction import _executive_names
+        CompanyPerson.objects.create(company=self.company, full_name='Tim Clark', title='President & CEO',
+                                     role_type='executive')
+        self.assertEqual(self._read([])['outcome'], 'no_page')
+        self.assertIn('Tim Clark', _executive_names(self.company))
+
+    def test_a_team_read_without_bios_keeps_the_bios_on_record(self):
+        self._read(['Ann One', 'Bob Two'])
+        CompanyPerson.objects.filter(full_name='Ann One').update(biography='Ann has thirty years in mining.')
+        raw = [dict(p, page=1) for p in _people('Ann One', 'Bob Two')]
+        brief = mock.Mock(return_value=(raw, {'model': 'claude-sonnet-5-5', 'input_tokens': 200,
+                                              'output_tokens': 16100, 'brief': True}))
+        out = self._read(['Ann One', 'Bob Two'], claude=brief, force=True)
+        self.assertIn('without bios', out['result'])
+        self.assertEqual(CompanyPerson.objects.get(full_name='Ann One').biography,
+                         'Ann has thirty years in mining.')
+
     def test_a_night_that_looks_at_nothing_keeps_a_pending_change(self):
         self._read(['Ann One', 'Bob Two', 'Cy Three'])
         self._read(['Ann One', 'Bob Two'])                       # Cy pending removal
@@ -1442,6 +1532,30 @@ class TabEndpointTests(TestCase):
         data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
         self.assertEqual(([p['name'] for p in data['people']], data['last_checked']), (['Zed Added'], None))
 
+    def test_an_empty_tab_says_what_the_last_read_found(self):
+        url = f'/api/companies/{self.company.id}/management/'
+        data = self.client.get(url).json()
+        self.assertEqual((data['last_read_outcome'], data['last_read_date']), (None, None))
+        # A state the news sweep created, before any read ran.
+        state = ManagementScrapeState.objects.create(company=self.company, status='held')
+        data = self.client.get(url).json()
+        self.assertEqual((data['last_read_outcome'], data['last_read_date']), (None, None))
+        ManagementScrapeState.objects.filter(pk=state.pk).update(status='no_page', last_crawl_at=timezone.now())
+        data = self.client.get(url).json()
+        self.assertEqual((data['last_read_outcome'], data['last_read_date']),
+                         ('no_page', timezone.localdate().isoformat()))
+
+    def test_a_person_added_in_admin_goes_after_the_team(self):
+        from core.admin import CompanyPersonAdmin
+        apply_people(self.company, _people('Ann One', 'Bob Two', group='management'))
+        admin_ = CompanyPersonAdmin(CompanyPerson, None)
+        added = CompanyPerson(company=self.company, full_name='Zed Added', role_type='executive')
+        admin_.save_model(None, added, SimpleNamespace(changed_data=[], initial={}), False)
+        placed = CompanyPerson(company=self.company, full_name='Al First', role_type='executive', display_order=0)
+        admin_.save_model(None, placed, SimpleNamespace(changed_data=['display_order'], initial={}), False)
+        data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
+        self.assertEqual([p['name'] for p in data['people']], ['Al First', 'Ann One', 'Bob Two', 'Zed Added'])
+
     def test_the_schedule_flags_follow_the_state(self):
         apply_people(self.company, _people('Ann One'))
         state = self._read_once(watch_until=timezone.now() + timedelta(days=5))
@@ -1496,6 +1610,17 @@ class TabEndpointTests(TestCase):
         ttls = [c.args[2] for c in cache_set.call_args_list if str(c.args[0]).startswith('company-balance-sheet:')]
         self.assertTrue(ttls)
         self.assertTrue(all(ttl <= 300 for ttl in ttls))
+
+    def test_a_period_shows_one_chip_per_kind(self):
+        old = 'period ended before the backfill window (2019-01-01)'
+        self._doc('interim_fs', 2017, 3, date(2017, 9, 30), 'final-fs', status='archived', error=old)
+        self._doc('interim_fs', 2017, 3, date(2017, 9, 30), 'final-fs-1', status='archived', error=old)
+        self._doc('interim_mda', 2017, 3, date(2017, 9, 30), 'final-mda', status='archived', error=old)
+        self._doc('annual_fs', 2025, 4, date(2025, 12, 31), 'copy', status='discovered')
+        self._doc('annual_fs', 2025, 4, date(2025, 12, 31), 'read')                 # processed, found later
+        data = self.client.get(f'/api/companies/{self.company.id}/financial-statements/').json()
+        urls = sorted(f['source_url'].rsplit('/', 1)[-1] for f in data['filings'])
+        self.assertEqual(urls, ['final-fs.pdf', 'final-mda.pdf', 'read.pdf'])
 
     def test_filings_on_an_edge_blocked_host_are_listed(self):
         self._doc('annual_fs', 2025, None, date(2025, 12, 31), 'edge-archived', status='archived',
@@ -1705,6 +1830,35 @@ class ClaudeCallTests(SimpleTestCase):
         with mock.patch('core.claude_validator.get_claude_client', return_value=client):
             with self.assertRaises(SoftTimeLimitExceeded):
                 management_extraction.call_claude('X', 'https://x.com', [SimpleNamespace(url='u', text='t')])
+
+    def _cut_off(self, output_tokens=16000):
+        return SimpleNamespace(model='claude-sonnet-5-5', stop_reason='max_tokens',
+                               usage=SimpleNamespace(input_tokens=10, output_tokens=output_tokens),
+                               content=[SimpleNamespace(type='text', text='{"people": [{"full_name": "A')])
+
+    def test_a_cut_off_answer_is_asked_again_without_bios(self):
+        from core import management_extraction
+        answer = self._answer()
+        answer.content = [SimpleNamespace(type='text', text='{"people": [{"full_name": "Ann One", '
+                                                              '"biography": "Ann has thirty years."}]}')]
+        client = self._client(self._cut_off(), answer)
+        with mock.patch('core.claude_validator.get_claude_client', return_value=client):
+            people, usage = management_extraction.call_claude('X', 'https://x.com',
+                                                              [SimpleNamespace(url='u', text='t')])
+        self.assertEqual(people, [{'full_name': 'Ann One', 'biography': ''}])
+        self.assertEqual((usage['input_tokens'], usage['output_tokens'], usage['brief']), (11, 16001, True))
+        prompts = [c.kwargs['messages'][0]['content']
+                   for c in client.with_options.return_value.beta.messages.create.call_args_list]
+        self.assertEqual([management_extraction.BRIEF_NOTE in p for p in prompts], [False, True])
+
+    def test_a_brief_answer_cut_off_too_is_repeatable(self):
+        from core import management_extraction
+        client = self._client(self._cut_off(), self._cut_off(9000))
+        with mock.patch('core.claude_validator.get_claude_client', return_value=client):
+            with self.assertRaises(management_extraction.ManagementExtractionError) as raised:
+                management_extraction.call_claude('X', 'https://x.com', [SimpleNamespace(url='u', text='t')])
+        self.assertTrue(raised.exception.deterministic)
+        self.assertEqual(raised.exception.usage['output_tokens'], 25000)
 
     def test_overloaded_is_retried_and_a_bad_request_is_not(self):
         from core import management_extraction

@@ -160,13 +160,20 @@ TEAM_PAGE_MIN_ROLES = 4
 
 # Filename words that are never a headshot. Whole words only: 'barrow',
 # 'sparrow', 'bannerman' and 'closeup' are people and portraits.
+# A file named with one of these is never a portrait.
 _NOT_PHOTO_WORDS = {
-    'logo', 'icon', 'favicon', 'sprite', 'arrow', 'social', 'placeholder', 'banner', 'flag',
-    'spinner', 'loader', 'linkedin', 'twitter', 'facebook', 'youtube', 'instagram', 'chevron',
-    'close', 'menu', 'search', 'map', 'background',
+    'logo', 'icon', 'favicon', 'sprite', 'placeholder', 'spinner', 'loader', 'linkedin', 'twitter',
+    'facebook', 'youtube', 'instagram', 'chevron',
 }
+# These are also surnames and portrait words ('jane-close.jpg', 'john-banner.jpg',
+# 'close-up-portrait.jpg'): not a portrait only when the name is made of
+# nothing else, with _FILE_NOISE ('menu-close.png', 'home-banner-bg.jpg').
+_NOT_PHOTO_WEAK = {'arrow', 'social', 'banner', 'flag', 'close', 'menu', 'search', 'map', 'background'}
+_FILE_NOISE = {'bg', 'img', 'image', 'home', 'hero', 'header', 'footer', 'top', 'bottom', 'left', 'right',
+               'white', 'black', 'dark', 'light', 'small', 'large', 'mobile', 'desktop', 'up', 'down',
+               'btn', 'button', 'nav', 'main', 'page', 'site', 'default', 'new', 'x', 'v'}
 _BG_URL = re.compile(r'background(?:-image)?\s*:[^;]*url\(\s*[\'"]?([^\'")]+)[\'"]?\s*\)', re.IGNORECASE)
-_LINKEDIN = re.compile(r'^https?://([a-z]{2,3}\.)?linkedin\.com/(?:in|pub)/', re.IGNORECASE)
+_LINKEDIN = re.compile(r'^https?://([a-z]{1,3}\.)?linkedin\.com/(?:in|pub)/', re.IGNORECASE)
 # A headshot rendered at 44-64 px needs no more than this from a srcset.
 _PHOTO_MIN_WIDTH = 160
 
@@ -286,7 +293,10 @@ def _not_photo(path: str) -> bool:
     if name.endswith(('.svg', '.gif')):
         return True
     stem = name.rsplit('.', 1)[0]
-    return any(re.sub(r'\d+', '', w) in _NOT_PHOTO_WORDS for w in re.split(r'[-_.\s]+', stem) if w)
+    words = [w for w in (re.sub(r'\d+', '', w) for w in re.split(r'[-_.\s]+', stem)) if w]
+    if any(w in _NOT_PHOTO_WORDS for w in words):
+        return True
+    return any(w in _NOT_PHOTO_WEAK for w in words) and all(w in _NOT_PHOTO_WEAK | _FILE_NOISE for w in words)
 
 
 def _pick_srcset(srcset: str) -> str:

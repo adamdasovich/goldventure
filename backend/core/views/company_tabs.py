@@ -88,7 +88,8 @@ def company_management(request, company_id):
             person['is_locked'] = True
 
     state = (ManagementScrapeState.objects.filter(company_id=company.id)
-             .values('status', 'enabled', 'pending_change', 'last_extracted_at', 'watch_until').first()) or {}
+             .values('status', 'enabled', 'pending_change', 'last_extracted_at', 'watch_until',
+                     'last_crawl_at').first()) or {}
     # When the cards were last confirmed against the site: the newest
     # last_seen_at among them (a read that failed confirms nothing). Reads
     # stamp locked rows too, and a row an admin adds or shows is dated like
@@ -114,6 +115,10 @@ def company_management(request, company_id):
         # The news watch is running: the page is re-read every two days.
         'news_watch': bool(state.get('enabled') and state.get('watch_until')
                            and state['watch_until'] > timezone.now()),
+        # What the last read found, for a tab with nobody on it: 'no_page',
+        # 'no_people', 'failed' ... None before any read has run.
+        'last_read_outcome': state['status'] if state.get('last_crawl_at') else None,
+        'last_read_date': timezone.localdate(state['last_crawl_at']) if state.get('last_crawl_at') else None,
         'source_urls': _source_urls(rows),
         # Public news, so outside the gate.
         'recent_changes': _recent_management_news(company.id),
@@ -285,6 +290,23 @@ def _period_keys(filings):
                             else best['period_label'])
 
 
+def _one_per_kind(filings, rows):
+    """One chip per kind in a period. Two 'Financial statements' for one
+    quarter are a re-upload ('...-FS-1.pdf'), a copy in a second folder, or
+    an old release dated into the period (182 period rows on 2026-10-02,
+    nearly all archived rows past the backfill window). Kept: the row
+    furthest along (processed first), then the first found."""
+    from core.financial_quirks import _STATUS_RANK
+
+    rank = {r.id: (_STATUS_RANK.get(r.status, 5), r.id) for r in rows}
+    best = {}
+    for f in filings:
+        key = (f['period_key'], f['doc_kind'], f['includes_mda'])
+        if key not in best or rank[f['id']] < rank[best[key]['id']]:
+            best[key] = f
+    return list(best.values())
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def company_financial_statements(request, company_id):
@@ -292,8 +314,8 @@ def company_financial_statements(request, company_id):
     if missing:
         return missing
 
-    rows = FinancialDocument.public_filings(company.id).only(
-        'id', 'doc_kind', 'fiscal_year', 'fiscal_quarter', 'period_end', 'includes_mda', 'source_url')
+    rows = list(FinancialDocument.public_filings(company.id).only(
+        'id', 'doc_kind', 'fiscal_year', 'fiscal_quarter', 'period_end', 'includes_mda', 'source_url', 'status'))
     labels = dict(FinancialDocument.DOC_KIND_CHOICES)
     filings = [{
         'id': fd.id,
@@ -308,6 +330,7 @@ def company_financial_statements(request, company_id):
         'source_url': fd.source_url,
     } for fd in rows]
     _period_keys(filings)
+    filings = _one_per_kind(filings, rows)
     # Newest first by fiscal year and quarter, then period end: an undated
     # newest quarter sorts with its year, not after every dated row.
     filings.sort(key=lambda f: (-(f['fiscal_year'] or (f['period_end'].year if f['period_end'] else 0)),

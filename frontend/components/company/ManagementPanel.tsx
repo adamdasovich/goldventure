@@ -28,13 +28,54 @@ interface Props {
   companyName: string;
 }
 
-// The chair of the board, not of a committee ("Chair of the Audit Committee").
-const BOARD_CHAIR =
-  /\b(?:chair(?:man|woman|person)?|pr[ée]sidente? du conseil)\b/i;
-const COMMITTEE = /\bcommit|\bcomit[ée]/i;
+// The chair of the board: not a vice-chair, and not the chair of a committee
+// ("Chair of the Audit Committee", "Audit Committee Chair", "Chair, Audit and
+// Risk Committee"), but a chair who also sits on one ("Chairman of the Board
+// and Member of the Audit Committee").
+const CHAIR = /\b(?:chair(?:man|woman|person)?|pr[ée]sidente? du conseil)\b/gi;
+const VICE_BEFORE = /\bvice[\s-]*$/i;
+const COMMITTEE_BEFORE = /\b(?:commit|comit)\S*\s*$/i;
+const OF_THE_BOARD_AFTER = /^\s+of\s+(?:the\s+)?board\b/i;
+const OF_COMMITTEE_AFTER =
+  /^\s+(?:of|du|de)\s+(?:the\s+|la\s+|l['’]\s*)?(?:[^,;&/]{0,60}?\s)?(?:commit|comit)/i;
+const COMMITTEE_LISTED_AFTER =
+  /^\s*[,:–-]\s*(?:the\s+)?(?:[^\s,;&/]+\s+){0,4}(?:commit|comit)/i;
 
 function chairsTheBoard(title: string): boolean {
-  return BOARD_CHAIR.test(title) && !COMMITTEE.test(title);
+  for (const m of title.matchAll(CHAIR)) {
+    const at = m.index ?? 0;
+    const before = title.slice(0, at);
+    const after = title.slice(at + m[0].length);
+    if (VICE_BEFORE.test(before) || COMMITTEE_BEFORE.test(before)) continue;
+    if (OF_THE_BOARD_AFTER.test(after)) return true;
+    if (OF_COMMITTEE_AFTER.test(after) || COMMITTEE_LISTED_AFTER.test(after))
+      continue;
+    return true;
+  }
+  return false;
+}
+
+// The empty tab, by what the last read found.
+function emptyText(data: CompanyManagement, companyName: string): string {
+  const on = data.last_read_date
+    ? ` on ${formatDate(data.last_read_date)}`
+    : "";
+  switch (data.last_read_outcome) {
+    case null:
+    case undefined:
+    case "pending":
+      return `We have not read ${companyName}'s team page yet.`;
+    case "no_page":
+      return `We looked for ${companyName}'s team page${on} and did not find one.`;
+    case "no_people":
+      return `We read ${companyName}'s team page${on}, but it names nobody we could list.`;
+    case "unreachable":
+    case "failed":
+    case "partial":
+      return `We could not read ${companyName}'s team page on our last try${on}.`;
+    default:
+      return `Nobody is listed for ${companyName} yet.`;
+  }
 }
 
 export default function ManagementPanel({ companyId, companyName }: Props) {
@@ -113,24 +154,36 @@ export default function ManagementPanel({ companyId, companyName }: Props) {
       )}
 
       {data && !loading && data.people.length === 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-slate-400">
-          We have not read {companyName}&apos;s team page yet.
-          {data.company.website && (
-            <>
-              {" "}
-              It is usually under About or Corporate on{" "}
-              <a
-                href={data.company.website}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-gold-300 hover:text-gold-200 underline underline-offset-2"
-              >
-                the company&apos;s website
-              </a>
-              .
-            </>
+        <>
+          {data.recent_changes?.length > 0 && (
+            <RecentChanges
+              news={data.recent_changes}
+              lastCheckedDate={null}
+              changePending={false}
+              watched={false}
+              website={data.company.website}
+              noTeam
+            />
           )}
-        </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-slate-400">
+            {emptyText(data, companyName)}
+            {data.company.website && (
+              <>
+                {" "}
+                It is usually under About or Corporate on{" "}
+                <a
+                  href={data.company.website}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-gold-300 hover:text-gold-200 underline underline-offset-2"
+                >
+                  the company&apos;s website
+                </a>
+                .
+              </>
+            )}
+          </div>
+        </>
       )}
 
       {data && !loading && data.people.length > 0 && (
@@ -353,6 +406,7 @@ function RecentChanges({
   changePending,
   watched,
   website,
+  noTeam = false,
 }: {
   news: ManagementNews[];
   lastCheckedDate: string | null;
@@ -360,11 +414,15 @@ function RecentChanges({
   /** The nightly run is re-reading the team page after management news. */
   watched: boolean;
   website: string;
+  /** Nobody is listed: there is no team below for the news to be ahead of. */
+  noTeam?: boolean;
 }) {
   const newest = news[0];
   const pending =
-    changePending ||
-    (!!newest && (!lastCheckedDate || newest.release_date >= lastCheckedDate));
+    !noTeam &&
+    (changePending ||
+      (!!newest &&
+        (!lastCheckedDate || newest.release_date >= lastCheckedDate)));
   return (
     <div className="mb-6 rounded-xl border border-gold-500/30 bg-gold-500/5 px-4 py-3">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-gold-300 mb-1.5">

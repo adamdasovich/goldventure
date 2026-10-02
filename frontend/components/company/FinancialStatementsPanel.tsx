@@ -298,7 +298,9 @@ function BalanceSheetStrip({
   const asAt = latest.period_end
     ? formatDate(latest.period_end)
     : latest.period_label;
-  const prefix = moneyPrefix(latest.currency);
+  // No currency line read: a plain '$', not moneyPrefix's C$ default (Dakota
+  // Gold reports in US dollars and has none).
+  const prefix = latest.currency ? moneyPrefix(latest.currency) : "$";
 
   return (
     <div className="mb-8 rounded-xl border border-slate-800 bg-slate-900/60 p-4">

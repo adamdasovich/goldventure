@@ -946,6 +946,15 @@ class CompanyPersonAdmin(admin.ModelAdmin):
             # (left not current, it would be locked and hidden, and every
             # read would skip the person as one the admin took off).
             obj.is_current = True
+        if publish and obj.is_current and obj.last_seen_at is None \
+                and 'display_order' not in getattr(form, 'changed_data', []):
+            # After everyone already on the tab, unless the admin set a place:
+            # the tab orders by display_order, and the default 0 would put a
+            # hand-added VP ahead of the CEO, for good if the site never
+            # lists them (reads reorder only the people they find).
+            top = (CompanyPerson.displayed(obj.company_id).exclude(pk=obj.pk)
+                   .aggregate(m=Max('display_order'))['m'])
+            obj.display_order = top + 1 if top is not None else 0
         if publish and obj.is_current and obj.last_seen_at is None:
             # On the tab (displayed() needs last_seen_at), dated like the
             # company's other cards (the tab's "confirmed" date is a read's;
