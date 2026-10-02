@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.utils.html import format_html
@@ -854,10 +855,44 @@ class CompanyAccessRequestAdmin(admin.ModelAdmin):
 # COMPANY ONBOARDING ADMIN
 # ============================================================================
 
+class CompanyPersonAdminForm(forms.ModelForm):
+    """Two checks a plain form would not make: an edit a read overtook (the
+    row changed after the form was opened, and saving it would put back what
+    the read changed, locked), and a new person who already has a row."""
+    loaded_version = forms.CharField(widget=forms.HiddenInput, required=False)
+
+    class Meta:
+        model = CompanyPerson
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk and self.instance.updated_at:
+            self.fields['loaded_version'].initial = self.instance.updated_at.isoformat()
+
+    def clean(self):
+        from core.management_extraction import clean_name, name_key, row_key
+        cleaned = super().clean()
+        loaded = cleaned.get('loaded_version')
+        if (self.instance.pk and loaded and self.instance.updated_at
+                and loaded != self.instance.updated_at.isoformat()):
+            raise forms.ValidationError('A read changed this person while the form was open. '
+                                        'Reload the page and make the edit again.')
+        if not self.instance.pk and cleaned.get('company') and cleaned.get('full_name'):
+            key = name_key(clean_name(cleaned['full_name']))
+            for row in CompanyPerson.objects.filter(company=cleaned['company']).only(
+                    'id', 'full_name', 'read_name_key'):
+                if key in (row_key(row), name_key(clean_name(row.full_name))):
+                    raise forms.ValidationError(f'This company already has a row for {row.full_name} '
+                                                f'(id {row.pk}): edit that one instead.')
+        return cleaned
+
+
 @admin.register(CompanyPerson)
 class CompanyPersonAdmin(admin.ModelAdmin):
     """Admin interface for company people (scraped). Only rows with a
     last_seen_at and is_current are on the Management tab."""
+    form = CompanyPersonAdminForm
     list_display = ['full_name', 'company', 'role_type', 'title', 'is_director', 'is_current',
                     'admin_locked', 'last_seen_at', 'display_order']
     list_select_related = ['company']
@@ -872,24 +907,28 @@ class CompanyPersonAdmin(admin.ModelAdmin):
                       'biography', 'photo_url', 'linkedin_url'}
 
     def save_model(self, request, obj, form, change):
+        from django.db.models import Max
         from django.utils import timezone
 
-        from core.management_extraction import name_key
+        from core.management_extraction import clean_name, name_key
         if not change:
             # A person the extractor missed, added by hand: shown at once
-            # (displayed() needs last_seen_at) and kept by every read.
+            # (displayed() needs last_seen_at) and kept by every read; dated
+            # like the company's other cards, so the tab's "confirmed" date
+            # stays a read's. Keyed as the extractor would key the name.
             obj.admin_locked = True
-            obj.read_name_key = obj.read_name_key or name_key(obj.full_name)
+            obj.read_name_key = obj.read_name_key or name_key(clean_name(obj.full_name))
+            if obj.is_current and obj.last_seen_at is None:
+                latest = CompanyPerson.displayed(obj.company_id).aggregate(m=Max('last_seen_at'))['m']
+                obj.last_seen_at = latest or timezone.now()
         elif self.LOCKING_FIELDS & set(form.changed_data) and 'admin_locked' not in form.changed_data:
+            # Only locked, never published: an onboarding row the extractor
+            # never verified (last_seen_at NULL) stays off the tab.
             obj.admin_locked = True
         if change and 'full_name' in form.changed_data and not obj.read_name_key:
             # Reads match the row by the name as the site spells it: keep the
             # one before this correction.
-            obj.read_name_key = name_key(form.initial.get('full_name') or '')
-        if obj.admin_locked and obj.is_current and obj.last_seen_at is None:
-            # An admin showing a row the extractor never verified (added here,
-            # or an onboarding row ticked current).
-            obj.last_seen_at = timezone.now()
+            obj.read_name_key = name_key(clean_name(form.initial.get('full_name') or ''))
         super().save_model(request, obj, form, change)
 
 

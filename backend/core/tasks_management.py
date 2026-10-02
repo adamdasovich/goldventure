@@ -431,27 +431,76 @@ def _next_failure(base, cfg, state, failures: int):
     return _next_visit(base, cfg, state, backoff[min(max(failures, 1), len(backoff)) - 1])
 
 
-def _confirmable(pending: Dict, now):
-    """(the pending change to confirm, or None while it is younger than
-    MIN_CONFIRM_GAP; the time it was first seen, when it is that young)."""
-    since = pending.get('since') if pending else None
-    if since:
-        try:
-            first_seen = datetime.fromisoformat(since)
-        except (TypeError, ValueError):
-            first_seen = None
-        if first_seen and now - first_seen < MIN_CONFIRM_GAP:
-            return None, first_seen
-    return pending, None
+def _parse_time(value):
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except (TypeError, ValueError):
+        return None
 
 
-def _stamped(change: Dict, now, first_seen=None) -> Dict:
-    """A pending change as stored: its name keys, and when it was first seen
-    (kept across reads too soon to confirm it)."""
-    change = {'add': list(change.get('add') or []), 'remove': list(change.get('remove') or [])}
-    if change['add'] or change['remove']:
-        change['since'] = (first_seen or now).isoformat()
-    return change
+def pending_map(pending: Optional[Dict], now) -> Dict[str, Dict[str, datetime]]:
+    """pending_change as {'add': {name key: first seen}, 'remove': {...}}: each
+    name carries the time a read first saw it change. Until 2026-10-02 the
+    lists shared one 'since', or had none (taken as old enough to confirm)."""
+    pending = pending or {}
+    old = now - MIN_CONFIRM_GAP
+    shared = _parse_time(pending.get('since')) or old
+    out = {'add': {}, 'remove': {}}
+    for side in out:
+        value = pending.get(side) or {}
+        if isinstance(value, dict):
+            out[side] = {key: _parse_time(seen) or old for key, seen in value.items()}
+        else:
+            out[side] = {key: shared for key in value}
+    return out
+
+
+def confirmable(pmap: Dict, now) -> Dict[str, set]:
+    """The pending names a read now may confirm: first seen at least
+    MIN_CONFIRM_GAP ago. A read sooner (an overlapping run, a re-onboard, the
+    command) is the same look as the one that saw them."""
+    return {side: {key for key, seen in names.items() if now - seen >= MIN_CONFIRM_GAP}
+            for side, names in pmap.items()}
+
+
+def stored_pending(pmap: Dict, unconfirmed: Dict, now, keep: Optional[Dict] = None) -> Dict:
+    """pending_change after a read: each name it saw change and did not apply,
+    with the time it was first seen (kept when it was already pending), plus
+    `keep`: pending names this read did not look at."""
+    out = {}
+    for side in ('add', 'remove'):
+        names = {key: pmap[side].get(key) or now for key in unconfirmed.get(side) or []}
+        for key in (keep or {}).get(side) or []:
+            names.setdefault(key, pmap[side].get(key) or now)
+        out[side] = {key: seen.isoformat() for key, seen in sorted(names.items())}
+    return out
+
+
+class RunLock:
+    """mgmt-run-lock: one management run at a time, the nightly task or a
+    bulk `scrape_management --apply`, which would otherwise read the same due
+    companies together. It carries its holder's token, so only the holder
+    releases it, and the holder renews it before each company, so a run of
+    any length keeps it; a run that finds it gone stops."""
+
+    TTL_S = 30 * 60
+
+    def __init__(self, owner: str):
+        import uuid
+        self.token = f'{owner}:{uuid.uuid4().hex}'
+
+    def acquire(self) -> bool:
+        return cache.add(RUN_LOCK, self.token, self.TTL_S)
+
+    def renew(self) -> bool:
+        if cache.get(RUN_LOCK) != self.token:
+            return False
+        cache.set(RUN_LOCK, self.token, self.TTL_S)
+        return True
+
+    def release(self):
+        if cache.get(RUN_LOCK) == self.token:
+            cache.delete(RUN_LOCK)
 
 
 def _release_urls(company) -> List[str]:
@@ -465,6 +514,14 @@ def _release_urls(company) -> List[str]:
 def _keys_of(page) -> set:
     from mcp_servers.management_scraper import page_key
     return set(page.keys) or {page_key(page.url)}
+
+
+# What a read keeps in memory before saving it; restored from the database
+# when the read raises, so the memo never pairs a new digest with an old
+# answer.
+_MEMO_FIELDS = ['status', 'content_hash', 'content_outcome', 'pending_change', 'team_urls',
+                'team_urls_website', 'people_found', 'watch_until', 'model', 'input_tokens',
+                'output_tokens', 'last_extracted_at']
 
 
 def refresh_company(company, force: bool = False, dry_run: bool = False, preview: bool = False,
@@ -482,8 +539,9 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
     deadline: a time.monotonic() after which no page load or Claude call
     starts; the company is then left as it was, still due ('deferred').
 
-    Returns a result dict: outcome, people (as cleaned), dropped, pages,
-    usage, save stats.
+    A read that raises is recorded like any failure (status 'failed', the
+    failure backoff), whoever ran it. Returns a result dict: outcome, people
+    (as cleaned), dropped, pages, usage, save stats.
     """
     from mcp_servers.management_scraper import content_hash, gather_team_pages, release_keys
 
@@ -575,23 +633,24 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             return finish('partial', 'did not load: ' + ', '.join(crawl.failed),
                           _next_visit(base, cfg, state, cfg['PARTIAL_RECHECK_DAYS']))
 
-        pending = state.pending_change or {}
-        # The previous read's change counts as seen once only if it is old
-        # enough: a read soon after (an overlapping run, a re-onboard, the
-        # command) is the same look, and confirms nothing.
-        to_confirm, first_seen = _confirmable(pending, now)
+        pmap = pending_map(state.pending_change, now)
+        to_confirm = confirmable(pmap, now)
+        has_change = bool(pmap['add'] or pmap['remove'])
         if not crawl.pages:
             if writes and crawl.refused_keys:
                 # People an earlier read took from a release stored as a team
                 # page: gone from it, by the same two-read rule, even though
-                # no team page turned up tonight.
+                # no team page turned up tonight. The rest of a pending change
+                # (other pages' names) waits for a read of those pages.
                 saved = apply_people(company, [], now, pages_read=crawl.refused_keys, pending=to_confirm)
-                state.pending_change = _stamped({'add': list(pending.get('add') or []),
-                                                 'remove': saved['pending']['remove']}, now, first_seen)
+                confirmed = set(saved['confirmed']['remove'])
+                state.pending_change = stored_pending(
+                    pmap, saved['pending'], now,
+                    keep={'add': list(pmap['add']), 'remove': [k for k in pmap['remove'] if k not in confirmed]})
                 state.people_found = CompanyPerson.displayed(company.id).count()
                 leaving = (f"no team page in {crawl.pages_fetched} page(s); from dropped release page(s): "
                            f"{saved['retired']} left, {len(saved['pending']['remove'])} to confirm")
-                if saved['pending']['remove']:
+                if state.pending_change['remove']:
                     return finish('held', leaving, _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
                 return finish('no_page', leaving, _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
             return finish('no_page', f'no team page in {crawl.pages_fetched} page(s)',
@@ -606,21 +665,24 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         # What Claude answered for exactly this text last time, if anything;
         # a read that failed to load in between does not erase it.
         settled = state.content_outcome if not force and digest == state.content_hash else ''
-        has_change = bool(pending.get('add') or pending.get('remove'))
-        # A pending change gets its confirming call unless it was first seen
-        # too recently; the same text would only see it again.
-        confirming = has_change and to_confirm is not None
+        # A pending change gets its confirming call once some of it is old
+        # enough; the same text, sooner, would only see it again.
+        confirming = bool(to_confirm['add'] or to_confirm['remove'])
         if settled == 'ok' and not confirming:
             retired = 0
             if writes:
-                retired = mark_seen(company, pages_read, now, listed=listed)['retired']
+                # Not those whose leaving is pending: the answer for this
+                # text lacked them.
+                retired = mark_seen(company, pages_read, now, listed=listed,
+                                    not_seen=set(pmap['remove']))['retired']
                 state.team_urls = team_urls
                 state.team_urls_website = company.website
                 state.people_found = CompanyPerson.displayed(company.id).count()
             gone = f', {retired} unseen for {STALE_DAYS} days retired' if retired else ''
             if has_change:
-                return finish('held', f'unchanged; {state.people_found} people{gone}; the change seen '
-                                      f'{first_seen:%Y-%m-%d %H:%M} UTC awaits its confirming read',
+                first = min(list(pmap['add'].values()) + list(pmap['remove'].values()))
+                return finish('held', f'unchanged; {state.people_found} people{gone}; the change first seen '
+                                      f'{first:%Y-%m-%d %H:%M} UTC awaits its confirming read',
                               _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
             return finish('ok', f'unchanged; {state.people_found} people{gone}', _next_ok(base, cfg, state))
         if settled == 'no_people':
@@ -685,7 +747,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                           _next_visit(base, cfg, state, days))
 
         if preview:
-            out['save'] = {'pending_before': pending}
+            out['save'] = {'pending_before': state.pending_change}
             return finish('ok', f'{len(people)} people (preview)', None)
 
         # Text Claude was not sent: past a page's cut, or a whole page over
@@ -701,7 +763,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                              pages_read=pages_read | set(listed) | crawl.refused_keys)
         out['save'] = saved
         state.content_outcome = 'ok'
-        state.pending_change = _stamped(saved['pending'], now, first_seen)
+        state.pending_change = stored_pending(pmap, saved['pending'], now)
         state.people_found = CompanyPerson.displayed(company.id).count()
         if state.watch_until and not saved['first_read'] and (saved['created'] or saved['retired']):
             # Someone joined or left against a team already on record: the
@@ -715,6 +777,17 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                                   f"{len(change['remove'])} leaving",
                           _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
         return finish('ok', done, _next_ok(base, cfg, state))
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as e:
+        if not writes:
+            raise
+        logger.exception(f"[MGMT] {company.name}: read failed: {e}")
+        # Back to what is stored: this read's memo and pending change were
+        # not saved with it. A known page still waiting stays 'partial'.
+        state.refresh_from_db(fields=_MEMO_FIELDS)
+        return finish('partial' if state.status == 'partial' else 'failed',
+                      f'error: {str(e)[:250]}', None, failed=True)
     finally:
         if writes:
             cache.delete(lock)
@@ -731,32 +804,17 @@ def refresh_management_task(self):
     if not cfg['ENABLED']:
         logger.info("[MGMT] Disabled by MANAGEMENT_PIPELINE['ENABLED']; nothing to do")
         return {'status': 'disabled'}
-    # One run at a time: a second one (a redelivered task, the bulk command)
-    # would read the same due companies again.
-    if not cache.add(RUN_LOCK, 'nightly', RUN_SOFT_LIMIT_S + 300):
+    run_lock = RunLock('nightly')
+    if not run_lock.acquire():
         logger.warning("[MGMT] Another management run is in progress; nothing to do")
         return {'status': 'already running'}
     try:
-        return _run_due(cfg)
+        return _run_due(cfg, run_lock)
     finally:
-        cache.delete(RUN_LOCK)
+        run_lock.release()
 
 
-def record_error(company, now, cfg, error) -> None:
-    """A read that raised: a failure like any other (status, count, backoff),
-    not a retry every night that the status never shows."""
-    from .models import ManagementScrapeState
-    state = ManagementScrapeState.objects.filter(company=company).first()
-    if state is None:
-        return
-    failures = state.consecutive_failures + 1
-    next_at = _next_failure(now, cfg, state, failures)
-    ManagementScrapeState.objects.filter(pk=state.pk).update(
-        status='failed', consecutive_failures=failures, next_crawl_at=next_at,
-        watch_until=state.watch_until, last_result=f'error: {str(error)[:250]}')
-
-
-def _run_due(cfg) -> Dict:
+def _run_due(cfg, run_lock: RunLock) -> Dict:
     from mcp_servers.management_scraper import SharedCrawler
 
     from .resource_guard import RunMeter, wait_for_headroom
@@ -769,7 +827,7 @@ def _run_due(cfg) -> Dict:
     stats = {'selected': len(companies), 'ok': 0, 'unchanged': 0, 'held': 0, 'partial': 0, 'no_page': 0,
              'no_people': 0, 'unreachable': 0, 'failed': 0, 'busy': 0, 'deferred': 0, 'errors': 0,
              'people': 0, 'claude_calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'cost_usd': 0.0,
-             'stopped_for_resources': False, 'stopped_for_time': False,
+             'stopped_for_resources': False, 'stopped_for_time': False, 'stopped_for_lock': False,
              'news_triggered': len(triggered)}
     logger.info(f"[MGMT] {len(companies)} company site(s) to read")
 
@@ -779,6 +837,10 @@ def _run_due(cfg) -> Dict:
             if time.monotonic() - started > RUN_SOFT_LIMIT_S - RUN_STOP_MARGIN_S:
                 stats['stopped_for_time'] = True
                 logger.warning(f"[MGMT] Out of time; {len(companies) - position} company(ies) stay due")
+                break
+            if not run_lock.renew():
+                stats['stopped_for_lock'] = True
+                logger.warning("[MGMT] Lost the run lock to another run; stopping")
                 break
             ok, waited, snap = wait_for_headroom()
             meter.observe(snap, waited)
@@ -793,9 +855,10 @@ def _run_due(cfg) -> Dict:
             except SoftTimeLimitExceeded:
                 raise
             except Exception as e:
+                # refresh_company records its own failures; this is one it
+                # could not record (the database itself, say).
                 stats['errors'] += 1
                 logger.exception(f"[MGMT] {company.name} failed: {e}")
-                record_error(company, now, cfg, e)
                 continue
             outcome = result['outcome']
             if outcome == 'ok' and result.get('usage') is None:

@@ -40,8 +40,8 @@ nightly 1:30 AM ET (scrape queue)                  onboarding (+60 s, scrape que
                  1. gather_team_pages(website, override, last time's team_urls,
                                       exclude=the company's own release URLs)
                  2. a known page did not load? once -> 'partial', read again tomorrow
-                 3. digest == content_hash, content_outcome settled, nothing pending?
-                                                    -> no Claude call
+                 3. digest == content_hash, content_outcome settled, and no pending
+                    name 12 h old?                  -> no Claude call
                  4. call_claude(pages)              Sonnet 5.5, JSON schema
                  5. clean_people(raw, pages)        checks against the page text
                  6. apply_people(..., pages_read, pending)
@@ -134,9 +134,11 @@ appointment release names as many as a small team page):
   `exclude` and never loaded (`release_keys`, compared without the scheme: a
   release stored as `http://` is the page served over `https://`). Not
   excluded, because they are not releases: a stored "release" whose path is a
-  bare team label such as `/management/` (the team page), the website itself
-  (`/en/` on a website at `/en/`), and a WordPress page by id
-  (`?page_id=12`; posts are `?p=`);
+  bare team or About-style label such as `/management/` or `/about-us/` (a
+  page a nav link points at), the website itself (`/en/` on a website at
+  `/en/`), and a WordPress page by id (`?page_id=12`) or a language switch
+  (`?lang=`). A URL whose query names the page (`?p=45`,
+  `index.php?content_id=1141`) is a release whatever its path says;
 - a page whose own markup dates it as a post is not a team page
   (`looks_like_post`: WordPress body class `single-post` or
   `single-<news|press|release…>`, schema.org `NewsArticle` / `BlogPosting`;
@@ -241,23 +243,31 @@ longer board or technical-page title (else the longer), the longer bio wins.
   director once, a partial render, or a site that suddenly serves another
   company's team then costs one more look instead of a wrong tab; a real change
   shows a couple of days after the site has it, for one extra call (~$0.03). A
-  first read (nobody shown yet) applies at once. The confirming read must come
-  at least 12 hours after the read that first saw the change
-  (`pending_change.since`, `MIN_CONFIRM_GAP`): a read sooner (an overlapping
-  run, a re-onboard, the command) is the same look and confirms nothing.
-- An unchanged read (`mark_seen`) confirms only the people whose page it read.
-  Someone whose page is no longer read ages, and is retired at `STALE_DAYS`
-  (the last answer for that unchanged text lacked them too).
+  first read (nobody shown yet) applies at once. Each pending name carries the
+  time a read first saw it change (`pending_change`), and a read confirms it
+  only at least 12 hours later (`MIN_CONFIRM_GAP`): a read sooner (an
+  overlapping run, a re-onboard, the command) is the same look. A name not
+  seen again drops out; a new one starts its own clock.
+- An unchanged read (`mark_seen`) confirms only the people whose page it read,
+  never one whose leaving is pending. Someone whose page is no longer read
+  ages, and is retired at `STALE_DAYS` (the last answer for that unchanged
+  text lacked them too).
 - **Pages over the size budget.** Team pages that loaded but do not fit in the
-  120,000 characters Claude is sent (`TeamPages.overflow`) stay in `team_urls`,
-  and their text decides who on them is still listed: such a person is never
-  counted gone, and an unchanged read stamps them seen.
+  ~120,000 characters Claude is sent (three cut pages with their markers fit;
+  `TeamPages.overflow`) stay in `team_urls`, and their text decides who on
+  them is still listed: such a person is never counted gone, and an unchanged
+  read stamps them seen. Nobody new is read from them.
 - **Admin edits stick.** Editing a person's name, title, bio, photo, group or
   visibility in admin sets `admin_locked`: reads then only confirm the row,
   never retire it, and a hidden one stays hidden. A rename keeps the site's
   spelling in `read_name_key`, so the next read still matches the row.
-  A person added in admin is shown at once (`last_seen_at` set, locked).
-  Clear `admin_locked` to hand a row back.
+  Editing an onboarding row the extractor never verified locks it but does not
+  publish it. A person added in admin is shown at once, locked and dated like
+  the company's other cards (so the tab's "confirmed" date stays a read's,
+  which also skips locked rows). The form refuses a second row for a person
+  who already has one, and an edit a read overtook while the form was open
+  (`updated_at`; a read that retires someone bumps it). Clear `admin_locked`
+  to hand a row back.
 - Legacy rows not matched are always retired (they were never shown).
 
 ## 3. Schema
@@ -275,18 +285,18 @@ longer board or technical-page title (else the longer), the longer bio wins.
 
 ### `management_scrape_states` (`ManagementScrapeState`), one per company
 
-| Field                                    | Meaning                                                                                                   |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `enabled` (0100)                         | **Admin's switch.** Off: never read by anything. No read writes it.                                       |
-| `status`                                 | Last read's outcome: `pending`, `ok`, `held`, `partial`, `no_page`, `no_people`, `unreachable`, `failed`  |
-| `team_url_override`                      | Admin-set page read instead of discovering one                                                            |
-| `team_urls`, `team_urls_website` (0101)  | Pages the last read used, tried first next time; the website they were found from                         |
-| `content_hash`, `content_outcome` (0101) | Letters-only digest of the text last read to a settled answer, and that answer                            |
-| `pending_change` (0101)                  | `{"add": [...], "remove": [...], "since": "<ISO time>"}`: name keys awaiting the confirming read (`held`) |
-| `next_crawl_at`                          | When the nightly run picks it up; NULL = due. "Read on the next run" sets a date a century back           |
-| `trigger_release`, `watch_until` (0099)  | News trigger (§2a)                                                                                        |
-| `last_result`, `consecutive_failures`    | What happened; failure backoff                                                                            |
-| `model`, `input_tokens`, `output_tokens` | The last Claude call                                                                                      |
+| Field                                    | Meaning                                                                                                  |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `enabled` (0100)                         | **Admin's switch.** Off: never read by anything. No read writes it.                                      |
+| `status`                                 | Last read's outcome: `pending`, `ok`, `held`, `partial`, `no_page`, `no_people`, `unreachable`, `failed` |
+| `team_url_override`                      | Admin-set page read instead of discovering one                                                           |
+| `team_urls`, `team_urls_website` (0101)  | Pages the last read used, tried first next time; the website they were found from                        |
+| `content_hash`, `content_outcome` (0101) | Letters-only digest of the text last read to a settled answer, and that answer                           |
+| `pending_change` (0101)                  | `{"add": {key: first seen}, "remove": {...}}`: names awaiting their confirming read (`held`)             |
+| `next_crawl_at`                          | When the nightly run picks it up; NULL = due. "Read on the next run" sets a date a century back          |
+| `trigger_release`, `watch_until` (0099)  | News trigger (§2a)                                                                                       |
+| `last_result`, `consecutive_failures`    | What happened; failure backoff                                                                           |
+| `model`, `input_tokens`, `output_tokens` | The last Claude call                                                                                     |
 
 Writers: a read saves only `READ_FIELDS` (never `enabled`, the override,
 notes or `trigger_release`). If the sweep set a new trigger while it ran, the
@@ -318,7 +328,7 @@ the EDT run two nights later).
 | a known page did not load (`partial`)                          | 1 day, also when none did; then the next read takes what loads |
 | nobody read, people shown, first time                          | 2 days; then 30 (free while unchanged)                         |
 | no team page / nobody, nobody shown                            | 30 days                                                        |
-| unreachable / API error / repeatable fail / a read that raised | 1, 3, 7, 14, 30 days (status `failed` for a raise)             |
+| unreachable / API error / repeatable fail / a read that raised | 1, 3, 7, 14, 30 days (a raise: `failed`, or `partial` stays)   |
 | any of the above while watched after news                      | no later than 2 days                                           |
 
 Eligible companies: active, not deleted, **approved**, with a website (the
@@ -330,9 +340,13 @@ the soft limit (up to 240 s), and none starts with under 60 s, so a billed
 answer is never lost to the limit. A read cut short either way writes
 nothing (`deferred`) and stays due. Before each company the run waits for
 memory/load headroom (`core/resource_guard.py`); what it leaves stays due.
+A read that raises, from any caller, is recorded inside `refresh_company`
+like any failure, with its memo and pending change put back as stored.
 One run at a time: the nightly task and `scrape_management --due/--all
---apply` share a cache lock (`mgmt-run-lock`), so two never read the same due
-companies.
+--apply` share a cache lock (`mgmt-run-lock`, `RunLock`). It holds its run's
+token, so only that run releases it, and the run renews it before each
+company, so a run of any length keeps it; a run that finds it gone stops. The
+command takes it before the news sweep writes anything.
 
 One Chromium serves the whole run (`SharedCrawler`). It is replaced before a
 company once it is 5 minutes old, because `core.tasks.cleanup_browser_processes_task`
@@ -389,10 +403,14 @@ for the 7 AM news crawl's load).
   when the cards were last **confirmed**. A failed or empty read confirms
   nothing. `last_checked_date` is its Eastern date, which the panel compares
   with release dates (also Eastern) for the "may not show this change yet" note.
-- `change_pending`: a read saw someone join or leave and the next read
-  confirms it. A held read stamps the people it matched, so `last_checked`
+- `change_pending`: a read saw someone possibly join or leave, and the
+  recheck that would confirm it is days away (status `held`, company switched
+  on). Not after any other outcome: a failed or empty recheck can put the next
+  look weeks out. A held read stamps the people it matched, so `last_checked`
   alone would hide the note just as the change reaches the site; the panel
-  shows it whenever this is true, with or without recent news.
+  says "a possible change … checked again within a few days" whenever this is
+  true, with or without recent news. `last_checked` skips admin-locked rows,
+  whose date may be an admin's save.
 - **Gate:** Prospector, free for every signed-in user while `BETA_FREE_ACCESS`
   is on; anonymous visitors still get the teaser. Below it everyone keeps
   name, title and group; past the first three, credentials, bio, photo and
@@ -423,15 +441,15 @@ python manage.py scrape_management --due                     # tonight's plan (f
 python manage.py scrape_management --all --apply             # a whole pass (~$13)
 ```
 
-| Symptom                                  | Do                                                                                    |
-| ---------------------------------------- | ------------------------------------------------------------------------------------- |
-| Company has no Management tab            | `--status`, then `--company X`. `no_page`: set `team_url_override` in admin           |
-| Wrong page read (news, a project page)   | Set `team_url_override`, then the admin action "Read on the next run"                 |
-| Someone missing / departed still shown   | `--company X --apply --force`; `held` means a change awaits the confirming read       |
-| One person wrong (a consultant, a typo)  | Edit the row or untick `is_current` in Company People; the row is then `admin_locked` |
-| Every company `failed: Claude API error` | Check `ANTHROPIC_API_KEY` in `.env` (rotated keys) and the model id                   |
-| Stop the nightly run                     | `MANAGEMENT_PIPELINE_ENABLED=false` in `.env`, restart celery                         |
-| Stop one company                         | Admin, Management scrape states: untick `enabled`                                     |
+| Symptom                                  | Do                                                                                                                                                 |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Company has no Management tab            | `--status`, then `--company X`. `no_page`: set `team_url_override` in admin                                                                        |
+| Wrong page read (news, a project page)   | Set `team_url_override`, then the admin action "Read on the next run"                                                                              |
+| Someone missing / departed still shown   | `held`: the change applies on a read 12 h+ after the first; `--company X --apply --force` then (sooner confirms nothing). Or edit the row in admin |
+| One person wrong (a consultant, a typo)  | Edit the row or untick `is_current` in Company People; the row is then `admin_locked`                                                              |
+| Every company `failed: Claude API error` | Check `ANTHROPIC_API_KEY` in `.env` (rotated keys) and the model id                                                                                |
+| Stop the nightly run                     | `MANAGEMENT_PIPELINE_ENABLED=false` in `.env`, restart celery                                                                                      |
+| Stop one company                         | Admin, Management scrape states: untick `enabled`                                                                                                  |
 
 Local runs on Windows: crawl4ai's logger crashes on the cp1252 console; set
 `PYTHONIOENCODING=utf-8 PYTHONUTF8=1`.
@@ -441,8 +459,9 @@ Local runs on Windows: crawl4ai's logger crashes on the cp1252 console; set
 - Bios that live only on a per-person page ("Read bio" to `/team/jane-doe`)
   are not followed; those people show with name and title.
 - A team rendered in an iframe or a PDF yields `no_page`.
-- On a first read, people past a page's 40,000-character cut are not added
-  (later reads only keep them from counting as gone).
+- People past a page's 40,000-character cut, or on a team page over the size
+  budget, are never added by a read; their text only keeps people already
+  shown from counting as gone.
 - `group` is the model's reading of the page.
 - Headshots are hotlinked from the company's server at the size the site
   serves (the smallest srcset entry at least 160px wide when there is one).

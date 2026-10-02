@@ -546,7 +546,8 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
     short. Someone named there was never sent to Claude: still listed.
 
     Returns counts: created, updated, retired, first_read; held (some change
-    awaits the next read) and pending.
+    awaits the next read); pending (the name keys of that change) and
+    confirmed (the pending names this read applied).
     """
     from mcp_servers.management_scraper import page_key
 
@@ -557,14 +558,15 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
     pending = pending or EMPTY_CHANGE
     pend_add, pend_remove = set(pending.get('add') or []), set(pending.get('remove') or [])
     stats = {'created': 0, 'updated': 0, 'retired': 0, 'first_read': False, 'held': False,
-             'pending': dict(EMPTY_CHANGE)}
+             'pending': dict(EMPTY_CHANGE), 'confirmed': dict(EMPTY_CHANGE)}
     with transaction.atomic():
         # of=self: the model's ordering joins companies, and a bare FOR UPDATE
         # would lock the company row for the whole write too.
         existing = list(CompanyPerson.objects.select_for_update(of=('self',)).filter(company=company))
-        # Verified rows win a name clash with a legacy row of the same name.
+        # On a name clash the row that matters wins: verified over legacy,
+        # then shown over retired, then an admin's over a read's.
         by_key: Dict[str, CompanyPerson] = {}
-        for row in sorted(existing, key=lambda r: r.last_seen_at is not None):
+        for row in sorted(existing, key=lambda r: (r.last_seen_at is not None, r.is_current, r.admin_locked)):
             by_key[row_key(row)] = row
         shown = [r for r in existing if r.is_current and r.last_seen_at]
         shown_keys = {row_key(r) for r in shown}
@@ -626,23 +628,28 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
         confirmed = [r for r in gone if row_key(r) in pend_remove]
         retire = legacy + confirmed
         if retire:
-            CompanyPerson.objects.filter(pk__in=[r.pk for r in retire]).update(is_current=False)
+            # updated_at too: the admin form's edit check reads it.
+            CompanyPerson.objects.filter(pk__in=[r.pk for r in retire]).update(
+                is_current=False, updated_at=timezone.now())
         if past_cut:
             CompanyPerson.objects.filter(pk__in=[r.pk for r in past_cut]).update(last_seen_at=seen_at)
         stats['retired'] = len(confirmed)
+        stats['confirmed'] = {'add': sorted(added & pend_add), 'remove': sorted(row_key(r) for r in confirmed)}
         stats['pending'] = {'add': sorted(added - pend_add), 'remove': sorted(gone_keys - pend_remove)}
         stats['held'] = bool(stats['pending']['add'] or stats['pending']['remove'])
     return stats
 
 
-def mark_seen(company, pages_read, seen_at=None, listed=None) -> Dict:
+def mark_seen(company, pages_read, seen_at=None, listed=None, not_seen=None) -> Dict:
     """
     The pages read are unchanged since the last answer: everyone shown from
     them is still listed. Someone shown from a page no longer read was missing
     from that answer too, so once no read has seen them for STALE_DAYS they
     are retired. listed: page_key -> folded text of loaded team pages Claude
     was not sent (over the size budget): someone from one of those is seen
-    when their name is on it. Returns counts: seen, retired.
+    when their name is on it. not_seen: name keys whose leaving is pending
+    (the answer for this text lacked them): neither seen nor retired here.
+    Returns counts: seen, retired.
     """
     from mcp_servers.management_scraper import page_key
 
@@ -651,9 +658,12 @@ def mark_seen(company, pages_read, seen_at=None, listed=None) -> Dict:
     seen_at = seen_at or timezone.now()
     stale_before = seen_at - timedelta(days=STALE_DAYS)
     listed = listed or {}
+    not_seen = not_seen or set()
     seen, stale = [], []
     for row in CompanyPerson.displayed(company.id).only('id', 'full_name', 'read_name_key', 'source_url',
                                                          'last_seen_at', 'admin_locked'):
+        if row_key(row) in not_seen:
+            continue
         page = page_key(row.source_url)
         text = listed.get(page)
         if page in pages_read and text is None:
@@ -665,7 +675,7 @@ def mark_seen(company, pages_read, seen_at=None, listed=None) -> Dict:
     if seen:
         CompanyPerson.objects.filter(pk__in=seen).update(last_seen_at=seen_at)
     if stale:
-        CompanyPerson.objects.filter(pk__in=stale).update(is_current=False)
+        CompanyPerson.objects.filter(pk__in=stale).update(is_current=False, updated_at=timezone.now())
     return {'seen': len(seen), 'retired': len(stale)}
 
 

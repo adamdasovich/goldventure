@@ -27,8 +27,8 @@ from core.models import (
 )
 from core.tasks_management import (
     CHANGE_STEMS_SQL, RUN_LOCK, _next_ok, due_states, eligible_companies, is_management_news, night_after,
-    pipeline_config, read_now_mark, record_error, refresh_company, refresh_management_task,
-    scrape_company_management_task, sweep_management_news,
+    MIN_CONFIRM_GAP, RunLock, confirmable, pending_map, pipeline_config, read_now_mark, refresh_company,
+    refresh_management_task, scrape_company_management_task, stored_pending, sweep_management_news,
 )
 from mcp_servers import management_scraper
 from mcp_servers.management_scraper import (
@@ -327,6 +327,17 @@ class ScraperTests(SimpleTestCase):
         # A website with a path is the website, whatever the news scrape stored.
         self.assertEqual(release_keys(['/en/', 'https://x.com/en'], 'https://x.com/en/'), set())
 
+    def test_a_query_names_a_release_whatever_its_path(self):
+        keys = release_keys(['/news/releases/index.php?content_id=1141', '/en/?p=55', '/management/?lang=en',
+                             '/index.php?page_id=4'], 'https://x.com')
+        self.assertEqual(keys, {'x.com/news/releases/index.php?content_id=1141', 'x.com/en?p=55'})
+
+    def test_three_cut_pages_all_fit(self):
+        pages = [RenderedPage(url=f'https://x.com/{n}', text='x' * MAX_PAGE_CHARS + '\n[... page truncated]')
+                 for n in ('management', 'board', 'advisors')]
+        crawl = _within_budget(TeamPages(pages=pages))
+        self.assertEqual((len(crawl.pages), crawl.overflow), (3, []))
+
     def test_release_keys_ignore_the_scheme(self):
         self.assertEqual(release_keys(['http://x.com/xyz-appoints-a-new-cfo/'], 'https://x.com'),
                          {'x.com/xyz-appoints-a-new-cfo'})
@@ -338,6 +349,27 @@ class ScraperTests(SimpleTestCase):
                 '<a href="/wordpress/about/management-team/">Team</a>')
         team, _ = discover_team_links(html, 'https://x.com/')
         self.assertEqual(team, ['https://x.com/wordpress/about/management-team/'])
+
+
+class PendingChangeTests(SimpleTestCase):
+    def test_the_map_reads_both_stored_forms(self):
+        now = timezone.now()
+        old = now - timedelta(days=2)
+        legacy = pending_map({'add': ['ann one'], 'remove': [], 'since': (now - timedelta(hours=1)).isoformat()}, now)
+        self.assertEqual(legacy['add'], {'ann one': now - timedelta(hours=1)})
+        self.assertEqual(confirmable(pending_map({'add': ['ann one'], 'remove': []}, now), now)['add'], {'ann one'})
+        per_key = pending_map({'add': {'ann one': old.isoformat()}, 'remove': {'bob two': now.isoformat()}}, now)
+        self.assertEqual(confirmable(per_key, now), {'add': {'ann one'}, 'remove': set()})
+
+    def test_stored_names_keep_their_first_sighting(self):
+        now = timezone.now()
+        seen = now - timedelta(hours=5)
+        pmap = {'add': {'ann one': seen}, 'remove': {'old one': seen}}
+        stored = stored_pending(pmap, {'add': ['ann one', 'new one'], 'remove': []}, now,
+                                keep={'remove': ['old one']})
+        self.assertEqual(stored, {'add': {'ann one': seen.isoformat(), 'new one': now.isoformat()},
+                                  'remove': {'old one': seen.isoformat()}})
+        self.assertGreater(MIN_CONFIRM_GAP, timedelta(hours=5))
 
 
 class _FakeCrawler:
@@ -641,6 +673,24 @@ class ApplyPeopleTests(TestCase):
         self.assertEqual(CompanyPerson.objects.get(full_name='Anne One').title, 'Chair')
         self.assertEqual(_shown(self.company), {'Anne One'})
 
+    def test_a_name_clash_keeps_the_admins_current_row(self):
+        apply_people(self.company, _people('Ann One', 'Bob Two'))
+        CompanyPerson.objects.filter(full_name='Bob Two').update(is_current=False)
+        CompanyPerson.objects.create(company=self.company, full_name='Bob Two', role_type='board_director',
+                                     read_name_key='bob two', admin_locked=True, is_current=True,
+                                     last_seen_at=timezone.now(), title='Chair')
+        for _ in range(2):
+            apply_people(self.company, _people('Ann One', 'Bob Two'))
+        self.assertEqual(list(CompanyPerson.displayed(self.company.id).filter(full_name='Bob Two')
+                              .values_list('title', flat=True)), ['Chair'])
+
+    def test_retiring_marks_the_row_changed(self):
+        apply_people(self.company, _people('Ann One', 'Bob Two'))
+        before = CompanyPerson.objects.get(full_name='Bob Two').updated_at
+        first = apply_people(self.company, _people('Ann One'))
+        apply_people(self.company, _people('Ann One'), pending=first['pending'])
+        self.assertGreater(CompanyPerson.objects.get(full_name='Bob Two').updated_at, before)
+
     def test_a_shown_locked_row_is_never_retired_by_a_read(self):
         apply_people(self.company, _people('Ann One', 'Bob Two'))
         CompanyPerson.objects.filter(full_name='Bob Two').update(admin_locked=True)
@@ -729,9 +779,10 @@ class RefreshTests(TestCase):
     def _age_pending(self, hours=48):
         # The confirming read comes days after the read that saw the change.
         state = self._state()
-        if state.pending_change.get('since'):
-            state.pending_change['since'] = (timezone.now() - timedelta(hours=hours)).isoformat()
-            ManagementScrapeState.objects.filter(pk=state.pk).update(pending_change=state.pending_change)
+        old = (timezone.now() - timedelta(hours=hours)).isoformat()
+        aged = {side: {key: old for key in (state.pending_change.get(side) or {})}
+                for side in ('add', 'remove')}
+        ManagementScrapeState.objects.filter(pk=state.pk).update(pending_change=aged)
 
     def test_next_ok_while_watched_and_after(self):
         now = timezone.now()
@@ -933,7 +984,7 @@ class RefreshTests(TestCase):
         apply_people(self.company, _people('Zed Quoted', 'Yan Quoted', source=release))
         self.assertEqual(self._read([], refused=[release])['outcome'], 'held')
         state = self._state()
-        self.assertEqual(state.pending_change['remove'], ['yan quoted', 'zed quoted'])
+        self.assertEqual(sorted(state.pending_change['remove']), ['yan quoted', 'zed quoted'])
         self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
         self._age_pending()
         self._read([], refused=[release])
@@ -977,19 +1028,91 @@ class RefreshTests(TestCase):
         self.assertEqual(counts, {'seen': 2, 'retired': 0})
 
     def test_a_read_that_raises_backs_off_and_says_so(self):
-        now = timezone.now()
-        ManagementScrapeState.objects.create(company=self.company, status='ok')
-        record_error(self.company, now, self.cfg, RuntimeError('boom'))
+        self._read(['Ann One', 'Bob Two'])
+        stored = self._state()
+        # Raised after the new digest is in memory (saving the people), so a
+        # read that kept it would pair it with the old answer.
+        with mock.patch('core.management_extraction.apply_people', side_effect=RuntimeError('boom')),                 self.assertLogs('core.tasks_management', 'ERROR'):
+            result = self._read(['Ann One', 'Bob Two', 'Cy Three'])
         state = self._state()
-        self.assertEqual((state.status, state.consecutive_failures, state.last_result),
-                         ('failed', 1, 'error: boom'))
-        self.assertEqual(state.next_crawl_at, night_after(now, 1))
-        record_error(self.company, now, self.cfg, RuntimeError('boom'))
-        self.assertEqual(self._state().next_crawl_at, night_after(now, 3))
+        self.assertEqual((result['outcome'], state.status, state.consecutive_failures, state.last_result),
+                         ('failed', 'failed', 1, 'error: boom'))
+        self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=2))
+        # The memo is what was stored: a digest of text never answered is not.
+        self.assertEqual((state.content_hash, state.content_outcome),
+                         (stored.content_hash, stored.content_outcome))
+        with mock.patch('core.management_extraction.apply_people', side_effect=RuntimeError('boom')),                 self.assertLogs('core.tasks_management', 'ERROR'):
+            self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        self.assertGreater(self._state().next_crawl_at, timezone.now() + timedelta(days=2))   # 3-day backoff
+
+    def test_a_read_that_raises_while_partial_stays_partial(self):
+        self._read(['Ann One', 'Bob Two'])
+        ManagementScrapeState.objects.filter(company=self.company).update(status='partial')
+        boom = mock.Mock(side_effect=RuntimeError('boom'))
+        with self.assertLogs('core.tasks_management', 'ERROR'):
+            self._read(['Ann One', 'Bob Two', 'Cy Three'], claude=boom)
+        self.assertEqual(self._state().status, 'partial')
+
+    def test_a_raise_keeps_read_on_the_next_run(self):
+        self._read(['Ann One', 'Bob Two'])
+        state = self._state()
+        mark = read_now_mark()
+
+        def boom(*args, **kwargs):
+            ManagementScrapeState.objects.filter(pk=state.pk).update(next_crawl_at=mark)
+            raise RuntimeError('boom')
+        with self.assertLogs('core.tasks_management', 'ERROR'):
+            self._read(['Ann One', 'Bob Two', 'Cy Three'], claude=mock.Mock(side_effect=boom))
+        self.assertEqual(self._state().next_crawl_at, mark)
+
+    def test_each_name_keeps_its_own_first_seen_time(self):
+        self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        self._read(['Ann One', 'Bob Two', 'Cy Three', 'Xi Flake'], force=True)    # Xi seen once
+        self._age_pending(hours=10)
+        # Xi is not seen again; Cy is seen leaving: a new change, timed now.
+        self._read(['Ann One', 'Bob Two'], force=True)
+        pending = self._state().pending_change
+        self.assertEqual((pending['add'], list(pending['remove'])), ({}, ['cy three']))
+        # Cy's own sighting, not Xi's (10 h earlier).
+        self.assertGreater(datetime.fromisoformat(pending['remove']['cy three']),
+                           timezone.now() - timedelta(minutes=5))
+        self._age_pending(hours=3)      # 13 h after Xi, 3 h after Cy's first sighting
+        forced = self._read(['Ann One', 'Bob Two'], force=True)
+        self.assertEqual(forced['save']['retired'], 0)
+        self.assertIn('Cy Three', _shown(self.company))
+
+    def test_a_no_page_night_keeps_the_rest_of_a_pending_change(self):
+        release = 'https://x.com/xyz-appoints-zed-quoted-as-ceo/'
+        apply_people(self.company, _people('Ann One', 'Bob Two') + _people('Zed Quoted', source=release))
+        self._read(['Ann One'], force=True)                      # Bob seen leaving /team
+        self.assertEqual(list(self._state().pending_change['remove']), ['bob two'])
+        result = self._read([], refused=[release])
+        pending = self._state().pending_change
+        self.assertEqual((result['outcome'], sorted(pending['remove'])), ('held', ['bob two', 'zed quoted']))
+
+    def test_an_unchanged_held_read_does_not_see_whom_it_holds_as_leaving(self):
+        self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        self._read(['Ann One', 'Bob Two'])                       # Cy pending removal
+        before = CompanyPerson.objects.get(full_name='Cy Three').last_seen_at
+        again = self._read(['Ann One', 'Bob Two'])               # same text, too soon to confirm
+        self.assertEqual(again['outcome'], 'held')
+        self.assertEqual(CompanyPerson.objects.get(full_name='Cy Three').last_seen_at, before)
 
     def test_one_run_at_a_time(self):
         cache.add(RUN_LOCK, 'nightly', 60)
         self.assertEqual(refresh_management_task(), {'status': 'already running'})
+
+    def test_the_run_lock_is_its_holders(self):
+        first, second = RunLock('nightly'), RunLock('command')
+        self.assertTrue(first.acquire())
+        self.assertFalse(second.acquire())
+        second.release()                                # not its lock: nothing happens
+        self.assertTrue(first.renew())
+        cache.delete(RUN_LOCK)                          # expired
+        self.assertTrue(second.acquire())
+        self.assertFalse(first.renew())                 # the first run must stop
+        first.release()
+        self.assertEqual(cache.get(RUN_LOCK), second.token)
 
     def test_no_claude_call_starts_that_cannot_end_before_the_limit(self):
         from core import management_extraction
@@ -1112,6 +1235,26 @@ class TabEndpointTests(TestCase):
         data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
         self.assertEqual({r['id'] for r in data['recent_changes']}, {a.id, b.id})
 
+    def test_change_pending_only_while_the_recheck_is_days_away(self):
+        apply_people(self.company, _people('Ann One', 'Bob Two'))
+        state = ManagementScrapeState.objects.create(
+            company=self.company, status='held',
+            pending_change={'add': {'cy three': timezone.now().isoformat()}, 'remove': {}})
+        url = f'/api/companies/{self.company.id}/management/'
+        self.assertTrue(self.client.get(url).json()['change_pending'])
+        for change in ({'status': 'unreachable'}, {'status': 'held', 'enabled': False}):
+            ManagementScrapeState.objects.filter(pk=state.pk).update(**change)
+            cache.clear()
+            self.assertFalse(self.client.get(url).json()['change_pending'], change)
+
+    def test_an_admin_save_is_not_a_confirmation(self):
+        apply_people(self.company, _people('Ann One'))
+        seen = CompanyPerson.objects.get(full_name='Ann One').last_seen_at
+        CompanyPerson.objects.create(company=self.company, full_name='Zed Added', role_type='executive',
+                                     admin_locked=True, last_seen_at=timezone.now() + timedelta(days=5))
+        data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
+        self.assertEqual(data['last_checked_date'], timezone.localdate(seen).isoformat())
+
     def test_last_checked_is_the_last_confirmation(self):
         apply_people(self.company, _people('Ann One', 'Bob Two'))
         seen = CompanyPerson.objects.filter(company=self.company).first().last_seen_at
@@ -1218,6 +1361,40 @@ class OnboardingAndConvictionTests(TestCase):
         for _ in range(2):
             apply_people(self.company, _people('Ann One'))
         self.assertIn('Zed Missed', _shown(self.company))
+
+    def test_editing_an_onboarding_row_does_not_publish_it(self):
+        from core.admin import CompanyPersonAdmin
+        row = CompanyPerson.objects.create(company=self.company, full_name='Yukon Metals Announces',
+                                           role_type='executive')
+        row.title = 'CEO'
+        CompanyPersonAdmin(CompanyPerson, None).save_model(
+            None, row, SimpleNamespace(changed_data=['title'], initial={}), True)
+        row.refresh_from_db()
+        self.assertTrue(row.admin_locked)
+        self.assertIsNone(row.last_seen_at)
+        self.assertEqual(_shown(self.company), set())
+
+    def _form(self, instance=None, **data):
+        from core.admin import CompanyPersonAdminForm
+        fields = {'company': self.company.pk, 'full_name': 'Jane Doe', 'role_type': 'executive',
+                  'extraction_confidence': 1.0, 'display_order': 0, 'is_current': 'on'}
+        fields.update(data)
+        return CompanyPersonAdminForm(data=fields, instance=instance)
+
+    def test_the_admin_form_refuses_a_second_row_for_one_person(self):
+        apply_people(self.company, _people('Jane Doe'))
+        self.assertFalse(self._form(full_name='Dr. Jane Doe').is_valid())
+        self.assertTrue(self._form(full_name='Zed Other').is_valid())
+
+    def test_the_admin_form_refuses_an_edit_a_read_overtook(self):
+        apply_people(self.company, _people('Jane Doe', title='Director'))
+        row = CompanyPerson.objects.get(full_name='Jane Doe')
+        opened = self._form(instance=row).fields['loaded_version'].initial
+        CompanyPerson.objects.filter(pk=row.pk).update(is_current=False, updated_at=timezone.now() + timedelta(seconds=1))
+        row.refresh_from_db()
+        self.assertFalse(self._form(instance=row, loaded_version=opened, biography='Fixed').is_valid())
+        fresh = self._form(instance=row).fields['loaded_version'].initial
+        self.assertTrue(self._form(instance=row, loaded_version=fresh, biography='Fixed').is_valid())
 
     def test_the_onboarding_read_runs_on_the_scrape_worker(self):
         from django.conf import settings

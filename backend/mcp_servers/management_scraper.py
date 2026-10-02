@@ -77,7 +77,9 @@ _PER_PAGE_DELAY_S = 1.0
 # What reaches Claude. A team page with full bios renders to 10-25k
 # characters; a page past this is a site-wide mega-menu or a staff directory.
 MAX_PAGE_CHARS = 40_000
-MAX_TOTAL_CHARS = 120_000
+# Three pages cut at MAX_PAGE_CHARS, with their '[... page truncated]'
+# markers, fit (exactly three times MAX_PAGE_CHARS left the third out).
+MAX_TOTAL_CHARS = 3 * (MAX_PAGE_CHARS + 100)
 
 # Link text or path naming a team page (English and French) ...
 _TEAM_LINK = re.compile(
@@ -571,7 +573,8 @@ def release_keys(urls: Iterable[str], website: str) -> Set[str]:
     path is nothing but a team or About-style label ('/management/',
     '/about-us/': nav links some news scrape took for one), the website
     itself (with its path: '/en/'), a bare domain, and a WordPress page by id
-    ('?page_id=12'; posts are '?p=')."""
+    ('?page_id=12'). A URL whose query names the page ('?p=45',
+    'index.php?content_id=1141') is a release whatever its path says."""
     website = website or ''
     base = website if website.startswith(('http://', 'https://')) else 'https://' + website
     home = loose_key(page_key(base))
@@ -582,11 +585,15 @@ def release_keys(urls: Iterable[str], website: str) -> Set[str]:
         except Exception:
             continue
         parsed = urlparse(full)
-        words = _label_words(_last_segment(parsed.path))
-        if words and all(w in _TEAM_LABEL_WORDS or w in _ABOUT_LABEL_WORDS for w in words):
-            continue
-        if not words and (not parsed.query or parsed.query.lower().startswith('page_id=')):
-            continue
+        query = parsed.query.lower()
+        # A query names the page ('index.php?content_id=1141', '?p=45'),
+        # whatever the path's words; a WordPress page by id or a language
+        # switch does not make a release.
+        by_query = bool(query) and not query.startswith(('page_id=', 'lang='))
+        if not by_query:
+            words = _label_words(_last_segment(parsed.path))
+            if not words or all(w in _TEAM_LABEL_WORDS or w in _ABOUT_LABEL_WORDS for w in words):
+                continue
         key = loose_key(page_key(full))
         if key != home:
             keys.add(key)

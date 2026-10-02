@@ -43,7 +43,7 @@ export interface CompanyManagement {
   last_checked: string | null;
   /** The same moment as an Eastern date, comparable with release_date. */
   last_checked_date: string | null;
-  /** A read saw someone join or leave; the cards change once the next read confirms it. */
+  /** A read saw someone possibly join or leave, and the recheck that would confirm it is due within days. */
   change_pending: boolean;
   source_urls: string[];
   recent_changes: ManagementNews[];

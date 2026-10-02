@@ -91,18 +91,23 @@ def company_management(request, company_id):
     # last_seen_at among them (a read that failed confirms nothing). Its
     # Eastern date is sent too, to compare with release dates, which are
     # Eastern dates.
-    checked = max((p.last_seen_at for p in rows), default=None)
-    # A read saw someone join or leave, and the next read confirms it
-    # (core.management_extraction.apply_people): the cards are not the
-    # site's latest yet, whatever last_checked says.
-    pending = (ManagementScrapeState.objects.filter(company_id=company.id)
-               .values_list('pending_change', flat=True).first()) or {}
+    # Confirmed by a read: an admin-locked row's date may be an admin's save.
+    checked = (max((p.last_seen_at for p in rows if not p.admin_locked), default=None)
+               or max((p.last_seen_at for p in rows), default=None))
+    # A read saw someone possibly join or leave, and the recheck that would
+    # confirm it is due within days (status 'held'). Not after any other
+    # outcome: a failed or empty recheck can put the next look weeks out.
+    state = (ManagementScrapeState.objects.filter(company_id=company.id)
+             .values('status', 'enabled', 'pending_change').first()) or {}
+    pending = state.get('pending_change') or {}
+    change_pending = bool(state.get('enabled') and state.get('status') == 'held'
+                          and (pending.get('add') or pending.get('remove')))
     return Response({
         'company': {'name': company.name, 'website': company.website},
         'people': people,
         'last_checked': checked,
         'last_checked_date': timezone.localdate(checked) if checked else None,
-        'change_pending': bool(pending.get('add') or pending.get('remove')),
+        'change_pending': change_pending,
         'source_urls': _source_urls(rows),
         # Public news, so outside the gate.
         'recent_changes': _recent_management_news(company.id),

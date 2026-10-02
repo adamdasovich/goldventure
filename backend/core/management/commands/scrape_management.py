@@ -57,41 +57,42 @@ class Command(BaseCommand):
 
         from django.utils import timezone
 
-        from core.tasks_management import eligible_companies, plan_run, pipeline_config, refresh_company
-
-        if opts['company']:
-            companies = [self._company(ref) for ref in opts['company']]
-        elif opts['all']:
-            companies = list(eligible_companies().order_by('id'))
-        elif opts['due']:
-            cfg = dict(pipeline_config())
-            if opts['limit']:
-                cfg['MAX_COMPANIES_PER_RUN'] = opts['limit']
-            triggered, companies = plan_run(timezone.now(), cfg, dry_run=not opts['apply'])
-            if triggered:
-                self.stdout.write(f'{len(triggered)} company(ies) brought due by management news')
-        else:
-            raise CommandError('Name --company, --all, --due or --status')
-        if opts['limit']:
-            companies = companies[:opts['limit']]
+        from core.tasks_management import (
+            RunLock, eligible_companies, plan_run, pipeline_config, refresh_company,
+        )
 
         mode = 'apply' if opts['apply'] else 'preview' if opts['preview'] else 'dry run'
-        totals = {'calls': 0, 'in': 0, 'out': 0, 'cost': 0.0, 'people': 0}
-        # A bulk write is a run: not alongside the nightly one, which would
-        # read the same due companies.
-        from django.core.cache import cache
-
-        from core.tasks_management import RUN_LOCK, RUN_SOFT_LIMIT_S
-        locked = mode == 'apply' and (opts['due'] or opts['all'])
-        if locked and not cache.add(RUN_LOCK, 'command', RUN_SOFT_LIMIT_S + 300):
+        # A bulk write is a run: never alongside the nightly one, which would
+        # read the same due companies. Taken before the sweep writes anything.
+        run_lock = RunLock('command') if mode == 'apply' and (opts['due'] or opts['all']) else None
+        if run_lock and not run_lock.acquire():
             raise CommandError('A management run is in progress; try again when it ends')
-        # One browser for several companies, as the nightly run does.
         crawler = None
+        totals = {'calls': 0, 'in': 0, 'out': 0, 'cost': 0.0, 'people': 0}
         try:
+            if opts['company']:
+                companies = [self._company(ref) for ref in opts['company']]
+            elif opts['all']:
+                companies = list(eligible_companies().order_by('id'))
+            elif opts['due']:
+                cfg = dict(pipeline_config())
+                if opts['limit']:
+                    cfg['MAX_COMPANIES_PER_RUN'] = opts['limit']
+                triggered, companies = plan_run(timezone.now(), cfg, dry_run=not opts['apply'])
+                if triggered:
+                    self.stdout.write(f'{len(triggered)} company(ies) brought due by management news')
+            else:
+                raise CommandError('Name --company, --all, --due or --status')
+            if opts['limit']:
+                companies = companies[:opts['limit']]
+
+            # One browser for several companies, as the nightly run does.
             if len(companies) > 1:
                 from mcp_servers.management_scraper import SharedCrawler
                 crawler = SharedCrawler()
             for company in companies:
+                if run_lock and not run_lock.renew():
+                    raise CommandError('Lost the management run lock to another run; stopping')
                 try:
                     result = refresh_company(company, force=opts['force'], dry_run=mode == 'dry run',
                                              preview=mode == 'preview', crawler=crawler)
@@ -108,8 +109,8 @@ class Command(BaseCommand):
         finally:
             if crawler is not None:
                 crawler.close()
-            if locked:
-                cache.delete(RUN_LOCK)
+            if run_lock:
+                run_lock.release()
 
         self.stdout.write('')
         what = 'estimated Claude call(s)' if mode == 'dry run' else 'Claude call(s)'

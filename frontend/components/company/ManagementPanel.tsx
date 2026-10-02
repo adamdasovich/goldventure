@@ -324,12 +324,16 @@ function PersonCard({
 }
 
 /** The site shows a change the next read confirms; the cards do not yet. */
+// One unconfirmed read is what the two-read rule distrusts, so the note says
+// "possible", and the API sets change_pending only while that recheck is due
+// within days (status 'held').
+const CHANGE_PENDING_TEXT =
+  "The last check of the company's site found a possible change to this team. It is checked again within a few days, and the cards below change only if that check agrees.";
+
 function ChangePendingNote() {
   return (
     <p className="mb-6 rounded-xl border border-gold-500/30 bg-gold-500/5 px-4 py-3 text-xs text-slate-300">
-      The company&apos;s site shows a change to this team that is being
-      confirmed. The cards below update after the next check, usually within two
-      days.
+      {CHANGE_PENDING_TEXT}
     </p>
   );
 }
@@ -394,7 +398,7 @@ function RecentChanges({
       {pending && (
         <p className="mt-2 text-xs text-slate-400">
           {changePending
-            ? "The company's site shows a change to this team that is being confirmed. The cards below update after the next check, usually within two days."
+            ? CHANGE_PENDING_TEXT
             : "Announced after the team below was last confirmed on the company's site. The page is re-checked every two days for two weeks after an announcement, so the list may not show this change yet."}
         </p>
       )}
