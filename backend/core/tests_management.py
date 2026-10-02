@@ -331,9 +331,13 @@ class ScraperTests(SimpleTestCase):
     def test_a_query_names_a_release_whatever_its_path(self):
         keys = release_keys(['/news/releases/index.php?content_id=1141', '/en/?p=55', '/management/?lang=en',
                              '/index.php?page_id=4', '/about/management/?hsLang=en', '/team/?ver=2',
-                             '/index.php?option=com_content&view=article&id=123'], 'https://x.com')
+                             '/index.php?option=com_content&view=article&id=123',
+                             '/index.php?option=com_content&view=article&id=1141:xyz-appoints-ceo&catid=8',
+                             '/index.aspx?NewsID=55', '/?articleid=77'], 'https://x.com')
         self.assertEqual(keys, {'x.com/news/releases/index.php?content_id=1141', 'x.com/en?p=55',
-                                'x.com/index.php?option=com_content&view=article&id=123'})
+                                'x.com/index.php?option=com_content&view=article&id=123',
+                                'x.com/index.php?option=com_content&view=article&id=1141:xyz-appoints-ceo&catid=8',
+                                'x.com/index.aspx?NewsID=55', 'x.com?articleid=77'})
 
     def test_three_cut_pages_all_fit(self):
         pages = [RenderedPage(url=f'https://x.com/{n}', text='x' * MAX_PAGE_CHARS + '\n[... page truncated]')
@@ -504,6 +508,16 @@ class DiscoveryTests(SimpleTestCase):
         guesses = fetched[2:]
         self.assertTrue(guesses)
         self.assertTrue(all(u.startswith('https://new.com/') for u in guesses), guesses)
+
+    def test_a_bilingual_site_is_read_in_one_language(self):
+        en_team = TEAM.replace('/board', '/en/board').replace('</body>', '<a href="/fr/equipe">Équipe</a></body>')
+        known = ['https://x.com/en/team', 'https://x.com/en/board', 'https://x.com/fr/equipe',
+                 'https://x.com/fr/conseil']
+        result, fetched = _gather({'https://x.com/en/team': en_team, 'https://x.com/en/board': BOARD,
+                                   'https://x.com/fr/equipe': TEAM, 'https://x.com/fr/conseil': BOARD},
+                                  known=known)
+        self.assertEqual([p.url for p in result.pages], ['https://x.com/en/team', 'https://x.com/en/board'])
+        self.assertEqual((result.failed, result.refused), ([], []))
 
     def test_a_known_page_now_redirecting_home_still_finds_the_new_page(self):
         home = '<html><body><a href="/company/leadership-team">Leadership Team</a></body></html>'
@@ -1146,12 +1160,70 @@ class RefreshTests(TestCase):
         state = self._state()
         self.assertEqual((state.content_hash, state.content_outcome), (stored.content_hash, 'ok'))
         empty = mock.Mock(return_value=([], {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
-        self.assertEqual(self._read(['Ann One', 'Bob Two'], claude=empty)['outcome'], 'failed')
-        self.assertEqual(self._state().content_outcome, 'ok')
+        # A second failure in a row: the change is dropped, not asked again
+        # (a billed call per visit on text that keeps failing).
+        dropped = self._read(['Ann One', 'Bob Two'], claude=empty)
+        state = self._state()
+        self.assertEqual((dropped['outcome'], state.content_outcome, state.pending_change), ('ok', 'ok', {}))
         self.assertIn('Cy Three', _shown(self.company))
-        # And the next read asks again, and confirms.
-        self._read(['Ann One', 'Bob Two'])
+        later = mock.Mock(side_effect=AssertionError('no call: the text is answered and nothing pends'))
+        self.assertEqual(self._read(['Ann One', 'Bob Two'], claude=later)['outcome'], 'ok')
+
+    def test_a_confirming_read_that_fails_once_is_retried(self):
+        from core.management_extraction import ManagementExtractionError
+        self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        self._read(['Ann One', 'Bob Two'])                       # Cy pending removal
+        self._age_pending()
+        declined = mock.Mock(side_effect=ManagementExtractionError('overloaded'))
+        self.assertEqual(self._read(['Ann One', 'Bob Two'], claude=declined)['outcome'], 'failed')
+        self._read(['Ann One', 'Bob Two'])                       # the retry confirms
         self.assertNotIn('Cy Three', _shown(self.company))
+
+    def test_no_team_page_for_months_retires_the_old_team_on_two_reads(self):
+        self._read(['Ann One', 'Bob Two'])
+        CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=80))
+        first = self._read([])                                   # the site loads, no team page
+        self.assertEqual(first['outcome'], 'held')
+        self.assertEqual(sorted(self._state().pending_change['remove']), ['ann one', 'bob two'])
+        self._age_pending()
+        self.assertEqual(self._read([])['outcome'], 'no_page')
+        self.assertEqual(_shown(self.company), set())
+
+    def test_a_page_naming_nobody_for_months_retires_the_old_team_too(self):
+        self._read(['Ann One', 'Bob Two'])
+        CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=80))
+        empty = mock.Mock(return_value=([], {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
+        self.assertEqual(self._read(['Board Committees'], claude=empty)['outcome'], 'held')
+        self._age_pending()
+        self._read(['Board Committees'], claude=empty)           # settled 'no_people': no call
+        self.assertEqual(empty.call_count, 1)
+        self.assertEqual(_shown(self.company), set())
+
+    def test_a_night_that_looks_at_nothing_keeps_a_pending_change(self):
+        self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        self._read(['Ann One', 'Bob Two'])                       # Cy pending removal
+        before = self._state().pending_change
+        self.assertEqual(self._read([], reached=False)['outcome'], 'unreachable')
+        self.assertEqual(self._state().pending_change, before)
+
+    def test_a_site_fixing_the_name_an_admin_fixed_is_the_same_person(self):
+        self._read(['Ann One', 'Jonh Smith'])
+        CompanyPerson.objects.filter(full_name='Jonh Smith').update(full_name='John Smith', admin_locked=True)
+        for _ in range(2):
+            self._read(['Ann One', 'John Smith'])
+            self._age_pending()
+        self.assertEqual(CompanyPerson.objects.filter(company=self.company).count(), 2)
+        row = CompanyPerson.objects.get(full_name='John Smith')
+        self.assertEqual(row.read_name_key, 'john smith')
+
+    def test_people_an_admin_added_do_not_hold_the_first_read(self):
+        from core.admin import CompanyPersonAdmin
+        row = CompanyPerson(company=self.company, full_name='Zed Added', role_type='executive')
+        CompanyPersonAdmin(CompanyPerson, None).save_model(None, row, SimpleNamespace(changed_data=[], initial={}),
+                                                           False)
+        first = self._read(['Ann One', 'Bob Two'])
+        self.assertEqual((first['outcome'], first['save']['created']), ('ok', 2))
+        self.assertEqual(_shown(self.company), {'Ann One', 'Bob Two', 'Zed Added'})
 
     def test_a_read_that_raises_counts_one_more_failure(self):
         self._read(['Ann One', 'Bob Two'])
@@ -1287,6 +1359,11 @@ class TabEndpointTests(TestCase):
                                               website='https://x.com')
         self.today = timezone.localdate()
 
+    def _read_once(self, **fields):
+        # A read has answered for this company (what makes a date a confirmation).
+        return ManagementScrapeState.objects.create(company=self.company, last_extracted_at=timezone.now(),
+                                                    **fields)
+
     def _doc(self, kind, year, quarter, end, n, status='processed', error=''):
         return FinancialDocument.objects.create(
             company=self.company, doc_kind=kind, fiscal_year=year, fiscal_quarter=quarter, period_end=end,
@@ -1333,6 +1410,7 @@ class TabEndpointTests(TestCase):
     def test_an_admin_save_is_not_a_confirmation(self):
         from core.admin import CompanyPersonAdmin
         apply_people(self.company, _people('Ann One'))
+        self._read_once()
         CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=9))
         seen = CompanyPerson.objects.get(full_name='Ann One').last_seen_at
         row = CompanyPerson(company=self.company, full_name='Zed Added', role_type='executive')
@@ -1343,6 +1421,7 @@ class TabEndpointTests(TestCase):
 
     def test_last_checked_counts_reads_of_locked_rows(self):
         apply_people(self.company, _people('Ann One', 'Bob Two'))
+        self._read_once()
         CompanyPerson.objects.filter(full_name='Bob Two').update(last_seen_at=timezone.now() - timedelta(days=40))
         CompanyPerson.objects.filter(full_name='Ann One').update(admin_locked=True)
         data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
@@ -1351,10 +1430,27 @@ class TabEndpointTests(TestCase):
     def test_last_checked_is_the_last_confirmation(self):
         apply_people(self.company, _people('Ann One', 'Bob Two'))
         seen = CompanyPerson.objects.filter(company=self.company).first().last_seen_at
-        ManagementScrapeState.objects.create(company=self.company, status='failed',
-                                             last_crawl_at=timezone.now() + timedelta(days=3))
+        self._read_once(status='failed', last_crawl_at=timezone.now() + timedelta(days=3))
         data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
         self.assertEqual(data['last_checked_date'], timezone.localdate(seen).isoformat())
+
+    def test_cards_only_an_admin_added_are_not_confirmed(self):
+        from core.admin import CompanyPersonAdmin
+        row = CompanyPerson(company=self.company, full_name='Zed Added', role_type='executive')
+        CompanyPersonAdmin(CompanyPerson, None).save_model(None, row, SimpleNamespace(changed_data=[], initial={}),
+                                                           False)
+        data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
+        self.assertEqual(([p['name'] for p in data['people']], data['last_checked']), (['Zed Added'], None))
+
+    def test_the_schedule_flags_follow_the_state(self):
+        apply_people(self.company, _people('Ann One'))
+        state = self._read_once(watch_until=timezone.now() + timedelta(days=5))
+        url = f'/api/companies/{self.company.id}/management/'
+        data = self.client.get(url).json()
+        self.assertEqual((data['checks_enabled'], data['news_watch']), (True, True))
+        ManagementScrapeState.objects.filter(pk=state.pk).update(enabled=False)
+        data = self.client.get(url).json()
+        self.assertEqual((data['checks_enabled'], data['news_watch']), (False, False))
 
     def test_periods_group_a_statement_with_its_mda_and_sort_newest_first(self):
         self._doc('interim_fs', 2025, 2, date(2025, 6, 30), 'fs-q2')
@@ -1479,6 +1575,25 @@ class OnboardingAndConvictionTests(TestCase):
         self.assertTrue(row.admin_locked)
         self.assertEqual(row.last_seen_at, CompanyPerson.objects.get(full_name='Ann One').last_seen_at)
         self.assertIn('Jane Doe', _shown(self.company))
+
+    def test_show_on_the_tab_brings_back_a_retired_onboarding_row(self):
+        from core.admin import CompanyPersonAdmin
+        apply_people(self.company, _people('Ann One'))
+        row = CompanyPerson.objects.create(company=self.company, full_name='John Smith', role_type='executive',
+                                           is_current=False)
+        CompanyPersonAdmin(CompanyPerson, None).save_model(
+            None, row, SimpleNamespace(changed_data=['show_on_tab'], initial={},
+                                       cleaned_data={'show_on_tab': True}), True)
+        self.assertIn('John Smith', _shown(self.company))
+        apply_people(self.company, _people('Ann One', 'John Smith'))       # and reads keep him
+        self.assertIn('John Smith', _shown(self.company))
+
+    def test_a_states_company_cannot_be_changed(self):
+        from core.admin import ManagementScrapeStateAdmin
+        state = ManagementScrapeState.objects.create(company=self.company)
+        admin_ = ManagementScrapeStateAdmin(ManagementScrapeState, None)
+        self.assertIn('company', admin_.get_readonly_fields(None, state))
+        self.assertNotIn('company', admin_.get_readonly_fields(None, None))
 
     def test_a_reonboard_leaves_an_admins_unverified_row_alone(self):
         from core.views.onboarding import _save_people

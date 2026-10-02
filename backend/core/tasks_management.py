@@ -96,6 +96,9 @@ RUN_STOP_MARGIN_S = 420
 WORK_STOP_MARGIN_S = 300
 # A Claude attempt must end this long before the soft limit.
 CALL_END_MARGIN_S = 20
+# A confirming call that fails (or names nobody) on text already answered is
+# tried this many times in all; then the change is dropped.
+CONFIRM_ATTEMPTS = 2
 # The confirming read of a team change must come at least this long after
 # the read that first saw it: a second look minutes later (an overlapping
 # run, a re-onboard) is the same look.
@@ -467,11 +470,14 @@ def confirmable(pmap: Dict, now) -> Dict[str, set]:
 
 
 def stored_pending(pmap: Dict, unconfirmed: Dict, now) -> Dict:
-    """pending_change after a read: each name it saw change and did not apply,
+    """pending_change after a read that looked at the team (a team read, or
+    a night that found no team): each name it saw change and did not apply,
     with the time it was first seen (kept when it was already pending). A
     pending name this read did not see change again drops out, whatever the
-    reason (back on the page, or its page not read): the safe direction, as
-    nobody is shown or retired on one sighting."""
+    reason (back on the page, its page not loaded, no team page found): the
+    safe direction, as nobody is shown or retired on one sighting. A read
+    that looked at nothing (unreachable, 'partial', a failed or deferred
+    call) leaves pending_change as it was."""
     return {side: {key: (pmap[side].get(key) or now).isoformat() for key in sorted(unconfirmed.get(side) or [])}
             for side in ('add', 'remove')}
 
@@ -578,18 +584,25 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
     out = {'company_id': company.id, 'company': company.name, 'outcome': '', 'result': '', 'pages': [],
            'people': [], 'dropped': [], 'usage': None, 'cost_usd': 0.0, 'save': None}
 
-    if writes:
-        state, _ = ManagementScrapeState.objects.get_or_create(company=company)
-    else:
-        state = (ManagementScrapeState.objects.filter(company=company).first()
-                 or ManagementScrapeState(company=company))
-    if not state.enabled:
-        out.update(outcome='disabled', result='switched off in admin; not read')
-        return out
-
     read_lock = CacheLock(f'mgmt-read-lock:{company.id}', READ_LOCK_S, 'read')
     if writes and not read_lock.acquire():
         out.update(outcome='busy', result='another read of this company is running')
+        return out
+    # Loaded under the lock: a read that held it just before has saved.
+    try:
+        if writes:
+            state, _ = ManagementScrapeState.objects.get_or_create(company=company)
+        else:
+            state = (ManagementScrapeState.objects.filter(company=company).first()
+                     or ManagementScrapeState(company=company))
+    except Exception:
+        if writes:
+            read_lock.release()
+        raise
+    if not state.enabled:
+        if writes:
+            read_lock.release()
+        out.update(outcome='disabled', result='switched off in admin; not read')
         return out
     loaded_trigger = state.trigger_release_id
     loaded_next = state.next_crawl_at
@@ -659,22 +672,28 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         pmap = pending_map(state.pending_change, now)
         to_confirm = confirmable(pmap, now)
         has_change = bool(pmap['add'] or pmap['remove'])
-        if not crawl.pages:
-            if writes and crawl.refused_keys:
-                # People an earlier read took from a release stored as a team
-                # page: gone from it, by the same two-read rule, even though
-                # no team page turned up tonight. The rest of a pending change
-                # drops out, as on any read that does not see it again.
+
+        def without_team(status: str, result: str, days: float):
+            """A night that loaded the site but read no team from it (no team
+            page, or pages naming nobody). Nobody listed can be checked, so
+            nobody is retired for missing from a page; but people unseen for
+            STALE_DAYS, and people read from a release dropped from the team
+            pages, are gone by the two-read rule, as on any read. The rest of
+            a pending change drops out: this read did not see it again."""
+            if writes:
                 saved = apply_people(company, [], now, pages_read=crawl.refused_keys, pending=to_confirm)
                 state.pending_change = stored_pending(pmap, saved['pending'], now)
                 state.people_found = CompanyPerson.displayed(company.id).count()
-                leaving = (f"no team page in {crawl.pages_fetched} page(s); from dropped release page(s): "
-                           f"{saved['retired']} left, {len(saved['pending']['remove'])} to confirm")
+                if saved['retired'] or saved['held']:
+                    result += (f"; unseen {STALE_DAYS} days or read from a dropped release page: "
+                               f"{saved['retired']} left, {len(saved['pending']['remove'])} to confirm")
                 if saved['held']:
-                    return finish('held', leaving, _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
-                return finish('no_page', leaving, _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
-            return finish('no_page', f'no team page in {crawl.pages_fetched} page(s)',
-                          _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
+                    return finish('held', result, _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
+            return finish(status, result, _next_visit(base, cfg, state, days))
+
+        if not crawl.pages:
+            return without_team('no_page', f'no team page in {crawl.pages_fetched} page(s)',
+                                cfg['NO_PAGE_RECHECK_DAYS'])
 
         pages_read = set().union(*(_keys_of(p) for p in crawl.pages))
         # Team pages that loaded but did not fit the size budget: their text,
@@ -706,8 +725,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                               _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
             return finish('ok', f'unchanged; {state.people_found} people{gone}', _next_ok(base, cfg, state))
         if settled == 'no_people':
-            return finish('no_people', 'unchanged; nobody read',
-                          _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
+            return without_team('no_people', 'unchanged; nobody read', cfg['NO_PAGE_RECHECK_DAYS'])
         if settled == 'repeatable':
             return finish('failed', f'{REPEATABLE_PREFIX}the page text that failed last time',
                           None, failed=True)
@@ -715,6 +733,22 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         # Called only to confirm a pending change on text already answered
         # 'ok': whatever this call gets, that answer stands for this text.
         confirming_only = settled == 'ok'
+
+        def confirm_failed(why: str):
+            """A confirming call that failed or named nobody. The answer for
+            this text stands; the change is tried once more on the failure
+            backoff, then dropped (the same text would only fail again, a
+            billed call per visit), and the cards are confirmed as they are."""
+            attempts = int((state.pending_change or {}).get('failed_confirms') or 0) + 1
+            if attempts < CONFIRM_ATTEMPTS:
+                state.pending_change = dict(state.pending_change or {}, failed_confirms=attempts)
+                return finish('failed', f'confirming read: {why}', None, failed=True)
+            if writes:
+                mark_seen(company, pages_read, now, listed=listed)
+                state.pending_change = {}
+                state.people_found = CompanyPerson.displayed(company.id).count()
+            return finish('ok', f'unchanged; the change could not be confirmed ({why}) in {attempts} '
+                                f'tries, so it is dropped', _next_ok(base, cfg, state))
         if dry_run:
             usage = estimate_usage(crawl.pages)
             out['usage'] = usage
@@ -738,12 +772,12 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                                                     exc.usage['output_tokens'])
                 state.input_tokens = exc.usage['input_tokens']
                 state.output_tokens = exc.usage['output_tokens']
-            if exc.deterministic and not confirming_only:
+            if confirming_only:
+                return confirm_failed(str(exc))
+            if exc.deterministic:
                 state.content_hash = digest
                 state.content_outcome = 'repeatable'
                 return finish('failed', f'{REPEATABLE_PREFIX}{exc}', None, failed=True)
-            # A confirming read of text already answered keeps that answer:
-            # it is retried on the failure backoff, not remembered as failing.
             return finish('failed', f'extraction: {exc}', None, failed=True)
         out['usage'] = usage
         out['cost_usd'] = estimate_cost_usd(usage['model'], usage['input_tokens'], usage['output_tokens'])
@@ -763,19 +797,17 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         shown = CompanyPerson.displayed(company.id).count()
         if not people and confirming_only:
             # The same text named a team before: a one-off empty answer, not
-            # an empty page. The team and the pending change stay as they
-            # were, and the confirming read is retried on the failure backoff.
-            return finish('failed', 'the confirming read named nobody; the team and the change stay as they '
-                                    'were', None, failed=True)
+            # an empty page.
+            return confirm_failed('it named nobody')
         if not people:
-            # Nothing is retired on a read that names nobody. Look again soon
-            # once; after that, monthly (and free while the text is the same).
+            # Nobody is retired for missing from a read that names nobody.
+            # Look again soon once; after that, monthly (and free while the
+            # text is the same).
             state.content_outcome = 'no_people'
             soon = shown and state.status != 'no_people'
             days = cfg['CONFIRM_RECHECK_DAYS'] if soon else cfg['NO_PAGE_RECHECK_DAYS']
             kept = f'; {shown} kept' if shown else ''
-            return finish('no_people', f'nobody read from {len(crawl.pages)} page(s){kept}',
-                          _next_visit(base, cfg, state, days))
+            return without_team('no_people', f'nobody read from {len(crawl.pages)} page(s){kept}', days)
 
         if preview:
             out['save'] = {'pending_before': state.pending_change}

@@ -184,12 +184,15 @@ class RenderedPage:
     # The text past MAX_PAGE_CHARS, which Claude is not sent: a person named
     # only there has not left the page.
     cut_text: str = ''
+    # A copy of the team in another language than the read's ('/fr/equipe'
+    # beside '/en/our-team' on a bilingual site): never a team page.
+    other_language: bool = False
     # page_keys this page answers to: the URL asked for and the one served.
     keys: Set[str] = field(default_factory=set)
 
     @property
     def is_team_page(self) -> bool:
-        return self.role_hits >= TEAM_PAGE_MIN_ROLES and not self.is_post
+        return self.role_hits >= TEAM_PAGE_MIN_ROLES and not self.is_post and not self.other_language
 
 
 @dataclass
@@ -561,7 +564,19 @@ def discover_team_links(html, base_url: str,
     return team, about
 
 
-_ITEM_ID_PARAM = re.compile(r'(?:^|&)(?:p|id|nid|post|article|news|item|[a-z]+_id)=\d+(?:&|$)', re.IGNORECASE)
+# A query parameter naming an item by number: '?p=45', 'id=123', Joomla's
+# 'id=1141:xyz-appoints-ceo', 'NewsID=55', 'content_id=1141', 'articleid=77'.
+_ITEM_ID_PARAM = re.compile(r'(?:^|&)(?:p|[a-z_]*id|post|article|news|item)=\d+(?::[^&]*)?(?:&|$)',
+                            re.IGNORECASE)
+# A path's first segment naming a language: the site's copies of its pages.
+_LANGUAGE_SEGMENTS = frozenset(
+    'en fr es de pt it nl zh ja ko ru sv en-us en-ca en-gb fr-ca fr-fr es-mx pt-br zh-cn zh-tw'.split())
+
+
+def language_of(url: str) -> str:
+    """'fr' for 'https://x.com/fr/equipe/', '' for a path with no language."""
+    first = urlparse(url).path.strip('/').split('/', 1)[0].lower()
+    return first if first in _LANGUAGE_SEGMENTS else ''
 
 
 def loose_key(url_or_key: str) -> str:
@@ -674,6 +689,9 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         if u:
             hosts |= _site_hosts(None, u)
     home_key = page_key(website)
+    # The language of the first team page kept; a team page in another
+    # (a coded '/fr/' copy) is a translation, not more of the team.
+    read_language: List[Optional[str]] = [None]
     known_keys = {page_key(u) for u in known_urls}
     # Where conventional paths are guessed: the website, on the host its
     # homepage is served from.
@@ -736,7 +754,12 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         page = render_page(None, served, soup=soup)
         page.is_post = is_post
         page.keys = {key, served_key}
+        language = language_of(served)
+        if not accept and read_language[0] is not None and language and language != read_language[0]:
+            page.other_language = True
         keep = page.is_team_page or (accept and bool(page.text))
+        if keep and read_language[0] is None:
+            read_language[0] = language
         # Tabbed team widgets serve one page under several URLs.
         if keep and page.text not in texts and len(result.pages) < _MAX_TEAM_PAGES:
             texts.add(page.text)
@@ -773,6 +796,8 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             found = await visit(url)
             if found and found.page.is_team_page:
                 loaded.append(found)
+            elif found and found.page.other_language:
+                continue  # last time's other-language copy: not read, not missing
             elif excluded(page_key(url)) or (found and found.page.is_post):
                 # A release stored as a team page before releases were
                 # refused: dropped, and the read goes on without it.

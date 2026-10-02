@@ -115,6 +115,14 @@ Up to 8 page loads and 4 team pages per company, in this order:
    then the homepage itself. **Every** team page found has its own team links
    followed, so Management leads to Board wherever it was first reached.
 
+**One language per read.** On a bilingual site the team pages exist twice
+(`/en/our-team` and `/fr/notre-equipe`). The language of the first team page
+kept (a path's first segment: `en`, `fr`, `fr-ca` ...; `''` when it has
+none) is the read's; a team page under another language code is a
+translation, not more of the team (`RenderedPage.other_language`), so it does
+not take a page slot, Claude's input or the page hash. A stored team URL in
+the other language is skipped, neither read nor missing.
+
 **Team links are labels, not words.** A link counts when its text or its last
 path segment names a team page and is either made only of team words ("Board
 of Directors", "Notre équipe", `/management-team/`) or at most three words
@@ -137,7 +145,8 @@ appointment release names as many as a small team page):
   bare team or About-style label such as `/management/` or `/about-us/` (a
   page a nav link points at), the website itself (`/en/` on a website at
   `/en/`), and a WordPress page by id (`?page_id=12`). A URL whose query
-  names an item by number (`?p=45`, `index.php?content_id=1141`, `&id=123`)
+  names an item by number (`?p=45`, `index.php?content_id=1141`, `&id=123`,
+  Joomla's `id=1141:alias`, `NewsID=55`, `articleid=77`)
   is a release whatever its path says; a nav link's language or version
   switch (`?hsLang=en`, `?ver=2`) does not make one;
 - a page whose own markup dates it as a post is not a team page
@@ -234,8 +243,11 @@ longer board or technical-page title (else the longer), the longer bio wins.
 - A shown person missing from the answer is **gone only on evidence**: the
   page they were listed on (`source_url`, or the URL it redirected from) was
   read this time and their name is not past the point the page was cut, or no
-  read has seen them for `STALE_DAYS` (75). A page that failed to load is
-  evidence of nothing.
+  read has seen them for `STALE_DAYS` (75). The 75-day rule also runs on a
+  night that loads the site but reads no team from it (no team page, or pages
+  naming nobody), so a team page that disappears for good does not keep its
+  last team on the tab. A page that failed to load, or a site that did not
+  answer, is evidence of nothing.
 - **A change applies when two reads agree.** Someone new and someone gone are
   recorded in `pending_change` (status `held`) and applied by the next read,
   2 days later and with a Claude call even when the text is unchanged, for
@@ -244,19 +256,24 @@ longer board or technical-page title (else the longer), the longer bio wins.
   director once, a partial render, or a site that suddenly serves another
   company's team then costs one more look instead of a wrong tab; a real change
   shows a couple of days after the site has it, for one extra call (~$0.03). A
-  first read (nobody shown yet) applies at once. Each pending name carries the
-  time a read first saw it change (`pending_change`), and a read confirms it
-  only at least 12 hours later (`MIN_CONFIRM_GAP`): a read sooner (an
-  overlapping run, a re-onboard, the command) is the same look. A name a read
-  does not see change again drops out, whatever the reason (back on the page,
-  or its page not loaded that night): the safe direction, since nobody is
-  shown or retired on one sighting. A new one starts its own clock. A night
-  that finds no team page is `held` only for a change it saw itself (people
-  read from a dropped release), so a pending name can never keep a company
-  on a 2-day loop. A confirming call on text already answered (the page
-  unchanged) that fails, or names nobody, leaves that answer and the pending
-  change as they were and is retried on the failure backoff: it never
-  replaces the memo, which would stop every later read from asking.
+  first read (no team a read has put on the tab yet; people an admin added do
+  not count) applies at once. Each pending name carries the time a read first
+  saw it change (`pending_change`), and a read confirms it only at least 12
+  hours later (`MIN_CONFIRM_GAP`): a read sooner (an overlapping run, a
+  re-onboard, the command) is the same look. A read that looks at the team (a
+  team read, or a night with no team page or a page naming nobody) and does
+  not see a pending name change again drops it, whatever the reason (back on
+  the page, its page not loaded, no team found): the safe direction, since
+  nobody is shown or retired on one sighting. A new one starts its own clock.
+  A read that looks at nothing (site unreachable, a `partial` night's wait, a
+  failed or deferred call) leaves the pending change as it was. A night with
+  no team read is `held` only for a change it saw itself (75-day-unseen people,
+  or people read from a dropped release), so a pending name can never keep a
+  company on a 2-day loop. A confirming call on text already answered (the
+  page unchanged) that fails, or names nobody, never replaces that answer: it
+  is tried once more on the failure backoff, then the change is dropped and
+  the cards are confirmed as they are (the same text would only fail again,
+  a billed call per visit).
 - An unchanged read (`mark_seen`) confirms only the people whose page it read,
   never one whose leaving is pending. Someone whose page is no longer read
   ages, and is retired at `STALE_DAYS` (the last answer for that unchanged
@@ -269,12 +286,15 @@ longer board or technical-page title (else the longer), the longer bio wins.
 - **Admin edits stick.** Editing a person's name, title, bio, photo, group or
   visibility in admin sets `admin_locked`: reads then only confirm the row,
   never retire it, and a hidden one stays hidden. A rename keeps the site's
-  spelling in `read_name_key`, so the next read still matches the row.
+  spelling in `read_name_key`, so the next read still matches the row; the
+  row also answers to the admin's spelling, so when the site later fixes the
+  same name the person is not new.
   Editing an onboarding row the extractor never verified locks it but does not
-  publish it; its **Show on the tab** box does (and a re-onboard never
-  rewrites a locked row). A person added in admin is shown at once. Either
-  way the row is locked and dated like the company's other cards, so the
-  tab's "confirmed" date stays a read's. The form refuses a second row for a
+  publish it; its **Show on the tab** box does, making it current too (and a
+  re-onboard never rewrites a locked row). A person added in admin is shown at
+  once. Either way the row is locked and dated like the company's other cards,
+  so the tab's "confirmed" date stays a read's (and until a read has answered
+  for the company, the tab shows no "confirmed" date). The form refuses a second row for a
   person who already has one (pointing at Show on the tab when that row is
   unverified), and an edit a read overtook while the form was open: it
   compares `updated_at` (which a retirement bumps) under a row lock held
@@ -319,10 +339,12 @@ century back, so it sorts before every company merely overdue, and two
 presses differ, so a press made while a read is in flight is seen (NULL was
 not, when the read had itself loaded NULL). The sweep
 writes its three columns with `.update()`, one company at a time. The admin
-form edits only `enabled`, the override and notes, and saves only changed
-fields. A per-company lock (`mgmt-read-lock:<id>`, 30 min, longer than the
-longest read) stops two reads of one company at once (nightly vs onboarding
-vs the command). Both it and the run lock are `CacheLock`s: on Redis,
+form edits only `enabled`, the override and notes (the company is read-only
+once the state exists), and saves only changed fields. A per-company lock
+(`mgmt-read-lock:<id>`, 30 min, longer than the longest read) stops two reads
+of one company at once (nightly vs onboarding vs the command); a read loads
+the state only once it holds the lock, so it starts from what the previous
+read saved. Both it and the run lock are `CacheLock`s: on Redis,
 django-redis's lock (redis-py `Lock`, whose extend and release compare the
 holder's token atomically), so only a lock's holder can renew or release it.
 
@@ -400,6 +422,8 @@ for the 7 AM news crawl's load).
   "last_checked": "2026-10-01T05:31:00Z",
   "last_checked_date": "2026-10-01",
   "change_pending": false,
+  "checks_enabled": true,
+  "news_watch": false,
   "source_urls": ["https://.../about-us/management/"],
   "recent_changes": [
     {
@@ -416,8 +440,14 @@ for the 7 AM news crawl's load).
 
 - `last_checked` is the newest `last_seen_at` among the displayed people:
   when the cards were last **confirmed**. A failed or empty read confirms
-  nothing. `last_checked_date` is its Eastern date, which the panel compares
-  with release dates (also Eastern) for the "may not show this change yet" note.
+  nothing, and it is null until a read has answered for the company at all
+  (`last_extracted_at`; before that every card is an admin's).
+  `last_checked_date` is its Eastern date, which the panel compares with
+  release dates (also Eastern) for the "may not show this change yet" note.
+- `checks_enabled`: false once the company is switched off in admin; the
+  panel then drops "Rechecked monthly". `news_watch`: the 2-day re-reads after
+  management news are running (`watch_until` ahead); the "re-checked every two
+  days for two weeks" wording shows only then.
 - `change_pending`: a read saw someone possibly join or leave, and the
   recheck that would confirm it is days away (status `held`, company switched
   on). Not after any other outcome: a failed or empty recheck can put the next

@@ -87,18 +87,19 @@ def company_management(request, company_id):
                 person[field] = None
             person['is_locked'] = True
 
+    state = (ManagementScrapeState.objects.filter(company_id=company.id)
+             .values('status', 'enabled', 'pending_change', 'last_extracted_at', 'watch_until').first()) or {}
     # When the cards were last confirmed against the site: the newest
-    # last_seen_at among them (a read that failed confirms nothing). Its
-    # Eastern date is sent too, to compare with release dates, which are
-    # Eastern dates.
-    # Reads stamp locked rows too, and a row an admin adds or shows is dated
-    # like the company's other cards, so every card's date is a read's.
-    checked = max((p.last_seen_at for p in rows), default=None)
+    # last_seen_at among them (a read that failed confirms nothing). Reads
+    # stamp locked rows too, and a row an admin adds or shows is dated like
+    # the company's other cards. None until a read has answered at all: then
+    # every card is an admin's, and nothing has been confirmed. Its Eastern
+    # date is sent too, to compare with release dates (Eastern dates).
+    checked = (max((p.last_seen_at for p in rows), default=None)
+               if state.get('last_extracted_at') else None)
     # A read saw someone possibly join or leave, and the recheck that would
     # confirm it is due within days (status 'held'). Not after any other
     # outcome: a failed or empty recheck can put the next look weeks out.
-    state = (ManagementScrapeState.objects.filter(company_id=company.id)
-             .values('status', 'enabled', 'pending_change').first()) or {}
     pending = state.get('pending_change') or {}
     change_pending = bool(state.get('enabled') and state.get('status') == 'held'
                           and (pending.get('add') or pending.get('remove')))
@@ -108,6 +109,11 @@ def company_management(request, company_id):
         'last_checked': checked,
         'last_checked_date': timezone.localdate(checked) if checked else None,
         'change_pending': change_pending,
+        # Whether the site is still checked (off in admin: never again).
+        'checks_enabled': bool(state.get('enabled', True)),
+        # The news watch is running: the page is re-read every two days.
+        'news_watch': bool(state.get('enabled') and state.get('watch_until')
+                           and state['watch_until'] > timezone.now()),
         'source_urls': _source_urls(rows),
         # Public news, so outside the gate.
         'recent_changes': _recent_management_news(company.id),

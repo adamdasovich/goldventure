@@ -941,11 +941,16 @@ class CompanyPersonAdmin(admin.ModelAdmin):
             # Reads match the row by the name as the site spells it: keep the
             # one before this correction.
             obj.read_name_key = name_key(clean_name(form.initial.get('full_name') or ''))
+        if change and publish:
+            # 'Show on the tab' means shown: a retired onboarding row too
+            # (left not current, it would be locked and hidden, and every
+            # read would skip the person as one the admin took off).
+            obj.is_current = True
         if publish and obj.is_current and obj.last_seen_at is None:
             # On the tab (displayed() needs last_seen_at), dated like the
-            # company's other cards so the tab's "confirmed" date stays a
-            # read's. Otherwise an unverified row stays off the tab: a
-            # locking edit alone never publishes one.
+            # company's other cards (the tab's "confirmed" date is a read's;
+            # with no card yet the API shows none). Otherwise an unverified
+            # row stays off the tab: a locking edit alone never publishes one.
             obj.read_name_key = obj.read_name_key or name_key(clean_name(obj.full_name))
             latest = CompanyPerson.displayed(obj.company_id).aggregate(m=Max('last_seen_at'))['m']
             obj.last_seen_at = latest or timezone.now()
@@ -972,6 +977,12 @@ class ManagementScrapeStateAdmin(admin.ModelAdmin):
                        'content_outcome', 'pending_change', 'last_crawl_at', 'last_extracted_at',
                        'consecutive_failures', 'model', 'input_tokens', 'output_tokens', 'updated_at']
     actions = ['read_on_next_run']
+
+    def get_readonly_fields(self, request, obj=None):
+        # The company too, once the state exists: moving a state moves one
+        # company's memory and schedule onto another (or 500s on the
+        # one-to-one).
+        return self.readonly_fields + (['company'] if obj is not None else [])
 
     def save_model(self, request, obj, form, change):
         if change and form.changed_data:

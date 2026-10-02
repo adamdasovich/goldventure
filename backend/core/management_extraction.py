@@ -570,7 +570,18 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
             by_key[row_key(row)] = row
         shown = [r for r in existing if r.is_current and r.last_seen_at]
         shown_keys = {row_key(r) for r in shown}
-        first_read = not shown
+        # An admin-locked row also answers to the name as the admin spelled
+        # it: when the site later fixes the same typo, the person is not new.
+        for row in existing:
+            if row.admin_locked:
+                spelled = name_key(clean_name(row.full_name))
+                if spelled and spelled not in by_key:
+                    by_key[spelled] = row
+                    if row in shown:
+                        shown_keys.add(spelled)
+        # A first read: no team a read has put on the tab yet (people an
+        # admin added by hand do not count), so nothing is held.
+        first_read = not [r for r in shown if not r.admin_locked]
         stats['first_read'] = first_read
 
         answer, matched, added = set(), set(), set()

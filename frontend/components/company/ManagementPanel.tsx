@@ -140,6 +140,7 @@ export default function ManagementPanel({ companyId, companyName }: Props) {
               news={data.recent_changes}
               lastCheckedDate={data.last_checked_date}
               changePending={Boolean(data.change_pending)}
+              watched={Boolean(data.news_watch)}
               website={data.company.website}
             />
           ) : (
@@ -350,11 +351,14 @@ function RecentChanges({
   news,
   lastCheckedDate,
   changePending,
+  watched,
   website,
 }: {
   news: ManagementNews[];
   lastCheckedDate: string | null;
   changePending: boolean;
+  /** The nightly run is re-reading the team page after management news. */
+  watched: boolean;
   website: string;
 }) {
   const newest = news[0];
@@ -399,7 +403,9 @@ function RecentChanges({
         <p className="mt-2 text-xs text-slate-400">
           {changePending
             ? CHANGE_PENDING_TEXT
-            : "Announced after the team below was last confirmed on the company's site. The page is re-checked every two days for two weeks after an announcement, so the list may not show this change yet."}
+            : watched
+              ? "Announced after the team below was last confirmed on the company's site. The page is re-checked every two days for two weeks after an announcement, so the list may not show this change yet."
+              : "Announced after the team below was last confirmed on the company's site, so the list may not show this change yet."}
         </p>
       )}
     </div>
@@ -441,7 +447,7 @@ function SourceNote({
       {data.last_checked_date && (
         <>, confirmed {formatDate(data.last_checked_date)}</>
       )}
-      . Rechecked monthly.
+      .{data.checks_enabled && " Rechecked monthly."}
     </p>
   );
 }

@@ -45,6 +45,10 @@ export interface CompanyManagement {
   last_checked_date: string | null;
   /** A read saw someone possibly join or leave, and the recheck that would confirm it is due within days. */
   change_pending: boolean;
+  /** False once the company is switched off in admin: its site is not checked again. */
+  checks_enabled: boolean;
+  /** The team page is being re-read every two days after management news (watch_until ahead). */
+  news_watch: boolean;
   source_urls: string[];
   recent_changes: ManagementNews[];
   is_locked: boolean;
