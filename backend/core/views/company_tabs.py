@@ -196,11 +196,15 @@ def _latest_balance_sheet(company_id):
         if figures is None:
             try:
                 m = extract_statement_metrics(fd)
+                ttl = 60 * 60 * 24
             except Exception:
+                # Not cached for the day: a passing database error must not
+                # hide the newest balance sheet behind an older one until then.
                 logger.exception('Balance-sheet figures failed for financial document %s', fd.id)
                 m = {}
+                ttl = 5 * 60
             figures = {k: m.get(k) for k in FIGURE_FIELDS + ('currency',)}
-            cache.set(key, figures, 60 * 60 * 24)
+            cache.set(key, figures, ttl)
         if figures.get('cash') is None and figures.get('working_capital') is None:
             continue
         return {

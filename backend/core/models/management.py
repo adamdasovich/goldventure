@@ -22,11 +22,20 @@ class ManagementScrapeState(models.Model):
     STATUS_CHOICES = [
         ('pending', 'Not yet checked'),
         ('ok', 'Team read'),
-        ('held', 'Big drop on a read page, held for one more read'),
+        ('held', 'Team change seen once, applied when the next read agrees'),
+        ('partial', 'A known team page did not load; read again before the rest'),
         ('no_page', 'No team page found'),
         ('no_people', 'Team page found, nobody read from it'),
         ('unreachable', 'Website unreachable'),
         ('failed', 'Extraction failed'),
+    ]
+    # What Claude's answer for content_hash's text was. Kept apart from
+    # `status`, which a read that fails to load overwrites.
+    OUTCOME_CHOICES = [
+        ('', 'None stored'),
+        ('ok', 'A team'),
+        ('no_people', 'Nobody'),
+        ('repeatable', 'A failure the same text would repeat'),
     ]
 
     company = models.OneToOneField(
@@ -43,12 +52,19 @@ class ManagementScrapeState(models.Model):
         help_text='Read this page instead of discovering one, for a site whose team page '
                   'the discovery misses. Its on-site team links are still followed.',
     )
-    # The pages the last successful read took people from.
+    # The pages the last successful read took people from, and the company
+    # website they were found from: a changed website makes them another
+    # site's, and the next read discovers afresh.
     team_urls = models.JSONField(default=list, blank=True)
+    team_urls_website = models.CharField(max_length=1000, blank=True, default='')
     # sha256 of the letters of the page text Claude last read to a settled
-    # answer (a team, nobody, or a repeatable failure). Equal on the next
-    # visit means nothing changed and no call is made.
+    # answer, salted with the extraction version, and what that answer was.
+    # Equal on the next visit means nothing changed and no call is made.
     content_hash = models.CharField(max_length=64, blank=True, default='')
+    content_outcome = models.CharField(max_length=12, choices=OUTCOME_CHOICES, blank=True, default='')
+    # A team change one read showed and the next must confirm (status
+    # 'held'): name keys {'add': [...], 'remove': [...]}.
+    pending_change = models.JSONField(default=dict, blank=True)
     people_found = models.PositiveIntegerField(default=0)
 
     last_crawl_at = models.DateTimeField(null=True, blank=True)

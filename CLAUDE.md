@@ -361,13 +361,22 @@ Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
 - Rows live in `CompanyPerson`. **Only `last_seen_at IS NOT NULL AND
 is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   heuristic's rows are never displayed (half of them were headlines/nav text).
-  A person is retired (`is_current=False`, never deleted) only when the page
-  they were on was read without them, or after 75 days unseen; a page that
-  failed to load retires nobody. A >50% drop on a read page is `held` once.
+  A person counts as gone only when the page they were on was read without
+  them, or after 75 days unseen; a page that failed to load is evidence of
+  nothing. Someone new or gone applies only when two reads agree (status
+  `held`, `pending_change`, confirmed 2 days later with a Claude call); then
+  they are retired (`is_current=False`, never deleted). An admin edit to a
+  person sets `admin_locked`, which reads respect.
 - Nightly 1:30 AM ET on `scrape`, 40 companies a run, each rechecked ~monthly
   from last time's team pages; the page hash is letters-only (share-price
-  widgets change daily), so an unchanged page = no Claude call. ~$0.03 a
-  company measured; first pass 2026-10-01: 390 companies, 3,425 people, $11.35.
+  widgets change daily) and stored with what Claude answered
+  (`content_outcome`), so an unchanged page = no Claude call even after a
+  night the site did not load. Team links must be a page's label, and the
+  company's own release URLs or a page marked up as a post are never a team
+  page. Visits fall due at midnight Eastern of their day. One Chromium per run,
+  replaced every 5 min (the 15-min browser cleanup kills any older than 10).
+  ~$0.03 a company measured; first pass 2026-10-01: 390 companies, 3,425
+  people, $11.35.
 - News trigger: each run first sweeps 14 days of `NewsRelease` with
   `is_management_news()` (a stored `management` type counts only from Jev or a
   person; the keyword fallback types market-maker and director's-interest

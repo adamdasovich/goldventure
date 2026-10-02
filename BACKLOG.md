@@ -42,6 +42,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-10
 
+- [x] frontend -- Management + Financial Statements tabs, fourth review's 32 findings: a team change applies when two reads agree (`pending_change`, replaces the >50% hold), team links must be a label and releases are never team pages (the Military Metals case), shared Chromium replaced every 5 min (the browser cleanup was killing it at 01:45), memo outcome survives outages, `partial` retry, redirect/new-domain/changed-website discovery, 529 retried, matcher stems, midnight-Eastern scheduling, admin edits lock a person; 81 tests (migration 0101) <!-- 2026-10-01 -->
 - [x] financials -- morning-after pass 2026-10-01: 23 flagged -> 9 (all queued for the GPU): Abitibi's June 30 year-end locked from its covers, dotted date forms ('31.12.19', '5.28.2018'), Alkane/Mandalay covers read, 25 dead Troilus www jobs cancelled so the cleanup retry stops <!-- 2026-10-01 -->
 
 - [x] frontend -- Management + Financial Statements tabs, third review's 32 findings: per-page retirement, letters-only page hash, run-start scheduling, admin `enabled` switch, read lock, WebForms/accordion/French/redirect/404 handling, matcher trusts only Jev/manual types, Financial Statements filings free (figures gated), free dry runs; 50 tests (6b13310, migration 0100). First pass 2026-10-01: 390 companies, 3,425 people, $11.35 <!-- 2026-10-01 -->

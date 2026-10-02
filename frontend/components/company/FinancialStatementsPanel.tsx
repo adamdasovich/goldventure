@@ -350,8 +350,10 @@ function BalanceSheetStrip({
         {tiles.map((t) => (
           <div key={t.label} className="rounded-lg bg-slate-800/40 px-3 py-2">
             <dt className="text-xs text-slate-500">{t.label}</dt>
+            {/* text-base below 375px: '−US$1.25M' at text-xl is 112px in a
+                97px tile at 320px. */}
             <dd
-              className={`text-xl font-semibold ${
+              className={`text-base min-[375px]:text-xl font-semibold ${
                 !locked && t.value !== null && t.value < 0
                   ? "text-rose-300"
                   : "text-white"

@@ -1311,6 +1311,14 @@ class CompanyPerson(models.Model):
         help_text='When the management extractor last found this person on the site; '
                   'NULL on rows it has never verified',
     )
+    # The name as the site last spelled it, folded: what a read matches the
+    # row by, so an admin's correction of full_name does not make a new row.
+    read_name_key = models.CharField(max_length=200, blank=True, default='')
+    admin_locked = models.BooleanField(
+        default=False,
+        help_text="Edited by an admin: reads keep this row's name, title, bio and visibility "
+                  "(set automatically on an admin edit; clear it to let reads update the row)",
+    )
 
     # Extraction metadata
     source_url = models.URLField(max_length=1000, blank=True, help_text="URL where this data was found")

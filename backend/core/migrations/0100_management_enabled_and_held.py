@@ -14,6 +14,15 @@ def move_admin_and_held_state(apps, schema_editor):
             State.objects.filter(pk=state.pk).update(status='held', content_hash='')
 
 
+def move_back(apps, schema_editor):
+    """For a rollback to 0099, whose code reads the admin's switch from
+    status: a switched-off company is 'disabled' again, or the old code reads
+    it. A held drop's marker is not rebuilt; the held read is simply repeated."""
+    State = apps.get_model('core', 'ManagementScrapeState')
+    State.objects.filter(status='held').update(status='ok', content_hash='')
+    State.objects.filter(enabled=False).update(status='disabled')
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -31,5 +40,5 @@ class Migration(migrations.Migration):
             name='status',
             field=models.CharField(choices=[('pending', 'Not yet checked'), ('ok', 'Team read'), ('held', 'Big drop on a read page, held for one more read'), ('no_page', 'No team page found'), ('no_people', 'Team page found, nobody read from it'), ('unreachable', 'Website unreachable'), ('failed', 'Extraction failed')], db_index=True, default='pending', max_length=12),
         ),
-        migrations.RunPython(move_admin_and_held_state, migrations.RunPython.noop),
+        migrations.RunPython(move_admin_and_held_state, move_back),
     ]

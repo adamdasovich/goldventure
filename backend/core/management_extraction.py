@@ -14,12 +14,19 @@ it:
   - a photo must be one of the page's own images and a LinkedIn link one of
     its own profile links, or they are dropped.
 
-Saving matches people to existing rows by a folded name. A person is retired
-(is_current=False, never deleted: insider_conviction reads CompanyPerson for
-CEO / CFO names) only on evidence: the page they were listed on was read and
-they were not on it, or no read has seen them for STALE_DAYS. A page that
-failed to load retires nobody. Where a read page lost more than half of its
-people, the change is held once and accepted on the next read that agrees.
+Saving matches people to existing rows by a folded name. A person counts as
+gone only on evidence: the page they were listed on was read and they were
+not on it (and not past the point a long page was cut), or no read has seen
+them for STALE_DAYS. A page that failed to load is evidence of nothing.
+
+A change to who is on the team, someone new or someone gone, is applied only
+when two reads in a row show it: the first records it as pending (status
+'held'), and the read after, a couple of days later and with a Claude call
+even if the text is unchanged, applies whatever part of it it shows again. A
+model that skips a director once, or a partial page load, then costs a
+second look instead of a retirement. Gone people are retired (is_current=
+False, never deleted: insider_conviction reads CompanyPerson for CEO / CFO
+names). An admin's edits to a person are kept: such a row is admin_locked.
 """
 
 from __future__ import annotations
@@ -39,6 +46,10 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 EXTRACTION_MODEL = getattr(settings, 'MANAGEMENT_EXTRACTION_MODEL', 'claude-sonnet-5-5')
+# The page-text memo's salt (core.tasks_management): an answer stored under
+# another model or older rules is not reused for unchanged text. Change the
+# date when SYSTEM_PROMPT or clean_people changes what a page yields.
+EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-01'
 # Server-side fallback: a classifier decline is retried on the model
 # Anthropic recommends for that category instead of failing the company.
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
@@ -52,9 +63,12 @@ OUTPUT_PER_INPUT = 0.35
 
 MAX_PEOPLE = 60
 MAX_BIO_CHARS = 1500
-# Our own retries (the SDK's are off, see call_claude).
+# Our own retries (the SDK's are off, see call_claude), on what the SDK's own
+# policy retries: connection errors and timeouts, 408, 409, 429 and every 5xx
+# (529 overloaded included), unless the API says x-should-retry: false.
 API_ATTEMPTS = 3
 API_RETRY_SLEEP_S = (4, 12)
+RETRYABLE_STATUS = (408, 409, 429)
 
 GROUP_TO_ROLE = {
     'management': 'executive',
@@ -139,6 +153,21 @@ def _soft_time_limit_in(exc: BaseException):
     return None
 
 
+def _retryable(exc) -> bool:
+    import anthropic
+    if isinstance(exc, anthropic.APIConnectionError):
+        return True
+    if not isinstance(exc, anthropic.APIStatusError):
+        return False
+    try:
+        should = (exc.response.headers.get('x-should-retry') or '').lower()
+    except Exception:
+        should = ''
+    if should in ('true', 'false'):
+        return should == 'true'
+    return exc.status_code in RETRYABLE_STATUS or exc.status_code >= 500
+
+
 def call_claude(company_name: str, website: str, pages) -> Tuple[List[Dict], Dict]:
     """Ask Claude for the people. Returns (raw people, usage)."""
     import anthropic
@@ -173,19 +202,23 @@ def call_claude(company_name: str, website: str, pages) -> Tuple[List[Dict], Dic
                 timeout=240,
             )
             break
-        except (anthropic.RateLimitError, anthropic.InternalServerError, anthropic.APIConnectionError) as exc:
+        except anthropic.APIError as exc:
             limit = _soft_time_limit_in(exc)
             if limit is not None:
                 raise limit
+            status = getattr(exc, 'status_code', None)
+            if not _retryable(exc):
+                raise ManagementExtractionError(
+                    f'Claude API error {status}: {getattr(exc, "message", exc)}') from exc
             if attempt + 1 >= API_ATTEMPTS:
-                if isinstance(exc, anthropic.RateLimitError):
-                    raise ManagementExtractionError('Claude rate limit') from exc
                 if isinstance(exc, anthropic.APIConnectionError):
                     raise ManagementExtractionError('Could not reach the Claude API') from exc
-                raise ManagementExtractionError(f'Claude API error {exc.status_code}') from exc
+                if status == 429:
+                    raise ManagementExtractionError('Claude rate limit') from exc
+                if status == 529:
+                    raise ManagementExtractionError('Claude API overloaded') from exc
+                raise ManagementExtractionError(f'Claude API error {status}') from exc
             time.sleep(API_RETRY_SLEEP_S[min(attempt, len(API_RETRY_SLEEP_S) - 1)])
-        except anthropic.APIStatusError as exc:
-            raise ManagementExtractionError(f'Claude API error {exc.status_code}: {exc.message}') from exc
 
     usage = {
         'model': getattr(response, 'model', EXTRACTION_MODEL) or EXTRACTION_MODEL,
@@ -264,36 +297,53 @@ _HONORIFIC = re.compile(r'^(?:(?:mr|mrs|ms|miss|dr|prof|sir)\.?|hon\.|the\s+hon(
 MAX_NAME_WORDS = 8
 
 
+_ROMAN = {'ii', 'iii', 'iv'}
+
+
+def _recase(text: str, acronyms=frozenset(), small=frozenset()) -> str:
+    """An all-caps string re-cased one run of letters at a time, so every
+    separator starts a word: 'JOHN (JACK) O'NEIL' -> "John (Jack) O'Neil",
+    'PRESIDENT/CEO' -> 'President/CEO'. Acronyms stay upper, small words
+    after the first go lower, and a single letter (an initial: 'J.R.') stays."""
+    first = [True]
+
+    def word(m) -> str:
+        w = m.group(0)
+        low = w.lower()
+        at_start, first[0] = first[0], False
+        if low in acronyms or low in _ROMAN:
+            return w.upper()
+        if low in small and not at_start:
+            return low
+        if len(w) == 1:
+            return w
+        return w[0].upper() + w[1:].lower()
+    return re.sub(r'[^\W\d_]+', word, text)
+
+
 def clean_name(raw: str) -> str:
     name = re.sub(r'\s+', ' ', raw or '').strip().strip(',;:-–—')
     name = _HONORIFIC.sub('', name).strip()
     if name.isupper():
         # 'JOHN MCDONALD' -> 'John Mcdonald' is imperfect, 'JOHN MCDONALD' is worse.
-        name = ' '.join('-'.join(part.capitalize() for part in word.split('-')) for word in name.split(' '))
+        name = _recase(name)
     return name
 
 
 # Kept upper case when an all-caps title is re-cased.
 _TITLE_ACRONYMS = {'ceo', 'cfo', 'coo', 'cto', 'cio', 'vp', 'svp', 'evp', 'ir', 'esg', 'hse', 'hr',
                    'it', 'us', 'usa', 'uk', 'ehs', 'pr', 'qp', 'gm', 'avp'}
-_TITLE_SMALL = {'of', 'and', 'the', 'for', 'to', 'in', 'on', 'at', 'a', 'an'}
+_TITLE_SMALL = {'of', 'and', 'the', 'for', 'to', 'in', 'on', 'at', 'a', 'an',
+                'de', 'des', 'du', 'la', 'le', 'les', 'et', 'd', 'l', 'au', 'aux', 'en'}
 
 
 def clean_title(raw: str) -> str:
-    """Whitespace collapsed; an all-caps title ('CEO & DIRECTOR') re-cased
-    ('CEO & Director') with its acronyms kept."""
+    """Whitespace collapsed; an all-caps title ('PRESIDENT/CEO & DIRECTOR')
+    re-cased ('President/CEO & Director') with its acronyms kept."""
     title = re.sub(r'\s+', ' ', raw or '').strip()[:200]
     if not title.isupper() or len(title) < 6:
         return title
-
-    def word(w: str, first: bool) -> str:
-        core = re.sub(r'[^A-Za-z]', '', w).lower()
-        if core in _TITLE_ACRONYMS:
-            return w
-        if core in _TITLE_SMALL and not first:
-            return w.lower()
-        return '-'.join(part[:1].upper() + part[1:].lower() for part in w.split('-'))
-    return ' '.join(word(w, i == 0) for i, w in enumerate(title.split(' ')))
+    return _recase(title, _TITLE_ACRONYMS, _TITLE_SMALL)
 
 
 def clean_credentials(raw: str) -> str:
@@ -366,7 +416,10 @@ def _grounded_bio(bio: str, folded_pages: str) -> str:
 # Director'), since it is the one that says what they run.
 _OFFICER_TITLE = re.compile(
     r'\b(?:ceo|cfo|coo|cto|c\.e\.o|c\.f\.o|chief|president|vice[\s-]+president|vp|'
-    r'corporate\s+secretary|treasurer|general\s+manager|pr[ée]sidente?|chef\s+de\s+la\s+direction)\b',
+    r'corporate\s+secretary|treasurer|general\s+manager|pr[ée]sidente?|chef\s+de\s+la\s+direction|'
+    r'chef\s+des\s+finances|chef\s+de\s+l[\'’]exploitation|directeur\s+g[ée]n[ée]ral|'
+    r'directrice\s+g[ée]n[ée]rale|secr[ée]taire\s+(?:corporati(?:f|ve)|g[ée]n[ée]rale?)|'
+    r'tr[ée]sori(?:er|[èe]re))\b',
     re.IGNORECASE,
 )
 
@@ -442,32 +495,40 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
 # saving
 # ---------------------------------------------------------------------------
 
-# A read page that lost more than this share of its people, when at least
-# SUSPICIOUS_MIN_PREVIOUS were listed on it, retires nobody from it the first
-# time (held); the next read that agrees confirms (refresh_company passes
-# allow_drop). A page that failed to load never retires anyone.
-SUSPICIOUS_SHARE = 0.5
-SUSPICIOUS_MIN_PREVIOUS = 4
 # A verified person whose page has not been read (moved, renamed, or failing)
-# is retired once no read has seen them for this long.
+# counts as gone once no read has seen them for this long.
 STALE_DAYS = 75
 
-
-def is_suspicious_drop(previous: int, gone: int) -> bool:
-    return previous >= SUSPICIOUS_MIN_PREVIOUS and gone > previous * SUSPICIOUS_SHARE
+EMPTY_CHANGE = {'add': [], 'remove': []}
 
 
-def apply_people(company, people: List[Dict], seen_at=None, pages_read=None,
-                 allow_drop: bool = False) -> Dict:
+def row_key(row) -> str:
+    """The name a row is matched by: as the site last spelled it, so an
+    admin's correction of full_name does not make the person new."""
+    return row.read_name_key or name_key(row.full_name)
+
+
+def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pending=None,
+                 beyond_cut=None) -> Dict:
     """
     Write `people` (from clean_people) as the company's current team.
 
-    pages_read: page_keys of the pages this read covered. A verified person
-    not found is retired only when their own page is among them (or they are
-    STALE_DAYS unseen); None retires every verified person not found.
-    allow_drop: a hold on the previous read is confirmed; retire anyway.
+    Updates to people already shown apply at once. Someone new, and someone
+    gone, apply only when the previous read showed the same: `pending` is that
+    read's unconfirmed change, and the return value's `pending` is this one's,
+    for refresh_company to store and pass back. A first read (nobody shown
+    yet) applies everyone at once.
 
-    Returns counts: created, updated, retired, held, first_read.
+    pages_read: page_keys of the pages this read covered. A shown person
+    missing from `people` is gone only when their own page is among them, or
+    when no read has seen them for STALE_DAYS; None makes everyone missing
+    gone.
+    pending: {'add': [name keys], 'remove': [name keys]}.
+    beyond_cut: page_key -> folded text past MAX_PAGE_CHARS on a page cut
+    short. Someone named there was never sent to Claude: still listed.
+
+    Returns counts: created, updated, retired, first_read; held (some change
+    awaits the next read) and pending.
     """
     from mcp_servers.management_scraper import page_key
 
@@ -475,62 +536,105 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None,
 
     seen_at = seen_at or timezone.now()
     stale_before = seen_at - timedelta(days=STALE_DAYS)
-    # first_read: no verified team to compare with, so every person counts as
-    # created and the counts say nothing about a change.
-    stats = {'created': 0, 'updated': 0, 'retired': 0, 'held': False, 'first_read': False}
+    pending = pending or EMPTY_CHANGE
+    pend_add, pend_remove = set(pending.get('add') or []), set(pending.get('remove') or [])
+    stats = {'created': 0, 'updated': 0, 'retired': 0, 'first_read': False, 'held': False,
+             'pending': dict(EMPTY_CHANGE)}
     with transaction.atomic():
-        existing = list(CompanyPerson.objects.select_for_update().filter(company=company))
+        # of=self: the model's ordering joins companies, and a bare FOR UPDATE
+        # would lock the company row for the whole write too.
+        existing = list(CompanyPerson.objects.select_for_update(of=('self',)).filter(company=company))
         # Verified rows win a name clash with a legacy row of the same name.
         by_key: Dict[str, CompanyPerson] = {}
         for row in sorted(existing, key=lambda r: r.last_seen_at is not None):
-            by_key[name_key(row.full_name)] = row
+            by_key[row_key(row)] = row
         shown = [r for r in existing if r.is_current and r.last_seen_at]
-        stats['first_read'] = not shown
+        shown_keys = {row_key(r) for r in shown}
+        first_read = not shown
+        stats['first_read'] = first_read
 
-        matched = set()
+        answer, matched, added = set(), set(), set()
         for position, person in enumerate(people):
-            row = by_key.get(name_key(person['full_name']))
+            key = name_key(person['full_name'])
+            answer.add(key)
+            row = by_key.get(key)
+            if row is not None and row.admin_locked and not row.is_current:
+                continue  # an admin took this person off the tab
+            if key not in shown_keys and not first_read:
+                added.add(key)
+                if key not in pend_add:
+                    continue  # new on this read: shown once the next read agrees
             created = row is None
             if created:
                 row = CompanyPerson(company=company, extracted_at=seen_at)
-            row.full_name = person['full_name']
-            row.role_type = GROUP_TO_ROLE[person['group']]
-            row.title = person['title']
-            row.credentials = person['credentials']
-            row.is_director = person['is_director']
-            row.biography = person['biography']
-            row.photo_url = person['photo_url']
-            row.linkedin_url = person['linkedin_url']
+            if not row.admin_locked:
+                row.full_name = person['full_name']
+                row.role_type = GROUP_TO_ROLE[person['group']]
+                row.title = person['title']
+                row.credentials = person['credentials']
+                row.is_director = person['is_director']
+                row.biography = person['biography']
+                row.photo_url = person['photo_url']
+                row.linkedin_url = person['linkedin_url']
+                row.is_current = True
+            row.read_name_key = key
             row.source_url = person['source_url']
             row.display_order = position
-            row.is_current = True
             row.last_seen_at = seen_at
             row.save()
             matched.add(row.pk)
-            stats['created' if created else 'updated'] += 1
+            stats['created' if created or key in added else 'updated'] += 1
 
         legacy = [r for r in existing if r.pk not in matched and r.is_current and r.last_seen_at is None]
-        missing = [r for r in shown if r.pk not in matched]
-        if pages_read is None:
-            on_read_pages, stale = missing, []
-        else:
-            on_read_pages = [r for r in missing if page_key(r.source_url) in pages_read]
-            stale = [r for r in missing if r not in on_read_pages and r.last_seen_at < stale_before]
-        listed_on_read = sum(1 for r in shown if pages_read is None or page_key(r.source_url) in pages_read)
-        if not allow_drop and is_suspicious_drop(listed_on_read, len(on_read_pages)):
-            on_read_pages = []
-            stats['held'] = True
-        retire = legacy + on_read_pages + stale
+        gone, past_cut = [], []
+        for r in shown:
+            if row_key(r) in answer:
+                continue
+            page = page_key(r.source_url)
+            if pages_read is None or page in pages_read:
+                if beyond_cut and _on_page(r.full_name, beyond_cut.get(page, '')):
+                    past_cut.append(r)
+                else:
+                    gone.append(r)
+            elif r.last_seen_at < stale_before:
+                gone.append(r)
+        gone_keys = {row_key(r) for r in gone}
+        confirmed = [r for r in gone if row_key(r) in pend_remove]
+        retire = legacy + confirmed
         if retire:
             CompanyPerson.objects.filter(pk__in=[r.pk for r in retire]).update(is_current=False)
-            stats['retired'] = len(on_read_pages) + len(stale)
+        if past_cut:
+            CompanyPerson.objects.filter(pk__in=[r.pk for r in past_cut]).update(last_seen_at=seen_at)
+        stats['retired'] = len(confirmed)
+        stats['pending'] = {'add': sorted(added - pend_add), 'remove': sorted(gone_keys - pend_remove)}
+        stats['held'] = bool(stats['pending']['add'] or stats['pending']['remove'])
     return stats
 
 
-def mark_seen(company, seen_at=None) -> int:
-    """The site is unchanged: everyone shown is still there."""
+def mark_seen(company, pages_read, seen_at=None) -> Dict:
+    """
+    The pages read are unchanged since the last answer: everyone shown from
+    them is still listed. Someone shown from a page no longer read was missing
+    from that answer too, so once no read has seen them for STALE_DAYS they
+    are retired. Returns counts: seen, retired.
+    """
+    from mcp_servers.management_scraper import page_key
+
     from .models import CompanyPerson
-    return CompanyPerson.displayed(company.id).update(last_seen_at=seen_at or timezone.now())
+
+    seen_at = seen_at or timezone.now()
+    stale_before = seen_at - timedelta(days=STALE_DAYS)
+    seen, stale = [], []
+    for row in CompanyPerson.displayed(company.id).only('id', 'source_url', 'last_seen_at'):
+        if page_key(row.source_url) in pages_read:
+            seen.append(row.pk)
+        elif row.last_seen_at < stale_before:
+            stale.append(row.pk)
+    if seen:
+        CompanyPerson.objects.filter(pk__in=seen).update(last_seen_at=seen_at)
+    if stale:
+        CompanyPerson.objects.filter(pk__in=stale).update(is_current=False)
+    return {'seen': len(seen), 'retired': len(stale)}
 
 
 def group_of(person) -> str:

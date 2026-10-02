@@ -859,12 +859,22 @@ class CompanyPersonAdmin(admin.ModelAdmin):
     """Admin interface for company people (scraped). Only rows with a
     last_seen_at and is_current are on the Management tab."""
     list_display = ['full_name', 'company', 'role_type', 'title', 'is_director', 'is_current',
-                    'last_seen_at', 'display_order']
+                    'admin_locked', 'last_seen_at', 'display_order']
     list_select_related = ['company']
-    list_filter = ['is_current', 'role_type', 'is_director', 'last_seen_at']
+    list_filter = ['is_current', 'admin_locked', 'role_type', 'is_director', 'last_seen_at']
     search_fields = ['full_name', 'title', 'company__name']
-    readonly_fields = ['extracted_at', 'last_seen_at']
+    readonly_fields = ['extracted_at', 'last_seen_at', 'read_name_key']
     raw_id_fields = ['company']
+    # An edit to what the tab shows locks the row against the next read
+    # (core.management_extraction.apply_people), which would otherwise put
+    # the site's version back. Clearing admin_locked hands it back.
+    LOCKING_FIELDS = {'full_name', 'title', 'role_type', 'is_director', 'is_current', 'credentials',
+                      'biography', 'photo_url', 'linkedin_url'}
+
+    def save_model(self, request, obj, form, change):
+        if change and self.LOCKING_FIELDS & set(form.changed_data) and 'admin_locked' not in form.changed_data:
+            obj.admin_locked = True
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(ManagementScrapeState)
@@ -883,9 +893,9 @@ class ManagementScrapeStateAdmin(admin.ModelAdmin):
     search_fields = ['company__name', 'last_result']
     raw_id_fields = ['company']
     readonly_fields = ['status', 'people_found', 'last_result', 'next_crawl_at', 'watch_until',
-                       'trigger_release', 'team_urls', 'content_hash', 'last_crawl_at',
-                       'last_extracted_at', 'consecutive_failures', 'model', 'input_tokens',
-                       'output_tokens', 'updated_at']
+                       'trigger_release', 'team_urls', 'team_urls_website', 'content_hash',
+                       'content_outcome', 'pending_change', 'last_crawl_at', 'last_extracted_at',
+                       'consecutive_failures', 'model', 'input_tokens', 'output_tokens', 'updated_at']
     actions = ['read_on_next_run']
 
     def save_model(self, request, obj, form, change):
@@ -896,8 +906,9 @@ class ManagementScrapeStateAdmin(admin.ModelAdmin):
 
     @admin.action(description='Read on the next run')
     def read_on_next_run(self, request, queryset):
-        from django.utils import timezone
-        n = queryset.update(next_crawl_at=timezone.now())
+        # NULL, not now: due_states puts NULL first, ahead of every company
+        # already overdue, and a read in flight keeps it (refresh_company).
+        n = queryset.update(next_crawl_at=None)
         self.message_user(request, f'{n} company(ies) will be read on the next nightly run.')
 
 

@@ -22,6 +22,7 @@ import {
   type CompanyPerson,
   type ManagementNews,
 } from "@/lib/companyTabs";
+import { releaseHref } from "@/lib/newsReleases";
 
 interface Props {
   companyId: string | number;
@@ -170,6 +171,7 @@ export default function ManagementPanel({ companyId, companyName }: Props) {
             <RecentChanges
               news={data.recent_changes}
               lastCheckedDate={data.last_checked_date}
+              website={data.company.website}
             />
           )}
 
@@ -360,9 +362,11 @@ function PersonCard({
 function RecentChanges({
   news,
   lastCheckedDate,
+  website,
 }: {
   news: ManagementNews[];
   lastCheckedDate: string | null;
+  website: string;
 }) {
   const newest = news[0];
   const pending =
@@ -373,29 +377,33 @@ function RecentChanges({
         Recent management news
       </h3>
       <ul className="space-y-1">
-        {news.map((item) => (
-          <li
-            key={item.id}
-            className="flex flex-col sm:flex-row sm:gap-3 text-sm"
-          >
-            <span className="shrink-0 text-slate-500 sm:w-28">
-              {formatDate(item.release_date)}
-            </span>
-            {item.url ? (
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-11 sm:min-h-0 inline-flex items-center text-slate-200 hover:text-gold-200 underline-offset-2 hover:underline"
-              >
-                {item.title}
-                <span className="sr-only"> (opens in a new tab)</span>
-              </a>
-            ) : (
-              <span className="text-slate-200">{item.title}</span>
-            )}
-          </li>
-        ))}
+        {news.map((item) => {
+          // A scraped release can store a site-relative path.
+          const href = releaseHref(item.url, website);
+          return (
+            <li
+              key={item.id}
+              className="flex flex-col sm:flex-row sm:gap-3 text-sm"
+            >
+              <span className="shrink-0 text-slate-500 sm:w-28">
+                {formatDate(item.release_date)}
+              </span>
+              {href ? (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-11 sm:min-h-0 inline-flex items-center text-slate-200 hover:text-gold-200 underline-offset-2 hover:underline"
+                >
+                  {item.title}
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              ) : (
+                <span className="text-slate-200">{item.title}</span>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {pending && (
         <p className="mt-2 text-xs text-slate-400">

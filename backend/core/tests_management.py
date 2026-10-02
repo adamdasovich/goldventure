@@ -7,29 +7,32 @@ call are patched where refresh_company reaches them.
 
 import asyncio
 import re
-from datetime import date, timedelta
+import time
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from core.management_extraction import (
-    apply_people, clean_credentials, clean_name, clean_people, clean_title, name_key, plausible_name,
+    _better_title, apply_people, clean_credentials, clean_name, clean_people, clean_title, mark_seen,
+    name_key, plausible_name,
 )
 from core.models import (
     Company, CompanyPerson, FinancialDocument, FinancialDocumentSection, ManagementScrapeState,
     NewsRelease,
 )
 from core.tasks_management import (
-    CHANGE_STEMS_SQL, SCHEDULE_SLACK, _next_ok, due_states, eligible_companies, is_management_news,
+    CHANGE_STEMS_SQL, _next_ok, due_states, eligible_companies, is_management_news, night_after,
     pipeline_config, refresh_company, scrape_company_management_task, sweep_management_news,
 )
 from mcp_servers import management_scraper
 from mcp_servers.management_scraper import (
-    RenderedPage, TeamPages, _not_photo, _pick_srcset, content_hash, discover_team_links, page_key,
-    render_page,
+    MAX_PAGE_CHARS, RenderedPage, TeamPages, _not_photo, _pick_srcset, content_hash, discover_team_links,
+    looks_like_post, page_key, parse_html, release_keys, render_page,
 )
 
 
@@ -62,6 +65,23 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         'Chief Executive Officer Transition',
         'Change of Vice President',
         'Sirios nomme un nouveau chef de la direction financière',
+        # Fourth review: inflections the suffix lists missed, and plain wording.
+        'XYZ President and CEO Retiring',
+        'XYZ Announces CFO Resigning; Interim CFO Named',
+        'Appointing Jane Doe as Chief Financial Officer',
+        "Deux administrateurs nommés au conseil d'administration",
+        'Le chef de la direction démissionne',
+        "Nominations au conseil d'administration",
+        'XYZ Gold Announces New CEO',
+        'XYZ Announces Interim CEO',
+        'XYZ Announces New Board Member',
+        'XYZ CEO Departs',
+        'XYZ CFO Leaves Company',
+        'XYZ Announces Passing of Director John Smith',
+        'XYZ Announces Management Update',
+        'XYZ Adds Two Independent Directors',
+        'XYZ Appoints Treasurer',
+        'Jane Doe to Succeed John Smith as CEO',
     ]
     NOT_CHANGES = [
         'Board of Directors Approves Name Change and Share Consolidation',
@@ -78,6 +98,9 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         'XYZ Intersects 3.1 g/t Au over 15 m',
         'Announces Retirement of Convertible Debentures Held by Directors',
         'XYZ Retires $2.5 Million of Notes Held by the CEO',
+        'XYZ Expands Exploration Team for 2026 Drill Program',
+        'XYZ Welcomes Shareholders to Site Visit with Management Team',
+        'CEO Comments on Department of Energy Grant',
     ]
 
     def test_changes(self):
@@ -113,6 +136,23 @@ class CleaningTests(SimpleTestCase):
         self.assertEqual(clean_title('VP, HEALTH, SAFETY AND ENVIRONMENT'), 'VP, Health, Safety and Environment')
         self.assertEqual(clean_title('Vice President, Exploration'), 'Vice President, Exploration')
         self.assertEqual(clean_credentials('Dr., P.Geo.'), 'P.Geo.')
+
+    def test_all_caps_is_recased_across_separators(self):
+        self.assertEqual(clean_title('PRESIDENT/CEO'), 'President/CEO')
+        self.assertEqual(clean_title('PRESIDENT,CEO, DIRECTOR'), 'President,CEO, Director')
+        self.assertEqual(clean_title('CFO/CORPORATE SECRETARY'), 'CFO/Corporate Secretary')
+        self.assertEqual(clean_title('DIRECTOR (INDEPENDENT)'), 'Director (Independent)')
+        self.assertEqual(clean_title('CHEF DE LA DIRECTION ET ADMINISTRATEUR'),
+                         'Chef de la Direction et Administrateur')
+        self.assertEqual(clean_name('JOHN (JACK) SMITH'), 'John (Jack) Smith')
+        self.assertEqual(clean_name('J.R. SMITH'), 'J.R. Smith')
+        self.assertEqual(clean_name("JEAN-FRANÇOIS O'NEIL"), "Jean-François O'Neil")
+        self.assertEqual(clean_name('JOHN SMITH III'), 'John Smith III')
+
+    def test_a_french_officer_title_beats_a_board_title(self):
+        self.assertEqual(_better_title('Chef des finances', 'Administratrice non indépendante'),
+                         'Chef des finances')
+        self.assertEqual(_better_title('Administrateur', 'Directeur général'), 'Directeur général')
 
     def test_names(self):
         for junk in ('Yukon Metals Announces', 'Senior Vice', 'High Potential Assets', 'South America',
@@ -176,6 +216,11 @@ class ScraperTests(SimpleTestCase):
             self.assertNotIn(gone, page.text)
         self.assertEqual(page.images, {'https://x.com/img/jane.jpg'})
 
+    def test_a_site_header_inside_a_wrapper_is_dropped(self):
+        html = ('<html><body><div id="page"><div class="site-header">TSXV: ABC Last updated Oct 1</div>'
+                '<p>Jane Doe</p><p>CFO</p></div></body></html>')
+        self.assertNotIn('TSXV', render_page(html, 'https://x.com/team').text)
+
     def test_forms_and_buttons_are_unwrapped(self):
         webforms = ('<html><body><form id="aspnetForm"><h3>Jane Doe</h3><p>President, CEO and Director</p>'
                     '<h3>John Roe</h3><p>CFO and Corporate Secretary</p></form></body></html>')
@@ -192,6 +237,13 @@ class ScraperTests(SimpleTestCase):
         html = ('<html><body><h2>Équipe</h2><p>Président et chef de la direction</p><p>Chef des finances</p>'
                 '<p>Vice-président, exploration</p><p>Administratrice indépendante</p></body></html>')
         self.assertTrue(render_page(html, 'https://x.com/fr/equipe').is_team_page)
+
+    def test_a_long_page_keeps_what_was_cut(self):
+        html = ('<html><body>' + ''.join(f'<p>Person number {i}, a Director of things</p>' for i in range(1500))
+                + '<p>Zed Last</p></body></html>')
+        page = render_page(html, 'https://x.com/team')
+        self.assertLessEqual(len(page.text), MAX_PAGE_CHARS + 30)
+        self.assertIn('Zed Last', page.cut_text)
 
     def test_srcset_and_photo_names(self):
         self.assertEqual(_pick_srcset('https://c.com/upload/c_fill,w_150/j.jpg 150w, '
@@ -212,6 +264,13 @@ class ScraperTests(SimpleTestCase):
         self.assertNotEqual(content_hash([page('0.42', '01')]),
                             content_hash([RenderedPage(url='https://x.com/team', text='John Roe\nCFO')]))
 
+    def test_hash_ignores_dates_in_words_and_follows_the_salt(self):
+        def page(stamp):
+            return RenderedPage(url='https://x.com/team', text=f'Jane Doe\nCFO\nLast updated {stamp}')
+        self.assertEqual(content_hash([page('Oct 1, 2026 4:00 PM EDT Up 0.01')]),
+                         content_hash([page('Nov 3, 2026 4:00 PM EST Down 0.02')]))
+        self.assertNotEqual(content_hash([page('x')], salt='a'), content_hash([page('x')], salt='b'))
+
     def test_discovery_skips_files_and_false_friends(self):
         html = ('<a href="/about/management-team">Management</a>'
                 '<a href="/docs/management-information-circular.pdf">Management</a>'
@@ -222,6 +281,33 @@ class ScraperTests(SimpleTestCase):
         team, about = discover_team_links(html, 'https://x.com/')
         self.assertEqual(team, ['https://x.com/about/management-team', 'https://x.com/fr/conseil-d-administration'])
         self.assertEqual(about, ['https://x.com/corporate'])
+
+    def test_a_team_link_is_a_label_not_a_headline(self):
+        html = ('<a href="/military-metals-announces-thomas-huser-appointed-as-executive-chairman/">'
+                'Military Metals Announces Thomas Huser Appointed as Executive Chairman</a>'
+                '<a href="/2025/06/02/xyz-welcomes-jane-doe-to-leadership-team/">XYZ welcomes Jane Doe to '
+                'leadership team</a>'
+                '<a href="/esg/our-people-and-communities/">Our People and Communities</a>'
+                '<a href="/investors/events/meet-management-at-pdac/">Meet Management at PDAC</a>'
+                '<a href="/wordpress/about/management-team/">Team</a>'
+                '<a href="/notre-equipe/">Notre équipe</a>'
+                '<a href="/xyz-leadership/">XYZ Leadership</a>')
+        team, _ = discover_team_links(html, 'https://x.com/')
+        self.assertEqual(team, ['https://x.com/wordpress/about/management-team/', 'https://x.com/notre-equipe/',
+                                'https://x.com/xyz-leadership/'])
+
+    def test_a_post_is_recognised_by_its_markup(self):
+        self.assertTrue(looks_like_post(parse_html('<html><body class="single single-post postid-5"></body></html>')))
+        self.assertTrue(looks_like_post(parse_html(
+            '<html><head><script type="application/ld+json">{"@graph": [{"@type": "WebPage"}, '
+            '{"@type": "NewsArticle"}]}</script></head><body class="page"></body></html>')))
+        self.assertFalse(looks_like_post(parse_html(
+            '<html><head><script type="application/ld+json">{"@graph": [{"@type": "WebPage"}]}</script>'
+            '</head><body class="page page-id-4 single-team"></body></html>')))
+
+    def test_release_keys_leave_out_team_labels_and_the_homepage(self):
+        keys = release_keys(['/xyz-announces-new-cfo/', 'https://x.com/management/', '/', '/?p=12'], 'x.com')
+        self.assertEqual(keys, {page_key('https://x.com/xyz-announces-new-cfo/'), page_key('https://x.com/?p=12')})
 
 
 class _FakeCrawler:
@@ -235,19 +321,23 @@ class _FakeCrawler:
         return False
 
 
-def _gather(pages, website='https://x.com', override='', known=None):
-    """Run gather_team_pages over a dict {url: html}; returns (result, fetched)."""
+def _gather(pages, website='https://x.com', override='', known=None, exclude=None):
+    """Run gather_team_pages over a dict {url: html or (html, served url)};
+    returns (result, fetched)."""
     fetched = []
 
     async def fake_fetch(crawler, url, config):
         fetched.append(url)
-        html = pages.get(url)
-        return (html, url) if html is not None else None
+        got = pages.get(url)
+        if got is None:
+            return None
+        return got if isinstance(got, tuple) else (got, url)
 
     with mock.patch.object(management_scraper, '_fetch_page', fake_fetch), \
             mock.patch.object(management_scraper, 'is_safe_candidate_url', lambda url: True), \
+            mock.patch.object(management_scraper, '_PER_PAGE_DELAY_S', 0), \
             mock.patch('crawl4ai.AsyncWebCrawler', _FakeCrawler):
-        result = asyncio.run(management_scraper.gather_team_pages(website, override, known))
+        result = asyncio.run(management_scraper.gather_team_pages(website, override, known, exclude=exclude))
     return result, fetched
 
 
@@ -255,7 +345,10 @@ TEAM = ('<html><body><h2>Management</h2><p>Jane Doe</p><p>President &amp; CEO</p
         '<p>Ann Lee</p><p>VP Exploration</p><p>Bob Ray</p><p>Corporate Secretary</p>'
         '<a href="/board">Board of Directors</a></body></html>')
 BOARD = ('<html><body><h2>Board</h2><p>Ed Fox</p><p>Chair</p><p>Di Lo</p><p>Director</p><p>Al Ng</p>'
-         '<p>Director</p><p>Cy Po</p><p>Director</p></body></html>')
+         '<p>Director</p><p>Cy Po</p><p>Director</p><a href="/management">Management</a></body></html>')
+RELEASE = ('<html><body class="single single-post postid-9"><h1>XYZ Appoints Jane Doe as Executive Chairman'
+           '</h1><p>Jane Doe joins as Chairman and Director.</p><p>Scott Eldridge</p>'
+           '<p>President and Chief Executive Officer</p></body></html>')
 
 
 class DiscoveryTests(SimpleTestCase):
@@ -278,6 +371,48 @@ class DiscoveryTests(SimpleTestCase):
         self.assertEqual([p.url for p in result.pages], ['https://x.com/management', 'https://x.com/board'])
         self.assertNotIn('https://x.com', fetched)
 
+    def test_two_known_pages_that_link_each_other_are_a_complete_read(self):
+        result, fetched = _gather({'https://x.com/management': TEAM, 'https://x.com/board': BOARD},
+                                  known=['https://x.com/management', 'https://x.com/board'])
+        self.assertEqual(result.failed, [])
+        self.assertEqual(fetched, ['https://x.com/management', 'https://x.com/board'])
+
+    def test_a_stored_release_fails_and_discovery_finds_the_team(self):
+        home = '<html><body><a href="/about-us/management">Management</a></body></html>'
+        release = 'https://x.com/xyz-appoints-jane-doe-as-executive-chairman'
+        result, _ = _gather({'https://x.com': home, release: RELEASE,
+                             'https://x.com/about-us/management': TEAM, 'https://x.com/board': BOARD},
+                            known=[release])
+        self.assertEqual(result.failed, [release])
+        self.assertEqual({p.url for p in result.pages},
+                         {'https://x.com/about-us/management', 'https://x.com/board'})
+
+    def test_the_companys_own_releases_are_never_loaded(self):
+        home = ('<html><body><a href="/board-changes/">Board Changes</a>'
+                '<a href="/management">Management</a></body></html>')
+        result, fetched = _gather({'https://x.com': home, 'https://x.com/management': TEAM,
+                                   'https://x.com/board': BOARD},
+                                  exclude=release_keys(['/board-changes/'], 'https://x.com'))
+        self.assertNotIn('https://x.com/board-changes/', fetched)
+        self.assertIn('https://x.com/management', [p.url for p in result.pages])
+
+    def test_a_known_page_now_redirecting_home_still_finds_the_new_page(self):
+        home = '<html><body><a href="/company/leadership-team">Leadership Team</a></body></html>'
+        result, fetched = _gather({'https://x.com/about/management': (home, 'https://x.com/'),
+                                   'https://x.com/company/leadership-team': TEAM, 'https://x.com/board': BOARD},
+                                  known=['https://x.com/about/management'])
+        self.assertEqual(result.failed, ['https://x.com/about/management'])
+        self.assertIn('https://x.com/company/leadership-team', [p.url for p in result.pages])
+        self.assertNotIn('https://x.com', fetched)          # the redirect already loaded the homepage
+
+    def test_a_website_that_moved_domain_is_read_on_the_new_one(self):
+        home = '<html><body><a href="/about/management">Management</a></body></html>'
+        result, _ = _gather({'https://old.com': (home, 'https://new.com/'),
+                             'https://new.com/about/management': TEAM, 'https://new.com/board': BOARD},
+                            website='https://old.com')
+        self.assertEqual({p.url for p in result.pages},
+                         {'https://new.com/about/management', 'https://new.com/board'})
+
     def test_an_about_page_that_is_a_team_page_has_its_board_followed(self):
         home = '<html><body><a href="/about-us">About Us</a></body></html>'
         result, _ = _gather({'https://x.com': home, 'https://x.com/about-us': TEAM, 'https://x.com/board': BOARD})
@@ -287,6 +422,13 @@ class DiscoveryTests(SimpleTestCase):
         result, fetched = _gather({})
         self.assertFalse(result.reached_site)
         self.assertEqual(fetched, ['https://x.com'])
+
+    def test_no_page_loads_after_the_deadline(self):
+        with mock.patch('crawl4ai.AsyncWebCrawler', _FakeCrawler):
+            result = asyncio.run(management_scraper.gather_team_pages(
+                'https://x.com', deadline=time.monotonic() - 1))
+        self.assertTrue(result.out_of_time)
+        self.assertEqual(result.pages_fetched, 0)
 
     def test_error_and_soft_404_pages_do_not_load(self):
         class Result:
@@ -308,10 +450,53 @@ class DiscoveryTests(SimpleTestCase):
         self.assertTrue(management_scraper._unusable(soup))
 
 
+class SharedCrawlerTests(SimpleTestCase):
+    def _shared(self, alive, results):
+        shared = management_scraper.SharedCrawler.__new__(management_scraper.SharedCrawler)
+        shared.started = time.monotonic()
+        shared.restarts = []
+
+        def restart(why):
+            shared.restarts.append(why)
+            shared.started = time.monotonic()
+            alive[0] = True
+        shared._restart = restart
+        shared.alive = lambda: alive[0]
+        shared._run = lambda *a: results.pop(0)
+        return shared
+
+    def test_a_dead_browser_is_replaced_and_the_read_done_again(self):
+        alive = [True]
+        results = [TeamPages(reached_site=False), TeamPages(reached_site=True)]
+        shared = self._shared(alive, results)
+
+        def run(*a):
+            alive[0] = False                   # the browser dies during this read
+            return TeamPages(reached_site=False)
+        shared._run = lambda *a: run() if not shared.restarts else TeamPages(reached_site=True)
+        self.assertTrue(shared.gather('https://x.com').reached_site)
+        self.assertEqual(len(shared.restarts), 1)
+
+    def test_an_unreachable_site_with_a_live_browser_is_not_read_twice(self):
+        shared = self._shared([True], [TeamPages(reached_site=False)])
+        self.assertFalse(shared.gather('https://x.com').reached_site)
+        self.assertEqual(shared.restarts, [])
+
+    def test_an_old_browser_is_replaced_before_the_cleanup_task_kills_it(self):
+        shared = self._shared([True], [TeamPages(reached_site=True)])
+        shared.started = time.monotonic() - shared.RECYCLE_AFTER_S - 1
+        shared.gather('https://x.com')
+        self.assertEqual(len(shared.restarts), 1)
+
+
 def _people(*names, title='Director', group='board', source='https://x.com/team'):
     return [{'full_name': n, 'credentials': '', 'title': title, 'group': group, 'is_director': True,
              'biography': '', 'photo_url': '', 'linkedin_url': '', 'source_url': source}
             for n in names]
+
+
+def _shown(company):
+    return set(CompanyPerson.displayed(company.id).values_list('full_name', flat=True))
 
 
 class ApplyPeopleTests(TestCase):
@@ -319,21 +504,35 @@ class ApplyPeopleTests(TestCase):
         self.company = Company.objects.create(name='Test Gold Corp.', is_active=True, status='public',
                                               website='https://x.com')
 
-    def test_first_read_then_a_change(self):
+    def test_a_change_applies_when_the_next_read_agrees(self):
         first = apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three', 'Di Four'))
         self.assertTrue(first['first_read'])
         self.assertEqual(first['created'], 4)
         second = apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three', 'Ed Five'))
-        self.assertFalse(second['first_read'])
-        self.assertEqual((second['created'], second['retired']), (1, 1))
-        self.assertFalse(CompanyPerson.objects.get(company=self.company, full_name='Di Four').is_current)
-        self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 4)
+        self.assertTrue(second['held'])
+        self.assertEqual(second['pending'], {'add': ['ed five'], 'remove': ['di four']})
+        self.assertEqual((second['created'], second['retired']), (0, 0))
+        self.assertEqual(_shown(self.company), {'Ann One', 'Bob Two', 'Cy Three', 'Di Four'})
+        third = apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three', 'Ed Five'),
+                             pending=second['pending'])
+        self.assertFalse(third['held'])
+        self.assertEqual((third['created'], third['retired']), (1, 1))
+        self.assertEqual(_shown(self.company), {'Ann One', 'Bob Two', 'Cy Three', 'Ed Five'})
 
-    def test_suspicious_drop_keeps_the_team(self):
+    def test_a_change_the_next_read_does_not_show_is_dropped(self):
         apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three', 'Di Four'))
-        held = apply_people(self.company, _people('Ann One'))
+        missed = apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three'))   # the model skipped Di
+        back = apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three', 'Di Four'),
+                            pending=missed['pending'])
+        self.assertFalse(back['held'])
+        self.assertEqual(back['retired'], 0)
+        self.assertEqual(len(_shown(self.company)), 4)
+
+    def test_a_big_drop_and_a_new_team_both_wait(self):
+        apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three', 'Di Four'))
+        held = apply_people(self.company, _people('Zed Acquirer', 'Yan Acquirer'))
         self.assertTrue(held['held'])
-        self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 4)
+        self.assertEqual(_shown(self.company), {'Ann One', 'Bob Two', 'Cy Three', 'Di Four'})
 
     def test_a_page_that_did_not_load_retires_nobody(self):
         board = 'https://x.com/board'
@@ -345,27 +544,65 @@ class ApplyPeopleTests(TestCase):
                                                    source='https://x.com/management'),
                              pages_read={page_key('https://x.com/management')})
         self.assertEqual(saved['retired'], 0)
+        self.assertFalse(saved['held'])
         self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 5)
 
-    def test_someone_unseen_for_months_is_retired(self):
+    def test_someone_past_the_cut_is_still_listed(self):
+        apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three', 'Di Four'))
+        team = page_key('https://x.com/team')
+        saved = apply_people(self.company, _people('Ann One', 'Bob Two', 'Cy Three'), pages_read={team},
+                             beyond_cut={team: 'di four director'})
+        self.assertFalse(saved['held'])
+        self.assertEqual(len(_shown(self.company)), 4)
+
+    def test_someone_unseen_for_months_is_retired_on_the_second_read(self):
         apply_people(self.company, _people('Ann One', 'Bob Two', source='https://x.com/old-board'))
         CompanyPerson.objects.filter(full_name='Bob Two').update(
             last_seen_at=timezone.now() - timedelta(days=80))
-        saved = apply_people(self.company, _people('Ann One', source='https://x.com/board'),
+        first = apply_people(self.company, _people('Ann One', source='https://x.com/board'),
                              pages_read={page_key('https://x.com/board')})
-        self.assertEqual(saved['retired'], 1)
+        self.assertEqual((first['retired'], first['pending']['remove']), (0, ['bob two']))
+        second = apply_people(self.company, _people('Ann One', source='https://x.com/board'),
+                              pages_read={page_key('https://x.com/board')}, pending=first['pending'])
+        self.assertEqual(second['retired'], 1)
         self.assertFalse(CompanyPerson.objects.get(full_name='Bob Two').is_current)
+
+    def test_an_admins_edits_survive_reads(self):
+        apply_people(self.company, _people('Ann One', 'Bob Two'))
+        CompanyPerson.objects.filter(full_name='Ann One').update(full_name='Anne One', title='Chair',
+                                                                 admin_locked=True)
+        CompanyPerson.objects.filter(full_name='Bob Two').update(is_current=False, admin_locked=True)
+        for _ in range(2):
+            saved = apply_people(self.company, _people('Ann One', 'Bob Two'))
+            self.assertFalse(saved['held'])
+        self.assertEqual(CompanyPerson.objects.filter(company=self.company).count(), 2)
+        self.assertEqual(CompanyPerson.objects.get(full_name='Anne One').title, 'Chair')
+        self.assertEqual(_shown(self.company), {'Anne One'})
+
+    def test_an_unchanged_read_confirms_only_the_pages_it_read(self):
+        apply_people(self.company, _people('Ann One', source='https://x.com/management')
+                     + _people('Bob Two', source='https://x.com/advisors')
+                     + _people('Cy Three', source='https://x.com/advisors'))
+        CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=80))
+        CompanyPerson.objects.filter(full_name='Cy Three').update(
+            last_seen_at=timezone.now() - timedelta(days=30))
+        counts = mark_seen(self.company, {page_key('https://x.com/management')})
+        self.assertEqual(counts, {'seen': 1, 'retired': 1})
+        self.assertEqual(_shown(self.company), {'Ann One', 'Cy Three'})
+        cy = CompanyPerson.objects.get(full_name='Cy Three')
+        self.assertLess(cy.last_seen_at, timezone.now() - timedelta(days=29))   # not re-stamped
 
     def test_legacy_rows_are_never_displayed(self):
         CompanyPerson.objects.create(company=self.company, full_name='Yukon Metals Announces', role_type='executive')
         self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 0)
 
 
-def _crawl_returning(pages, calls=None):
-    async def crawl(website, override='', known_urls=None, crawler=None):
+def _crawl_returning(pages, calls=None, failed=(), reached=True):
+    async def crawl(website, override='', known_urls=None, crawler=None, exclude=None, deadline=None):
         if calls is not None:
-            calls.append(website)
-        return TeamPages(pages=pages, pages_fetched=max(1, len(pages)), reached_site=True)
+            calls.append({'website': website, 'known': list(known_urls or [])})
+        return TeamPages(pages=pages, pages_fetched=max(1, len(pages)), reached_site=reached,
+                         failed=list(failed))
     return crawl
 
 
@@ -380,51 +617,65 @@ class RefreshTests(TestCase):
         return RenderedPage(url='https://x.com/team', text='\n'.join(f'{n}\nDirector' for n in names),
                             images=set(), linkedin=set(), role_hits=9)
 
-    def _read(self, names, claude=None, **kwargs):
+    def _read(self, names, claude=None, failed=(), reached=True, calls=None, **kwargs):
         raw = [dict(p, page=1) for p in _people(*names)]
         usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 100, 'output_tokens': 50}
         claude = claude or mock.Mock(return_value=(raw, usage))
-        with mock.patch('mcp_servers.management_scraper.gather_team_pages',
-                        _crawl_returning([self._page(names)] if names else [])), \
+        crawl = _crawl_returning([self._page(names)] if names else [], calls, failed, reached)
+        with mock.patch('mcp_servers.management_scraper.gather_team_pages', crawl), \
                 mock.patch('core.management_extraction.call_claude', claude):
             return refresh_company(self.company, **kwargs)
+
+    def _state(self):
+        return ManagementScrapeState.objects.get(company=self.company)
 
     def test_next_ok_while_watched_and_after(self):
         now = timezone.now()
         state = ManagementScrapeState(company=self.company, watch_until=now + timedelta(days=5))
-        self.assertEqual(_next_ok(now, self.cfg, state),
-                         now + timedelta(days=self.cfg['WATCH_RECHECK_DAYS']) - SCHEDULE_SLACK)
+        self.assertEqual(_next_ok(now, self.cfg, state), night_after(now, self.cfg['WATCH_RECHECK_DAYS']))
         state.watch_until = now - timedelta(hours=1)
         nxt = _next_ok(now, self.cfg, state)
         self.assertIsNone(state.watch_until)
-        self.assertGreaterEqual(nxt, now + timedelta(days=self.cfg['RECHECK_DAYS']) - SCHEDULE_SLACK)
+        self.assertGreaterEqual(nxt, night_after(now, self.cfg['RECHECK_DAYS']))
+
+    def test_a_visit_falls_due_at_midnight_of_its_night_across_dst(self):
+        toronto = ZoneInfo('America/Toronto')
+        run = datetime(2027, 3, 13, 1, 30, tzinfo=toronto)                # EST
+        due = night_after(run, 2)
+        self.assertEqual(due, datetime(2027, 3, 15, 0, 0, tzinfo=toronto))  # EDT by then
+        self.assertLessEqual(due, datetime(2027, 3, 15, 1, 30, tzinfo=toronto))
+        late = datetime(2026, 10, 1, 1, 50, tzinfo=toronto)                 # a run that started late
+        self.assertLessEqual(night_after(late, 2), datetime(2026, 10, 3, 1, 30, tzinfo=toronto))
 
     def test_next_visit_counts_from_the_run_start(self):
         run_start = timezone.now() - timedelta(minutes=30)
         ManagementScrapeState.objects.create(company=self.company,
                                              watch_until=timezone.now() + timedelta(days=10))
         self._read(['Ann One', 'Bob Two'], schedule_from=run_start)
-        state = ManagementScrapeState.objects.get(company=self.company)
         # Due by the run two nights later, whatever minute this read took.
-        self.assertLessEqual(state.next_crawl_at, run_start + timedelta(days=2))
+        self.assertLessEqual(self._state().next_crawl_at, run_start + timedelta(days=2))
 
-    def test_first_read_does_not_end_the_watch_a_later_change_does(self):
+    def test_first_read_does_not_end_the_watch_a_confirmed_change_does(self):
         watch_end = timezone.now() + timedelta(days=10)
         ManagementScrapeState.objects.create(company=self.company, watch_until=watch_end)
         self._read(['Ann One', 'Bob Two', 'Cy Three'], force=True)
-        state = ManagementScrapeState.objects.get(company=self.company)
+        state = self._state()
         self.assertEqual(state.watch_until, watch_end)
         self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
-        self._read(['Ann One', 'Bob Two', 'Cy Three', 'Ed Five'], force=True)
+        self._read(['Ann One', 'Bob Two', 'Cy Three', 'Ed Five'])
+        state.refresh_from_db()
+        self.assertEqual((state.status, state.watch_until), ('held', watch_end))
+        self._read(['Ann One', 'Bob Two', 'Cy Three', 'Ed Five'])    # same text: still asked, to confirm
         state.refresh_from_db()
         self.assertIsNone(state.watch_until)
+        self.assertEqual(state.status, 'ok')
         self.assertGreater(state.next_crawl_at, timezone.now() + timedelta(days=20))
 
     def test_a_watched_company_with_no_page_is_rechecked_in_two_days(self):
         ManagementScrapeState.objects.create(company=self.company,
                                              watch_until=timezone.now() + timedelta(days=10))
         self._read([])
-        state = ManagementScrapeState.objects.get(company=self.company)
+        state = self._state()
         self.assertEqual(state.status, 'no_page')
         self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
 
@@ -432,12 +683,41 @@ class RefreshTests(TestCase):
         self._read(['Ann One', 'Bob Two', 'Cy Three', 'Di Four', 'Ed Five'])
         held = self._read(['Ann One', 'Bob Two'])
         self.assertTrue(held['save']['held'])
-        self.assertEqual(ManagementScrapeState.objects.get(company=self.company).status, 'held')
+        self.assertEqual(self._state().status, 'held')
         self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 5)
         confirmed = self._read(['Ann One', 'Bob Two'])          # the next read agrees
         self.assertFalse(confirmed['save']['held'])
         self.assertEqual(confirmed['save']['retired'], 3)
         self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 2)
+
+    def test_a_known_page_that_did_not_load_waits_a_night(self):
+        claude = mock.Mock(return_value=([dict(p, page=1) for p in _people('Ann One', 'Bob Two')],
+                                         {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
+        self._read(['Ann One', 'Bob Two'], claude=claude)
+        partial = self._read(['Ann One', 'Bob Two'], claude=claude, failed=['https://x.com/board'])
+        self.assertEqual(partial['outcome'], 'partial')
+        self.assertLess(self._state().next_crawl_at, timezone.now() + timedelta(days=2))
+        again = self._read(['Ann One', 'Bob Two'], claude=claude, failed=['https://x.com/board'])
+        self.assertEqual(again['outcome'], 'ok')                # twice: the pages that load are the team
+        self.assertEqual(claude.call_count, 1)                   # and their text is unchanged
+
+    def test_an_outage_between_two_reads_costs_no_call(self):
+        claude = mock.Mock(return_value=([dict(p, page=1) for p in _people('Ann One', 'Bob Two')],
+                                         {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
+        self._read(['Ann One', 'Bob Two'], claude=claude)
+        self.assertEqual(self._read([], reached=False)['outcome'], 'unreachable')
+        back = self._read(['Ann One', 'Bob Two'], claude=claude)
+        self.assertEqual(back['result'], 'unchanged; 2 people')
+        self.assertEqual(claude.call_count, 1)
+
+    def test_a_changed_website_is_discovered_afresh(self):
+        calls = []
+        self._read(['Ann One', 'Bob Two'], calls=calls)
+        self._read(['Ann One', 'Bob Two'], calls=calls)
+        self.company.website = 'https://y.com'
+        self.company.save(update_fields=['website'])
+        self._read(['Ann One', 'Bob Two'], calls=calls)
+        self.assertEqual([c['known'] for c in calls], [[], ['https://x.com/team'], []])
 
     def test_nobody_read_twice_costs_one_call(self):
         apply_people(self.company, _people('Ann One', 'Bob Two'))
@@ -458,6 +738,14 @@ class RefreshTests(TestCase):
         self.assertTrue(result['usage']['estimated'])
         self.assertFalse(ManagementScrapeState.objects.filter(company=self.company).exists())
 
+    def test_past_the_deadline_nothing_is_called_or_recorded(self):
+        claude = mock.Mock(side_effect=AssertionError('no call past the deadline'))
+        result = self._read(['Ann One', 'Bob Two'], claude=claude, deadline=time.monotonic() - 1)
+        self.assertEqual(result['outcome'], 'deferred')
+        state = self._state()
+        self.assertEqual(state.status, 'pending')
+        self.assertIsNone(state.next_crawl_at)
+
     def test_a_switched_off_company_is_not_read(self):
         ManagementScrapeState.objects.create(company=self.company, enabled=False)
         calls = []
@@ -465,7 +753,7 @@ class RefreshTests(TestCase):
             result = refresh_company(self.company)
         self.assertEqual(result['outcome'], 'disabled')
         self.assertEqual(calls, [])
-        self.assertFalse(ManagementScrapeState.objects.get(company=self.company).enabled)
+        self.assertFalse(self._state().enabled)
 
     def test_two_reads_at_once(self):
         cache.add(f'mgmt-read-lock:{self.company.id}', 1, 60)
@@ -494,6 +782,20 @@ class RefreshTests(TestCase):
         self.assertEqual(state.watch_until, later)
         self.assertEqual(state.next_crawl_at, due_now)
         self.assertEqual(state.status, 'ok')
+
+    def test_read_on_the_next_run_during_a_read_stands(self):
+        self._read(['Ann One', 'Bob Two'])
+        state = self._state()
+
+        def claude(*args, **kwargs):
+            # The admin action, mid-read: no trigger involved.
+            ManagementScrapeState.objects.filter(pk=state.pk).update(next_crawl_at=None)
+            return [dict(p, page=1) for p in _people('Ann One', 'Bob Two')], \
+                {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}
+
+        self._read(['Ann One', 'Bob Two'], claude=mock.Mock(side_effect=claude), force=True)
+        state.refresh_from_db()
+        self.assertIsNone(state.next_crawl_at)
 
 
 class SweepTests(TestCase):
@@ -544,6 +846,13 @@ class SweepTests(TestCase):
         self.assertEqual(list(due_states(now).values_list('company_id', flat=True)),
                          [self.company.id, self.other.id])
 
+    def test_read_on_the_next_run_goes_ahead_of_the_overdue(self):
+        now = timezone.now()
+        ManagementScrapeState.objects.create(company=self.other, next_crawl_at=now - timedelta(days=9))
+        ManagementScrapeState.objects.create(company=self.company, next_crawl_at=None)
+        self.assertEqual(list(due_states(now).values_list('company_id', flat=True)),
+                         [self.company.id, self.other.id])
+
     def test_unapproved_companies_are_never_read(self):
         pending = Company.objects.create(name='Pending Co', is_active=True, website='https://p.com',
                                          approval_status='pending')
@@ -557,11 +866,11 @@ class TabEndpointTests(TestCase):
                                               website='https://x.com')
         self.today = timezone.localdate()
 
-    def _doc(self, kind, year, quarter, end, n, status='processed'):
+    def _doc(self, kind, year, quarter, end, n, status='processed', error=''):
         return FinancialDocument.objects.create(
             company=self.company, doc_kind=kind, fiscal_year=year, fiscal_quarter=quarter, period_end=end,
             source_url=f'https://x.com/{n}.pdf', canonical_url=f'https://x.com/{n}.pdf', status=status,
-            classification_score=80)
+            classification_score=80, error_message=error)
 
     def test_recent_changes_prefer_the_english_twin(self):
         # The French twin is created last, so it is the first one read
@@ -627,6 +936,28 @@ class TabEndpointTests(TestCase):
         self.assertIsNone(data['latest_balance_sheet']['cash'])
         self.assertEqual(data['latest_balance_sheet']['source_url'], 'https://x.com/2025-3.pdf')
 
+    def test_a_failed_balance_sheet_read_is_not_kept_for_the_day(self):
+        doc = self._doc('interim_fs', 2025, 3, date(2025, 9, 30), '2025-3')
+        FinancialDocumentSection.objects.create(financial_document=doc, section_type='balance_sheet',
+                                                first_chunk_index=0, last_chunk_index=1)
+        from core.views import company_tabs
+        with mock.patch('core.reports.financial_filings.extract_statement_metrics',
+                        side_effect=RuntimeError('connection reset')), \
+                mock.patch.object(company_tabs.cache, 'set') as cache_set, \
+                self.assertLogs('core.views.company_tabs', 'ERROR'):
+            self.client.get(f'/api/companies/{self.company.id}/financial-statements/')
+        ttls = [c.args[2] for c in cache_set.call_args_list if str(c.args[0]).startswith('company-balance-sheet:')]
+        self.assertTrue(ttls)
+        self.assertTrue(all(ttl <= 300 for ttl in ttls))
+
+    def test_filings_whose_link_is_dead_are_not_listed(self):
+        self._doc('annual_fs', 2025, None, date(2025, 12, 31), 'gone', status='failed',
+                  error='HTTP error downloading document: 404 - Client Error: Not Found')
+        self._doc('annual_fs', 2024, None, date(2024, 12, 31), 'edge', status='failed',
+                  error='HTTP error downloading document: 403 - Client Error: Forbidden')
+        listed = set(FinancialDocument.public_filings(self.company.id).values_list('source_url', flat=True))
+        self.assertEqual(listed, {'https://x.com/edge.pdf'})
+
     def test_tabs_hide_unapproved_and_inactive_companies(self):
         pending = Company.objects.create(name='Pending Co', is_active=True, website='https://p.com',
                                          approval_status='pending')
@@ -672,7 +1003,23 @@ class OnboardingAndConvictionTests(TestCase):
         self.assertEqual(scrape_company_management_task(self.company.id)['status'], 'skipped')
 
 
-class SoftLimitTests(SimpleTestCase):
+class ClaudeCallTests(SimpleTestCase):
+    def _client(self, *effects):
+        client = mock.Mock()
+        client.with_options.return_value.beta.messages.create.side_effect = list(effects)
+        return client
+
+    def _status_error(self, status):
+        import anthropic
+        import httpx
+        response = httpx.Response(status, request=httpx.Request('POST', 'https://api.anthropic.com/v1/messages'))
+        return anthropic.APIStatusError('error', response=response, body=None)
+
+    def _answer(self):
+        return SimpleNamespace(model='claude-sonnet-5-5', stop_reason='end_turn',
+                               usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+                               content=[SimpleNamespace(type='text', text='{"people": []}')])
+
     def test_the_soft_time_limit_is_not_swallowed_by_retries(self):
         import anthropic
         from celery.exceptions import SoftTimeLimitExceeded
@@ -682,8 +1029,22 @@ class SoftLimitTests(SimpleTestCase):
         limit = SoftTimeLimitExceeded()
         error = anthropic.APIConnectionError(request=mock.Mock())
         error.__cause__ = limit
-        client = mock.Mock()
-        client.with_options.return_value.beta.messages.create.side_effect = error
+        client = self._client(error)
         with mock.patch('core.claude_validator.get_claude_client', return_value=client):
             with self.assertRaises(SoftTimeLimitExceeded):
                 management_extraction.call_claude('X', 'https://x.com', [SimpleNamespace(url='u', text='t')])
+
+    def test_overloaded_is_retried_and_a_bad_request_is_not(self):
+        from core import management_extraction
+        page = [SimpleNamespace(url='u', text='t')]
+        client = self._client(self._status_error(529), self._answer())
+        with mock.patch('core.claude_validator.get_claude_client', return_value=client), \
+                mock.patch.object(management_extraction.time, 'sleep'):
+            people, _ = management_extraction.call_claude('X', 'https://x.com', page)
+        self.assertEqual(people, [])
+        client = self._client(self._status_error(400), self._answer())
+        with mock.patch('core.claude_validator.get_claude_client', return_value=client), \
+                mock.patch.object(management_extraction.time, 'sleep'):
+            with self.assertRaises(management_extraction.ManagementExtractionError):
+                management_extraction.call_claude('X', 'https://x.com', page)
+        self.assertEqual(client.with_options.return_value.beta.messages.create.call_count, 1)

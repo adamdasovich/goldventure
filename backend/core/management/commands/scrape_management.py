@@ -77,20 +77,29 @@ class Command(BaseCommand):
 
         mode = 'apply' if opts['apply'] else 'preview' if opts['preview'] else 'dry run'
         totals = {'calls': 0, 'in': 0, 'out': 0, 'cost': 0.0, 'people': 0}
-        for company in companies:
-            try:
-                result = refresh_company(company, force=opts['force'],
-                                         dry_run=mode == 'dry run', preview=mode == 'preview')
-            except Exception as e:
-                self.stderr.write(f'{company.id} {company.name}: ERROR {e}')
-                continue
-            self._print(company, result)
-            if result.get('usage'):
-                totals['calls'] += 1
-                totals['in'] += result['usage']['input_tokens']
-                totals['out'] += result['usage']['output_tokens']
-                totals['cost'] += result['cost_usd']
-            totals['people'] += len(result.get('people') or [])
+        # One browser for several companies, as the nightly run does.
+        crawler = None
+        if len(companies) > 1:
+            from mcp_servers.management_scraper import SharedCrawler
+            crawler = SharedCrawler()
+        try:
+            for company in companies:
+                try:
+                    result = refresh_company(company, force=opts['force'], dry_run=mode == 'dry run',
+                                             preview=mode == 'preview', crawler=crawler)
+                except Exception as e:
+                    self.stderr.write(f'{company.id} {company.name}: ERROR {e}')
+                    continue
+                self._print(company, result)
+                if result.get('usage'):
+                    totals['calls'] += 1
+                    totals['in'] += result['usage']['input_tokens']
+                    totals['out'] += result['usage']['output_tokens']
+                    totals['cost'] += result['cost_usd']
+                totals['people'] += len(result.get('people') or [])
+        finally:
+            if crawler is not None:
+                crawler.close()
 
         self.stdout.write('')
         what = 'estimated Claude call(s)' if mode == 'dry run' else 'Claude call(s)'
@@ -138,10 +147,10 @@ class Command(BaseCommand):
         self.stdout.write(f'{eligible} eligible companies; {sum(rows.values())} checked')
         for status, label in ManagementScrapeState.STATUS_CHOICES:
             if rows.get(status):
-                self.stdout.write(f'  {label:<50} {rows[status]}')
+                self.stdout.write(f'  {label:<60} {rows[status]}')
         off = ManagementScrapeState.objects.filter(enabled=False).count()
         if off:
-            self.stdout.write(f'  {"Switched off in admin":<50} {off}')
+            self.stdout.write(f'  {"Switched off in admin":<60} {off}')
         shown = CompanyPerson.objects.filter(is_current=True, last_seen_at__isnull=False)
         self.stdout.write(f"{shown.count()} people shown across "
                           f"{shown.values('company').distinct().count()} companies")

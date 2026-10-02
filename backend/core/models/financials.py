@@ -174,6 +174,12 @@ class FinancialDocument(models.Model):
     # 'discovered'. An archived row is therefore listed only at the score a
     # new row needs to be queued, and never as a French copy.
     _FRENCH_COPY_SQL = r'(/(fr|fr-ca|francais|french)/|[_-](fr|fra)\.pdf$)'
+    # A failed row is listed (most failures are the GPU droplet's: an edge
+    # 403, a 429, a reset, links that open fine for a reader) unless its
+    # download error says the link itself is dead: gone (404 / 410, as the
+    # GPU worker words it) or a certificate no browser accepts.
+    _DEAD_LINK_SQL = (r'(^HTTP error downloading document: 4(04|10) |'
+                      r'certificate.verify.failed)')
 
     @classmethod
     def public_filings(cls, company_id):
@@ -187,6 +193,7 @@ class FinancialDocument(models.Model):
         archived_ok &= ~models.Q(source_url__iregex=cls._FRENCH_COPY_SQL)
         return (cls.objects.filter(company_id=company_id)
                 .exclude(status='rejected')
+                .exclude(status='failed', error_message__iregex=cls._DEAD_LINK_SQL)
                 .filter(~models.Q(status='archived') | archived_ok))
 
     @property
