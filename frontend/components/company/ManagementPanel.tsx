@@ -11,11 +11,10 @@
  * first few people only.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
-import { useAuth } from "@/contexts/AuthContext";
+import { useCompanyTab } from "@/hooks/useCompanyTab";
 import {
-  fetchTabJson,
   formatDate,
   initials,
   type CompanyManagement,
@@ -39,44 +38,13 @@ function chairsTheBoard(title: string): boolean {
 }
 
 export default function ManagementPanel({ companyId, companyName }: Props) {
-  // Auth from context, not props: a request sent before AuthContext restores
-  // the token would draw the anonymous teaser for a signed-in user. Keyed on
-  // being signed in, not on the token itself, which AuthContext replaces
-  // every 50 minutes without changing what the user may see.
-  const { isLoading: authLoading, accessToken } = useAuth();
-  const signedIn = Boolean(accessToken);
-  const [data, setData] = useState<CompanyManagement | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const hasData = useRef(false);
-
-  useEffect(() => {
-    if (authLoading) return;
-    const controller = new AbortController();
-    (async () => {
-      // A refetch (sign-in) keeps the cards on screen until the new ones land.
-      if (!hasData.current) setLoading(true);
-      setError(null);
-      try {
-        const payload = await fetchTabJson<CompanyManagement>(
-          `/companies/${companyId}/management/`,
-          controller.signal,
-        );
-        if (!controller.signal.aborted) {
-          hasData.current = true;
-          setData(payload);
-        }
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") return;
-        hasData.current = false;
-        setData(null);
-        setError("The management team could not be loaded right now.");
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    })();
-    return () => controller.abort();
-  }, [companyId, signedIn, authLoading]);
+  // Auth from context (inside the hook), not props: a request sent before
+  // AuthContext restores the token would draw the anonymous teaser for a
+  // signed-in user.
+  const { data, loading, error } = useCompanyTab<CompanyManagement>(
+    `/companies/${companyId}/management/`,
+    "The management team could not be loaded right now.",
+  );
 
   const sections = useMemo(() => {
     const people = data?.people ?? [];
@@ -167,12 +135,15 @@ export default function ManagementPanel({ companyId, companyName }: Props) {
 
       {data && !loading && data.people.length > 0 && (
         <>
-          {data.recent_changes?.length > 0 && (
+          {data.recent_changes?.length > 0 ? (
             <RecentChanges
               news={data.recent_changes}
               lastCheckedDate={data.last_checked_date}
+              changePending={Boolean(data.change_pending)}
               website={data.company.website}
             />
+          ) : (
+            data.change_pending && <ChangePendingNote />
           )}
 
           {data.is_locked && data.locked_count > 0 && (
@@ -352,25 +323,40 @@ function PersonCard({
   );
 }
 
+/** The site shows a change the next read confirms; the cards do not yet. */
+function ChangePendingNote() {
+  return (
+    <p className="mb-6 rounded-xl border border-gold-500/30 bg-gold-500/5 px-4 py-3 text-xs text-slate-300">
+      The company&apos;s site shows a change to this team that is being
+      confirmed. The cards below update after the next check, usually within two
+      days.
+    </p>
+  );
+}
+
 /**
  * The company's latest releases announcing a management or board change.
- * When the newest is dated on or after the day the cards were last confirmed
- * (both Eastern dates), says so: the nightly run re-reads the team page every
- * two days for two weeks after such a release, and the cards may not show
- * the change yet. Same-day counts: a release has a date, not a time.
+ * Says the cards may not show it yet when the newest is dated on or after the
+ * day the cards were last confirmed (both Eastern dates; a release has a date,
+ * not a time), or when a read has seen a change still being confirmed (a
+ * held read confirms the cards it matched, so the date alone would hide the
+ * note just as the change reaches the site).
  */
 function RecentChanges({
   news,
   lastCheckedDate,
+  changePending,
   website,
 }: {
   news: ManagementNews[];
   lastCheckedDate: string | null;
+  changePending: boolean;
   website: string;
 }) {
   const newest = news[0];
   const pending =
-    !!newest && (!lastCheckedDate || newest.release_date >= lastCheckedDate);
+    changePending ||
+    (!!newest && (!lastCheckedDate || newest.release_date >= lastCheckedDate));
   return (
     <div className="mb-6 rounded-xl border border-gold-500/30 bg-gold-500/5 px-4 py-3">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-gold-300 mb-1.5">
@@ -407,9 +393,9 @@ function RecentChanges({
       </ul>
       {pending && (
         <p className="mt-2 text-xs text-slate-400">
-          Announced after the team below was last confirmed on the
-          company&apos;s site. The page is re-checked every two days for two
-          weeks after an announcement, so the list may not show this change yet.
+          {changePending
+            ? "The company's site shows a change to this team that is being confirmed. The cards below update after the next check, usually within two days."
+            : "Announced after the team below was last confirmed on the company's site. The page is re-checked every two days for two weeks after an announcement, so the list may not show this change yet."}
         </p>
       )}
     </div>

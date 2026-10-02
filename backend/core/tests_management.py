@@ -26,13 +26,15 @@ from core.models import (
     NewsRelease,
 )
 from core.tasks_management import (
-    CHANGE_STEMS_SQL, _next_ok, due_states, eligible_companies, is_management_news, night_after,
-    pipeline_config, read_now_mark, refresh_company, scrape_company_management_task, sweep_management_news,
+    CHANGE_STEMS_SQL, RUN_LOCK, _next_ok, due_states, eligible_companies, is_management_news, night_after,
+    pipeline_config, read_now_mark, record_error, refresh_company, refresh_management_task,
+    scrape_company_management_task, sweep_management_news,
 )
 from mcp_servers import management_scraper
 from mcp_servers.management_scraper import (
     MAX_PAGE_CHARS, RenderedPage, TeamPages, _not_photo, _pick_srcset, content_hash, discover_team_links,
-    looks_like_post, loose_key, page_key, parse_html, release_keys, render_page,
+    MAX_TOTAL_CHARS, _within_budget, looks_like_post, loose_key, page_key, parse_html, release_keys,
+    render_page,
 )
 
 
@@ -319,7 +321,7 @@ class ScraperTests(SimpleTestCase):
 
     def test_release_keys_leave_out_team_labels_and_the_homepage(self):
         keys = release_keys(['/xyz-announces-new-cfo/', 'https://x.com/management/', '/', '/?p=12',
-                             '/?page_id=7'], 'x.com')
+                             '/?page_id=7', '/about-us/', '/who-we-are/', '/company-profile/'], 'x.com')
         self.assertEqual(keys, {loose_key(page_key('https://x.com/xyz-announces-new-cfo/')),
                                 loose_key(page_key('https://x.com/?p=12'))})
         # A website with a path is the website, whatever the news scrape stored.
@@ -543,6 +545,11 @@ class SharedCrawlerTests(SimpleTestCase):
         self.assertEqual(len(shared.restarts), 1)
 
 
+# cache.clear() and the read / run locks must never touch a shared Redis.
+LOCAL_CACHE = override_settings(CACHES={'default': {
+    'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'tests-management'}})
+
+
 def _people(*names, title='Director', group='board', source='https://x.com/team'):
     return [{'full_name': n, 'credentials': '', 'title': title, 'group': group, 'is_director': True,
              'biography': '', 'photo_url': '', 'linkedin_url': '', 'source_url': source}
@@ -553,6 +560,7 @@ def _shown(company):
     return set(CompanyPerson.displayed(company.id).values_list('full_name', flat=True))
 
 
+@LOCAL_CACHE
 class ApplyPeopleTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(name='Test Gold Corp.', is_active=True, status='public',
@@ -694,6 +702,7 @@ def _crawl_returning(pages, calls=None, failed=(), reached=True, refused=()):
     return crawl
 
 
+@LOCAL_CACHE
 class RefreshTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -716,6 +725,13 @@ class RefreshTests(TestCase):
 
     def _state(self):
         return ManagementScrapeState.objects.get(company=self.company)
+
+    def _age_pending(self, hours=48):
+        # The confirming read comes days after the read that saw the change.
+        state = self._state()
+        if state.pending_change.get('since'):
+            state.pending_change['since'] = (timezone.now() - timedelta(hours=hours)).isoformat()
+            ManagementScrapeState.objects.filter(pk=state.pk).update(pending_change=state.pending_change)
 
     def test_next_ok_while_watched_and_after(self):
         now = timezone.now()
@@ -753,6 +769,7 @@ class RefreshTests(TestCase):
         self._read(['Ann One', 'Bob Two', 'Cy Three', 'Ed Five'])
         state.refresh_from_db()
         self.assertEqual((state.status, state.watch_until), ('held', watch_end))
+        self._age_pending()
         self._read(['Ann One', 'Bob Two', 'Cy Three', 'Ed Five'])    # same text: still asked, to confirm
         state.refresh_from_db()
         self.assertIsNone(state.watch_until)
@@ -773,6 +790,7 @@ class RefreshTests(TestCase):
         self.assertTrue(held['save']['held'])
         self.assertEqual(self._state().status, 'held')
         self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 5)
+        self._age_pending()
         confirmed = self._read(['Ann One', 'Bob Two'])          # the next read agrees
         self.assertFalse(confirmed['save']['held'])
         self.assertEqual(confirmed['save']['retired'], 3)
@@ -905,6 +923,7 @@ class RefreshTests(TestCase):
         apply_people(self.company, _people('Ann One', 'Bob Two') + _people('Zed Quoted', source=release))
         first = self._read(['Ann One', 'Bob Two'], refused=[release])
         self.assertEqual(first['save']['pending']['remove'], ['zed quoted'])
+        self._age_pending()
         second = self._read(['Ann One', 'Bob Two'], refused=[release])
         self.assertEqual(second['save']['retired'], 1)
         self.assertEqual(_shown(self.company), {'Ann One', 'Bob Two'})
@@ -912,10 +931,65 @@ class RefreshTests(TestCase):
     def test_people_from_a_refused_release_go_even_with_no_team_page(self):
         release = 'https://x.com/xyz-appoints-zed-quoted-as-ceo/'
         apply_people(self.company, _people('Zed Quoted', 'Yan Quoted', source=release))
-        self.assertEqual(self._read([], refused=[release])['outcome'], 'no_page')
-        self.assertEqual(self._state().pending_change['remove'], ['yan quoted', 'zed quoted'])
+        self.assertEqual(self._read([], refused=[release])['outcome'], 'held')
+        state = self._state()
+        self.assertEqual(state.pending_change['remove'], ['yan quoted', 'zed quoted'])
+        self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
+        self._age_pending()
         self._read([], refused=[release])
         self.assertEqual(_shown(self.company), set())
+
+    def test_a_second_look_minutes_later_confirms_nothing(self):
+        self._read(['Ann One', 'Bob Two'])
+        self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        again = self._read(['Ann One', 'Bob Two', 'Cy Three'])      # an overlapping run, a re-onboard
+        self.assertEqual((again['outcome'], again['save']), ('held', None))   # unchanged text: no call
+        forced = self._read(['Ann One', 'Bob Two', 'Cy Three'], force=True)
+        self.assertEqual((forced['outcome'], forced['save']['created']), ('held', 0))
+        self.assertNotIn('Cy Three', _shown(self.company))
+        self._age_pending()
+        self.assertEqual(self._read(['Ann One', 'Bob Two', 'Cy Three'])['save']['created'], 1)
+        self.assertIn('Cy Three', _shown(self.company))
+
+    def test_a_page_over_the_size_budget_keeps_its_people(self):
+        big = RenderedPage(url='https://x.com/team', text='Ann One\nDirector\n' + 'x' * (MAX_TOTAL_CHARS - 20),
+                           role_hits=9)
+        advisors = RenderedPage(url='https://x.com/advisors', text='Zed Adviser\nAdvisor\nDirector', role_hits=9)
+        crawl = _within_budget(TeamPages(pages=[big, advisors]))
+        self.assertEqual(([p.url for p in crawl.pages], [p.url for p in crawl.overflow]),
+                         (['https://x.com/team'], ['https://x.com/advisors']))
+        apply_people(self.company, _people('Ann One') + _people('Zed Adviser', source='https://x.com/advisors'))
+        crawl.reached_site, crawl.pages_fetched = True, 2
+
+        async def gather(*args, **kwargs):
+            return crawl
+        raw = [dict(p, page=1) for p in _people('Ann One')]
+        with mock.patch('mcp_servers.management_scraper.gather_team_pages', gather), \
+                mock.patch('core.management_extraction.call_claude', mock.Mock(return_value=(
+                    raw, {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))):
+            result = refresh_company(self.company, force=True)
+        self.assertFalse(result['save']['held'])                       # Zed is on the page not sent
+        self.assertEqual(_shown(self.company), {'Ann One', 'Zed Adviser'})
+        self.assertEqual(self._state().team_urls, ['https://x.com/team', 'https://x.com/advisors'])
+        CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=80))
+        counts = mark_seen(self.company, {page_key('https://x.com/team')},
+                           listed={page_key('https://x.com/advisors'): 'zed adviser advisor director'})
+        self.assertEqual(counts, {'seen': 2, 'retired': 0})
+
+    def test_a_read_that_raises_backs_off_and_says_so(self):
+        now = timezone.now()
+        ManagementScrapeState.objects.create(company=self.company, status='ok')
+        record_error(self.company, now, self.cfg, RuntimeError('boom'))
+        state = self._state()
+        self.assertEqual((state.status, state.consecutive_failures, state.last_result),
+                         ('failed', 1, 'error: boom'))
+        self.assertEqual(state.next_crawl_at, night_after(now, 1))
+        record_error(self.company, now, self.cfg, RuntimeError('boom'))
+        self.assertEqual(self._state().next_crawl_at, night_after(now, 3))
+
+    def test_one_run_at_a_time(self):
+        cache.add(RUN_LOCK, 'nightly', 60)
+        self.assertEqual(refresh_management_task(), {'status': 'already running'})
 
     def test_no_claude_call_starts_that_cannot_end_before_the_limit(self):
         from core import management_extraction
@@ -933,6 +1007,7 @@ class RefreshTests(TestCase):
         self.assertEqual(self._state().status, 'pending')
 
 
+@LOCAL_CACHE
 class SweepTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(name='Test Gold Corp.', is_active=True, status='public',
@@ -962,6 +1037,10 @@ class SweepTests(TestCase):
     def test_keyword_typed_false_positives_do_not_trigger(self):
         self._release(self.company, 'Change of Director’s Interest Notice - J.Doe', 1, 'management', 'keywords')
         self._release(self.other, 'Other Silver Appoints Auditor', 1, 'management', 'keywords')
+        self.assertEqual(sweep_management_news(), [])
+
+    def test_a_release_dated_in_the_future_triggers_nothing(self):
+        self._release(self.company, 'Test Gold Appoints Jane Doe as CFO', -60)     # misparsed: 60 days ahead
         self.assertEqual(sweep_management_news(), [])
 
     def test_old_switched_off_and_dry_run(self):
@@ -994,6 +1073,7 @@ class SweepTests(TestCase):
         self.assertNotIn(pending, eligible_companies())
 
 
+@LOCAL_CACHE
 class TabEndpointTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -1085,6 +1165,12 @@ class TabEndpointTests(TestCase):
         self.assertTrue(ttls)
         self.assertTrue(all(ttl <= 300 for ttl in ttls))
 
+    def test_filings_on_an_edge_blocked_host_are_listed(self):
+        self._doc('annual_fs', 2025, None, date(2025, 12, 31), 'edge-archived', status='archived',
+                  error='host blocks the server at the edge (EDGE_BLOCKED_HOSTS)')
+        listed = set(FinancialDocument.public_filings(self.company.id).values_list('source_url', flat=True))
+        self.assertEqual(listed, {'https://x.com/edge-archived.pdf'})
+
     def test_filings_whose_link_is_dead_are_not_listed(self):
         self._doc('annual_fs', 2025, None, date(2025, 12, 31), 'gone', status='failed',
                   error='HTTP error downloading document: 404 - Client Error: Not Found')
@@ -1108,10 +1194,35 @@ class TabEndpointTests(TestCase):
                 self.assertEqual(self.client.get(f'/api/companies/{company.id}/{tab}/').status_code, 404)
 
 
+@LOCAL_CACHE
 class OnboardingAndConvictionTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(name='Test Gold Corp.', is_active=True, status='public',
                                               website='https://x.com')
+
+    def test_onboarding_saver_knows_the_site_spelling_of_a_renamed_person(self):
+        from core.views.onboarding import _save_people
+        apply_people(self.company, _people('Jon Smyth', title='CFO', group='management'))
+        CompanyPerson.objects.filter(full_name='Jon Smyth').update(full_name='John Smyth', admin_locked=True)
+        _save_people(self.company, [{'full_name': 'Jon Smyth', 'title': 'CFO'}])
+        self.assertEqual(CompanyPerson.objects.filter(company=self.company).count(), 1)
+
+    def test_a_person_added_in_admin_is_shown_and_kept(self):
+        from core.admin import CompanyPersonAdmin
+        apply_people(self.company, _people('Ann One'))
+        row = CompanyPerson(company=self.company, full_name='Zed Missed', role_type='board_director',
+                            title='Director')
+        CompanyPersonAdmin(CompanyPerson, None).save_model(
+            None, row, SimpleNamespace(changed_data=['full_name'], initial={}), False)
+        self.assertIn('Zed Missed', _shown(self.company))
+        for _ in range(2):
+            apply_people(self.company, _people('Ann One'))
+        self.assertIn('Zed Missed', _shown(self.company))
+
+    def test_the_onboarding_read_runs_on_the_scrape_worker(self):
+        from django.conf import settings
+        route = settings.CELERY_TASK_ROUTES['core.tasks_management.scrape_company_management_task']
+        self.assertEqual(route['queue'], 'scrape')
 
     def test_onboarding_saver_never_overwrites_a_verified_person(self):
         from core.views.onboarding import _save_people

@@ -12,8 +12,9 @@ Company profile tabs: Management and Financial Statements.
                                  and working capital from the latest
                                  balance sheet it could read.
 
-Prospector features, free for everyone while BETA_FREE_ACCESS is on
-(resolve_effective_tier short-circuits). Below Prospector:
+Prospector features, free for every signed-in user while BETA_FREE_ACCESS
+is on (resolve_effective_tier short-circuits for authenticated users only;
+anonymous visitors still get the teaser). Below Prospector:
   - Management keeps everyone's name, title and group, and the first
     FREE_PREVIEW_COUNT people in full;
   - Financial Statements keeps every filing (they are the company's own
@@ -33,7 +34,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from core.entitlements import FREE_PREVIEW_COUNT, meets_tier
-from core.models import Company, CompanyPerson, FinancialDocument
+from core.models import Company, CompanyPerson, FinancialDocument, ManagementScrapeState
 
 logger = logging.getLogger(__name__)
 
@@ -91,11 +92,17 @@ def company_management(request, company_id):
     # Eastern date is sent too, to compare with release dates, which are
     # Eastern dates.
     checked = max((p.last_seen_at for p in rows), default=None)
+    # A read saw someone join or leave, and the next read confirms it
+    # (core.management_extraction.apply_people): the cards are not the
+    # site's latest yet, whatever last_checked says.
+    pending = (ManagementScrapeState.objects.filter(company_id=company.id)
+               .values_list('pending_change', flat=True).first()) or {}
     return Response({
         'company': {'name': company.name, 'website': company.website},
         'people': people,
         'last_checked': checked,
         'last_checked_date': timezone.localdate(checked) if checked else None,
+        'change_pending': bool(pending.get('add') or pending.get('remove')),
         'source_urls': _source_urls(rows),
         # Public news, so outside the gate.
         'recent_changes': _recent_management_news(company.id),
@@ -142,8 +149,11 @@ def _recent_management_news(company_id):
     if cached is not None:
         return cached
 
-    since = timezone.localdate() - timedelta(days=RECENT_CHANGES_DAYS)
-    rows = (NewsRelease.objects.filter(company_id=company_id, release_date__gte=since)
+    today = timezone.localdate()
+    since = today - timedelta(days=RECENT_CHANGES_DAYS)
+    # Not after tomorrow: a release date parsed into the future is not news.
+    rows = (NewsRelease.objects.filter(company_id=company_id, release_date__gte=since,
+                                       release_date__lte=today + timedelta(days=1))
             .filter(Q(release_type='management') | Q(title__iregex=CHANGE_STEMS_SQL))
             .only('id', 'title', 'release_type', 'release_type_source', 'release_date', 'url')
             .order_by('-release_date', '-id')[:300])

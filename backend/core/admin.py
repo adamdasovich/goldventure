@@ -872,13 +872,24 @@ class CompanyPersonAdmin(admin.ModelAdmin):
                       'biography', 'photo_url', 'linkedin_url'}
 
     def save_model(self, request, obj, form, change):
-        if change and self.LOCKING_FIELDS & set(form.changed_data) and 'admin_locked' not in form.changed_data:
+        from django.utils import timezone
+
+        from core.management_extraction import name_key
+        if not change:
+            # A person the extractor missed, added by hand: shown at once
+            # (displayed() needs last_seen_at) and kept by every read.
+            obj.admin_locked = True
+            obj.read_name_key = obj.read_name_key or name_key(obj.full_name)
+        elif self.LOCKING_FIELDS & set(form.changed_data) and 'admin_locked' not in form.changed_data:
             obj.admin_locked = True
         if change and 'full_name' in form.changed_data and not obj.read_name_key:
             # Reads match the row by the name as the site spells it: keep the
             # one before this correction.
-            from core.management_extraction import name_key
             obj.read_name_key = name_key(form.initial.get('full_name') or '')
+        if obj.admin_locked and obj.is_current and obj.last_seen_at is None:
+            # An admin showing a row the extractor never verified (added here,
+            # or an onboarding row ticked current).
+            obj.last_seen_at = timezone.now()
         super().save_model(request, obj, form, change)
 
 

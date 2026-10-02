@@ -382,7 +382,9 @@ is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   person; the keyword fallback types market-maker and director's-interest
   notices `management`); a hit is read that night, then every 2 days for 14
   days until the page shows the change. Same test feeds the tab's "Recent
-  management news". Onboarding queues `scrape_company_management_task` +60 s.
+  management news". Onboarding queues `scrape_company_management_task` +60 s
+  on the `scrape` queue. One run at a time (`mgmt-run-lock`); a held change is
+  confirmed only by a read at least 12 h after the one that saw it.
 - `ManagementScrapeState.enabled` is the admin's switch (no read writes it);
   `status` is the last read's outcome. Reads take a per-company cache lock.
 - `manage.py scrape_management --status | --company X [--preview | --apply]

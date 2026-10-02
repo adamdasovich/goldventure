@@ -662,9 +662,10 @@ def _save_scraped_company_data(data: dict, source_url: str, update_existing: boo
 
 
 def _queue_management_read(company):
-    """Read the team pages for the Management tab a minute from now, once the
-    onboarding crawl is out of the way. A broker hiccup must not fail an
-    onboarding: the nightly run picks up any company never checked."""
+    """Read the team pages for the Management tab a minute from now, on the
+    `scrape` worker (its own browser, away from the onboarding's news crawl
+    on `interactive`). A broker hiccup must not fail an onboarding: the
+    nightly run picks up any company never checked."""
     if not company or not company.website:
         return
     try:
@@ -773,8 +774,13 @@ def _save_people(company, people_data: list):
     """
     from core.management_extraction import clean_name, name_key
     from core.models import CompanyPerson
-    verified = {name_key(n) for n in CompanyPerson.objects.filter(
-        company=company, last_seen_at__isnull=False).values_list('full_name', flat=True)}
+    verified = set()
+    for full_name, read_key in CompanyPerson.objects.filter(
+            company=company, last_seen_at__isnull=False).values_list('full_name', 'read_name_key'):
+        # The site's spelling, which an admin's correction of full_name keeps.
+        verified.add(name_key(full_name))
+        if read_key:
+            verified.add(read_key)
     for i, person in enumerate(people_data):
         if name_key(clean_name(person.get('full_name', ''))) in verified:
             continue
@@ -785,9 +791,9 @@ def _save_people(company, people_data: list):
                 'role_type': person.get('role_type', 'executive'),
                 'title': person.get('title', '')[:200],
                 'biography': person.get('biography', ''),
-                'photo_url': person.get('photo_url', '')[:200],
-                'linkedin_url': person.get('linkedin_url', '')[:200],
-                'source_url': person.get('source_url', '')[:200],
+                'photo_url': person.get('photo_url', '')[:1000],
+                'linkedin_url': person.get('linkedin_url', '')[:500],
+                'source_url': person.get('source_url', '')[:1000],
                 'extracted_at': timezone.now(),
                 'display_order': i,
             }

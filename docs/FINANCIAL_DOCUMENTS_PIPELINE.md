@@ -385,8 +385,10 @@ gives nothing).
 Which rows a reader sees is `FinancialDocument.public_filings()`: everything
 but `rejected`, and `archived` only when the reason still describes a real
 filing (`PUBLIC_ARCHIVE_PREFIXES`: older than the backfill window, a
-catalogue-only kind such as the AIF, or a download URL too long for a GPU job)
-**and** the row scores at the queue threshold and is not a French copy.
+catalogue-only kind such as the AIF, a download URL too long for a GPU job, or
+a host that blocks only this server at its edge, GR Silver and Fortuna, whose
+PDFs readers open) **and** the row scores at the queue threshold and is not a
+French copy.
 A `failed` row is listed (most failures are the GPU droplet's: an edge 403, a
 429, a reset) unless its download error says the link itself is dead for a
 reader too: a 404 / 410, or a certificate for the wrong host, expired or
@@ -402,8 +404,9 @@ MD&A share one even if only one is dated or its quarter is unresolved; a
 year-end change keeps two "Q3 2025"s apart), labelled with the most specific
 label among them, and sorted newest first by fiscal year, quarter, period end.
 
-Prospector feature, free while `BETA_FREE_ACCESS` is on. **Only the
-balance-sheet figures are gated**; every filing keeps its link at every tier
+Prospector feature, free for signed-in users while `BETA_FREE_ACCESS` is on
+(anonymous visitors still get the teaser). **Only the balance-sheet figures
+are gated**; every filing keeps its link at every tier
 (they are the company's own public PDFs, and the AllowAny
 `/api/financial-documents/` above lists them anyway).
 

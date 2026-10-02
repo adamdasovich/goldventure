@@ -116,6 +116,14 @@ _TEAM_LABEL_WORDS = frozenset((
     'equipe equipes direction dirigeants conseil administration administrateurs gestion haute '
     'comite gouvernance d de la le du des l les notre nos et'
 ).split())
+# A site section's label, not a release's: an About-style page often holds
+# the team, so a news scrape that stored '/about-us/' as a release must not
+# exclude it (release_keys).
+_ABOUT_LABEL_WORDS = frozenset((
+    'about us who we are company corporate profile overview our the and a information history '
+    'mission vision values governance home index propos qui sommes nous entreprise societe '
+    'corporatif en fr'
+).split())
 # A label that short passes on a team word alone ("/xyz-leadership/").
 _SHORT_LABEL_WORDS = 3
 # An about link is a stepping stone (read only when no team page turned up),
@@ -199,6 +207,8 @@ class TeamPages:
     refused_keys: Set[str] = field(default_factory=set)
     # The caller's deadline passed before the read finished.
     out_of_time: bool = False
+    # Team pages that loaded but did not fit in MAX_TOTAL_CHARS.
+    overflow: List[RenderedPage] = field(default_factory=list)
 
 
 @dataclass
@@ -558,9 +568,10 @@ def loose_key(url_or_key: str) -> str:
 def release_keys(urls: Iterable[str], website: str) -> Set[str]:
     """loose_keys of a company's own news releases, which are never its team
     page. Left out, because they are not releases: a stored "release" whose
-    path is nothing but a team label ('/management/': a nav link some news
-    scrape took for one), the website itself (with its path: '/en/'), a bare
-    domain, and a WordPress page by id ('?page_id=12'; posts are '?p=')."""
+    path is nothing but a team or About-style label ('/management/',
+    '/about-us/': nav links some news scrape took for one), the website
+    itself (with its path: '/en/'), a bare domain, and a WordPress page by id
+    ('?page_id=12'; posts are '?p=')."""
     website = website or ''
     base = website if website.startswith(('http://', 'https://')) else 'https://' + website
     home = loose_key(page_key(base))
@@ -572,7 +583,7 @@ def release_keys(urls: Iterable[str], website: str) -> Set[str]:
             continue
         parsed = urlparse(full)
         words = _label_words(_last_segment(parsed.path))
-        if words and all(w in _TEAM_LABEL_WORDS for w in words):
+        if words and all(w in _TEAM_LABEL_WORDS or w in _ABOUT_LABEL_WORDS for w in words):
             continue
         if not words and (not parsed.query or parsed.query.lower().startswith('page_id=')):
             continue
@@ -800,15 +811,19 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
 
 
 def _within_budget(result: TeamPages) -> TeamPages:
-    """Keep pages in order until MAX_TOTAL_CHARS of text."""
+    """Send pages, in order, that fit in MAX_TOTAL_CHARS; the rest go to
+    `overflow`: loaded team pages Claude is not sent, whose people are still
+    listed (refresh_company checks names against their text)."""
     total = 0
-    kept = []
+    kept, overflow = [], []
     for page in result.pages:
         if total + len(page.text) > MAX_TOTAL_CHARS:
-            break
+            overflow.append(page)
+            continue
         total += len(page.text)
         kept.append(page)
     result.pages = kept
+    result.overflow = overflow
     return result
 
 

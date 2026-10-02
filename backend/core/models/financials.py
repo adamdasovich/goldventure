@@ -164,10 +164,12 @@ class FinancialDocument(models.Model):
 
     # Archive reasons that still describe a real filing: one older than the
     # backfill window, a kind that is catalogued but never queued (the AIF),
-    # or a download URL too long for a GPU job. The other reasons — the
-    # parser reads it as a non-filing, a French twin, the same PDF at a second
-    # address, an edge-blocked host — are rows a reader should not see.
-    PUBLIC_ARCHIVE_PREFIXES = ('period ended before the', 'kind is catalogued only', 'URL exceeds the')
+    # a download URL too long for a GPU job, or a host that blocks only this
+    # server at its edge (GR Silver, Fortuna: readers open the PDFs). The
+    # other reasons — the parser reads it as a non-filing, a French twin, the
+    # same PDF at a second address — are rows a reader should not see.
+    PUBLIC_ARCHIVE_PREFIXES = ('period ended before the', 'kind is catalogued only', 'URL exceeds the',
+                               'host blocks the server at the edge')
     # archive_reason() returns the first rule that matches, and the period
     # rule runs before the score rule, so an old row reads 'period ended
     # before...' whatever it scored; and cleanups re-archive only rows still

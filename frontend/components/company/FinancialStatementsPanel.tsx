@@ -12,11 +12,10 @@
  * balance-sheet figures are withheld.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
-import { useAuth } from "@/contexts/AuthContext";
+import { useCompanyTab } from "@/hooks/useCompanyTab";
 import {
-  fetchTabJson,
   formatDate,
   formatMoney,
   moneyPrefix,
@@ -86,19 +85,21 @@ function groupFilings(filings: FinancialFiling[]): YearGroup[] {
   for (const f of filings) {
     const year =
       f.fiscal_year ?? (f.period_end ? Number(f.period_end.slice(0, 4)) : null);
-    const yearKey = year ? String(year) : "undated";
-    let group = byYear.get(yearKey);
-    if (!group) {
-      group = {
-        key: yearKey,
-        label: yearKey === "undated" ? "Undated" : `Fiscal ${yearKey}`,
-        periods: [],
-      };
-      byYear.set(yearKey, group);
-      years.push(group);
-    }
     let row = rows.get(f.period_key);
     if (!row) {
+      // A row sits under the year of its first filing; a later filing of
+      // the same period joins it there, whatever year it would derive.
+      const yearKey = year ? String(year) : "undated";
+      let group = byYear.get(yearKey);
+      if (!group) {
+        group = {
+          key: yearKey,
+          label: yearKey === "undated" ? "Undated" : `Fiscal ${yearKey}`,
+          periods: [],
+        };
+        byYear.set(yearKey, group);
+        years.push(group);
+      }
       row = { key: f.period_key, label: f.period_name, sub: "", docs: [] };
       rows.set(f.period_key, row);
       group.periods.push(row);
@@ -124,43 +125,11 @@ export default function FinancialStatementsPanel({
   companyId,
   companyName,
 }: Props) {
-  // Keyed on being signed in, not on the token, which AuthContext replaces
-  // every 50 minutes without changing what the user may see.
-  const { isLoading: authLoading, accessToken } = useAuth();
-  const signedIn = Boolean(accessToken);
-  const [data, setData] = useState<CompanyFinancialStatements | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, loading, error } = useCompanyTab<CompanyFinancialStatements>(
+    `/companies/${companyId}/financial-statements/`,
+    "Financial statements could not be loaded right now.",
+  );
   const [showAll, setShowAll] = useState(false);
-  const hasData = useRef(false);
-
-  useEffect(() => {
-    if (authLoading) return;
-    const controller = new AbortController();
-    (async () => {
-      // A refetch (sign-in) keeps the list on screen until the new one lands.
-      if (!hasData.current) setLoading(true);
-      setError(null);
-      try {
-        const payload = await fetchTabJson<CompanyFinancialStatements>(
-          `/companies/${companyId}/financial-statements/`,
-          controller.signal,
-        );
-        if (!controller.signal.aborted) {
-          hasData.current = true;
-          setData(payload);
-        }
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") return;
-        hasData.current = false;
-        setData(null);
-        setError("Financial statements could not be loaded right now.");
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    })();
-    return () => controller.abort();
-  }, [companyId, signedIn, authLoading]);
 
   const years = useMemo(() => groupFilings(data?.filings ?? []), [data]);
   const visibleYears = showAll ? years : years.slice(0, OPEN_YEARS);

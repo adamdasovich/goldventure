@@ -597,6 +597,10 @@ CELERY_TASK_ROUTES = {
     # Management tab (core/tasks_management.py): a crawl4ai browser crawl of
     # each company's team pages plus one Claude call when they changed.
     'core.tasks_management.refresh_management_task':           {'queue': 'scrape'},
+    # The one-company read onboarding queues a minute after the save: nobody
+    # waits on it, and on `interactive` its browser shared the 900M cgroup
+    # with the onboarding's own news crawl.
+    'core.tasks_management.scrape_company_management_task':    {'queue': 'scrape'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from
@@ -604,8 +608,6 @@ CELERY_TASK_ROUTES = {
     'core.tasks.scrape_and_save_company_task':          {'queue': 'interactive'},
     'core.tasks.scrape_company_website_task':           {'queue': 'interactive'},
     'core.tasks.scrape_company_news_task':              {'queue': 'interactive'},
-    # Queued by onboarding a minute after the company is saved.
-    'core.tasks_management.scrape_company_management_task':    {'queue': 'interactive'},
 }
 
 # Celery Beat Schedule - Periodic Tasks

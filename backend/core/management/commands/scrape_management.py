@@ -77,12 +77,20 @@ class Command(BaseCommand):
 
         mode = 'apply' if opts['apply'] else 'preview' if opts['preview'] else 'dry run'
         totals = {'calls': 0, 'in': 0, 'out': 0, 'cost': 0.0, 'people': 0}
+        # A bulk write is a run: not alongside the nightly one, which would
+        # read the same due companies.
+        from django.core.cache import cache
+
+        from core.tasks_management import RUN_LOCK, RUN_SOFT_LIMIT_S
+        locked = mode == 'apply' and (opts['due'] or opts['all'])
+        if locked and not cache.add(RUN_LOCK, 'command', RUN_SOFT_LIMIT_S + 300):
+            raise CommandError('A management run is in progress; try again when it ends')
         # One browser for several companies, as the nightly run does.
         crawler = None
-        if len(companies) > 1:
-            from mcp_servers.management_scraper import SharedCrawler
-            crawler = SharedCrawler()
         try:
+            if len(companies) > 1:
+                from mcp_servers.management_scraper import SharedCrawler
+                crawler = SharedCrawler()
             for company in companies:
                 try:
                     result = refresh_company(company, force=opts['force'], dry_run=mode == 'dry run',
@@ -100,6 +108,8 @@ class Command(BaseCommand):
         finally:
             if crawler is not None:
                 crawler.close()
+            if locked:
+                cache.delete(RUN_LOCK)
 
         self.stdout.write('')
         what = 'estimated Claude call(s)' if mode == 'dry run' else 'Claude call(s)'

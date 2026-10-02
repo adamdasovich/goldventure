@@ -635,12 +635,14 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
     return stats
 
 
-def mark_seen(company, pages_read, seen_at=None) -> Dict:
+def mark_seen(company, pages_read, seen_at=None, listed=None) -> Dict:
     """
     The pages read are unchanged since the last answer: everyone shown from
     them is still listed. Someone shown from a page no longer read was missing
     from that answer too, so once no read has seen them for STALE_DAYS they
-    are retired. Returns counts: seen, retired.
+    are retired. listed: page_key -> folded text of loaded team pages Claude
+    was not sent (over the size budget): someone from one of those is seen
+    when their name is on it. Returns counts: seen, retired.
     """
     from mcp_servers.management_scraper import page_key
 
@@ -648,9 +650,15 @@ def mark_seen(company, pages_read, seen_at=None) -> Dict:
 
     seen_at = seen_at or timezone.now()
     stale_before = seen_at - timedelta(days=STALE_DAYS)
+    listed = listed or {}
     seen, stale = [], []
-    for row in CompanyPerson.displayed(company.id).only('id', 'source_url', 'last_seen_at', 'admin_locked'):
-        if page_key(row.source_url) in pages_read:
+    for row in CompanyPerson.displayed(company.id).only('id', 'full_name', 'read_name_key', 'source_url',
+                                                         'last_seen_at', 'admin_locked'):
+        page = page_key(row.source_url)
+        text = listed.get(page)
+        if page in pages_read and text is None:
+            seen.append(row.pk)
+        elif text and (_on_page(row.full_name, text) or (row.read_name_key and row.read_name_key in text)):
             seen.append(row.pk)
         elif row.last_seen_at < stale_before and not row.admin_locked:
             stale.append(row.pk)

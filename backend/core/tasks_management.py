@@ -93,6 +93,12 @@ RUN_STOP_MARGIN_S = 420
 WORK_STOP_MARGIN_S = 300
 # A Claude attempt must end this long before the soft limit.
 CALL_END_MARGIN_S = 20
+# The confirming read of a team change must come at least this long after
+# the read that first saw it: a second look minutes later (an overlapping
+# run, a re-onboard) is the same look.
+MIN_CONFIRM_GAP = timedelta(hours=12)
+# One nightly run (or bulk command) at a time.
+RUN_LOCK = 'mgmt-run-lock'
 
 # ---------------------------------------------------------------------------
 # News matcher
@@ -286,7 +292,10 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
     now = now or timezone.now()
     since = timezone.localdate(now) - timedelta(days=cfg['NEWS_LOOKBACK_DAYS'])
     rows = (NewsRelease.objects
-            .filter(release_date__gte=since, company__in=eligible_companies())
+            # Not after tomorrow: a release date parsed into the future would hold
+            # the watch open and outrank every real later release.
+            .filter(release_date__gte=since, release_date__lte=timezone.localdate(now) + timedelta(days=1),
+                    company__in=eligible_companies())
             .filter(Q(release_type='management') | Q(title__iregex=CHANGE_STEMS_SQL))
             .only('id', 'company_id', 'title', 'release_type', 'release_type_source', 'release_date')
             .order_by('company_id', '-release_date', '-id'))
@@ -422,6 +431,29 @@ def _next_failure(base, cfg, state, failures: int):
     return _next_visit(base, cfg, state, backoff[min(max(failures, 1), len(backoff)) - 1])
 
 
+def _confirmable(pending: Dict, now):
+    """(the pending change to confirm, or None while it is younger than
+    MIN_CONFIRM_GAP; the time it was first seen, when it is that young)."""
+    since = pending.get('since') if pending else None
+    if since:
+        try:
+            first_seen = datetime.fromisoformat(since)
+        except (TypeError, ValueError):
+            first_seen = None
+        if first_seen and now - first_seen < MIN_CONFIRM_GAP:
+            return None, first_seen
+    return pending, None
+
+
+def _stamped(change: Dict, now, first_seen=None) -> Dict:
+    """A pending change as stored: its name keys, and when it was first seen
+    (kept across reads too soon to confirm it)."""
+    change = {'add': list(change.get('add') or []), 'remove': list(change.get('remove') or [])}
+    if change['add'] or change['remove']:
+        change['since'] = (first_seen or now).isoformat()
+    return change
+
+
 def _release_urls(company) -> List[str]:
     from .models import CompanyNews, NewsRelease
     urls = list(NewsRelease.objects.filter(company=company).exclude(url='').values_list('url', flat=True))
@@ -544,35 +576,52 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                           _next_visit(base, cfg, state, cfg['PARTIAL_RECHECK_DAYS']))
 
         pending = state.pending_change or {}
+        # The previous read's change counts as seen once only if it is old
+        # enough: a read soon after (an overlapping run, a re-onboard, the
+        # command) is the same look, and confirms nothing.
+        to_confirm, first_seen = _confirmable(pending, now)
         if not crawl.pages:
-            leaving = ''
             if writes and crawl.refused_keys:
                 # People an earlier read took from a release stored as a team
                 # page: gone from it, by the same two-read rule, even though
                 # no team page turned up tonight.
-                saved = apply_people(company, [], now, pages_read=crawl.refused_keys, pending=pending)
-                state.pending_change = {'add': list(pending.get('add') or []),
-                                        'remove': saved['pending']['remove']}
+                saved = apply_people(company, [], now, pages_read=crawl.refused_keys, pending=to_confirm)
+                state.pending_change = _stamped({'add': list(pending.get('add') or []),
+                                                 'remove': saved['pending']['remove']}, now, first_seen)
                 state.people_found = CompanyPerson.displayed(company.id).count()
-                leaving = (f"; from dropped release page(s): {saved['retired']} left, "
-                           f"{len(saved['pending']['remove'])} to confirm")
-            return finish('no_page', f'no team page in {crawl.pages_fetched} page(s){leaving}',
+                leaving = (f"no team page in {crawl.pages_fetched} page(s); from dropped release page(s): "
+                           f"{saved['retired']} left, {len(saved['pending']['remove'])} to confirm")
+                if saved['pending']['remove']:
+                    return finish('held', leaving, _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
+                return finish('no_page', leaving, _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
+            return finish('no_page', f'no team page in {crawl.pages_fetched} page(s)',
                           _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
 
         pages_read = set().union(*(_keys_of(p) for p in crawl.pages))
+        # Team pages that loaded but did not fit the size budget: their text,
+        # to tell who is still listed on them.
+        listed = {key: _fold(f'{p.text}\n{p.cut_text}') for p in crawl.overflow for key in _keys_of(p)}
+        team_urls = [p.url for p in crawl.pages + crawl.overflow]
         digest = content_hash(crawl.pages, salt=EXTRACTION_VERSION)
         # What Claude answered for exactly this text last time, if anything;
         # a read that failed to load in between does not erase it.
         settled = state.content_outcome if not force and digest == state.content_hash else ''
-        confirming = bool(pending.get('add') or pending.get('remove'))
+        has_change = bool(pending.get('add') or pending.get('remove'))
+        # A pending change gets its confirming call unless it was first seen
+        # too recently; the same text would only see it again.
+        confirming = has_change and to_confirm is not None
         if settled == 'ok' and not confirming:
             retired = 0
             if writes:
-                retired = mark_seen(company, pages_read, now)['retired']
-                state.team_urls = [p.url for p in crawl.pages]
+                retired = mark_seen(company, pages_read, now, listed=listed)['retired']
+                state.team_urls = team_urls
                 state.team_urls_website = company.website
                 state.people_found = CompanyPerson.displayed(company.id).count()
             gone = f', {retired} unseen for {STALE_DAYS} days retired' if retired else ''
+            if has_change:
+                return finish('held', f'unchanged; {state.people_found} people{gone}; the change seen '
+                                      f'{first_seen:%Y-%m-%d %H:%M} UTC awaits its confirming read',
+                              _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
             return finish('ok', f'unchanged; {state.people_found} people{gone}', _next_ok(base, cfg, state))
         if settled == 'no_people':
             return finish('no_people', 'unchanged; nobody read',
@@ -620,7 +669,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         state.input_tokens = usage['input_tokens']
         state.output_tokens = usage['output_tokens']
         state.last_extracted_at = now
-        state.team_urls = [p.url for p in crawl.pages]
+        state.team_urls = team_urls
         state.team_urls_website = company.website
         state.content_hash = digest
 
@@ -639,18 +688,20 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             out['save'] = {'pending_before': pending}
             return finish('ok', f'{len(people)} people (preview)', None)
 
-        beyond_cut = {}
+        # Text Claude was not sent: past a page's cut, or a whole page over
+        # the size budget. Someone named there is still listed.
+        beyond_cut = dict(listed)
         for p in crawl.pages:
             if p.cut_text:
                 for key in _keys_of(p):
                     beyond_cut[key] = _fold(p.cut_text)
         # A release dropped from the team pages counts as read for who is
         # gone (nobody is listed there any more), never for who is seen.
-        saved = apply_people(company, people, now, pages_read=pages_read | crawl.refused_keys,
-                             pending=pending, beyond_cut=beyond_cut)
+        saved = apply_people(company, people, now, pending=to_confirm, beyond_cut=beyond_cut,
+                             pages_read=pages_read | set(listed) | crawl.refused_keys)
         out['save'] = saved
         state.content_outcome = 'ok'
-        state.pending_change = saved['pending']
+        state.pending_change = _stamped(saved['pending'], now, first_seen)
         state.people_found = CompanyPerson.displayed(company.id).count()
         if state.watch_until and not saved['first_read'] and (saved['created'] or saved['retired']):
             # Someone joined or left against a team already on record: the
@@ -676,14 +727,39 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
 @shared_task(bind=True, time_limit=5400, soft_time_limit=RUN_SOFT_LIMIT_S, on_failure=log_task_failure)
 def refresh_management_task(self):
     """Nightly: read the team pages of the companies due a check."""
-    from mcp_servers.management_scraper import SharedCrawler
-
-    from .resource_guard import RunMeter, wait_for_headroom
-
     cfg = pipeline_config()
     if not cfg['ENABLED']:
         logger.info("[MGMT] Disabled by MANAGEMENT_PIPELINE['ENABLED']; nothing to do")
         return {'status': 'disabled'}
+    # One run at a time: a second one (a redelivered task, the bulk command)
+    # would read the same due companies again.
+    if not cache.add(RUN_LOCK, 'nightly', RUN_SOFT_LIMIT_S + 300):
+        logger.warning("[MGMT] Another management run is in progress; nothing to do")
+        return {'status': 'already running'}
+    try:
+        return _run_due(cfg)
+    finally:
+        cache.delete(RUN_LOCK)
+
+
+def record_error(company, now, cfg, error) -> None:
+    """A read that raised: a failure like any other (status, count, backoff),
+    not a retry every night that the status never shows."""
+    from .models import ManagementScrapeState
+    state = ManagementScrapeState.objects.filter(company=company).first()
+    if state is None:
+        return
+    failures = state.consecutive_failures + 1
+    next_at = _next_failure(now, cfg, state, failures)
+    ManagementScrapeState.objects.filter(pk=state.pk).update(
+        status='failed', consecutive_failures=failures, next_crawl_at=next_at,
+        watch_until=state.watch_until, last_result=f'error: {str(error)[:250]}')
+
+
+def _run_due(cfg) -> Dict:
+    from mcp_servers.management_scraper import SharedCrawler
+
+    from .resource_guard import RunMeter, wait_for_headroom
 
     started = time.monotonic()
     deadline = started + RUN_SOFT_LIMIT_S - WORK_STOP_MARGIN_S
@@ -719,9 +795,7 @@ def refresh_management_task(self):
             except Exception as e:
                 stats['errors'] += 1
                 logger.exception(f"[MGMT] {company.name} failed: {e}")
-                from .models import ManagementScrapeState
-                ManagementScrapeState.objects.filter(company=company).update(
-                    next_crawl_at=night_after(now, 1), last_result=f'error: {str(e)[:250]}')
+                record_error(company, now, cfg, e)
                 continue
             outcome = result['outcome']
             if outcome == 'ok' and result.get('usage') is None:

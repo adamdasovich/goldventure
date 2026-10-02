@@ -30,8 +30,8 @@ last_seen_at IS NOT NULL`.
 ## 2. Data flow
 
 ```
-nightly 1:30 AM ET (scrape queue)                  onboarding (+60 s, interactive)
-  refresh_management_task                            scrape_company_management_task
+nightly 1:30 AM ET (scrape queue)                  onboarding (+60 s, scrape queue)
+  refresh_management_task (one run at a time)        scrape_company_management_task
     plan_run: sweep_management_news (§2a)                     |
               + select_companies (news triggers first)        |
     one shared Chromium for the run                           |
@@ -88,6 +88,8 @@ release_type, release_type_source)`:
   (plain stems; PostgreSQL reads `\b` as a backspace); a test checks it covers
   every fixture.
 
+Releases dated after tomorrow are ignored: a date parsed into the future
+would hold a watch open for months and outrank every real later release.
 A company whose newest match is newer than `trigger_release` gets
 `next_crawl_at = now` and `watch_until = release date + 14 days`; it is read
 first that night. While watched, **every** outcome (a team read, nobody read,
@@ -189,7 +191,9 @@ call: `ok` confirms the people on the pages read (`mark_seen`), `no_people`
 stays as it is, `repeatable` stays failed. Because the outcome has its own
 column, a night the site did not load (`unreachable`, `no_page`, `partial`)
 does not erase it, and the next good read of the same text is free. A pending
-change always gets a call (that read is the confirmation).
+change gets a call even on unchanged text when the last answer was a team
+(that read is the confirmation), once it is 12 hours old; a page that now
+names nobody, or fails the same way, leaves it pending.
 
 ### Extraction (`call_claude`)
 
@@ -237,15 +241,23 @@ longer board or technical-page title (else the longer), the longer bio wins.
   director once, a partial render, or a site that suddenly serves another
   company's team then costs one more look instead of a wrong tab; a real change
   shows a couple of days after the site has it, for one extra call (~$0.03). A
-  first read (nobody shown yet) applies at once.
+  first read (nobody shown yet) applies at once. The confirming read must come
+  at least 12 hours after the read that first saw the change
+  (`pending_change.since`, `MIN_CONFIRM_GAP`): a read sooner (an overlapping
+  run, a re-onboard, the command) is the same look and confirms nothing.
 - An unchanged read (`mark_seen`) confirms only the people whose page it read.
   Someone whose page is no longer read ages, and is retired at `STALE_DAYS`
   (the last answer for that unchanged text lacked them too).
+- **Pages over the size budget.** Team pages that loaded but do not fit in the
+  120,000 characters Claude is sent (`TeamPages.overflow`) stay in `team_urls`,
+  and their text decides who on them is still listed: such a person is never
+  counted gone, and an unchanged read stamps them seen.
 - **Admin edits stick.** Editing a person's name, title, bio, photo, group or
   visibility in admin sets `admin_locked`: reads then only confirm the row,
   never retire it, and a hidden one stays hidden. A rename keeps the site's
   spelling in `read_name_key`, so the next read still matches the row.
-  Clear `admin_locked` to hand it back.
+  A person added in admin is shown at once (`last_seen_at` set, locked).
+  Clear `admin_locked` to hand a row back.
 - Legacy rows not matched are always retired (they were never shown).
 
 ## 3. Schema
@@ -263,18 +275,18 @@ longer board or technical-page title (else the longer), the longer bio wins.
 
 ### `management_scrape_states` (`ManagementScrapeState`), one per company
 
-| Field                                    | Meaning                                                                                                  |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `enabled` (0100)                         | **Admin's switch.** Off: never read by anything. No read writes it.                                      |
-| `status`                                 | Last read's outcome: `pending`, `ok`, `held`, `partial`, `no_page`, `no_people`, `unreachable`, `failed` |
-| `team_url_override`                      | Admin-set page read instead of discovering one                                                           |
-| `team_urls`, `team_urls_website` (0101)  | Pages the last read used, tried first next time; the website they were found from                        |
-| `content_hash`, `content_outcome` (0101) | Letters-only digest of the text last read to a settled answer, and that answer                           |
-| `pending_change` (0101)                  | `{"add": [...], "remove": [...]}`: name keys awaiting the confirming read (`held`)                       |
-| `next_crawl_at`                          | When the nightly run picks it up; NULL = due. "Read on the next run" sets a date a century back          |
-| `trigger_release`, `watch_until` (0099)  | News trigger (§2a)                                                                                       |
-| `last_result`, `consecutive_failures`    | What happened; failure backoff                                                                           |
-| `model`, `input_tokens`, `output_tokens` | The last Claude call                                                                                     |
+| Field                                    | Meaning                                                                                                   |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `enabled` (0100)                         | **Admin's switch.** Off: never read by anything. No read writes it.                                       |
+| `status`                                 | Last read's outcome: `pending`, `ok`, `held`, `partial`, `no_page`, `no_people`, `unreachable`, `failed`  |
+| `team_url_override`                      | Admin-set page read instead of discovering one                                                            |
+| `team_urls`, `team_urls_website` (0101)  | Pages the last read used, tried first next time; the website they were found from                         |
+| `content_hash`, `content_outcome` (0101) | Letters-only digest of the text last read to a settled answer, and that answer                            |
+| `pending_change` (0101)                  | `{"add": [...], "remove": [...], "since": "<ISO time>"}`: name keys awaiting the confirming read (`held`) |
+| `next_crawl_at`                          | When the nightly run picks it up; NULL = due. "Read on the next run" sets a date a century back           |
+| `trigger_release`, `watch_until` (0099)  | News trigger (§2a)                                                                                        |
+| `last_result`, `consecutive_failures`    | What happened; failure backoff                                                                            |
+| `model`, `input_tokens`, `output_tokens` | The last Claude call                                                                                      |
 
 Writers: a read saves only `READ_FIELDS` (never `enabled`, the override,
 notes or `trigger_release`). If the sweep set a new trigger while it ran, the
@@ -299,15 +311,15 @@ run two nights later whatever minute the read took, however late the run
 started, and across a DST change (a UTC "+48 h" set by an EST run was missed by
 the EDT run two nights later).
 
-| Outcome                                   | Next visit                                                     |
-| ----------------------------------------- | -------------------------------------------------------------- |
-| team read, or unchanged                   | 30 days + 0-6 days jitter                                      |
-| a change to confirm (`held`)              | 2 days                                                         |
-| a known page did not load (`partial`)     | 1 day, also when none did; then the next read takes what loads |
-| nobody read, people shown, first time     | 2 days; then 30 (free while unchanged)                         |
-| no team page / nobody, nobody shown       | 30 days                                                        |
-| unreachable / API error / repeatable fail | 1, 3, 7, 14, 30 days                                           |
-| any of the above while watched after news | no later than 2 days                                           |
+| Outcome                                                        | Next visit                                                     |
+| -------------------------------------------------------------- | -------------------------------------------------------------- |
+| team read, or unchanged                                        | 30 days + 0-6 days jitter                                      |
+| a change to confirm (`held`)                                   | 2 days                                                         |
+| a known page did not load (`partial`)                          | 1 day, also when none did; then the next read takes what loads |
+| nobody read, people shown, first time                          | 2 days; then 30 (free while unchanged)                         |
+| no team page / nobody, nobody shown                            | 30 days                                                        |
+| unreachable / API error / repeatable fail / a read that raised | 1, 3, 7, 14, 30 days (status `failed` for a raise)             |
+| any of the above while watched after news                      | no later than 2 days                                           |
 
 Eligible companies: active, not deleted, **approved**, with a website (the
 companies the profile shows). The nightly run starts no company within 7
@@ -317,8 +329,10 @@ swallowed. A Claude attempt is given only the time left before 20 s short of
 the soft limit (up to 240 s), and none starts with under 60 s, so a billed
 answer is never lost to the limit. A read cut short either way writes
 nothing (`deferred`) and stays due. Before each company the run waits for
-memory/load headroom
-(`core/resource_guard.py`); what it leaves stays due.
+memory/load headroom (`core/resource_guard.py`); what it leaves stays due.
+One run at a time: the nightly task and `scrape_management --due/--all
+--apply` share a cache lock (`mgmt-run-lock`), so two never read the same due
+companies.
 
 One Chromium serves the whole run (`SharedCrawler`). It is replaced before a
 company once it is 5 minutes old, because `core.tasks.cleanup_browser_processes_task`
@@ -356,6 +370,7 @@ for the 7 AM news crawl's load).
   ],
   "last_checked": "2026-10-01T05:31:00Z",
   "last_checked_date": "2026-10-01",
+  "change_pending": false,
   "source_urls": ["https://.../about-us/management/"],
   "recent_changes": [
     {
@@ -374,19 +389,26 @@ for the 7 AM news crawl's load).
   when the cards were last **confirmed**. A failed or empty read confirms
   nothing. `last_checked_date` is its Eastern date, which the panel compares
   with release dates (also Eastern) for the "may not show this change yet" note.
+- `change_pending`: a read saw someone join or leave and the next read
+  confirms it. A held read stamps the people it matched, so `last_checked`
+  alone would hide the note just as the change reaches the site; the panel
+  shows it whenever this is true, with or without recent news.
 - **Gate:** Prospector, free for every signed-in user while `BETA_FREE_ACCESS`
-  is on. Below it everyone keeps name, title and group; past the first three,
-  credentials, bio, photo and LinkedIn are null.
-- `recent_changes`: up to three matches from 180 days, the French twin of an
-  English release within a day dropped; cached an hour per newest release.
+  is on; anonymous visitors still get the teaser. Below it everyone keeps
+  name, title and group; past the first three, credentials, bio, photo and
+  LinkedIn are null.
+- `recent_changes`: up to three matches from 180 days (none dated after
+  tomorrow), the French twin of an English release within a day dropped;
+  cached an hour per newest release.
 
 The company detail payload carries `has_management` (and
 `has_financial_filings`); false hides the tab. The panel shows Management,
 Board of Directors (every director, whatever their group; the board chair
 first, committee chairs not counted as chair; directors with a card elsewhere
-compact), Technical team and Advisors. It refetches only when the user signs
-in or out (not on AuthContext's 50-minute token refresh) and keeps its content
-on screen while it does.
+compact), Technical team and Advisors. Both panels fetch through
+`frontend/hooks/useCompanyTab.ts`: refetched only when the user signs in or
+out (not on AuthContext's 50-minute token refresh), keeping their content on
+screen while it does and when that refetch fails.
 
 ## 6. Operations
 
