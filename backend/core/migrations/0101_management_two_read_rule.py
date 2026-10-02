@@ -6,17 +6,17 @@ from django.db.models import OuterRef, Subquery
 
 def backfill(apps, schema_editor):
     """team_urls were found from the website the company has now (a later
-    change of website is what team_urls_website detects). content_outcome is
-    what status said when status alone carried it."""
+    change of website is what team_urls_website detects).
+
+    content_outcome is left empty: every content_hash stored so far predates
+    the extraction-version salt and the volatile-word filter, so no new digest
+    can equal one, and each company's next read makes one Claude call whatever
+    the outcome says. (Applied on prod 2026-10-01 with an outcome backfill
+    that was dead for that reason; removed 2026-10-02.)"""
     State = apps.get_model('core', 'ManagementScrapeState')
     Company = apps.get_model('core', 'Company')
     website = Company.objects.filter(pk=OuterRef('company_id')).values('website')[:1]
     State.objects.exclude(team_urls=[]).update(team_urls_website=Subquery(website))
-    with_hash = State.objects.exclude(content_hash='')
-    with_hash.filter(status__in=('ok', 'held')).update(content_outcome='ok')
-    with_hash.filter(status='no_people').update(content_outcome='no_people')
-    with_hash.filter(status='failed', last_result__startswith='extraction (repeatable): ').update(
-        content_outcome='repeatable')
 
 
 class Migration(migrations.Migration):

@@ -26,7 +26,8 @@ even if the text is unchanged, applies whatever part of it it shows again. A
 model that skips a director once, or a partial page load, then costs a
 second look instead of a retirement. Gone people are retired (is_current=
 False, never deleted: insider_conviction reads CompanyPerson for CEO / CFO
-names). An admin's edits to a person are kept: such a row is admin_locked.
+names). An admin's edits to a person are kept: such a row is admin_locked,
+and a read neither rewrites it nor retires it.
 """
 
 from __future__ import annotations
@@ -69,6 +70,10 @@ MAX_BIO_CHARS = 1500
 API_ATTEMPTS = 3
 API_RETRY_SLEEP_S = (4, 12)
 RETRYABLE_STATUS = (408, 409, 429)
+API_TIMEOUT_S = 240
+# The shortest attempt worth starting before a deadline; with less, a long
+# team page's answer would be cut off and billed for nothing.
+MIN_ATTEMPT_S = 60
 
 GROUP_TO_ROLE = {
     'management': 'executive',
@@ -120,12 +125,16 @@ OUTPUT_SCHEMA = {
 class ManagementExtractionError(Exception):
     """deterministic: the same pages would fail the same way (cut off, a
     decline, an unreadable answer), so the next visit need not ask again
-    unless the page text changed. usage: tokens billed for the failed call."""
+    unless the page text changed. usage: tokens billed for the failed call.
+    out_of_time: no attempt (or no further attempt) fits before the
+    caller's deadline; nothing was answered, and nothing should be recorded."""
 
-    def __init__(self, message: str, usage: Dict = None, deterministic: bool = False):
+    def __init__(self, message: str, usage: Dict = None, deterministic: bool = False,
+                 out_of_time: bool = False):
         super().__init__(message)
         self.usage = usage
         self.deterministic = deterministic
+        self.out_of_time = out_of_time
 
 
 # ---------------------------------------------------------------------------
@@ -168,8 +177,12 @@ def _retryable(exc) -> bool:
     return exc.status_code in RETRYABLE_STATUS or exc.status_code >= 500
 
 
-def call_claude(company_name: str, website: str, pages) -> Tuple[List[Dict], Dict]:
-    """Ask Claude for the people. Returns (raw people, usage)."""
+def call_claude(company_name: str, website: str, pages, deadline: float = None) -> Tuple[List[Dict], Dict]:
+    """Ask Claude for the people. Returns (raw people, usage).
+
+    deadline: a time.monotonic() by which every attempt must have ended (the
+    task's soft limit, less a margin). An attempt gets the time left, up to
+    API_TIMEOUT_S, and none starts with less than MIN_ATTEMPT_S."""
     import anthropic
     from .claude_validator import get_claude_client
 
@@ -183,6 +196,11 @@ def call_claude(company_name: str, website: str, pages) -> Tuple[List[Dict], Dic
 
     response = None
     for attempt in range(API_ATTEMPTS):
+        timeout = API_TIMEOUT_S
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout < MIN_ATTEMPT_S:
+                raise ManagementExtractionError('out of time for a Claude call', out_of_time=True)
         try:
             # The installed SDK predates output_config and fallbacks, so both
             # go through extra_body; the wire format is what the API documents.
@@ -199,7 +217,7 @@ def call_claude(company_name: str, website: str, pages) -> Tuple[List[Dict], Dic
                         'format': {'type': 'json_schema', 'schema': OUTPUT_SCHEMA},
                     },
                 },
-                timeout=240,
+                timeout=timeout,
             )
             break
         except anthropic.APIError as exc:
@@ -585,14 +603,20 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
             matched.add(row.pk)
             stats['created' if created or key in added else 'updated'] += 1
 
-        legacy = [r for r in existing if r.pk not in matched and r.is_current and r.last_seen_at is None]
+        # An admin's row keeps whatever visibility the admin gave it: no read
+        # retires it (clearing admin_locked hands it back).
+        legacy = [r for r in existing if r.pk not in matched and r.is_current and r.last_seen_at is None
+                  and not r.admin_locked]
         gone, past_cut = [], []
         for r in shown:
-            if row_key(r) in answer:
+            if row_key(r) in answer or r.admin_locked:
                 continue
             page = page_key(r.source_url)
             if pages_read is None or page in pages_read:
-                if beyond_cut and _on_page(r.full_name, beyond_cut.get(page, '')):
+                cut = beyond_cut.get(page, '') if beyond_cut else ''
+                # Past the cut as the site spells the name, not as an admin
+                # may have corrected it.
+                if cut and (_on_page(r.full_name, cut) or (r.read_name_key and r.read_name_key in cut)):
                     past_cut.append(r)
                 else:
                     gone.append(r)
@@ -625,10 +649,10 @@ def mark_seen(company, pages_read, seen_at=None) -> Dict:
     seen_at = seen_at or timezone.now()
     stale_before = seen_at - timedelta(days=STALE_DAYS)
     seen, stale = [], []
-    for row in CompanyPerson.displayed(company.id).only('id', 'source_url', 'last_seen_at'):
+    for row in CompanyPerson.displayed(company.id).only('id', 'source_url', 'last_seen_at', 'admin_locked'):
         if page_key(row.source_url) in pages_read:
             seen.append(row.pk)
-        elif row.last_seen_at < stale_before:
+        elif row.last_seen_at < stale_before and not row.admin_locked:
             stale.append(row.pk)
     if seen:
         CompanyPerson.objects.filter(pk__in=seen).update(last_seen_at=seen_at)

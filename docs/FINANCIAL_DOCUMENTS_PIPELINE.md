@@ -387,6 +387,11 @@ but `rejected`, and `archived` only when the reason still describes a real
 filing (`PUBLIC_ARCHIVE_PREFIXES`: older than the backfill window, a
 catalogue-only kind such as the AIF, or a download URL too long for a GPU job)
 **and** the row scores at the queue threshold and is not a French copy.
+A `failed` row is listed (most failures are the GPU droplet's: an edge 403, a
+429, a reset) unless its download error says the link itself is dead for a
+reader too: a 404 / 410, or a certificate for the wrong host, expired or
+self-signed (`_DEAD_LINK_SQL`; an incomplete chain, "unable to get local
+issuer certificate", opens fine in a browser and stays listed).
 `archive_reason()` returns the first rule that matches, so an old row reads
 'period ended before…' whatever it scored; the score bar keeps old non-filings
 out. The same queryset gives the company detail payload `has_financial_filings`;

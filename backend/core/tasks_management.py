@@ -91,6 +91,8 @@ RUN_STOP_MARGIN_S = 420
 # limit that lands inside a page load is swallowed by crawl4ai (it catches
 # Exception), and the read would run on into the hard limit's kill.
 WORK_STOP_MARGIN_S = 300
+# A Claude attempt must end this long before the soft limit.
+CALL_END_MARGIN_S = 20
 
 # ---------------------------------------------------------------------------
 # News matcher
@@ -110,6 +112,17 @@ _ROLE_ALT = (
     r"secr[ée]taire(?:\s+corporati(?:f|ve))?|directeur|directrice|administrat(?:eur|rice)s?|conseil"
 )
 _CHANGE_ROLE = re.compile(rf"\b(?:{_ROLE_ALT})\b", re.IGNORECASE)
+# The roles that are people (or a team of them), for "New ..." / "Interim
+# ...": "New Executive Offices", "New Board Lot Size" and "Interim
+# Management's Discussion" are not.
+_PERSON_ROLE_ALT = (
+    r"ceo|cfo|coo|cto|chief(?:\s+(?:executive|financial|operating|technical|geologist))?(?:\s+officer)?|"
+    r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|officers?|"
+    r"corporate\s+secretary|general\s+manager|treasurer|board\s+members?|"
+    r"(?:management|leadership|executive)\s+team|"
+    r"pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction(?:\s+financi[èe]re)?|"
+    r"chef\s+des\s+finances|chef\s+de\s+l['’]exploitation|directeur|directrice|administrat(?:eur|rice)s?"
+)
 # Unambiguous on their own: the role may come before ("President and CEO
 # Retiring", "CFO Departs") or after ("Appoints Jane Doe as CFO"), within a
 # few words. Stems, not a list of endings: é and s are word characters, so
@@ -129,23 +142,29 @@ _WEAK_ACTION = re.compile(
 # A weak action does not reach past these: "Welcomes Shareholders to Site
 # Visit with Management Team" is a visit.
 _WEAK_STOP = re.compile(r",|\s(?:with|at)\s", re.IGNORECASE)
-# ... and these only with the role as their object, a few plain words apart
-# at most: "Strengthens Board", "Adds Two Independent Directors", not
-# "Expands Exploration Team".
+# ... and these only with the role as their object, at most three words on:
+# "Strengthens Board", "Adds Seasoned Mining Executive", "Strengthens
+# Technical Team". Not when a word between says the team is not the
+# company's officers: "Expands Exploration Team", "Adds Drill Crew".
+_NOT_PEOPLE_QUALIFIER = (r"exploration|drill(?:ing)?|field|geolog\w*|sales|marketing|site|projects?|land|"
+                         r"sampling|crews?|programs?|operations?|production|construction|environmental|"
+                         r"community|safety")
 _OBJECT_ACTION = re.compile(
     r"\b(?:strengthens?|adds?|expands?|bolsters?)\s+"
-    r"(?:(?:its|the|our|their|new|senior|key|independent|additional|experienced|"
-    r"two|three|four|five|a|an|\d+)\s+){0,3}"
+    rf"(?:(?!(?:{_NOT_PEOPLE_QUALIFIER})\b)[\w'’&-]+\s+){{0,3}}"
     rf"(?:{_ROLE_ALT})\b",
     re.IGNORECASE,
 )
 # A role and a change noun side by side: "Board of Directors Changes", "COO
-# Transition", "Change of Vice President", "Changes to its Board", "Announces
-# New CEO", "Interim CFO", "Management Update".
+# Transition", "Change of Vice President", "Changes to its Board",
+# "Management Update"; and an announced new person: "Announces New CEO",
+# "Announces Interim CFO" (not "Jane Doe, Interim CEO of XYZ, Featured on
+# ...", a podcast, nor "Interim Management's Discussion").
 _CHANGE_PHRASE = re.compile(
     rf"\b(?:{_ROLE_ALT})(?:\s+of\s+directors)?\s+(?:changes?|transition|renewal|succession|appointments?)\b|"
     rf"\bchanges?\s+(?:of|in|to)\s+(?:(?:the|its|our|their)\s+)?(?:{_ROLE_ALT})\b|"
-    rf"\b(?:new|interim|incoming|acting)\s+(?:{_ROLE_ALT})\b|"
+    r"\b(?:announc\w*|introduc\w*)\s+(?:(?:the|its|a|an|two|three)\s+)?"
+    rf"(?:new|interim|incoming|acting)\s+(?:{_PERSON_ROLE_ALT})\b|"
     r"\b(?:management|leadership|board|executive)\s+(?:team\s+)?"
     r"(?:update|restructuring|reorgani[sz]ation)\b",
     re.IGNORECASE,
@@ -153,7 +172,7 @@ _CHANGE_PHRASE = re.compile(
 # "Retirement of Convertible Debentures Held by Directors" retires a security,
 # not a person. Struck from the title before any other test.
 _SECURITY_RETIREMENT = re.compile(
-    r"\bretire(?:s|d|ment)?\s+(?:of\s+)?(?:[\w$%.,-]+\s+){0,3}?"
+    r"\bretir\w*\s+(?:of\s+)?(?:[\w$%.,-]+\s+){0,3}?"
     r"(?:debentures?|notes?|debt|loans?|bonds?|shares?|warrants?|options?|facilit(?:y|ies)|units?|"
     r"royalt(?:y|ies)|streams?)\b",
     re.IGNORECASE,
@@ -363,6 +382,15 @@ READ_FIELDS = ['status', 'last_result', 'last_crawl_at', 'consecutive_failures',
 REPEATABLE_PREFIX = 'extraction (repeatable): '
 
 
+def read_now_mark(now=None):
+    """next_crawl_at for 'read on the next run' (the admin action): a century
+    back, so due_states takes it before every company merely overdue, and the
+    time of the press, so two presses differ and refresh_company's finish()
+    sees one made while a read was in flight (NULL could not: a read that
+    loaded NULL saw no change)."""
+    return (now or timezone.now()) - timedelta(days=36525)
+
+
 def _watched(state, at) -> bool:
     return bool(state.watch_until and state.watch_until > at)
 
@@ -507,22 +535,35 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         if not crawl.reached_site:
             return finish('unreachable', f'website did not load ({crawl.pages_fetched} attempts)',
                           None, failed=True)
-        if not crawl.pages:
-            return finish('no_page', f'no team page in {crawl.pages_fetched} page(s)',
-                          _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
         if crawl.failed and not force and state.status != 'partial':
             # A known team page (or the override) did not load, or no longer
-            # reads as one. Once is a bad night more often than a change:
-            # look again before taking the pages that did load as the team.
+            # reads as one. Once is a bad night more often than a change,
+            # also when none of them loaded: look again tomorrow before taking
+            # what did load (or nothing) as the team.
             return finish('partial', 'did not load: ' + ', '.join(crawl.failed),
                           _next_visit(base, cfg, state, cfg['PARTIAL_RECHECK_DAYS']))
+
+        pending = state.pending_change or {}
+        if not crawl.pages:
+            leaving = ''
+            if writes and crawl.refused_keys:
+                # People an earlier read took from a release stored as a team
+                # page: gone from it, by the same two-read rule, even though
+                # no team page turned up tonight.
+                saved = apply_people(company, [], now, pages_read=crawl.refused_keys, pending=pending)
+                state.pending_change = {'add': list(pending.get('add') or []),
+                                        'remove': saved['pending']['remove']}
+                state.people_found = CompanyPerson.displayed(company.id).count()
+                leaving = (f"; from dropped release page(s): {saved['retired']} left, "
+                           f"{len(saved['pending']['remove'])} to confirm")
+            return finish('no_page', f'no team page in {crawl.pages_fetched} page(s){leaving}',
+                          _next_visit(base, cfg, state, cfg['NO_PAGE_RECHECK_DAYS']))
 
         pages_read = set().union(*(_keys_of(p) for p in crawl.pages))
         digest = content_hash(crawl.pages, salt=EXTRACTION_VERSION)
         # What Claude answered for exactly this text last time, if anything;
         # a read that failed to load in between does not erase it.
         settled = state.content_outcome if not force and digest == state.content_hash else ''
-        pending = state.pending_change or {}
         confirming = bool(pending.get('add') or pending.get('remove'))
         if settled == 'ok' and not confirming:
             retired = 0
@@ -549,8 +590,14 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             return deferred('out of time before the Claude call; due on the next run')
 
         try:
-            raw, usage = call_claude(company.name, company.website, crawl.pages)
+            # Every attempt must end before the task's soft limit, or its
+            # billed answer is lost to the limit.
+            raw, usage = call_claude(company.name, company.website, crawl.pages,
+                                     deadline=(deadline + WORK_STOP_MARGIN_S - CALL_END_MARGIN_S
+                                               if deadline is not None else None))
         except ManagementExtractionError as exc:
+            if exc.out_of_time:
+                return deferred(f'{exc}; due on the next run')
             if exc.usage:
                 out['usage'] = exc.usage
                 out['cost_usd'] = estimate_cost_usd(exc.usage['model'], exc.usage['input_tokens'],
@@ -597,8 +644,10 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             if p.cut_text:
                 for key in _keys_of(p):
                     beyond_cut[key] = _fold(p.cut_text)
-        saved = apply_people(company, people, now, pages_read=pages_read, pending=pending,
-                             beyond_cut=beyond_cut)
+        # A release dropped from the team pages counts as read for who is
+        # gone (nobody is listed there any more), never for who is seen.
+        saved = apply_people(company, people, now, pages_read=pages_read | crawl.refused_keys,
+                             pending=pending, beyond_cut=beyond_cut)
         out['save'] = saved
         state.content_outcome = 'ok'
         state.pending_change = saved['pending']

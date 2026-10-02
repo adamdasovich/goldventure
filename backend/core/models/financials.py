@@ -177,9 +177,11 @@ class FinancialDocument(models.Model):
     # A failed row is listed (most failures are the GPU droplet's: an edge
     # 403, a 429, a reset, links that open fine for a reader) unless its
     # download error says the link itself is dead: gone (404 / 410, as the
-    # GPU worker words it) or a certificate no browser accepts.
+    # GPU worker words it) or a certificate no browser accepts (the wrong
+    # host, expired, self-signed). Not 'unable to get local issuer
+    # certificate': an incomplete chain, which browsers complete themselves.
     _DEAD_LINK_SQL = (r'(^HTTP error downloading document: 4(04|10) |'
-                      r'certificate.verify.failed)')
+                      r'certificate.verify.failed: (hostname mismatch|certificate has expired|self.signed))')
 
     @classmethod
     def public_filings(cls, company_id):

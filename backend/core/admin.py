@@ -874,6 +874,11 @@ class CompanyPersonAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         if change and self.LOCKING_FIELDS & set(form.changed_data) and 'admin_locked' not in form.changed_data:
             obj.admin_locked = True
+        if change and 'full_name' in form.changed_data and not obj.read_name_key:
+            # Reads match the row by the name as the site spells it: keep the
+            # one before this correction.
+            from core.management_extraction import name_key
+            obj.read_name_key = name_key(form.initial.get('full_name') or '')
         super().save_model(request, obj, form, change)
 
 
@@ -906,9 +911,11 @@ class ManagementScrapeStateAdmin(admin.ModelAdmin):
 
     @admin.action(description='Read on the next run')
     def read_on_next_run(self, request, queryset):
-        # NULL, not now: due_states puts NULL first, ahead of every company
-        # already overdue, and a read in flight keeps it (refresh_company).
-        n = queryset.update(next_crawl_at=None)
+        # A century back (core.tasks_management.read_now_mark): ahead of
+        # every company already overdue, and different on every press, so a
+        # read in flight sees the press and keeps it.
+        from core.tasks_management import read_now_mark
+        n = queryset.update(next_crawl_at=read_now_mark())
         self.message_user(request, f'{n} company(ies) will be read on the next nightly run.')
 
 

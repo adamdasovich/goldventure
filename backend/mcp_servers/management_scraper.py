@@ -97,7 +97,10 @@ _NOT_TEAM = re.compile(
     r"discussion|md&a|(?<![a-z])mda(?![a-z])|circular|risk[\s_-]+management|"
     r"(?:water|waste|tailings|environmental|asset|land|property|data)[\s_-]+management|"
     r"management[\s_-]+systems?|analysis|mandate|charter|polic(?:y|ies)|code[\s_-]+of|"
-    r"meeting|minutes|careers?|jobs|contact|(?<![a-z])(?:news|press)(?![a-z])",
+    r"meeting|minutes|careers?|jobs|contact|"
+    # Release sections, English and French, as whole words: 'wordpress' and
+    # 'express' are not one.
+    r"(?<![a-z])(?:news\w*|press(?:e|room|releases?)?|communiqu\w*|nouvelles|actualit\w*|blog\w*)(?![a-z])",
     re.IGNORECASE,
 )
 # The words a team page's own label is made of. A nav label ("Board of
@@ -191,6 +194,9 @@ class TeamPages:
     # Known pages dropped for good, not failed: one of the company's own
     # releases, or a page marked up as a post. Nothing to wait for.
     refused: List[str] = field(default_factory=list)
+    # Their page_keys (asked for and served): nobody is listed there any
+    # more, so a person read from one earlier is gone from it.
+    refused_keys: Set[str] = field(default_factory=set)
     # The caller's deadline passed before the read finished.
     out_of_time: bool = False
 
@@ -543,13 +549,21 @@ def discover_team_links(html, base_url: str,
     return team, about
 
 
+def loose_key(url_or_key: str) -> str:
+    """A page_key without its scheme: a release stored as http:// is the
+    same page served over https://."""
+    return url_or_key.split('://', 1)[-1]
+
+
 def release_keys(urls: Iterable[str], website: str) -> Set[str]:
-    """page_keys of a company's own news releases, which are never its team
-    page. A stored "release" whose path is nothing but a team label
-    ('/management/': a nav link some news scrape took for one) is the team
-    page, and is left out; so is the homepage."""
+    """loose_keys of a company's own news releases, which are never its team
+    page. Left out, because they are not releases: a stored "release" whose
+    path is nothing but a team label ('/management/': a nav link some news
+    scrape took for one), the website itself (with its path: '/en/'), a bare
+    domain, and a WordPress page by id ('?page_id=12'; posts are '?p=')."""
     website = website or ''
     base = website if website.startswith(('http://', 'https://')) else 'https://' + website
+    home = loose_key(page_key(base))
     keys = set()
     for u in urls:
         try:
@@ -560,9 +574,11 @@ def release_keys(urls: Iterable[str], website: str) -> Set[str]:
         words = _label_words(_last_segment(parsed.path))
         if words and all(w in _TEAM_LABEL_WORDS for w in words):
             continue
-        if not words and not parsed.query:
+        if not words and (not parsed.query or parsed.query.lower().startswith('page_id=')):
             continue
-        keys.add(page_key(full))
+        key = loose_key(page_key(full))
+        if key != home:
+            keys.add(key)
     return keys
 
 
@@ -642,13 +658,26 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
     # homepage is served from.
     root = [website]
 
+    def excluded(key: str) -> bool:
+        # The company's own releases, never the website itself.
+        return key != home_key and loose_key(key) in exclude
+
+    def at_home(served: str, soup=None):
+        # A website that redirects to another domain: its links are on that
+        # domain, and so are the paths worth guessing.
+        hosts.update(_site_hosts(soup, served) if soup is not None
+                     else {(urlparse(served).hostname or '').lower().removeprefix('www.')} - {''})
+        s, w = urlparse(served), urlparse(website)
+        if (s.hostname or '').lower() != (w.hostname or '').lower():
+            root[0] = urlunparse((s.scheme, s.netloc, w.path, '', '', ''))
+
     async def visit(url: str, accept: bool = False) -> Optional[_Visit]:
         """Fetch, check and render one page; keep it when it reads as a team
         page, or whenever `accept` (the admin's override) and it has text."""
         key = page_key(url)
         if key in visits:
             return visits[key]
-        if key in exclude and not accept:
+        if excluded(key) and not accept:
             visits[key] = None
             return None
         if result.pages_fetched >= _MAX_PAGES_PER_COMPANY:
@@ -668,6 +697,10 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         html, served = fetched
         served_key = page_key(served)
         if served_key != key and visits.get(served_key):
+            # Served a page this read already loaded (the website now served
+            # from the page a known URL redirected to).
+            if key == home_key:
+                at_home(served)
             visits[key] = visits[served_key]
             return visits[key]
         soup = parse_html(html)
@@ -676,14 +709,9 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             return None
         result.reached_site = True
         if home_key in (key, served_key):
-            # A website that redirects to another domain: its links are on
-            # that domain, and so are the paths worth guessing.
-            hosts.update(_site_hosts(soup, served))
-            s, w = urlparse(served), urlparse(website)
-            if (s.hostname or '').lower() != (w.hostname or '').lower():
-                root[0] = urlunparse((s.scheme, s.netloc, w.path, '', '', ''))
+            at_home(served, soup)
         team, about = discover_team_links(soup, served, hosts)
-        is_post = not accept and (served_key in exclude or looks_like_post(soup))
+        is_post = not accept and (excluded(served_key) or looks_like_post(soup))
         page = render_page(None, served, soup=soup)
         page.is_post = is_post
         page.keys = {key, served_key}
@@ -724,10 +752,11 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             found = await visit(url)
             if found and found.page.is_team_page:
                 loaded.append(found)
-            elif page_key(url) in exclude or (found and found.page.is_post):
+            elif excluded(page_key(url)) or (found and found.page.is_post):
                 # A release stored as a team page before releases were
                 # refused: dropped, and the read goes on without it.
                 result.refused.append(url)
+                result.refused_keys |= found.page.keys if found else {page_key(url)}
             else:
                 result.failed.append(url)
         for found in loaded:

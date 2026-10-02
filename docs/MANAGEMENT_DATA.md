@@ -71,14 +71,19 @@ release_type, release_type_source)`:
   elects, welcomes, hires, promotes, joins) only after, within 9, not across a
   comma, "with" or "at" ("Welcomes Shareholders to Site Visit with Management
   Team" is a visit). Strengthens / adds / expands / bolsters count only with
-  the role as their object, a few plain words apart at most ("Adds Two
-  Independent Directors", not "Expands Exploration Team"). Phrases count
-  ("Board of Directors Changes", "COO Transition", "Change of Vice President",
-  "New CEO", "Interim CFO", "Management Update"). An AGM's "Election of
-  Directors" counts only when the title
-  says something is new; a retired security ("Retirement of Convertible
-  Debentures Held by Directors") is struck first; a director's-interest notice
-  never counts, whoever typed it.
+  the role as their object, at most three words on, none of them saying the
+  team is not the officers ("Adds Seasoned Mining Executive", "Strengthens
+  Technical Team"; not "Expands Exploration Team", "Adds Drill Crew").
+  Phrases count ("Board of Directors Changes", "COO Transition", "Change of
+  Vice President", "Management Update"), and so does an announced new person:
+  "Announces New CEO", "Announces Interim CFO", "Announces New Board Member",
+  where the role is a person or a team of them ("New Executive Offices", "New
+  Board Lot Size", "Interim Management's Discussion" and "Jane Doe, Interim
+  CEO of XYZ, Featured on ...", a real podcast title, are not). An AGM's
+  "Election of Directors" counts only when the title says something is new; a
+  retired security ("Retirement of" / "Retiring Convertible Debentures Held by
+  Directors") is struck first; a director's-interest notice never counts,
+  whoever typed it.
 - `CHANGE_STEMS_SQL` beside the matcher is a Postgres pre-filter superset
   (plain stems; PostgreSQL reads `\b` as a backspace); a test checks it covers
   every fixture.
@@ -115,24 +120,32 @@ long ("XYZ Leadership"). A release slug or headline carries a company name, a
 verb or a person (`/military-metals-announces-thomas-huser-appointed-as-executive-chairman/`,
 the live case that put a release into `team_urls` on 2026-10-01), and so do
 ESG and event pages ("Our People and Communities", "Meet Management at
-PDAC"). `news` / `press` are excluded as whole words, so
-`/wordpress/about/management/` is no longer dropped.
+PDAC"). Release sections are excluded as whole words, English and French
+(`news…`, `press`, `presse`, `pressroom`, `communiqu…`, `nouvelles`,
+`actualit…`, `blog…`), so `/fr/communiques-de-presse/nomination-au-conseil/`
+is not a team link and `/wordpress/about/management/` still is.
 
 **A release is never a team page**, however many titles it names (an
 appointment release names as many as a small team page):
 
 - the company's own `NewsRelease` / `CompanyNews` URLs are passed as
-  `exclude` and never loaded (`release_keys`; a stored "release" whose path is
-  a bare team label such as `/management/` is the team page, and is not
-  excluded);
+  `exclude` and never loaded (`release_keys`, compared without the scheme: a
+  release stored as `http://` is the page served over `https://`). Not
+  excluded, because they are not releases: a stored "release" whose path is a
+  bare team label such as `/management/` (the team page), the website itself
+  (`/en/` on a website at `/en/`), and a WordPress page by id
+  (`?page_id=12`; posts are `?p=`);
 - a page whose own markup dates it as a post is not a team page
   (`looks_like_post`: WordPress body class `single-post` or
   `single-<news|press|release…>`, schema.org `NewsArticle` / `BlogPosting`;
-  not `Article`, which some SEO plugins put on ordinary pages). A stored team
-  URL that turns out to be one is dropped (`refused`), not failed: no
-  `partial` wait, and discovery runs only when no known team page is left
-  (Rackla, Niobay and Premier American each had a release stored beside their
-  real pages on 2026-10-02).
+  not `Article`, which some SEO plugins put on ordinary pages).
+
+A stored team URL that turns out to be a release is dropped (`refused`), not
+failed: no `partial` wait, and discovery runs only when no known team page is
+left (Rackla, Niobay and Premier American each had a release stored beside
+their real pages on 2026-10-02). Nobody is listed on it any more, so anyone an
+earlier read took from it counts as gone (the two-read rule still applies),
+also on a night that finds no team page at all.
 
 A page loads only on HTTP 2xx/3xx that is neither a bot challenge nor a soft
 404 (`financing_extraction.looks_like_challenge / looks_like_not_found`);
@@ -230,21 +243,23 @@ longer board or technical-page title (else the longer), the longer bio wins.
   (the last answer for that unchanged text lacked them too).
 - **Admin edits stick.** Editing a person's name, title, bio, photo, group or
   visibility in admin sets `admin_locked`: reads then only confirm the row,
-  and a hidden one stays hidden. Clear `admin_locked` to hand it back.
+  never retire it, and a hidden one stays hidden. A rename keeps the site's
+  spelling in `read_name_key`, so the next read still matches the row.
+  Clear `admin_locked` to hand it back.
 - Legacy rows not matched are always retired (they were never shown).
 
 ## 3. Schema
 
 ### `company_people` (`CompanyPerson`), migration 0098
 
-| Field                  | Meaning                                                                             |
-| ---------------------- | ----------------------------------------------------------------------------------- |
-| `last_seen_at`         | When the extractor last found this person. **NULL = never verified = never shown.** |
-| `is_current`           | On the site by the last evidence. Cleared, not deleted, when they leave.            |
-| `is_director`          | Sits on the board, executive directors included.                                    |
-| `credentials`          | Designations kept out of the name.                                                  |
-| `read_name_key` (0101) | The name as the site last spelled it, folded: what reads match the row by.          |
-| `admin_locked` (0101)  | Set by an admin edit: reads keep the row's name, title, bio and visibility.         |
+| Field                  | Meaning                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `last_seen_at`         | When the extractor last found this person. **NULL = never verified = never shown.**                                |
+| `is_current`           | On the site by the last evidence. Cleared, not deleted, when they leave.                                           |
+| `is_director`          | Sits on the board, executive directors included.                                                                   |
+| `credentials`          | Designations kept out of the name.                                                                                 |
+| `read_name_key` (0101) | The name as the site last spelled it, folded: what reads match the row by (0102 filled it for every verified row). |
+| `admin_locked` (0101)  | Set by an admin edit: reads keep the row's name, title, bio and visibility.                                        |
 
 ### `management_scrape_states` (`ManagementScrapeState`), one per company
 
@@ -256,7 +271,7 @@ longer board or technical-page title (else the longer), the longer bio wins.
 | `team_urls`, `team_urls_website` (0101)  | Pages the last read used, tried first next time; the website they were found from                        |
 | `content_hash`, `content_outcome` (0101) | Letters-only digest of the text last read to a settled answer, and that answer                           |
 | `pending_change` (0101)                  | `{"add": [...], "remove": [...]}`: name keys awaiting the confirming read (`held`)                       |
-| `next_crawl_at`                          | When the nightly run picks it up; NULL = due, ahead of every overdue company                             |
+| `next_crawl_at`                          | When the nightly run picks it up; NULL = due. "Read on the next run" sets a date a century back          |
 | `trigger_release`, `watch_until` (0099)  | News trigger (§2a)                                                                                       |
 | `last_result`, `consecutive_failures`    | What happened; failure backoff                                                                           |
 | `model`, `input_tokens`, `output_tokens` | The last Claude call                                                                                     |
@@ -264,8 +279,11 @@ longer board or technical-page title (else the longer), the longer bio wins.
 Writers: a read saves only `READ_FIELDS` (never `enabled`, the override,
 notes or `trigger_release`). If the sweep set a new trigger while it ran, the
 read keeps the sweep's `watch_until`; if anything moved `next_crawl_at`
-earlier while it ran (the sweep, or the admin action "Read on the next run",
-which sets NULL), that stands. The sweep
+earlier while it ran (the sweep, or the admin action "Read on the next run"),
+that stands. The action sets `read_now_mark()`: the time of the press a
+century back, so it sorts before every company merely overdue, and two
+presses differ, so a press made while a read is in flight is seen (NULL was
+not, when the read had itself loaded NULL). The sweep
 writes its three columns with `.update()`, one company at a time. The admin
 form edits only `enabled`, the override and notes, and saves only changed
 fields. A per-company cache lock (`mgmt-read-lock:<id>`, 20 min) stops two
@@ -281,22 +299,25 @@ run two nights later whatever minute the read took, however late the run
 started, and across a DST change (a UTC "+48 h" set by an EST run was missed by
 the EDT run two nights later).
 
-| Outcome                                   | Next visit                             |
-| ----------------------------------------- | -------------------------------------- |
-| team read, or unchanged                   | 30 days + 0-6 days jitter              |
-| a change to confirm (`held`)              | 2 days                                 |
-| a known page did not load (`partial`)     | 1 day; the next read takes the rest    |
-| nobody read, people shown, first time     | 2 days; then 30 (free while unchanged) |
-| no team page / nobody, nobody shown       | 30 days                                |
-| unreachable / API error / repeatable fail | 1, 3, 7, 14, 30 days                   |
-| any of the above while watched after news | no later than 2 days                   |
+| Outcome                                   | Next visit                                                     |
+| ----------------------------------------- | -------------------------------------------------------------- |
+| team read, or unchanged                   | 30 days + 0-6 days jitter                                      |
+| a change to confirm (`held`)              | 2 days                                                         |
+| a known page did not load (`partial`)     | 1 day, also when none did; then the next read takes what loads |
+| nobody read, people shown, first time     | 2 days; then 30 (free while unchanged)                         |
+| no team page / nobody, nobody shown       | 30 days                                                        |
+| unreachable / API error / repeatable fail | 1, 3, 7, 14, 30 days                                           |
+| any of the above while watched after news | no later than 2 days                                           |
 
 Eligible companies: active, not deleted, **approved**, with a website (the
 companies the profile shows). The nightly run starts no company within 7
 minutes of its 5,280 s soft limit, and no page load or Claude call within 5:
 crawl4ai catches `Exception`, so a limit that lands inside a page load is
-swallowed. A read cut short that way writes nothing (`deferred`) and stays
-due. Before each company the run waits for memory/load headroom
+swallowed. A Claude attempt is given only the time left before 20 s short of
+the soft limit (up to 240 s), and none starts with under 60 s, so a billed
+answer is never lost to the limit. A read cut short either way writes
+nothing (`deferred`) and stays due. Before each company the run waits for
+memory/load headroom
 (`core/resource_guard.py`); what it leaves stays due.
 
 One Chromium serves the whole run (`SharedCrawler`). It is replaced before a
