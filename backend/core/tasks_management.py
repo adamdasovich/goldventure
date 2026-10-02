@@ -163,14 +163,18 @@ _STRONG_ACTION = re.compile(
 )
 # Ordinary verbs that announce a change only when a role follows closely:
 # "Names Jane Doe CFO", "Election of Two New Directors", "Joins Board".
-# 'Elects to Accelerate Warrants' decides; 'Elected to Acme Gold's Board'
-# joins (the past tense always counts).
-_WEAK_ACTION = re.compile(
-    r"\b(?:names?|named|"
-    r"(?<!re-)elects?(?!\s+to\s+(?!(?:the|its|our|their)\b)(?!(?:"
-    rf"{_ROLE_ALT})\b)[^\W\d_])|(?<!re-)elected|(?<!re-)election|"
-    r"welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b",
+# 'Elects to Accelerate Warrants' / 'Has Elected to Pay Fees in Shares' decide;
+# 'Elected to Acme Gold's Board' and 'Elects to Serve as Chair' join. A
+# re-election keeps whoever held the seat.
+_ELECT_DECISION = (r"accelerat\w*|pay|extend|redeem|defer|convert|exercis\w*|receiv\w*|take|settle|issu\w*|"
+                   r"waive|satisf\w*|forgo|cancel|terminat\w*|amend|chang\w*|reduc\w*|increas\w*|continu\w*|"
+                   r"distribut\w*|repurchas\w*|purchas\w*|buy|sell|us\w*|appl\w*|add|reprice|suspend|not|early|"
+                   r"proceed|participat\w*|rais\w*")
+_WEAK_ELECT = re.compile(
+    r"\b(?:(?<!re-)elect(?:s|ed)?(?!\w)(?!\s+to\s+(?:" + _ELECT_DECISION + r")\b)|(?<!re-)election\b)",
     re.IGNORECASE)
+_WEAK_OTHER = re.compile(
+    r"\b(?:names?|named|welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b", re.IGNORECASE)
 # A weak action does not reach past these: "Welcomes Shareholders to Site
 # Visit with Management Team" is a visit.
 _WEAK_STOP = re.compile(r",|\s(?:with|at)\s", re.IGNORECASE)
@@ -211,25 +215,35 @@ _SECURITY_RETIREMENT = re.compile(
     r"royalt(?:y|ies)|streams?)\b",
     re.IGNORECASE,
 )
-# An action that changes nobody: its object is a firm (auditors, a
-# scrutineer, transfer agent, registrar or market maker, with no role among
-# its words: "Election of Directors and Appointment of Auditors"), or a firm
-# named as an adviser ("Appoints Haywood Securities as Strategic Advisor");
-# or a leaving or departing that is a trip ("CEO Leaves for Site Visit",
-# "Executive Chairman Departs for PDAC"; not "Leaves for Summit Royalties").
+# An appointment that changes nobody: its object is a firm (auditors, a
+# scrutineer, transfer agent, registrar or market maker) and no role is being
+# filled beside it ("Appointment of Auditors", "Appoints Red Cloud as Market
+# Maker"); or a firm named an adviser ("Appoints Haywood Securities as
+# Strategic Advisor"). A leaving or departing that is a trip ("CEO Leaves for
+# Site Visit", "Executive Chairman Departs for PDAC"; not "Leaves for Summit
+# Royalties"). Only appointments and trips: a resignation is one whatever
+# else the title says ("CFO Resigns Following Auditor Change").
 _FIRM_OBJECT = re.compile(r"\b(?:auditors?|accountants?|scrutineers?|transfer\s+agents?|registrars?|"
                           r"market\s+makers?)\b", re.IGNORECASE)
-_FIRM_AS = re.compile(r"\b(?:securities|capital|partners|consulting|advisory|associates|group|bank|markets|"
-                      r"inc|corp|corporation|ltd|limited|llp|llc)\.?\s+as\s+", re.IGNORECASE)
+_FIRM_AS_ADVISER = re.compile(
+    r"\b(?:securities|capital|partners|consulting|advisory|associates|group|bank|markets|inc|corp|"
+    r"corporation|ltd|limited|llp|llc)\.?\s+as\s+(?:the\s+|a\s+|an\s+|its\s+)?(?:" + _TEAM_ADVISER + r")\b",
+    re.IGNORECASE)
+_TRIP_WORD = (r"(?:site\s+visits?|visits?|tours?|trips?|conferences?|pdac|roadshows?|forums?|summits?|expos?|"
+              r"conventions?|meetings?|shows?)")
 _TRIP = re.compile(
-    r"\s+for\s+(?:the\s+|a\s+|an\s+|its\s+)?(?:[\w&'’-]+\s+){0,2}?"
-    r"(?:site\s+visits?|visits?|tours?|trips?|conferences?|pdac|roadshows?|forums?|summits?|expos?|"
-    r"conventions?|meetings?)(?=\s*$|\s*[,;:|–—-]|\s+(?:in|at|on|and|with|this|next|to)\b|\s+\d)",
+    r"\s+(?:for|to)\s+(?:the\s+|a\s+|an\s+|its\s+)?(?:[\w&'’-]+\s+){0,3}?" + _TRIP_WORD +
+    r"(?=\s*$|\s*[,;:|–—.(\-]|\s+(?:in|at|on|and|with|this|next|to|of|from|for)\b|\s+\d)|"
+    r"\s+to\s+(?:attend|visit|tour|present\s+at|speak\s+at)\b",
     re.IGNORECASE)
 # Where an action's object ends: another action ('Appointment of Scrutineer
-# and Election of Directors').
-_ACTION_START = re.compile(r"(?:appoint|elect|resign|retir|nomm|nominat|welcom|promot|join|succe|depart|leav|"
-                           r"hir(?:e|es|ed)\b|nam(?:e|es|ed)\b)", re.IGNORECASE)
+# and Election of Directors', 'and Re-Election of Directors').
+_ACTION_START = re.compile(r"(?:re-?)?(?:appoint|elect|resign|retir|nomm|nominat|welcom|promot|join|succe|"
+                           r"depart|leav|hir(?:e|es|ed)\b|nam(?:e|es|ed)\b)", re.IGNORECASE)
+# What comes before a role that is being filled: "as Director", "and New
+# CFO", "Appointment of Chief Financial Officer". Not "to Directors" ("Grants
+# Stock Options to Directors"), nor a word of a company name.
+_FILLED_AFTER = {'as', 'new', 'interim', 'a', 'an', 'the', 'and', '&', 'acting', 'incoming', 'of'}
 
 
 def _object_of(rest: str) -> str:
@@ -243,15 +257,35 @@ def _object_of(rest: str) -> str:
     return ' '.join(words)
 
 
+def _role_filled(words: str, advisers: bool = True) -> bool:
+    """A role is being filled in `words` (advisers counted unless
+    advisers=False)."""
+    for r in _PERSON_ROLE.finditer(words):
+        if not advisers and _TEAM_ADVISER_RE.fullmatch(r.group(0)):
+            continue
+        prev = words[:r.start()].split()
+        before = prev[-1].lower() if prev else ''
+        if not prev or before in _FILLED_AFTER or (before.endswith(',') and _FIRM_OBJECT.search(' '.join(prev[-3:]))):
+            return True
+    return False
+
+
 def _changes_nobody(clause: str, m) -> bool:
+    action = m.group(0).lower()
     rest = clause[m.end():]
-    if m.group(0).lower().startswith(('leav', 'depart')):
+    if action.startswith(('leav', 'depart')):
         return bool(_TRIP.match(rest))
+    if not action.startswith(('appoint', 'nomm', 'nominat')):
+        return False
+    if action.endswith('ed') and _PERSON_ROLE.search(' '.join(clause[:m.start()].split()[-4:])):
+        return False  # 'New CFO Appointed': the role is filled, before the verb
     words = _object_of(rest)
-    roles = [r.group(0) for r in _CHANGE_ROLE.finditer(words) if _word_at(words, r.start()) < 10]
-    if _FIRM_OBJECT.search(words) and not roles:
-        return True
-    return bool(roles) and all(_TEAM_ADVISER_RE.fullmatch(r) for r in roles) and bool(_FIRM_AS.search(words))
+    if _FIRM_OBJECT.search(words):
+        return not _role_filled(words)
+    adviser = _FIRM_AS_ADVISER.search(words)
+    if adviser and not re.search(r"\bof\b|,", words[:adviser.start()]):
+        return not _role_filled(words, advisers=False)
+    return False
 
 
 # A release type of 'management' is not trusted for an outside adviser: one
@@ -259,9 +293,9 @@ def _changes_nobody(clause: str, m) -> bool:
 # the title ('Engages Dino Ghoussias of Grade Resource Partners as Project
 # Financing Advisor', which Jev typed 'management'), or one engaged, retained
 # or consulting with no role the tab lists, no staff role and no departure
-# ('Engages Dr. Paula Montoya and Launches Down-Hole Imagery Program'). Not
-# 'Engages ... as Strategic Advisor' or 'as Exploration Manager', nor
-# 'Community Engagement Teams'. The title test then decides.
+# of a person ('Engages Dr. Paula Montoya and Launches Down-Hole Imagery
+# Program'). Not 'Engages ... as Strategic Advisor' or 'as Exploration
+# Manager', nor 'Community Engagement Teams'. The title test then decides.
 _OUTSIDE_ROLE = re.compile(
     r"\b(?:financial|financing|legal|marketing|investor\s+relations|ir|communications?|m&a|"
     r"capital\s+markets?)\s+(?:advis[oe]rs?|counsel|consultants?)\b", re.IGNORECASE)
@@ -269,13 +303,18 @@ _ENGAGES = re.compile(r"\b(?:engag(?:es|ed|ing)|retain(?:s|ed|ing)?)\b|\bconsult
                       re.IGNORECASE)
 _STAFF_ROLE = re.compile(r"\b(?:managers?|geologists?|superintendents?|engineers?|controllers?|head\s+of)\b",
                          re.IGNORECASE)
+_DEPARTURE = re.compile(r"\b(?:resign\w*|retir\w*|steps?\s+down|stepping\s+down|successor|succeed\w*|"
+                        r"succession|depart\w*|leav(?:es|ing)|passing\s+of|passed\s+away|d[ée]mission\w*)\b",
+                        re.IGNORECASE)
 
 
 def _outside_adviser(title: str) -> bool:
+    title = _SECURITY_RETIREMENT.sub(' ', title)
     if _OUTSIDE_ROLE.search(title):
         return not _PERSON_ROLE.search(title)
     if _ENGAGES.search(title):
-        return not (_CHANGE_ROLE.search(title) or _STAFF_ROLE.search(title) or _STRONG_ACTION.search(title))
+        leaves = _DEPARTURE.search(title) and not _FIRM_OBJECT.search(title)
+        return not (_CHANGE_ROLE.search(title) or _STAFF_ROLE.search(title) or leaves)
     return False
 
 
@@ -284,8 +323,8 @@ def _outside_adviser(title: str) -> bool:
 _CLAUSE = re.compile(r"\s*(?:[;:|•]|\s[-–—]\s|,\s*(?:says|said|comments|commented)\b)\s*", re.IGNORECASE)
 # Every company's AGM release names an "Election of Directors" of the same
 # board; it is a change only when the title also says so.
-_AGM = re.compile(r"\b(?:annual\s+(?:general\s+)?(?:and\s+special\s+)?meeting|agm|agsm|egm|voting\s+results|"
-                  r"(?:shareholders?['’]?|special)\s+meeting|meeting\s+results)\b", re.IGNORECASE)
+_AGM = re.compile(r"\b(?:annual\s+(?:general\s+)?(?:and\s+special\s+)?meeting|agm|agsm|egm|voting\s+results)\b",
+                  re.IGNORECASE)
 # ... not a new firm ("Appointment of New Auditors").
 _NEW = re.compile(r"\bnew\b(?!\s+(?:auditors?|accountants?|transfer\s+agents?|registrars?|market\s+makers?|"
                   r"scrutineers?)\b)", re.IGNORECASE)
@@ -335,7 +374,7 @@ def is_management_news(title: str, release_type: str = '', release_type_source: 
             and not _outside_adviser(title)):
         return True
     title = _SECURITY_RETIREMENT.sub(' ', title)
-    strong = weak = False
+    strong = weak = elected = False
     for clause in _CLAUSE.split(title):
         if _role_near(clause, _STRONG_ACTION, before=8, after=10) or _CHANGE_PHRASE.search(clause):
             strong = True
@@ -343,11 +382,14 @@ def is_management_news(title: str, release_type: str = '', release_type_source: 
         # A comma ends a weak action's reach too: "Names New Drill Target,
         # CEO to Present at ..." is not a change.
         for part in _WEAK_STOP.split(clause):
-            if _role_near(part, _WEAK_ACTION, before=0, after=9) or _OBJECT_ACTION.search(part):
+            if _role_near(part, _WEAK_OTHER, before=0, after=9) or _OBJECT_ACTION.search(part):
                 weak = True
-    if strong:
+            if _role_near(part, _WEAK_ELECT, before=0, after=9):
+                elected = True
+    if strong or weak:
         return True
-    return weak and (not _AGM.search(title) or bool(_NEW.search(title)))
+    # Every AGM release names an "Election of Directors" of the same board.
+    return elected and (not _AGM.search(title) or bool(_NEW.search(title)))
 
 
 # ---------------------------------------------------------------------------
@@ -861,6 +903,11 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                                                if deadline is not None else None),
                                      brief=state.read_without_bios)
         except ManagementExtractionError as exc:
+            if exc.cut_off:
+                # The full answer was cut off before this failure: the team
+                # is too large for bios, and the next visit need not buy the
+                # same cut-off again.
+                state.read_without_bios = True
             if exc.usage:
                 # Billed even when out of time: a cut-off answer, before the
                 # brief one could be asked.

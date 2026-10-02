@@ -359,9 +359,10 @@ Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
   page text supports (name on the page as whole words, a bio whose first 80
   folded characters are on the page, photo/LinkedIn among the page's own);
   `core/tasks_management.py` schedules it. A full answer cut off at
-  max_tokens (or timed out) is asked again without bios. Verified bios on
-  record are kept, and the company is read that way until its team shrinks
-  (`read_without_bios`).
+  max_tokens is asked again without bios. Verified bios on record are kept,
+  and the company is read that way until its team shrinks
+  (`read_without_bios`). A timeout is retried, never briefed; a read has a
+  720 s Claude budget.
 - Rows live in `CompanyPerson`. **Only `last_seen_at IS NOT NULL AND
 is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   heuristic's rows are never displayed (half of them were headlines/nav text).

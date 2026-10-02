@@ -28,21 +28,28 @@ interface Props {
   companyName: string;
 }
 
-// The chair of the board: not a vice-chair, and not the chair of a committee
-// ("Chair of the Audit & Risk Committee", "Audit Committee Chair", "Director
-// (Chair, Audit Committee)", "Chair of the Board's Audit Committee"), but a
-// chair who also sits on one ("Chairman of the Board and Member of the Audit
-// Committee", "Chair, Director and Member of the Audit Committee").
+// The chair of the board: not a vice-chair, and not the chair of a committee,
+// which the title says by linking the chair to it: "Chair of the Audit & Risk
+// Committee", "Audit Committee Chair", "Director (Chair, Audit Committee)",
+// "Chair - Audit Committee". A committee further on is a seat the chair also
+// holds ("Chairman and Audit Committee Member", "Chair, Director and Member of
+// the Audit Committee"), so the chair is the board's.
 const CHAIR = /\b(?:chair(?:man|woman|person)?|pr[ée]sidente? du conseil)\b/gi;
-const VICE_BEFORE = /\bvice[\s-]*$/i;
-const COMMITTEE_BEFORE = /\b(?:commit|comit)\S*\s*$/i;
+// One word may sit between ("Vice Executive Chairman", "Audit Committee
+// Executive Chairman"), but not a conjunction ("Audit Committee and Chairman").
+const VICE_BEFORE = /\bvice[\s-]+(?:\S+\s+)?$/i;
+const COMMITTEE_BEFORE =
+  /\b(?:commit|comit)\S*\s+(?:(?!(?:and|et)\b)[^\s&,]+\s+)?$/i;
 const OF_THE_BOARD_AFTER = /^\s+of\s+(?:the\s+)?board(?!['’]s)\b/i;
-// Where the chair's own phrase ends: a semicolon, a closing bracket, or the
-// next role ("…, Director", "… and Member of …", "… et membre du …"). A
-// comma or "and" inside a committee's name ("Compensation, Nominating and
-// Governance Committee") does not end it.
+// How a chair is linked to the committee that follows: "of", a comma, a dash,
+// a colon or a bracket.
+const LINKED_AFTER = /^(?:\s+(?:of|du|de)\b|\s*[,:(–-])/i;
+// Where the chair's own phrase ends: a semicolon, or the next role ("…,
+// Director", "… and Member of …", "… et membre du …"). A comma or "and" inside
+// a committee's name ("Compensation, Nominating and Governance Committee")
+// does not end it.
 const PHRASE_END =
-  /;|\)|(?:,|\s(?:and|&|et))\s+(?=(?:member|director|chief|ceo|cfo|coo|president|officer|founder|interim|lead|independent|secretary|treasurer|membre|administrat|chef|pr[ée]sident|directeu?r|directrice))/i;
+  /;|(?:,|\s(?:and|&|et))\s+(?=(?:member|director|chief|ceo|cfo|coo|president|officer|founder|interim|lead\s+director|independent\s+director|secretary|treasurer|membre|administrat|chef|pr[ée]sident|directeu?r|directrice)\b)/i;
 const COMMITTEE = /commit|comit/i;
 
 function chairsTheBoard(title: string): boolean {
@@ -52,8 +59,12 @@ function chairsTheBoard(title: string): boolean {
     const after = title.slice(at + m[0].length);
     if (VICE_BEFORE.test(before) || COMMITTEE_BEFORE.test(before)) continue;
     if (OF_THE_BOARD_AFTER.test(after)) return true;
+    if (!LINKED_AFTER.test(after)) return true;
     const end = after.search(PHRASE_END);
-    if (COMMITTEE.test(end < 0 ? after : after.slice(0, end))) continue;
+    const phrase = end < 0 ? after : after.slice(0, end);
+    // "(Audit Committee Member)" sits on the committee; it does not chair it.
+    if (COMMITTEE.test(phrase) && !/\b(?:members?|membre)\b/i.test(phrase))
+      continue;
     return true;
   }
   return false;

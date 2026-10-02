@@ -50,7 +50,7 @@ EXTRACTION_MODEL = getattr(settings, 'MANAGEMENT_EXTRACTION_MODEL', 'claude-sonn
 # The page-text memo's salt (core.tasks_management): an answer stored under
 # another model or older rules is not reused for unchanged text. Change the
 # date when SYSTEM_PROMPT or clean_people changes what a page yields.
-EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-02'
+EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-03'
 # Server-side fallback: a classifier decline is retried on the model
 # Anthropic recommends for that category instead of failing the company.
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
@@ -71,8 +71,9 @@ API_ATTEMPTS = 3
 API_RETRY_SLEEP_S = (4, 12)
 RETRYABLE_STATUS = (408, 409, 429)
 MAX_TOKENS = 16000
-# One attempt's limit. A non-streaming answer arrives whole, so this bounds
-# the writing of it: MAX_TOKENS at ~45 tokens a second.
+# One attempt's limit. A non-streaming answer arrives whole: MAX_TOKENS at the
+# ~70 tokens a second measured on 2026-10-01 takes ~230 s, so silence for
+# this long is a stall.
 API_TIMEOUT_S = 360
 # The shortest attempt worth starting before a deadline; with less, a long
 # team page's answer would be cut off and billed for nothing.
@@ -142,6 +143,9 @@ class ManagementExtractionError(Exception):
         self.usage = usage
         self.deterministic = deterministic
         self.out_of_time = out_of_time
+        # The full answer was cut off at max_tokens before this one failed:
+        # the team is too large to answer with bios (set by call_claude).
+        self.cut_off = False
 
 
 # ---------------------------------------------------------------------------
@@ -202,13 +206,10 @@ def _retryable(exc) -> bool:
 
 
 class _TooLong(ManagementExtractionError):
-    """The full answer did not come back whole: cut off at max_tokens
-    (reason 'max_tokens'), or still being written when a full-length attempt
-    timed out ('timeout')."""
+    """The full answer was cut off at max_tokens."""
 
-    def __init__(self, message: str, usage: Dict = None, reason: str = ''):
+    def __init__(self, message: str, usage: Dict = None):
         super().__init__(message, usage, deterministic=True)
-        self.reason = reason
 
 
 def call_claude(company_name: str, website: str, pages, deadline: float = None,
@@ -216,16 +217,20 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None,
     """Ask Claude for the people. Returns (raw people, usage).
 
     deadline: a time.monotonic() by which every attempt must have ended (the
-    task's soft limit, less a margin); never later than CALL_BUDGET_S from
-    now. An attempt gets the time left, up to API_TIMEOUT_S, and none starts
-    with less than MIN_ATTEMPT_S.
+    task's soft limit, less a margin). An attempt gets the time left, up to
+    API_TIMEOUT_S, and none starts with less than MIN_ATTEMPT_S. Whatever the
+    deadline, every attempt of the read ends within CALL_BUDGET_S of its
+    start: a read that runs out of that budget fails (and backs off); one
+    that runs out of the deadline is out_of_time (deferred).
 
-    A full answer that does not come back whole (cut off at max_tokens, or
-    still being written when its attempt timed out) is asked once more
-    without biographies: usage then covers both calls and has 'brief' True
-    and 'brief_reason' ('max_tokens' or 'timeout'). brief=True asks without
-    them from the start (a team whose last full answer was cut off). A brief
-    answer's people all have an empty biography."""
+    A full answer cut off at max_tokens is asked once more without
+    biographies: usage then covers both calls and has 'brief' True and
+    'brief_reason' 'max_tokens'. If that second call fails, its error has
+    cut_off True and the usage of both. brief=True asks without biographies
+    from the start (a team whose last full answer was cut off). A brief
+    answer's people all have an empty biography. A full attempt that times
+    out is retried like any timeout: a 360 s silence is a stall, not a long
+    answer (real ones took 20-80 s)."""
     from .claude_validator import get_claude_client
 
     client = get_claude_client()
@@ -236,31 +241,34 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None,
     # limit. Retries are done here instead, and the limit is re-raised.
     client = client.with_options(max_retries=0)
     budget = time.monotonic() + CALL_BUDGET_S
-    deadline = budget if deadline is None else min(deadline, budget)
     if brief:
-        return _ask(client, company_name, website, pages, deadline, brief=True)
+        return _ask(client, company_name, website, pages, budget, deadline, brief=True)
     try:
-        return _ask(client, company_name, website, pages, deadline, brief=False)
+        return _ask(client, company_name, website, pages, budget, deadline, brief=False)
     except _TooLong as exc:
         # A large team: the same text would be cut off every time, so ask
         # for the people without their bios rather than for nothing.
-        first, reason = exc.usage, exc.reason
+        first = exc.usage
     try:
-        people, usage = _ask(client, company_name, website, pages, deadline, brief=True)
+        people, usage = _ask(client, company_name, website, pages, budget, deadline, brief=True)
     except ManagementExtractionError as exc:
         exc.usage = _add_usage(first, exc.usage)
+        exc.cut_off = True
         raise
-    return people, dict(_add_usage(first, usage), brief=True, brief_reason=reason)
+    return people, dict(_add_usage(first, usage), brief=True, brief_reason='max_tokens')
 
 
-def _ask(client, company_name: str, website: str, pages, deadline: float, brief: bool):
+def _ask(client, company_name: str, website: str, pages, budget: float, deadline, brief: bool):
     import anthropic
 
     response = None
     for attempt in range(API_ATTEMPTS):
-        timeout = min(API_TIMEOUT_S, deadline - time.monotonic())
+        now = time.monotonic()
+        timeout = min(API_TIMEOUT_S, budget - now, (deadline - now) if deadline is not None else API_TIMEOUT_S)
         if timeout < MIN_ATTEMPT_S:
-            raise ManagementExtractionError('out of time for a Claude call', out_of_time=True)
+            if deadline is not None and deadline - now < MIN_ATTEMPT_S:
+                raise ManagementExtractionError('out of time for a Claude call', out_of_time=True)
+            raise ManagementExtractionError('Claude did not answer within the read budget')
         try:
             # The installed SDK predates output_config and fallbacks, so both
             # go through extra_body; the wire format is what the API documents.
@@ -284,11 +292,6 @@ def _ask(client, company_name: str, website: str, pages, deadline: float, brief:
             limit = _soft_time_limit_in(exc)
             if limit is not None:
                 raise limit
-            if isinstance(exc, anthropic.APITimeoutError) and not brief and timeout >= API_TIMEOUT_S:
-                # A whole attempt went by with no answer: most likely a long
-                # one still being written, which the same call would time out
-                # on again. The brief one is a fraction of it.
-                raise _TooLong('timed out waiting for the full answer', reason='timeout') from exc
             status = getattr(exc, 'status_code', None)
             if not _retryable(exc):
                 raise ManagementExtractionError(
@@ -314,7 +317,7 @@ def _ask(client, company_name: str, website: str, pages, deadline: float, brief:
         if brief:
             raise ManagementExtractionError('The answer was cut off at max_tokens, also without biographies',
                                             usage, deterministic=True)
-        raise _TooLong('The answer was cut off at max_tokens', usage, reason='max_tokens')
+        raise _TooLong('The answer was cut off at max_tokens', usage)
     text = ''.join(getattr(b, 'text', '') for b in response.content if getattr(b, 'type', '') == 'text')
     try:
         data = json.loads(text)
@@ -389,12 +392,20 @@ MAX_NAME_WORDS = 8
 # Scripts written without spaces between words (Han, kana, Hangul, Thai):
 # a name there is one token ('王建国'), and it runs into the text beside it.
 _UNSPACED = re.compile(r'[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]')
-# Words in such a script that make a token a heading, not a name ('董事会',
-# the board; '管理团队', the management team).
-_UNSPACED_LABELS = ('董事', '管理', '团队', '團隊', '委员', '委員', '公司', '简介', '簡介', '成员', '成員',
-                    '领导', '領導', '高管', '经理', '經理', '总裁', '總裁', '主席', '监事', '監事', '部门',
-                    '部門', '顾问', '顧問', '技术', '技術', '理事', '取締役', '役員', '会社', '経営', '이사',
-                    '경영', '임원', '위원', '팀')
+# Tokens in such a script that are headings, not names: the whole token
+# ('董事会', the board; '이사', director), or one ending in a word that no name
+# ends in ('管理团队', the management team). Never a substring: '이사랑',
+# '이경영' and '임원식' are people.
+_UNSPACED_LABELS = {'董事', '管理', '团队', '團隊', '委员', '委員', '公司', '简介', '簡介', '成员', '成員', '领导',
+                    '領導', '高管', '经理', '經理', '总裁', '總裁', '主席', '监事', '監事', '部门', '部門', '顾问',
+                    '顧問', '技术', '技術', '理事', '取締役', '役員', '会社', '経営', '이사', '경영', '임원', '위원',
+                    '팀', '임원진', '경영진'}
+_UNSPACED_LABEL_ENDS = ('董事会', '董事會', '管理团队', '管理團隊', '团队', '團隊', '委员会', '委員會', '委員会',
+                        '管理层', '管理層', '이사회', '경영진', '임원진', '위원회', '取締役会', '経営陣')
+
+
+def _is_label(word: str) -> bool:
+    return word in _UNSPACED_LABELS or word.endswith(_UNSPACED_LABEL_ENDS)
 
 
 _ROMAN = {'ii', 'iii', 'iv'}
@@ -463,7 +474,7 @@ def plausible_name(name: str) -> bool:
         # heading, a placeholder or a firm ('Vacancy', 'Treasurer', 'KPMG')
         # far more often than a mononym.
         word = words[0]
-        if not _UNSPACED.search(word) or len(word) < 2 or any(label in word for label in _UNSPACED_LABELS):
+        if not _UNSPACED.search(word) or len(word) < 2 or _is_label(word):
             return False
     if re.search(r'\d|@|https?:|[|<>{}\[\]]', name):
         return False
@@ -477,8 +488,12 @@ def plausible_name(name: str) -> bool:
 
 
 # A nickname, a title or a note in brackets or quotes beside a name: 'John
-# (Jack) Smith', 'Jane Doe (Chair)'.
-_NICKNAME = re.compile(r'[(“"«][^()“”"«»\n]{1,25}[)”"»]')
+# (Jack) Smith', "James 'Jim' Smith", 'Jane Doe (Chair)'. A single quote only
+# with a space outside it (O'Neil and D'Arcy are names).
+_NICKNAME = re.compile(r"[(“«][^()“”«»\n]{1,25}[)”»]|\"[^\"\n]{1,25}\"|(?<=\s)['‘][^'‘’\n]{1,25}['’](?=\s|$)")
+# An initial with its period ('John A. Smith', 'J.R. Smith'), not the end of
+# a word ('Jr.', 'Co.').
+_INITIAL = re.compile(r'(?<![^\W\d_])[^\W\d_]\.')
 
 
 def _name_fold(text: str) -> str:
@@ -490,47 +505,61 @@ def _name_fold(text: str) -> str:
 
 
 def _plain(text: str) -> str:
-    """Folded without nicknames and initials: 'John (Jack) A. Smith' is
-    'john smith'."""
-    return ' '.join(w for w in _name_fold(_NICKNAME.sub(' ', text or '')).split() if len(w) > 1)
+    """Folded without nicknames and dotted initials: 'John (Jack) A. Smith'
+    is 'john smith'."""
+    return _name_fold(_INITIAL.sub(' ', _NICKNAME.sub(' ', text or '')))
 
 
-# Separators of a list of names, which no name spans ('John Smith / Mary
-# Jones' holds neither 'John Jones' nor 'Smith Mary'). Not a line break: a
-# card's first and last name in two spans render as two lines.
-_LIST_BREAK = re.compile(r'[/|•·;]')
+# Separators of a list of names, which no name spans ('John Smith | Mary
+# Jones' holds neither 'John Jones' nor 'Smith Mary'). A slash only with a
+# space beside it: 'A/L' and 'S/O' are in names. Not a line break: a card's
+# first and last name in two spans render as two lines.
+_LIST_BREAK = re.compile(r'\s*[|•;]\s*|\s+[/·]\s+|[/·]\s+|\s+[/·]')
+_BREAK = ' \x01 '
+_SIDES = ' \x00 '
 
 
 def names_text(raw: str) -> str:
     """Page text to look names up in with _on_page: folded, and again
-    without nicknames and initials, the two joined by a mark no name spans,
-    and each list item kept apart the same way."""
+    without nicknames and dotted initials, the two joined by a mark no name
+    spans, and each list item kept apart the same way."""
     parts = _LIST_BREAK.split(raw or '')
-    strict = ' \x01 '.join(_name_fold(p) for p in parts)
-    loose = ' \x01 '.join(_plain(p) for p in parts)
-    return f'{strict} \x00 {loose}'
+    strict = _BREAK.join(_name_fold(p) for p in parts)
+    loose = _BREAK.join(_plain(p) for p in parts)
+    return f'{strict}{_SIDES}{loose}'
 
 
 def _on_page(name: str, text: str) -> bool:
     """The name is in `text` (from names_text) as whole words: as written,
-    or surname-first ('SMITH, John' in a board table), with or without its
-    nickname and initials on either side ('John (Jack) A. Smith' on the page
-    for 'John Smith', and the reverse). A name in a script written without
-    spaces is found inside a run of it ('王建国先生'); one written in both
-    ('Ming Li (李明)') by either part."""
+    surname-first ('SMITH, John' in a board table), with or without a
+    nickname and dotted initials on either side ('John (Jack) A. Smith' on
+    the page for 'John Smith', and the reverse), and with one word more
+    between first and last name than the model gave ('Mark Smith' for 'Mark
+    Timothy Smith', 'Juan García' for 'Juan Pérez García'). A name in a
+    script written without spaces is found inside a run of it ('王建国先生'),
+    one written in both ('Ming Li (李明)') by either part. Both sides are
+    folded the same way, so Hangul, kana and Thai compare as they are on
+    the page."""
     padded = f' {text} '
     if _UNSPACED.search(name):
         runs = re.findall(f'(?:{_UNSPACED.pattern})+', name)
-        for form in (''.join(runs), ' '.join(runs)):
-            if len(form.replace(' ', '')) >= 2 and form in text:
+        forms = (_name_fold(name), _name_fold(''.join(runs)))
+        if re.search(r'[A-Za-z]', name):
+            # Written in both scripts: either part is the person.
+            forms += tuple(_name_fold(r) for r in runs)
+        for form in forms:
+            if len(form.replace(' ', '')) >= 2 and (form in text or form.replace(' ', '') in text):
                 return True
         name = _UNSPACED.sub(' ', name)
     for words in (_name_fold(name).split(), _plain(name).split()):
-        if not words or (len(words) == 1 and len(words[0]) < 2):
+        if len(words) < 2:
             continue
         if f" {' '.join(words)} " in padded:
             return True
         if len(words) >= 2 and f" {' '.join(words[-1:] + words[:-1])} " in padded:
+            return True
+        if len(words) == 2 and re.search(
+                rf" {re.escape(words[0])}(?: [^\s\x00\x01]{{2,}})? {re.escape(words[1])} ", padded):
             return True
     return False
 
