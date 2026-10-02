@@ -50,7 +50,7 @@ EXTRACTION_MODEL = getattr(settings, 'MANAGEMENT_EXTRACTION_MODEL', 'claude-sonn
 # The page-text memo's salt (core.tasks_management): an answer stored under
 # another model or older rules is not reused for unchanged text. Change the
 # date when SYSTEM_PROMPT or clean_people changes what a page yields.
-EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-01'
+EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-02'
 # Server-side fallback: a classifier decline is retried on the model
 # Anthropic recommends for that category instead of failing the company.
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
@@ -70,10 +70,16 @@ MAX_BIO_CHARS = 1500
 API_ATTEMPTS = 3
 API_RETRY_SLEEP_S = (4, 12)
 RETRYABLE_STATUS = (408, 409, 429)
-API_TIMEOUT_S = 240
+MAX_TOKENS = 16000
+# One attempt's limit. A non-streaming answer arrives whole, so this bounds
+# the writing of it: MAX_TOKENS at ~45 tokens a second.
+API_TIMEOUT_S = 360
 # The shortest attempt worth starting before a deadline; with less, a long
 # team page's answer would be cut off and billed for nothing.
 MIN_ATTEMPT_S = 60
+# Every attempt of one read, full and brief, ends within this; with the
+# crawl it keeps a read inside core.tasks_management.READ_LOCK_S.
+CALL_BUDGET_S = 720
 
 GROUP_TO_ROLE = {
     'management': 'executive',
@@ -195,18 +201,31 @@ def _retryable(exc) -> bool:
     return exc.status_code in RETRYABLE_STATUS or exc.status_code >= 500
 
 
+class _TooLong(ManagementExtractionError):
+    """The full answer did not come back whole: cut off at max_tokens
+    (reason 'max_tokens'), or still being written when a full-length attempt
+    timed out ('timeout')."""
+
+    def __init__(self, message: str, usage: Dict = None, reason: str = ''):
+        super().__init__(message, usage, deterministic=True)
+        self.reason = reason
+
+
 def call_claude(company_name: str, website: str, pages, deadline: float = None,
                 brief: bool = False) -> Tuple[List[Dict], Dict]:
     """Ask Claude for the people. Returns (raw people, usage).
 
     deadline: a time.monotonic() by which every attempt must have ended (the
-    task's soft limit, less a margin). An attempt gets the time left, up to
-    API_TIMEOUT_S, and none starts with less than MIN_ATTEMPT_S.
+    task's soft limit, less a margin); never later than CALL_BUDGET_S from
+    now. An attempt gets the time left, up to API_TIMEOUT_S, and none starts
+    with less than MIN_ATTEMPT_S.
 
-    An answer cut off at max_tokens is asked once more with brief=True (no
-    biographies); usage then covers both calls and has 'brief': True, and
-    the people come back with every biography empty."""
-    import anthropic
+    A full answer that does not come back whole (cut off at max_tokens, or
+    still being written when its attempt timed out) is asked once more
+    without biographies: usage then covers both calls and has 'brief' True
+    and 'brief_reason' ('max_tokens' or 'timeout'). brief=True asks without
+    them from the start (a team whose last full answer was cut off). A brief
+    answer's people all have an empty biography."""
     from .claude_validator import get_claude_client
 
     client = get_claude_client()
@@ -216,20 +235,38 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None,
     # SoftTimeLimitExceeded and re-sends (and re-bills) past the task's soft
     # limit. Retries are done here instead, and the limit is re-raised.
     client = client.with_options(max_retries=0)
+    budget = time.monotonic() + CALL_BUDGET_S
+    deadline = budget if deadline is None else min(deadline, budget)
+    if brief:
+        return _ask(client, company_name, website, pages, deadline, brief=True)
+    try:
+        return _ask(client, company_name, website, pages, deadline, brief=False)
+    except _TooLong as exc:
+        # A large team: the same text would be cut off every time, so ask
+        # for the people without their bios rather than for nothing.
+        first, reason = exc.usage, exc.reason
+    try:
+        people, usage = _ask(client, company_name, website, pages, deadline, brief=True)
+    except ManagementExtractionError as exc:
+        exc.usage = _add_usage(first, exc.usage)
+        raise
+    return people, dict(_add_usage(first, usage), brief=True, brief_reason=reason)
+
+
+def _ask(client, company_name: str, website: str, pages, deadline: float, brief: bool):
+    import anthropic
 
     response = None
     for attempt in range(API_ATTEMPTS):
-        timeout = API_TIMEOUT_S
-        if deadline is not None:
-            timeout = min(timeout, deadline - time.monotonic())
-            if timeout < MIN_ATTEMPT_S:
-                raise ManagementExtractionError('out of time for a Claude call', out_of_time=True)
+        timeout = min(API_TIMEOUT_S, deadline - time.monotonic())
+        if timeout < MIN_ATTEMPT_S:
+            raise ManagementExtractionError('out of time for a Claude call', out_of_time=True)
         try:
             # The installed SDK predates output_config and fallbacks, so both
             # go through extra_body; the wire format is what the API documents.
             response = client.beta.messages.create(
                 model=EXTRACTION_MODEL,
-                max_tokens=16000,
+                max_tokens=MAX_TOKENS,
                 system=SYSTEM_PROMPT,
                 messages=[{'role': 'user', 'content': build_prompt(company_name, website, pages, brief)}],
                 betas=[FALLBACK_BETA],
@@ -247,6 +284,11 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None,
             limit = _soft_time_limit_in(exc)
             if limit is not None:
                 raise limit
+            if isinstance(exc, anthropic.APITimeoutError) and not brief and timeout >= API_TIMEOUT_S:
+                # A whole attempt went by with no answer: most likely a long
+                # one still being written, which the same call would time out
+                # on again. The brief one is a fraction of it.
+                raise _TooLong('timed out waiting for the full answer', reason='timeout') from exc
             status = getattr(exc, 'status_code', None)
             if not _retryable(exc):
                 raise ManagementExtractionError(
@@ -272,14 +314,7 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None,
         if brief:
             raise ManagementExtractionError('The answer was cut off at max_tokens, also without biographies',
                                             usage, deterministic=True)
-        # A large team: the same text would be cut off every time, so ask
-        # for the people without their bios rather than for nothing.
-        try:
-            people, again = call_claude(company_name, website, pages, deadline=deadline, brief=True)
-        except ManagementExtractionError as exc:
-            exc.usage = _add_usage(usage, exc.usage)
-            raise
-        return people, dict(_add_usage(usage, again), brief=True)
+        raise _TooLong('The answer was cut off at max_tokens', usage, reason='max_tokens')
     text = ''.join(getattr(b, 'text', '') for b in response.content if getattr(b, 'type', '') == 'text')
     try:
         data = json.loads(text)
@@ -354,10 +389,12 @@ MAX_NAME_WORDS = 8
 # Scripts written without spaces between words (Han, kana, Hangul, Thai):
 # a name there is one token ('王建国'), and it runs into the text beside it.
 _UNSPACED = re.compile(r'[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]')
-# One-word "names" that are labels, not people (a mononym is kept).
-_NOT_MONONYM = {'leadership', 'overview', 'governance', 'careers', 'home', 'vacant', 'tbd', 'tba',
-                'none', 'position', 'founder', 'founders', 'staff', 'people', 'personnel', 'investors',
-                'contact', 'biography', 'biographies', 'menu', 'search', 'close', 'open', 'photo'}
+# Words in such a script that make a token a heading, not a name ('董事会',
+# the board; '管理团队', the management team).
+_UNSPACED_LABELS = ('董事', '管理', '团队', '團隊', '委员', '委員', '公司', '简介', '簡介', '成员', '成員',
+                    '领导', '領導', '高管', '经理', '經理', '总裁', '總裁', '主席', '监事', '監事', '部门',
+                    '部門', '顾问', '顧問', '技术', '技術', '理事', '取締役', '役員', '会社', '経営', '이사',
+                    '경영', '임원', '위원', '팀')
 
 
 _ROMAN = {'ii', 'iii', 'iv'}
@@ -421,13 +458,12 @@ def plausible_name(name: str) -> bool:
     if not words or len(words) > MAX_NAME_WORDS or len(name) > 100:
         return False
     if len(words) == 1:
-        # A name in a script without spaces ('王建国'), or a mononym
-        # ('Sukarno'): capitalised, and not a label.
+        # One token is a name only in a script written without spaces
+        # ('王建国'), and not a heading there. In a spaced script it is a
+        # heading, a placeholder or a firm ('Vacancy', 'Treasurer', 'KPMG')
+        # far more often than a mononym.
         word = words[0]
-        if _UNSPACED.search(word):
-            if len(word) < 2:
-                return False
-        elif len(word) < 3 or not word[0].isupper() or _fold(word) in _NOT_MONONYM:
+        if not _UNSPACED.search(word) or len(word) < 2 or any(label in word for label in _UNSPACED_LABELS):
             return False
     if re.search(r'\d|@|https?:|[|<>{}\[\]]', name):
         return False
@@ -440,25 +476,69 @@ def plausible_name(name: str) -> bool:
     return all(re.search(r'[^\W\d_]', w) for w in words)
 
 
-def _on_page(name: str, folded_pages: str) -> bool:
-    """The name is on the page as whole words: as written, surname-first
-    ('SMITH, John' in a board table), or with up to two words between two of
-    its own ('John (Jack) Smith', 'John A. Smith' for 'John Smith'). A name
-    in a script without spaces is matched as it is written, inside a run."""
-    words = name_key(name).split()
-    if not words:
-        return False
+# A nickname, a title or a note in brackets or quotes beside a name: 'John
+# (Jack) Smith', 'Jane Doe (Chair)'.
+_NICKNAME = re.compile(r'[(“"«][^()“”"«»\n]{1,25}[)”"»]')
+
+
+def _name_fold(text: str) -> str:
+    """_fold with digits out as well: no name has one, and a footnote mark
+    ('Smith¹', which NFKD makes 'Smith1') must not glue to the name."""
+    text = unicodedata.normalize('NFKD', text or '')
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return ' '.join(re.sub(r'[\W\d_]+', ' ', text.lower()).split())
+
+
+def _plain(text: str) -> str:
+    """Folded without nicknames and initials: 'John (Jack) A. Smith' is
+    'john smith'."""
+    return ' '.join(w for w in _name_fold(_NICKNAME.sub(' ', text or '')).split() if len(w) > 1)
+
+
+# Separators of a list of names, which no name spans ('John Smith / Mary
+# Jones' holds neither 'John Jones' nor 'Smith Mary'). Not a line break: a
+# card's first and last name in two spans render as two lines.
+_LIST_BREAK = re.compile(r'[/|•·;]')
+
+
+def names_text(raw: str) -> str:
+    """Page text to look names up in with _on_page: folded, and again
+    without nicknames and initials, the two joined by a mark no name spans,
+    and each list item kept apart the same way."""
+    parts = _LIST_BREAK.split(raw or '')
+    strict = ' \x01 '.join(_name_fold(p) for p in parts)
+    loose = ' \x01 '.join(_plain(p) for p in parts)
+    return f'{strict} \x00 {loose}'
+
+
+def _on_page(name: str, text: str) -> bool:
+    """The name is in `text` (from names_text) as whole words: as written,
+    or surname-first ('SMITH, John' in a board table), with or without its
+    nickname and initials on either side ('John (Jack) A. Smith' on the page
+    for 'John Smith', and the reverse). A name in a script written without
+    spaces is found inside a run of it ('王建国先生'); one written in both
+    ('Ming Li (李明)') by either part."""
+    padded = f' {text} '
     if _UNSPACED.search(name):
-        return ' '.join(words) in folded_pages
-    padded = f' {folded_pages} '
-    if f" {' '.join(words)} " in padded:
-        return True
-    if len(words) < 2:
-        return False
-    if f" {' '.join(words[-1:] + words[:-1])} " in padded:
-        return True
-    between = r'(?: \S+){0,2} '
-    return re.search(r' ' + between.join(map(re.escape, words)) + r' ', padded) is not None
+        runs = re.findall(f'(?:{_UNSPACED.pattern})+', name)
+        for form in (''.join(runs), ' '.join(runs)):
+            if len(form.replace(' ', '')) >= 2 and form in text:
+                return True
+        name = _UNSPACED.sub(' ', name)
+    for words in (_name_fold(name).split(), _plain(name).split()):
+        if not words or (len(words) == 1 and len(words[0]) < 2):
+            continue
+        if f" {' '.join(words)} " in padded:
+            return True
+        if len(words) >= 2 and f" {' '.join(words[-1:] + words[:-1])} " in padded:
+            return True
+    return False
+
+
+def _listed(row, text: str) -> bool:
+    """The row's person is named in `text` (from names_text): as shown, or
+    as the site last spelled them before an admin corrected it."""
+    return _on_page(row.full_name, text) or bool(row.read_name_key and _on_page(row.read_name_key, text))
 
 
 def _match_url(url: str, allowed: set) -> str:
@@ -476,13 +556,14 @@ def _match_url(url: str, allowed: set) -> str:
     return hits[0] if len(hits) == 1 else ''
 
 
-# Words a period follows without ending a sentence ('Mr. Smith', 'Acme Inc.
-# of Vancouver', 'B.Sc. in Geology').
-_ABBREVIATIONS = {
-    'mr', 'mrs', 'ms', 'dr', 'prof', 'hon', 'jr', 'sr', 'st', 'mt', 'ft', 'inc', 'ltd', 'corp', 'co',
-    'no', 'nos', 'vs', 'etc', 'approx', 'dept', 'univ', 'assoc', 'bros', 'gen', 'gov', 'rev', 'sen',
-    'rep', 'est', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
-    'mme', 'mlle', 'm', 'me', 'cie', 'ltée', 'ltee', 'msc', 'bsc', 'phd', 'mba', 'eng', 'geo',
+# A period after these never ends a sentence: a title before a name ('Mr.
+# Smith', 'Mt. Polley'), or a word always followed by more ('No. 5', 'Jan.
+# 2010'). After 'Ltd.', 'Inc.', 'MBA.' or 'P.Geo.' a capital starts the next
+# sentence ('...joined Acme Ltd. He later...'); a lower-case word does not.
+_NEVER_ENDS = {
+    'mr', 'mrs', 'ms', 'dr', 'prof', 'hon', 'st', 'mt', 'ft', 'gen', 'gov', 'rev', 'sen', 'rep', 'mme',
+    'mlle', 'me', 'no', 'nos', 'vs', 'approx', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep',
+    'sept', 'oct', 'nov', 'dec',
 }
 
 
@@ -490,16 +571,17 @@ def _sentence_end(text: str) -> int:
     """Where the last whole sentence in `text` ends (after its closing
     quote or bracket, if any); -1 when there is none."""
     best = -1
-    for m in re.finditer(r'[.!?][”"’»)\]]*(?=\s)', text):
+    # A closing quote or bracket after the stop is the sentence's, a French
+    # one after a space too ('... des mines. »').
+    for m in re.finditer(r'[.!?](?: ?[”"’»)\]])*(?=\s)', text):
         after = text[m.end():].lstrip().lstrip('“"‘«([')
         if after[:1].isalpha() and not after[:1].isupper():
             continue  # 'Acme Inc. of Vancouver': mid-sentence
         if text[m.start()] == '.':
             word = re.search(r'(\S+)$', text[:m.start()])
             word = word.group(1).lstrip('(“"‘«[').lower() if word else ''
-            # An initial ('John A.'), a dotted abbreviation ('B.Sc.',
-            # 'U.S.'), or a listed one ('Mr.').
-            if len(word) <= 1 or '.' in word or word in _ABBREVIATIONS:
+            # A listed word ('Mr.'), or initials: 'John A.', 'J.R.', 'U.S.'
+            if word in _NEVER_ENDS or re.fullmatch(r'(?:[^\W\d_]\.)*[^\W\d_]', word):
                 continue
         best = m.end()
     return best
@@ -549,6 +631,7 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
     `dropped` naming what was refused and why, for the log.
     """
     folded_pages = _fold('\n'.join(p.text for p in pages))
+    names = names_text('\n'.join(p.text for p in pages))
     images = set().union(*(p.images for p in pages)) if pages else set()
     linkedin = set().union(*(p.linkedin for p in pages)) if pages else set()
     by_key: Dict[str, Dict] = {}
@@ -563,7 +646,7 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
         if not name or not plausible_name(name):
             dropped.append(f'{name!r}: not a name')
             continue
-        if not _on_page(name, folded_pages):
+        if not _on_page(name, names):
             dropped.append(f'{name!r}: not on the page')
             continue
         group = raw.get('group') if raw.get('group') in GROUP_TO_ROLE else 'management'
@@ -638,7 +721,9 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
     beyond_cut: page_key -> folded text past MAX_PAGE_CHARS on a page cut
     short. Someone named there was never sent to Claude: still listed.
     keep_bios: the read asked for no biographies (a team too large to answer
-    with them); a person's bio on record is kept, not emptied.
+    with them); a verified person's bio on record is kept, not emptied. An
+    onboarding row's bio was never checked against the page: it is emptied.
+    beyond_cut values come from names_text.
 
     A read that names nobody retires nobody, the onboarding heuristic's
     legacy rows included (they are a fallback for the insider conviction
@@ -703,7 +788,7 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
                 row.title = person['title']
                 row.credentials = person['credentials']
                 row.is_director = person['is_director']
-                if person['biography'] or not keep_bios:
+                if person['biography'] or not keep_bios or row.last_seen_at is None:
                     row.biography = person['biography']
                 row.photo_url = person['photo_url']
                 row.linkedin_url = person['linkedin_url']
@@ -728,9 +813,9 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
             page = page_key(r.source_url)
             if pages_read is None or page in pages_read:
                 cut = beyond_cut.get(page, '') if beyond_cut else ''
-                # Past the cut as the site spells the name, not as an admin
-                # may have corrected it.
-                if cut and (_on_page(r.full_name, cut) or (r.read_name_key and r.read_name_key in cut)):
+                # Past the cut as the site spells the name too, not only as
+                # an admin may have corrected it.
+                if cut and _listed(r, cut):
                     past_cut.append(r)
                 else:
                     gone.append(r)
@@ -757,7 +842,7 @@ def mark_seen(company, pages_read, seen_at=None, listed=None, not_seen=None) -> 
     The pages read are unchanged since the last answer: everyone shown from
     them is still listed. Someone shown from a page no longer read was missing
     from that answer too, so once no read has seen them for STALE_DAYS they
-    are retired. listed: page_key -> folded text of loaded team pages Claude
+    are retired. listed: page_key -> names_text of loaded team pages Claude
     was not sent (over the size budget): someone from one of those is seen
     when their name is on it. not_seen: name keys whose leaving is pending
     (the answer for this text lacked them): neither seen nor retired here.
@@ -780,7 +865,7 @@ def mark_seen(company, pages_read, seen_at=None, listed=None, not_seen=None) -> 
         text = listed.get(page)
         if page in pages_read and text is None:
             seen.append(row.pk)
-        elif text and (_on_page(row.full_name, text) or (row.read_name_key and row.read_name_key in text)):
+        elif text and _listed(row, text):
             seen.append(row.pk)
         elif row.last_seen_at < stale_before and not row.admin_locked:
             stale.append(row.pk)

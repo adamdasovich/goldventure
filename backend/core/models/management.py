@@ -89,6 +89,11 @@ class ManagementScrapeState(models.Model):
                   'a read shows someone joining or leaving',
     )
 
+    # The last full answer was cut off at max_tokens (a team too large to
+    # answer with bios): reads ask without bios at once until one names fewer
+    # than tasks_management.BRIEF_RECHECK_PEOPLE people.
+    read_without_bios = models.BooleanField(default=False)
+
     # The last Claude call, for cost tracking.
     model = models.CharField(max_length=60, blank=True, default='')
     input_tokens = models.PositiveIntegerField(default=0)

@@ -301,7 +301,11 @@ def _one_per_kind(filings, rows):
     rank = {r.id: (_STATUS_RANK.get(r.status, 5), r.id) for r in rows}
     best = {}
     for f in filings:
-        key = (f['period_key'], f['doc_kind'], f['includes_mda'])
+        # Only a filing whose own period is known: an undated one (a year
+        # with no quarter, no year at all, or an end borrowed from a dated
+        # row) shares its row key with others that may be other periods.
+        own = f['period_end'] or (f['fiscal_year'] and (f['fiscal_quarter'] or f['is_annual']))
+        key = (f['period_key'], f['doc_kind'], f['includes_mda']) if own else ('id', f['id'])
         if key not in best or rank[f['id']] < rank[best[key]['id']]:
             best[key] = f
     return list(best.values())

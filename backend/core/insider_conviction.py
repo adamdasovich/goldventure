@@ -170,22 +170,23 @@ def _executive_names(company) -> list:
         from .models import CompanyPerson
         # Coarse filter in SQL, the word-boundary test in Python (PostgreSQL
         # reads \b as a backspace, not a word boundary).
-        # Once the Management-tab extractor has read a company
-        # (core/management_extraction.py), only its verified rows count: the
-        # onboarding heuristic's unverified rows hold headlines and stale
-        # names. A verified person who has left still counts while they were
-        # seen within the window, since their trades in it were an
-        # executive's. Before any read, the heuristic's current rows are all
-        # there is.
+        # Verified rows (core/management_extraction.py) count while current,
+        # and a verified person who has left while they were seen within the
+        # window, since their trades in it were an executive's. Once a read
+        # has named a team, only those: the onboarding heuristic's unverified
+        # rows hold headlines and stale names (and that read retired them).
+        # Until then the heuristic's current rows count too, however many
+        # people an admin has added (their rows are verified but locked; a
+        # read's rows are unlocked unless an admin edited them).
         # An admin's hiding of a row (admin_locked, not current) says it was
         # never this company's executive: it does not count at all.
         people = CompanyPerson.objects.filter(company=company).exclude(admin_locked=True, is_current=False)
-        if people.filter(last_seen_at__isnull=False).exists():
-            since = timezone.now() - timedelta(days=WINDOW_DAYS)
-            people = people.filter(last_seen_at__isnull=False).filter(
-                Q(is_current=True) | Q(last_seen_at__gte=since))
+        since = timezone.now() - timedelta(days=WINDOW_DAYS)
+        verified = Q(last_seen_at__isnull=False) & (Q(is_current=True) | Q(last_seen_at__gte=since))
+        if people.filter(last_seen_at__isnull=False, admin_locked=False).exists():
+            people = people.filter(verified)
         else:
-            people = people.filter(is_current=True)
+            people = people.filter(verified | Q(last_seen_at__isnull=True, is_current=True))
         candidates = (people
                       .filter(Q(title__icontains='ceo') | Q(title__icontains='cfo')
                               | Q(title__icontains='c.e.o') | Q(title__icontains='c.f.o')

@@ -60,13 +60,18 @@ release_type, release_type_source)`:
   (`release_type_source` in `jev` / `manual`). The keyword fallback types
   "Appoints Market Maker", "Appoints Auditor" and every ASX director's-interest
   notice as `management`; those face the title test. So does a trusted type on
-  an outside adviser's engagement (`_OUTSIDE_ADVISER`: engages / retains,
-  consultant, financial / financing / legal / IR advisor) whose title names no
-  role the tab lists. On 2026-10-02 Jev typed "Scottie Resources Engages Dino
-  Ghoussias of Grade Resource Partners as Project Financing Advisor"
-  `management`. "Engages ... as Strategic Advisor" stays trusted. Over the 180
-  days to 2026-10-02 the round-10 matcher changes added no match and dropped
-  two: Scottie, and Minaurum's down-hole imaging consultant.
+  an outside adviser (`_outside_adviser`). That covers a firm or person named
+  a financial, financing, legal, IR ... advisor, counsel or consultant with no
+  officer or director in the title ("Engages Fiore Management & Advisory
+  Corp. as Financial Advisor"). It also covers someone engaged, retained or
+  consulting where the title names no role the tab lists, no staff role
+  (manager, geologist, engineer ...) and no departure. On 2026-10-02 Jev typed
+  "Scottie Resources Engages Dino Ghoussias of Grade Resource Partners as
+  Project Financing Advisor" `management`. "Engages ... as Strategic Advisor",
+  "Engages Jane Doe as Exploration Manager" and "Announces Retirement of Jane
+  Doe; Engages Search Firm" stay trusted. Over the 180 days to 2026-10-02 the
+  matcher changes of rounds 10 and 11 added no match and dropped two titles:
+  Scottie, and Minaurum's down-hole imaging consultant.
 - The title test: an action NEAR a role, in one clause (clauses split on `; :
 |`, spaced dashes and ", says"). One role vocabulary (`_ROLE_ALT`, English
   and French: CEO, COO, Chief Executive Officer, VP, Chair, Board,
@@ -90,17 +95,30 @@ release_type, release_type_source)`:
   "Election of Directors" counts only when the title says something is new; a
   retired security ("Retirement of" / "Retiring Convertible Debentures Held by
   Directors") is struck first; a director's-interest notice never counts,
-  whoever typed it. Also struck first (`_NOT_A_PERSON_CHANGE`): re-appointments
-  and re-elections (the same holder: "Re-Appointment of Auditors" is in every
-  AGM release); an appointment of auditors, a scrutineer, transfer agent,
-  registrar or market maker (a firm); and a trip ("CEO Leaves for Site Visit",
-  "Executive Chairman Departs for PDAC"). "Board Lot" is not the board, and
-  "Elects to Accelerate Warrants" decides rather than elects ("Elected to the
-  Board" and "Elected to Serve as Chair" still count). "Transition of Aaron
-  Schutt to CEO" counts. Advisory board members and named advisers
-  (technical, strategic, senior, special, geological, exploration, mining,
-  metallurgical) are roles, since the tab lists them. A financial advisor is
-  not.
+  whoever typed it. An AGM title is one with an annual / special /
+  shareholders' meeting, AGM, EGM or voting results, and "new" there means a
+  new person ("Appointment of New Auditors" is not one). A re-appointment or
+  re-election is no action (the same holder: "Re-Appointment of Auditors" is
+  in every AGM release), but not being re-elected, or not standing for
+  re-election, is a departure. An action that changes nobody is skipped
+  (`_changes_nobody`), nothing is struck from the title. That covers an
+  appointment whose object is a firm: auditors, a scrutineer, transfer agent,
+  registrar or market maker, with no role among its words. The object runs
+  as far as the action reaches (ten words), ending where another action
+  starts. So "Election of Directors and Appointment of Auditors" is skipped,
+  while "Appointment of Chief Financial Officer and Change of Auditor" and
+  "Appoints Auditors and New CFO" still count. It also covers a firm named
+  as an adviser ("Appoints Haywood Securities as Strategic Advisor"), and a
+  trip, where the trip word ends the phrase ("CEO Leaves for Site Visit",
+  "Executive Chairman Departs for PDAC"; not "Leaves for Forum Energy Metals"
+  nor "Leaving to Join Summit Royalties as CEO"). "Board Lot" is not the
+  board. "Elects to Accelerate Warrants" decides rather than elects, while
+  "elected to" any board counts ("Elected to Acme Gold Board", "Elected to
+  Serve as Chair"). "Transition of Aaron Schutt to CEO" counts. Advisory
+  board members and named advisers (technical, strategic, senior, special,
+  geological, exploration, mining, metallurgical) are roles, since the tab
+  lists them. A financial advisor is not. Generated officer-plus-firm titles
+  (1,344) match wherever they matched at a1d391e, before round 10.
 - `CHANGE_STEMS_SQL` beside the matcher is a Postgres pre-filter superset
   (plain stems; PostgreSQL reads `\b` as a backspace); a test checks it covers
   every fixture.
@@ -210,7 +228,8 @@ punctuation and URL query strings dropped, and the words date and quote
 widgets change: month and weekday names in English and French, AM/PM, time
 zones, Up/Down/Unchanged, Open/Closed), salted with `EXTRACTION_VERSION` (the
 model plus a date to change with the prompt or the checks, so a new extraction
-reaches unchanged pages too). Half the team pages measured carry a live share
+reaches unchanged pages too; 2026-10-02 for the round-10 and round-11 checks,
+which costs each company one call on its next visit). Half the team pages measured carry a live share
 price in a header widget; with digits hashed, nothing was ever "unchanged".
 
 It is stored with **`content_outcome`**, what Claude answered for that text: a
@@ -236,20 +255,29 @@ retries (connection errors and timeouts, 408, 409, 429, every 5xx including
 attempts in all, and re-raises the time limit. A failed call reports the
 tokens it was billed for.
 
-An answer cut off at `max_tokens` (16,000) is asked once more with every
-biography left empty (`BRIEF_NOTE`). Bios are most of the output: OceanaGold
-used 8,249 output tokens for 14 people. The result's usage covers both calls
-and has `brief: True`, and `apply_people(keep_bios=True)` keeps the bios
-already on record instead of emptying them. Only a brief answer that is
-also cut off is `repeatable`.
+A full answer that does not come back whole is asked once more with every
+biography left empty (`BRIEF_NOTE`). That is one cut off at `max_tokens`
+(16,000), or one still being written when a full-length attempt
+(`API_TIMEOUT_S`, 360 s, ~45 tokens a second) timed out. Bios are most of the
+output: OceanaGold used 8,249 output tokens for 14 people. The result's usage
+covers both calls and has `brief: True` and `brief_reason`. Then
+`apply_people(keep_bios=True)` keeps a verified person's bio on record
+instead of emptying it. An onboarding row's bio was never checked against
+the page, so it is still emptied. After a `max_tokens` cut-off the state's
+`read_without_bios` is set, and the next reads ask without bios at once, with
+no doomed full call (~$0.20) first. That lasts until a read names fewer than
+`BRIEF_RECHECK_PEOPLE` (20). Only a brief answer that is also cut off is
+`repeatable`. Every attempt of one read, full and brief, ends within
+`CALL_BUDGET_S` (720 s), which with the crawl keeps a read inside the
+30-minute read and run locks.
 
 ### Checks (`clean_people`)
 
 | Field       | Kept only when                                                                                                                                                                                                                                        |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| name        | on the page as whole words: as written, surname-first ("SMITH, John"), or with up to two words between two of its own ("John (Jack) Smith", "John A. Smith"); a name in a script written without spaces (Han, kana, Hangul, Thai) inside a run. 1-8 words: a single word only in such a script ("王建国") or as a capitalised mononym that is not a label ("Sukarno"; not "Leadership", "Vacant"). No digits; not only title words ("Senior Vice"); not a UI phrase ("Read More"); none of `_NOT_NAME_WORDS` (headline words, never surnames such as Read, More, Senior) |
-| biography   | its first 80 folded characters are on the page (else dropped, person kept). The rest is not checked. Capped at 1,500 chars, cut at the last real sentence end: not after an abbreviation ("Mr.", "Inc.", "B.Sc."), an initial, or a period followed by lower case, and with its closing quote kept |
-| photo       | one of the page's own images (exact URL, or the only one with that file name). Not a file named logo, icon, sprite, placeholder, a social network ...; banner, close, menu, search, map, flag, arrow, social and background disqualify only a name made of nothing else ("menu-close.png", not "jane-close.jpg") |
+| name        | on the page (`names_text`: folded with digits out, so "Smith¹" is Smith; list items split at / \| • · ; so "John Smith / Mary Jones" holds neither "John Jones" nor "Smith Mary") as whole words: as written or surname-first ("SMITH, John"), with or without a nickname and initials on either side ("John (Jack) A. Smith" for "John Smith" and the reverse); a name in a script written without spaces (Han, kana, Hangul, Thai) inside a run, and one written in both ("Ming Li (李明)") by either part. 1-8 words: a single word only in such a script ("王建国"), not holding a label word ("董事会", "管理团队"). A one-word Latin name is dropped: it is a heading, a placeholder or a firm ("Vacancy", "Treasurer", "KPMG") far more often than a mononym. No digits; not only title words ("Senior Vice"); not a UI phrase ("Read More"); none of `_NOT_NAME_WORDS` (headline words, never surnames such as Read, More, Senior) |
+| biography   | its first 80 folded characters are on the page (else dropped, person kept). The rest is not checked. Capped at 1,500 chars, cut at the last real sentence end. Never after a title before a name ("Mr.", "Mt.") or a word that always goes on ("No.", "Jan."), nor after initials ("John A.", "U.S."). After "Ltd.", "Inc.", "MBA." or "P.Geo." a capital starts the next sentence; a lower-case word never does. The closing quote is kept, a French one after a space too ("mines. »") |
+| photo       | one of the page's own images (exact URL, or the only one with that file name). Not a file named logo, icon, sprite, placeholder, a social network, banner, background, map, flag, arrow, menu or search ("team-banner.jpg", "canada-flag.png"; a surname Banner costs that person their photo, a banner taken for a headshot would cost more). "close" disqualifies only a name made of nothing else ("close-btn-white.png", not "close-up-portrait.jpg") |
 | LinkedIn    | one of the page's own profile links (www., a country prefix, or m.linkedin.com)                                                                                                                                                                       |
 | title       | always; all-caps re-cased one run of letters at a time, acronyms kept ('PRESIDENT/CEO' to 'President/CEO')                                                                                                                                            |
 | credentials | honorifics removed ('Dr.'); 'Hon' with no period is a name, not an honorific                                                                                                                                                                          |
@@ -328,10 +356,13 @@ longer board or technical-page title (else the longer), the longer bio wins.
   never shown). A night that reads nobody (no team page, or pages naming
   nobody) leaves them: until a team is read they are the insider conviction
   score's fallback executives (Fury Gold Mines, Silver47, Hi-View and Green
-  Bridge on 2026-10-02).
-- A person added in admin goes after everyone already on the tab (unless the
-  admin set `display_order`): reads reorder only the people they find, so the
-  default 0 would put a hand-added VP ahead of the CEO for good.
+  Bridge on 2026-10-02). People an admin adds do not end the fallback: only
+  an unlocked verified row (a read's) does.
+- A person added in admin goes after everyone already on the tab when the
+  add form's `display_order` is left blank (its default); any number typed,
+  0 included, is the admin's place for them. Reads reorder only the people
+  they find, so 0 would otherwise put a hand-added VP ahead of the CEO for
+  good.
 
 ## 3. Schema
 
@@ -404,7 +435,7 @@ companies the profile shows). The nightly run starts no company within 7
 minutes of its 5,280 s soft limit, and no page load or Claude call within 5:
 crawl4ai catches `Exception`, so a limit that lands inside a page load is
 swallowed. A Claude attempt is given only the time left before 20 s short of
-the soft limit (up to 240 s), and none starts with under 60 s, so a billed
+the soft limit (up to 360 s), and none starts with under 60 s, so a billed
 answer is never lost to the limit. A read cut short either way writes
 nothing (`deferred`) and stays due. Before each company the run waits for
 memory/load headroom (`core/resource_guard.py`); what it leaves stays due.
@@ -506,12 +537,16 @@ for the 7 AM news crawl's load).
 The company detail payload carries `has_management` (and
 `has_financial_filings`); false hides the tab. The panel shows Management,
 Board of Directors (every director, whatever their group; the board chair
-first, not a vice-chair and not a committee chair: "Chair of the Audit
-Committee", "Audit Committee Chair" and "Chair, Audit and Risk Committee" are
-not, "Chairman of the Board and Member of the Audit Committee" is; directors
-with a card elsewhere compact), Technical team and Advisors. The tab bar is
-one Tab stop. Left/Right/Home/End move between tabs, and Enter or Space opens
-one. Both panels fetch through
+first, not a vice-chair and not a committee chair: "Chair of the Audit & Risk
+Committee", "Audit Committee Chair", "Director (Chair, Audit Committee)" and
+"Chair of the Board's Audit Committee" are not; "Chairman of the Board and
+Member of the Audit Committee" and "Chair, Director and Member of the Audit
+Committee" are. The chair's phrase ends at a semicolon, a closing bracket or
+the next role; a comma or "and" inside a committee's name does not end it.
+Directors with a card elsewhere are compact), Technical team and Advisors. The
+tab bar is one Tab stop. Left/Right/Home/End move between tabs (not with
+Alt, Cmd, Ctrl or Shift, so the browser's back and forward still work), and
+Enter or Space opens one. Both panels fetch through
 `frontend/hooks/useCompanyTab.ts`: refetched only when the user signs in or
 out (not on AuthContext's 50-minute token refresh), keeping their content on
 screen while it does. A refetch that fails shows the error, keeps the old

@@ -79,6 +79,8 @@ export default function CompanyTabBar<T extends string>({
   // tab), arrows and Home/End move between tabs. Activation is manual (Enter
   // or Space, the button's own): arrowing past a tab does not load its panel.
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Alt/Cmd+Arrow is the browser's back and forward.
+    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     const buttons = Array.from(
       rowRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [],
     );

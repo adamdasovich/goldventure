@@ -163,12 +163,16 @@ TEAM_PAGE_MIN_ROLES = 4
 # A file named with one of these is never a portrait.
 _NOT_PHOTO_WORDS = {
     'logo', 'icon', 'favicon', 'sprite', 'placeholder', 'spinner', 'loader', 'linkedin', 'twitter',
-    'facebook', 'youtube', 'instagram', 'chevron',
+    'facebook', 'youtube', 'instagram', 'chevron', 'arrow', 'social', 'banner', 'flag', 'menu', 'search',
+    'map', 'background',
 }
-# These are also surnames and portrait words ('jane-close.jpg', 'john-banner.jpg',
-# 'close-up-portrait.jpg'): not a portrait only when the name is made of
-# nothing else, with _FILE_NOISE ('menu-close.png', 'home-banner-bg.jpg').
-_NOT_PHOTO_WEAK = {'arrow', 'social', 'banner', 'flag', 'close', 'menu', 'search', 'map', 'background'}
+# Also a portrait word ('close-up-portrait.jpg', 'jane-close.jpg'): not a
+# portrait only when the name is made of nothing else, with _FILE_NOISE
+# ('close.png', 'close-btn-white.png'). A surname that is one of the words
+# above (Banner, Flag) costs that person their photo; a team-page banner
+# ('team-banner.jpg', 'about-us-banner.jpg') taken for a headshot would cost
+# more.
+_NOT_PHOTO_WEAK = {'close'}
 _FILE_NOISE = {'bg', 'img', 'image', 'home', 'hero', 'header', 'footer', 'top', 'bottom', 'left', 'right',
                'white', 'black', 'dark', 'light', 'small', 'large', 'mobile', 'desktop', 'up', 'down',
                'btn', 'button', 'nav', 'main', 'page', 'site', 'default', 'new', 'x', 'v'}

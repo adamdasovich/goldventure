@@ -408,7 +408,11 @@ labelled with the bare year, not beside the dated Q2 statement of that year.
 Each period is labelled with the most specific label among its rows, and
 periods sort newest first by fiscal year, quarter, then period end.
 A period shows one chip per kind (`_one_per_kind`). It keeps the row furthest
-along (processed first), then the first found. Two chips with the same label
+along (processed first), then the first found. This applies only among
+filings whose own period is known (an end, or a year with a quarter or an
+annual kind). An undated filing is always listed: its row key is shared
+with others that may be other periods. That covers a year with no quarter,
+no year at all, or an end borrowed from a dated row. Two chips with the same label
 were a re-upload (`...-FS-1.pdf`), a copy in a second folder, or an old release
 dated into the period: on 2026-10-02 there were 182 such rows, nearly all
 archived rows past the backfill window.

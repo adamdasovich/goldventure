@@ -877,6 +877,12 @@ class CompanyPersonAdminForm(forms.ModelForm):
         if self.instance.pk and self.instance.last_seen_at is not None:
             self.fields['show_on_tab'].disabled = True
             self.fields['show_on_tab'].help_text = 'Already on the tab while current.'
+        if not self.instance.pk and 'display_order' in self.fields:
+            # Blank (the default) puts a new person after everyone on the
+            # tab; a number, 0 included, is the admin's own place for them.
+            self.fields['display_order'].required = False
+            self.fields['display_order'].help_text = 'Blank: after everyone already on the tab.'
+            self.initial['display_order'] = None
 
     def clean(self):
         from django.db import transaction
@@ -946,15 +952,20 @@ class CompanyPersonAdmin(admin.ModelAdmin):
             # (left not current, it would be locked and hidden, and every
             # read would skip the person as one the admin took off).
             obj.is_current = True
-        if publish and obj.is_current and obj.last_seen_at is None \
-                and 'display_order' not in getattr(form, 'changed_data', []):
-            # After everyone already on the tab, unless the admin set a place:
-            # the tab orders by display_order, and the default 0 would put a
-            # hand-added VP ahead of the CEO, for good if the site never
-            # lists them (reads reorder only the people they find).
+        # A place the admin gave: a number on the add form (blank is none),
+        # or a changed one on an edit.
+        placed = (obj.display_order is not None if not change
+                  else 'display_order' in getattr(form, 'changed_data', []))
+        if publish and obj.is_current and obj.last_seen_at is None and not placed:
+            # After everyone already on the tab: the tab orders by
+            # display_order, and 0 would put a hand-added VP ahead of the
+            # CEO, for good if the site never lists them (reads reorder only
+            # the people they find).
             top = (CompanyPerson.displayed(obj.company_id).exclude(pk=obj.pk)
                    .aggregate(m=Max('display_order'))['m'])
             obj.display_order = top + 1 if top is not None else 0
+        if obj.display_order is None:
+            obj.display_order = 0
         if publish and obj.is_current and obj.last_seen_at is None:
             # On the tab (displayed() needs last_seen_at), dated like the
             # company's other cards (the tab's "confirmed" date is a read's;
@@ -983,7 +994,8 @@ class ManagementScrapeStateAdmin(admin.ModelAdmin):
     raw_id_fields = ['company']
     readonly_fields = ['status', 'people_found', 'last_result', 'next_crawl_at', 'watch_until',
                        'trigger_release', 'team_urls', 'team_urls_website', 'content_hash',
-                       'content_outcome', 'pending_change', 'last_crawl_at', 'last_extracted_at',
+                       'content_outcome', 'pending_change', 'read_without_bios', 'last_crawl_at',
+                       'last_extracted_at',
                        'consecutive_failures', 'model', 'input_tokens', 'output_tokens', 'updated_at']
     actions = ['read_on_next_run']
 

@@ -29,17 +29,21 @@ interface Props {
 }
 
 // The chair of the board: not a vice-chair, and not the chair of a committee
-// ("Chair of the Audit Committee", "Audit Committee Chair", "Chair, Audit and
-// Risk Committee"), but a chair who also sits on one ("Chairman of the Board
-// and Member of the Audit Committee").
+// ("Chair of the Audit & Risk Committee", "Audit Committee Chair", "Director
+// (Chair, Audit Committee)", "Chair of the Board's Audit Committee"), but a
+// chair who also sits on one ("Chairman of the Board and Member of the Audit
+// Committee", "Chair, Director and Member of the Audit Committee").
 const CHAIR = /\b(?:chair(?:man|woman|person)?|pr[ée]sidente? du conseil)\b/gi;
 const VICE_BEFORE = /\bvice[\s-]*$/i;
 const COMMITTEE_BEFORE = /\b(?:commit|comit)\S*\s*$/i;
-const OF_THE_BOARD_AFTER = /^\s+of\s+(?:the\s+)?board\b/i;
-const OF_COMMITTEE_AFTER =
-  /^\s+(?:of|du|de)\s+(?:the\s+|la\s+|l['’]\s*)?(?:[^,;&/]{0,60}?\s)?(?:commit|comit)/i;
-const COMMITTEE_LISTED_AFTER =
-  /^\s*[,:–-]\s*(?:the\s+)?(?:[^\s,;&/]+\s+){0,4}(?:commit|comit)/i;
+const OF_THE_BOARD_AFTER = /^\s+of\s+(?:the\s+)?board(?!['’]s)\b/i;
+// Where the chair's own phrase ends: a semicolon, a closing bracket, or the
+// next role ("…, Director", "… and Member of …", "… et membre du …"). A
+// comma or "and" inside a committee's name ("Compensation, Nominating and
+// Governance Committee") does not end it.
+const PHRASE_END =
+  /;|\)|(?:,|\s(?:and|&|et))\s+(?=(?:member|director|chief|ceo|cfo|coo|president|officer|founder|interim|lead|independent|secretary|treasurer|membre|administrat|chef|pr[ée]sident|directeu?r|directrice))/i;
+const COMMITTEE = /commit|comit/i;
 
 function chairsTheBoard(title: string): boolean {
   for (const m of title.matchAll(CHAIR)) {
@@ -48,8 +52,8 @@ function chairsTheBoard(title: string): boolean {
     const after = title.slice(at + m[0].length);
     if (VICE_BEFORE.test(before) || COMMITTEE_BEFORE.test(before)) continue;
     if (OF_THE_BOARD_AFTER.test(after)) return true;
-    if (OF_COMMITTEE_AFTER.test(after) || COMMITTEE_LISTED_AFTER.test(after))
-      continue;
+    const end = after.search(PHRASE_END);
+    if (COMMITTEE.test(end < 0 ? after : after.slice(0, end))) continue;
     return true;
   }
   return false;

@@ -83,8 +83,10 @@ DEFAULT_CONFIG = {
 }
 
 # No two reads of one company at once (nightly vs onboarding vs command).
-# Longer than the longest read: 8 page loads, three 240 s Claude attempts and
-# a browser restart come to ~19 minutes.
+# Longer than the longest read: 8 page loads, every Claude attempt of a read
+# (management_extraction.CALL_BUDGET_S, 12 minutes, the brief retry
+# included) and a browser restart come to ~21 minutes. RunLock.TTL_S, renewed
+# once per company, rests on the same bound.
 READ_LOCK_S = 30 * 60
 # The nightly task's soft limit, and the margin it stops short of it by: a
 # company read can take 8 page loads and a Claude call.
@@ -99,6 +101,10 @@ CALL_END_MARGIN_S = 20
 # A confirming call that fails (or names nobody) on text already answered is
 # tried this many times in all; then the change is dropped.
 CONFIRM_ATTEMPTS = 2
+# A company read without bios because its full answer was cut off is read
+# that way at once next time (no doomed full call first), until a read names
+# fewer people than this (~590 output tokens a person with a bio fits 16,000).
+BRIEF_RECHECK_PEOPLE = 20
 # The confirming read of a team change must come at least this long after
 # the read that first saw it: a second look minutes later (an overlapping
 # run, a re-onboard) is the same look.
@@ -117,6 +123,7 @@ RUN_LOCK = 'mgmt-run-lock'
 _TEAM_ADVISER = (r"advisory\s+(?:board|committee|council)|"
                   r"(?:technical|strategic|senior|special|geological|exploration|mining|metallurgical)"
                   r"\s+advis[oe]rs?")
+_TEAM_ADVISER_RE = re.compile(_TEAM_ADVISER, re.IGNORECASE)
 _ROLE_ALT = (
     r"ceo|cfo|coo|cto|chief(?:\s+(?:executive|financial|operating|technical|geologist))?(?:\s+officer)?|"
     r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|board(?!\s+lots?\b)|"
@@ -139,12 +146,16 @@ _PERSON_ROLE_ALT = (
     r"pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction(?:\s+financi[èe]re)?|"
     r"chef\s+des\s+finances|chef\s+de\s+l['’]exploitation|directeur|directrice|administrat(?:eur|rice)s?"
 )
+_PERSON_ROLE = re.compile(rf"\b(?:{_PERSON_ROLE_ALT})\b", re.IGNORECASE)
 # Unambiguous on their own: the role may come before ("President and CEO
 # Retiring", "CFO Departs") or after ("Appoints Jane Doe as CFO"), within a
 # few words. Stems, not a list of endings: é and s are word characters, so
-# 'nommé\b' never matched 'nommés' nor 'démission\b' 'démissionne'.
+# 'nommé\b' never matched 'nommés' nor 'démission\b' 'démissionne'. A
+# re-appointment or re-election keeps whoever held the seat ("Re-Appointment
+# of Auditors" is in every AGM release); not being re-elected is a departure.
 _STRONG_ACTION = re.compile(
-    r"\b(?:appoint\w*|resign\w*|steps?\s+down|stepping\s+down|retir\w*|"
+    r"\b(?:(?<!re-)appoint\w*|resign\w*|steps?\s+down|stepping\s+down|retir\w*|"
+    r"not\s+(?:be(?:en|ing)?\s+)?re-?elect\w*|not\s+(?:to\s+)?(?:stand|seek|run)\w*\s+(?:for\s+)?re-?election|"
     r"succession|successor|succeed(?:s|ed|ing)?|depart(?:s|ed|ing|ure)|leav(?:es|ing)|"
     r"passing\s+of|passed\s+away|"
     r"nomm\w*|nominations?\s+(?:de|d['’]|au|aux|à)|d[ée]mission\w*|d[ée]c[èe]s)\b",
@@ -152,10 +163,12 @@ _STRONG_ACTION = re.compile(
 )
 # Ordinary verbs that announce a change only when a role follows closely:
 # "Names Jane Doe CFO", "Election of Two New Directors", "Joins Board".
+# 'Elects to Accelerate Warrants' decides; 'Elected to Acme Gold's Board'
+# joins (the past tense always counts).
 _WEAK_ACTION = re.compile(
     r"\b(?:names?|named|"
-    r"elect(?:s|ed)?(?!\s+to\s+(?!(?:the|its|our|their|serve|join|lead|chair|succeed|replace)\b)"
-    rf"(?!(?:{_ROLE_ALT})\b)[^\W\d_])|election|"
+    r"(?<!re-)elects?(?!\s+to\s+(?!(?:the|its|our|their)\b)(?!(?:"
+    rf"{_ROLE_ALT})\b)[^\W\d_])|(?<!re-)elected|(?<!re-)election|"
     r"welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b",
     re.IGNORECASE)
 # A weak action does not reach past these: "Welcomes Shareholders to Site
@@ -198,38 +211,84 @@ _SECURITY_RETIREMENT = re.compile(
     r"royalt(?:y|ies)|streams?)\b",
     re.IGNORECASE,
 )
-# Also struck: actions that change nobody. A re-appointment or re-election
-# keeps whoever held the seat ("Re-Appointment of Auditors" in every AGM
-# release); an appointment of auditors, a scrutineer, a transfer agent,
-# registrar or market maker names a firm; and a trip ("CEO Leaves for Site
-# Visit", "Executive Chairman Departs for PDAC") is not a departure.
-_NOT_A_PERSON_CHANGE = re.compile(
-    r"\bre-?(?:appoint|elect)\w*|"
-    r"\bappoint\w*\s+(?:of\s+)?(?:[\w&.,'’-]+\s+){0,6}?(?:as\s+)?(?:the\s+)?(?:company['’]?s\s+)?"
-    r"(?:auditors?|scrutineers?|transfer\s+agents?|registrars?|market\s+makers?)\b|"
-    r"\b(?:leav(?:es|ing)|depart(?:s|ed|ing))\s+(?:for|to)\s+(?:the\s+)?(?:[\w&'’-]+\s+){0,3}?"
-    r"(?:site|visits?|tours?|trips?|conferences?|pdac|roadshows?|forums?|summits?|events?|shows?|expos?|"
-    r"conventions?|meetings?)\b",
-    re.IGNORECASE,
-)
-# A release type of 'management' is not trusted for an outside adviser
-# engaged ('Engages Dino Ghoussias of Grade Resource Partners as Project
-# Financing Advisor', which Jev typed 'management') when the title names no
-# role the tab lists: the title decides. 'Engages ... as Strategic Advisor'
-# is still trusted, and so is 'Community Engagement Teams' (not a hiring).
-_OUTSIDE_ADVISER = re.compile(
-    r"\b(?:engag(?:es|ed|ing)|retain(?:s|ed|ing)?)\b|\bconsult(?:ants?|ing|ancy)\b|"
+# An action that changes nobody: its object is a firm (auditors, a
+# scrutineer, transfer agent, registrar or market maker, with no role among
+# its words: "Election of Directors and Appointment of Auditors"), or a firm
+# named as an adviser ("Appoints Haywood Securities as Strategic Advisor");
+# or a leaving or departing that is a trip ("CEO Leaves for Site Visit",
+# "Executive Chairman Departs for PDAC"; not "Leaves for Summit Royalties").
+_FIRM_OBJECT = re.compile(r"\b(?:auditors?|accountants?|scrutineers?|transfer\s+agents?|registrars?|"
+                          r"market\s+makers?)\b", re.IGNORECASE)
+_FIRM_AS = re.compile(r"\b(?:securities|capital|partners|consulting|advisory|associates|group|bank|markets|"
+                      r"inc|corp|corporation|ltd|limited|llp|llc)\.?\s+as\s+", re.IGNORECASE)
+_TRIP = re.compile(
+    r"\s+for\s+(?:the\s+|a\s+|an\s+|its\s+)?(?:[\w&'’-]+\s+){0,2}?"
+    r"(?:site\s+visits?|visits?|tours?|trips?|conferences?|pdac|roadshows?|forums?|summits?|expos?|"
+    r"conventions?|meetings?)(?=\s*$|\s*[,;:|–—-]|\s+(?:in|at|on|and|with|this|next|to)\b|\s+\d)",
+    re.IGNORECASE)
+# Where an action's object ends: another action ('Appointment of Scrutineer
+# and Election of Directors').
+_ACTION_START = re.compile(r"(?:appoint|elect|resign|retir|nomm|nominat|welcom|promot|join|succe|depart|leav|"
+                           r"hir(?:e|es|ed)\b|nam(?:e|es|ed)\b)", re.IGNORECASE)
+
+
+def _object_of(rest: str) -> str:
+    """The words an action applies to, ending where another action starts:
+    as far as _role_near reaches a role (ten words), plus two for a role
+    that starts on the tenth ('Corporate Secretary')."""
+    words = rest.split()[:12]
+    for i, word in enumerate(words[1:], 1):
+        if _ACTION_START.match(word.lstrip('(“"\'')):
+            return ' '.join(words[:i])
+    return ' '.join(words)
+
+
+def _changes_nobody(clause: str, m) -> bool:
+    rest = clause[m.end():]
+    if m.group(0).lower().startswith(('leav', 'depart')):
+        return bool(_TRIP.match(rest))
+    words = _object_of(rest)
+    roles = [r.group(0) for r in _CHANGE_ROLE.finditer(words) if _word_at(words, r.start()) < 10]
+    if _FIRM_OBJECT.search(words) and not roles:
+        return True
+    return bool(roles) and all(_TEAM_ADVISER_RE.fullmatch(r) for r in roles) and bool(_FIRM_AS.search(words))
+
+
+# A release type of 'management' is not trusted for an outside adviser: one
+# named as a financial, legal, IR ... advisor with no officer or director in
+# the title ('Engages Dino Ghoussias of Grade Resource Partners as Project
+# Financing Advisor', which Jev typed 'management'), or one engaged, retained
+# or consulting with no role the tab lists, no staff role and no departure
+# ('Engages Dr. Paula Montoya and Launches Down-Hole Imagery Program'). Not
+# 'Engages ... as Strategic Advisor' or 'as Exploration Manager', nor
+# 'Community Engagement Teams'. The title test then decides.
+_OUTSIDE_ROLE = re.compile(
     r"\b(?:financial|financing|legal|marketing|investor\s+relations|ir|communications?|m&a|"
-    r"capital\s+markets?)\s+(?:advis[oe]rs?|counsel)\b",
-    re.IGNORECASE,
-)
+    r"capital\s+markets?)\s+(?:advis[oe]rs?|counsel|consultants?)\b", re.IGNORECASE)
+_ENGAGES = re.compile(r"\b(?:engag(?:es|ed|ing)|retain(?:s|ed|ing)?)\b|\bconsult(?:ants?|ing|ancy)\b",
+                      re.IGNORECASE)
+_STAFF_ROLE = re.compile(r"\b(?:managers?|geologists?|superintendents?|engineers?|controllers?|head\s+of)\b",
+                         re.IGNORECASE)
+
+
+def _outside_adviser(title: str) -> bool:
+    if _OUTSIDE_ROLE.search(title):
+        return not _PERSON_ROLE.search(title)
+    if _ENGAGES.search(title):
+        return not (_CHANGE_ROLE.search(title) or _STAFF_ROLE.search(title) or _STRONG_ACTION.search(title))
+    return False
+
+
 # A role and an action do not reach across these: '; CEO Comments',
 # ', says President', ' - Q3 Results'.
 _CLAUSE = re.compile(r"\s*(?:[;:|•]|\s[-–—]\s|,\s*(?:says|said|comments|commented)\b)\s*", re.IGNORECASE)
 # Every company's AGM release names an "Election of Directors" of the same
 # board; it is a change only when the title also says so.
-_AGM = re.compile(r"\b(?:annual\s+(?:general\s+)?(?:and\s+special\s+)?meeting|agm|agsm)\b", re.IGNORECASE)
-_NEW = re.compile(r"\bnew\b", re.IGNORECASE)
+_AGM = re.compile(r"\b(?:annual\s+(?:general\s+)?(?:and\s+special\s+)?meeting|agm|agsm|egm|voting\s+results|"
+                  r"(?:shareholders?['’]?|special)\s+meeting|meeting\s+results)\b", re.IGNORECASE)
+# ... not a new firm ("Appointment of New Auditors").
+_NEW = re.compile(r"\bnew\b(?!\s+(?:auditors?|accountants?|transfer\s+agents?|registrars?|market\s+makers?|"
+                  r"scrutineers?)\b)", re.IGNORECASE)
 # ASX "Change of Director's Interest Notice" (Appendix 3Y) is a director's
 # share dealing, not a change of director: 5 of the 10 title-only matches over
 # the 90 days to 2026-10-01. Never a change, whatever typed it.
@@ -254,11 +313,13 @@ def _word_at(text: str, pos: int) -> int:
 
 def _role_near(clause: str, action_re, before: int, after: int) -> bool:
     """An action in `clause` with a role at most `before` words ahead of it
-    or `after` words behind it."""
+    or `after` words behind it; not one that changes nobody."""
     roles = [_word_at(clause, m.start()) for m in _CHANGE_ROLE.finditer(clause)]
     if not roles:
         return False
     for m in action_re.finditer(clause):
+        if _changes_nobody(clause, m):
+            continue
         at = _word_at(clause, m.start())
         if any(-before <= r - at <= after for r in roles):
             return True
@@ -271,9 +332,9 @@ def is_management_news(title: str, release_type: str = '', release_type_source: 
     if _NOT_CHANGE.search(title):
         return False
     if (release_type == 'management' and release_type_source in TRUSTED_TYPE_SOURCES
-            and not (_OUTSIDE_ADVISER.search(title) and not _CHANGE_ROLE.search(title))):
+            and not _outside_adviser(title)):
         return True
-    title = _NOT_A_PERSON_CHANGE.sub(' ', _SECURITY_RETIREMENT.sub(' ', title))
+    title = _SECURITY_RETIREMENT.sub(' ', title)
     strong = weak = False
     for clause in _CLAUSE.split(title):
         if _role_near(clause, _STRONG_ACTION, before=8, after=10) or _CHANGE_PHRASE.search(clause):
@@ -427,7 +488,7 @@ def plan_run(now, cfg: Optional[Dict] = None, dry_run: bool = False):
 READ_FIELDS = ['status', 'last_result', 'last_crawl_at', 'consecutive_failures', 'next_crawl_at',
                'team_urls', 'team_urls_website', 'content_hash', 'content_outcome', 'pending_change',
                'people_found', 'last_extracted_at', 'model', 'input_tokens', 'output_tokens',
-               'watch_until', 'updated_at']
+               'watch_until', 'read_without_bios', 'updated_at']
 # The message of a failure the same page text would repeat.
 REPEATABLE_PREFIX = 'extraction (repeatable): '
 
@@ -607,7 +668,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
     from mcp_servers.management_scraper import content_hash, gather_team_pages, release_keys
 
     from .management_extraction import (
-        EXTRACTION_VERSION, STALE_DAYS, ManagementExtractionError, _fold, apply_people,
+        EXTRACTION_VERSION, STALE_DAYS, ManagementExtractionError, apply_people, names_text,
         call_claude, clean_people, estimate_cost_usd, estimate_usage, mark_seen,
     )
     from .models import CompanyPerson, ManagementScrapeState
@@ -733,7 +794,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         pages_read = set().union(*(_keys_of(p) for p in crawl.pages))
         # Team pages that loaded but did not fit the size budget: their text,
         # to tell who is still listed on them.
-        listed = {key: _fold(f'{p.text}\n{p.cut_text}') for p in crawl.overflow for key in _keys_of(p)}
+        listed = {key: names_text(f'{p.text}\n{p.cut_text}') for p in crawl.overflow for key in _keys_of(p)}
         team_urls = [p.url for p in crawl.pages + crawl.overflow]
         digest = content_hash(crawl.pages, salt=EXTRACTION_VERSION)
         # What Claude answered for exactly this text last time, if anything;
@@ -797,7 +858,8 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             # billed answer is lost to the limit.
             raw, usage = call_claude(company.name, company.website, crawl.pages,
                                      deadline=(deadline + WORK_STOP_MARGIN_S - CALL_END_MARGIN_S
-                                               if deadline is not None else None))
+                                               if deadline is not None else None),
+                                     brief=state.read_without_bios)
         except ManagementExtractionError as exc:
             if exc.usage:
                 # Billed even when out of time: a cut-off answer, before the
@@ -823,6 +885,12 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         if dropped:
             logger.info(f"[MGMT] {company.name}: dropped {len(dropped)}: {'; '.join(dropped[:8])}")
 
+        if usage.get('brief_reason') == 'max_tokens':
+            # The same team would be cut off again: next time, no doomed
+            # full call first.
+            state.read_without_bios = True
+        elif state.read_without_bios and len(people) < BRIEF_RECHECK_PEOPLE:
+            state.read_without_bios = False
         state.model = usage['model'][:60]
         state.input_tokens = usage['input_tokens']
         state.output_tokens = usage['output_tokens']
@@ -856,7 +924,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         for p in crawl.pages:
             if p.cut_text:
                 for key in _keys_of(p):
-                    beyond_cut[key] = _fold(p.cut_text)
+                    beyond_cut[key] = names_text(p.cut_text)
         # A release dropped from the team pages counts as read for who is
         # gone (nobody is listed there any more), never for who is seen.
         # A team too large to answer with bios was read without them: the

@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from core.management_extraction import (
     _better_title, _fold, _grounded_bio, _on_page, apply_people, clean_credentials, clean_name, clean_people,
-    clean_title, mark_seen, name_key, plausible_name,
+    clean_title, mark_seen, name_key, names_text, plausible_name,
 )
 from core.models import (
     Company, CompanyPerson, FinancialDocument, FinancialDocumentSection, ManagementScrapeState,
@@ -96,6 +96,18 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         'Jane Doe Elected to the Board',
         'Jane Doe Elected to Serve as Chair',
         'CFO Departs to Pursue Other Opportunities',
+        # Eleventh review: an officer beside a firm, a seat lost at the AGM,
+        # a new job that is not a trip, and "elected to" any board.
+        'XYZ Announces Appointment of Chief Financial Officer and Change of Auditor',
+        'XYZ Appoints Auditors and New CFO',
+        'XYZ Appoints Davidson & Company LLP as Auditors and a New Corporate Secretary',
+        'Jane Doe Not Re-Elected as Director',
+        'Director Will Not Stand for Re-Election',
+        'CFO Leaving to Join Summit Royalties as CEO',
+        'CEO Leaves for Forum Energy Metals',
+        'Jane Doe Elected to Acme Gold Board of Directors',
+        "Jane Doe Elected to Company's Board",
+        'Jane Doe Elected to Newly Created Board Seat',
     ]
     NOT_CHANGES = [
         'Board of Directors Approves Name Change and Share Consolidation',
@@ -133,6 +145,13 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         'Executive Chairman Departs for PDAC',
         'Announces Changes to Board Lot Size',
         'Elects to Accelerate Warrants Held by Directors',
+        # Eleventh review: a firm named an adviser, a new firm at the AGM, a
+        # re-appointment.
+        'XYZ Appoints Haywood Securities as Strategic Advisor',
+        'XYZ Appoints SRK Consulting as Technical Advisor',
+        'Announces AGM Results, Election of Directors and Appointment of New Auditors',
+        'Announces Voting Results: Election of Directors and Appointment of Auditors',
+        'XYZ Board Re-Appoints CEO',
     ]
 
     def test_changes(self):
@@ -151,12 +170,19 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         # Jev's misfile of 2026-10-02: an outside adviser engaged faces the title test.
         self.assertFalse(is_management_news('Scottie Resources Engages Dino Ghoussias of Grade Resource Partners '
                                             'as Project Financing Advisor', 'management', 'jev'))
-        # ... but not one the tab lists, nor a team that does community engagement.
+        # ... but not one the tab lists, a staff role, a departure, nor a team
+        # that does community engagement.
         for title in ('Star Copper Engages former Teck Resources Exploration Manager Klaus Heppe as Strategic '
                       'Advisor',
                       'Metallic Minerals Strengthens Exploration and Community Engagement Teams with Strategic '
-                      'Appointments'):
+                      'Appointments',
+                      'XYZ Engages Jane Doe as Exploration Manager',
+                      'XYZ Announces Retirement of Jane Doe; Engages Search Firm',
+                      'XYZ Appoints Jane Doe, Formerly of SRK Consulting, as Exploration Manager'):
             self.assertTrue(is_management_news(title, 'management', 'jev'), title)
+        # A firm named financial advisor, whatever word its name holds.
+        self.assertFalse(is_management_news('XYZ Engages Fiore Management & Advisory Corp. as Financial Advisor',
+                                            'management', 'jev'))
         # The keyword fallback types these 'management'; the title decides.
         for title in ('XYZ Appoints Auditor', 'XYZ Appoints Red Cloud as Market Maker'):
             self.assertFalse(is_management_news(title, 'management', 'keywords'))
@@ -196,13 +222,22 @@ class CleaningTests(SimpleTestCase):
         self.assertEqual(_better_title('Administrateur', 'Directeur général'), 'Directeur général')
 
     def test_a_name_is_on_the_page_as_whole_words(self):
-        page = _fold('Ann Lindsay, CEO. John (Jack) Smith, CFO. J. Patrick (Pat) Smith. Mary A. Jones. '
-                     '我们的团队：王建国先生。 ROE, Richard')
+        page = names_text('Ann Lindsay, CEO. John (Jack) Smith, CFO. J. Patrick (Pat) Smith. Mary A. Jones. '
+                          '我们的团队：王建国先生。 ROE, Richard. Peter Brown¹, Director. 李明 (Ming Li), COO')
         self.assertFalse(_on_page('Ann Li', page))                 # a truncated name
-        for name in ('Ann Lindsay', 'John Smith', 'Jack Smith', 'J. Patrick Smith', 'Mary Jones', '王建国',
-                     'Richard Roe'):
+        for name in ('Ann Lindsay', 'John Smith', 'Jack Smith', 'John (Jack) Smith', 'J. Patrick Smith',
+                     'J. Patrick (Pat) Smith', 'Mary Jones', 'Mary A. Jones', '王建国', 'Richard Roe',
+                     'Peter Brown',                                 # a footnote mark glued to the name
+                     'Ming Li (李明)', 'Ming Li', '李明'):
             self.assertTrue(_on_page(name, page), name)
         self.assertFalse(_on_page('John Jones', page))
+        self.assertTrue(_on_page('Ming Li (李明)', names_text('Ming Li, COO')))   # the other script absent
+
+    def test_neighbours_in_a_list_are_not_one_name(self):
+        page = names_text('John Smith / Mary Jones / Peter Brown / Susan Lee')
+        for stitched in ('John Jones', 'Mary Brown', 'Peter Lee', 'Smith Mary'):
+            self.assertFalse(_on_page(stitched, page), stitched)
+        self.assertTrue(_on_page('Mary Jones', page))
 
     def test_a_long_bio_is_cut_at_a_real_sentence_end(self):
         bio = ' '.join(['Mr. Smith has over 30 years in mining, including senior roles.'] * 40)
@@ -213,15 +248,23 @@ class CleaningTests(SimpleTestCase):
         self.assertTrue(_grounded_bio(quoted, _fold(quoted)).endswith('mines.”'))
         degree = ' '.join(['He holds a B.Sc. from UBC and was at Acme Inc. in Vancouver for years.'] * 30)
         self.assertTrue(_grounded_bio(degree, _fold(degree)).endswith('for years.'))
+        # A sentence can end on 'Ltd.' or 'P.Geo.' when a capital follows.
+        firm = 'He has thirty years in mining. ' * 8 + 'He was a director of Acme Ltd. ' + 'X' * 1600
+        self.assertTrue(_grounded_bio(firm, _fold(firm)).endswith('Acme Ltd.'))
+        qp = 'Jane has thirty years in mining. ' * 8 + 'She is Jane Doe, P.Geo. ' + 'X' * 1600
+        self.assertTrue(_grounded_bio(qp, _fold(qp)).endswith('P.Geo.'))
+        french = ' '.join(['Il dit « nous construisons des mines. »'] * 60)
+        self.assertTrue(_grounded_bio(french, _fold(french)).endswith('mines. »'))
 
     def test_names(self):
+        # One token is a name only in a script written without spaces.
         for junk in ('Yukon Metals Announces', 'Senior Vice', 'High Potential Assets', 'South America',
                      'Read Bio Manish Grigo 2', 'Read More', 'Chief Executive', 'Leadership', 'Vacant', 'Jo',
-                     'sukarno'):
+                     'Vacancy', 'TBC', 'N/A', 'Treasurer', 'Kpmg', 'Smith', 'Sukarno', '董事会', '管理团队'):
             self.assertFalse(plausible_name(junk), junk)
         for real in ('Laurence (Laurie) Marsland', 'Gary O’Connor', 'Mary-Lynn Oke', 'Jean-Francois Montreuil',
                      'David Read', 'Peter Senior', 'Thomas More', 'Ma. del Carmen Pérez de la Fuente García',
-                     '王 伟', '王建国', 'Sukarno'):
+                     '王 伟', '王建国'):
             self.assertTrue(plausible_name(real), real)
         self.assertEqual(clean_name('Hon Kwok Lee'), 'Hon Kwok Lee')
         self.assertEqual(clean_name('The Hon. Jane Doe'), 'Jane Doe')
@@ -312,11 +355,12 @@ class ScraperTests(SimpleTestCase):
                                       'https://c.com/upload/c_fill,w_600/j.jpg 600w'),
                          'https://c.com/upload/c_fill,w_300/j.jpg')
         for person in ('/john-barrow.jpg', '/d-sparrow.png', '/Ian-Bannerman.jpg', '/Scott-Maple.jpg',
-                       '/jane-doe-closeup.jpg', '/Peter-Flagg.jpg', '/close-up-portrait.jpg', '/john-banner.jpg',
-                       '/jane-close.jpg', '/mike-search.jpg'):
+                       '/jane-doe-closeup.jpg', '/Peter-Flagg.jpg', '/close-up-portrait.jpg', '/jane-close.jpg'):
             self.assertFalse(_not_photo(person), person)
         for icon in ('/site-logo.png', '/icon-arrow.jpg', '/linkedin.png', '/logo2.jpg', '/menu-close.png',
-                     '/home-banner-bg.jpg', '/banner2.jpg'):
+                     '/home-banner-bg.jpg', '/banner2.jpg', '/team-banner.jpg', '/about-us-banner.jpg',
+                     '/management-background.jpg', '/banner-scaled.jpg', '/project-map.jpg', '/social-share.jpg',
+                     '/canada-flag.png', '/close-btn-white.png'):
             self.assertTrue(_not_photo(icon), icon)
 
     def test_a_mobile_linkedin_link_is_a_profile(self):
@@ -844,6 +888,20 @@ class ApplyPeopleTests(TestCase):
         apply_people(self.company, _people('Ann One'))          # a full read that has none empties it
         self.assertEqual(CompanyPerson.objects.get(full_name='Ann One').biography, '')
 
+    def test_a_read_without_bios_does_not_publish_an_onboarding_bio(self):
+        CompanyPerson.objects.create(company=self.company, full_name='Ann One', role_type='executive',
+                                     biography='The next person on the page: Bob has twenty years ...')
+        apply_people(self.company, _people('Ann One'), keep_bios=True)
+        row = CompanyPerson.objects.get(full_name='Ann One')
+        self.assertEqual((row.biography, row.last_seen_at is not None), ('', True))
+
+    def test_past_the_cut_means_the_whole_name(self):
+        apply_people(self.company, _people('Jo Smith', 'Ann One'))
+        CompanyPerson.objects.filter(full_name='Jo Smith').update(read_name_key='jo smith')
+        stats = apply_people(self.company, _people('Ann One'), pages_read={page_key('https://x.com/team')},
+                             beyond_cut={page_key('https://x.com/team'): names_text('Jo Smithers, CFO')})
+        self.assertEqual(stats['pending']['remove'], ['jo smith'])
+
     def test_legacy_rows_are_never_displayed(self):
         CompanyPerson.objects.create(company=self.company, full_name='Yukon Metals Announces', role_type='executive')
         self.assertEqual(CompanyPerson.displayed(self.company.id).count(), 0)
@@ -1289,6 +1347,17 @@ class RefreshTests(TestCase):
         self.assertEqual(CompanyPerson.objects.get(full_name='Ann One').biography,
                          'Ann has thirty years in mining.')
 
+    def test_a_team_cut_off_once_is_read_without_bios_until_it_shrinks(self):
+        raw = [dict(p, page=1) for p in _people('Ann One', 'Bob Two')]
+        usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 200, 'output_tokens': 17000}
+        cut = mock.Mock(return_value=(raw, dict(usage, brief=True, brief_reason='max_tokens')))
+        self._read(['Ann One', 'Bob Two'], claude=cut)
+        self.assertTrue(self._state().read_without_bios)
+        again = mock.Mock(return_value=(raw, dict(usage, brief=True)))
+        self._read(['Ann One', 'Bob Two'], claude=again, force=True)
+        self.assertTrue(again.call_args.kwargs['brief'])          # no doomed full call first
+        self.assertFalse(self._state().read_without_bios)          # two people: try with bios next time
+
     def test_a_night_that_looks_at_nothing_keeps_a_pending_change(self):
         self._read(['Ann One', 'Bob Two', 'Cy Three'])
         self._read(['Ann One', 'Bob Two'])                       # Cy pending removal
@@ -1546,15 +1615,21 @@ class TabEndpointTests(TestCase):
                          ('no_page', timezone.localdate().isoformat()))
 
     def test_a_person_added_in_admin_goes_after_the_team(self):
-        from core.admin import CompanyPersonAdmin
+        from core.admin import CompanyPersonAdmin, CompanyPersonAdminForm
         apply_people(self.company, _people('Ann One', 'Bob Two', group='management'))
         admin_ = CompanyPersonAdmin(CompanyPerson, None)
-        added = CompanyPerson(company=self.company, full_name='Zed Added', role_type='executive')
-        admin_.save_model(None, added, SimpleNamespace(changed_data=[], initial={}), False)
-        placed = CompanyPerson(company=self.company, full_name='Al First', role_type='executive', display_order=0)
-        admin_.save_model(None, placed, SimpleNamespace(changed_data=['display_order'], initial={}), False)
-        data = self.client.get(f'/api/companies/{self.company.id}/management/').json()
-        self.assertEqual([p['name'] for p in data['people']], ['Al First', 'Ann One', 'Bob Two', 'Zed Added'])
+
+        def add(name, order):
+            form = CompanyPersonAdminForm(data={'company': self.company.pk, 'full_name': name,
+                                                'role_type': 'executive', 'extraction_confidence': 1.0,
+                                                'display_order': order, 'is_current': 'on'})
+            self.assertTrue(form.is_valid(), form.errors)
+            admin_.save_model(None, form.save(commit=False), form, False)
+            return CompanyPerson.objects.get(full_name=name).display_order
+
+        self.assertEqual(add('Zed Added', ''), 2)          # blank: after everyone
+        self.assertEqual(add('Al First', '0'), 0)          # 0 typed: the admin's place
+        self.assertIsNone(CompanyPersonAdminForm().initial['display_order'])
 
     def test_the_schedule_flags_follow_the_state(self):
         apply_people(self.company, _people('Ann One'))
@@ -1621,6 +1696,14 @@ class TabEndpointTests(TestCase):
         data = self.client.get(f'/api/companies/{self.company.id}/financial-statements/').json()
         urls = sorted(f['source_url'].rsplit('/', 1)[-1] for f in data['filings'])
         self.assertEqual(urls, ['final-fs.pdf', 'final-mda.pdf', 'read.pdf'])
+
+    def test_undated_filings_of_one_kind_are_all_listed(self):
+        for n in ('mda-a', 'mda-b', 'mda-c'):
+            self._doc('interim_mda', 2024, None, None, n, status='discovered')    # quarter unknown
+        for n in ('fs-x', 'fs-y'):
+            self._doc('interim_fs', None, None, None, n, status='discovered')     # no period at all
+        data = self.client.get(f'/api/companies/{self.company.id}/financial-statements/').json()
+        self.assertEqual(len(data['filings']), 5)
 
     def test_filings_on_an_edge_blocked_host_are_listed(self):
         self._doc('annual_fs', 2025, None, date(2025, 12, 31), 'edge-archived', status='archived',
@@ -1729,6 +1812,17 @@ class OnboardingAndConvictionTests(TestCase):
         row.refresh_from_db()
         self.assertEqual(row.title, 'Chief Financial Officer')
         self.assertEqual(CompanyPerson.objects.filter(company=self.company).count(), 1)
+
+    def test_an_admin_added_person_keeps_the_onboarding_executives(self):
+        from core.admin import CompanyPersonAdmin
+        from core.insider_conviction import _executive_names
+        CompanyPerson.objects.create(company=self.company, full_name='Tim Clark', title='President & CEO',
+                                     role_type='executive')
+        added = CompanyPerson(company=self.company, full_name='Jane Doe', title='VP Exploration',
+                              role_type='executive')
+        CompanyPersonAdmin(CompanyPerson, None).save_model(None, added, SimpleNamespace(changed_data=[], initial={}),
+                                                           False)
+        self.assertIn('Tim Clark', _executive_names(self.company))
 
     def test_conviction_ignores_a_person_the_admin_hid(self):
         from core.insider_conviction import _executive_names
@@ -1850,6 +1944,33 @@ class ClaudeCallTests(SimpleTestCase):
         prompts = [c.kwargs['messages'][0]['content']
                    for c in client.with_options.return_value.beta.messages.create.call_args_list]
         self.assertEqual([management_extraction.BRIEF_NOTE in p for p in prompts], [False, True])
+
+    def test_a_full_answer_that_times_out_is_asked_without_bios(self):
+        import anthropic
+        import httpx
+
+        from core import management_extraction
+        timeout = anthropic.APITimeoutError(request=httpx.Request('POST', 'https://api.anthropic.com/v1/messages'))
+        client = self._client(timeout, self._answer())
+        with mock.patch('core.claude_validator.get_claude_client', return_value=client):
+            people, usage = management_extraction.call_claude('X', 'https://x.com',
+                                                              [SimpleNamespace(url='u', text='t')])
+        create = client.with_options.return_value.beta.messages.create
+        self.assertEqual((create.call_count, usage['brief_reason']), (2, 'timeout'))
+        self.assertIn(management_extraction.BRIEF_NOTE, create.call_args.kwargs['messages'][0]['content'])
+
+    def test_every_attempt_of_a_read_fits_its_budget(self):
+        from core import management_extraction
+        client = self._client(self._status_error(529), self._status_error(529), self._answer())
+        clock = iter([0, 0, 500, 1000])
+        with mock.patch('core.claude_validator.get_claude_client', return_value=client), \
+                mock.patch.object(management_extraction.time, 'sleep'), \
+                mock.patch.object(management_extraction.time, 'monotonic', lambda: next(clock)):
+            with self.assertRaises(management_extraction.ManagementExtractionError) as raised:
+                management_extraction.call_claude('X', 'https://x.com', [SimpleNamespace(url='u', text='t')])
+        self.assertTrue(raised.exception.out_of_time)
+        timeouts = [c.kwargs['timeout'] for c in client.with_options.return_value.beta.messages.create.call_args_list]
+        self.assertEqual(timeouts, [management_extraction.API_TIMEOUT_S, 220])
 
     def test_a_brief_answer_cut_off_too_is_repeatable(self):
         from core import management_extraction
