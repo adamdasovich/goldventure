@@ -7,6 +7,7 @@ Updated: Comprehensive date parsing, external news wire support, title cleaning
 
 import asyncio
 import contextvars
+import html
 import logging
 from collections import Counter
 from urllib.parse import urljoin, urlparse
@@ -2906,10 +2907,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                 # Extract title (may contain HTML entities)
                                 title_obj = post.get('title', {})
                                 title = title_obj.get('rendered', '') if isinstance(title_obj, dict) else str(title_obj)
-                                # Clean HTML entities
-                                title = title.replace('&#8211;', '-').replace('&#8217;', "'")
-                                title = title.replace('&ndash;', '-').replace('&amp;', '&')
-                                title = title.replace('&#8220;', '"').replace('&#8221;', '"')
+                                # The REST API gives the title as HTML: decode every
+                                # entity (a hand-written list missed '&#038;' and left
+                                # 115 titles with one by 2026-10-03).
+                                title = html.unescape(title)
 
                                 if not title or len(title) < 15:
                                     continue
