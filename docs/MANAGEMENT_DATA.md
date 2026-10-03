@@ -75,9 +75,12 @@ director's-interest notice. The answer is stored as
 `management` type Jev set at the confidence gate counts too, and a type a
 person set (`manual`) always does. The nightly catch-up and
 `jev_release_type_backfill` write the field like the others (`FIELDS`).
-Rows stored before 2026-10-03 have no answer and are not re-asked; the
-14-day sweep window covers itself with the fallback within two weeks, and
-the 180-day tab list uses the fallback for the older rows.
+Rows stored before 2026-10-03 were asked on that day (every candidate of
+the last year: `c:/tmp/decisions/jev_relabel_r16.py` plus the backfill on
+the 43 duplicates), so the fallback now serves only a release Jev was down
+for until the 05:30 catch-up re-asks it. The sweep and the tab select
+`jev_management_change >= threshold` (or a `management` type, or a title
+stem): exactly the rows the function can say yes to.
 
 Why: fourteen review rounds each found title shapes the regex got wrong,
 several introduced by the previous round's fix (firms beside officers, AGM
@@ -97,8 +100,10 @@ is the a1d391e matcher, an action NEAR a role in one clause (clauses split on
 - One role vocabulary (`_PERSON_ROLE_ALT`: the roles that are people, English
   and French, CEO, Chair, Board Member, trésorier, géologue en chef,
   administrateur ...; `_ROLE_ALT` adds the collectives board, management,
-  team, direction, conseil) feeds every rule. "Board Lot" is not the board;
-  "Technical Advisor" is not a role.
+  team, conseil) feeds every rule. "Board Lot" is not the board;
+  "Technical Advisor" is not a role; "direction" (French for management)
+  counts only in "changements à la direction", being the English word too
+  ("Strategic Direction Change").
 - Strong actions (appoint-, resign-, steps down, retire / retirement /
   retraite (spelt out: `retir\w*` matched Fitzroy's Buen Retiro project),
   succession, departs / départ, leaves, passing of, nomm-, démission-, décès,
@@ -309,7 +314,10 @@ against the page, so it is still emptied.
   even when that failure is the nightly deadline (the flag is saved on its
   own, as a deferral saves nothing else). The next reads ask without bios at
   once, with no doomed full call (~$0.22, and a timed-out request is charged
-  by Anthropic although it is in no usage here) first. A read under the flag
+  by Anthropic although it is in no usage here) first. A full-length
+  timeout on a team under 20 people is a stall, not a long answer: the flag
+  is set but the answer is not memoised, so the next visit's brief read
+  happens and takes the flag off (the recheck below). A read under the flag
   that names fewer than `BRIEF_RECHECK_PEOPLE` (20) people clears it, is not
   memoised, and is revisited in `CONFIRM_RECHECK_DAYS` (2) with bios, once:
   that call is memoised whether it fits or is cut off (then the flag is set
@@ -350,9 +358,11 @@ longer board or technical-page title (else the longer), the longer bio wins.
   `source_url` to the URL it is served at (`_repoint_sources`, before the
   read is saved; every URL a page answered to is among its keys, the second
   known URL served as an already-loaded page included). And whatever URL a
-  row points at, a person whose name is on a page read this time is listed
-  (`read_text`, in `apply_people` and `mark_seen`): a redirect that reverts
-  retires nobody.
+  row points at, a person is listed when their name is on an unchanged page
+  read this time (`read_text` in `mark_seen`: a redirect that reverts
+  retires nobody) or, on a read Claude answered, on text it was not sent
+  (past a cut or a page over the size budget). Not on text Claude read and
+  answered without them: a bio naming a predecessor is not a seat.
 - A shown person missing from the answer is **gone only on evidence**: the
   page they were listed on (`source_url`, or the URL it redirected from) was
   read this time and their name is not past the point the page was cut, or no

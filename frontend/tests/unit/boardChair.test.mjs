@@ -121,6 +121,9 @@ const HAND = [
   ["Advisory Board Chair", F],
   ["Director and Chairman of the Technical Advisory Board", F],
   ["Chairman of the Board and Chair of the Advisory Board", T],
+  ["Président du conseil consultatif", F],
+  ["Administrateur et président du conseil consultatif", F],
+  ["Président du conseil et président du conseil consultatif", T],
   // not the chair
   ["Deputy Chairman", F],
   ["Honorary Chairman", F],

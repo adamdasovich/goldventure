@@ -248,14 +248,22 @@ def _parse_release_part(response):
         release_type = str(choice.choice)
         if release_type not in VALID_RELEASE_TYPES:
             raise ValueError(f'unknown release type {release_type!r}')
-        change = response.answers.get('management_change') if hasattr(response.answers, 'get') else None
-        return (release_type, float(choice.confidence),
+        part = (release_type, float(choice.confidence),
                 {str(k): float(v) for k, v in dict(choice.probabilities).items()},
-                float(response.answers['reports_result'].noul),
-                float(change.noul) if change is not None else None)
+                float(response.answers['reports_result'].noul))
     except (KeyError, AttributeError, TypeError, ValueError) as exc:
         jev.logger.warning("Jev release-type answer unreadable: %s: %s", type(exc).__name__, exc)
         return None
+    # The management question is optional on its own: an answer missing or
+    # unreadable leaves it None and keeps the type.
+    change = None
+    try:
+        answer = response.answers.get('management_change') if hasattr(response.answers, 'get') else None
+        if answer is not None:
+            change = float(answer.noul)
+    except (AttributeError, TypeError, ValueError) as exc:
+        jev.logger.warning("Jev management_change answer unreadable: %s: %s", type(exc).__name__, exc)
+    return part + (change,)
 
 
 def assess(title: str, company_name: str = '', body: str = '') -> Optional[ReleaseAssessment]:

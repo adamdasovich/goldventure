@@ -372,8 +372,9 @@ Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
   `real` group is last year's titles on which the fallback decides as Jev's
   answer would, `fallback_differs` the 14 on which it does not, pinned at
   the fallback's answer). Do not add
-  title-shape rules for firms, advisers or elections to it: fourteen rounds
-  showed they flip. Put a boundary ruling into the Jev rubric instead. The
+  more title-shape rules for firms, advisers or elections to it (the
+  positive election shapes it has are the last): fourteen rounds showed
+  they flip. Put a boundary ruling into the Jev rubric instead. The
   board-chair rule has a test too: `cd frontend && npm run test:unit`.
 - Rows live in `CompanyPerson`. **Only `last_seen_at IS NOT NULL AND
 is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding

@@ -154,6 +154,7 @@ def _recent_management_news(company_id):
 
     from core.models import NewsRelease
     from core.reports.scoring import looks_french
+    from core.release_type_decisions import management_change_threshold
     from core.tasks_management import CHANGE_STEMS_SQL, is_management_news
 
     newest_id = (NewsRelease.objects.filter(company_id=company_id)
@@ -170,7 +171,9 @@ def _recent_management_news(company_id):
     # Not after tomorrow: a release date parsed into the future is not news.
     rows = (NewsRelease.objects.filter(company_id=company_id, release_date__gte=since,
                                        release_date__lte=today + timedelta(days=1))
-            .filter(Q(release_type='management') | Q(jev_management_change__isnull=False)
+            # Exactly the rows is_management_news can say yes to, so the cap
+            # below holds matches, not every answered release.
+            .filter(Q(release_type='management') | Q(jev_management_change__gte=management_change_threshold())
                     | Q(title__iregex=CHANGE_STEMS_SQL))
             .only('id', 'title', 'release_type', 'release_type_source', 'release_date', 'url',
                   'jev_management_change')

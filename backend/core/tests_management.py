@@ -71,7 +71,7 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         groups = {}
         for case in MANAGEMENT_NEWS_CASES:
             groups[case['group']] = groups.get(case['group'], 0) + 1
-        self.assertEqual(groups, {'change': 111, 'not_change': 50, 'typed': 18, 'jev': 11, 'limit': 34,
+        self.assertEqual(groups, {'change': 112, 'not_change': 53, 'typed': 18, 'jev': 11, 'limit': 37,
                                   'real': 2343, 'fallback_differs': 14})
         keys = {(c['t'], c.get('rt', ''), c.get('src', ''), c.get('jev')) for c in MANAGEMENT_NEWS_CASES}
         self.assertEqual(len(keys), len(MANAGEMENT_NEWS_CASES))      # no case twice
@@ -1524,6 +1524,24 @@ class RefreshTests(TestCase):
                              pages_read={page_key('https://x.com/team')}, read_text=text)
         self.assertEqual((stats['pending']['remove'], stats['retired']), ([], 0))   # Bob is on the page read
 
+    def test_a_name_in_a_bio_claude_read_does_not_keep_a_person_whose_page_is_gone(self):
+        # Bob's row points at a page no longer served. His name on text
+        # Claude was not sent keeps him; his name in a bio Claude read and
+        # answered without him does not.
+        apply_people(self.company, _people('Ann One', title='CEO', source='https://x.com/team')
+                     + _people('Bob Two', title='CEO', source='https://x.com/board'))
+        raw = [dict(p, page=1) for p in _people('Ann One', title='CEO')]
+        usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 100, 'output_tokens': 50}
+        for text, cut, removed in (('Ann One\nCEO', 'Bob Two\nDirector', 0),
+                                   ('Ann One\nCEO\nAnn One succeeded Bob Two as CEO in 2026.', '', 1)):
+            CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=80))
+            page = RenderedPage(url='https://x.com/team', text=text, cut_text=cut, images=set(), linkedin=set(),
+                                role_hits=9)
+            with mock.patch('mcp_servers.management_scraper.gather_team_pages', _crawl_returning([page])), \
+                    mock.patch('core.management_extraction.call_claude', mock.Mock(return_value=(raw, usage))):
+                out = refresh_company(self.company, force=True)
+            self.assertEqual(len(out['save']['pending']['remove']), removed, text)
+
     def test_a_team_page_served_from_another_url_keeps_its_people_findable(self):
         # Day 0: five people from A. Day 30: A redirects to B and Cy has left. The
         # confirming read asks only B: Cy's row must say B, or it is never found gone.
@@ -1583,6 +1601,22 @@ class RefreshTests(TestCase):
         self.assertEqual(again.call_count, 0)                        # unchanged text: free
         self._read(names, claude=again, force=True)
         self.assertTrue(again.call_args.kwargs['brief'])             # and brief when it is asked
+
+    def test_a_small_team_whose_full_answer_timed_out_is_not_memoised(self):
+        # A stall, not a long answer: the flag stays (the next visit's call is
+        # brief, cheap) but the answer is not memoised, so an unchanged page
+        # does not keep a small team without bios until its text changes.
+        raw = [dict(p, page=1) for p in _people('Ann One', 'Bob Two')]
+        usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 200, 'output_tokens': 50, 'brief': True,
+                 'brief_reason': 'timeout'}
+        self._read(['Ann One', 'Bob Two'], claude=mock.Mock(return_value=(raw, usage)))
+        state = self._state()
+        self.assertEqual((state.read_without_bios, state.content_hash, state.content_outcome), (True, '', ''))
+        again = mock.Mock(return_value=(raw, dict(usage, brief_reason=None)))
+        self._read(['Ann One', 'Bob Two'], claude=again)
+        self.assertEqual(again.call_count, 1)                        # unchanged text, still asked
+        self.assertTrue(again.call_args.kwargs['brief'])
+        self.assertFalse(self._state().read_without_bios)            # and with bios in two days
 
     def test_a_failed_brief_retry_still_remembers_the_cut_off(self):
         from core.management_extraction import ManagementExtractionError

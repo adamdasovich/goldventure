@@ -65,6 +65,13 @@ class RulingTextTests(SimpleTestCase):
         self.assertIn('with another party', RELEASE_TYPES['acquisition'])
         self.assertIn("staking or registering the company's own new mineral claims", RELEASE_TYPES['corporate'])
 
+    def test_a_malformed_management_answer_keeps_the_type(self):
+        from types import SimpleNamespace
+        from core.release_type_decisions import _parse_release_part
+        r = response('corporate', 0.9, 0.2)
+        r.answers['management_change'] = SimpleNamespace(choice='yes')     # no .noul
+        self.assertEqual(_parse_release_part(r), ('corporate', 0.9, {'corporate': 0.9}, 0.2, None))
+
     def test_questions_still_build(self):
         from core.release_type_decisions import combined_questions
         self.assertEqual(sorted(combined_questions()),

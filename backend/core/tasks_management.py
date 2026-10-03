@@ -139,10 +139,11 @@ _PERSON_ROLE_ALT = (
     r"chef\s+des\s+finances|chef\s+de\s+l['’]exploitation|directeur|directrice|administrat(?:eur|rice)s?"
 )
 # ... and the collective words a change can be announced on: "Board of
-# Directors Changes", "Strengthens Team", "Changements au sein de la
-# direction". "Board Lot" is not the board.
+# Directors Changes", "Strengthens Team". "Board Lot" is not the board. The
+# French "direction" (management) is an English word too ("Strategic
+# Direction Change"), so it counts only in the French phrase below.
 _ROLE_ALT = (_PERSON_ROLE_ALT +
-             r"|board(?!\s+lots?\b)|executive|management|leadership|team|conseil|direction")
+             r"|board(?!\s+lots?\b)|executive|management|leadership|team|conseil")
 _CHANGE_ROLE = re.compile(rf"\b(?:{_ROLE_ALT})\b", re.IGNORECASE)
 # Unambiguous on their own: the role may come before ("President and CEO
 # Retiring", "CFO Departs") or after ("Appoints Jane Doe as CFO"), within a
@@ -203,6 +204,7 @@ _CHANGE_PHRASE = re.compile(
     rf"\b(?:{_ROLE_ALT})(?:\s+of\s+directors)?\s+(?:changes?|transition|renewal|succession|appointments?)\b|"
     rf"\bchange(?:s|ments?)?\s+(?:of|in|to|à|au\s+sein\s+de|aux?)\s+(?:(?:the|its|our|their|la|le|son|sa|ses)\s+)?"
     rf"(?:{_ROLE_ALT})\b|"
+    r"\bchangements?\s+(?:à|au\s+sein\s+de|aux?)\s+(?:(?:la|sa|leur)\s+)?(?:haute\s+)?direction\b|"
     r"\b(?:announc\w*|introduc\w*)\s+(?:(?:the|its|a|an|two|three)\s+)?"
     rf"(?:new|interim|incoming|acting)\s+(?:{_PERSON_ROLE_ALT})\b|"
     r"\b(?:management|leadership|board|executive)\s+(?:team\s+)?"
@@ -338,6 +340,7 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
     be) triggered.
     """
     from .models import ManagementScrapeState, NewsRelease
+    from .release_type_decisions import management_change_threshold
 
     cfg = cfg or pipeline_config()
     now = now or timezone.now()
@@ -347,7 +350,9 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
             # the watch open and outrank every real later release.
             .filter(release_date__gte=since, release_date__lte=timezone.localdate(now) + timedelta(days=1),
                     company__in=eligible_companies())
-            .filter(Q(release_type='management') | Q(jev_management_change__isnull=False)
+            # Exactly the rows is_management_news can say yes to: a lower
+            # answer counts only with a 'management' type, the first Q.
+            .filter(Q(release_type='management') | Q(jev_management_change__gte=management_change_threshold())
                     | Q(title__iregex=CHANGE_STEMS_SQL))
             .only('id', 'company_id', 'title', 'release_type', 'release_type_source', 'release_date',
                   'jev_management_change')
@@ -926,9 +931,12 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         # A release dropped from the team pages counts as read for who is
         # gone (nobody is listed there any more), never for who is seen.
         # A team read without bios keeps the bios on record.
+        # Only text Claude was not sent vouches for someone it did not list:
+        # a name in the text it read is not a seat (a bio that names a
+        # predecessor), and the answer is the arbiter there.
         saved = apply_people(company, people, now, pending=to_confirm, beyond_cut=beyond_cut,
                              pages_read=pages_read | set(listed) | crawl.refused_keys, keep_bios=brief,
-                             read_text=read_text)
+                             read_text='\n'.join(beyond_cut.values()))
         out['save'] = saved
         state.content_outcome = 'ok'
         # Asked without bios because of an earlier cut-off, and the team now
@@ -941,6 +949,13 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         again = brief and not too_long and not confirming_only and len(people) < BRIEF_RECHECK_PEOPLE
         if again:
             state.read_without_bios = False
+            state.content_hash = state.content_outcome = ''
+        elif too_long and usage.get('brief_reason') == 'timeout' and len(people) < BRIEF_RECHECK_PEOPLE:
+            # A full-length attempt that timed out on a small team is a
+            # stall, not a long answer. The flag stays (the next visit is a
+            # cheap brief read) but the answer is not memoised, so that visit
+            # makes a call and takes the flag off above; an unchanged page
+            # would otherwise keep the team without bios indefinitely.
             state.content_hash = state.content_outcome = ''
         state.pending_change = stored_pending(pmap, saved['pending'], now)
         state.people_found = CompanyPerson.displayed(company.id).count()

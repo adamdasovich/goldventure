@@ -769,9 +769,11 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
     beyond_cut: page_key -> folded text past MAX_PAGE_CHARS on a page cut
     short (names_text of it). Someone named there was never sent to Claude:
     still listed.
-    read_text: names_text of every page read. A shown person whose page was
-    not read this time (their row points at a URL the site no longer serves
-    the page at) is still listed when their name is on a page that was.
+    read_text: names_text of what the pages read held that Claude was not
+    sent (past a cut, or a page over the size budget). A shown person whose
+    page was not read this time (their row points at a URL the site no
+    longer serves the page at) is still listed when their name is there.
+    Text Claude read is not passed: its answer decides who is on it.
     keep_bios: the read asked for no biographies (a team too large to answer
     with them); a verified person's bio on record is kept, not emptied. An
     onboarding row's bio was never checked against the page: it is emptied.

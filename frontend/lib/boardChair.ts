@@ -16,7 +16,8 @@
  * tests/unit/boardChair.test.mjs holds the titles; run `npm run test:unit`.
  */
 
-const CHAIR_WORD = String.raw`(?:chair(?:man|woman|person)?|pr[ée]sidente? du conseil)`;
+// "Président du conseil consultatif" chairs the advisory board, not the board.
+const CHAIR_WORD = String.raw`(?:chair(?:man|woman|person)?|pr[ée]sidente? du conseil(?!\s+consultatif))`;
 const CHAIR = new RegExp(String.raw`\b${CHAIR_WORD}\b`, "gi");
 // A word of a phrase: one that ends in a separator ends the phrase. A
 // conjunction ("and", "et", "&", "/", a bullet) is not a word of the name.
