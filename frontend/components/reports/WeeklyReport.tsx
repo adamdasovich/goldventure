@@ -409,6 +409,62 @@ const commodityLabel = (c: string | null | undefined) =>
 const companyHref = (id: number, slug?: string | null) =>
   `/companies/${id}-${slug || "company"}`;
 
+// The AI-written paragraphs name companies and tickers as plain text. Every
+// company the snapshot carries is indexed by name (and by name without its
+// corporate suffix) and by ticker, then matched whole-word, longest first.
+// Tickers match upper-case only so a ticker never links an ordinary word.
+interface CompanyRef {
+  id: number;
+  slug?: string | null;
+  name: string;
+  ticker?: string | null;
+}
+const CORP_SUFFIX =
+  /[\s,]+(corp(oration)?|inc|incorporated|ltd|limited|plc|co)\.?$/i;
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function buildCompanyLinker(refs: CompanyRef[]) {
+  const byKey = new Map<string, CompanyRef>();
+  for (const r of refs) {
+    if (!r.id || !r.name) continue;
+    const base = r.name.replace(CORP_SUFFIX, "").trim();
+    for (const k of [r.name, base]) {
+      if (k.length >= 3 && !byKey.has(k)) byKey.set(k, r);
+    }
+    if (r.ticker && r.ticker.length >= 2 && !byKey.has(r.ticker)) {
+      byKey.set(r.ticker, r);
+    }
+  }
+  if (byKey.size === 0) return (text: string): React.ReactNode => text;
+  const keys = [...byKey.keys()].sort((a, c) => c.length - a.length);
+  // A leading group rather than a lookbehind, which older Safari rejects at
+  // parse time (that would take the whole page down, not just the links).
+  const re = new RegExp(`(^|\\W)(${keys.map(escapeRe).join("|")})(?!\\w)`, "g");
+  return (text: string): React.ReactNode => {
+    const out: React.ReactNode[] = [];
+    let last = 0;
+    for (const m of text.matchAll(re)) {
+      const ref = byKey.get(m[2]);
+      if (!ref) continue;
+      const at = (m.index ?? 0) + m[1].length;
+      if (at > last) out.push(text.slice(last, at));
+      out.push(
+        <Link
+          key={`${at}-${ref.id}`}
+          href={companyHref(ref.id, ref.slug)}
+          className="font-semibold text-slate-900 hover:text-gold-700 hover:underline"
+        >
+          {m[2]}
+        </Link>,
+      );
+      last = at + m[2].length;
+    }
+    if (last === 0) return text;
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  };
+}
+
 function Co({
   id,
   slug,
@@ -626,6 +682,53 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
     });
     return Object.entries(c).sort((x, y) => y[1] - x[1]);
   }, [drills]);
+  const linkText = useMemo(() => {
+    const refs: CompanyRef[] = [];
+    const add = (
+      rows:
+        | {
+            company_id: number;
+            company_name: string;
+            ticker?: string | null;
+            slug?: string | null;
+          }[]
+        | undefined,
+    ) =>
+      (rows || []).forEach((r) =>
+        refs.push({
+          id: r.company_id,
+          slug: r.slug,
+          name: r.company_name,
+          ticker: r.ticker,
+        }),
+      );
+    add(data.top_developments);
+    add(data.stock_movers);
+    add(data.financings?.items);
+    add(data.technical_reports);
+    add(data.material_releases);
+    add(data.attention);
+    add(data.open_financings?.items);
+    add(data.warrant_radar?.items);
+    add(data.reports_due);
+    add(data.financial_filings?.items);
+    add(data.financial_filings?.due);
+    add(data.insider_activity?.buyers);
+    add(data.insider_activity?.sellers);
+    add(data.insider_activity?.cluster_buys);
+    add(data.insider_activity?.placements);
+    (data.breadth?.cohorts || []).forEach((c) =>
+      [c.best, c.worst].forEach((p) =>
+        refs.push({
+          id: p.company_id,
+          slug: p.slug,
+          name: p.name,
+          ticker: p.ticker,
+        }),
+      ),
+    );
+    return buildCompanyLinker(refs);
+  }, [data]);
   const [drillFilter, setDrillFilter] = useState<string | null>(null);
   const [dueAll, setDueAll] = useState(false);
   const [sortKey, setSortKey] = useState<keyof Deal>("amount_raised_usd");
@@ -806,7 +909,9 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
       <section id="summary" className="scroll-mt-14">
         <div className="max-w-[72ch] rounded-r-lg border border-l-4 border-slate-200 border-l-gold-600 bg-white p-5 shadow-sm">
           <p className="font-display text-lg leading-relaxed text-slate-900">
-            {narrative.executive_summary || data.executive_summary}
+            {linkText(
+              narrative.executive_summary || data.executive_summary || "",
+            )}
           </p>
           {b && bp && f && fp && (
             <p className="mt-3 text-sm text-slate-600">
@@ -878,7 +983,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                   )}
                 </div>
                 <p className="col-start-2 col-end-4 max-w-[70ch] text-slate-600">
-                  {glossByRank[i + 1] || c?.title || ""}
+                  {linkText(glossByRank[i + 1] || c?.title || "")}
                   {c?.url && (
                     <>
                       {" "}
@@ -979,11 +1084,28 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                         </td>
                         <td className="px-2 py-2 text-xs">
                           <span className="text-emerald-700">
-                            {c.best.ticker} {pct(c.best.ret)}
+                            <Link
+                              href={companyHref(c.best.company_id, c.best.slug)}
+                              title={c.best.name}
+                              className="hover:underline"
+                            >
+                              {c.best.ticker}
+                            </Link>{" "}
+                            {pct(c.best.ret)}
                           </span>{" "}
                           ·{" "}
                           <span className="text-red-700">
-                            {c.worst.ticker} {pct(c.worst.ret)}
+                            <Link
+                              href={companyHref(
+                                c.worst.company_id,
+                                c.worst.slug,
+                              )}
+                              title={c.worst.name}
+                              className="hover:underline"
+                            >
+                              {c.worst.ticker}
+                            </Link>{" "}
+                            {pct(c.worst.ret)}
                           </span>
                         </td>
                       </tr>
@@ -1178,7 +1300,9 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                       <div className="font-display mt-0.5 text-xl font-semibold">
                         {v}
                       </div>
-                      <div className="text-xs text-slate-600">{d}</div>
+                      <div className="text-xs text-slate-600">
+                        {linkText(d)}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1710,7 +1834,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
           </div>
           {narrative.filings_note && (
             <p className="font-display mt-3 max-w-[80ch] text-base text-slate-800">
-              {narrative.filings_note}
+              {linkText(narrative.filings_note)}
             </p>
           )}
         </section>
@@ -2177,7 +2301,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
           )}
           {narrative.theme_note && (
             <p className="font-display mt-3 max-w-[80ch] text-base text-slate-800">
-              {narrative.theme_note}
+              {linkText(narrative.theme_note)}
             </p>
           )}
         </section>
