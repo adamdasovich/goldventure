@@ -142,11 +142,13 @@ class AnswerCache:
         if e is None:
             return None
         return rtd.ReleaseAssessment(model=e['model'], input_tokens=0, release_type=e['release_type'],
-                                     confidence=e['confidence'], reports_result=e['reports_result'])
+                                     confidence=e['confidence'], reports_result=e['reports_result'],
+                                     management_change=e.get('management_change'))
 
     def put(self, row_id, key, a):
         e = {'id': row_id, 'key': key, 'model': a.model, 'release_type': a.release_type,
              'confidence': a.confidence, 'reports_result': a.reports_result,
+             'management_change': a.management_change,
              'input_tokens': a.input_tokens, 'asked_at': timezone.now().isoformat()}
         self.entries[(row_id, key)] = e
         if self.path is None:

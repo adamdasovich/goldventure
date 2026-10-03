@@ -126,7 +126,7 @@ TITLES = {
     'Discovery Files NI 43-101 Technical Report for the Cordero Project':
         ('other', False, 40, response('study_results', 0.97, 0.96)),
     'Discovery Announces Management Changes':
-        ('drill_results', True, 50, response('management', 0.60, 0.05)),
+        ('drill_results', True, 50, response('management', 0.60, 0.05, mc=0.9)),
     'Discovery Announces C$15 Million Private Placement':
         ('other', False, 1, response('financing', 0.99, 0.2, p_fin=0.99, fin_type='private_placement',
                                      stage='new')),
@@ -269,6 +269,8 @@ class BackfillTests(TestCase):
         self.assertEqual(silent.calls, [])
         self.assertIn('6 answers cached, 0 new Jev calls needed', out)
         self.assertEqual(self.row('Discovery Named 2026 TSX30 Top-Performing Company').release_type, 'corporate')
+        # Every answer of the call survives the cache, the management question's too.
+        self.assertEqual(self.row('Discovery Announces Management Changes').jev_management_change, 0.9)
 
     def test_a_changed_question_or_title_is_asked_again(self):
         self.run_cmd()

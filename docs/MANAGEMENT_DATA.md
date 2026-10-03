@@ -138,10 +138,15 @@ is the a1d391e matcher, an action NEAR a role in one clause (clauses split on
   (2,581 cases, one per line, each with its group and why) is what the
   function is judged by. Groups: `change` / `not_change` (every title a
   review has named, judged by hand), `typed` (a stored type and source),
-  `jev` (Jev's answer overriding the title), `limit` (above), and `real`:
-  last year's 2,357 distinct candidate titles from prod, pinned at the
-  a1d391e matcher's answer, NOT hand-judged, a regression tripwire (each
-  says so in its why). `ManagementNewsMatcherTests` asserts every case,
+  `jev` (Jev's answer overriding the title), `limit` (above), `real`:
+  last year's 2,357 distinct candidate titles from prod, each asked of Jev
+  on 2026-10-03 (2,352 calls, $0.20; `c:/tmp/decisions/jev_relabel_r16.py`);
+  the 2,343 on which the fallback decides as Jev's answer would stay `real`,
+  and the 14 on which they differ are `fallback_differs`, pinned at the
+  fallback's answer with `jev_said` (3 the fallback finds and Jev does not,
+  11 the other way: AGM director elections Jev puts at 0.53-0.56, a
+  principal geoscientist, a QP, an IR representative, a "SEDAR Interim
+  MD & A" Jev wrongly puts at 0.83). `ManagementNewsMatcherTests` asserts every case,
   checks the group counts and that every case has a why, and that the SQL
   pre-filter covers every untyped change. A change to the fallback must keep
   the file green; a title a review finds goes in the file first, with the
