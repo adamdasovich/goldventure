@@ -109,6 +109,7 @@ def question_fingerprint() -> str:
     """Changes whenever any question text of the combined call changes."""
     text = json.dumps([
         rtd.RELEASE_TYPE_INSTRUCTIONS, rtd.RELEASE_TYPES, rtd.REPORTS_RESULT_INSTRUCTIONS,
+        rtd.MANAGEMENT_CHANGE_INSTRUCTIONS,
         financing_decisions.IS_FINANCING_INSTRUCTIONS, financing_decisions.FINANCING_TYPE_INSTRUCTIONS,
         financing_decisions.FINANCING_TYPES, financing_decisions.FINANCING_STAGE_INSTRUCTIONS,
         financing_decisions.FINANCING_STAGES, getattr(settings, 'JEV', {}).get('MODEL', 'jev-latest'),
