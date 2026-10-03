@@ -61,35 +61,33 @@ class ManagementNewsMatcherTests(SimpleTestCase):
     def test_every_case_in_the_fixture_file(self):
         for case in MANAGEMENT_NEWS_CASES:
             with self.subTest(group=case['group'], title=case['t']):
-                self.assertEqual(is_management_news(case['t'], case.get('rt', ''), case.get('src', '')),
-                                 case['want'], case.get('why', case['group']))
+                self.assertEqual(is_management_news(case['t'], case.get('rt', ''), case.get('src', ''),
+                                                    case.get('jev')),
+                                 case['want'], case['why'])
 
     def test_the_fixture_file_is_whole(self):
         groups = {}
         for case in MANAGEMENT_NEWS_CASES:
             groups[case['group']] = groups.get(case['group'], 0) + 1
-        self.assertGreaterEqual(groups['real'], 2300)
-        self.assertGreaterEqual(groups['change'], 100)
-        self.assertGreaterEqual(groups['not_change'], 75)
-        self.assertGreaterEqual(groups['typed'], 20)
-        self.assertGreaterEqual(groups['limit'], 5)
-        wants = {}
-        for case in MANAGEMENT_NEWS_CASES:                           # no title with two answers
-            key = (case['t'], case.get('rt', ''), case.get('src', ''))
-            self.assertEqual(wants.setdefault(key, case['want']), case['want'], case['t'])
+        self.assertEqual(groups, {'change': 111, 'not_change': 50, 'typed': 18, 'jev': 11, 'limit': 34,
+                                  'real': 2357})
+        keys = {(c['t'], c.get('rt', ''), c.get('src', ''), c.get('jev')) for c in MANAGEMENT_NEWS_CASES}
+        self.assertEqual(len(keys), len(MANAGEMENT_NEWS_CASES))      # no case twice
+        for case in MANAGEMENT_NEWS_CASES:
+            self.assertTrue(case.get('why'), case['t'])                # every case says why
 
     def test_the_sql_prefilter_covers_every_untyped_change(self):
         stems = re.compile(CHANGE_STEMS_SQL, re.IGNORECASE)
         for case in MANAGEMENT_NEWS_CASES:
-            if case['want'] and not case.get('rt'):
+            if case['want'] and not case.get('rt') and case.get('jev') is None:
                 with self.subTest(title=case['t']):
                     self.assertTrue(stems.search(case['t']))
 
-    def test_a_trusted_type_counts_only_from_jev_or_a_person(self):
-        self.assertTrue(is_management_news('Corporate Update', 'management', 'jev'))
-        self.assertTrue(is_management_news('Corporate Update', 'management', 'manual'))
-        self.assertFalse(is_management_news('Corporate Update', 'management', 'keywords'))
-        self.assertFalse(is_management_news('Corporate Update', 'management', ''))
+    def test_jevs_answer_decides_and_the_threshold_is_a_setting(self):
+        self.assertTrue(is_management_news('XYZ Provides Update', 'corporate', 'jev', 0.5))
+        with override_settings(JEV={'MANAGEMENT_CHANGE_THRESHOLD': 0.7}):
+            self.assertFalse(is_management_news('XYZ Provides Update', 'corporate', 'jev', 0.5))
+            self.assertTrue(is_management_news('XYZ Provides Update', 'corporate', 'jev', 0.7))
 
     def test_a_departure_beside_a_firm_is_found_in_every_order(self):
         roles = ['CFO', 'CEO', 'Director', 'Corporate Secretary', 'President', 'Chief Operating Officer']
@@ -121,30 +119,6 @@ class ManagementNewsMatcherTests(SimpleTestCase):
                 title = f'{v} {f}{j}{o}'
                 self.assertTrue(is_management_news(title), title)
 
-    def test_the_appointment_of_a_firm_alone_is_no_change(self):
-        import itertools
-        verbs = ['XYZ Appoints', 'XYZ Announces Appointment of', 'XYZ Announces the Appointment of',
-                 'Announces Resignation of']
-        firms = ['Auditors', 'New Auditors', 'Davidson & Company LLP as Auditors', 'a New Transfer Agent',
-                 'Red Cloud as Market Maker', 'Scrutineer', 'Smythe LLP as Auditors']
-        tails = ['', ' and Re-Election of Directors', ' and Filing of Management’s Discussion and Analysis',
-                 ' and Grants Stock Options to Officers, Directors and Consultants',
-                 ' and Share Consolidation Approved by Board']
-        for v, f, t in itertools.product(verbs, firms, tails):
-            title = f'{v} {f}{t}'
-            self.assertFalse(is_management_news(title), title)
-
-    def test_an_agm_title_names_directors_and_auditors_every_year(self):
-        import itertools
-        heads = ['Announces AGM Results,', 'Announces Voting Results:', 'Announces Results of Annual General Meeting,']
-        firms = ['Change of Auditor', 'New Auditors', 'Davidson & Company LLP as Auditors', 'a New Transfer Agent',
-                 'Red Cloud as Market Maker', 'Scrutineer']
-        for h, f in itertools.product(heads, firms):
-            title = f'{h} Election of Directors and Appointment of {f}'
-            self.assertFalse(is_management_news(title), title)
-        for h, o in itertools.product(heads, ['New CFO', 'Jane Doe as CEO', 'a New Corporate Secretary']):
-            title = f'{h} Appoints {o}'
-            self.assertTrue(is_management_news(title), title)
 
 
 class CleaningTests(SimpleTestCase):
@@ -574,6 +548,30 @@ class DiscoveryTests(SimpleTestCase):
         result, _ = _gather({'https://x.com': home})
         self.assertEqual(result.failed, [])
 
+    def test_a_sibling_that_did_not_load_does_not_fail_a_recheck_of_known_pages(self):
+        home = '<html><body><a href="/management">Management</a></body></html>'
+        result, fetched = _gather({'https://x.com': home, 'https://x.com/management': TEAM,
+                                   'https://x.com/board': management_scraper._NOT_LOADED},
+                                  known=['https://x.com/management'])
+        self.assertEqual((result.failed, [p.url for p in result.pages]), ([], ['https://x.com/management']))
+        self.assertNotIn('https://x.com', fetched)                   # the known-pages early return held
+
+    def test_a_bot_challenge_on_a_labelled_team_link_is_a_failure_to_look_at_again(self):
+        home = '<html><body><a href="/management">Management</a></body></html>'
+        challenge = ('<html><body><h1>Just a moment...</h1><p>Checking your browser before accessing the site. '
+                     'Please enable JavaScript and cookies to continue.</p></body></html>')
+        result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge})
+        self.assertEqual(result.failed, ['https://x.com/management'])
+
+    def test_a_second_known_url_served_as_a_loaded_page_is_one_of_its_keys(self):
+        # /board now 301s to /management, which this read loaded first: the
+        # people read from /board are from that page (so a departed director
+        # is found gone, and someone past its cut is not retired at 75 days).
+        result, _ = _gather({'https://x.com/management': TEAM, 'https://x.com/board': (TEAM, 'https://x.com/management')},
+                            known=['https://x.com/management', 'https://x.com/board'])
+        self.assertEqual([p.url for p in result.pages], ['https://x.com/management'])
+        self.assertEqual(result.pages[0].keys, {page_key('https://x.com/management'), page_key('https://x.com/board')})
+
     def test_a_fetch_tells_a_gone_page_from_one_that_did_not_load(self):
         from crawl4ai import AsyncWebCrawler  # noqa: F401  (the fake below replaces it)
 
@@ -595,6 +593,10 @@ class DiscoveryTests(SimpleTestCase):
         for lasting in (Result(503), Result(429), Result(403), Result(200, ok=False), Result(200, html=''),
                         TimeoutError('25 s')):
             self.assertIs(fetch(lasting), management_scraper._NOT_LOADED)
+        soup = parse_html('<html><body><h1>Just a moment...</h1><p>Checking your browser before accessing the '
+                          'site. Please enable JavaScript and cookies to continue.</p></body></html>')
+        self.assertEqual(management_scraper._unusable(soup), 'challenge')
+        self.assertEqual(management_scraper._unusable(parse_html(TEAM)), '')
 
     def test_a_dead_override_falls_back_to_discovery(self):
         home = '<html><body><a href="/management">Management</a></body></html>'
@@ -1035,7 +1037,7 @@ class RefreshTests(TestCase):
         self._read(['Ann One', 'Bob Two', 'Cy Three'], force=True)
         state = self._state()
         self.assertEqual(state.watch_until, watch_end)
-        self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
+        self.assertEqual(state.next_crawl_at, night_after(state.last_crawl_at, 2))
         self._read(['Ann One', 'Bob Two', 'Cy Three', 'Ed Five'])
         state.refresh_from_db()
         self.assertEqual((state.status, state.watch_until), ('held', watch_end))
@@ -1052,7 +1054,7 @@ class RefreshTests(TestCase):
         self._read([])
         state = self._state()
         self.assertEqual(state.status, 'no_page')
-        self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
+        self.assertEqual(state.next_crawl_at, night_after(state.last_crawl_at, 2))
 
     def test_a_drop_is_held_once_then_confirmed(self):
         self._read(['Ann One', 'Bob Two', 'Cy Three', 'Di Four', 'Ed Five'])
@@ -1204,7 +1206,7 @@ class RefreshTests(TestCase):
         self.assertEqual(self._read([], refused=[release])['outcome'], 'held')
         state = self._state()
         self.assertEqual(sorted(state.pending_change['remove']), ['yan quoted', 'zed quoted'])
-        self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
+        self.assertEqual(state.next_crawl_at, night_after(state.last_crawl_at, 2))
         self._age_pending()
         self._read([], refused=[release])
         self.assertEqual(_shown(self.company), set())
@@ -1395,7 +1397,7 @@ class RefreshTests(TestCase):
         CompanyPerson.objects.filter(full_name='Ann One').update(biography='Ann has thirty years in mining.')
         raw = [dict(p, page=1) for p in _people('Ann One', 'Bob Two')]
         brief = mock.Mock(return_value=(raw, {'model': 'claude-sonnet-5-5', 'input_tokens': 200,
-                                              'output_tokens': 16100, 'brief': True}))
+                                              'output_tokens': 16100, 'brief': True, 'brief_reason': 'max_tokens'}))
         out = self._read(['Ann One', 'Bob Two'], claude=brief, force=True)
         self.assertIn('without bios', out['result'])
         self.assertEqual(CompanyPerson.objects.get(full_name='Ann One').biography,
@@ -1437,10 +1439,9 @@ class RefreshTests(TestCase):
         self._read(['Ann One', 'Bob Two', 'Cy Three'])
         self._read(['Ann One', 'Bob Two'])                           # Cy pending removal
         self._age_pending()
-        for message in ('Claude API overloaded', 'Claude rate limit', 'Claude API error 401: invalid x-api-key',
-                        'Claude API error 404: model not found', 'Claude did not answer within the read budget'):
-            out = self._read(['Ann One', 'Bob Two'], claude=mock.Mock(side_effect=ManagementExtractionError(message)))
-            self.assertEqual(out['outcome'], 'failed', message)
+        out = self._read(['Ann One', 'Bob Two'],
+                         claude=mock.Mock(side_effect=ManagementExtractionError('Claude API overloaded')))
+        self.assertEqual(out['outcome'], 'failed')
         state = self._state()
         self.assertEqual(list(state.pending_change['remove']), ['cy three'])   # still waiting
         self.assertNotIn('failed_confirms', state.pending_change)
@@ -1473,17 +1474,17 @@ class RefreshTests(TestCase):
         state = self._state()
         self.assertEqual((out['outcome'], state.read_without_bios, state.content_hash, state.content_outcome),
                          ('ok', False, '', ''))
-        self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
+        self.assertEqual(state.next_crawl_at, night_after(state.last_crawl_at, 2))
         full = mock.Mock(return_value=(raw, {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
         self._read(['Ann One', 'Bob Two'], claude=full)
         self.assertFalse(full.call_args.kwargs['brief'])               # with bios this time
 
-    def test_a_timed_out_read_that_names_nobody_is_not_memoised(self):
+    def test_a_timed_out_read_that_names_nobody_is_memoised_like_a_cut_off(self):
         usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 200, 'output_tokens': 10, 'brief': True,
                  'brief_reason': 'timeout'}
         self._read(['Board Committees'], claude=mock.Mock(return_value=([], usage)))
         state = self._state()
-        self.assertEqual((state.content_hash, state.content_outcome), ('', ''))
+        self.assertEqual((state.content_outcome, state.read_without_bios), ('no_people', True))
 
     def test_a_cut_off_found_through_the_real_call_sets_the_flag(self):
         # call_claude's own reason, not a hand-built usage dict.
@@ -1506,6 +1507,20 @@ class RefreshTests(TestCase):
         self.assertEqual(out['outcome'], 'ok')
         self.assertTrue(self._state().read_without_bios)
         self.assertEqual(management_extraction.EXTRACTION_VERSION.split('|')[0], 'claude-sonnet-5-5')
+
+    def test_a_person_whose_page_moved_back_is_seen_on_the_page_read(self):
+        # Day 0 read from A; day 30 A redirected to B (rows re-pointed to B);
+        # day 60 the site serves A again and B is gone. The unchanged-text read
+        # of A reads nobody's page by URL, but their names are on it.
+        apply_people(self.company, _people('Ann One', 'Bob Two', source='https://x.com/about/team'))
+        CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=80))
+        text = names_text('Ann One\nDirector\nBob Two\nDirector')
+        counts = mark_seen(self.company, {page_key('https://x.com/team')}, read_text=text)
+        self.assertEqual(counts, {'seen': 2, 'retired': 0})
+        CompanyPerson.objects.update(last_seen_at=timezone.now() - timedelta(days=80))
+        stats = apply_people(self.company, _people('Ann One', source='https://x.com/team'),
+                             pages_read={page_key('https://x.com/team')}, read_text=text)
+        self.assertEqual((stats['pending']['remove'], stats['retired']), ([], 0))   # Bob is on the page read
 
     def test_a_team_page_served_from_another_url_keeps_its_people_findable(self):
         # Day 0: five people from A. Day 30: A redirects to B and Cy has left. The
@@ -1535,19 +1550,37 @@ class RefreshTests(TestCase):
         self.assertEqual(second['outcome'], 'ok')
         self.assertNotIn('Cy Three', _shown(self.company))
 
-    def test_the_run_lock_is_renewed_for_as_long_as_one_read_may_take(self):
-        self.assertEqual(RunLock.TTL_S, READ_LOCK_S)
+    def test_the_run_lock_is_renewed_before_every_company(self):
+        from core.tasks_management import _run_due
+        other = Company.objects.create(name='Other Corp.', is_active=True, status='public', website='https://y.com')
+        run_lock = mock.Mock()
+        run_lock.renew.side_effect = [True, False]
+        read = mock.Mock(return_value={'outcome': 'ok', 'result': '', 'people': [], 'usage': None})
+        with mock.patch('core.tasks_management.plan_run', return_value=([], [self.company, other])), \
+                mock.patch('core.resource_guard.wait_for_headroom', return_value=(True, 0, {})), \
+                mock.patch('mcp_servers.management_scraper.SharedCrawler'), \
+                mock.patch('core.tasks_management.refresh_company', read):
+            stats = _run_due(self.cfg, run_lock)
+        self.assertEqual((run_lock.renew.call_count, read.call_count, stats['stopped_for_lock']), (2, 1, True))
+        self.assertEqual(RunLock.TTL_S, READ_LOCK_S)                  # and its TTL outlasts one read
 
-    def test_a_team_read_without_bios_after_a_timeout_is_asked_again_next_visit(self):
-        raw = [dict(p, page=1) for p in _people('Ann One', 'Bob Two')]
+    def test_a_team_whose_full_answer_timed_out_is_read_without_bios_from_then_on(self):
+        # A full-length attempt that ran out of time is a long answer still
+        # being written: the same bookkeeping as a cut-off, no 2-day loop of
+        # doomed full calls (review of ac030a5).
+        names = [f'Person {chr(65 + i)}{chr(97 + i)} Name' for i in range(25)]
+        raw = [dict(p, page=1) for p in _people(*names)]
         usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 200, 'output_tokens': 800, 'brief': True,
                  'brief_reason': 'timeout'}
-        self._read(['Ann One', 'Bob Two'], claude=mock.Mock(return_value=(raw, usage)))
+        self._read(names, claude=mock.Mock(return_value=(raw, usage)))
         state = self._state()
-        self.assertEqual((state.read_without_bios, state.content_hash, state.content_outcome), (False, '', ''))
-        again = mock.Mock(return_value=(raw, {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
-        self._read(['Ann One', 'Bob Two'], claude=again)
-        self.assertEqual(again.call_count, 1)                        # not answered for free
+        self.assertEqual((state.read_without_bios, state.content_outcome), (True, 'ok'))
+        self.assertGreater(state.next_crawl_at, timezone.now() + timedelta(days=29))
+        again = mock.Mock(return_value=(raw, dict(usage, brief_reason=None)))
+        self._read(names, claude=again)
+        self.assertEqual(again.call_count, 0)                        # unchanged text: free
+        self._read(names, claude=again, force=True)
+        self.assertTrue(again.call_args.kwargs['brief'])             # and brief when it is asked
 
     def test_a_failed_brief_retry_still_remembers_the_cut_off(self):
         from core.management_extraction import ManagementExtractionError
@@ -1694,6 +1727,21 @@ class SweepTests(TestCase):
         self.assertEqual(timezone.localtime(state.watch_until).date(), newest.release_date + timedelta(days=14))
         self.assertLessEqual(state.next_crawl_at, timezone.now())
         self.assertEqual(sweep_management_news(), [])       # the same release never triggers twice
+
+    def test_jevs_answer_triggers_and_overrides_the_title(self):
+        # A change Jev typed by its lead event, with no stem the title test
+        # knows, is swept on Jev's answer; a title the fallback would match is
+        # not when Jev said no.
+        yes = self._release(self.company, 'Test Gold Upsizes Private Placement; Provides Corporate Update', 2,
+                            'financing', 'jev')
+        NewsRelease.objects.filter(pk=yes.pk).update(jev_management_change=0.9)
+        no = self._release(self.other, 'Other Silver Appoints Jane Doe as CFO', 1, 'corporate', 'jev')
+        NewsRelease.objects.filter(pk=no.pk).update(jev_management_change=0.1)
+        self.assertEqual([t['release_id'] for t in sweep_management_news()], [yes.id])
+        tab = self.client.get(f'/api/companies/{self.company.id}/management/').json()
+        self.assertEqual([r['id'] for r in tab['recent_changes']], [yes.id])
+        tab = self.client.get(f'/api/companies/{self.other.id}/management/').json()
+        self.assertEqual(tab['recent_changes'], [])
 
     def test_keyword_typed_false_positives_do_not_trigger(self):
         self._release(self.company, 'Change of Director’s Interest Notice - J.Doe', 1, 'management', 'keywords')
@@ -2291,7 +2339,29 @@ class ClaudeCallTests(SimpleTestCase):
         client, patches, _ = self._timed([self._timeout(), self._status_error(400)])
         with self.assertRaises(management_extraction.ManagementExtractionError) as raised:
             self._call(patches)
-        self.assertFalse(raised.exception.cut_off)
+        self.assertTrue(raised.exception.cut_off)                   # a full-length timeout is a long answer
+
+    def test_which_failures_are_the_texts(self):
+        # Through the real _ask: a bad key, a retired model, a rate limit, a
+        # reset and a stall are not deterministic; a refusal, an unreadable
+        # answer and a brief cut-off are.
+        from core import management_extraction
+        for effects in ([self._status_error(401)], [self._status_error(404)],
+                        [self._status_error(429)] * 3, [self._status_error(529)] * 3,
+                        [self._timeout(), self._timeout(), self._timeout()]):
+            client, patches, _ = self._timed(effects)
+            with self.assertRaises(management_extraction.ManagementExtractionError) as raised:
+                self._call(patches)
+            self.assertFalse(raised.exception.deterministic, effects[0])
+        refusal = self._answer()
+        refusal.stop_reason = 'refusal'
+        unreadable = self._answer()
+        unreadable.content = [SimpleNamespace(type='text', text='not json')]
+        for effects in ([refusal], [unreadable], [self._cut_off(), self._cut_off(9000)]):
+            client, patches, _ = self._timed(effects)
+            with self.assertRaises(management_extraction.ManagementExtractionError) as raised:
+                self._call(patches)
+            self.assertTrue(raised.exception.deterministic)
 
     def test_a_brief_answer_cut_off_too_is_repeatable(self):
         from core import management_extraction

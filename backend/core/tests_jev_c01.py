@@ -25,13 +25,14 @@ JEV_ON = dict(TYPESAFE_API_KEY='k', JEV={
 
 
 def response(rt='drill_results', conf=0.97, rr=0.9, p_fin=0.03, fin_type='none', stage='none',
-             model='typesafe/jev-1.13-test', tokens=1700, drop=()):
+             model='typesafe/jev-1.13-test', tokens=1700, drop=(), mc=0.1):
     answers = {
         'is_financing': SimpleNamespace(noul=p_fin),
         'financing_type': SimpleNamespace(choice=fin_type, confidence=0.9),
         'stage': SimpleNamespace(choice=stage, confidence=0.8),
         'release_type': SimpleNamespace(choice=rt, confidence=conf, probabilities={rt: conf}),
         'reports_result': SimpleNamespace(noul=rr),
+        'management_change': SimpleNamespace(noul=mc),
     }
     for key in drop:
         answers.pop(key)
@@ -134,7 +135,7 @@ class DecideTests(Base):
 # ============================================================================
 
 class AssessTests(Base):
-    def test_one_call_with_all_five_questions(self):
+    def test_one_call_with_all_six_questions(self):
         from core.release_type_decisions import assess
         fake = FakeJev(default=response('financing', 0.99, 0.2, p_fin=0.97, fin_type='private_placement',
                                         stage='new'))
@@ -144,10 +145,12 @@ class AssessTests(Base):
         state, keys, purpose = fake.calls[0]
         self.assertEqual(state, {'company': 'Discovery Silver Corp.',
                                  'headline': 'Discovery Announces C$15 Million Private Placement'})
-        self.assertEqual(keys, ['financing_type', 'is_financing', 'release_type', 'reports_result', 'stage'])
+        self.assertEqual(keys, ['financing_type', 'is_financing', 'management_change', 'release_type',
+                                'reports_result', 'stage'])
         self.assertEqual(purpose, 'release_type')
         self.assertEqual((a.release_type, a.confidence, a.reports_result, a.input_tokens),
                          ('financing', 0.99, 0.2, 1700))
+        self.assertEqual(a.management_change, 0.1)
         self.assertEqual((a.financing.probability, a.financing.financing_type, a.financing.stage),
                          (0.97, 'private_placement', 'new'))
 
@@ -322,7 +325,7 @@ class ScrapeLoopTests(Base):
 
     def check(self, fake):
         self.assertEqual(len(fake.calls), 3)
-        self.assertTrue(all(len(keys) == 5 for _, keys, _ in fake.calls))
+        self.assertTrue(all(len(keys) == 6 for _, keys, _ in fake.calls))
         pp = NewsRelease.objects.get(url__endswith='/pp')
         self.assertEqual((pp.release_type, pp.is_material, pp.release_type_source), ('financing', True, 'jev'))
         self.assertEqual((pp.jev_release_type, pp.jev_release_type_confidence, pp.jev_reports_result, pp.jev_model),

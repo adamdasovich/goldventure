@@ -252,6 +252,7 @@ JEV = {
     # materiality. Replay: `manage.py jev_release_type_replay`.
     'RELEASE_TYPE_MIN_CONFIDENCE': float(os.getenv('JEV_RELEASE_TYPE_MIN_CONFIDENCE', '0.75')),
     'REPORTS_RESULT_THRESHOLD': float(os.getenv('JEV_REPORTS_RESULT_THRESHOLD', '0.50')),
+    'MANAGEMENT_CHANGE_THRESHOLD': float(os.getenv('JEV_MANAGEMENT_CHANGE_THRESHOLD', '0.50')),
     # Per-task caps on release-type calls (core/release_type_decisions.JevBudget).
     # Onboarding stores up to 48 months of history; past the cap a release
     # keeps its keyword type with a blank source for the nightly catch-up.

@@ -170,8 +170,10 @@ def _recent_management_news(company_id):
     # Not after tomorrow: a release date parsed into the future is not news.
     rows = (NewsRelease.objects.filter(company_id=company_id, release_date__gte=since,
                                        release_date__lte=today + timedelta(days=1))
-            .filter(Q(release_type='management') | Q(title__iregex=CHANGE_STEMS_SQL))
-            .only('id', 'title', 'release_type', 'release_type_source', 'release_date', 'url')
+            .filter(Q(release_type='management') | Q(jev_management_change__isnull=False)
+                    | Q(title__iregex=CHANGE_STEMS_SQL))
+            .only('id', 'title', 'release_type', 'release_type_source', 'release_date', 'url',
+                  'jev_management_change')
             .order_by('-release_date', '-id')[:300])
 
     def french(title):
@@ -180,7 +182,8 @@ def _recent_management_news(company_id):
         # Vice-Président Exploration".
         return looks_french(title) or bool(_FRENCH_APPOINTMENT.search(title or ''))
 
-    matches = [r for r in rows if is_management_news(r.title, r.release_type, r.release_type_source)]
+    matches = [r for r in rows if is_management_news(r.title, r.release_type, r.release_type_source,
+                                                      r.jev_management_change)]
     english_days = {r.release_date for r in matches if not french(r.title)}
     one_day = timedelta(days=1)
     # Only a French copy with an English management release within a day of

@@ -633,8 +633,9 @@ def release_keys(urls: Iterable[str], website: str) -> Set[str]:
 
 
 # What _fetch_page returns for a page that did not load for a reason that may
-# not last (a timeout, a reset, a 5xx, 429, 403): None is a page that is gone
-# (404 / 410) or refused for being unsafe.
+# not last (a timeout, a reset, a 5xx, 429, 403; a bot challenge served with
+# 200 counts the same, see visit()): None is a page that is gone (404 / 410,
+# a soft 404) or refused for being unsafe.
 _NOT_LOADED = ('', '')
 
 
@@ -662,12 +663,15 @@ async def _fetch_page(crawler, url: str, config) -> Optional[Tuple[str, str]]:
     return result.html, served
 
 
-def _unusable(soup) -> bool:
-    """A bot challenge or a soft 404 served with HTTP 200."""
+def _unusable(soup) -> str:
+    """'challenge' for a bot challenge served with HTTP 200 (the page may load
+    another night), 'not_found' for a soft 404 (it is gone), '' otherwise."""
     from core.financing_extraction import looks_like_challenge, looks_like_not_found
     body = soup.body or soup
     text = re.sub(r'\s+', ' ', body.get_text(' ', strip=True))[:2500]
-    return looks_like_challenge(text) or looks_like_not_found(text)
+    if looks_like_challenge(text):
+        return 'challenge'
+    return 'not_found' if looks_like_not_found(text) else ''
 
 
 async def gather_team_pages(website: str, override: str = '',
@@ -766,13 +770,18 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         served_key = page_key(served)
         if served_key != key and visits.get(served_key):
             # Served a page this read already loaded (the website now served
-            # from the page a known URL redirected to).
+            # from the page a known URL redirected to): that page answers to
+            # this URL too, so people read from it are from that page.
             if key == home_key:
                 at_home(served)
             visits[key] = visits[served_key]
+            visits[key].page.keys.add(key)
             return visits[key]
         soup = parse_html(html)
-        if soup is None or _unusable(soup):
+        unusable = '' if soup is None else _unusable(soup)
+        if soup is None or unusable:
+            if unusable == 'challenge':
+                not_loaded.add(key)
             visits.setdefault(served_key, None)
             return None
         result.reached_site = True
@@ -801,20 +810,23 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         return (len(result.pages) >= _MAX_TEAM_PAGES
                 or result.pages_fetched >= _MAX_PAGES_PER_COMPANY)
 
-    async def labelled(url: str) -> Optional[_Visit]:
-        """visit() of a link the site labels as a team page: one that did not
-        load is a failure of this read (see not_loaded)."""
+    async def labelled(url: str, strict: bool) -> Optional[_Visit]:
+        """visit() of a link the site labels as a team page. On a discovery
+        read (strict) one that did not load is a failure of this read, looked
+        at again tomorrow rather than taken as a site with no team page. On a
+        recheck of known pages it is not: the known pages loaded, and the
+        sibling was not where last time's team came from."""
         found = await visit(url)
-        if not found and page_key(url) in not_loaded and url not in result.failed:
+        if strict and not found and page_key(url) in not_loaded and url not in result.failed:
             result.failed.append(url)
         return found
 
-    async def drain(urls: List[str]):
+    async def drain(urls: List[str], strict: bool = False):
         # Every team page's own team links are followed: Management links to
         # Board in a sub-menu the homepage does not always carry.
         pending = [u for u in urls if page_key(u) not in visits]
         while pending and not full():
-            found = await labelled(pending.pop(0))
+            found = await labelled(pending.pop(0), strict)
             if found and found.page.is_team_page:
                 pending.extend(u for u in found.team_links if page_key(u) not in visits)
 
@@ -859,15 +871,15 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             texts.discard(home_page.text)
         team, about = home.team_links, home.about_links
 
-    await drain(team)
+    await drain(team, strict=True)
     if not result.pages:
         # About / Corporate pages: a team section, or the links to one.
         for url in about[:3]:
             if full():
                 break
-            found = await labelled(url)
+            found = await labelled(url, strict=True)
             if found:
-                await drain(found.team_links)
+                await drain(found.team_links, strict=True)
     if not result.pages and result.reached_site:
         # Only on a site that answered: on a dead host every path is another
         # 25 s timeout.

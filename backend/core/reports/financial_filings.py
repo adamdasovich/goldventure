@@ -306,11 +306,19 @@ def _first_number(cells: list[str]) -> float | None:
 
         | Cash and cash equivalents | 5 | $ 56,390,654 | $ 31,702,286 |
 
-    The amount is the first figure that is not note-shaped. Preferring the
+    Three figures whose first is note-shaped are a note, the current period
+    and the prior one: the middle figure, whatever it looks like. Otherwise
+    the amount is the first figure that is not note-shaped. Preferring the
     first money-shaped cell instead would read the prior period whenever
     the current one carries no thousands separator. Reading the note number
     as the balance published cash of $5 for a company holding $56.4M, and
     $14 for one holding $984K, until 2026-09-27.
+
+    Known limit: with an EMPTY note column and a current amount under 100
+    ('| Cash | | 56 | 1,234 |', a statement in thousands) the 56 is
+    note-shaped and the prior period is returned; a two-figure row cannot
+    say which it is, and the parked two-figure case ('| Cash | 5 | 84 |',
+    BACKLOG) must not be re-opened without a filing.
     """
     figures: list[tuple[float, bool]] = []  # (value, is_note_reference)
     complete = True
@@ -343,22 +351,18 @@ def _first_number(cells: list[str]) -> float | None:
         if not is_note:
             return value
 
-    # Nothing but note-shaped figures, which happens when the amounts
-    # themselves are under 100 — ordinary in a statement expressed in
-    # thousands. A balance sheet carries exactly two period columns, so the
-    # shape of the row says which cell is which: one figure is the amount,
-    # two are the periods, three are a note and the periods. Treating them
-    # all as notes returned nothing, and in the block walk one unreadable
-    # line item discards the whole subtotal.
+    # Nothing but note-shaped figures (one or two of them), which happens
+    # when the amounts themselves are under 100 — ordinary in a statement
+    # expressed in thousands. A balance sheet carries exactly two period
+    # columns, so one figure is the amount and two are the periods (three
+    # are handled above). Treating them all as notes returned nothing, and
+    # in the block walk one unreadable line item discards the whole subtotal.
     #
     # Only when every cell parsed. If the scan stopped early the count is
     # not the row's real shape, and a note beside an unreadable amount is
     # far likelier than an amount, so a dash beats a wrong number.
-    if complete and figures:
-        if len(figures) <= 2:
-            return figures[0][0]
-        if len(figures) == 3:
-            return figures[1][0]
+    if complete and figures and len(figures) <= 2:
+        return figures[0][0]
     return None
 
 

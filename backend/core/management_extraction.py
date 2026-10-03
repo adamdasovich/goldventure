@@ -50,7 +50,7 @@ EXTRACTION_MODEL = getattr(settings, 'MANAGEMENT_EXTRACTION_MODEL', 'claude-sonn
 # The page-text memo's salt (core.tasks_management): an answer stored under
 # another model or older rules is not reused for unchanged text. Change the
 # date when SYSTEM_PROMPT or clean_people changes what a page yields.
-EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-03.2'
+EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-03.3'
 # Server-side fallback: a classifier decline is retried on the model
 # Anthropic recommends for that category instead of failing the company.
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
@@ -144,8 +144,10 @@ class ManagementExtractionError(Exception):
         self.usage = usage
         self.deterministic = deterministic
         self.out_of_time = out_of_time
-        # The full answer was cut off at max_tokens before this one failed:
-        # the team is too large to answer with bios (set by call_claude).
+        # The full answer did not come back whole (cut off at max_tokens, or
+        # still being written when a full-length attempt timed out) before
+        # this one failed: the team is too large to answer with bios (set by
+        # call_claude).
         self.cut_off = False
 
 
@@ -231,7 +233,7 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None,
     full-length attempt that timed out) is asked once more without
     biographies: usage then covers both calls and has 'brief' True and
     'brief_reason' ('max_tokens' or 'timeout'). If that second call fails,
-    its error has cut_off True after a cut-off, and the usage of both.
+    its error has cut_off True and the usage of both.
     brief=True asks without biographies from the start (a team whose last
     full answer was cut off). A brief answer's people all have an empty
     biography."""
@@ -258,7 +260,7 @@ def call_claude(company_name: str, website: str, pages, deadline: float = None,
         people, usage = _ask(client, company_name, website, pages, budget, deadline, brief=True)
     except ManagementExtractionError as exc:
         exc.usage = _add_usage(first, exc.usage)
-        exc.cut_off = reason == 'max_tokens'
+        exc.cut_off = True
         raise
     return people, dict(_add_usage(first, usage), brief=True, brief_reason=reason)
 
@@ -622,11 +624,22 @@ def _sentence_end(text: str) -> int:
     return best
 
 
+# A footnote mark glued to a word ('Smith¹', which NFKD makes 'Smith1'; '(1)'
+# after a word) is not part of the text the model copies.
+_FOOTNOTE = re.compile(r'(?<=[^\W\d_])\d{1,2}\b|\(\d{1,2}\)')
+
+
+def bio_fold(text: str) -> str:
+    """The fold a bio is checked against the page in: digits kept ('over 35
+    years' is not 'over 30'), footnote marks out."""
+    return _fold(_FOOTNOTE.sub(' ', unicodedata.normalize('NFKD', text or '')), digits=True)
+
+
 def _grounded_bio(bio: str, folded_pages: str) -> str:
     bio = re.sub(r'\s+', ' ', bio or '').strip()
     if len(bio) < 40:
         return ''
-    folded = _fold(bio, digits=True)
+    folded = bio_fold(bio)
     # The start must be on the page word for word; the model may stop early
     # or at a sentence end, so the whole thing need not be.
     probe = folded[:80]
@@ -665,7 +678,7 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
     Keep what the pages support, merge duplicates. Returns (people, dropped),
     `dropped` naming what was refused and why, for the log.
     """
-    folded_pages = _fold('\n'.join(p.text for p in pages), digits=True)
+    folded_pages = bio_fold('\n'.join(p.text for p in pages))
     names = names_text('\n'.join(p.text for p in pages))
     images = set().union(*(p.images for p in pages)) if pages else set()
     linkedin = set().union(*(p.linkedin for p in pages)) if pages else set()
@@ -738,7 +751,7 @@ def row_key(row) -> str:
 
 
 def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pending=None,
-                 beyond_cut=None, keep_bios: bool = False) -> Dict:
+                 beyond_cut=None, keep_bios: bool = False, read_text: str = '') -> Dict:
     """
     Write `people` (from clean_people) as the company's current team.
 
@@ -756,6 +769,9 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
     beyond_cut: page_key -> folded text past MAX_PAGE_CHARS on a page cut
     short (names_text of it). Someone named there was never sent to Claude:
     still listed.
+    read_text: names_text of every page read. A shown person whose page was
+    not read this time (their row points at a URL the site no longer serves
+    the page at) is still listed when their name is on a page that was.
     keep_bios: the read asked for no biographies (a team too large to answer
     with them); a verified person's bio on record is kept, not emptied. An
     onboarding row's bio was never checked against the page: it is emptied.
@@ -854,6 +870,8 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
                     past_cut.append(r)
                 else:
                     gone.append(r)
+            elif read_text and _listed(r, read_text):
+                past_cut.append(r)
             elif r.last_seen_at < stale_before:
                 gone.append(r)
         gone_keys = {row_key(r) for r in gone}
@@ -872,7 +890,7 @@ def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pen
     return stats
 
 
-def mark_seen(company, pages_read, seen_at=None, listed=None, not_seen=None) -> Dict:
+def mark_seen(company, pages_read, seen_at=None, listed=None, not_seen=None, read_text: str = '') -> Dict:
     """
     The pages read are unchanged since the last answer: everyone shown from
     them is still listed. Someone shown from a page no longer read was missing
@@ -881,6 +899,8 @@ def mark_seen(company, pages_read, seen_at=None, listed=None, not_seen=None) -> 
     was not sent (over the size budget): someone from one of those is seen
     when their name is on it. not_seen: name keys whose leaving is pending
     (the answer for this text lacked them): neither seen nor retired here.
+    read_text: names_text of every page read; someone whose page was not
+    read is seen when their name is on one that was.
     Returns counts: seen, retired.
     """
     from mcp_servers.management_scraper import page_key
@@ -901,6 +921,8 @@ def mark_seen(company, pages_read, seen_at=None, listed=None, not_seen=None) -> 
         if page in pages_read and text is None:
             seen.append(row.pk)
         elif text and _listed(row, text):
+            seen.append(row.pk)
+        elif read_text and _listed(row, read_text):
             seen.append(row.pk)
         elif row.last_seen_at < stale_before and not row.admin_locked:
             stale.append(row.pk)

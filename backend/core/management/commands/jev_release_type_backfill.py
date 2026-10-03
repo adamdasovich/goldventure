@@ -99,7 +99,7 @@ from ._release_backup import BACKUP_DIR
 COMMAND = 'jev_release_type_backfill'
 ANSWERS_FILE = f'{COMMAND}-answers.jsonl'
 FIELDS = ('release_type', 'is_material', 'release_type_source', 'jev_release_type',
-          'jev_release_type_confidence', 'jev_reports_result', 'jev_model')
+          'jev_release_type_confidence', 'jev_reports_result', 'jev_management_change', 'jev_model')
 PRICE_PER_MTOK = 0.042
 EST_TOKENS = 1872       # mean input tokens per call, 228 production calls, 2026-09-29
 EST_SECONDS = 0.18      # per row: 0.161 s mean call plus the database work

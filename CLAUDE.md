@@ -362,14 +362,17 @@ Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
   max_tokens (or a full-length attempt that timed out) is asked again
   without bios. Verified bios on record are kept; after a cut-off the
   company is read that way until its team shrinks (`read_without_bios`). A
-  read has a 720 s Claude budget. The news matcher (`is_management_news`)
-  is an action near a role plus a few exclusions, and rounds 10-13 each
-  flipped titles the last one had right: it is judged by
-  `core/test_data/management_news_cases.json` (2,568 titles with why, incl.
-  last year's real releases), so a matcher change must keep
-  `ManagementNewsMatcherTests` green and a title a review finds goes in the
-  file first. The board-chair rule has a test too:
-  `cd frontend && npm run test:unit`.
+  read has a 720 s Claude budget. The news trigger's question ("does the
+  headline announce someone joining or leaving the team?") is answered by
+  Jev on the same call that types each release
+  (`NewsRelease.jev_management_change`, `MANAGEMENT_CHANGE_INSTRUCTIONS` in
+  `release_type_decisions.py`); the title regex in `is_management_news` is
+  only the fallback for rows Jev has not answered, judged by
+  `core/test_data/management_news_cases.json` (2,581 cases with why; the
+  `real` group is a1d391e's output, a tripwire not a spec). Do not add
+  title-shape rules for firms, advisers or elections to it: fourteen rounds
+  showed they flip. Put a boundary ruling into the Jev rubric instead. The
+  board-chair rule has a test too: `cd frontend && npm run test:unit`.
 - Rows live in `CompanyPerson`. **Only `last_seen_at IS NOT NULL AND
 is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   heuristic's rows are never displayed (half of them were headlines/nav text).

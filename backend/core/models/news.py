@@ -328,6 +328,12 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         null=True, blank=True,
         help_text="Jev's probability (0-1) that the headline reports an outcome rather than a plan or notice",
     )
+    jev_management_change = models.FloatField(
+        null=True, blank=True,
+        help_text="Jev's probability (0-1) that the headline announces someone joining, leaving or "
+                  "changing role on the company's own team or board (the Management tab's news "
+                  "trigger); null for a row answered before the question existed (2026-10-03)",
+    )
     jev_model = models.CharField(
         max_length=60, blank=True, default='',
         help_text='Versioned model id the API reported, for calibration across releases',

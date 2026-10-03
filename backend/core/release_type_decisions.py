@@ -190,12 +190,37 @@ REPORTS_RESULT_INSTRUCTIONS = (
 )
 
 
+# The Management tab's news trigger (core.tasks_management) asked a regex
+# this question for fourteen review rounds; each round's title-shape rule
+# flipped titles the last one had right. Jev reads the headline anyway, so
+# the question rides the same call. It is asked on its own, apart from
+# release_type: a headline that leads with drill results and ends with a CFO
+# appointment is typed drill_results (the rubric says so) and is a
+# management change too. The boundary rulings: a firm engaged for services
+# (auditors, a transfer agent, a market maker, financial or IR advisers,
+# consultants) is not the team; an advisory board member is.
+MANAGEMENT_CHANGE_INSTRUCTIONS = (
+    "Does `headline` announce that a specific person is joining, leaving or changing role on "
+    "`company`'s own management team, board of directors, advisory board or technical team: an "
+    "appointment, election, hiring, promotion, resignation, retirement, departure, death or "
+    "succession? Answer yes also when it is one of several events in the headline. Answer no "
+    "for the routine re-election of the same directors or the appointment of auditors at an "
+    "annual meeting, for a firm engaged or appointed for services (auditors, accountants, a "
+    "transfer agent, registrar, market maker, financial, legal, marketing or investor-relations "
+    "adviser, consultants), for a person engaged as an outside consultant or adviser to a "
+    "project, for stock options or shares granted to directors, for an officer speaking, "
+    "presenting or travelling, for an officer's role at another organisation, and for a notice "
+    "of a director's shareholding."
+)
+
+
 def questions():
-    """The two release-type questions; fresh objects each call."""
+    """The release-type questions; fresh objects each call."""
     from typesafe_sdk import Choice, Noul
     return {
         'release_type': Choice(instructions=RELEASE_TYPE_INSTRUCTIONS, criteria=dict(RELEASE_TYPES)),
         'reports_result': Noul(instructions=REPORTS_RESULT_INSTRUCTIONS),
+        'management_change': Noul(instructions=MANAGEMENT_CHANGE_INSTRUCTIONS),
     }
 
 
@@ -213,6 +238,7 @@ class ReleaseAssessment:
     confidence: float = 0.0                 # peakedness of the Choice distribution
     probabilities: dict = field(default_factory=dict)
     reports_result: Optional[float] = None  # Noul, 0..1
+    management_change: Optional[float] = None  # Noul, 0..1; None from an answer without the question
     financing: Optional[financing_decisions.FinancingAssessment] = None
 
 
@@ -222,9 +248,11 @@ def _parse_release_part(response):
         release_type = str(choice.choice)
         if release_type not in VALID_RELEASE_TYPES:
             raise ValueError(f'unknown release type {release_type!r}')
+        change = response.answers.get('management_change') if hasattr(response.answers, 'get') else None
         return (release_type, float(choice.confidence),
                 {str(k): float(v) for k, v in dict(choice.probabilities).items()},
-                float(response.answers['reports_result'].noul))
+                float(response.answers['reports_result'].noul),
+                float(change.noul) if change is not None else None)
     except (KeyError, AttributeError, TypeError, ValueError) as exc:
         jev.logger.warning("Jev release-type answer unreadable: %s: %s", type(exc).__name__, exc)
         return None
@@ -266,8 +294,8 @@ def assess_counted(title: str, company_name: str = '',
     )
     part = _parse_release_part(response)
     if part is not None:
-        (assessment.release_type, assessment.confidence,
-         assessment.probabilities, assessment.reports_result) = part
+        (assessment.release_type, assessment.confidence, assessment.probabilities,
+         assessment.reports_result, assessment.management_change) = part
     return assessment, True
 
 
@@ -278,6 +306,12 @@ def thresholds() -> tuple[float, float]:
         float(conf.get('RELEASE_TYPE_MIN_CONFIDENCE', 0.75)),
         float(conf.get('REPORTS_RESULT_THRESHOLD', 0.50)),
     )
+
+
+def management_change_threshold() -> float:
+    """The management_change answer at or above which a release is a
+    management change (core.tasks_management.is_management_news)."""
+    return float(getattr(settings, 'JEV', {}).get('MANAGEMENT_CHANGE_THRESHOLD', 0.50))
 
 
 class JevBudget:
@@ -395,6 +429,8 @@ def release_fields(assessment: Optional[ReleaseAssessment], decision: ReleaseTyp
             'jev_release_type_confidence': round(assessment.confidence, 4),
             'jev_reports_result': (round(assessment.reports_result, 4)
                                    if assessment.reports_result is not None else None),
+            'jev_management_change': (round(assessment.management_change, 4)
+                                      if assessment.management_change is not None else None),
             'jev_model': assessment.model[:60],
         })
     return fields

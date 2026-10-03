@@ -116,65 +116,67 @@ RUN_LOCK = 'mgmt-run-lock'
 # News matcher
 # ---------------------------------------------------------------------------
 
-# One role vocabulary for every rule below, English and French. A title
-# announcing a change has an action NEAR a role, in the same clause: the
-# action alone also matches "Appoints Market Maker", the role alone every
-# release quoting the CEO. "Board Lot" is not the board; an advisory board,
-# committee or council is (the tab lists advisors). A named adviser ("as
-# Technical Advisor") is not: it matches every firm engaged as one.
-_ROLE_ALT = (
-    r"ceo|cfo|coo|cto|chief(?:\s+(?:executive|financial|operating|technical|geologist))?(?:\s+officer)?|"
-    r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|board(?!\s+lots?\b)|"
-    r"officers?|corporate\s+secretary|general\s+manager|executive|management|leadership|team|"
-    r"advisory\s+(?:board|committee|council)|"
-    r"treasurer|tr[ée]sori(?:er|[èe]re)|"
-    r"pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction(?:\s+financi[èe]re)?|"
-    r"chef\s+des\s+finances|chef\s+de\s+l['’]exploitation|g[ée]ologue\s+en\s+chef|"
-    r"secr[ée]taire(?:\s+corporati(?:f|ve))?|directeur|directrice|administrat(?:eur|rice)s?|conseil"
-)
-_CHANGE_ROLE = re.compile(rf"\b(?:{_ROLE_ALT})\b", re.IGNORECASE)
-# The roles that are people (or a team of them), for "New ..." / "Interim
-# ...": "New Executive Offices", "New Board Lot Size" and "Interim
-# Management's Discussion" are not. The same list answers whether a role is
-# a person in a title: "Management's Discussion" and "Approved by Board" are
-# not.
+# The news trigger's question ("does the headline announce someone joining or
+# leaving the team?") is answered by Jev for every release it reads, on the
+# same call that types it (core.release_type_decisions.MANAGEMENT_CHANGE_
+# INSTRUCTIONS, stored as NewsRelease.jev_management_change). The title test
+# below is the FALLBACK, for a release Jev has not answered: one stored
+# before 2026-10-03, or one Jev could not be asked about (the nightly catch-up
+# asks within days). It is the shape it had at a1d391e, an action near a
+# role, plus a few exclusions. Fourteen review rounds each found title shapes
+# it got wrong; a regex over a headline cannot tell an auditor's appointment
+# from an officer's, and from here on it is not asked to. It is judged by
+# core/test_data/management_news_cases.json.
+
+# The roles that are people (or a team of them), English and French.
 _PERSON_ROLE_ALT = (
     r"ceo|cfo|coo|cto|chief(?:\s+(?:executive|financial|operating|technical|geologist))?(?:\s+officer)?|"
     r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|officers?|"
     r"corporate\s+secretary|general\s+manager|treasurer|board\s+members?|"
     r"(?:management|leadership|executive)\s+team|advisory\s+(?:board|committee|council)|"
+    r"tr[ée]sori(?:er|[èe]re)|g[ée]ologue\s+en\s+chef|secr[ée]taire(?:\s+corporati(?:f|ve))?|"
     r"pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction(?:\s+financi[èe]re)?|"
     r"chef\s+des\s+finances|chef\s+de\s+l['’]exploitation|directeur|directrice|administrat(?:eur|rice)s?"
 )
-_PERSON_ROLE = re.compile(rf"\b(?:{_PERSON_ROLE_ALT})\b", re.IGNORECASE)
+# ... and the collective words a change can be announced on: "Board of
+# Directors Changes", "Strengthens Team", "Changements au sein de la
+# direction". "Board Lot" is not the board.
+_ROLE_ALT = (_PERSON_ROLE_ALT +
+             r"|board(?!\s+lots?\b)|executive|management|leadership|team|conseil|direction")
+_CHANGE_ROLE = re.compile(rf"\b(?:{_ROLE_ALT})\b", re.IGNORECASE)
 # Unambiguous on their own: the role may come before ("President and CEO
 # Retiring", "CFO Departs") or after ("Appoints Jane Doe as CFO"), within a
-# few words. Stems, not a list of endings: é and s are word characters, so
-# 'nommé\b' never matched 'nommés' nor 'démission\b' 'démissionne'. A
-# re-appointment keeps whoever held the seat ("Re-Appointment of Auditors" is
-# in every AGM release); not being re-elected is a departure.
+# few words. Stems where every inflection is a change (appoint-, resign-;
+# é and s are word characters, so 'nommé\b' never matched 'nommés'), spelt
+# out where a stem matches other words ('retir\w*' matched Fitzroy's Buen
+# Retiro project in 12 titles a year). A re-appointment keeps whoever held
+# the seat; not being re-elected is a departure.
 _STRONG_ACTION = re.compile(
-    r"\b(?:(?<!re-)appoint\w*|resign\w*|steps?\s+down|stepping\s+down|retir\w*|"
+    r"\b(?:(?<!re-)appoint\w*|resign\w*|steps?\s+down|stepping\s+down|"
+    r"retir(?:e|es|ed|ing|ement|ements)|retraite|"
     r"not\s+(?:\w+\s+){0,2}re-?elect\w*|"
-    r"succession|successor|succeed(?:s|ed|ing)?|depart(?:s|ed|ing|ure)|leav(?:es|ing)|"
+    r"succession|successor|succeed(?:s|ed|ing)?|depart(?:s|ed|ing|ure)|d[ée]part|leav(?:es|ing)|"
     r"passing\s+of|passed\s+away|"
     r"nomm\w*|nominations?\s+(?:de|d['’]|au|aux|à)|d[ée]mission\w*|d[ée]c[èe]s)\b",
     re.IGNORECASE,
 )
 # Ordinary verbs that announce a change only when a role follows closely:
-# "Names Jane Doe CFO", "Election of Two New Directors", "Joins Board". A
-# re-election keeps whoever held the seat. "Elects to Accelerate Warrants" and
-# "Has Elected to Pay Fees in Shares" decide: the verbs after "to" that are
-# decisions, not a seat ("Elected to Serve as Chair", "Elected to Take Seat on
-# Board").
-_ELECT_DECISION = (r"accelerate|accelerates|accelerated|pay|pays|prepay|repay|extend|redeem|defer|convert|"
-                   r"exercise|receive|settle|issue|waive|satisfy|forgo|cancel|terminate|amend|reduce|increase|"
-                   r"continue|distribute|repurchase|purchase|buy|sell|apply|add|reprice|suspend|proceed|"
-                   r"participate|raise|file|use|make|not|early")
+# "Names Jane Doe CFO", "Joins Board". Elections are not among them: every
+# AGM release names an "Election of Directors" of the same board, so an
+# election counts only in the shapes that name someone new or a seat taken
+# ("Election of Two New Directors", "Elected to the Board", "Shareholders
+# Elect Jane Doe as Chair"), never "Elects to Accelerate Warrants".
 _WEAK_ACTION = re.compile(
-    r"\b(?:names?|named|(?<!re-)elect(?:s|ed)?(?!\w)(?!\s+to\s+(?:" + _ELECT_DECISION + r")\b)|"
-    r"(?<!re-)election\b|welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b",
-    re.IGNORECASE)
+    r"\b(?:names?|named|welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b", re.IGNORECASE)
+_SEAT = (r"(?:(?:the|its|our|a|an)\s+)?(?:(?:new|independent|non-executive|executive|interim)\s+)?"
+         rf"(?:{_PERSON_ROLE_ALT})\b")
+_ELECTION = re.compile(
+    rf"\belection\s+of\s+(?:\w+\s+){{0,2}}?new\s+(?:{_PERSON_ROLE_ALT})\b|"
+    rf"\b(?<!re-)elect(?:s|ed|ion\s+of)?\s+(?:(?!(?:to|as)\b)[\w.'’-]+\s+){{0,6}}?"
+    rf"(?:as\s+{_SEAT}|to\s+(?:serve|act|sit|continue)\s+(?:as|on)\s+{_SEAT}|"
+    rf"to\s+(?:(?!to\b)[\w.'’-]+\s+){{0,4}}?board\b)",
+    re.IGNORECASE,
+)
 # A weak action does not reach past these: "Welcomes Shareholders to Site
 # Visit with Management Team" is a visit.
 _WEAK_STOP = re.compile(r",|\s(?:with|at)\s", re.IGNORECASE)
@@ -193,13 +195,14 @@ _OBJECT_ACTION = re.compile(
 )
 # A role and a change noun side by side: "Board of Directors Changes", "COO
 # Transition", "Change of Vice President", "Changes to its Board",
-# "Management Update", "Transition of Aaron Schutt to CEO"; and an announced
-# new person: "Announces New CEO", "Announces Interim CFO" (not "Jane Doe,
-# Interim CEO of XYZ, Featured on ...", a podcast, nor "Interim Management's
-# Discussion").
+# "Management Update", "Transition of Aaron Schutt to CEO", "Changements au
+# sein de la direction"; and an announced new person: "Announces New CEO",
+# "Announces Interim CFO" (not "Jane Doe, Interim CEO of XYZ, Featured on
+# ...", a podcast, nor "Interim Management's Discussion").
 _CHANGE_PHRASE = re.compile(
     rf"\b(?:{_ROLE_ALT})(?:\s+of\s+directors)?\s+(?:changes?|transition|renewal|succession|appointments?)\b|"
-    rf"\bchanges?\s+(?:of|in|to)\s+(?:(?:the|its|our|their)\s+)?(?:{_ROLE_ALT})\b|"
+    rf"\bchange(?:s|ments?)?\s+(?:of|in|to|à|au\s+sein\s+de|aux?)\s+(?:(?:the|its|our|their|la|le|son|sa|ses)\s+)?"
+    rf"(?:{_ROLE_ALT})\b|"
     r"\b(?:announc\w*|introduc\w*)\s+(?:(?:the|its|a|an|two|three)\s+)?"
     rf"(?:new|interim|incoming|acting)\s+(?:{_PERSON_ROLE_ALT})\b|"
     r"\b(?:management|leadership|board|executive)\s+(?:team\s+)?"
@@ -230,71 +233,6 @@ _TRIP = re.compile(
 # A role and an action do not reach across these: '; CEO Comments',
 # ', says President', ' - Q3 Results'.
 _CLAUSE = re.compile(r"\s*(?:[;:|•]|\s[-–—]\s|,\s*(?:says|said|comments|commented)\b)\s*", re.IGNORECASE)
-# Every company's AGM release names an "Election of Directors" of the same
-# board (and "Names of Director Nominees", "Welcomes ... to the AGM"); a weak
-# action in an AGM title is a change only when it also names someone new ("Two
-# New Directors"). The price: "Names Jane Doe CFO and Announces Voting
-# Results" is missed. A special meeting is not an AGM.
-_AGM = re.compile(
-    r"\b(?:annual(?:\s+(?:and|&|general|special))*\s+(?:(?:share|stock)holders?['’]?\s+)?meeting|"
-    r"general\s+meeting|agm|agsm|egm|voting\s+results)\b", re.IGNORECASE)
-_NEW_PERSON = re.compile(rf"\b(?:new|additional)\s+(?:\w+\s+){{0,2}}?(?:{_PERSON_ROLE_ALT})\b", re.IGNORECASE)
-# An appointment (or a resignation) whose object is a firm changes nobody:
-# "Appointment of Auditors", "Appoints Red Cloud as Market Maker", "Resignation
-# of Smythe LLP as Auditors". The firm must be the DIRECT object: it starts
-# the words after the verb, up to seven words and no role among them. A
-# resignation after a role ("CFO Resigns Following Auditor Change") and an
-# appointment of anyone first ("Appointment of Chief Financial Officer and
-# Change of Auditor") are not.
-_FIRM_WORDS = r"(?:auditors?|accountants?|scrutineers?|transfer\s+agents?|registrars?|market\s+makers?)"
-_FIRM_OBJECT = re.compile(
-    r"^\s+(?:of\s+)?(?:(?:the|a|an|its|our|new|former|current)\s+)*"
-    rf"(?:(?!(?:{_PERSON_ROLE_ALT})\b)[\w&.,'’-]+\s+){{0,7}}?{_FIRM_WORDS}\b",
-    re.IGNORECASE,
-)
-# Where the object of an action ends: another action ("Appointment of
-# Scrutineer and Election of Directors", "and Re-Election of Directors").
-_ACTION_START = re.compile(r"(?:re-?)?(?:appoint|elect|resign|retir|nomm|nominat|welcom|promot|join|succe|"
-                           r"depart|leav|hir(?:e|es|ed)\b|nam(?:e|es|ed)\b)", re.IGNORECASE)
-# A role is NOT being filled when a preposition introduces it, alone or in a
-# list ("Grants Stock Options to Officers, Directors and Consultants",
-# "Held by Directors"). A role after "as", "new", "and", or none is.
-_NOT_FILLED = re.compile(r"\b(?:to|by|for|with|from|among)\s+(?:(?:[\w'’-]+,?|and|&)\s+){0,3}$", re.IGNORECASE)
-# ... except joining a body: "to the Board", "to its Advisory Committee".
-_JOINS_BODY = re.compile(r"\b(?:to|onto)\s+(?:the\s+|its\s+|our\s+)?(?:advisory\s+)?(?:board|committee|council)\b",
-                         re.IGNORECASE)
-
-
-def _object_of(rest: str) -> str:
-    """The words an action applies to, ending where another action starts:
-    as far as _role_near reaches a role (ten words), plus two for a role
-    that starts on the tenth ('Corporate Secretary')."""
-    words = rest.split()[:12]
-    for i, word in enumerate(words[1:], 1):
-        if _ACTION_START.match(word.lstrip('(“"\'')):
-            return ' '.join(words[:i])
-    return ' '.join(words)
-
-
-def _role_filled(words: str) -> bool:
-    """A person's role is being filled in `words`."""
-    if _JOINS_BODY.search(words):
-        return True
-    return any(not _NOT_FILLED.search(words[:r.start()]) for r in _PERSON_ROLE.finditer(words))
-
-
-def _changes_nobody(clause: str, m) -> bool:
-    action = m.group(0).lower()
-    appoints = action.startswith(('appoint', 'nomm', 'nominat'))
-    if not appoints and not action.startswith(('resign', 'retir')):
-        return False
-    # "CFO Resigns ...": the role before a resignation is who resigns.
-    if not appoints and _PERSON_ROLE.search(' '.join(clause[:m.start()].split()[-8:])):
-        return False
-    rest = clause[m.end():]
-    return bool(_FIRM_OBJECT.match(rest)) and not _role_filled(_object_of(rest))
-
-
 # ASX "Change of Director's Interest Notice" (Appendix 3Y) is a director's
 # share dealing, not a change of director: 5 of the 10 title-only matches over
 # the 90 days to 2026-10-01. Never a change, whatever typed it.
@@ -304,20 +242,11 @@ _NOT_CHANGE = re.compile(r"director[’']?s?[’']?\s+interest|interest\s+notice
 # fallback types "Appoints Market Maker", "Appoints Auditor" and every
 # director's-interest notice as 'management'.
 TRUSTED_TYPE_SOURCES = ('jev', 'manual')
-# ... and not for someone engaged, retained or consulted, or a firm or person
-# named a financial, legal, IR ... advisor, unless the title also names a
-# person's role ('Engages Jane Doe as Interim CFO' is a hire; 'Engages Dino
-# Ghoussias of Grade Resource Partners as Project Financing Advisor', which
-# Jev typed 'management', is not): then the title test decides.
-_OUTSIDE = re.compile(
-    r"\b(?:engag(?:es|ed|ing)|retain(?:s|ed|ing)?)\b|\bconsult(?:ants?|ing|ancy)\b|"
-    r"\b(?:financial|financing|legal|marketing|investor\s+relations|ir|communications?|m&a|"
-    r"capital\s+markets?)\s+(?:advis[oe]rs?|counsel|consultants?)\b", re.IGNORECASE)
-# A Postgres-side superset of every action is_management_news can match on,
-# for pre-filtering (PostgreSQL reads \b as a backspace, so plain stems). Kept
+# A Postgres-side superset of every action the title test can match on, for
+# pre-filtering (PostgreSQL reads \b as a backspace, so plain stems). Kept
 # here, beside the action patterns; tests_management checks it covers them.
-CHANGE_STEMS_SQL = (r'(appoint|resign|step|retir|succe|depart|leav|passing|passed|nomm|nomination|'
-                    r'mission|d[ée]c[èe]s|name|elect|welcom|hire|promot|join|strengthen|add|expand|'
+CHANGE_STEMS_SQL = (r'(appoint|resign|step|retir|retraite|succe|depart|d[ée]part|leav|passing|passed|nomm|'
+                    r'nomination|mission|d[ée]c[èe]s|name|elect|welcom|hire|promot|join|strengthen|add|expand|'
                     r'bolster|change|transition|renewal|new|interim|incoming|acting|update|restructur|'
                     r'reorgani)')
 
@@ -328,43 +257,46 @@ def _word_at(text: str, pos: int) -> int:
 
 def _role_near(clause: str, action_re, before: int, after: int) -> bool:
     """An action in `clause` with a role at most `before` words ahead of it
-    or `after` words behind it, that does not change nobody."""
+    or `after` words behind it."""
     roles = [_word_at(clause, m.start()) for m in _CHANGE_ROLE.finditer(clause)]
     if not roles:
         return False
     for m in action_re.finditer(clause):
-        if _changes_nobody(clause, m):
-            continue
         at = _word_at(clause, m.start())
         if any(-before <= r - at <= after for r in roles):
             return True
     return False
 
 
-# A fixture file holds the titles every change to this matcher must keep:
-# core/test_data/management_news_cases.json (see tests_management).
-def is_management_news(title: str, release_type: str = '', release_type_source: str = '') -> bool:
-    """A release announcing someone joining or leaving the team or board."""
+def is_management_news(title: str, release_type: str = '', release_type_source: str = '',
+                       jev_management_change: Optional[float] = None) -> bool:
+    """A release announcing someone joining or leaving the team or board.
+
+    Jev's answer decides when there is one (jev_management_change, see the
+    note above); a type a person set is always right; a 'management' type
+    Jev set counts too. Only a release neither has answered is judged by its
+    title."""
+    from .release_type_decisions import management_change_threshold
+
     title = title or ''
     if _NOT_CHANGE.search(title):
         return False
-    title = _TRIP.sub(' ', _SECURITY_RETIREMENT.sub(' ', title))
-    if (release_type == 'management' and release_type_source in TRUSTED_TYPE_SOURCES
-            and not (_OUTSIDE.search(title) and not _PERSON_ROLE.search(title))):
+    trusted = release_type == 'management' and release_type_source in TRUSTED_TYPE_SOURCES
+    if jev_management_change is not None:
+        return trusted or jev_management_change >= management_change_threshold()
+    if trusted:
         return True
-    strong = weak = False
+    title = _TRIP.sub(' ', _SECURITY_RETIREMENT.sub(' ', title))
     for clause in _CLAUSE.split(title):
         if _role_near(clause, _STRONG_ACTION, before=8, after=10) or _CHANGE_PHRASE.search(clause):
-            strong = True
-            break
+            return True
         # A comma ends a weak action's reach too: "Names New Drill Target,
         # CEO to Present at ..." is not a change.
         for part in _WEAK_STOP.split(clause):
-            if _role_near(part, _WEAK_ACTION, before=0, after=9) or _OBJECT_ACTION.search(part):
-                weak = True
-    if strong:
-        return True
-    return weak and (not _AGM.search(title) or bool(_NEW_PERSON.search(title)))
+            if (_role_near(part, _WEAK_ACTION, before=0, after=9) or _OBJECT_ACTION.search(part)
+                    or _ELECTION.search(part)):
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -415,13 +347,16 @@ def sweep_management_news(now=None, cfg: Optional[Dict] = None, dry_run: bool = 
             # the watch open and outrank every real later release.
             .filter(release_date__gte=since, release_date__lte=timezone.localdate(now) + timedelta(days=1),
                     company__in=eligible_companies())
-            .filter(Q(release_type='management') | Q(title__iregex=CHANGE_STEMS_SQL))
-            .only('id', 'company_id', 'title', 'release_type', 'release_type_source', 'release_date')
+            .filter(Q(release_type='management') | Q(jev_management_change__isnull=False)
+                    | Q(title__iregex=CHANGE_STEMS_SQL))
+            .only('id', 'company_id', 'title', 'release_type', 'release_type_source', 'release_date',
+                  'jev_management_change')
             .order_by('company_id', '-release_date', '-id'))
     newest = {}
     for release in rows:
         if release.company_id not in newest and is_management_news(
-                release.title, release.release_type, release.release_type_source):
+                release.title, release.release_type, release.release_type_source,
+                release.jev_management_change):
             newest[release.company_id] = release
 
     states = {s.company_id: s for s in ManagementScrapeState.objects
@@ -837,6 +772,10 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         if writes:
             _repoint_sources(company, crawl.pages + crawl.overflow)
         pages_read = set().union(*(_keys_of(p) for p in crawl.pages))
+        # The names on the pages read, for a shown person whose row points
+        # at a page not read this time (a redirect that reverted, a page
+        # merged into another): listed here is listed.
+        read_text = names_text('\n'.join(p.text for p in crawl.pages))
         # Team pages that loaded but did not fit the size budget: their text,
         # to tell who is still listed on them.
         listed = {key: names_text(f'{p.text}\n{p.cut_text}') for p in crawl.overflow for key in _keys_of(p)}
@@ -854,7 +793,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                 # Not those whose leaving is pending: the answer for this
                 # text lacked them.
                 retired = mark_seen(company, pages_read, now, listed=listed,
-                                    not_seen=set(pmap['remove']))['retired']
+                                    not_seen=set(pmap['remove']), read_text=read_text)['retired']
                 state.team_urls = team_urls
                 state.team_urls_website = company.website
                 state.people_found = CompanyPerson.displayed(company.id).count()
@@ -888,7 +827,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                 state.pending_change = dict(state.pending_change or {}, failed_confirms=attempts)
                 return finish('failed', f'confirming read: {why}', None, failed=True)
             if writes:
-                mark_seen(company, pages_read, now, listed=listed)
+                mark_seen(company, pages_read, now, listed=listed, read_text=read_text)
                 state.pending_change = {}
                 state.people_found = CompanyPerson.displayed(company.id).count()
             return finish('ok', f'unchanged; the change could not be confirmed ({why}) in {attempts} '
@@ -910,9 +849,9 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                                      brief=state.read_without_bios)
         except ManagementExtractionError as exc:
             if exc.cut_off:
-                # The full answer was cut off before this failure: the team
-                # is too large for bios, and the next visit need not buy the
-                # same cut-off again.
+                # The full answer was cut off (or ran past a full-length
+                # attempt) before this failure: the team is too large for
+                # bios, and the next visit need not buy the same call again.
                 state.read_without_bios = True
             if exc.usage:
                 # Billed even when out of time: a cut-off answer, before the
@@ -943,12 +882,12 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         if dropped:
             logger.info(f"[MGMT] {company.name}: dropped {len(dropped)}: {'; '.join(dropped[:8])}")
 
-        # A team read without bios. After a cut-off the same team would be
-        # cut off again: next time, no doomed full call first. After a
-        # timeout nothing is known about its size.
+        # A team read without bios. After a cut-off, or a full-length attempt
+        # that ran out of time (a long answer still being written), the same
+        # team would do it again: next time, no doomed full call first.
         brief = bool(usage.get('brief'))
-        timed_out = usage.get('brief_reason') == 'timeout'
-        if usage.get('brief_reason') == 'max_tokens':
+        too_long = bool(usage.get('brief_reason'))
+        if too_long:
             state.read_without_bios = True
         state.model = usage['model'][:60]
         state.input_tokens = usage['input_tokens']
@@ -968,8 +907,6 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             # Look again soon once; after that, monthly (and free while the
             # text is the same).
             state.content_outcome = 'no_people'
-            if timed_out:
-                state.content_hash = state.content_outcome = ''
             soon = shown and state.status != 'no_people'
             days = cfg['CONFIRM_RECHECK_DAYS'] if soon else cfg['NO_PAGE_RECHECK_DAYS']
             kept = f'; {shown} kept' if shown else ''
@@ -990,19 +927,20 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         # gone (nobody is listed there any more), never for who is seen.
         # A team read without bios keeps the bios on record.
         saved = apply_people(company, people, now, pending=to_confirm, beyond_cut=beyond_cut,
-                             pages_read=pages_read | set(listed) | crawl.refused_keys, keep_bios=brief)
+                             pages_read=pages_read | set(listed) | crawl.refused_keys, keep_bios=brief,
+                             read_text=read_text)
         out['save'] = saved
         state.content_outcome = 'ok'
-        # Read without bios, but not known to need it (a timeout, or a team
-        # of fewer than BRIEF_RECHECK_PEOPLE): not memoised, so the next visit
-        # (in CONFIRM_RECHECK_DAYS) asks for the bios. A confirming read keeps
-        # its memo: the answer it confirms has them.
-        small = len(people) < BRIEF_RECHECK_PEOPLE
-        again = (brief and not confirming_only
-                 and (timed_out or (small and usage.get('brief_reason') != 'max_tokens')))
-        if brief and small and usage.get('brief_reason') != 'max_tokens':
-            state.read_without_bios = False
+        # Asked without bios because of an earlier cut-off, and the team now
+        # has fewer than BRIEF_RECHECK_PEOPLE people: it may fit with bios, so
+        # the flag comes off, the answer is not memoised, and the next visit
+        # (in CONFIRM_RECHECK_DAYS) asks with them. Once: if that call is cut
+        # off, the flag is set again and the answer memoised. A confirming
+        # read keeps its memo (the answer it confirms has the bios, or was
+        # itself brief under the flag).
+        again = brief and not too_long and not confirming_only and len(people) < BRIEF_RECHECK_PEOPLE
         if again:
+            state.read_without_bios = False
             state.content_hash = state.content_outcome = ''
         state.pending_change = stored_pending(pmap, saved['pending'], now)
         state.people_found = CompanyPerson.displayed(company.id).count()
@@ -1013,7 +951,8 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             state.watch_until = None
         done = f"{len(people)} people ({saved['created']} new, {saved['retired']} left)"
         if brief:
-            done += (', read without bios (the full answer timed out)' if timed_out
+            done += (', read without bios (the full answer ran out of time)'
+                     if usage.get('brief_reason') == 'timeout'
                      else ', read without bios (too many people for one answer)')
         if saved['held']:
             change = saved['pending']
