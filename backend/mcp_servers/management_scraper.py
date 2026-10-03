@@ -632,8 +632,15 @@ def release_keys(urls: Iterable[str], website: str) -> Set[str]:
     return keys
 
 
+# What _fetch_page returns for a page that did not load for a reason that may
+# not last (a timeout, a reset, a 5xx, 429, 403): None is a page that is gone
+# (404 / 410) or refused for being unsafe.
+_NOT_LOADED = ('', '')
+
+
 async def _fetch_page(crawler, url: str, config) -> Optional[Tuple[str, str]]:
-    """(html, served URL) for a page that really loaded, else None. Never
+    """(html, served URL) for a page that really loaded; None for one that is
+    gone (404, 410) or unsafe; _NOT_LOADED for any other failure. Never
     raises, except the task's soft time limit."""
     try:
         result = await crawler.arun(url=url, config=config)
@@ -641,12 +648,14 @@ async def _fetch_page(crawler, url: str, config) -> Optional[Tuple[str, str]]:
         raise
     except Exception as e:
         logger.debug(f"[MGMT] fetch failed {url}: {e}")
+        return _NOT_LOADED
+    status = getattr(result, 'status_code', None)
+    if isinstance(status, int) and status in (404, 410):
         return None
     if not result or not getattr(result, 'success', False) or not getattr(result, 'html', None):
-        return None
-    status = getattr(result, 'status_code', None)
+        return _NOT_LOADED
     if isinstance(status, int) and not 200 <= status < 400:
-        return None
+        return _NOT_LOADED
     served = getattr(result, 'redirected_url', None) or url
     if served != url and not is_safe_candidate_url(served):
         return None
@@ -707,6 +716,10 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
     # (a coded '/fr/' copy) is a translation, not more of the team.
     read_language: List[Optional[str]] = [None]
     known_keys = {page_key(u) for u in known_urls}
+    # Pages that did not load for a reason that may not last: a team link
+    # among them is a failure to look at again tomorrow, not proof that the
+    # site has no team page.
+    not_loaded: Set[str] = set()
     # Where conventional paths are guessed: the website, on the host its
     # homepage is served from.
     root = [website]
@@ -745,7 +758,9 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             await asyncio.sleep(_PER_PAGE_DELAY_S)
         result.pages_fetched += 1
         fetched = await _fetch_page(crawler, url, crawler_config)
-        if not fetched:
+        if fetched is _NOT_LOADED:
+            not_loaded.add(key)
+        if not fetched or fetched is _NOT_LOADED:
             return None
         html, served = fetched
         served_key = page_key(served)
@@ -786,12 +801,20 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         return (len(result.pages) >= _MAX_TEAM_PAGES
                 or result.pages_fetched >= _MAX_PAGES_PER_COMPANY)
 
+    async def labelled(url: str) -> Optional[_Visit]:
+        """visit() of a link the site labels as a team page: one that did not
+        load is a failure of this read (see not_loaded)."""
+        found = await visit(url)
+        if not found and page_key(url) in not_loaded and url not in result.failed:
+            result.failed.append(url)
+        return found
+
     async def drain(urls: List[str]):
         # Every team page's own team links are followed: Management links to
         # Board in a sub-menu the homepage does not always carry.
         pending = [u for u in urls if page_key(u) not in visits]
         while pending and not full():
-            found = await visit(pending.pop(0))
+            found = await labelled(pending.pop(0))
             if found and found.page.is_team_page:
                 pending.extend(u for u in found.team_links if page_key(u) not in visits)
 
@@ -842,7 +865,7 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         for url in about[:3]:
             if full():
                 break
-            found = await visit(url)
+            found = await labelled(url)
             if found:
                 await drain(found.team_links)
     if not result.pages and result.reached_site:

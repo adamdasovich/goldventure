@@ -135,7 +135,9 @@ _ROLE_ALT = (
 _CHANGE_ROLE = re.compile(rf"\b(?:{_ROLE_ALT})\b", re.IGNORECASE)
 # The roles that are people (or a team of them), for "New ..." / "Interim
 # ...": "New Executive Offices", "New Board Lot Size" and "Interim
-# Management's Discussion" are not.
+# Management's Discussion" are not. The same list answers whether a role is
+# a person in a title: "Management's Discussion" and "Approved by Board" are
+# not.
 _PERSON_ROLE_ALT = (
     r"ceo|cfo|coo|cto|chief(?:\s+(?:executive|financial|operating|technical|geologist))?(?:\s+officer)?|"
     r"presidents?|vice[\s-]+presidents?|vps?|chair(?:man|woman|person)?|directors?|officers?|"
@@ -144,6 +146,7 @@ _PERSON_ROLE_ALT = (
     r"pr[ée]sidente?|vice-pr[ée]sidente?|chef\s+de\s+la\s+direction(?:\s+financi[èe]re)?|"
     r"chef\s+des\s+finances|chef\s+de\s+l['’]exploitation|directeur|directrice|administrat(?:eur|rice)s?"
 )
+_PERSON_ROLE = re.compile(rf"\b(?:{_PERSON_ROLE_ALT})\b", re.IGNORECASE)
 # Unambiguous on their own: the role may come before ("President and CEO
 # Retiring", "CFO Departs") or after ("Appoints Jane Doe as CFO"), within a
 # few words. Stems, not a list of endings: é and s are word characters, so
@@ -160,9 +163,17 @@ _STRONG_ACTION = re.compile(
 )
 # Ordinary verbs that announce a change only when a role follows closely:
 # "Names Jane Doe CFO", "Election of Two New Directors", "Joins Board". A
-# re-election keeps whoever held the seat.
+# re-election keeps whoever held the seat. "Elects to Accelerate Warrants" and
+# "Has Elected to Pay Fees in Shares" decide: the verbs after "to" that are
+# decisions, not a seat ("Elected to Serve as Chair", "Elected to Take Seat on
+# Board").
+_ELECT_DECISION = (r"accelerate|accelerates|accelerated|pay|pays|prepay|repay|extend|redeem|defer|convert|"
+                   r"exercise|receive|settle|issue|waive|satisfy|forgo|cancel|terminate|amend|reduce|increase|"
+                   r"continue|distribute|repurchase|purchase|buy|sell|apply|add|reprice|suspend|proceed|"
+                   r"participate|raise|file|use|make|not|early")
 _WEAK_ACTION = re.compile(
-    r"\b(?:names?|named|(?<!re-)elect(?:s|ed|ion)?|welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b",
+    r"\b(?:names?|named|(?<!re-)elect(?:s|ed)?(?!\w)(?!\s+to\s+(?:" + _ELECT_DECISION + r")\b)|"
+    r"(?<!re-)election\b|welcomes?|hires?|promot(?:es|ed|ion)|joins?|joined)\b",
     re.IGNORECASE)
 # A weak action does not reach past these: "Welcomes Shareholders to Site
 # Visit with Management Team" is a visit.
@@ -220,20 +231,70 @@ _TRIP = re.compile(
 # ', says President', ' - Q3 Results'.
 _CLAUSE = re.compile(r"\s*(?:[;:|•]|\s[-–—]\s|,\s*(?:says|said|comments|commented)\b)\s*", re.IGNORECASE)
 # Every company's AGM release names an "Election of Directors" of the same
-# board and the appointment of its auditors; neither is a change unless the
-# title also says something is new. So in an AGM title the appointment of a
-# firm (auditors, a scrutineer, transfer agent, registrar, market maker) is
-# struck, and a weak action needs "new". Outside an AGM title nothing is
-# struck: "Appoints Auditors and New CFO" is a change.
-_AGM = re.compile(r"\b(?:annual\s+(?:general\s+)?(?:and\s+special\s+)?meeting|agm|agsm|egm|voting\s+results)\b",
-                  re.IGNORECASE)
-_NEW = re.compile(r"\bnew\b", re.IGNORECASE)
-_FIRM_APPOINTMENT = re.compile(
-    r"\b(?:re-?)?appoint\w*\s+"
-    rf"(?:(?!(?:{_ROLE_ALT})\b)[\w&.,'’-]+\s+){{0,6}}?"
-    r"(?:auditors?|accountants?|scrutineers?|transfer\s+agents?|registrars?|market\s+makers?)\b",
+# board (and "Names of Director Nominees", "Welcomes ... to the AGM"); a weak
+# action in an AGM title is a change only when it also names someone new ("Two
+# New Directors"). The price: "Names Jane Doe CFO and Announces Voting
+# Results" is missed. A special meeting is not an AGM.
+_AGM = re.compile(
+    r"\b(?:annual(?:\s+(?:and|&|general|special))*\s+(?:(?:share|stock)holders?['’]?\s+)?meeting|"
+    r"general\s+meeting|agm|agsm|egm|voting\s+results)\b", re.IGNORECASE)
+_NEW_PERSON = re.compile(rf"\b(?:new|additional)\s+(?:\w+\s+){{0,2}}?(?:{_PERSON_ROLE_ALT})\b", re.IGNORECASE)
+# An appointment (or a resignation) whose object is a firm changes nobody:
+# "Appointment of Auditors", "Appoints Red Cloud as Market Maker", "Resignation
+# of Smythe LLP as Auditors". The firm must be the DIRECT object: it starts
+# the words after the verb, up to seven words and no role among them. A
+# resignation after a role ("CFO Resigns Following Auditor Change") and an
+# appointment of anyone first ("Appointment of Chief Financial Officer and
+# Change of Auditor") are not.
+_FIRM_WORDS = r"(?:auditors?|accountants?|scrutineers?|transfer\s+agents?|registrars?|market\s+makers?)"
+_FIRM_OBJECT = re.compile(
+    r"^\s+(?:of\s+)?(?:(?:the|a|an|its|our|new|former|current)\s+)*"
+    rf"(?:(?!(?:{_PERSON_ROLE_ALT})\b)[\w&.,'’-]+\s+){{0,7}}?{_FIRM_WORDS}\b",
     re.IGNORECASE,
 )
+# Where the object of an action ends: another action ("Appointment of
+# Scrutineer and Election of Directors", "and Re-Election of Directors").
+_ACTION_START = re.compile(r"(?:re-?)?(?:appoint|elect|resign|retir|nomm|nominat|welcom|promot|join|succe|"
+                           r"depart|leav|hir(?:e|es|ed)\b|nam(?:e|es|ed)\b)", re.IGNORECASE)
+# A role is NOT being filled when a preposition introduces it, alone or in a
+# list ("Grants Stock Options to Officers, Directors and Consultants",
+# "Held by Directors"). A role after "as", "new", "and", or none is.
+_NOT_FILLED = re.compile(r"\b(?:to|by|for|with|from|among)\s+(?:(?:[\w'’-]+,?|and|&)\s+){0,3}$", re.IGNORECASE)
+# ... except joining a body: "to the Board", "to its Advisory Committee".
+_JOINS_BODY = re.compile(r"\b(?:to|onto)\s+(?:the\s+|its\s+|our\s+)?(?:advisory\s+)?(?:board|committee|council)\b",
+                         re.IGNORECASE)
+
+
+def _object_of(rest: str) -> str:
+    """The words an action applies to, ending where another action starts:
+    as far as _role_near reaches a role (ten words), plus two for a role
+    that starts on the tenth ('Corporate Secretary')."""
+    words = rest.split()[:12]
+    for i, word in enumerate(words[1:], 1):
+        if _ACTION_START.match(word.lstrip('(“"\'')):
+            return ' '.join(words[:i])
+    return ' '.join(words)
+
+
+def _role_filled(words: str) -> bool:
+    """A person's role is being filled in `words`."""
+    if _JOINS_BODY.search(words):
+        return True
+    return any(not _NOT_FILLED.search(words[:r.start()]) for r in _PERSON_ROLE.finditer(words))
+
+
+def _changes_nobody(clause: str, m) -> bool:
+    action = m.group(0).lower()
+    appoints = action.startswith(('appoint', 'nomm', 'nominat'))
+    if not appoints and not action.startswith(('resign', 'retir')):
+        return False
+    # "CFO Resigns ...": the role before a resignation is who resigns.
+    if not appoints and _PERSON_ROLE.search(' '.join(clause[:m.start()].split()[-8:])):
+        return False
+    rest = clause[m.end():]
+    return bool(_FIRM_OBJECT.match(rest)) and not _role_filled(_object_of(rest))
+
+
 # ASX "Change of Director's Interest Notice" (Appendix 3Y) is a director's
 # share dealing, not a change of director: 5 of the 10 title-only matches over
 # the 90 days to 2026-10-01. Never a change, whatever typed it.
@@ -243,10 +304,11 @@ _NOT_CHANGE = re.compile(r"director[’']?s?[’']?\s+interest|interest\s+notice
 # fallback types "Appoints Market Maker", "Appoints Auditor" and every
 # director's-interest notice as 'management'.
 TRUSTED_TYPE_SOURCES = ('jev', 'manual')
-# ... and not for someone engaged, retained or consulted, or named a financial,
-# legal, IR ... advisor ('Engages Dino Ghoussias of Grade Resource Partners as
-# Project Financing Advisor', which Jev typed 'management'), unless the title
-# also has a departure or appointment: then the title test decides on it too.
+# ... and not for someone engaged, retained or consulted, or a firm or person
+# named a financial, legal, IR ... advisor, unless the title also names a
+# person's role ('Engages Jane Doe as Interim CFO' is a hire; 'Engages Dino
+# Ghoussias of Grade Resource Partners as Project Financing Advisor', which
+# Jev typed 'management', is not): then the title test decides.
 _OUTSIDE = re.compile(
     r"\b(?:engag(?:es|ed|ing)|retain(?:s|ed|ing)?)\b|\bconsult(?:ants?|ing|ancy)\b|"
     r"\b(?:financial|financing|legal|marketing|investor\s+relations|ir|communications?|m&a|"
@@ -266,17 +328,21 @@ def _word_at(text: str, pos: int) -> int:
 
 def _role_near(clause: str, action_re, before: int, after: int) -> bool:
     """An action in `clause` with a role at most `before` words ahead of it
-    or `after` words behind it."""
+    or `after` words behind it, that does not change nobody."""
     roles = [_word_at(clause, m.start()) for m in _CHANGE_ROLE.finditer(clause)]
     if not roles:
         return False
     for m in action_re.finditer(clause):
+        if _changes_nobody(clause, m):
+            continue
         at = _word_at(clause, m.start())
         if any(-before <= r - at <= after for r in roles):
             return True
     return False
 
 
+# A fixture file holds the titles every change to this matcher must keep:
+# core/test_data/management_news_cases.json (see tests_management).
 def is_management_news(title: str, release_type: str = '', release_type_source: str = '') -> bool:
     """A release announcing someone joining or leaving the team or board."""
     title = title or ''
@@ -284,11 +350,8 @@ def is_management_news(title: str, release_type: str = '', release_type_source: 
         return False
     title = _TRIP.sub(' ', _SECURITY_RETIREMENT.sub(' ', title))
     if (release_type == 'management' and release_type_source in TRUSTED_TYPE_SOURCES
-            and not (_OUTSIDE.search(title) and not _STRONG_ACTION.search(title))):
+            and not (_OUTSIDE.search(title) and not _PERSON_ROLE.search(title))):
         return True
-    agm = bool(_AGM.search(title))
-    if agm:
-        title = _FIRM_APPOINTMENT.sub(' ', title)
     strong = weak = False
     for clause in _CLAUSE.split(title):
         if _role_near(clause, _STRONG_ACTION, before=8, after=10) or _CHANGE_PHRASE.search(clause):
@@ -301,7 +364,7 @@ def is_management_news(title: str, release_type: str = '', release_type_source: 
                 weak = True
     if strong:
         return True
-    return weak and (not agm or bool(_NEW.search(title)))
+    return weak and (not _AGM.search(title) or bool(_NEW_PERSON.search(title)))
 
 
 # ---------------------------------------------------------------------------
@@ -600,6 +663,32 @@ def _keys_of(page) -> set:
     return set(page.keys) or {page_key(page.url)}
 
 
+def _repoint_sources(company, pages) -> None:
+    """People read from a page served now from another URL (a redirect,
+    http to https, a moved path) are from that page still: their source_url
+    becomes the URL it is served at. Left on the old one, the next read's
+    pages_read lacks it, and a person who left is never found gone (nor one
+    past the page's cut found still listed) until the 75-day rule."""
+    from mcp_servers.management_scraper import page_key
+
+    from .models import CompanyPerson
+
+    moved = {}
+    for p in pages:
+        for key in _keys_of(p) - {page_key(p.url)}:
+            moved[key] = p.url
+    if not moved:
+        return
+    by_target: Dict[str, List[int]] = {}
+    for pk, url in CompanyPerson.objects.filter(company=company, last_seen_at__isnull=False).values_list(
+            'id', 'source_url'):
+        target = moved.get(page_key(url))
+        if target:
+            by_target.setdefault(target[:1000], []).append(pk)
+    for target, ids in by_target.items():
+        CompanyPerson.objects.filter(pk__in=ids).update(source_url=target)
+
+
 def refresh_company(company, force: bool = False, dry_run: bool = False, preview: bool = False,
                     cfg: Optional[Dict] = None, schedule_from=None, crawler=None,
                     deadline: Optional[float] = None) -> Dict:
@@ -745,6 +834,8 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             return without_team('no_page', f'no team page in {crawl.pages_fetched} page(s)',
                                 cfg['NO_PAGE_RECHECK_DAYS'])
 
+        if writes:
+            _repoint_sources(company, crawl.pages + crawl.overflow)
         pages_read = set().union(*(_keys_of(p) for p in crawl.pages))
         # Team pages that loaded but did not fit the size budget: their text,
         # to tell who is still listed on them.
@@ -785,10 +876,13 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         confirming_only = settled == 'ok'
 
         def confirm_failed(why: str):
-            """A confirming call that failed or named nobody. The answer for
-            this text stands; the change is tried once more on the failure
-            backoff, then dropped (the same text would only fail again, a
-            billed call per visit), and the cards are confirmed as they are."""
+            """A confirming call the text itself defeated: it was cut off,
+            declined or unreadable (deterministic), or it named nobody. The
+            answer for this text stands; the change is tried once more on the
+            failure backoff, then dropped (the same text would only fail
+            again, a billed call per visit), and the cards are confirmed as
+            they are. An API error, a rate limit, a stall or a bad key is not
+            the text's: it backs off like any failure and the change waits."""
             attempts = int((state.pending_change or {}).get('failed_confirms') or 0) + 1
             if attempts < CONFIRM_ATTEMPTS:
                 state.pending_change = dict(state.pending_change or {}, failed_confirms=attempts)
@@ -835,9 +929,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                     # tomorrow's read need not buy it again.
                     ManagementScrapeState.objects.filter(pk=state.pk).update(read_without_bios=True)
                 return deferred(f'{exc}; due on the next run')
-            if confirming_only and not exc.stalled:
-                # (A stall is the API's, not the text's: it backs off like
-                # any failure but does not count against the change.)
+            if confirming_only and exc.deterministic:
                 return confirm_failed(str(exc))
             if exc.deterministic:
                 state.content_hash = digest
@@ -851,16 +943,13 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         if dropped:
             logger.info(f"[MGMT] {company.name}: dropped {len(dropped)}: {'; '.join(dropped[:8])}")
 
-        # A full answer that timed out is not known to be too long: the team
-        # was read without bios, and the text is not memoised, so the next
-        # visit asks for them again.
+        # A team read without bios. After a cut-off the same team would be
+        # cut off again: next time, no doomed full call first. After a
+        # timeout nothing is known about its size.
+        brief = bool(usage.get('brief'))
         timed_out = usage.get('brief_reason') == 'timeout'
         if usage.get('brief_reason') == 'max_tokens':
-            # The same team would be cut off again: next time, no doomed
-            # full call first.
             state.read_without_bios = True
-        elif state.read_without_bios and len(people) < BRIEF_RECHECK_PEOPLE:
-            state.read_without_bios = False
         state.model = usage['model'][:60]
         state.input_tokens = usage['input_tokens']
         state.output_tokens = usage['output_tokens']
@@ -879,6 +968,8 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             # Look again soon once; after that, monthly (and free while the
             # text is the same).
             state.content_outcome = 'no_people'
+            if timed_out:
+                state.content_hash = state.content_outcome = ''
             soon = shown and state.status != 'no_people'
             days = cfg['CONFIRM_RECHECK_DAYS'] if soon else cfg['NO_PAGE_RECHECK_DAYS']
             kept = f'; {shown} kept' if shown else ''
@@ -897,14 +988,21 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
                     beyond_cut[key] = names_text(p.cut_text)
         # A release dropped from the team pages counts as read for who is
         # gone (nobody is listed there any more), never for who is seen.
-        # A team too large to answer with bios was read without them: the
-        # bios on record stay.
-        brief = bool(usage.get('brief'))
+        # A team read without bios keeps the bios on record.
         saved = apply_people(company, people, now, pending=to_confirm, beyond_cut=beyond_cut,
                              pages_read=pages_read | set(listed) | crawl.refused_keys, keep_bios=brief)
         out['save'] = saved
         state.content_outcome = 'ok'
-        if timed_out:
+        # Read without bios, but not known to need it (a timeout, or a team
+        # of fewer than BRIEF_RECHECK_PEOPLE): not memoised, so the next visit
+        # (in CONFIRM_RECHECK_DAYS) asks for the bios. A confirming read keeps
+        # its memo: the answer it confirms has them.
+        small = len(people) < BRIEF_RECHECK_PEOPLE
+        again = (brief and not confirming_only
+                 and (timed_out or (small and usage.get('brief_reason') != 'max_tokens')))
+        if brief and small and usage.get('brief_reason') != 'max_tokens':
+            state.read_without_bios = False
+        if again:
             state.content_hash = state.content_outcome = ''
         state.pending_change = stored_pending(pmap, saved['pending'], now)
         state.people_found = CompanyPerson.displayed(company.id).count()
@@ -922,6 +1020,8 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
             return finish('held', f"{done}; to confirm on the next read: {len(change['add'])} joining, "
                                   f"{len(change['remove'])} leaving",
                           _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
+        if again:
+            return finish('ok', done, _next_visit(base, cfg, state, cfg['CONFIRM_RECHECK_DAYS']))
         return finish('ok', done, _next_ok(base, cfg, state))
     except SoftTimeLimitExceeded:
         raise

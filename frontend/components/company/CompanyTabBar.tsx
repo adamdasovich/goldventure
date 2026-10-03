@@ -117,7 +117,7 @@ export default function CompanyTabBar<T extends string>({
   };
 
   return (
-    <div className="sticky top-16 z-30 -mx-4 sm:mx-0 mb-8 bg-slate-900/85 backdrop-blur supports-[backdrop-filter]:bg-slate-900/70 border-b border-slate-800 sm:rounded-xl sm:border sm:border-slate-800 sm:bg-slate-900/60">
+    <div className="sticky top-16 lg:top-24 z-30 -mx-4 sm:mx-0 mb-8 bg-slate-900/85 backdrop-blur supports-[backdrop-filter]:bg-slate-900/70 border-b border-slate-800 sm:rounded-xl sm:border sm:border-slate-800 sm:bg-slate-900/60">
       <div
         ref={rowRef}
         role="tablist"

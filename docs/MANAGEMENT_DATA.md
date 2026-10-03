@@ -39,7 +39,8 @@ nightly 1:30 AM ET (scrape queue)                  onboarding (+60 s, scrape que
                refresh_company(company)          (per-company lock; enabled only)
                  1. gather_team_pages(website, override, last time's team_urls,
                                       exclude=the company's own release URLs)
-                 2. a known page did not load? once -> 'partial', read again tomorrow
+                 2. a known page, or a team link the site labels, did not load
+                    (not a 404 / 410)? once -> 'partial', read again tomorrow
                  3. digest == content_hash, content_outcome settled, and no pending
                     name 12 h old?                  -> no Claude call
                  4. call_claude(pages)              Sonnet 5.5, JSON schema
@@ -60,14 +61,16 @@ release_type, release_type_source)`:
   (`release_type_source` in `jev` / `manual`). The keyword fallback types
   "Appoints Market Maker", "Appoints Auditor" and every ASX director's-interest
   notice as `management`; those face the title test. So does a trusted type on
-  a title that says someone is engaged, retained or consulted, or is a
-  financial, legal, IR ... advisor (`_OUTSIDE`), unless the title also has a
-  leaving or an appointment (`_STRONG_ACTION`). Jev typed "Scottie Resources
-  Engages Dino Ghoussias of Grade Resource Partners as Project Financing
-  Advisor" `management` on 2026-10-02. Over the last year this holds back 8
-  Jev-typed titles, all consultants, advisers or a search firm. A trusted type
-  on "Appoints SRK Consulting as Auditors" is still trusted (it has an
-  appointment).
+  a title that says someone is engaged, retained or consulted, or a firm or
+  person is a financial, legal, IR ... advisor (`_OUTSIDE`), **unless the
+  title also names a person's role** (`_PERSON_ROLE`): "Engages Jane Doe as
+  Interim CFO" and "Retains Jane Doe as President" are hires; "Engages Dino
+  Ghoussias of Grade Resource Partners as Project Financing Advisor" (typed
+  `management` by Jev on 2026-10-02) and "Appoints SRK Consulting as Auditors"
+  are not. Over the last year this holds back 8 Jev-typed titles: consultants,
+  advisers and a search firm. A person engaged as a named adviser ("Star
+  Copper Engages Klaus Heppe as Strategic Advisor") is held back too; "Advisor"
+  is not a role (see below).
 - The title test: an action NEAR a role, in one clause (clauses split on `; :
   |`, spaced dashes and ", says"). One role vocabulary (`_ROLE_ALT`, English
   and French: CEO, COO, Chief Executive Officer, VP, Chair, Board,
@@ -83,17 +86,20 @@ release_type, release_type_source)`:
   A re-appointment ("Re-Appoints CEO") is no appointment. Weak ones (names,
   elects, welcomes, hires, promotes, joins) only after, within 9, not across a
   comma, "with" or "at" ("Welcomes Shareholders to Site Visit with Management
-  Team" is a visit); a re-election is none. Strengthens / adds / expands /
-  bolsters count only with the role as their object, at most three words on,
-  none of them saying the team is not the officers ("Adds Seasoned Mining
-  Executive", "Strengthens Technical Team"; not "Expands Exploration Team",
-  "Adds Drill Crew"). Phrases count ("Board of Directors Changes", "COO
-  Transition", "Change of Vice President", "Management Update", "Transition of
-  Aaron Schutt to CEO"), and so does an announced new person: "Announces New
-  CEO", "Announces Interim CFO", "Announces New Board Member", where the role
-  is a person or a team of them ("New Executive Offices", "New Board Lot
-  Size", "Interim Management's Discussion" and "Jane Doe, Interim CEO of XYZ,
-  Featured on ...", a real podcast title, are not).
+  Team" is a visit); a re-election is none, and "Elects to Accelerate
+  Warrants" / "Has Elected to Pay Fees in Shares" decide (`_ELECT_DECISION`,
+  an exact verb list: "Elected to Take Seat on Board" and "Elected to US Gold
+  Corp. Board" join). Strengthens / adds / expands / bolsters count only with
+  the role as their object, at most three words on, none of them saying the
+  team is not the officers ("Adds Seasoned Mining Executive", "Strengthens
+  Technical Team"; not "Expands Exploration Team", "Adds Drill Crew").
+  Phrases count ("Board of Directors Changes", "COO Transition", "Change of
+  Vice President", "Management Update", "Transition of Aaron Schutt to CEO"),
+  and so does an announced new person: "Announces New CEO", "Announces
+  Interim CFO", "Announces New Board Member", where the role is a person or a
+  team of them ("New Executive Offices", "New Board Lot Size", "Interim
+  Management's Discussion" and "Jane Doe, Interim CEO of XYZ, Featured on
+  ...", a real podcast title, are not).
 - Struck from the title before the test (a phrase, never a verb that other
   roles may share): a retired security ("Retirement of" / "Retiring
   Convertible Debentures Held by Directors"), and a trip ("CEO Leaves for Site
@@ -102,25 +108,50 @@ release_type, release_type_source)`:
   roadshow, conference, convention, expo, trade/mining show, tour; not
   "Leaves for Summit Royalties" nor "Leaves to Attend to Family Matters").
   A director's-interest notice never counts, whoever typed it.
-- An AGM title is one with an annual (general) meeting, AGM, AGSM, EGM or
-  voting results. Every AGM release names an "Election of Directors" and the
-  appointment of its auditors, so in one the appointment of a firm (auditors,
-  a scrutineer, transfer agent, registrar, market maker, up to six words, no
-  role among them) is struck too, and a weak action counts only with "new" in
-  the title. Outside an AGM title nothing of the kind is struck:
-  "Appoints Auditors and New CFO", "Appoints Jane Doe as Independent Director
-  and Davidson & Company LLP as Auditors", "CFO Resigns Following Auditor
-  Change" and "Announces Appointment of CFO and Change of Auditor" are
-  changes. Known misses: an AGM title that also names an officer after the
-  auditors ("AGM Results; Appoints Auditors and New CFO"), and a role more
-  than ten words after its verb. Known false positives (as at a1d391e):
-  "Elects to Accelerate Warrants Held by Directors", "Appoints Auditors and
-  Grants Stock Options to Directors".
-- Checked on 2026-10-02 against a1d391e and what was deployed: the 44 probes
-  and fixtures (`ManagementNewsMatcherTests`); 1,680 generated appointment-
-  beside-a-firm titles and 20 departure-beside-a-firm titles, none different
-  from a1d391e; 51 AGM titles; and all 7,776 releases of the last year (no
-  gain over a1d391e, 8 losses, the Jev-typed titles above).
+- **The appointment of a firm changes nobody** (`_changes_nobody`): the
+  object of an appoint-, nomm-, resign- or retir- action is auditors,
+  accountants, a scrutineer, transfer agent, registrar or market maker, and
+  no role is being filled beside it. The firm must be the direct object: it
+  starts the words after the verb, with up to seven words and no role among
+  them ("Appoints Davidson & Company LLP as Auditors", "Appointment of New
+  Auditors", "Resignation of Smythe LLP as Auditors"). A resignation after a
+  person's role in the 8 words before it ("CFO Resigns Following Auditor
+  Change") is that role's. The object ends where another action starts ("and
+  Re-Election of Directors"), and a role in it is being filled (`_role_filled`)
+  unless a preposition introduces it, alone or in a list ("Grants Stock
+  Options to Officers, Directors and Consultants", "Held by Directors"); "to
+  the Board" and "to its Advisory Committee" are filled. A role counts here
+  only when it is a person's (`_PERSON_ROLE_ALT`: not "Management's
+  Discussion", not "Approved by Board"). So "Appoints Auditors and New CFO",
+  "Appoints Jane Doe as Independent Director and Davidson & Company LLP as
+  Auditors", "Appointment of CFO and Change of Auditor" and "CFO Resignation
+  and Change of Auditor" are changes, while "Appointment of Auditors and
+  Filing of Management's Discussion and Analysis" and "Appoints Auditors and
+  Grants Stock Options to Directors" are not.
+- An AGM title is one with an annual (general) meeting, a general meeting,
+  AGM, AGSM, EGM or voting results. Every AGM release names an "Election of
+  Directors" (and "Names of Director Nominees", "Welcomes ... to the AGM"), so
+  in one a weak action counts only when the title also names someone new
+  ("Two New Directors", `_NEW_PERSON`; a company called "New Found Gold" is
+  not one). The price: "Names Jane Doe CFO and Announces Voting Results" is
+  missed. A special meeting is not an AGM.
+- **Known limits** (pinned in the fixture's `limit` group, so a change to
+  them is seen): a role more than ten words after its verb is out of reach (as
+  at a1d391e); an AGM title hides a hire in it; wording outside the closed
+  `_AGM` list and passive boilerplate ("Directors Elected and Auditors
+  Appointed") counts; "Retirement of Jane Doe; Engages Search Firm" and "Appoints
+  Jane Doe, Formerly of SRK Consulting, as Exploration Manager" typed
+  `management` by Jev are held back (no role the matcher knows).
+- **The fixture file** `backend/core/test_data/management_news_cases.json`
+  (2,568 cases, one per line, each with its group and why) is what the matcher
+  is judged by: `change` / `not_change` (every title any review has named),
+  `typed` (a stored type and source), `limit`, and `real`, the 2,360 distinct
+  candidate releases of the year to 2026-10-03 from prod at their a1d391e
+  answer, less the 8 held-back titles above. `ManagementNewsMatcherTests`
+  asserts every case, checks the file is whole, and that the SQL pre-filter
+  covers every untyped change; it also generates departure-beside-a-firm,
+  officer-beside-a-firm, firm-alone and AGM titles. A change to the matcher
+  must keep the file green; a title a review finds goes in the file first.
 - `CHANGE_STEMS_SQL` beside the matcher is a Postgres pre-filter superset
   (plain stems; PostgreSQL reads `\b` as a backspace); a test checks it covers
   every fixture.
@@ -230,10 +261,12 @@ punctuation and URL query strings dropped, and the words date and quote
 widgets change: month and weekday names in English and French, AM/PM, time
 zones, Up/Down/Unchanged, Open/Closed), salted with `EXTRACTION_VERSION` (the
 model plus a date to change with the prompt or the checks, so a new extraction
-reaches unchanged pages too; 2026-10-03 for the round-10 to round-12 checks,
-which costs each company one call on its next visit). Half the team pages
-measured carry a live share price in a header widget; with digits hashed,
-nothing was ever "unchanged".
+reaches unchanged pages too; 2026-10-03.2 for the round-10 to round-14
+checks, which costs each company one call on its next visit. Change it with
+any change to what `clean_people` keeps: a name or bio kept or dropped before
+is not judged again for an unchanged page). Half the team pages measured carry
+a live share price in a header widget; with digits hashed, nothing was ever
+"unchanged".
 
 It is stored with **`content_outcome`**, what Claude answered for that text: a
 team (`ok`), nobody (`no_people`), or a failure the same text would repeat
@@ -243,8 +276,11 @@ stays as it is, `repeatable` stays failed. Because the outcome has its own
 column, a night the site did not load (`unreachable`, `no_page`, `partial`)
 does not erase it, and the next good read of the same text is free. A pending
 change gets a call even on unchanged text when the last answer was a team
-(that read is the confirmation), once it is 12 hours old; a page that now
-names nobody, or fails the same way, leaves it pending.
+(that read is the confirmation), once it is 12 hours old. If that call is
+defeated by the text (cut off, declined, unreadable) or the page now names
+nobody, it is tried once more and then the change is dropped (see Saving). An
+API failure (overloaded, a rate limit, a rotated key, a retired model id, a
+stall) is not the text's: it backs off like any failure and the change waits.
 
 ### Extraction (`call_claude`)
 
@@ -274,22 +310,26 @@ against the page, so it is still emptied.
   nothing else). The next reads ask without bios at once, with no doomed full
   call (~$0.22) first, until one names fewer than `BRIEF_RECHECK_PEOPLE` (20).
 - After a timeout nothing is learned about the team's size: the flag stays
-  off and the answer is not memoised (`content_hash` cleared), so the next
-  visit asks for the bios again.
+  off and the answer is not memoised (`content_hash` cleared, also for an
+  answer that names nobody). The same holds for a team read without bios of
+  fewer than `BRIEF_RECHECK_PEOPLE` people (the flag is cleared): not
+  memoised, and revisited in `CONFIRM_RECHECK_DAYS` (2) with bios. A
+  confirming read keeps its memo: the answer it confirms has the bios. A
+  request that timed out is in no usage or cost (it is not known to be
+  billed).
 - Only a brief answer that is also cut off is `repeatable`.
 - Every attempt of one read, full and brief, ends within `CALL_BUDGET_S`
   (720 s) of its start, which with the crawl keeps a read inside the 30-minute
-  read and run locks. A read that spends that budget (`stalled`) is a failure
-  (`failed`, with its backoff); a stalled confirming read is also not counted
-  against the pending change. A read that runs into the nightly deadline is
+  read and run locks. A read that spends that budget is a failure (`failed`,
+  with its backoff). A read that runs into the nightly deadline is
   `out_of_time`: deferred, nothing recorded, still due.
 
 ### Checks (`clean_people`)
 
 | Field       | Kept only when                                                                                                                                                                                                                                        |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| name        | on the page (`names_text`: both sides folded the same way (`_fold`), digits out, so "Smith¹" is Smith; list items split at \| • ; and at a slash or middle dot with a space beside it, so "John Smith / Mary Jones" holds neither "John Jones" nor "Smith Mary", while "A/L" stays in a name) as whole words: as written or surname-first ("SMITH, John"); with or without a bracketed or quoted nickname and one-letter words (initials) on either side ("John (Jack) A. Smith" for "John Smith", "John A Smith" and "O'BRIEN, Patrick" for "Patrick O'Brien"); and with one word of two letters or more between first and last name that the model left out ("Mark Smith" for "Mark Timothy Smith"). A name in a script written without spaces (Han, kana, Hangul, Thai) is found inside a run ("王建国先生"), recomposed so Hangul matches whole syllables ("김철수" is not on a page that lists "김철숙"); one written in both ("Ming Li (李明)") by either part. 1-8 words: a single word only in such a script, and then no label: in Han and kana none of 董事, 经理, 总裁 ... anywhere in it ("董事长", "总经理", "副总裁"); in Hangul exactly 이사, 경영, 대표 ... or ending in 이사회, 대표이사, 위원회 ... ("이사랑", "이경영", "임원식" are people). A one-word Latin name is dropped: it is a heading, a placeholder or a firm ("Vacancy", "Treasurer", "KPMG") far more often than a mononym. Known limits: on a page of names one per line, a surname-first reading ("Smith Mary" for the neighbours "Peter Smith" and "Mary Jones") can still stitch two people, and the fold drops a Japanese dakuten and a Thai tone mark ("スミズ" reads as "スミス"). No digits or full-width punctuation; not only title words ("Senior Vice"); not a UI phrase ("Read More"); none of `_NOT_NAME_WORDS` (headline words, never surnames such as Read, More, Senior) |
-| biography   | its first 80 folded characters are on the page (else dropped, person kept). The rest is not checked. Capped at 1,500 chars, cut at the last real sentence end. Never after a title before a name ("Mr.", "Mt.") or a word that always goes on ("No.", "Jan."), nor after initials ("John A.", "U.S."). After "Ltd.", "Inc.", "MBA." or "P.Geo." a capital starts the next sentence; a lower-case word never does. The closing quote is kept, a French one after a space too ("mines. »") |
+| name        | on the page (`names_text`: both sides folded the same way (`_fold`), digits out, so "Smith¹" is Smith; list items split at \| • ; and at a slash or middle dot with a space beside it, so "John Smith / Mary Jones" holds neither "John Jones" nor "Smith Mary", while "A/L" stays in a name) as whole words: as written or surname-first ("SMITH, John"); with or without a bracketed or quoted nickname and one-letter words (initials) on either side ("John (Jack) A. Smith" for "John Smith", "John A Smith" and "O'BRIEN, Patrick" for "Patrick O'Brien"); and with one word of two letters or more between first and last name that the model left out ("Mark Smith" for "Mark Timothy Smith"). A name in a script written without spaces (Han, kana, Hangul, Thai) is found inside a run ("王建国先生"), recomposed so Hangul matches whole syllables ("김철수" is not on a page that lists "김철숙"); one written in both ("Ming Li (李明)") by either part. 1-8 words: a single word only in such a script, and then no label: in Han and kana none of 董事, 经理, 总裁 ... anywhere in it ("董事长", "总经理", "副总裁"); in Hangul exactly 이사, 경영, 대표 ... or ending in 이사회, 대표이사, 위원회 ... ("이사랑", "이경영", "임원식" are people). A one-word Latin name is dropped: it is a heading, a placeholder or a firm ("Vacancy", "Treasurer", "KPMG") far more often than a mononym. Known limits: on a page of names one per line, a surname-first reading ("Smith Mary" for the neighbours "Peter Smith" and "Mary Jones") can still stitch two people, and the fold drops a Japanese dakuten and a Thai tone mark ("スミズ" reads as "スミス"). No digits, and none of the full-width marks ：；，、。 (nor @, a URL or brackets); not only title words ("Senior Vice"); not a UI phrase ("Read More"); none of `_NOT_NAME_WORDS` (headline words, never surnames such as Read, More, Senior) |
+| biography   | its first 80 folded characters are on the page, digits kept: a bio that changes a number (35 years to 30) is dropped, the person kept. The rest is not checked. Capped at 1,500 chars, cut at the last real sentence end. Never after a title before a name ("Mr.", "Mt.") or a word that always goes on ("No.", "Jan."), nor after initials ("John A.", "U.S."). After "Ltd.", "Inc.", "MBA." or "P.Geo." a capital starts the next sentence; a lower-case word never does. The closing quote is kept, a French one after a space too ("mines. »") |
 | photo       | one of the page's own images (exact URL, or the only one with that file name). Not a file named logo, icon, sprite, placeholder, a social network, banner, background, map, flag, arrow, menu or search ("team-banner.jpg", "canada-flag.png"; a surname Banner costs that person their photo, a banner taken for a headshot would cost more). "close" disqualifies only a name made of nothing else ("close-btn-white.png", not "close-up-portrait.jpg") |
 | LinkedIn    | one of the page's own profile links (www., a country prefix, or m.linkedin.com)                                                                                                                                                                       |
 | title       | always; all-caps re-cased one run of letters at a time, acronyms kept ('PRESIDENT/CEO' to 'President/CEO')                                                                                                                                            |
@@ -304,7 +344,14 @@ longer board or technical-page title (else the longer), the longer bio wins.
 ### Saving (`apply_people`)
 
 - Matched to existing rows by folded name as the site last spelled it
-  (`read_name_key`); verified rows win a clash with a legacy row.
+  (`read_name_key`, folded again on read, so a key stored with a footnote digit
+  before digits left the fold still matches); verified rows win a clash with a
+  legacy row.
+- A page served at another URL than its people were read from (a redirect,
+  http to https, a moved path) re-points their `source_url` to the URL it is
+  served at (`_repoint_sources`, before the read is saved). Left on the old
+  one, the next read's pages lack it: a person who left is never found gone,
+  and one past the page's cut is retired at 75 days.
 - A shown person missing from the answer is **gone only on evidence**: the
   page they were listed on (`source_url`, or the URL it redirected from) was
   read this time and their name is not past the point the page was cut, or no
@@ -335,10 +382,13 @@ longer board or technical-page title (else the longer), the longer bio wins.
   no team read is `held` only for a change it saw itself (75-day-unseen people,
   or people read from a dropped release), so a pending name can never keep a
   company on a 2-day loop. A confirming call on text already answered (the
-  page unchanged) that fails, or names nobody, never replaces that answer: it
-  is tried once more on the failure backoff, then the change is dropped and
-  the cards are confirmed as they are (the same text would only fail again,
-  a billed call per visit).
+  page unchanged) never replaces that answer. One the text defeats (cut off,
+  declined, unreadable: `deterministic`) or that names nobody is tried once
+  more on the failure backoff, then the change is dropped and the cards are
+  confirmed as they are (the same text would only fail again, a billed call
+  per visit). An API failure (overloaded, rate limited, a rotated key, a
+  retired model id, a stall) is not the text's: it backs off like any failure
+  and the change waits.
 - An unchanged read (`mark_seen`) confirms only the people whose page it read,
   never one whose leaving is pending. Someone whose page is no longer read
   ages, and is retired at `STALE_DAYS` (the last answer for that unchanged
@@ -436,9 +486,9 @@ the EDT run two nights later).
 
 | Outcome                                                        | Next visit                                                     |
 | -------------------------------------------------------------- | -------------------------------------------------------------- |
-| team read, or unchanged                                        | 30 days + 0-6 days jitter                                      |
+| team read, or unchanged                                        | 30 days + 0-6 days jitter (2 days after a small team was read without bios) |
 | a change to confirm (`held`)                                   | 2 days                                                         |
-| a known page did not load (`partial`)                          | 1 day, also when none did; then the next read takes what loads |
+| a known page or a labelled team link did not load (`partial`)  | 1 day, also when none did; then the next read takes what loads |
 | nobody read, people shown, first time                          | 2 days; then 30 (free while unchanged)                         |
 | no team page / nobody, nobody shown                            | 30 days                                                        |
 | unreachable / API error / repeatable fail / a read that raised | 1, 3, 7, 14, 30 days (a raise: `failed`, or `partial` stays)   |
@@ -449,9 +499,10 @@ companies the profile shows). The nightly run starts no company within 7
 minutes of its 5,280 s soft limit, and no page load or Claude call within 5:
 crawl4ai catches `Exception`, so a limit that lands inside a page load is
 swallowed. A Claude attempt is given only the time left before 20 s short of
-the soft limit (up to 360 s), and none starts with under 60 s, so a billed
-answer is never lost to the limit. A read cut short either way writes
-nothing (`deferred`) and stays due. Before each company the run waits for
+the soft limit (up to 360 s), and none starts with under 60 s, so an
+attempt that cannot finish in its window is not started. A read cut short
+either way writes nothing (`deferred`) and stays due, except
+`read_without_bios` after a cut-off, which is saved on its own. Before each company the run waits for
 memory/load headroom (`core/resource_guard.py`); what it leaves stays due.
 A read that raises, from any caller, is recorded inside `refresh_company`
 like any failure, with its memo and pending change put back as stored.
@@ -552,9 +603,10 @@ The company detail payload carries `has_management` (and
 `has_financial_filings`); false hides the tab. The panel shows Management,
 Board of Directors (every director, whatever their group; the board chair
 first: `frontend/lib/boardChair.ts`, whose rules are in its header and whose
-3,500 generated and 60 hand-written titles are in
-`frontend/tests/unit/boardChair.test.mjs`, run by `npm run test:unit`;
-directors with a card elsewhere are compact), Technical team and Advisors. The
+3,780 distinct generated titles and 75 hand-written ones are in
+`frontend/tests/unit/boardChair.test.mjs`, run by `npm run test:unit`, which
+transpiles the module with the typescript package (no Node flag, any Node 18
+or newer); directors with a card elsewhere are compact), Technical team and Advisors. The
 tab bar is one Tab stop. Left/Right/Home/End move between tabs (not with
 Alt, Cmd, Ctrl or Shift, so the browser's back and forward still work), and
 Enter or Space opens one. Both panels fetch through

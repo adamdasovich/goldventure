@@ -59,6 +59,15 @@ class BalanceSheetRowTests(SimpleTestCase):
         row = '| Cash and cash equivalents |     14 | 984,285 | 1,925,396 |'
         self.assertEqual(_first_number(cells(row)), 984285.0)
 
+    def test_note_then_a_current_amount_under_100_in_thousands(self):
+        # A statement in thousands whose cash fell below 100: the middle figure is
+        # the current period, not the first one that is not note-shaped.
+        for row, current in (('| Cash and cash equivalents | 4 | 56 | 1,234 |', 56.0),
+                             ('| Total current liabilities | 7 | 78 | 215 |', 78.0),
+                             ('| Cash | 12 | 99 | 1,234 |', 99.0),
+                             ('| Cash | 5 | 56,390 | 31,702 |', 56390.0)):
+            self.assertEqual(_first_number(cells(row)), current, row)
+
     def test_empty_note_column(self):
         # 1911 Gold, interim 2026-06-30. Figures are in thousands; the scale
         # is applied by the caller, not here.

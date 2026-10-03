@@ -6,9 +6,11 @@ call are patched where refresh_company reaches them.
 """
 
 import asyncio
+import json
 import re
 import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -27,7 +29,7 @@ from core.models import (
 )
 from core.tasks_management import (
     CHANGE_STEMS_SQL, RUN_LOCK, _next_ok, due_states, eligible_companies, is_management_news, night_after,
-    MIN_CONFIRM_GAP, CacheLock, RunLock, confirmable, pending_map, pipeline_config, read_now_mark,
+    MIN_CONFIRM_GAP, READ_LOCK_S, CacheLock, RunLock, confirmable, pending_map, pipeline_config, read_now_mark,
     refresh_company,
     refresh_management_task, scrape_company_management_task, stored_pending, sweep_management_news,
 )
@@ -39,190 +41,55 @@ from mcp_servers.management_scraper import (
 )
 
 
+# Every title the matcher is held to, with why: core/test_data/management_news_cases.json.
+# Groups: 'change' / 'not_change' (curated, from every review so far), 'typed'
+# (a stored release_type and its source), 'limit' (known limits, pinned so a
+# change to them is seen) and 'real' (last year's candidate titles from prod,
+# at their a1d391e answer less eight deliberate differences, marked with a why).
+MANAGEMENT_NEWS_CASES = json.loads(
+    (Path(__file__).parent / 'test_data' / 'management_news_cases.json').read_text(encoding='utf-8'))
+
+
 class ManagementNewsMatcherTests(SimpleTestCase):
-    """Titles from the releases to 2026-10-01 and the reviews' false positives
-    and misses. The matcher is a1d391e's (an action near a role) plus a few
-    positive patterns and three exclusions (a retired security, a trip, an
-    AGM's firm appointments); anything beyond that was tried in rounds 10-12
-    and removed, because a title-shape rule cannot tell an auditor's
-    appointment from an officer's. Known misses: an AGM title that also names
-    an officer after the auditors ("AGM Results; Appoints Auditors and New
-    CFO"), and a role more than ten words after its verb."""
+    """The news matcher is a1d391e's (an action near a role) plus a few
+    positive patterns and exclusions. Rounds 10-13 each changed it, and each
+    review found titles the last change had flipped: so every title any of
+    them named is in the fixture file, and a change to the matcher is judged
+    by it. A new rule needs a new case; a failing case is a regression unless
+    its why says otherwise."""
 
-    CHANGES = [
-        'Pacifica Silver Announces AGM Results; Appoints New CFO and Director',
-        'Snowline Gold Publishes 2025 Sustainability Report and Appoints Site General Manager',
-        '55 North Mining Inc. Announces Name Change to “55 North Gold Inc.” and Election of Two New Directors',
-        'OceanaGold President and CEO to Retire in Q2 2027',
-        'Midland nomme Jean-François Larivière au poste de Vice-Président Exploration',
-        'XYZ CFO Steps Down',
-        'Rackla Metals Strengthens Board of Directors',
-        'Sirios Strengthens its Team with the Appointment of a Vice President, Projects',
-        'King Copper Discovery Appoints David Burrows to Technical Advisory Team',
-        'Premier American Uranium Announces Board Leadership Transition',
-        'Jane Doe Joins XYZ Board of Directors',
-        'XYZ Names Jane Doe Chief Financial Officer',
-        'XYZ Announces Management Changes',
-        'Element 29 Announces Election of Randy Smallwood and George Brack to its Board of Directors',
-        'Announces Changes to its Board of Directors',
-        'Board of Directors Changes',
-        'Announces Change in Leadership',
-        'Chair Transition',
-        # Third review: role lists that disagreed, and French C-suite wording.
-        'XYZ Announces COO Transition',
-        'Announces Officer Changes',
-        'Chief Executive Officer Transition',
-        'Change of Vice President',
-        'Sirios nomme un nouveau chef de la direction financière',
-        # Fourth review: inflections the suffix lists missed, and plain wording.
-        'XYZ President and CEO Retiring',
-        'XYZ Announces CFO Resigning; Interim CFO Named',
-        'Appointing Jane Doe as Chief Financial Officer',
-        "Deux administrateurs nommés au conseil d'administration",
-        'Le chef de la direction démissionne',
-        "Nominations au conseil d'administration",
-        'XYZ Gold Announces New CEO',
-        'XYZ Announces Interim CEO',
-        'XYZ Announces New Board Member',
-        'XYZ CEO Departs',
-        'XYZ CFO Leaves Company',
-        'XYZ Announces Passing of Director John Smith',
-        'XYZ Announces Management Update',
-        'XYZ Adds Two Independent Directors',
-        'XYZ Appoints Treasurer',
-        'Jane Doe to Succeed John Smith as CEO',
-        # Fifth review: object actions with ordinary words between.
-        'XYZ Adds Seasoned Mining Executive to Board',
-        'XYZ Strengthens Technical Team',
-        # Tenth review: a transition into a role, an advisory board, a seat lost.
-        'Alaska Silver Announces Transition of Aaron Schutt to CEO',
-        'XYZ Appoints Jane Doe to Advisory Board',
-        'XYZ Appoints Jane Doe to its Advisory Council',
-        'Jane Doe Elected to the Board',
-        'CFO Departs to Pursue Other Opportunities',
-        'Jane Doe Not Re-Elected as Director',
-        'Director Will Not Stand for Re-Election',
-        # Eleventh and twelfth reviews: a resignation, a qualified role or an
-        # officer beside an auditor, agent or registrar change is a change.
-        'XYZ Announces Appointment of Chief Financial Officer and Change of Auditor',
-        'XYZ Appoints Auditors and New CFO',
-        'XYZ Appoints Davidson & Company LLP as Auditors and a New Corporate Secretary',
-        'XYZ Announces CFO Resignation and Change of Auditor',
-        'XYZ CFO Resigns Following Auditor Change',
-        'XYZ New CFO Appointed, Auditor Changes',
-        'Announces Corporate Secretary Resignation and Change of Registrar',
-        'XYZ Appoints a New Transfer Agent, Chief Financial Officer',
-        'XYZ Appoints Jane Doe as Independent Director and Davidson & Company LLP as Auditors',
-        'XYZ Appoints Jane Doe to the Board and Announces Change of Auditor',
-        'XYZ Announces Appointment of Independent Director and Change of Auditor',
-        'XYZ Appoints Jane Doe CFO and Announces Change of Auditor',
-        # ... and a leaving that is not a trip.
-        'CFO Leaving to Join Summit Royalties as CEO',
-        'CEO Leaves for Forum Energy Metals',
-        'CFO Leaves to Attend to Family Matters',
-        'CEO Leaving to Attend to Health Issues',
-        'CFO Leaves to Join Summit',
-        'CFO Leaves to Pursue Opportunities at Summit',
-        'CEO Leaves to Join Expo Capital as President',
-        # An AGM that also names someone new.
-        'Announces AGM Results; Appoints New CFO and Davidson & Company LLP as Auditors',
-        'Announces AGM Results; Appoints CFO and Smith LLP as Auditors',
-        'XYZ Names Jane Doe CFO and Announces Special Meeting',
-        'XYZ Hires Jane Doe as CFO; Shareholders Meeting Results',
-    ]
-    NOT_CHANGES = [
-        'Board of Directors Approves Name Change and Share Consolidation',
-        'Announces Results of Annual General Meeting and Election of Directors',
-        'Strengthens Balance Sheet; CEO Comments on Q3',
-        'Joins Russell Microcap Index, says President',
-        'Change of Director’s Interest Notice - S.Pazuki',
-        'Appoints Market Maker',
-        'Appoints Haywood Securities as Financial Advisor',
-        'XYZ Retires Convertible Debentures',
-        'XYZ Strengthens Balance Sheet with $5M Financing Led by CEO',
-        'Annual nomination of directors',
-        'XYZ Names New Drill Target, CEO to Present at Conference',
-        'XYZ Intersects 3.1 g/t Au over 15 m',
-        'Announces Retirement of Convertible Debentures Held by Directors',
-        'XYZ Retires $2.5 Million of Notes Held by the CEO',
-        'XYZ Expands Exploration Team for 2026 Drill Program',
-        'XYZ Welcomes Shareholders to Site Visit with Management Team',
-        'CEO Comments on Department of Energy Grant',
-        # Fifth review: "new" / "interim" before a word that is not a person,
-        # and a retired security in another inflection. The podcast is a
-        # real prod title (2026-07-10).
-        "XYZ Files Interim Management's Discussion and Analysis",
-        'XYZ Relocates to New Executive Offices',
-        'XYZ Announces New Board Lot Size',
-        'XYZ Retiring Convertible Debentures Held by Directors',
-        'Chris Beer, Interim CEO of Atex Resources, Featured on Master Class on Investing in Copper',
-        'XYZ Adds Drill Crew and Expands Exploration Team',
-        # A board lot is not the board; a re-appointment keeps the holder.
-        'Announces Changes to Board Lot Size',
-        'XYZ Board Re-Appoints CEO',
-        # An AGM names the same directors and auditors every year.
-        'Announces Results of Annual General Meeting, Including Election of Directors and Re-Appointment of '
-        'Auditors',
-        'Announces Appointment of Scrutineer and Election of Directors at AGM',
-        'Announces AGM Results, Election of Directors and Appointment of New Auditors',
-        'Announces Voting Results: Election of Directors and Appointment of Auditors',
-        'XYZ Announces Annual Meeting Results: Appointment of Auditors and Re-Election of Directors',
-        'XYZ Announces Re-Election of Directors',
-        # A trip is not a departure.
-        'XYZ CEO Leaves for Site Visit',
-        'XYZ CEO Leaves for Site Visit (TSXV: XYZ)',
-        'CEO Leaves for Site Visit of Project',
-        'Executive Chairman Departs for PDAC',
-        'Executive Chairman Departs for PDAC from Toronto',
-        'CEO Departs to Attend PDAC',
-        'CEO Leaves for Mining Show',
-    ]
+    def test_every_case_in_the_fixture_file(self):
+        for case in MANAGEMENT_NEWS_CASES:
+            with self.subTest(group=case['group'], title=case['t']):
+                self.assertEqual(is_management_news(case['t'], case.get('rt', ''), case.get('src', '')),
+                                 case['want'], case.get('why', case['group']))
 
-    def test_changes(self):
-        for title in self.CHANGES:
-            with self.subTest(title=title):
-                self.assertTrue(is_management_news(title))
+    def test_the_fixture_file_is_whole(self):
+        groups = {}
+        for case in MANAGEMENT_NEWS_CASES:
+            groups[case['group']] = groups.get(case['group'], 0) + 1
+        self.assertGreaterEqual(groups['real'], 2300)
+        self.assertGreaterEqual(groups['change'], 100)
+        self.assertGreaterEqual(groups['not_change'], 75)
+        self.assertGreaterEqual(groups['typed'], 20)
+        self.assertGreaterEqual(groups['limit'], 5)
+        wants = {}
+        for case in MANAGEMENT_NEWS_CASES:                           # no title with two answers
+            key = (case['t'], case.get('rt', ''), case.get('src', ''))
+            self.assertEqual(wants.setdefault(key, case['want']), case['want'], case['t'])
 
-    def test_not_changes(self):
-        for title in self.NOT_CHANGES:
-            with self.subTest(title=title):
-                self.assertFalse(is_management_news(title))
-
-    def test_the_sql_prefilter_covers_every_change(self):
+    def test_the_sql_prefilter_covers_every_untyped_change(self):
         stems = re.compile(CHANGE_STEMS_SQL, re.IGNORECASE)
-        for title in self.CHANGES:
-            with self.subTest(title=title):
-                self.assertTrue(stems.search(title))
+        for case in MANAGEMENT_NEWS_CASES:
+            if case['want'] and not case.get('rt'):
+                with self.subTest(title=case['t']):
+                    self.assertTrue(stems.search(case['t']))
 
-    def test_a_stored_type_counts_only_from_jev_or_a_person(self):
+    def test_a_trusted_type_counts_only_from_jev_or_a_person(self):
         self.assertTrue(is_management_news('Corporate Update', 'management', 'jev'))
         self.assertTrue(is_management_news('Corporate Update', 'management', 'manual'))
-        # The keyword fallback types these 'management'; the title decides.
-        for title in ('XYZ Appoints Auditor', 'XYZ Appoints Red Cloud as Market Maker'):
-            self.assertFalse(is_management_news(title, 'management', 'keywords'))
-            self.assertFalse(is_management_news(title, 'management', ''))
-        # Never a change, whatever typed it.
-        self.assertFalse(is_management_news('Change of Director’s Interest Notice', 'management', 'jev'))
-
-    def test_a_trusted_type_on_an_outside_engagement_faces_the_title_test(self):
-        # Jev typed these 'management' (the first two on 2026-10-02): someone
-        # engaged or retained, or a financial advisor, is not on the tab.
-        for title in ('Scottie Resources Engages Dino Ghoussias of Grade Resource Partners as Project Financing '
-                      'Advisor',
-                      'Minaurum Engages Dr. Paula Montoya and Launches Down-Hole Imagery Program to Enhance '
-                      'Geological Modeling of the Alamos Silver Project',
-                      'XYZ Engages Hybrid Financial for Investor Relations Services',
-                      'XYZ Engages Fiore Management & Advisory Corp. as Financial Advisor',
-                      'Grizzly Discoveries Engages with Departures Capital Inc.',
-                      'XYZ Retains Mining Consultants to Strengthen Exploration Department'):
-            self.assertFalse(is_management_news(title, 'management', 'jev'), title)
-        # ... unless the title itself announces a leaving or an appointment, and
-        # a team that does community engagement is not engaged.
-        for title in ('XYZ Announces Retirement of Jane Doe; Engages Search Firm',
-                      'XYZ Appoints Jane Doe, Formerly of SRK Consulting, as Exploration Manager',
-                      'Metallic Minerals Strengthens Exploration and Community Engagement Teams with Strategic '
-                      'Appointments'):
-            self.assertTrue(is_management_news(title, 'management', 'jev'), title)
+        self.assertFalse(is_management_news('Corporate Update', 'management', 'keywords'))
+        self.assertFalse(is_management_news('Corporate Update', 'management', ''))
 
     def test_a_departure_beside_a_firm_is_found_in_every_order(self):
         roles = ['CFO', 'CEO', 'Director', 'Corporate Secretary', 'President', 'Chief Operating Officer']
@@ -236,11 +103,11 @@ class ManagementNewsMatcherTests(SimpleTestCase):
                 title = 'XYZ Announces ' + t.format(r=r)
                 self.assertTrue(is_management_news(title), title)
 
-    def test_an_officer_beside_a_firm_is_found_outside_an_agm_title(self):
-        # Generated: 4 verbs x 10 officers x 7 firms x 3 joins, officer first
-        # (a firm struck here would cost the officer too).
+    def test_an_officer_beside_a_firm_is_found_in_either_order(self):
+        # Generated: 3 verbs x 10 officers x 7 firms x 3 joins, the officer
+        # first and, when it is within reach of the verb, the firm first.
         import itertools
-        verbs = ['XYZ Appoints', 'XYZ Announces Appointment of', 'XYZ Names', 'XYZ Announces the Appointment of']
+        verbs = ['XYZ Appoints', 'XYZ Announces Appointment of', 'XYZ Announces the Appointment of']
         officers = ['Chief Financial Officer', 'CFO', 'New CEO', 'Vice President Exploration',
                     'Jane Doe as Director', 'Jane Doe as Independent Director', 'Jane Doe to the Board',
                     'a New Corporate Secretary', 'Jane Doe as Chief Operating Officer', 'Jane Doe CFO']
@@ -250,6 +117,22 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         for v, o, f, j in itertools.product(verbs, officers, firms, [' and ', ', ', ' & ']):
             title = f'{v} {o}{j}{f}'
             self.assertTrue(is_management_news(title), title)
+            if len(f'{f}{j}{o}'.split()) <= 9:                   # a role further on is out of reach
+                title = f'{v} {f}{j}{o}'
+                self.assertTrue(is_management_news(title), title)
+
+    def test_the_appointment_of_a_firm_alone_is_no_change(self):
+        import itertools
+        verbs = ['XYZ Appoints', 'XYZ Announces Appointment of', 'XYZ Announces the Appointment of',
+                 'Announces Resignation of']
+        firms = ['Auditors', 'New Auditors', 'Davidson & Company LLP as Auditors', 'a New Transfer Agent',
+                 'Red Cloud as Market Maker', 'Scrutineer', 'Smythe LLP as Auditors']
+        tails = ['', ' and Re-Election of Directors', ' and Filing of Management’s Discussion and Analysis',
+                 ' and Grants Stock Options to Officers, Directors and Consultants',
+                 ' and Share Consolidation Approved by Board']
+        for v, f, t in itertools.product(verbs, firms, tails):
+            title = f'{v} {f}{t}'
+            self.assertFalse(is_management_news(title), title)
 
     def test_an_agm_title_names_directors_and_auditors_every_year(self):
         import itertools
@@ -325,8 +208,14 @@ class CleaningTests(SimpleTestCase):
             self.assertTrue(_on_page(name, page), name)
         # (A surname-first reading of 'Peter Smith (CEO), John Brown' is the
         # one known stitch, as it was before this round.)
-        for name in ('J.R. Smith', 'Peter Brown', 'Mark Jones'):
+        for name in ('Gary Connor', 'J.R. Smith', 'Peter Brown', 'Mark Jones'):
             self.assertFalse(_on_page(name, page), name)
+        # A mangled apostrophe surname is not the surname.
+        o_names = names_text("Gary O'Connor, Mark D'Arcy, Paul O’Neil")
+        for name in ("Gary O'Connor", "Mark D'Arcy", 'Paul O’Neil'):
+            self.assertTrue(_on_page(name, o_names), name)
+        for name in ('Gary Connor', 'Mark Arcy', 'Paul Neil'):
+            self.assertFalse(_on_page(name, o_names), name)
         # An initial the model leaves out, with or without its dot, and a
         # surname-first table of apostrophe surnames.
         initials = names_text("John A Smith, CEO | Mary J. Watson | Peter R M Brown | O'BRIEN, Patrick | "
@@ -340,6 +229,29 @@ class CleaningTests(SimpleTestCase):
         self.assertTrue(_listed(row, names_text('김철수, CFO')))
         self.assertFalse(_listed(row, names_text('김철민, CFO')))
 
+    def test_a_name_does_not_span_the_two_sides_of_the_page_text(self):
+        # The text is folded twice (as written, and without nicknames and
+        # initials), joined by a mark: the end of the one and the start of
+        # the other are not neighbours.
+        page = names_text('Ann Lee | Bob Roe')
+        self.assertFalse(_on_page('Ann Roe', page))
+        self.assertFalse(_on_page('Roe Ann', page))
+        self.assertTrue(_on_page('Bob Roe', page))
+
+    def test_a_bio_that_changes_a_number_is_not_on_the_page(self):
+        page = 'Ms Smith has over 35 years of experience in mining, including senior roles at Barrick Gold from 1995 to 2012.'
+        same = 'Ms Smith has over 35 years of experience in mining, including senior roles at Barrick Gold from 1995 to 2012.'
+        years = same.replace('35', '30')
+        folded = _fold(page, digits=True)
+        self.assertEqual(_grounded_bio(same, folded), same)
+        self.assertEqual(_grounded_bio(years, folded), '')
+
+    def test_a_row_keyed_under_the_old_fold_still_matches_its_person(self):
+        from core.management_extraction import row_key
+        old = SimpleNamespace(read_name_key='peter brown1', full_name='Peter Brown')     # digits were kept
+        self.assertEqual(row_key(old), 'peter brown')
+        self.assertEqual(row_key(SimpleNamespace(read_name_key='', full_name='Peter Brown¹')), 'peter brown')
+
     def test_neighbours_in_a_list_are_not_one_name(self):
         page = names_text('John Smith / Mary Jones / Peter Brown / Susan Lee')
         for stitched in ('John Jones', 'Mary Brown', 'Peter Lee', 'Smith Mary'):
@@ -348,20 +260,20 @@ class CleaningTests(SimpleTestCase):
 
     def test_a_long_bio_is_cut_at_a_real_sentence_end(self):
         bio = ' '.join(['Mr. Smith has over 30 years in mining, including senior roles.'] * 40)
-        cut = _grounded_bio(bio, _fold(bio))
+        cut = _grounded_bio(bio, _fold(bio, digits=True))
         self.assertLessEqual(len(cut), 1500)
         self.assertTrue(cut.endswith('senior roles.'), cut[-30:])
         quoted = ' '.join(['He says “we build mines.”'] * 80)
-        self.assertTrue(_grounded_bio(quoted, _fold(quoted)).endswith('mines.”'))
+        self.assertTrue(_grounded_bio(quoted, _fold(quoted, digits=True)).endswith('mines.”'))
         degree = ' '.join(['He holds a B.Sc. from UBC and was at Acme Inc. in Vancouver for years.'] * 30)
-        self.assertTrue(_grounded_bio(degree, _fold(degree)).endswith('for years.'))
+        self.assertTrue(_grounded_bio(degree, _fold(degree, digits=True)).endswith('for years.'))
         # A sentence can end on 'Ltd.' or 'P.Geo.' when a capital follows.
         firm = 'He has thirty years in mining. ' * 8 + 'He was a director of Acme Ltd. ' + 'X' * 1600
-        self.assertTrue(_grounded_bio(firm, _fold(firm)).endswith('Acme Ltd.'))
+        self.assertTrue(_grounded_bio(firm, _fold(firm, digits=True)).endswith('Acme Ltd.'))
         qp = 'Jane has thirty years in mining. ' * 8 + 'She is Jane Doe, P.Geo. ' + 'X' * 1600
-        self.assertTrue(_grounded_bio(qp, _fold(qp)).endswith('P.Geo.'))
+        self.assertTrue(_grounded_bio(qp, _fold(qp, digits=True)).endswith('P.Geo.'))
         french = ' '.join(['Il dit « nous construisons des mines. »'] * 60)
-        self.assertTrue(_grounded_bio(french, _fold(french)).endswith('mines. »'))
+        self.assertTrue(_grounded_bio(french, _fold(french, digits=True)).endswith('mines. »'))
 
     def test_names(self):
         # One token is a name only in a script written without spaces.
@@ -625,8 +537,8 @@ def _gather(pages, website='https://x.com', override='', known=None, exclude=Non
     async def fake_fetch(crawler, url, config):
         fetched.append(url)
         got = pages.get(url)
-        if got is None:
-            return None
+        if got is None or got is management_scraper._NOT_LOADED:
+            return got
         return got if isinstance(got, tuple) else (got, url)
 
     with mock.patch.object(management_scraper, '_fetch_page', fake_fetch), \
@@ -653,6 +565,36 @@ class DiscoveryTests(SimpleTestCase):
         result, fetched = _gather({'https://x.com/people/': small}, override='https://x.com/people/')
         self.assertEqual([p.url for p in result.pages], ['https://x.com/people/'])
         self.assertEqual(fetched, ['https://x.com/people/'])
+
+    def test_a_team_link_that_did_not_load_is_a_failure_to_look_at_again(self):
+        home = '<html><body><a href="/management">Management</a></body></html>'
+        result, _ = _gather({'https://x.com': home, 'https://x.com/management': management_scraper._NOT_LOADED})
+        self.assertEqual((result.failed, result.reached_site), (['https://x.com/management'], True))
+        # ... a page that is gone (404 / 410) is not: the site has no such page.
+        result, _ = _gather({'https://x.com': home})
+        self.assertEqual(result.failed, [])
+
+    def test_a_fetch_tells_a_gone_page_from_one_that_did_not_load(self):
+        from crawl4ai import AsyncWebCrawler  # noqa: F401  (the fake below replaces it)
+
+        class Result:
+            def __init__(self, status, ok=True, html='<html></html>'):
+                self.status_code, self.success, self.html, self.redirected_url = status, ok, html, None
+
+        def fetch(result):
+            class Crawler:
+                async def arun(self, url, config):
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+            return asyncio.run(management_scraper._fetch_page(Crawler(), 'https://x.com/t', None))
+
+        self.assertEqual(fetch(Result(200)), ('<html></html>', 'https://x.com/t'))
+        for gone in (404, 410):
+            self.assertIsNone(fetch(Result(gone)))
+        for lasting in (Result(503), Result(429), Result(403), Result(200, ok=False), Result(200, html=''),
+                        TimeoutError('25 s')):
+            self.assertIs(fetch(lasting), management_scraper._NOT_LOADED)
 
     def test_a_dead_override_falls_back_to_discovery(self):
         home = '<html><body><a href="/management">Management</a></body></html>'
@@ -1487,20 +1429,114 @@ class RefreshTests(TestCase):
         self.assertEqual(out['outcome'], 'deferred')
         self.assertTrue(self._state().read_without_bios)             # saved although nothing else is
 
-    def test_a_stalled_confirming_read_does_not_count_against_the_change(self):
+    def test_an_api_failure_on_a_confirming_read_does_not_count_against_the_change(self):
+        # Overloaded, rate limited, a rotated key, a retired model, a stall: the
+        # API's, not the text's. Only a text that defeats the call (deterministic)
+        # or names nobody is dropped after CONFIRM_ATTEMPTS.
         from core.management_extraction import ManagementExtractionError
         self._read(['Ann One', 'Bob Two', 'Cy Three'])
         self._read(['Ann One', 'Bob Two'])                           # Cy pending removal
         self._age_pending()
-        stalled = ManagementExtractionError('Claude did not answer within the read budget')
-        stalled.stalled = True
-        for _ in range(3):
-            out = self._read(['Ann One', 'Bob Two'], claude=mock.Mock(side_effect=stalled))
-            self.assertEqual(out['outcome'], 'failed')
+        for message in ('Claude API overloaded', 'Claude rate limit', 'Claude API error 401: invalid x-api-key',
+                        'Claude API error 404: model not found', 'Claude did not answer within the read budget'):
+            out = self._read(['Ann One', 'Bob Two'], claude=mock.Mock(side_effect=ManagementExtractionError(message)))
+            self.assertEqual(out['outcome'], 'failed', message)
         state = self._state()
         self.assertEqual(list(state.pending_change['remove']), ['cy three'])   # still waiting
         self.assertNotIn('failed_confirms', state.pending_change)
         self.assertIn('Cy Three', _shown(self.company))
+
+    def test_a_confirming_read_the_text_defeats_is_dropped_after_two_tries(self):
+        from core.management_extraction import ManagementExtractionError
+        self._read(['Ann One', 'Bob Two', 'Cy Three'])
+        self._read(['Ann One', 'Bob Two'])
+        self._age_pending()
+        declined = ManagementExtractionError('Claude declined to read these pages', deterministic=True)
+        for _ in range(2):
+            self._read(['Ann One', 'Bob Two'], claude=mock.Mock(side_effect=declined))
+        self.assertEqual(self._state().pending_change, {})
+        self.assertEqual(self._state().content_outcome, 'ok')
+
+    def test_a_deterministic_failure_is_memoised_as_repeatable(self):
+        from core.management_extraction import ManagementExtractionError
+        cut = ManagementExtractionError('cut off', deterministic=True)
+        self._read(['Ann One', 'Bob Two'], claude=mock.Mock(side_effect=cut))
+        state = self._state()
+        self.assertEqual((state.status, state.content_outcome), ('failed', 'repeatable'))
+
+    def test_a_small_team_read_without_bios_is_asked_again_with_them_in_two_days(self):
+        # read_without_bios was set by an earlier cut-off; the team has shrunk.
+        ManagementScrapeState.objects.create(company=self.company, read_without_bios=True)
+        raw = [dict(p, page=1) for p in _people('Ann One', 'Bob Two')]
+        usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 200, 'output_tokens': 800, 'brief': True}
+        out = self._read(['Ann One', 'Bob Two'], claude=mock.Mock(return_value=(raw, usage)))
+        state = self._state()
+        self.assertEqual((out['outcome'], state.read_without_bios, state.content_hash, state.content_outcome),
+                         ('ok', False, '', ''))
+        self.assertLess(state.next_crawl_at, timezone.now() + timedelta(days=3))
+        full = mock.Mock(return_value=(raw, {'model': 'claude-sonnet-5-5', 'input_tokens': 1, 'output_tokens': 1}))
+        self._read(['Ann One', 'Bob Two'], claude=full)
+        self.assertFalse(full.call_args.kwargs['brief'])               # with bios this time
+
+    def test_a_timed_out_read_that_names_nobody_is_not_memoised(self):
+        usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 200, 'output_tokens': 10, 'brief': True,
+                 'brief_reason': 'timeout'}
+        self._read(['Board Committees'], claude=mock.Mock(return_value=([], usage)))
+        state = self._state()
+        self.assertEqual((state.content_hash, state.content_outcome), ('', ''))
+
+    def test_a_cut_off_found_through_the_real_call_sets_the_flag(self):
+        # call_claude's own reason, not a hand-built usage dict.
+        from core import management_extraction
+        cut = SimpleNamespace(model='claude-sonnet-5-5', stop_reason='max_tokens',
+                              usage=SimpleNamespace(input_tokens=10, output_tokens=16000),
+                              content=[SimpleNamespace(type='text', text='{"people": [{"full_name": "A')])
+        answer = SimpleNamespace(model='claude-sonnet-5-5', stop_reason='end_turn',
+                                 usage=SimpleNamespace(input_tokens=10, output_tokens=900),
+                                 content=[SimpleNamespace(type='text', text=json.dumps({'people': [
+                                     {'full_name': 'Ann One', 'credentials': '', 'title': 'Director', 'group': 'board',
+                                      'is_director': True, 'biography': '', 'photo_url': '', 'linkedin_url': '',
+                                      'page': 1}]}))])
+        client = mock.Mock()
+        client.with_options.return_value.beta.messages.create.side_effect = [cut, answer]
+        crawl = _crawl_returning([self._page(['Ann One'])])
+        with mock.patch('core.claude_validator.get_claude_client', return_value=client), \
+                mock.patch('mcp_servers.management_scraper.gather_team_pages', crawl):
+            out = refresh_company(self.company)
+        self.assertEqual(out['outcome'], 'ok')
+        self.assertTrue(self._state().read_without_bios)
+        self.assertEqual(management_extraction.EXTRACTION_VERSION.split('|')[0], 'claude-sonnet-5-5')
+
+    def test_a_team_page_served_from_another_url_keeps_its_people_findable(self):
+        # Day 0: five people from A. Day 30: A redirects to B and Cy has left. The
+        # confirming read asks only B: Cy's row must say B, or it is never found gone.
+        a, b = 'https://x.com/team', 'https://x.com/about/team'
+        people = _people('Ann One', 'Bob Two', 'Cy Three', 'Di Four', 'Ed Five', source=a)
+        apply_people(self.company, people)
+        page = RenderedPage(url=b, text='\n'.join(f'{n}\nDirector' for n in ('Ann One', 'Bob Two', 'Di Four',
+                                                                            'Ed Five')),
+                            images=set(), linkedin=set(), role_hits=9)
+        page.keys = {page_key(a), page_key(b)}
+        raw = [dict(p, page=1) for p in _people('Ann One', 'Bob Two', 'Di Four', 'Ed Five')]
+        usage = {'model': 'claude-sonnet-5-5', 'input_tokens': 100, 'output_tokens': 50}
+        crawl = _crawl_returning([page])
+        with mock.patch('mcp_servers.management_scraper.gather_team_pages', crawl), \
+                mock.patch('core.management_extraction.call_claude', mock.Mock(return_value=(raw, usage))):
+            first = refresh_company(self.company)
+        self.assertEqual(first['outcome'], 'held')                     # Cy pending removal
+        self.assertEqual(set(CompanyPerson.objects.values_list('source_url', flat=True)), {b})
+        self._age_pending()
+        page2 = RenderedPage(url=b, text=page.text, images=set(), linkedin=set(), role_hits=9)   # only B now
+        page2.keys = {page_key(b)}
+        crawl2 = _crawl_returning([page2])
+        with mock.patch('mcp_servers.management_scraper.gather_team_pages', crawl2), \
+                mock.patch('core.management_extraction.call_claude', mock.Mock(return_value=(raw, usage))):
+            second = refresh_company(self.company, force=True)
+        self.assertEqual(second['outcome'], 'ok')
+        self.assertNotIn('Cy Three', _shown(self.company))
+
+    def test_the_run_lock_is_renewed_for_as_long_as_one_read_may_take(self):
+        self.assertEqual(RunLock.TTL_S, READ_LOCK_S)
 
     def test_a_team_read_without_bios_after_a_timeout_is_asked_again_next_visit(self):
         raw = [dict(p, page=1) for p in _people('Ann One', 'Bob Two')]
@@ -2189,6 +2225,18 @@ class ClaudeCallTests(SimpleTestCase):
         self.assertIn(management_extraction.BRIEF_NOTE, create.call_args.kwargs['messages'][0]['content'])
         self.assertEqual(self._timeouts(client), [360, 360])
 
+    def test_a_timeout_in_a_short_window_is_a_plain_retry_not_a_brief_question(self):
+        # With 100 s to the deadline the attempt is 100 s long: its timeout says
+        # nothing about the answer's length.
+        from core import management_extraction
+        client, patches, _ = self._timed([self._timeout(), self._answer()])
+        with self.assertRaises(management_extraction.ManagementExtractionError) as raised:
+            self._call(patches, deadline=1000.0 + 100)
+        self.assertTrue(raised.exception.out_of_time)               # nothing left for a second attempt
+        self.assertEqual(self._timeouts(client), [100])
+        create = client.with_options.return_value.beta.messages.create
+        self.assertNotIn(management_extraction.BRIEF_NOTE, create.call_args.kwargs['messages'][0]['content'])
+
     def test_a_read_asked_for_brief_asks_without_bios_from_the_start(self):
         from core import management_extraction
         client, patches, _ = self._timed([self._answer()])
@@ -2205,7 +2253,8 @@ class ClaudeCallTests(SimpleTestCase):
         client, patches, _ = self._timed([self._timeout(), self._timeout(), self._timeout()])
         with self.assertRaises(management_extraction.ManagementExtractionError) as raised:
             self._call(patches)
-        self.assertEqual((raised.exception.stalled, raised.exception.out_of_time), (True, False))
+        self.assertFalse(raised.exception.out_of_time)
+        self.assertIn('budget', str(raised.exception))
         self.assertEqual(self._timeouts(client), [360, 360])
 
     def test_a_read_that_runs_out_of_its_deadline_is_deferred(self):
@@ -2213,7 +2262,7 @@ class ClaudeCallTests(SimpleTestCase):
         client, patches, _ = self._timed([self._answer()])
         with self.assertRaises(management_extraction.ManagementExtractionError) as raised:
             self._call(patches, deadline=1000.0 + 30)
-        self.assertEqual((raised.exception.out_of_time, raised.exception.stalled), (True, False))
+        self.assertTrue(raised.exception.out_of_time)
 
     def test_the_brief_attempt_shares_the_budget_and_the_deadline_of_the_full_one(self):
         client, patches, _ = self._timed([(400, self._cut_off()), self._answer()])

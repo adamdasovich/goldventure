@@ -333,6 +333,12 @@ def _first_number(cells: list[str]) -> float | None:
         value = _to_float(m.group(1))
         figures.append((-value if cell.startswith('(') else value, False))
 
+    # A note column, the current period, the prior one: the middle figure,
+    # whatever it looks like. The first figure that is not note-shaped would
+    # be the prior period whenever the current amount is under 100 (a
+    # statement in thousands): '| Cash | 4 | 56 | 1,234 |' is 56, not 1,234.
+    if complete and len(figures) == 3 and figures[0][1]:
+        return figures[1][0]
     for value, is_note in figures:
         if not is_note:
             return value

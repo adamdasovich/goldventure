@@ -1,7 +1,24 @@
-// Run with `npm run test:unit` (node's own runner; the .ts is type-stripped).
+// Run with `npm run test:unit`. The module is TypeScript: it is transpiled here
+// with the typescript package already in devDependencies, so no Node flag is
+// needed and any Node >= 18 can run it (the server's is 20).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chairsTheBoard } from "../../lib/boardChair.ts";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const source = readFileSync(
+  new URL("../../lib/boardChair.ts", import.meta.url),
+  "utf8",
+);
+const js = ts.transpileModule(source, {
+  compilerOptions: {
+    module: ts.ModuleKind.ESNext,
+    target: ts.ScriptTarget.ES2022,
+  },
+}).outputText;
+const { chairsTheBoard } = await import(
+  `data:text/javascript;base64,${Buffer.from(js).toString("base64")}`
+);
 
 const T = true;
 const F = false;
@@ -66,12 +83,31 @@ const HAND = [
   ["Member of the Audit Committee, Executive Chairman", T],
   ["Member of the Audit Committee | Chairman of the Board", T],
   ["Founder, Vice-Chairman, Chair of the Board", T],
+  // joins other than "and"
+  ["Member of the Audit Committee & Chairman", T],
+  ["Director, Audit Committee & Chairman", T],
+  ["Chairman & Audit Committee Chair", T],
+  ["Chairman | Chair of the Audit Committee", T],
+  ["Chairman / Chair of the Audit Committee", T],
+  ["Chairman • Chair of the Audit Committee", T],
+  ["Chairman & Chair of the Audit Committee", T],
+  // the chair's own phrase ends at the next role or a spaced separator
+  ["Chairman | Director | Audit Committee Chair", T],
+  ["Chairman, Strategy and Chair of the Audit Committee", T],
+  ["Chair of the Board, Audit Committee Chair", T],
   // a committee chair written without "of" or a comma
   ["Chair Audit Committee", F],
   ["Chairman Compensation Committee", F],
   ["Chair — Audit Committee", F],
   ["Chair | Audit Committee", F],
   ["Chair / Audit Committee", F],
+  ["Audit Chair", F],
+  ["Compensation Chair", F],
+  // not the chair
+  ["Deputy Chairman", F],
+  ["Honorary Chairman", F],
+  ["Chairman Emeritus", F],
+  ["Emeritus Chairman", F],
   ["Présidente du conseil, administratrice et présidente du comité d’audit", T],
 ];
 
@@ -82,7 +118,8 @@ test("hand-written titles", () => {
 });
 
 // A generated grid: every head, committee and extra role, in each way a title
-// links, or does not link, them.
+// links, or does not link, them. Many templates ignore the extra role, so the
+// titles are counted distinct.
 const HEADS = [
   "Chair",
   "Chairman",
@@ -111,29 +148,34 @@ const EXTRAS = [
   "Independent Director",
   "Lead Director",
 ];
+const JOINS = [" and ", " & ", " | ", " / ", " • ", ", "];
 
 test("generated grid", () => {
-  let n = 0;
+  const grid = new Map();
   for (const h of HEADS)
     for (const c of COMMITTEES)
       for (const e of EXTRAS) {
         const pre = e ? `${e}, ` : "";
-        const grid = [
-          [`${pre}${h} of the ${c}`, F],
-          [`${pre}${h}, ${c}`, F],
-          [`${c} ${h}`, F],
-          [`${pre}${h} (${c})`, F],
-          [`${h} - ${c}`, F],
-          [`${h} and Member of the ${c}`, T],
-          [`${h} of the Board and Member of the ${c}`, T],
-          [`${h} and ${c} Member`, T],
-          [`${h}, Director and Member of the ${c}`, T],
-          [`Vice ${h} and Member of the ${c}`, F],
-        ];
-        for (const [title, want] of grid) {
-          n += 1;
-          assert.equal(chairsTheBoard(title), want, title);
+        const add = (title, want) => grid.set(title, want);
+        add(`${pre}${h} of the ${c}`, F);
+        add(`${pre}${h}, ${c}`, F);
+        add(`${c} ${h}`, F);
+        add(`${pre}${h} (${c})`, F);
+        add(`${h} - ${c}`, F);
+        add(`${h} and Member of the ${c}`, T);
+        add(`${h} of the Board and Member of the ${c}`, T);
+        add(`${h} and ${c} Member`, T);
+        add(`${h}, Director and Member of the ${c}`, T);
+        add(`Vice ${h} and Member of the ${c}`, F);
+        for (const j of JOINS) {
+          // the chair of the board and a seat, or a committee chair, either way round
+          add(`${h}${j}Chair of the ${c}`, T);
+          add(`Member of the ${c}${j}${h}`, T);
+          if (j !== ", ") add(`${e || "Director"}, ${c}${j}${h}`, T);
         }
       }
-  assert.equal(n, 3500);
+  for (const [title, want] of grid) {
+    assert.equal(chairsTheBoard(title), want, title);
+  }
+  assert.equal(grid.size, 3780, "distinct generated titles");
 });

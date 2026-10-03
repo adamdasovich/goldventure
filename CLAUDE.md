@@ -362,10 +362,13 @@ Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
   max_tokens (or a full-length attempt that timed out) is asked again
   without bios. Verified bios on record are kept; after a cut-off the
   company is read that way until its team shrinks (`read_without_bios`). A
-  read has a 720 s Claude budget. The news matcher is deliberately small
-  (an action near a role plus a few exclusions): do not add title-shape
-  rules for firms, advisers or elections, which three rounds showed flip
-  between right and wrong. The board-chair rule has a test:
+  read has a 720 s Claude budget. The news matcher (`is_management_news`)
+  is an action near a role plus a few exclusions, and rounds 10-13 each
+  flipped titles the last one had right: it is judged by
+  `core/test_data/management_news_cases.json` (2,568 titles with why, incl.
+  last year's real releases), so a matcher change must keep
+  `ManagementNewsMatcherTests` green and a title a review finds goes in the
+  file first. The board-chair rule has a test too:
   `cd frontend && npm run test:unit`.
 - Rows live in `CompanyPerson`. **Only `last_seen_at IS NOT NULL AND
 is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding

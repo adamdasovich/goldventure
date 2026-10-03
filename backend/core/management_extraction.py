@@ -50,7 +50,7 @@ EXTRACTION_MODEL = getattr(settings, 'MANAGEMENT_EXTRACTION_MODEL', 'claude-sonn
 # The page-text memo's salt (core.tasks_management): an answer stored under
 # another model or older rules is not reused for unchanged text. Change the
 # date when SYSTEM_PROMPT or clean_people changes what a page yields.
-EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-03'
+EXTRACTION_VERSION = f'{EXTRACTION_MODEL}|2026-10-03.2'
 # Server-side fallback: a classifier decline is retried on the model
 # Anthropic recommends for that category instead of failing the company.
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
@@ -147,9 +147,6 @@ class ManagementExtractionError(Exception):
         # The full answer was cut off at max_tokens before this one failed:
         # the team is too large to answer with bios (set by call_claude).
         self.cut_off = False
-        # The attempts spent the read's whole Claude budget, answered or not:
-        # a failure to back off from, not a deferral (set by _ask).
-        self.stalled = False
 
 
 # ---------------------------------------------------------------------------
@@ -276,9 +273,9 @@ def _ask(client, company_name: str, website: str, pages, budget: float, deadline
         if timeout < MIN_ATTEMPT_S:
             if deadline is not None and deadline - now < MIN_ATTEMPT_S:
                 raise ManagementExtractionError('out of time for a Claude call', out_of_time=True)
-            stalled = ManagementExtractionError('Claude did not answer within the read budget')
-            stalled.stalled = True
-            raise stalled
+            # The attempts spent the read's whole Claude budget: a failure
+            # to back off from, not a deferral to the next run.
+            raise ManagementExtractionError('Claude did not answer within the read budget')
         try:
             # The installed SDK predates output_config and fallbacks, so both
             # go through extra_body; the wire format is what the API documents.
@@ -368,14 +365,15 @@ def estimate_usage(pages) -> Dict:
 # checks
 # ---------------------------------------------------------------------------
 
-def _fold(text: str) -> str:
-    """Accents off, lowercase, every run of non-letters and digits one space,
-    digits out too: no name has one, and a footnote mark ('Smith¹', which
-    NFKD makes 'Smith1') must not glue to the name. Letters of any script
+def _fold(text: str, digits: bool = False) -> str:
+    """Accents off, lowercase, every run of non-letters one space. Digits
+    are out too unless `digits`: no name has one, and a footnote mark
+    ('Smith¹', which NFKD makes 'Smith1') must not glue to the name; a bio
+    keeps them ('over 35 years' is not 'over 30'). Letters of any script
     survive: a Chinese or Cyrillic name folds to itself, not to ''."""
     text = unicodedata.normalize('NFKD', text or '')
     text = ''.join(c for c in text if not unicodedata.combining(c))
-    return ' '.join(re.sub(r'[\W\d_]+', ' ', text.lower()).split())
+    return ' '.join(re.sub(r'[\W_]+' if digits else r'[\W\d_]+', ' ', text.lower()).split())
 
 
 def name_key(name: str) -> str:
@@ -514,8 +512,11 @@ _NICKNAME = re.compile(r"[(“«][^()“”«»\n]{1,25}[)”»]|\"[^\"\n]{1,25}
 
 def _plain(text: str) -> str:
     """Folded without nicknames and one-letter words (initials): 'John
-    (Jack) A. Smith' is 'john smith'."""
-    return ' '.join(w for w in _fold(_NICKNAME.sub(' ', text or '')).split() if len(w) > 1)
+    (Jack) A. Smith' is 'john smith'. An apostrophe inside a word is no
+    separator, so "Patrick O'Brien" is 'patrick obrien', not 'patrick brien'
+    ('Gary Connor' is not "Gary O'Connor")."""
+    text = re.sub(r"(?<=\w)['’](?=\w)", '', _NICKNAME.sub(' ', text or ''))
+    return ' '.join(w for w in _fold(text).split() if len(w) > 1)
 
 
 # Separators of a list of names, which no name spans ('John Smith | Mary
@@ -625,7 +626,7 @@ def _grounded_bio(bio: str, folded_pages: str) -> str:
     bio = re.sub(r'\s+', ' ', bio or '').strip()
     if len(bio) < 40:
         return ''
-    folded = _fold(bio)
+    folded = _fold(bio, digits=True)
     # The start must be on the page word for word; the model may stop early
     # or at a sentence end, so the whole thing need not be.
     probe = folded[:80]
@@ -664,7 +665,7 @@ def clean_people(raw_people: List[Dict], pages) -> Tuple[List[Dict], List[str]]:
     Keep what the pages support, merge duplicates. Returns (people, dropped),
     `dropped` naming what was refused and why, for the log.
     """
-    folded_pages = _fold('\n'.join(p.text for p in pages))
+    folded_pages = _fold('\n'.join(p.text for p in pages), digits=True)
     names = names_text('\n'.join(p.text for p in pages))
     images = set().union(*(p.images for p in pages)) if pages else set()
     linkedin = set().union(*(p.linkedin for p in pages)) if pages else set()
@@ -733,7 +734,7 @@ EMPTY_CHANGE = {'add': [], 'remove': []}
 def row_key(row) -> str:
     """The name a row is matched by: as the site last spelled it, so an
     admin's correction of full_name does not make the person new."""
-    return row.read_name_key or name_key(row.full_name)
+    return _fold(row.read_name_key) if row.read_name_key else name_key(row.full_name)
 
 
 def apply_people(company, people: List[Dict], seen_at=None, pages_read=None, pending=None,
