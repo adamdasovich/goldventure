@@ -768,6 +768,34 @@ class D7HoldLifecycleTests(_Fixture, TestCase):
         self.assertEqual((held.hunt_status, approved.hunt_status), ('awaiting_approval', 'approved'))
         self.assertEqual((run.stats['expired_holds'], run.stats['approved_queued']), (0, 0))
 
+    def test_D7_a_pick_the_hunt_sent_back_is_held_21_days_from_the_bounce(self):
+        held = self.held()
+        self.assertEqual(self.approve(held)[0].status_code, 200)
+        # The job for its URL has failed, so the nightly hunt sends the
+        # approval back and asks for a new decision.
+        DocumentProcessingJob.objects.create(url=_urls('acme.com')['report'], status='failed')
+        [outcome] = report_queue.queue_approved_picks()
+        self.assertTrue(outcome.reason)
+        held.refresh_from_db()
+        self.assertEqual(held.hunt_status, 'awaiting_approval')
+        bounced = report_queue.bounced_at(self.pick_of(held))
+        self.assertIsNotNone(bounced)
+
+        # The hold itself is 20 days old: by last_hunt_at alone it would be
+        # released in two days, with the new decision barely asked for.
+        NewsReportFlag.objects.filter(id=held.id).update(last_hunt_at=bounced - timedelta(days=20))
+        self.assertEqual(report_queue.expire_stale_holds(now=bounced + timedelta(days=2)), [])
+        self.assertEqual(report_queue.expire_stale_holds(now=bounced + timedelta(days=20, hours=23)), [])
+        held.refresh_from_db()
+        self.assertEqual(held.hunt_status, 'awaiting_approval')
+
+        released = report_queue.expire_stale_holds(now=bounced + timedelta(days=21, minutes=1))
+        self.assertEqual([(x.flag.id, x.days) for x in released], [(held.id, 41)])
+        held.refresh_from_db()
+        self.assertEqual(held.hunt_status, 'found')
+        self.assertIn(f'approved, sent back by the nightly hunt on {bounced.date()}, and no decision since',
+                      held.review_notes)
+
 
 # ---------------------------------------------------------------------------
 # M4 / B3: the backlog command
