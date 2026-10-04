@@ -505,10 +505,14 @@ class _FakeCrawler:
         return False
 
 
-def _gather(pages, website='https://x.com', override='', known=None, exclude=None):
+def _gather(pages, website='https://x.com', override='', known=None, exclude=None, plain=None):
     """Run gather_team_pages over a dict {url: html or (html, served url)};
-    returns (result, fetched)."""
+    returns (result, fetched). `plain`: {url: html} a plain HTTP request
+    answers with (nothing by default)."""
     fetched = []
+
+    def fake_plain(url):
+        return ((plain or {})[url], url) if url in (plain or {}) else None
 
     async def fake_fetch(crawler, url, config):
         fetched.append(url)
@@ -518,6 +522,7 @@ def _gather(pages, website='https://x.com', override='', known=None, exclude=Non
         return got if isinstance(got, tuple) else (got, url)
 
     with mock.patch.object(management_scraper, '_fetch_page', fake_fetch), \
+            mock.patch.object(management_scraper, '_fetch_plain', fake_plain), \
             mock.patch.object(management_scraper, 'is_safe_candidate_url', lambda url: True), \
             mock.patch.object(management_scraper, '_PER_PAGE_DELAY_S', 0), \
             mock.patch('crawl4ai.AsyncWebCrawler', _FakeCrawler):
@@ -563,6 +568,15 @@ class DiscoveryTests(SimpleTestCase):
         challenge = ('<html><body><h1>Just a moment...</h1><p>Checking your browser before accessing the site. '
                      'Please enable JavaScript and cookies to continue.</p></body></html>')
         result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge})
+        self.assertEqual(result.failed, ['https://x.com/management'])
+        # ... unless a plain request is answered with the page (Chesapeake
+        # Gold challenges the headless browser only): then it is read.
+        result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
+                            plain={'https://x.com/management': TEAM})
+        self.assertEqual((result.failed, [p.url for p in result.pages]), ([], ['https://x.com/management']))
+        # A plain request answered with a challenge too changes nothing.
+        result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
+                            plain={'https://x.com/management': challenge})
         self.assertEqual(result.failed, ['https://x.com/management'])
 
     def test_a_second_known_url_served_as_a_loaded_page_is_one_of_its_keys(self):

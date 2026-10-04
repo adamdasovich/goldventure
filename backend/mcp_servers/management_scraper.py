@@ -663,6 +663,54 @@ async def _fetch_page(crawler, url: str, config) -> Optional[Tuple[str, str]]:
     return result.html, served
 
 
+_PLAIN_HEADERS = {
+    'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+                   'Chrome/126.0 Safari/537.36'),
+    'Accept': 'text/html,application/xhtml+xml',
+}
+_PLAIN_TIMEOUT_S = 20
+_PLAIN_MAX_BYTES = 3_000_000
+_PLAIN_MAX_REDIRECTS = 5
+
+
+def _fetch_plain(url: str) -> Optional[Tuple[str, str]]:
+    """(html, served URL) from a plain HTTP request, or None. The second
+    route for a page the browser was served a bot challenge on: some hosts
+    challenge headless Chromium and answer an ordinary request (Chesapeake
+    Gold, 2026-10-04). Redirects are followed by hand so every hop passes
+    the SSRF gate. Never raises."""
+    import requests
+
+    current = url
+    try:
+        for _ in range(_PLAIN_MAX_REDIRECTS + 1):
+            if not is_safe_candidate_url(current):
+                return None
+            resp = requests.get(current, headers=_PLAIN_HEADERS, timeout=_PLAIN_TIMEOUT_S,
+                                allow_redirects=False, stream=True)
+            try:
+                location = resp.headers.get('Location')
+                if resp.is_redirect and location:
+                    current = urljoin(current, location)
+                    continue
+                if resp.status_code != 200:
+                    return None
+                chunks, size = [], 0
+                for chunk in resp.iter_content(65536):
+                    chunks.append(chunk)
+                    size += len(chunk)
+                    if size > _PLAIN_MAX_BYTES:
+                        break
+                # Decoded by BeautifulSoup: the charset comes from the
+                # document, not from requests' Latin-1 default.
+                return str(BeautifulSoup(b''.join(chunks), 'html.parser')), current
+            finally:
+                resp.close()
+    except Exception as e:
+        logger.debug(f"[MGMT] plain fetch failed {url}: {e}")
+    return None
+
+
 def _unusable(soup) -> str:
     """'challenge' for a bot challenge served with HTTP 200 (the page may load
     another night), 'not_found' for a soft 404 (it is gone), '' otherwise."""
@@ -779,6 +827,14 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             return visits[key]
         soup = parse_html(html)
         unusable = '' if soup is None else _unusable(soup)
+        if unusable == 'challenge':
+            plain = await asyncio.to_thread(_fetch_plain, url)
+            plain_soup = parse_html(plain[0]) if plain else None
+            if plain_soup is not None and not _unusable(plain_soup):
+                logger.info(f"[MGMT] browser challenged, plain request answered: {url}")
+                served = plain[1]
+                served_key = page_key(served)
+                soup, unusable = plain_soup, ''
         if soup is None or unusable:
             if unusable == 'challenge':
                 not_loaded.add(key)
