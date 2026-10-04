@@ -505,10 +505,11 @@ class _FakeCrawler:
         return False
 
 
-def _gather(pages, website='https://x.com', override='', known=None, exclude=None, plain=None):
+def _gather(pages, website='https://x.com', override='', known=None, exclude=None, plain=None, waited=None):
     """Run gather_team_pages over a dict {url: html or (html, served url)};
     returns (result, fetched). `plain`: {url: html} a plain HTTP request
-    answers with (nothing by default)."""
+    answers with (nothing by default). `waited`: {url: html} the browser is
+    served when it waits out a challenge (the same page again by default)."""
     fetched = []
 
     def fake_plain(url):
@@ -516,7 +517,8 @@ def _gather(pages, website='https://x.com', override='', known=None, exclude=Non
 
     async def fake_fetch(crawler, url, config):
         fetched.append(url)
-        got = pages.get(url)
+        patient = getattr(config, 'delay_before_return_html', 0) >= management_scraper._CHALLENGE_WAIT_S
+        got = (waited or {}).get(url, pages.get(url)) if patient else pages.get(url)
         if got is None or got is management_scraper._NOT_LOADED:
             return got
         return got if isinstance(got, tuple) else (got, url)
@@ -574,6 +576,21 @@ class DiscoveryTests(SimpleTestCase):
         result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
                             plain={'https://x.com/management': TEAM})
         self.assertEqual((result.failed, [p.url for p in result.pages]), ([], ['https://x.com/management']))
+        # The challenge's own script passes when the browser waits (SiteGround,
+        # the 'One moment, please...' loader): the page is read, no plain request.
+        result, fetched = _gather({'https://x.com': home, 'https://x.com/management': challenge},
+                                  waited={'https://x.com/management': TEAM})
+        self.assertEqual((result.failed, [p.url for p in result.pages]), ([], ['https://x.com/management']))
+        self.assertEqual(fetched[:3], ['https://x.com', 'https://x.com/management', 'https://x.com/management'])
+        # A challenge known by its title alone, and one wait per read: the
+        # second challenged page is not waited on again.
+        robot = '<html><head><title>Robot Challenge Screen</title></head><body><p>Verifying</p></body></html>'
+        self.assertEqual(management_scraper._unusable(parse_html(robot)), 'challenge')
+        two = '<html><body><a href="/management">Management</a><a href="/board">Board</a></body></html>'
+        result, fetched = _gather({'https://x.com': two, 'https://x.com/management': robot, 'https://x.com/board': robot})
+        self.assertEqual(fetched.count('https://x.com/management'), 2)
+        self.assertEqual(fetched.count('https://x.com/board'), 1)
+        self.assertEqual(result.failed, ['https://x.com/management', 'https://x.com/board'])
         # A plain request answered with a challenge too changes nothing.
         result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
                             plain={'https://x.com/management': challenge})

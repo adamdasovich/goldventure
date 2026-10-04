@@ -711,13 +711,27 @@ def _fetch_plain(url: str) -> Optional[Tuple[str, str]]:
     return None
 
 
+# The page a host serves while its bot check runs, by its own title:
+# SiteGround's sgcaptcha (HTTP 202, fourteen company sites on 2026-10-04) and
+# the 'One moment, please...' loader (Fury, Wealth, Electrum). The check is
+# script the browser passes by itself in a few seconds, so the page is asked
+# for again with a wait (_CHALLENGE_WAIT_S). Cloudflare's 'Just a moment...'
+# is listed so it is not read as a page; waiting does not pass it.
+_CHALLENGE_TITLE = re.compile(r'(?:robot challenge screen|one moment, please|just a moment)', re.IGNORECASE)
+_CHALLENGE_WAIT_S = 12.0
+
+
 def _unusable(soup) -> str:
     """'challenge' for a bot challenge served with HTTP 200 (the page may load
     another night), 'not_found' for a soft 404 (it is gone), '' otherwise."""
     from core.financing_extraction import looks_like_challenge, looks_like_not_found
     body = soup.body or soup
-    text = re.sub(r'\s+', ' ', body.get_text(' ', strip=True))[:2500]
+    full = re.sub(r'\s+', ' ', body.get_text(' ', strip=True))
+    text = full[:2500]
     if looks_like_challenge(text):
+        return 'challenge'
+    title = soup.title.get_text(' ', strip=True) if soup.title else ''
+    if _CHALLENGE_TITLE.match(title) and len(full) < 2000:
         return 'challenge'
     return 'not_found' if looks_like_not_found(text) else ''
 
@@ -754,6 +768,12 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
     from crawl4ai import CacheMode, CrawlerRunConfig
 
     crawler_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS)
+    # For a page that came back as a bot challenge: the same load, held open
+    # long enough for the challenge's own script to pass.
+    patient_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS,
+                                      delay_before_return_html=_CHALLENGE_WAIT_S)
+    # One wait that did not pass is not repeated on every page of the site.
+    patience = [True]
     # Every page asked for or served, by page_key: its _Visit, or None when it
     # did not load. A page reached twice (a known page that now redirects to
     # the homepage, then the homepage) is loaded once and answers both times.
@@ -827,6 +847,16 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             return visits[key]
         soup = parse_html(html)
         unusable = '' if soup is None else _unusable(soup)
+        if unusable == 'challenge' and patience[0]:
+            waited = await _fetch_page(crawler, url, patient_config)
+            waited_soup = parse_html(waited[0]) if waited and waited is not _NOT_LOADED else None
+            if waited_soup is not None and not _unusable(waited_soup):
+                logger.info(f"[MGMT] bot challenge passed after a {_CHALLENGE_WAIT_S:.0f} s wait: {url}")
+                served = waited[1]
+                served_key = page_key(served)
+                soup, unusable = waited_soup, ''
+            else:
+                patience[0] = False
         if unusable == 'challenge':
             plain = await asyncio.to_thread(_fetch_plain, url)
             plain_soup = parse_html(plain[0]) if plain else None
