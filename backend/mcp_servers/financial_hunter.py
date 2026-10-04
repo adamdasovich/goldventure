@@ -1114,6 +1114,8 @@ def classify_candidate(link_text: str, url: str, context: str = '',
 # Candidate extraction
 # --------------------------------------------------------------------------
 
+_DOUBLED_SCHEME = re.compile(r'^https?:/*(?=https?://)', re.IGNORECASE)
+
 _DOWNLOAD_HREF = re.compile(
     r'/(?:download|getfile|get-file|document|documents|file|files|attachment|viewer|'
     r'wp-content/uploads)[/?=]|[?&](?:file|doc|document|id|attachment)=',
@@ -1211,6 +1213,9 @@ def extract_financial_candidates(html: str, base_url: str) -> Dict:
         href = (link.get('href') or '').strip()
         if not href or href.startswith(('#', 'mailto:', 'tel:', 'javascript:')):
             continue
+        # North Peak's page writes every link 'http://https://host/...'; the
+        # host then parses as 'https' and the GPU worker refuses the download.
+        href = _DOUBLED_SCHEME.sub('', href)
         try:
             full_url = urljoin(base_url, href)
         except Exception:

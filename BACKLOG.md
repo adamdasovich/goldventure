@@ -11,7 +11,6 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## In progress
 
-- [>] financials -- watch `mem_available_min_mb` / `resource_waits_seconds` for a week of nightly runs before raising `MAX_COMPANIES_PER_RUN` above 30 <!-- 2026-09-27, week started 2026-09-23 -->
 
 ## Waiting on someone else
 
@@ -19,7 +18,6 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Next up
 
-- [ ] frontend -- Management tab, morning of 2026-10-04: first nightly run with the Jev-first trigger and the sixteenth review's fixes. `manage.py scrape_management --status`; expect the Arras Minerals read (new trigger, principal geoscientist) and no `read_without_bios` on a team under 20 after a timeout; `journalctl -u celery-scrape` for a Jev warning <!-- 2026-10-03 -->
 - [ ] jev -- management question fence-sitters (from the 2,357-title relabel): routine AGM 'Election of Directors and Voting Results' releases answer 0.53-0.56 (counted, the rubric says no), 'Strengthens Management Team' 0.41 and 'Additions to the Team' 0.64 (no name, counted or not by a hair). Decide whether team-strengthening headlines without a name should count, then one rubric sentence each; verify with `/tmp/probe_rubric_r16.py` (old vs new on 250 titles, $0.04) before deploying, and re-run `jev_relabel_r16.py` ($0.20) so the fixture's `real` / `fallback_differs` labels stay true to the rubric <!-- 2026-10-03 -->
 - [ ] scraping -- in a week: `NewsRelease.objects.filter(title__contains='&#')` must still be 0; the WordPress REST path now html-unescapes but the other strategies were not checked (the 115 old ones were all decoded in place on 2026-10-03) <!-- 2026-10-03 -->
 - [ ] infra -- after 2026-10-10 delete the day's server scratch: `/tmp/*_r16*` (the two write backups `jev_relabel_r16_backup.jsonl` and `unescape_titles_r16_backup.jsonl` are the only way to revert those rows) <!-- 2026-10-03 -->
@@ -31,6 +29,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [ ] seo -- mid-October: re-check GSC against the 2026-09-10 baseline and the 2026-09-14 news surface <!-- 2026-09-27 -->
 - [ ] infra -- drop the `baseline-browser-mapping` grep filter from `deploy.sh` after the next Next.js upgrade (on 16.0.10) <!-- 2026-09-27 -->
 - [ ] jev -- run the suites the 2026-10-01 review fixes were deployed without: `manage.py test core.tests_review3_approval core.tests_jev_approval core.tests_decide_k2 core.tests_fin_review` (5b67ae4, 89286ca, fe25404, 2e7be90), and add a test for the hold-clock bounce: an approved pick the hunt sends back gets `bounced_at`, and `expire_stale_holds` keeps it until 21 days after the bounce <!-- 2026-10-03 -->
+- [ ] scraping -- report flags: the PDF upload on /admin/news-flags-reports (cf56249) is deployed but no real file has gone through it; upload one (Tonopah West PEA) and confirm the job downloads from `/media/report_uploads/` and completes on the GPU worker <!-- 2026-10-04 -->
 
 ## Someday
 
@@ -51,6 +50,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-10
 
+- [x] financials -- memory watch closed: seven nightly runs (2026-09-28..10-04) kept free memory at 6,443 MB or more against the 2,500 floor, PSI 0.07 at most, waits 0 on the last four; `FINANCIAL_MAX_COMPANIES_PER_RUN=60` set in the server `.env` (backup `/root/.env.bak-20261004`), `celery-scrape` restarted <!-- 2026-09-27, done 2026-10-04 -->
+- [x] frontend -- Management tab, first Jev-first night checked: 12 of 12 reads ok ($0.48), the Arras Minerals trigger fired (Jev 0.97; page does not show the appointment yet, next read 2026-10-06), `read_without_bios` on no company, no Jev warning in the journal <!-- 2026-10-03, done 2026-10-04 -->
 - [x] backend -- Management tab, sixteenth review (10 findings, 8 fixed): a small team whose full answer timed out is no longer memoised without bios; a name in a bio Claude read does not keep a person whose page is gone (only unsent text does); 'direction' out of the role list (English 'Strategic Direction Change'); sweep and tab select jev_management_change >= threshold; a malformed management answer no longer discards the type; French 'président du conseil consultatif' is not the chair; three bare-election shapes pinned as limits; the 43 duplicate-title rows re-asked so every 180-day candidate has an answer; CLAUDE.md wording. Skipped: a 429 after a stall sets the flag (one cheap brief read, self-correcting) <!-- 2026-10-03 -->
 - [x] backend -- Management news fixture relabelled against Jev: every `real` title asked the management question (2,352 calls, $0.20, read-only); 2,343 of 2,357 decide as the fallback does, the 14 that differ are `fallback_differs` with `jev_said`; the backfill's answer cache now carries `management_change` (a dry run followed by --apply wrote None for it) <!-- 2026-10-03 -->
 - [x] frontend -- Management tab, fifteenth review (thorough review of ac030a5, 10 angles): the news question moved to Jev (`management_change` Noul on the existing release-type call, zero extra cost; `NewsRelease.jev_management_change`, migration 0104; sweep and tab select on it; `JEV['MANAGEMENT_CHANGE_THRESHOLD']` 0.5) and the title regex is the fallback only, cut back to a1d391e's shape plus French stems, spelt-out retire (no more 'Buen Retiro'), positive election shapes and the trip/security strikes; the firm / AGM / elect-decision / outside-adviser layers are gone for good. Plumbing: a full-length timeout is bookkept like a cut-off (the 2-day loop is gone), the second known URL served as a loaded page is among its keys (repoint works for merged pages), people on a page read this time are seen whatever URL their row points at (a reverted redirect retires nobody), a sibling that did not load no longer fails a known-page recheck while a bot challenge on a labelled link is a partial retry, bio probe keeps digits but drops footnote marks, EXTRACTION_VERSION 2026-10-03.3, `_first_number` dead branch removed and the empty-note limit documented; chair rule handles comma/|/bullet joins, advisory boards, '<Word> Chair', emerita (96 hand + 4,620 generated). Fixture rebuilt: 2,581 cases each with a why, the `real` group marked as a1d391e output (a tripwire), new `jev` group; tests: run-lock renewal, exact 2-day schedules, which errors are the text's through the real `_ask`, scraper alias keys and known-path siblings <!-- 2026-10-03 -->
