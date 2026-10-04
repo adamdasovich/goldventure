@@ -717,8 +717,13 @@ def _fetch_plain(url: str) -> Optional[Tuple[str, str]]:
 # script the browser passes by itself in a few seconds, so the page is asked
 # for again with a wait (_CHALLENGE_WAIT_S). Cloudflare's 'Just a moment...'
 # is listed so it is not read as a page; waiting does not pass it.
+# Measured on the server 2026-10-04: a pass does not carry to the site's next
+# page (each one is challenged afresh), and 12 s passed about half the time
+# where 20 s passed, so every challenged page gets its own wait, up to
+# _CHALLENGE_WAITS_PER_READ a read.
 _CHALLENGE_TITLE = re.compile(r'(?:robot challenge screen|one moment, please|just a moment)', re.IGNORECASE)
-_CHALLENGE_WAIT_S = 12.0
+_CHALLENGE_WAIT_S = 20.0
+_CHALLENGE_WAITS_PER_READ = 4
 
 
 def _unusable(soup) -> str:
@@ -772,8 +777,7 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
     # long enough for the challenge's own script to pass.
     patient_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS,
                                       delay_before_return_html=_CHALLENGE_WAIT_S)
-    # One wait that did not pass is not repeated on every page of the site.
-    patience = [True]
+    waits_left = [_CHALLENGE_WAITS_PER_READ]
     # Every page asked for or served, by page_key: its _Visit, or None when it
     # did not load. A page reached twice (a known page that now redirects to
     # the homepage, then the homepage) is loaded once and answers both times.
@@ -847,7 +851,8 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             return visits[key]
         soup = parse_html(html)
         unusable = '' if soup is None else _unusable(soup)
-        if unusable == 'challenge' and patience[0]:
+        if unusable == 'challenge' and waits_left[0] > 0:
+            waits_left[0] -= 1
             waited = await _fetch_page(crawler, url, patient_config)
             waited_soup = parse_html(waited[0]) if waited and waited is not _NOT_LOADED else None
             if waited_soup is not None and not _unusable(waited_soup):
@@ -855,8 +860,6 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
                 served = waited[1]
                 served_key = page_key(served)
                 soup, unusable = waited_soup, ''
-            else:
-                patience[0] = False
         if unusable == 'challenge':
             plain = await asyncio.to_thread(_fetch_plain, url)
             plain_soup = parse_html(plain[0]) if plain else None

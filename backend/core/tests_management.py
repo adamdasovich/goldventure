@@ -582,14 +582,17 @@ class DiscoveryTests(SimpleTestCase):
                                   waited={'https://x.com/management': TEAM})
         self.assertEqual((result.failed, [p.url for p in result.pages]), ([], ['https://x.com/management']))
         self.assertEqual(fetched[:3], ['https://x.com', 'https://x.com/management', 'https://x.com/management'])
-        # A challenge known by its title alone, and one wait per read: the
-        # second challenged page is not waited on again.
+        # A challenge known by its title alone; every challenged page gets
+        # its own wait until the read's allowance of waits is spent.
         robot = '<html><head><title>Robot Challenge Screen</title></head><body><p>Verifying</p></body></html>'
         self.assertEqual(management_scraper._unusable(parse_html(robot)), 'challenge')
         two = '<html><body><a href="/management">Management</a><a href="/board">Board</a></body></html>'
-        result, fetched = _gather({'https://x.com': two, 'https://x.com/management': robot, 'https://x.com/board': robot})
-        self.assertEqual(fetched.count('https://x.com/management'), 2)
-        self.assertEqual(fetched.count('https://x.com/board'), 1)
+        pages = {'https://x.com': two, 'https://x.com/management': robot, 'https://x.com/board': robot}
+        result, fetched = _gather(pages)
+        self.assertEqual((fetched.count('https://x.com/management'), fetched.count('https://x.com/board')), (2, 2))
+        with mock.patch.object(management_scraper, '_CHALLENGE_WAITS_PER_READ', 1):
+            result, fetched = _gather(pages)
+        self.assertEqual((fetched.count('https://x.com/management'), fetched.count('https://x.com/board')), (2, 1))
         self.assertEqual(result.failed, ['https://x.com/management', 'https://x.com/board'])
         # A plain request answered with a challenge too changes nothing.
         result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
