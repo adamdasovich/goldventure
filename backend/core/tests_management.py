@@ -505,7 +505,8 @@ class _FakeCrawler:
         return False
 
 
-def _gather(pages, website='https://x.com', override='', known=None, exclude=None, plain=None, waited=None):
+def _gather(pages, website='https://x.com', override='', known=None, exclude=None, plain=None, waited=None,
+            deadline=None):
     """Run gather_team_pages over a dict {url: html or (html, served url)};
     returns (result, fetched). `plain`: {url: html} a plain HTTP request
     answers with (nothing by default). `waited`: {url: html} the browser is
@@ -528,7 +529,8 @@ def _gather(pages, website='https://x.com', override='', known=None, exclude=Non
             mock.patch.object(management_scraper, 'is_safe_candidate_url', lambda url: True), \
             mock.patch.object(management_scraper, '_PER_PAGE_DELAY_S', 0), \
             mock.patch('crawl4ai.AsyncWebCrawler', _FakeCrawler):
-        result = asyncio.run(management_scraper.gather_team_pages(website, override, known, exclude=exclude))
+        result = asyncio.run(management_scraper.gather_team_pages(website, override, known, exclude=exclude,
+                                                                  deadline=deadline))
     return result, fetched
 
 
@@ -594,6 +596,34 @@ class DiscoveryTests(SimpleTestCase):
             result, fetched = _gather(pages)
         self.assertEqual((fetched.count('https://x.com/management'), fetched.count('https://x.com/board')), (2, 1))
         self.assertEqual(result.failed, ['https://x.com/management', 'https://x.com/board'])
+        # Gone once the wait is past the challenge (a 404, or a soft 404):
+        # the site has no such page, which is not a failure to look at again.
+        result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
+                            waited={'https://x.com/management': None})
+        self.assertEqual(result.failed, [])
+        gone = '<html><body><h1>Page not found</h1></body></html>'
+        result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
+                            waited={'https://x.com/management': gone})
+        self.assertEqual(result.failed, [])
+        # A plain answer without the team in it (a script shell) is not the
+        # page: taken as loaded it would read as the page without its people.
+        shell = '<html><body><a href="/board">Board of Directors</a><div id="app"></div></body></html>'
+        result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
+                            plain={'https://x.com/management': shell})
+        self.assertEqual((result.failed, result.pages), (['https://x.com/management'], []))
+        # A retry redirected to a page this read already loaded is that page:
+        # it gains the URL as a key and is not rendered a second time.
+        both = '<html><body><a href="/management">Management</a><a href="/board">Board</a></body></html>'
+        result, _ = _gather({'https://x.com': both, 'https://x.com/management': TEAM, 'https://x.com/board': challenge},
+                            waited={'https://x.com/board': (TEAM, 'https://x.com/management')})
+        self.assertEqual([p.url for p in result.pages], ['https://x.com/management'])
+        self.assertEqual(result.pages[0].keys, {page_key('https://x.com/management'), page_key('https://x.com/board')})
+        # Neither route starts when the read's deadline would pass first.
+        with mock.patch.object(management_scraper.time, 'monotonic', return_value=100.0):
+            result, fetched = _gather({'https://x.com': home, 'https://x.com/management': challenge},
+                                      waited={'https://x.com/management': TEAM},
+                                      plain={'https://x.com/management': TEAM}, deadline=105.0)
+        self.assertEqual((result.pages, fetched.count('https://x.com/management')), ([], 1))
         # A plain request answered with a challenge too changes nothing.
         result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
                             plain={'https://x.com/management': challenge})

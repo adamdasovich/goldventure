@@ -1290,7 +1290,8 @@ def _dominant_link_host(soup, base_url: str) -> str:
     counts: Dict[str, int] = {}
     for link in soup.find_all('a', href=True):
         try:
-            h = (urlparse(urljoin(base_url, (link.get('href') or '').strip())).hostname or '')
+            href = _DOUBLED_SCHEME.sub('', (link.get('href') or '').strip())
+            h = (urlparse(urljoin(base_url, href)).hostname or '')
         except Exception:
             continue
         h = h.lower().removeprefix('www.')
@@ -1326,7 +1327,7 @@ def _discover_financial_pages(home_html: str, base_url: str) -> Tuple[List[str],
     site_hosts = {h for h in (host, _dominant_link_host(soup, base_url)) if h}
     strong, weak = [], []
     for link in soup.find_all('a', href=True):
-        href = (link.get('href') or '').strip()
+        href = _DOUBLED_SCHEME.sub('', (link.get('href') or '').strip())
         text = (link.get_text(' ', strip=True) or '').lower()
         if href.lower().endswith('.pdf'):
             continue

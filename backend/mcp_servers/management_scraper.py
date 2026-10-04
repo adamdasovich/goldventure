@@ -668,7 +668,10 @@ _PLAIN_HEADERS = {
                    'Chrome/126.0 Safari/537.36'),
     'Accept': 'text/html,application/xhtml+xml',
 }
-_PLAIN_TIMEOUT_S = 20
+_PLAIN_TIMEOUT_S = 10
+# The whole request, redirects and body included: a read's deadline is only
+# checked between pages.
+_PLAIN_BUDGET_S = 30.0
 _PLAIN_MAX_BYTES = 3_000_000
 _PLAIN_MAX_REDIRECTS = 5
 
@@ -678,13 +681,15 @@ def _fetch_plain(url: str) -> Optional[Tuple[str, str]]:
     route for a page the browser was served a bot challenge on: some hosts
     challenge headless Chromium and answer an ordinary request (Chesapeake
     Gold, 2026-10-04). Redirects are followed by hand so every hop passes
-    the SSRF gate. Never raises."""
+    the SSRF gate. A body over _PLAIN_MAX_BYTES or past _PLAIN_BUDGET_S is
+    no answer: a page cut short is not the page. Never raises."""
     import requests
+    from bs4.dammit import UnicodeDammit
 
-    current = url
+    current, started = url, time.monotonic()
     try:
         for _ in range(_PLAIN_MAX_REDIRECTS + 1):
-            if not is_safe_candidate_url(current):
+            if time.monotonic() - started > _PLAIN_BUDGET_S or not is_safe_candidate_url(current):
                 return None
             resp = requests.get(current, headers=_PLAIN_HEADERS, timeout=_PLAIN_TIMEOUT_S,
                                 allow_redirects=False, stream=True)
@@ -699,11 +704,12 @@ def _fetch_plain(url: str) -> Optional[Tuple[str, str]]:
                 for chunk in resp.iter_content(65536):
                     chunks.append(chunk)
                     size += len(chunk)
-                    if size > _PLAIN_MAX_BYTES:
-                        break
-                # Decoded by BeautifulSoup: the charset comes from the
-                # document, not from requests' Latin-1 default.
-                return str(BeautifulSoup(b''.join(chunks), 'html.parser')), current
+                    if size > _PLAIN_MAX_BYTES or time.monotonic() - started > _PLAIN_BUDGET_S:
+                        return None
+                # The charset comes from the document, not from requests'
+                # Latin-1 default.
+                html = UnicodeDammit(b''.join(chunks), is_html=True).unicode_markup
+                return (html, current) if html else None
             finally:
                 resp.close()
     except Exception as e:
@@ -778,6 +784,7 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
     patient_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS,
                                       delay_before_return_html=_CHALLENGE_WAIT_S)
     waits_left = [_CHALLENGE_WAITS_PER_READ]
+    plain_left = [_CHALLENGE_WAITS_PER_READ]
     # Every page asked for or served, by page_key: its _Visit, or None when it
     # did not load. A page reached twice (a known page that now redirects to
     # the homepage, then the homepage) is loaded once and answers both times.
@@ -813,6 +820,41 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         if (s.hostname or '').lower() != (w.hostname or '').lower():
             root[0] = urlunparse((s.scheme, s.netloc, w.path, '', '', ''))
 
+    def in_time(seconds: float) -> bool:
+        return deadline is None or time.monotonic() + seconds <= deadline
+
+    async def past_challenge(url: str):
+        """A challenged page asked for again: (soup, served URL) once it is
+        past the challenge, None when the page behind the challenge is gone
+        (404, 410, a soft 404), _NOT_LOADED when it is still challenged.
+        Neither route starts when the read's deadline would pass first."""
+        if waits_left[0] > 0 and in_time(_CHALLENGE_WAIT_S):
+            waits_left[0] -= 1
+            waited = await _fetch_page(crawler, url, patient_config)
+            if waited is None:
+                return None
+            if waited is not _NOT_LOADED:
+                soup = parse_html(waited[0])
+                state = 'challenge' if soup is None else _unusable(soup)
+                if state == 'not_found':
+                    return None
+                if not state:
+                    logger.info(f"[MGMT] bot challenge passed after a {_CHALLENGE_WAIT_S:.0f} s wait: {url}")
+                    return soup, waited[1]
+        if plain_left[0] > 0 and in_time(_PLAIN_BUDGET_S):
+            plain_left[0] -= 1
+            plain = await asyncio.to_thread(_fetch_plain, url)
+            # A plain answer counts only when the team is in it. A page that
+            # builds its people in script answers with a shell, and taken as
+            # loaded that shell reads as the page without its people: two
+            # such reads would agree and retire the team.
+            if plain and render_page(plain[0], plain[1]).role_hits >= TEAM_PAGE_MIN_ROLES:
+                soup = parse_html(plain[0])
+                if soup is not None and not _unusable(soup):
+                    logger.info(f"[MGMT] browser challenged, plain request answered: {url}")
+                    return soup, plain[1]
+        return _NOT_LOADED
+
     async def visit(url: str, accept: bool = False) -> Optional[_Visit]:
         """Fetch, check and render one page; keep it when it reads as a team
         page, or whenever `accept` (the admin's override) and it has text."""
@@ -840,34 +882,35 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             return None
         html, served = fetched
         served_key = page_key(served)
-        if served_key != key and visits.get(served_key):
+
+        def loaded_already() -> Optional[_Visit]:
             # Served a page this read already loaded (the website now served
             # from the page a known URL redirected to): that page answers to
             # this URL too, so people read from it are from that page.
+            if served_key == key or not visits.get(served_key):
+                return None
             if key == home_key:
                 at_home(served)
             visits[key] = visits[served_key]
             visits[key].page.keys.add(key)
             return visits[key]
+
+        if loaded_already():
+            return visits[key]
         soup = parse_html(html)
         unusable = '' if soup is None else _unusable(soup)
-        if unusable == 'challenge' and waits_left[0] > 0:
-            waits_left[0] -= 1
-            waited = await _fetch_page(crawler, url, patient_config)
-            waited_soup = parse_html(waited[0]) if waited and waited is not _NOT_LOADED else None
-            if waited_soup is not None and not _unusable(waited_soup):
-                logger.info(f"[MGMT] bot challenge passed after a {_CHALLENGE_WAIT_S:.0f} s wait: {url}")
-                served = waited[1]
-                served_key = page_key(served)
-                soup, unusable = waited_soup, ''
         if unusable == 'challenge':
-            plain = await asyncio.to_thread(_fetch_plain, url)
-            plain_soup = parse_html(plain[0]) if plain else None
-            if plain_soup is not None and not _unusable(plain_soup):
-                logger.info(f"[MGMT] browser challenged, plain request answered: {url}")
-                served = plain[1]
+            past = await past_challenge(url)
+            if past is None:
+                visits.setdefault(served_key, None)
+                return None
+            if past is not _NOT_LOADED:
+                soup, served = past
                 served_key = page_key(served)
-                soup, unusable = plain_soup, ''
+                unusable = ''
+                # The retry may have been redirected to a page already read.
+                if loaded_already():
+                    return visits[key]
         if soup is None or unusable:
             if unusable == 'challenge':
                 not_loaded.add(key)

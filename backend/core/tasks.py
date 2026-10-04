@@ -2384,6 +2384,14 @@ def cleanup_stuck_jobs_task(self):
     else:
         documents_requeued = 0
 
+    # Uploaded report PDFs nothing will use (core/report_uploads.py): a
+    # handful of files, and a failure here must not fail the cleanup.
+    try:
+        from core import report_uploads
+        report_uploads.purge_orphans(now)
+    except Exception as e:
+        logger.error(f"[CLEANUP] Report-upload purge failed: {e}")
+
     total_fixed = scraping_fixed + processing_fixed
     logger.info(f"[CLEANUP] Fixed {total_fixed} stuck jobs (ScrapingJobs: {scraping_fixed}, DocumentProcessingJobs: {processing_fixed}), Retried: {scraping_retried}, Documents requeued: {documents_requeued}")
 
