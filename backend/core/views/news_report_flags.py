@@ -11,8 +11,13 @@ Mirrors the financing-flag flow in news_flags.py but parallel:
 """
 
 import logging
+import os
+import uuid
 
+from django.conf import settings
+from django.core.files.storage import default_storage
 from django.db import transaction
+from django.utils.text import get_valid_filename
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -145,7 +150,8 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
     def process_report(self, request, pk=None):
         """
         Body: { report_url: str, report_type: 'ni43101'|'pea'|'pfs'|'dfs'|'mre'|'other',
-                notes?: str }
+                notes?: str }, or multipart with report_file (a PDF) in place
+        of report_url.
 
         Creates a DocumentProcessingJob (picked up by the GPU orchestrator on its
         next poll) and links it to the flag. NI 43-101 / PEA / PFS / DFS map to
@@ -168,14 +174,24 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         report_type = (request.data.get('report_type') or '').strip()
         notes = request.data.get('notes', 'Submitted for docling processing from news flag')
 
-        if not report_url:
-            return Response({'error': 'report_url is required'}, status=status.HTTP_400_BAD_REQUEST)
-        safe, safe_reason = is_safe_url(report_url)
-        if not safe:
-            return Response(
-                {'error': f'report_url rejected by SSRF check: {safe_reason}'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        # A report with no public URL arrives as a multipart 'report_file'
+        # instead; it is stored under MEDIA_ROOT below and its /media/ URL
+        # stands in for report_url, so the job path is the same either way.
+        upload = request.FILES.get('report_file')
+        if upload:
+            if not upload.name.lower().endswith('.pdf') or upload.read(5) != b'%PDF-':
+                return Response({'error': 'report_file must be a PDF'}, status=status.HTTP_400_BAD_REQUEST)
+            upload.seek(0)
+        else:
+            if not report_url:
+                return Response({'error': 'report_url or report_file is required'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            safe, safe_reason = is_safe_url(report_url)
+            if not safe:
+                return Response(
+                    {'error': f'report_url rejected by SSRF check: {safe_reason}'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
         valid_report_types = {choice[0] for choice in NewsReportFlag.REPORT_TYPE_CHOICES}
         if report_type not in valid_report_types:
@@ -198,12 +214,23 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         }
         document_type = doc_type_map[report_type]
 
+        saved_path = None
         try:
             from core import report_queue
+
+            if upload:
+                # The GPU worker is a separate droplet and fetches jobs over
+                # HTTPS, so the file has to be reachable at a public URL. The
+                # '.pdf' in the path is what its allowlist admits it on.
+                name = get_valid_filename(os.path.basename(upload.name))[-100:]
+                saved_path = default_storage.save(f'report_uploads/{uuid.uuid4().hex}/{name}', upload)
+                report_url = f"{settings.SITE_URL.rstrip('/')}/{settings.MEDIA_URL.strip('/')}/{saved_path}"
 
             with transaction.atomic():
                 flag, conflict = _locked_pending(flag.pk)
                 if conflict:
+                    if saved_path:
+                        default_storage.delete(saved_path)
                     return conflict
                 # Reuse an existing pending/processing/completed job for the
                 # same URL — avoids duplicate GPU work when the same report is
@@ -260,6 +287,8 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
 
         except Exception as e:
             logger.error(f"Error submitting report for flag {flag.id}: {e}")
+            if saved_path:
+                default_storage.delete(saved_path)
             return Response(
                 {'error': 'Failed to submit report. Please try again later.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR

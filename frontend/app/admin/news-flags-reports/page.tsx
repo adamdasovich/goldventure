@@ -44,6 +44,9 @@ const REPORT_TYPES: { value: string; label: string }[] = [
   { value: "other", label: "Other Technical Report" },
 ];
 
+// nginx's client_max_body_size on the site is 100M.
+const MAX_UPLOAD_MB = 100;
+
 const STATUS_TABS: { value: string; label: string }[] = [
   { value: "pending", label: "Pending" },
   { value: "reviewed_processed", label: "Submitted for Processing" },
@@ -75,6 +78,7 @@ export default function NewsFlagsReportsPage() {
   const [showProcessModal, setShowProcessModal] = useState(false);
   const [showDismissModal, setShowDismissModal] = useState(false);
   const [reportUrl, setReportUrl] = useState("");
+  const [reportFile, setReportFile] = useState<File | null>(null);
   const [reportType, setReportType] = useState<string>("ni43101");
   const [processNotes, setProcessNotes] = useState("");
   const [dismissNotes, setDismissNotes] = useState("");
@@ -112,6 +116,7 @@ export default function NewsFlagsReportsPage() {
   const openProcessModal = (flag: NewsReportFlag) => {
     setSelectedFlag(flag);
     setReportUrl("");
+    setReportFile(null);
     setReportType("ni43101");
     setProcessNotes("");
     setShowProcessModal(true);
@@ -125,24 +130,41 @@ export default function NewsFlagsReportsPage() {
 
   const handleProcess = async () => {
     if (!selectedFlag) return;
-    if (!reportUrl.trim()) {
-      alert("Report URL is required.");
+    if (!reportFile && !reportUrl.trim()) {
+      alert("Paste the report URL or choose a PDF from your computer.");
+      return;
+    }
+    if (reportFile && reportFile.size > MAX_UPLOAD_MB * 1024 * 1024) {
+      alert(`That PDF is over the ${MAX_UPLOAD_MB} MB upload limit.`);
       return;
     }
     try {
       setSubmitting(true);
-      const res = await fetch(
-        `${apiBase}/news-flags-reports/${selectedFlag.id}/process-report/`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeader() },
-          body: JSON.stringify({
-            report_url: reportUrl.trim(),
-            report_type: reportType,
-            notes: processNotes,
-          }),
-        },
-      );
+      let res: Response;
+      if (reportFile) {
+        // No Content-Type header: the browser sets the multipart boundary.
+        const form = new FormData();
+        form.append("report_file", reportFile);
+        form.append("report_type", reportType);
+        form.append("notes", processNotes);
+        res = await fetch(
+          `${apiBase}/news-flags-reports/${selectedFlag.id}/process-report/`,
+          { method: "POST", headers: authHeader(), body: form },
+        );
+      } else {
+        res = await fetch(
+          `${apiBase}/news-flags-reports/${selectedFlag.id}/process-report/`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeader() },
+            body: JSON.stringify({
+              report_url: reportUrl.trim(),
+              report_type: reportType,
+              notes: processNotes,
+            }),
+          },
+        );
+      }
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || "Failed to submit report");
@@ -399,7 +421,8 @@ export default function NewsFlagsReportsPage() {
             </h2>
             <p className="text-slate-400 text-sm mb-4">
               Paste the direct URL of the report PDF (typically found on the
-              company website or on SEDAR+). A DocumentProcessingJob will be
+              company website or on SEDAR+), or upload the PDF from your
+              computer if it has no URL. A DocumentProcessingJob will be
               created; the GPU orchestrator picks it up within a minute, runs
               docling, and inserts chunks into the vector database.
             </p>
@@ -423,8 +446,24 @@ export default function NewsFlagsReportsPage() {
               value={reportUrl}
               onChange={(e) => setReportUrl(e.target.value)}
               placeholder="https://example.com/report.pdf"
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 mb-3"
+              disabled={!!reportFile}
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 mb-3 disabled:opacity-50"
             />
+
+            <label className="block text-sm font-medium text-slate-300 mb-1">
+              Or upload the PDF from your computer
+            </label>
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => setReportFile(e.target.files?.[0] ?? null)}
+              aria-label="Report PDF file"
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-300 text-sm mb-1 file:mr-3 file:rounded file:border-0 file:bg-slate-700 file:px-3 file:py-1 file:text-slate-100"
+            />
+            <p className="text-xs text-slate-500 mb-3">
+              Up to {MAX_UPLOAD_MB} MB. A chosen file is used instead of the
+              URL.
+            </p>
 
             <label className="block text-sm font-medium text-slate-300 mb-1">
               Report type
