@@ -34,7 +34,7 @@ export const metadata: Metadata = {
     template: "%s | Junior Mining Intelligence",
   },
   description:
-    "Track 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals. Real-time exploration data, NI 43-101 reports, TSXV listings, resource estimates. AI-powered mining intelligence platform.",
+    "390+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.",
   authors: [{ name: "Junior Mining Intelligence" }],
   creator: "Junior Mining Intelligence",
   publisher: "Junior Mining Intelligence",
@@ -51,7 +51,7 @@ export const metadata: Metadata = {
     title:
       "Junior Mining Stocks: Gold, Silver & Critical Minerals Intelligence 2026",
     description:
-      "Track 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals. Real-time exploration data, NI 43-101 reports, TSXV listings.",
+      "390+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.",
     images: [
       {
         url: "/og-image.png",
@@ -66,7 +66,7 @@ export const metadata: Metadata = {
     title:
       "Junior Mining Stocks: Gold, Silver & Critical Minerals Intelligence 2026",
     description:
-      "Track 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals with AI-powered insights.",
+      "390+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.",
     images: ["/og-image.png"],
     site: "@JuniorMini82636",
     creator: "@JuniorMini82636",
