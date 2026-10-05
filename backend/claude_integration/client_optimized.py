@@ -36,6 +36,35 @@ from mcp_servers.data_filter import DataFilter, FilterConfig, TokenEstimator
 ASSISTANT_MODEL = "claude-sonnet-5"
 
 
+def _cached_system(system_prompt: str) -> List[Dict]:
+    """
+    The system prompt as one block carrying a cache breakpoint.
+
+    Tools render before system, so this caches the tool list and the prompt
+    together and gives the next question a prefix to read. The top-level
+    automatic breakpoint alone lands on the user's message, which differs
+    per question: measured 2026-10-05, each new question rewrote the same
+    13,000 tokens at the write price and read none of them.
+    """
+    return [{
+        "type": "text",
+        "text": system_prompt,
+        "cache_control": {"type": "ephemeral"},
+    }]
+
+
+def _prompt_tokens(usage) -> int:
+    """
+    Every prompt token of one response. usage.input_tokens is only the part
+    after the last cache breakpoint (2 of 13,000 with caching on), so the
+    cache writes and reads are added back.
+    """
+    return sum(
+        getattr(usage, field, 0) or 0
+        for field in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    )
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -298,7 +327,7 @@ class OptimizedClaudeClient:
         response = self.client.messages.create(
             model=ASSISTANT_MODEL,
             max_tokens=max_tokens,
-            system=system_prompt,
+            system=_cached_system(system_prompt),
             tools=tools,
             messages=messages,
             extra_body={"cache_control": {"type": "ephemeral"}}
@@ -306,7 +335,7 @@ class OptimizedClaudeClient:
 
         all_tool_calls = []
         tools_loaded_dynamically = []
-        total_input_tokens = response.usage.input_tokens
+        total_input_tokens = _prompt_tokens(response.usage)
         total_output_tokens = response.usage.output_tokens
 
         # Handle tool calling loop
@@ -326,13 +355,13 @@ class OptimizedClaudeClient:
             response = self.client.messages.create(
                 model=ASSISTANT_MODEL,
                 max_tokens=max_tokens,
-                system=system_prompt,
+                system=_cached_system(system_prompt),
                 tools=tools,
                 messages=messages,
                 extra_body={"cache_control": {"type": "ephemeral"}},
                 **self._round_cap_kwargs(rounds),
             )
-            total_input_tokens += response.usage.input_tokens
+            total_input_tokens += _prompt_tokens(response.usage)
             total_output_tokens += response.usage.output_tokens
 
         # Extract final response
@@ -483,7 +512,7 @@ class OptimizedClaudeClient:
             with self.client.messages.stream(
                 model=ASSISTANT_MODEL,
                 max_tokens=max_tokens,
-                system=system_prompt,
+                system=_cached_system(system_prompt),
                 tools=tools,
                 messages=messages,
                 extra_body={"cache_control": {"type": "ephemeral"}},
@@ -501,7 +530,7 @@ class OptimizedClaudeClient:
                     yield {"type": "text", "text": delta}
                 response = stream.get_final_message()
 
-            total_input_tokens += response.usage.input_tokens
+            total_input_tokens += _prompt_tokens(response.usage)
             total_output_tokens += response.usage.output_tokens
 
             if response.stop_reason != "tool_use":

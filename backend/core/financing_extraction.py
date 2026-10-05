@@ -524,7 +524,14 @@ def _call_claude(text: str, title: str, company_name: str, release_date) -> tupl
         response = client.messages.create(
             model=EXTRACTION_MODEL,
             max_tokens=4096,
-            system=SYSTEM_PROMPT,
+            # Tools render before system, so this one marker caches the tool
+            # definition and the system prompt together; both are the same on
+            # every call. The release text follows it and is never cached.
+            system=[{
+                'type': 'text',
+                'text': SYSTEM_PROMPT,
+                'cache_control': {'type': 'ephemeral'},
+            }],
             messages=[{'role': 'user', 'content': user_text}],
             tools=[EXTRACTION_TOOL],
             tool_choice={'type': 'tool', 'name': EXTRACTION_TOOL['name']},
