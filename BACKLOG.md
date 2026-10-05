@@ -11,13 +11,13 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## In progress
 
-
 ## Waiting on someone else
 
 - [?] social -- LinkedIn weekly autopost: Community Management API stuck on "Review in progress". On approval: `linkedin_auth --url`, approve, dry-run `post_weekly_to_linkedin`, post one with `--post`, set `LINKEDIN_AUTOPOST_ENABLED=true`, restart celery <!-- 2026-09-27, pending since 2026-09-13 -->
 
 ## Next up
 
+- [ ] assistant -- URGENT: decide how the chat token meter should count. Since 4fdbc38 it sums cache writes and reads with `input_tokens` (`_prompt_tokens` in `client_optimized.py`), so a two-step question debits ~31,000 tokens where it debited ~150 (measured on prod 2026-10-05: 31,177 for one question). Paid tiers are unlimited so nothing bites in beta, but at Explorer's 300,000 a day (`TOKEN_LIMITS` in `core/entitlements.py`) tool-heavy questions can hit the token cap before the 5-message cap. Options: raise the cap, weight cached tokens by price (reads 0.1x, writes 1.25x), or drop the token cap for Explorer and keep the message cap <!-- 2026-10-05 -->
 - [ ] jev -- management fixture after the 2026-10-04 rubric change (team-strengthening headlines without a name count; AGM voting results reporting the election of directors do not): re-run `jev_relabel_r16.py` (~$0.20) and regroup `management_news_cases.json` so `real` / `fallback_differs` and `jev_said` are true to the new rubric (the probe moved 24 of 776 titles as intended, e.g. Bunker Hill / Trilogy AGM results now no, "Mayfair Strengthens Management Team" now 0.93). Answers stored on releases before the change keep the old rubric's value. The rubric was reworded once more the same day (annual-meeting results that name a new director count, ones that name nobody new do not; probe `/tmp/probe_rubric_r18.py`), which left two to look at in the relabel: a bare 'Announces Election of Directors' answers 0.76 and 'AGM Key Dates & Director Nominations' 0.60 <!-- 2026-10-04 -->
 - [ ] scraping -- in a week: `NewsRelease.objects.filter(title__contains='&#')` must still be 0; the WordPress REST path now html-unescapes but the other strategies were not checked (the 115 old ones were all decoded in place on 2026-10-03) <!-- 2026-10-03 -->
 - [ ] infra -- after 2026-10-10 delete the day's server scratch: `/tmp/*_r16*` (the two write backups `jev_relabel_r16_backup.jsonl` and `unescape_titles_r16_backup.jsonl` are the only way to revert those rows) <!-- 2026-10-03 -->
@@ -27,6 +27,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [ ] seo -- mid-October: re-check GSC against the 2026-09-10 baseline and the 2026-09-14 news surface <!-- 2026-09-27 -->
 - [ ] infra -- drop the `baseline-browser-mapping` grep filter from `deploy.sh` after the next Next.js upgrade (on 16.0.10) <!-- 2026-09-27 -->
 - [ ] financials -- morning of 2026-10-05, `manage.py financial_pipeline_status`: North Peak's 22 requeued filings queued or processed under the corrected URLs, none failed on "https not in allowlist" (repair `/root/decisions/northpeak_url_repair.py`); and the first run at `FINANCIAL_MAX_COMPANIES_PER_RUN=60`: crawl near 60, minfree well above the 2,500 floor, psi and waits near 0 <!-- 2026-10-04 -->
+- [ ] infra -- rotate Django's `SECRET_KEY` in the server `.env`: on 2026-10-05 a probe sourced `.env` in bash and the error printed the key into a Claude session transcript (nowhere else). Owner chose not to rotate that day. Rotating logs every user out; restart gunicorn, daphne and the three celery workers after <!-- 2026-10-05 -->
 
 ## Someday
 
