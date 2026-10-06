@@ -12,7 +12,6 @@ Mirrors the financing-flag flow in news_flags.py but parallel:
 
 import logging
 
-from django.core.files.storage import default_storage
 from django.db import transaction
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -216,19 +215,17 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         try:
             from core import report_queue
 
-            if upload:
-                # The same file stored before keeps its URL, so the job reuse
-                # below applies; only a file this request stored is this
-                # request's to delete when it fails.
-                path, report_url, stored = report_uploads.store(upload)
-                saved_path = path if stored else None
-
             with transaction.atomic():
                 flag, conflict = _locked_pending(flag.pk)
                 if conflict:
-                    if saved_path:
-                        default_storage.delete(saved_path)
                     return conflict
+                if upload:
+                    # Stored once the flag is known to be pending, under a
+                    # lock on the file's hash: the same file stored before
+                    # keeps its URL, so the job reuse below applies, and only
+                    # a file this request stored is its to discard on failure.
+                    path, report_url, stored = report_uploads.store(upload)
+                    saved_path = path if stored else None
                 # Reuse an existing pending/processing/completed job for the
                 # same URL — avoids duplicate GPU work when the same report is
                 # submitted twice. The URL is not unique, so the live row wins
@@ -285,7 +282,11 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         except Exception as e:
             logger.error(f"Error submitting report for flag {flag.id}: {e}")
             if saved_path:
-                default_storage.delete(saved_path)
+                try:
+                    with transaction.atomic():
+                        report_uploads.discard(saved_path)
+                except Exception as cleanup_error:
+                    logger.error(f"Could not discard {saved_path}: {cleanup_error}")
             return Response(
                 {'error': 'Failed to submit report. Please try again later.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR

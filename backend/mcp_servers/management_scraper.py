@@ -670,7 +670,8 @@ _PLAIN_HEADERS = {
 }
 _PLAIN_TIMEOUT_S = 10
 # The whole request, redirects and body included: a read's deadline is only
-# checked between pages.
+# checked between pages. Each socket wait is capped at what is left of it,
+# so the request runs over by at most one wait.
 _PLAIN_BUDGET_S = 30.0
 _PLAIN_MAX_BYTES = 3_000_000
 _PLAIN_MAX_REDIRECTS = 5
@@ -689,9 +690,10 @@ def _fetch_plain(url: str) -> Optional[Tuple[str, str]]:
     current, started = url, time.monotonic()
     try:
         for _ in range(_PLAIN_MAX_REDIRECTS + 1):
-            if time.monotonic() - started > _PLAIN_BUDGET_S or not is_safe_candidate_url(current):
+            left = _PLAIN_BUDGET_S - (time.monotonic() - started)
+            if left <= 0 or not is_safe_candidate_url(current):
                 return None
-            resp = requests.get(current, headers=_PLAIN_HEADERS, timeout=_PLAIN_TIMEOUT_S,
+            resp = requests.get(current, headers=_PLAIN_HEADERS, timeout=min(_PLAIN_TIMEOUT_S, left),
                                 allow_redirects=False, stream=True)
             try:
                 location = resp.headers.get('Location')
@@ -824,11 +826,12 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         return deadline is None or time.monotonic() + seconds <= deadline
 
     async def past_challenge(url: str):
-        """A challenged page asked for again: (soup, served URL) once it is
-        past the challenge, None when the page behind the challenge is gone
-        (404, 410, a soft 404), _NOT_LOADED when it is still challenged.
-        Neither route starts when the read's deadline would pass first."""
-        if waits_left[0] > 0 and in_time(_CHALLENGE_WAIT_S):
+        """A challenged page asked for again: (soup, served URL, route) once
+        it is past the challenge, route 'wait' or 'plain'; None when the page
+        behind the challenge is gone (404, 410, a soft 404); _NOT_LOADED when
+        it is still challenged. Neither route starts when the read's deadline
+        would pass before it could finish."""
+        if waits_left[0] > 0 and in_time(_PAGE_TIMEOUT_MS / 1000 + _CHALLENGE_WAIT_S):
             waits_left[0] -= 1
             waited = await _fetch_page(crawler, url, patient_config)
             if waited is None:
@@ -840,19 +843,14 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
                     return None
                 if not state:
                     logger.info(f"[MGMT] bot challenge passed after a {_CHALLENGE_WAIT_S:.0f} s wait: {url}")
-                    return soup, waited[1]
-        if plain_left[0] > 0 and in_time(_PLAIN_BUDGET_S):
+                    return soup, waited[1], 'wait'
+        if plain_left[0] > 0 and in_time(_PLAIN_BUDGET_S + _PLAIN_TIMEOUT_S):
             plain_left[0] -= 1
             plain = await asyncio.to_thread(_fetch_plain, url)
-            # A plain answer counts only when the team is in it. A page that
-            # builds its people in script answers with a shell, and taken as
-            # loaded that shell reads as the page without its people: two
-            # such reads would agree and retire the team.
-            if plain and render_page(plain[0], plain[1]).role_hits >= TEAM_PAGE_MIN_ROLES:
-                soup = parse_html(plain[0])
-                if soup is not None and not _unusable(soup):
-                    logger.info(f"[MGMT] browser challenged, plain request answered: {url}")
-                    return soup, plain[1]
+            soup = parse_html(plain[0]) if plain else None
+            if soup is not None and not _unusable(soup):
+                logger.info(f"[MGMT] browser challenged, plain request answered: {url}")
+                return soup, plain[1], 'plain'
         return _NOT_LOADED
 
     async def visit(url: str, accept: bool = False) -> Optional[_Visit]:
@@ -899,13 +897,14 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             return visits[key]
         soup = parse_html(html)
         unusable = '' if soup is None else _unusable(soup)
+        route = ''
         if unusable == 'challenge':
             past = await past_challenge(url)
             if past is None:
                 visits.setdefault(served_key, None)
                 return None
             if past is not _NOT_LOADED:
-                soup, served = past
+                soup, served, route = past
                 served_key = page_key(served)
                 unusable = ''
                 # The retry may have been redirected to a page already read.
@@ -922,6 +921,15 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         team, about = discover_team_links(soup, served, hosts)
         is_post = not accept and (excluded(served_key) or looks_like_post(soup))
         page = render_page(None, served, soup=soup)
+        if route == 'plain' and not accept and page.role_hits < TEAM_PAGE_MIN_ROLES:
+            # A plain answer counts only with the team in it. A page that
+            # builds its people in script answers with a shell, and taken as
+            # loaded that shell reads as the page without its people: two
+            # such reads would agree and retire the team. The admin's
+            # override is read whatever it holds, as on the browser route.
+            not_loaded.add(key)
+            visits.setdefault(served_key, None)
+            return None
         page.is_post = is_post
         page.keys = {key, served_key}
         language = language_of(served)

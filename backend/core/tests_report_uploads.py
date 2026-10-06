@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -53,6 +54,10 @@ class ReportUploadTests(TestCase):
         return sorted(os.path.join(root, f).replace(self.media, '').replace(os.sep, '/')
                       for root, _, files in os.walk(self.media) for f in files)
 
+    def folders(self):
+        root = os.path.join(self.media, report_uploads.UPLOAD_DIR)
+        return sorted(os.listdir(root)) if os.path.isdir(root) else []
+
     def test_the_same_file_uploaded_for_two_flags_is_one_file_and_one_job(self):
         first, second = self.flag('announced'), self.flag('filed')
         r1 = self.submit(first, _pdf())
@@ -85,33 +90,65 @@ class ReportUploadTests(TestCase):
         flag.refresh_from_db()
         self.assertEqual((flag.status, self.stored(), DocumentProcessingJob.objects.count()), ('pending', [], 0))
 
-    def test_a_file_stored_for_a_flag_reviewed_meanwhile_is_removed(self):
+    def test_a_flag_reviewed_meanwhile_stores_nothing(self):
         flag = self.flag('announced')
         NewsReportFlag.objects.filter(id=flag.id).update(status='reviewed_false_positive')
         flag.status = 'pending'   # the view's first read saw it pending
         with mock.patch('core.views.news_report_flags.NewsReportFlagViewSet.get_object', return_value=flag):
             r = self.submit(flag, _pdf())
         self.assertEqual(r.status_code, 409, r.content)
-        self.assertEqual(self.stored(), [])
+        self.assertEqual((self.stored(), self.folders()), ([], []))
+
+    def test_a_request_that_fails_after_storing_discards_only_a_file_no_job_holds(self):
+        flag = self.flag('announced')
+        with mock.patch('core.views.news_report_flags._supersede_held_pick', side_effect=RuntimeError('boom')):
+            r = self.submit(flag, _pdf())
+        self.assertEqual(r.status_code, 500, r.content)
+        self.assertEqual((self.stored(), self.folders(), DocumentProcessingJob.objects.count()), ([], [], 0))
+        # The same file given a job by another request meanwhile stays.
+        with transaction.atomic():
+            path, url, created = report_uploads.store(_pdf())
+        DocumentProcessingJob.objects.create(url=url, status='pending', document_type='pea')
+        with transaction.atomic():
+            self.assertFalse(report_uploads.discard(path))
+        self.assertEqual(len(self.stored()), 1)
+        with transaction.atomic():
+            self.assertFalse(report_uploads.discard('elsewhere/x.pdf'))
 
     def test_the_cleanup_removes_only_what_nothing_will_use(self):
         now = timezone.now()
-        paths = {}
-        for name in ('orphan', 'fresh', 'dead', 'retried', 'done'):
-            paths[name], url, created = report_uploads.store(_pdf(name=f'{name}.pdf', body=PDF + name.encode()))
+        paths, urls = {}, {}
+        for name in ('orphan', 'fresh', 'dead', 'cancelled', 'refailed', 'retried', 'done'):
+            with transaction.atomic():
+                paths[name], urls[name], created = report_uploads.store(_pdf(name=f'{name}.pdf', body=PDF + name.encode()))
             self.assertTrue(created)
-            status = {'dead': 'failed', 'retried': 'failed', 'done': 'completed'}.get(name)
+            status = {'dead': 'failed', 'cancelled': 'cancelled', 'refailed': 'failed', 'retried': 'failed',
+                      'done': 'completed'}.get(name)
             if status:
-                DocumentProcessingJob.objects.create(url=url, status=status, document_type='pea')
-        DocumentProcessingJob.objects.filter(status__in=['failed', 'completed']).update(
-            created_at=now - timedelta(days=30))
+                DocumentProcessingJob.objects.create(url=urls[name], status=status, document_type='pea')
+        # Every job is a month old; 'dead' ended then, 'refailed' was revived
+        # and failed again yesterday, 'cancelled' records no end.
+        DocumentProcessingJob.objects.exclude(status='pending').update(created_at=now - timedelta(days=30))
+        DocumentProcessingJob.objects.filter(url=urls['dead']).update(completed_at=now - timedelta(days=29))
+        DocumentProcessingJob.objects.filter(url=urls['refailed']).update(completed_at=now - timedelta(days=1))
         # 'retried' was resubmitted yesterday on a second job.
-        DocumentProcessingJob.objects.create(url=report_uploads.url_for(paths['retried']), status='pending',
-                                             document_type='pea')
+        DocumentProcessingJob.objects.create(url=urls['retried'], status='pending', document_type='pea')
         old = (now - timedelta(days=2)).timestamp()
         os.utime(os.path.join(self.media, paths['orphan']), (old, old))
 
         removed = report_uploads.purge_orphans(now)
-        self.assertEqual(sorted(removed), sorted([paths['orphan'], paths['dead']]))
-        self.assertEqual(len(self.stored()), 3)
+        self.assertEqual(sorted(removed), sorted([paths['orphan'], paths['dead'], paths['cancelled']]))
+        self.assertEqual(len(self.stored()), 4)
+        self.assertEqual(len(self.folders()), 4)   # the emptied hash folders are gone too
         self.assertEqual(report_uploads.purge_orphans(now), [])
+        # Jobs are matched by the stored path at the end of their URL, so a
+        # changed SITE_URL does not turn every file into an orphan: two days
+        # on, only the file with no job goes.
+        with override_settings(SITE_URL='https://www.jmi.test'):
+            self.assertEqual(report_uploads.purge_orphans(now + timedelta(days=2)), [paths['fresh']])
+        self.assertEqual(len(self.stored()), 3)
+
+    def test_a_pdf_with_data_after_its_end_marker_is_accepted(self):
+        flag = self.flag('announced')
+        r = self.submit(flag, _pdf(body=PDF + b'x' * 8192))
+        self.assertEqual(r.status_code, 201, r.content)

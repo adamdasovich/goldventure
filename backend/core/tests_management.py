@@ -611,6 +611,12 @@ class DiscoveryTests(SimpleTestCase):
         result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
                             plain={'https://x.com/management': shell})
         self.assertEqual((result.failed, result.pages), (['https://x.com/management'], []))
+        # ... but the admin's override is read whatever it holds, as on the
+        # browser route: a challenged override naming three directors is read.
+        small = '<html><body><h2>Board</h2><p>Ann Lee</p><p>Director</p><p>Bob Ray</p><p>Director</p></body></html>'
+        result, _ = _gather({'https://x.com/people/': challenge}, override='https://x.com/people/',
+                            plain={'https://x.com/people/': small})
+        self.assertEqual(([p.url for p in result.pages], result.failed), (['https://x.com/people/'], []))
         # A retry redirected to a page this read already loaded is that page:
         # it gains the URL as a key and is not rendered a second time.
         both = '<html><body><a href="/management">Management</a><a href="/board">Board</a></body></html>'
@@ -618,12 +624,18 @@ class DiscoveryTests(SimpleTestCase):
                             waited={'https://x.com/board': (TEAM, 'https://x.com/management')})
         self.assertEqual([p.url for p in result.pages], ['https://x.com/management'])
         self.assertEqual(result.pages[0].keys, {page_key('https://x.com/management'), page_key('https://x.com/board')})
-        # Neither route starts when the read's deadline would pass first.
+        # Neither route starts when the read's deadline would pass before it
+        # could finish: the wait is the page timeout plus the wait itself.
         with mock.patch.object(management_scraper.time, 'monotonic', return_value=100.0):
             result, fetched = _gather({'https://x.com': home, 'https://x.com/management': challenge},
                                       waited={'https://x.com/management': TEAM},
-                                      plain={'https://x.com/management': TEAM}, deadline=105.0)
+                                      plain={'https://x.com/management': TEAM}, deadline=130.0)
         self.assertEqual((result.pages, fetched.count('https://x.com/management')), ([], 1))
+        with mock.patch.object(management_scraper.time, 'monotonic', return_value=100.0):
+            result, fetched = _gather({'https://x.com': home, 'https://x.com/management': challenge},
+                                      waited={'https://x.com/management': TEAM}, deadline=150.0)
+        self.assertEqual(([p.url for p in result.pages], fetched.count('https://x.com/management')),
+                         (['https://x.com/management'], 2))
         # A plain request answered with a challenge too changes nothing.
         result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
                             plain={'https://x.com/management': challenge})
