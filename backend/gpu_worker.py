@@ -92,6 +92,9 @@ ALLOWED_HOST_PATTERNS = [
 
 # Security: Maximum file size to prevent disk exhaustion (500 MB)
 MAX_FILE_SIZE_BYTES = 500 * 1024 * 1024
+# Wait before asking again for a URL that answered with a block page instead
+# of the PDF; doubled on the second retry. See download_document.
+BLOCK_PAGE_WAIT_S = 45
 
 # Hostnames taken from companies.website, loaded once per worker run.
 #
@@ -420,51 +423,67 @@ class DocumentProcessor:
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         }
 
-        # Retry with exponential backoff for transient network failures
-        last_error = None
+        # Retry with exponential backoff for transient network failures.
+        # A bot shield answering 200 with its block page in place of the PDF
+        # (SEDAR+ is behind Radware: 13 jobs in a row did that in 3 s on
+        # 2026-10-06, each "downloaded" in 0.3 s and then failed in docling)
+        # is retried too, after a longer wait, since the block lifts within
+        # a minute. A page that needs a browser (SiteGround's sgcaptcha,
+        # HTTP 202) never clears, and fails with a message that says so.
         for attempt in range(max_retries):
             try:
                 # Shorter timeout per attempt (60s), with retries for resilience
                 timeout = 60 if attempt < max_retries - 1 else 120  # Last attempt gets longer timeout
                 response = requests.get(url, timeout=timeout, stream=True, headers=headers)
                 response.raise_for_status()
-                break  # Success, exit retry loop
             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
-                last_error = e
                 if attempt < max_retries - 1:
                     wait_time = (2 ** attempt) + (time.time() % 1)  # Exponential backoff with jitter
                     logger.warning(f"Download attempt {attempt + 1} failed: {e}. Retrying in {wait_time:.1f}s...")
                     time.sleep(wait_time)
-                else:
-                    error_msg = f"Download failed after {max_retries} attempts: {e}"
-                    logger.error(error_msg)
-                    return None, error_msg
+                    continue
+                error_msg = f"Download failed after {max_retries} attempts: {e}"
+                logger.error(error_msg)
+                return None, error_msg
             except requests.exceptions.HTTPError as e:
                 # Don't retry HTTP errors (4xx, 5xx) - they're usually permanent
                 error_msg = f"HTTP error downloading document: {e.response.status_code} - {e}"
                 logger.error(error_msg)
                 return None, error_msg
 
-        try:
+            path, error_msg, blocked = self._save_response(response)
+            if not blocked:
+                return path, error_msg
+            if attempt < max_retries - 1:
+                wait_time = BLOCK_PAGE_WAIT_S * (attempt + 1)
+                logger.warning(f"Download attempt {attempt + 1} got a page instead of a PDF "
+                               f"(HTTP {response.status_code}): {error_msg}. Retrying in {wait_time}s...")
+                time.sleep(wait_time)
+                continue
+            error_msg = (f"The site answered with a page instead of the PDF on {max_retries} attempts "
+                         f"(HTTP {response.status_code}, bot protection?): {error_msg}")
+            logger.error(error_msg)
+            return None, error_msg
 
+    def _save_response(self, response) -> Tuple[Optional[Path], Optional[str], bool]:
+        """Write the response body to a temp file: (path, error, blocked).
+        `blocked` is True when the body is not a PDF at all (a block or
+        challenge page), with its title in `error`."""
+        try:
             # Security: Check content-length header if available
             content_length = response.headers.get('content-length')
             if content_length and int(content_length) > MAX_FILE_SIZE_BYTES:
                 error_msg = f"File too large: {int(content_length) / 1024 / 1024:.1f} MB exceeds {MAX_FILE_SIZE_BYTES / 1024 / 1024:.0f} MB limit"
                 logger.warning(error_msg)
-                return None, error_msg
+                return None, error_msg, False
 
-            # Create temp file with appropriate extension
-            suffix = '.pdf'
-            if 'content-type' in response.headers:
-                ct = response.headers['content-type'].lower()
-                if 'pdf' in ct:
-                    suffix = '.pdf'
-
-            temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+            temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.pdf')
             total_size = 0
+            head = b''
 
             for chunk in response.iter_content(chunk_size=8192):
+                if total_size == 0:
+                    head = chunk
                 temp_file.write(chunk)
                 total_size += len(chunk)
 
@@ -474,17 +493,23 @@ class DocumentProcessor:
                     os.unlink(temp_file.name)
                     error_msg = f"Download aborted: exceeded {MAX_FILE_SIZE_BYTES / 1024 / 1024:.0f} MB limit"
                     logger.warning(error_msg)
-                    return None, error_msg
+                    return None, error_msg, False
 
             temp_file.close()
+            if not head.lstrip().startswith(b'%PDF'):
+                os.unlink(temp_file.name)
+                title = re.search(rb'<title[^>]*>(.*?)</title>', head, re.IGNORECASE | re.DOTALL)
+                what = (title.group(1).decode('utf-8', 'replace').strip()[:80] if title
+                        else response.headers.get('content-type', 'unknown type'))
+                return None, f"{total_size} bytes, {what!r}", True
             logger.info(f"Downloaded {total_size / 1024 / 1024:.2f} MB to {temp_file.name}")
 
-            return Path(temp_file.name), None
+            return Path(temp_file.name), None, False
 
         except Exception as e:
             error_msg = f"Failed to process download: {e}"
             logger.error(error_msg)
-            return None, error_msg
+            return None, error_msg, False
 
     def extract_text(self, file_path: Path) -> Tuple[Optional[str], int, Optional[str]]:
         """Extract text from PDF using Docling (with OCR support for image-based PDFs)"""
