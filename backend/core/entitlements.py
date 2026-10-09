@@ -35,11 +35,16 @@ MINER_TOOLS = ()
 # The early-access email of 2026-08-04 promised 'Unlimited on Prospector'.
 CHAT_LIMITS = {'explorer': 5, 'prospector': 0, 'miner': 0}
 
-# Daily AI token cap per tier. 0 means unlimited. Since 2026-09-12 chat
-# records REAL API token totals (a tool-heavy question is 15-50k), so the
-# explorer cap is sized to sit safely above 5 heavy questions: the message
-# cap stays the user-facing gate and this is purely an anti-abuse backstop.
-TOKEN_LIMITS = {'explorer': 300_000, 'prospector': 0, 'miner': 0}
+# Daily AI token cap per tier. 0 means unlimited — every tier, since
+# 2026-10-09. The explorer cap (300k) was an anti-abuse backstop behind the
+# message cap, sized when the meter counted only the uncached tail of each
+# prompt (~150 tokens a question). The meter now records every prompt token,
+# cached or not (~31k for a two-step question, up to ~225k for a 15-round
+# one), so the backstop would have tripped before the 5-message cap. The
+# message cap bounds the day's cost on its own: a question is bounded by
+# MAX_TOOL_ROUNDS and max_tokens (worst case well under a dollar). Totals
+# are still recorded, for reporting.
+TOKEN_LIMITS = {'explorer': 0, 'prospector': 0, 'miner': 0}
 
 
 def meets_tier(user, required='prospector') -> bool:

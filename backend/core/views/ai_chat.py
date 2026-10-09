@@ -203,7 +203,8 @@ def claude_chat(request):
     "system_prompt" and "optimized" are no longer read; see the comment above
     _validate_chat_request.
 
-    Rate limited: 50 messages/day, 100k tokens/day per user (configurable).
+    Rate limited per tier by CHAT_LIMITS (messages a day); TOKEN_LIMITS is 0
+    for every tier, see entitlements.py.
     """
 
     message, conversation_history, usage, error_response = _validate_chat_request(request)
@@ -436,14 +437,16 @@ def _log_assistant_turn(tag, user_id, tools_called, usage_dict):
     )
 
 
-# Both chat paths record the REAL input+output total the API reported for the
+# Both chat paths record the input+output total the API reported for the
 # whole tool loop (2026-09-12; previously a flat 1000/message because chat()
-# never returned total_tokens). The explorer daily_token_limit was raised to
-# 300k in the same change so the 5-message cap stays the user-facing gate and
-# the token cap is purely an anti-abuse backstop; paid tiers are unlimited (0).
-# The fallback debit covers the case with no reported total: a streamed chat
-# aborted before its 'done' event.
-FALLBACK_TOKENS_PER_MESSAGE = 2000
+# never returned total_tokens). Since 2026-10-05 the input side counts every
+# prompt token — cache writes and reads too; input_tokens alone is only the
+# uncached tail — so a two-step question records ~31k, not ~150. No tier has
+# a token cap any more (TOKEN_LIMITS in entitlements.py); the totals are for
+# reporting. The fallback debit covers the case with no reported total: a
+# streamed chat aborted before its 'done' event. It is the measured cost of a
+# two-step question on 2026-10-05, so an abort is not recorded as nearly free.
+FALLBACK_TOKENS_PER_MESSAGE = 31_000
 
 
 def _company_system_prompt(company) -> str:
@@ -620,7 +623,8 @@ def company_chat(request, company_id):
 
     "optimized" is no longer read; see the comment above _validate_chat_request.
 
-    Rate limited: 50 messages/day, 100k tokens/day per user (configurable).
+    Rate limited per tier by CHAT_LIMITS (messages a day); TOKEN_LIMITS is 0
+    for every tier, see entitlements.py.
     """
 
     message, conversation_history, usage, error_response = _validate_chat_request(request)

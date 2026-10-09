@@ -176,8 +176,18 @@ class OptimizedClaudeClient:
         motivated it. With every tool present the meta-tools only offered the
         model a detour, so they are no longer sent. Returns a new list: the
         tool loop appends to it.
+
+        The last tool carries a cache breakpoint of its own. The one on the
+        system block covers tools + system, but the system text is per
+        company (company chat) and per day (the date), so without this the
+        ~13,000-token tool list — identical for every company and every
+        day — was rewritten whenever the system text differed. A copy of the
+        tool dict, not a mutation: the registry's list is shared.
         """
-        return list(self.registry.get_chat_tools())
+        tools = list(self.registry.get_chat_tools())
+        if tools:
+            tools[-1] = {**tools[-1], "cache_control": {"type": "ephemeral"}}
+        return tools
 
     def _route_tool_call(self, tool_name: str, parameters: Dict) -> Any:
         """Route tool call to appropriate server with caching and filtering."""

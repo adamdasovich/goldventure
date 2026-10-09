@@ -26,6 +26,11 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// One string for the search snippet and the Open Graph and Twitter cards;
+// three hand-copied versions had drifted apart by 2026-10-05.
+const SITE_DESCRIPTION =
+  "390+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.";
+
 export const metadata: Metadata = {
   metadataBase: new URL("https://juniorminingintelligence.com"),
   title: {
@@ -33,8 +38,7 @@ export const metadata: Metadata = {
       "Junior Mining Stocks: Gold, Silver & Critical Minerals Intelligence 2026",
     template: "%s | Junior Mining Intelligence",
   },
-  description:
-    "390+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.",
+  description: SITE_DESCRIPTION,
   authors: [{ name: "Junior Mining Intelligence" }],
   creator: "Junior Mining Intelligence",
   publisher: "Junior Mining Intelligence",
@@ -50,8 +54,7 @@ export const metadata: Metadata = {
     siteName: "Junior Mining Intelligence",
     title:
       "Junior Mining Stocks: Gold, Silver & Critical Minerals Intelligence 2026",
-    description:
-      "390+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.",
+    description: SITE_DESCRIPTION,
     images: [
       {
         url: "/og-image.png",
@@ -65,8 +68,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title:
       "Junior Mining Stocks: Gold, Silver & Critical Minerals Intelligence 2026",
-    description:
-      "390+ junior mining stocks in one database: insider trades, financings, NI 43-101 reports, financials, management and news. TSX, TSXV & CSE, updated daily.",
+    description: SITE_DESCRIPTION,
     images: ["/og-image.png"],
     site: "@JuniorMini82636",
     creator: "@JuniorMini82636",
