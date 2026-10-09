@@ -627,10 +627,15 @@ async def run_scrape_job(job_id: int = None):
     import sys
     import django
 
-    # Set up Django
+    # Set up Django when run on its own. Never again inside a Celery child:
+    # a second setup() re-runs the logging config, whose new console handler
+    # binds to Celery's stderr proxy, and every later line from that child
+    # reaches the log file only, not the journal (seen 2026-10-09).
+    from django.apps import apps
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
-    django.setup()
+    if not apps.ready:
+        django.setup()
 
     from core.models import NewsSource, NewsArticle, NewsScrapeJob
     from django.utils import timezone

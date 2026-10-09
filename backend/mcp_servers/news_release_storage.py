@@ -9,9 +9,12 @@ from datetime import datetime
 from typing import List, Dict
 from asgiref.sync import sync_to_async
 
-# Setup Django
+# Setup Django when imported by a bare script; a second setup() inside a
+# Django process re-binds its logging (see news_scraper.run_scrape_job).
+from django.apps import apps
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
-django.setup()
+if not apps.ready:
+    django.setup()
 
 from core.models import NewsRelease, Company, Project
 from core.news_classification import classify_release_type, is_material_release_type

@@ -311,6 +311,14 @@ class NewsScrapeJobTests(TestCase):
                 mock.patch('django.db.close_old_connections'):
             return async_to_sync(news_scraper.run_scrape_job)(job_id=self.job.id)
 
+    def test_the_job_does_not_set_django_up_again(self):
+        # A second django.setup() in a Celery child re-runs the logging
+        # config, and the new console handler binds to Celery's stderr proxy:
+        # that child's lines then reach the log file only (2026-10-09).
+        with mock.patch('django.setup') as setup:
+            self._run([])
+        setup.assert_not_called()
+
     def test_one_bad_article_no_longer_fails_the_job(self):
         long_url = 'https://www.northernminer.com/news/' + 'x' * 200
         arts = [
