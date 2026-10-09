@@ -443,3 +443,21 @@ class ChatViewRequestHardeningTests(TestCase):
         line = next(m for m in logs.output if "assistant_turn" in m)
         self.assertIn("tools=insiders_company_summary", line)
         self.assertIn(f"user={self.user.id}", line)
+
+
+class UsageLimitSyncTests(TestCase):
+    def test_no_tier_keeps_a_token_cap(self):
+        # TOKEN_LIMITS is 0 for every tier since the meter counts every
+        # prompt token. A row-less explorer is synced to it; so is a row-less
+        # superuser, who skipped the sync and kept the model's 300k default
+        # (about ten questions under the new accounting).
+        from django.test import override_settings
+        User = get_user_model()
+        explorer = User.objects.create_user(username="e", email="e@x.test", password="x" * 16)
+        admin = User.objects.create_user(username="a", email="a@x.test", password="x" * 16,
+                                         is_superuser=True)
+        with override_settings(BETA_FREE_ACCESS=False):
+            for user, messages in ((explorer, 5), (admin, 50)):
+                usage = ai_chat.get_or_create_ai_usage(user)
+                self.assertEqual((usage.daily_message_limit, usage.daily_token_limit), (messages, 0),
+                                 user.username)

@@ -611,12 +611,23 @@ class DiscoveryTests(SimpleTestCase):
         result, _ = _gather({'https://x.com': home, 'https://x.com/management': challenge},
                             plain={'https://x.com/management': shell})
         self.assertEqual((result.failed, result.pages), (['https://x.com/management'], []))
-        # ... but the admin's override is read whatever it holds, as on the
-        # browser route: a challenged override naming three directors is read.
+        # ... the admin's override included: the browser route runs the
+        # page's script, the plain one does not, so a plain shell of the
+        # override would read as the team gone and two reads would retire
+        # it. A plain answer with two role words is a page that did not load;
+        # one with the team in it is read whatever else it holds.
         small = '<html><body><h2>Board</h2><p>Ann Lee</p><p>Director</p><p>Bob Ray</p><p>Director</p></body></html>'
         result, _ = _gather({'https://x.com/people/': challenge}, override='https://x.com/people/',
                             plain={'https://x.com/people/': small})
+        self.assertEqual((result.pages, result.failed), ([], ['https://x.com/people/']))
+        result, _ = _gather({'https://x.com/people/': challenge}, override='https://x.com/people/',
+                            plain={'https://x.com/people/': BOARD})
         self.assertEqual(([p.url for p in result.pages], result.failed), (['https://x.com/people/'], []))
+        # A refused shell on the homepage does not count as reaching the
+        # site, so no conventional-path sweep starts on a challenged host.
+        result, fetched = _gather({'https://x.com': challenge}, plain={'https://x.com': shell})
+        self.assertEqual((result.reached_site, result.pages), (False, []))
+        self.assertEqual(set(fetched), {'https://x.com'})
         # A retry redirected to a page this read already loaded is that page:
         # it gains the URL as a key and is not rendered a second time.
         both = '<html><body><a href="/management">Management</a><a href="/board">Board</a></body></html>'

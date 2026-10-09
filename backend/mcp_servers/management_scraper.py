@@ -849,6 +849,18 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
             plain = await asyncio.to_thread(_fetch_plain, url)
             soup = parse_html(plain[0]) if plain else None
             if soup is not None and not _unusable(soup):
+                # A plain answer counts only with the team in it. A page
+                # that builds its people in script answers a plain request
+                # with a shell, and taken as loaded that shell reads as the
+                # page without its people: two such reads would agree and
+                # retire the team. That holds for the admin's override too
+                # (the browser route runs the script; this one does not).
+                # Decided here, before the site counts as reached, so a
+                # refused shell does not start the conventional-path sweep.
+                hits = len(_ROLE.findall(soup.get_text(' ', strip=True)))
+                if hits < TEAM_PAGE_MIN_ROLES:
+                    logger.info(f"[MGMT] plain request answered without the team ({hits} role words): {url}")
+                    return _NOT_LOADED
                 logger.info(f"[MGMT] browser challenged, plain request answered: {url}")
                 return soup, plain[1], 'plain'
         return _NOT_LOADED
@@ -921,15 +933,6 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
         team, about = discover_team_links(soup, served, hosts)
         is_post = not accept and (excluded(served_key) or looks_like_post(soup))
         page = render_page(None, served, soup=soup)
-        if route == 'plain' and not accept and page.role_hits < TEAM_PAGE_MIN_ROLES:
-            # A plain answer counts only with the team in it. A page that
-            # builds its people in script answers with a shell, and taken as
-            # loaded that shell reads as the page without its people: two
-            # such reads would agree and retire the team. The admin's
-            # override is read whatever it holds, as on the browser route.
-            not_loaded.add(key)
-            visits.setdefault(served_key, None)
-            return None
         page.is_post = is_post
         page.keys = {key, served_key}
         language = language_of(served)

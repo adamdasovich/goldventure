@@ -182,6 +182,13 @@ def get_or_create_ai_usage(user):
                 update_fields.append('daily_token_limit')
             if update_fields:
                 usage.save(update_fields=update_fields)
+        elif usage.daily_token_limit != 0:
+            # A row-less superuser keeps the model's message default but
+            # must not keep its token default (300k): with the meter
+            # counting every prompt token that is about ten questions, and
+            # no tier has a token cap.
+            usage.daily_token_limit = 0
+            usage.save(update_fields=['daily_token_limit'])
 
     return usage
 

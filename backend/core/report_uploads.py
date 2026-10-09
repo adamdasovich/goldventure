@@ -29,6 +29,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 
@@ -73,12 +74,15 @@ def url_for(path: str) -> str:
     return f"{settings.SITE_URL.rstrip('/')}/{settings.MEDIA_URL.strip('/')}/{path}"
 
 
-def _digest(upload) -> str:
-    digest = hashlib.sha256()
+def digest(upload) -> str:
+    """The upload's hash, the name of its folder. Reads the whole file, so
+    the view computes it before opening its transaction: hashing 100 MB
+    under the flag's row lock held every other action on that flag."""
+    sha = hashlib.sha256()
     for chunk in upload.chunks():
-        digest.update(chunk)
+        sha.update(chunk)
     upload.seek(0)
-    return digest.hexdigest()[:32]
+    return sha.hexdigest()[:32]
 
 
 def _lock(digest: str) -> None:
@@ -96,13 +100,14 @@ def _stored_in(folder: str) -> str:
     return f'{folder}/{stored[0]}' if stored else ''
 
 
-def store(upload):
+def store(upload, file_digest: str = ''):
     """(storage path, public URL, created). `created` is False when the same
     file is already stored, whatever it was called then. Call inside
-    transaction.atomic(): the hash lock lasts until the transaction ends."""
-    digest = _digest(upload)
-    _lock(digest)
-    folder = f'{UPLOAD_DIR}/{digest}'
+    transaction.atomic(): the hash lock lasts until the transaction ends.
+    `file_digest`: digest(upload) computed ahead, outside the transaction."""
+    file_digest = file_digest or digest(upload)
+    _lock(file_digest)
+    folder = f'{UPLOAD_DIR}/{file_digest}'
     path = _stored_in(folder)
     if path:
         return path, url_for(path), False
@@ -149,22 +154,28 @@ def purge_orphans(now=None) -> list:
     except OSError:
         return removed
     for folder in folders:
-        try:
-            _, files = default_storage.listdir(f'{UPLOAD_DIR}/{folder}')
-        except OSError:
-            continue
-        for name in files:
-            path = f'{UPLOAD_DIR}/{folder}/{name}'
-            jobs = list(jobs_for(path).values_list('status', 'created_at', 'completed_at'))
-            if jobs:
-                stale = all(status in ('failed', 'cancelled') and (ended or created) < now - DEAD_JOB_AFTER
-                            for status, created, ended in jobs)
-            else:
-                stale = default_storage.get_modified_time(path) < now - ORPHAN_AFTER
-            if stale:
-                default_storage.delete(path)
-                removed.append(path)
-                logger.info(f"[REPORT-UPLOAD] Removed {path}: "
-                            f"{'its jobs all failed or were cancelled' if jobs else 'no job was created for it'}")
-        _remove_if_empty(f'{UPLOAD_DIR}/{folder}')
+        # Under the folder's hash lock, the one store() takes: the jobs are
+        # read only once a resubmission of this file in flight has committed
+        # (it revives a failed job to pending, which keeps the file), and
+        # the folder is not removed between a store's makedirs and its write.
+        with transaction.atomic():
+            _lock(folder)
+            try:
+                _, files = default_storage.listdir(f'{UPLOAD_DIR}/{folder}')
+            except OSError:
+                continue
+            for name in files:
+                path = f'{UPLOAD_DIR}/{folder}/{name}'
+                jobs = list(jobs_for(path).values_list('status', 'created_at', 'completed_at'))
+                if jobs:
+                    stale = all(status in ('failed', 'cancelled') and (ended or created) < now - DEAD_JOB_AFTER
+                                for status, created, ended in jobs)
+                else:
+                    stale = default_storage.get_modified_time(path) < now - ORPHAN_AFTER
+                if stale:
+                    default_storage.delete(path)
+                    removed.append(path)
+                    logger.info(f"[REPORT-UPLOAD] Removed {path}: "
+                                f"{'its jobs all failed or were cancelled' if jobs else 'no job was created for it'}")
+            _remove_if_empty(f'{UPLOAD_DIR}/{folder}')
     return removed

@@ -95,6 +95,11 @@ MAX_FILE_SIZE_BYTES = 500 * 1024 * 1024
 # Wait before asking again for a URL that answered with a block page instead
 # of the PDF; doubled on the second retry. See download_document.
 BLOCK_PAGE_WAIT_S = 45
+# The pages a host serves while its bot check runs, by title: the check is
+# script a browser runs, so a plain request never gets past it and the job
+# fails at once. Same titles as management_scraper._CHALLENGE_TITLE (not
+# imported: this file runs on the GPU droplet without the Django tree).
+BROWSER_CHECK_TITLE = re.compile(r'(?:robot challenge screen|one moment, please|just a moment)', re.IGNORECASE)
 
 # Hostnames taken from companies.website, loaded once per worker run.
 #
@@ -454,6 +459,14 @@ class DocumentProcessor:
             path, error_msg, blocked = self._save_response(response)
             if not blocked:
                 return path, error_msg
+            if blocked == 'final':
+                # A page that needs a browser never clears; two more
+                # downloads and 135 s of sleeps on the droplet would buy
+                # nothing (13 such jobs would hold it half an hour).
+                error_msg = (f"The site answered with a page instead of the PDF "
+                             f"(HTTP {response.status_code}, a browser check): {error_msg}")
+                logger.error(error_msg)
+                return None, error_msg
             if attempt < max_retries - 1:
                 wait_time = BLOCK_PAGE_WAIT_S * (attempt + 1)
                 logger.warning(f"Download attempt {attempt + 1} got a page instead of a PDF "
@@ -465,10 +478,13 @@ class DocumentProcessor:
             logger.error(error_msg)
             return None, error_msg
 
-    def _save_response(self, response) -> Tuple[Optional[Path], Optional[str], bool]:
+    def _save_response(self, response) -> Tuple[Optional[Path], Optional[str], str]:
         """Write the response body to a temp file: (path, error, blocked).
-        `blocked` is True when the body is not a PDF at all (a block or
-        challenge page), with its title in `error`."""
+        `blocked` is '' for a PDF, 'retry' for a block page that may lift
+        (Radware's), 'final' for a browser check that never will (SiteGround's
+        sgcaptcha answers HTTP 202, Cloudflare's 'Just a moment' and the
+        'One moment, please' loader by their titles); the page's title is in
+        `error`."""
         try:
             # Security: Check content-length header if available
             content_length = response.headers.get('content-length')
@@ -496,20 +512,27 @@ class DocumentProcessor:
                     return None, error_msg, False
 
             temp_file.close()
-            if not head.lstrip().startswith(b'%PDF'):
+            if total_size == 0:
+                os.unlink(temp_file.name)
+                return None, "empty response body", ''
+            # The PDF header may sit up to 1,024 bytes in (a BOM, a comment,
+            # junk a server prepends); readers accept that and docling parsed
+            # such files before this check existed.
+            if b'%PDF' not in head[:1024]:
                 os.unlink(temp_file.name)
                 title = re.search(rb'<title[^>]*>(.*?)</title>', head, re.IGNORECASE | re.DOTALL)
-                what = (title.group(1).decode('utf-8', 'replace').strip()[:80] if title
-                        else response.headers.get('content-type', 'unknown type'))
-                return None, f"{total_size} bytes, {what!r}", True
+                title_text = title.group(1).decode('utf-8', 'replace').strip()[:80] if title else ''
+                what = title_text or response.headers.get('content-type', 'unknown type')
+                final = response.status_code == 202 or bool(BROWSER_CHECK_TITLE.search(title_text))
+                return None, f"{total_size} bytes, {what!r}", 'final' if final else 'retry'
             logger.info(f"Downloaded {total_size / 1024 / 1024:.2f} MB to {temp_file.name}")
 
-            return Path(temp_file.name), None, False
+            return Path(temp_file.name), None, ''
 
         except Exception as e:
             error_msg = f"Failed to process download: {e}"
             logger.error(error_msg)
-            return None, error_msg, False
+            return None, error_msg, ''
 
     def extract_text(self, file_path: Path) -> Tuple[Optional[str], int, Optional[str]]:
         """Extract text from PDF using Docling (with OCR support for image-based PDFs)"""

@@ -215,6 +215,10 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         try:
             from core import report_queue
 
+            # Hashed before the transaction: it reads the whole upload, and
+            # under the flag's row lock that held every other action on the
+            # flag (another reviewer's decision, the hunt's approve_pick).
+            file_digest = report_uploads.digest(upload) if upload else ''
             with transaction.atomic():
                 flag, conflict = _locked_pending(flag.pk)
                 if conflict:
@@ -224,7 +228,7 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                     # lock on the file's hash: the same file stored before
                     # keeps its URL, so the job reuse below applies, and only
                     # a file this request stored is its to discard on failure.
-                    path, report_url, stored = report_uploads.store(upload)
+                    path, report_url, stored = report_uploads.store(upload, file_digest)
                     saved_path = path if stored else None
                 # Reuse an existing pending/processing/completed job for the
                 # same URL — avoids duplicate GPU work when the same report is
