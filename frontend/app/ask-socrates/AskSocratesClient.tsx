@@ -299,7 +299,11 @@ export default function AskSocratesClient() {
             onDelete={deleteDialogue}
           />
 
-          <main className="flex h-[calc(100dvh-13rem)] min-h-[28rem] flex-col rounded-2xl border border-slate-700/60 bg-slate-900/60 lg:h-auto">
+          {/* Below lg the conversation flows with the page and the composer
+              sticks to the bottom of the viewport; a fixed height here left
+              the lower third of the page cropped on a phone (the header,
+              beta banner and page header are taller than it allowed for). */}
+          <main className="flex min-h-[60dvh] flex-col rounded-2xl border border-slate-700/60 bg-slate-900/60 lg:min-h-0 lg:h-auto lg:overflow-hidden">
             <SocratesConversation
               chat={chat}
               variant="page"

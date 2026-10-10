@@ -144,8 +144,13 @@ export default function SocratesConversation({
 
   const scrollToBottom = useCallback(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, []);
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    // The page below lg scrolls the window, not the list.
+    if (variant === "page" && window.innerWidth < 1024) {
+      window.scrollTo({ top: document.documentElement.scrollHeight });
+    }
+  }, [variant]);
 
   const prevLen = useRef(0);
   useEffect(() => {
@@ -229,7 +234,11 @@ export default function SocratesConversation({
       {/* ── Messages ── */}
       <div
         ref={listRef}
-        className={`flex-1 overflow-y-auto overscroll-contain ${variant === "page" ? "px-1 py-2 sm:px-2" : "px-4 py-3"}`}
+        className={`flex-1 overscroll-contain ${
+          variant === "page"
+            ? "overflow-visible px-1 py-2 sm:px-2 lg:overflow-y-auto"
+            : "overflow-y-auto px-4 py-3"
+        }`}
       >
         {messages.length === 0 ? (
           <SocratesEmptyState
@@ -409,7 +418,11 @@ export default function SocratesConversation({
 
       {/* ── Composer ── */}
       <div
-        className={`border-t border-slate-700/50 ${variant === "page" ? "px-1 pt-3 sm:px-2" : "px-4 pt-3"} pb-3`}
+        className={`border-t border-slate-700/50 pb-3 ${
+          variant === "page"
+            ? "sticky bottom-0 z-10 rounded-b-2xl bg-slate-900/95 px-1 pt-3 backdrop-blur sm:px-2 lg:static lg:bg-transparent lg:backdrop-blur-none"
+            : "px-4 pt-3"
+        }`}
       >
         {scope && !scopeLocked && (
           <div className="mb-2 flex items-center gap-2">
