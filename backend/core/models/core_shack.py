@@ -13,10 +13,9 @@ by core/views/core_shack.py (cached ten minutes), so the card never shows a
 stale price or a release the company would rather it did not.
 """
 
-from datetime import date
-
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 HEADLINE_MAX = 60
 PITCH_MAX = 160
@@ -92,7 +91,7 @@ class CoreShackFeature(models.Model):
 
     @property
     def status(self) -> str:
-        today = date.today()
+        today = timezone.localdate()
         if not self.is_active:
             return 'off'
         if self.end_date < today:
@@ -105,7 +104,7 @@ class CoreShackFeature(models.Model):
     def current(cls, today=None):
         """The feature on show today: the newest-starting active one whose
         window covers the day. Overlaps resolve to the latest start."""
-        today = today or date.today()
+        today = today or timezone.localdate()
         return (cls.objects.filter(is_active=True, start_date__lte=today, end_date__gte=today)
                 .select_related('company', 'flagship_project')
                 .order_by('-start_date', '-id').first())

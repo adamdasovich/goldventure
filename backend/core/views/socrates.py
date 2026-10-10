@@ -366,7 +366,7 @@ def socrates_question_of_the_day(request):
     every visitor sees the same one and the answer can be cached by the
     model's own prompt cache.
     """
-    today = date.today()
+    today = timezone.localdate()
     key = f'socrates:qotd:{today.isoformat()}'
     row = cache.get(key)
     if row is None:

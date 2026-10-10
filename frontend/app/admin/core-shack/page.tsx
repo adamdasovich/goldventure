@@ -14,6 +14,7 @@ import {
   type CoreShackCard as CoreShackCardData,
   fmtDate,
 } from "@/lib/coreShack";
+import { revalidateCoreShack } from "./actions";
 
 type Form = {
   company_id: number | null;
@@ -253,6 +254,7 @@ export default function CoreShackAdminPage() {
       setForm(fromRow(saved));
       setNotice(`Saved. Status: ${saved.status}.`);
       await load();
+      if (accessToken) await revalidateCoreShack(accessToken);
       try {
         setPreview(await coreShackAPI.admin.preview(saved.id));
       } catch {
@@ -275,6 +277,7 @@ export default function CoreShackAdminPage() {
         setPreview(null);
       }
       await load();
+      if (accessToken) await revalidateCoreShack(accessToken);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Delete failed");
     }
@@ -299,6 +302,7 @@ export default function CoreShackAdminPage() {
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setForm((f) => ({ ...f, image_url: data.image_url }));
       setNotice("Image uploaded.");
+      await revalidateCoreShack(accessToken);
       setPreview(await coreShackAPI.admin.preview(editing));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");

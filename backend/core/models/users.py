@@ -239,6 +239,14 @@ class Company(models.Model):
     def __str__(self):
         return f"{self.name} ({self.ticker_symbol})" if self.ticker_symbol else self.name
 
+    @property
+    def profile_path(self) -> str:
+        """Canonical path of the profile page: /companies/{id}-{slug}
+        (/companies/{id} alone also resolves and redirects). One place for
+        the rule; the assistant's sources, the Core Shack card and the
+        subscription emails all build links from it."""
+        return f"/companies/{self.id}-{self.slug}" if self.slug else f"/companies/{self.id}"
+
     @classmethod
     def from_db(cls, db, field_names, values):
         # Stash the name as loaded so save() can tell a rename from a no-op.

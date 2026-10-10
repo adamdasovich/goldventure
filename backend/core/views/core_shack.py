@@ -78,7 +78,7 @@ def _money(v) -> str:
 
 
 def _company_href(c) -> str:
-    return f"/companies/{c.id}-{c.slug}" if c.slug else f"/companies/{c.id}"
+    return c.profile_path
 
 
 def _logo(c, request=None) -> str:
@@ -166,7 +166,7 @@ def _latest_release(c) -> dict | None:
 
 
 def _releases_90d(c) -> int:
-    return NewsRelease.objects.filter(company=c, release_date__gte=date.today() - timedelta(days=90)).count()
+    return NewsRelease.objects.filter(company=c, release_date__gte=timezone.localdate() - timedelta(days=90)).count()
 
 
 def _flagship(c, override=None) -> dict | None:
@@ -184,7 +184,7 @@ def _flagship(c, override=None) -> dict | None:
 
 
 def _next_event(c, f) -> dict | None:
-    if f.event_label and f.event_date and f.event_date >= date.today():
+    if f.event_label and f.event_date and f.event_date >= timezone.localdate():
         return {'label': f.event_label, 'date': f.event_date.isoformat(), 'url': f.event_url or None}
     ev = (SpeakerEvent.objects.filter(company=c, status__in=['scheduled', 'live'],
                                       scheduled_start__gte=timezone.now() - timedelta(hours=1))
@@ -294,7 +294,7 @@ def core_shack_archive(request):
     """Past features, newest first: the record that keeps the slot honest."""
     rows = cache.get('core_shack:archive')
     if rows is None:
-        today = date.today()
+        today = timezone.localdate()
         qs = (CoreShackFeature.objects.filter(is_active=True, end_date__lt=today)
               .select_related('company').order_by('-end_date')[:52])
         rows = [{
@@ -405,6 +405,12 @@ def _apply(f: CoreShackFeature, data: dict, creating: bool):
         company = Company.objects.filter(pk=cid).first()
         if company is None:
             return 'Company not found'
+        if not creating and company.pk != f.company_id:
+            # A new company: the old one's flagship override is meaningless
+            # and the CTA must be checked against the new domain, whether or
+            # not the body repeats it.
+            f.flagship_project = None
+            data = {**data, 'cta_url': data.get('cta_url', f.cta_url)}
         f.company = company
 
     for field, limit in (('headline', HEADLINE_MAX), ('pitch', PITCH_MAX)):
@@ -464,6 +470,10 @@ def _apply(f: CoreShackFeature, data: dict, creating: bool):
         if pid in (None, '', 0):
             f.flagship_project = None
         else:
+            try:
+                pid = int(pid)
+            except (TypeError, ValueError):
+                return 'flagship_project must be an integer'
             p = Project.objects.filter(pk=pid, company=f.company).first()
             if p is None:
                 return 'flagship_project must be one of the company\'s projects'

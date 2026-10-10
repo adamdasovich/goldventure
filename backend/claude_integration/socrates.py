@@ -177,6 +177,7 @@ def split_follow_up(text: str) -> Tuple[str, Optional[str]]:
 # --------------------------------------------------------------------------
 
 def _company_href(company_id, slug: Optional[str]) -> str:
+    # Mirrors Company.profile_path for callers that only hold the columns.
     if slug:
         return f"/companies/{company_id}-{slug}"
     return f"/companies/{company_id}"
@@ -223,7 +224,7 @@ def _document_sources(doc_ids: Iterable[int]) -> List[Dict]:
         return []
     out = []
     for d in docs:
-        url = d.file_url or (_company_href(d.company_id, d.company.slug) + "?tab=reports" if d.company_id else None)
+        url = d.file_url or (d.company.profile_path + "?tab=reports" if d.company_id else None)
         row = _source(
             "report", d.title or f"Document {d.id}", url,
             d.document_date, d.company.name if d.company_id else "",

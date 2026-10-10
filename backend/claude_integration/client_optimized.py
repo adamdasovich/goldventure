@@ -591,7 +591,10 @@ class OptimizedClaudeClient:
             # that intermediate turn, not to the answer. Left in capture
             # mode, the splitter would swallow every delta of the final
             # round (reviewed 2026-10-10). Drop it and start clean.
-            splitter.finish()
+            rest, _dropped = splitter.finish()
+            if rest:
+                # Text the splitter was holding as a possible marker start.
+                yield {"type": "text", "text": rest}
             splitter = FollowUpSplitter()
 
             rounds += 1

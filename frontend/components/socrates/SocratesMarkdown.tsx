@@ -104,7 +104,7 @@ function renderText(text: string, ctx: InlineCtx): React.ReactNode[] {
           title={row.definition}
           className={`${cls} hover:text-gold-300`}
         >
-          {m[1]}
+          {term}
         </Link>
       ) : (
         <abbr
@@ -113,7 +113,7 @@ function renderText(text: string, ctx: InlineCtx): React.ReactNode[] {
           className={`${cls} no-underline`}
           style={{ textDecoration: "underline dotted" }}
         >
-          {m[1]}
+          {term}
         </abbr>
       ),
     );

@@ -1509,6 +1509,15 @@ class SocratesDialogueAdmin(admin.ModelAdmin):
     inlines = [SocratesTurnInline]
     prepopulated_fields = {"public_slug": ("title",)}
 
+    def save_model(self, request, obj, form, change):
+        # The API's publish path stamps these; the admin form must too, or a
+        # dialogue published here sorts first forever (NULL published_at).
+        if obj.is_public and not obj.published_at:
+            from django.utils import timezone
+            obj.published_at = timezone.now()
+            obj.published_by = request.user
+        super().save_model(request, obj, form, change)
+
 
 # ---------------------------------------------------------------------------
 # The Core Shack: the paid featured-company card. /admin/core-shack in the
