@@ -368,9 +368,9 @@ Full doc: `docs/MANAGEMENT_DATA.md`. Prospector feature, free in beta.
   (`NewsRelease.jev_management_change`, `MANAGEMENT_CHANGE_INSTRUCTIONS` in
   `release_type_decisions.py`); the title regex in `is_management_news` is
   only the fallback for rows Jev has not answered, judged by
-  `core/test_data/management_news_cases.json` (2,581 cases with why; the
+  `core/test_data/management_news_cases.json` (2,588 cases with why; the
   `real` group is last year's titles on which the fallback decides as Jev's
-  answer would, `fallback_differs` the 14 on which it does not, pinned at
+  answer would, `fallback_differs` the 16 on which it does not, pinned at
   the fallback's answer). Do not add
   more title-shape rules for firms, advisers or elections to it (the
   positive election shapes it has are the last): fourteen rounds showed

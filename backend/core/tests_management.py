@@ -45,8 +45,8 @@ from mcp_servers.management_scraper import (
 # Groups: 'change' / 'not_change' (curated, from every review so far), 'typed'
 # (a stored release_type and its source), 'limit' (known limits, pinned so a
 # change to them is seen), 'real' (last year's candidate titles from prod on
-# which the fallback decides as Jev's answer of 2026-10-03 would) and
-# 'fallback_differs' (the 14 on which it does not, pinned at the fallback's
+# which the fallback decides as Jev's answer of 2026-10-10 would) and
+# 'fallback_differs' (the 16 on which it does not, pinned at the fallback's
 # answer, Jev's in jev_said).
 MANAGEMENT_NEWS_CASES = json.loads(
     (Path(__file__).parent / 'test_data' / 'management_news_cases.json').read_text(encoding='utf-8'))
@@ -72,7 +72,7 @@ class ManagementNewsMatcherTests(SimpleTestCase):
         for case in MANAGEMENT_NEWS_CASES:
             groups[case['group']] = groups.get(case['group'], 0) + 1
         self.assertEqual(groups, {'change': 112, 'not_change': 53, 'typed': 18, 'jev': 11, 'limit': 37,
-                                  'real': 2343, 'fallback_differs': 14})
+                                  'real': 2341, 'fallback_differs': 16})
         keys = {(c['t'], c.get('rt', ''), c.get('src', ''), c.get('jev')) for c in MANAGEMENT_NEWS_CASES}
         self.assertEqual(len(keys), len(MANAGEMENT_NEWS_CASES))      # no case twice
         for case in MANAGEMENT_NEWS_CASES:
