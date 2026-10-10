@@ -288,7 +288,10 @@ export default function AskSocratesClient() {
         </div>
 
         {/* ── Three columns ── */}
-        <div className="grid min-h-0 flex-1 gap-5 lg:grid-cols-[230px_minmax(0,1fr)_300px] lg:h-[calc(100dvh-11rem)]">
+        {/* grid-cols-1 is minmax(0,1fr): an auto track took the column's
+            min-content width (720px on a 320px phone) and the page scrolled
+            sideways. */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-[230px_minmax(0,1fr)_300px] lg:h-[calc(100dvh-11rem)]">
           <DialoguesRail
             className="hidden lg:flex"
             activeId={dialogueId}
@@ -303,7 +306,7 @@ export default function AskSocratesClient() {
               sticks to the bottom of the viewport; a fixed height here left
               the lower third of the page cropped on a phone (the header,
               beta banner and page header are taller than it allowed for). */}
-          <main className="flex min-h-[60dvh] flex-col rounded-2xl border border-slate-700/60 bg-slate-900/60 lg:min-h-0 lg:h-auto lg:overflow-hidden">
+          <main className="flex min-h-[60dvh] min-w-0 flex-col rounded-2xl border border-slate-700/60 bg-slate-900/60 lg:min-h-0 lg:h-auto lg:overflow-hidden">
             <SocratesConversation
               chat={chat}
               variant="page"
