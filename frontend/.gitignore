@@ -18,6 +18,8 @@
 # deploy.sh builds here, then swaps it into /.next and keeps one rollback.
 /.next-build/
 /.next-previous/
+# local verification builds (NEXT_DIST_DIR=.next-local-build)
+/.next-local-build/
 /out/
 
 # production
