@@ -201,7 +201,11 @@ def socrates_dialogue_detail(request, dialogue_id):
         return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
 
     if request.method == 'DELETE':
+        was_public = d.is_public
         d.delete()
+        cache.delete('socrates:agora')
+        if was_public:
+            cache.delete('socrates:public_list')
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     if request.method == 'PATCH':

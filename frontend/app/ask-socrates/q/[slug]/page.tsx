@@ -14,7 +14,9 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
-export const revalidate = 3600;
+// Unpublish and delete revalidate the path at once (app/ask-socrates/actions.ts);
+// ten minutes is the backstop for a change made in the Django admin.
+export const revalidate = 600;
 
 /* Published answers appear after a staff action, so there is nothing to
    prerender at build time; an empty list keeps the route on ISR. */
@@ -46,7 +48,7 @@ async function fetchDialogue(slug: string): Promise<PublicDialogue | null> {
   try {
     const res = await fetch(
       `${API_BASE_URL}/socrates/public/${encodeURIComponent(slug)}/`,
-      { next: { revalidate: 3600 } },
+      { next: { revalidate: 600 } },
     );
     if (!res.ok) return null;
     return (await res.json()) as PublicDialogue;

@@ -19,12 +19,10 @@ buyer cannot remove them.
 """
 
 import logging
-import os
 import re
 import uuid
 from datetime import date, timedelta
-from decimal import Decimal
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from django.conf import settings
 from django.core.cache import cache
@@ -267,9 +265,10 @@ def build_card(f: CoreShackFeature) -> dict:
             'next_event': _next_event(c, f),
             'releases_90d': releases_90d,
         },
-        'ask_socrates_url': f"/ask-socrates?company={c.id}&q=" + (
-            f"What has {company_name} announced in the last 90 days, and how is it funded?"
-        ).replace(' ', '%20'),
+        'ask_socrates_url': '/ask-socrates?' + urlencode({
+            'company': c.id,
+            'q': f"What has {company_name} announced in the last 90 days, and how is it funded?",
+        }),
     }
 
 
@@ -364,6 +363,9 @@ def _check_cta_url(url: str, company: Company) -> str | None:
     url = (url or '').strip()
     if not url:
         return 'cta_url is required'
+    if url.startswith('//'):
+        # Protocol-relative: an off-site URL dressed as a path.
+        return 'cta_url must be https:// or a path on this site'
     if url.startswith('/'):
         return None
     parsed = urlparse(url)
@@ -445,6 +447,8 @@ def _apply(f: CoreShackFeature, data: dict, creating: bool):
                          ('event_url', 500), ('filings_url', 500)):
         if field in data:
             val = str(data.get(field) or '').strip()[:limit]
+            if val.startswith('//'):
+                return f'{field} must be https:// or a path on this site'
             if val and not val.startswith('/') and field != 'event_label':
                 ok, reason = is_safe_url(val, resolve_dns=False)
                 if not ok:

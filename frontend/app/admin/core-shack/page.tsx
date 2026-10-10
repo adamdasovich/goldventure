@@ -46,7 +46,10 @@ function nextMondayWeek(): { start: string; end: string } {
   start.setDate(d.getDate() + toMonday);
   const end = new Date(start);
   end.setDate(start.getDate() + 6);
-  const iso = (x: Date) => x.toISOString().slice(0, 10);
+  // Local date parts: toISOString() is UTC and shifted the week a day
+  // forward after 7 PM Eastern.
+  const iso = (x: Date) =>
+    `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
   return { start: iso(start), end: iso(end) };
 }
 

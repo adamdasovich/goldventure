@@ -50,7 +50,10 @@ function glossaryIndex(rows: SocratesGlossaryRow[]): GlossaryIndex | null {
   const escaped = usable.map((r) =>
     r.term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
   );
-  const regex = new RegExp(`(?<![\\w-])(${escaped.join("|")})(?![\\w-])`, "gi");
+  // No lookbehind: Safari before 16.4 cannot parse it and the whole chunk
+  // would fail to load. The preceding character is captured instead and
+  // written back out as text.
+  const regex = new RegExp(`(^|[^\\w-])(${escaped.join("|")})(?![\\w-])`, "gi");
   const index = { regex, byKey };
   glossaryIndexCache.set(rows, index);
   return index;
@@ -66,24 +69,31 @@ type InlineCtx = {
   keyBase: string;
 };
 
+/* No lookbehind (Safari < 16.4). Underscore italics capture the character
+   before them (group 2) and the span itself (group 3); the prefix is
+   written back as text. */
 const INLINE_RE =
-  /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)|(?<!\*)\*(?!\*)[^*]+\*|(?<![\w/.])_[^_\n]+_(?![\w/.]))/g;
+  /(\*\*[^*\n]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)|\*(?!\*)[^*\n]+\*|(^|[\s(\[])(_[^_\n]+_)(?=[\s).,;:!?\]]|$))/g;
 
 function renderText(text: string, ctx: InlineCtx): React.ReactNode[] {
   if (!ctx.glossary || ctx.hits.n >= MAX_GLOSSARY_HITS) return [text];
   const out: React.ReactNode[] = [];
   let last = 0;
   let k = 0;
-  const re = new RegExp(ctx.glossary.regex.source, "gi");
+  // The compiled regex is shared (glossaryIndex caches it); calls never
+  // nest, so resetting lastIndex is enough.
+  const re = ctx.glossary.regex;
+  re.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    const key = m[1].toLowerCase();
+    const term = m[2];
+    const key = term.toLowerCase();
     const row = ctx.glossary.byKey.get(key);
     if (!row || ctx.seen.has(key)) continue;
     if (ctx.hits.n >= MAX_GLOSSARY_HITS) break;
     ctx.seen.add(key);
     ctx.hits.n += 1;
-    out.push(text.slice(last, m.index));
+    out.push(text.slice(last, m.index) + m[1]);
     const cls =
       "underline decoration-dotted decoration-gold-500/70 underline-offset-4 cursor-help";
     out.push(
@@ -122,7 +132,12 @@ function renderInline(text: string, ctx: InlineCtx): React.ReactNode[] {
   while ((m = re.exec(text)) !== null) {
     if (m.index > last)
       parts.push(...renderText(text.slice(last, m.index), ctx));
-    const tok = m[0];
+    let tok = m[0];
+    if (m[3] !== undefined) {
+      // Underscore italics: the captured prefix is plain text.
+      if (m[2]) parts.push(...renderText(m[2], ctx));
+      tok = m[3];
+    }
     const key = `${ctx.keyBase}i${k++}`;
     if (tok.startsWith("**")) {
       parts.push(
@@ -172,7 +187,7 @@ function renderInline(text: string, ctx: InlineCtx): React.ReactNode[] {
         </em>,
       );
     }
-    last = m.index + tok.length;
+    last = m.index + m[0].length;
   }
   if (last < text.length) parts.push(...renderText(text.slice(last), ctx));
   return parts;

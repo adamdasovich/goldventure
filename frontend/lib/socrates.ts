@@ -107,14 +107,18 @@ export function pickOne<T>(items: T[], seed?: number): T {
  * receipt() on the server so a loaded dialogue reads the same.
  */
 export function receiptLine(toolsCalled: string[] | undefined): string {
+  // Specific needles first: "reports_financials_*" is a financial statement,
+  // not a technical report; "industry_search_news" is the trade press, not
+  // the company news archive. First match wins.
   const labels: [string, string][] = [
+    ["reports_financials", "the financial statements"],
+    ["industry", "metal prices and trade press"],
     ["news", "the news archive"],
     ["reports", "technical reports"],
     ["search_documents", "the document library"],
     ["get_document_context", "the document library"],
     ["insiders", "SEDI insider filings"],
     ["financial", "the market and financing tables"],
-    ["industry", "metal prices and trade press"],
     ["insights", "the analytics tools"],
     ["mining", "the company directory"],
     ["glossary", "the glossary"],

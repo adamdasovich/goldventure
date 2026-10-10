@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { MessageSquarePlus, Trash2 } from "lucide-react";
-import { socratesAPI, type SocratesDialogueRow } from "@/lib/api";
+import type { SocratesDialogueRow } from "@/lib/api";
 
 interface DialoguesRailProps {
+  /** The caller's dialogues; the page fetches them once and hands them to
+   *  every rail it renders (the desktop column and the phone drawer). */
+  rows: SocratesDialogueRow[];
+  loaded: boolean;
   activeId: number | null;
-  /** Bumped by the conversation when a dialogue is created or deleted. */
-  version: number;
   signedIn: boolean;
   onOpen: (id: number) => void;
   onNew: () => void;
@@ -34,40 +36,16 @@ function when(iso: string) {
  * and the next question the answer provoked.
  */
 export default function DialoguesRail({
+  rows,
+  loaded,
   activeId,
-  version,
   signedIn,
   onOpen,
   onNew,
   onDelete,
   className = "",
 }: DialoguesRailProps) {
-  const [rows, setRows] = useState<SocratesDialogueRow[]>([]);
-  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (!signedIn) {
-      setRows([]);
-      setLoaded(true);
-      return;
-    }
-    let cancelled = false;
-    socratesAPI
-      .listDialogues()
-      .then((r) => {
-        if (!cancelled) setRows(r.results ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setRows([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoaded(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [signedIn, version]);
 
   const remove = async (id: number) => {
     if (!window.confirm("Delete this dialogue? Socrates forgets it entirely."))
@@ -75,7 +53,6 @@ export default function DialoguesRail({
     setBusy(id);
     try {
       await onDelete(id);
-      setRows((prev) => prev.filter((r) => r.id !== id));
     } finally {
       setBusy(null);
     }

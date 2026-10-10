@@ -9,7 +9,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useSocrates } from "@/hooks/useSocrates";
 import { useGlossaryTerms } from "@/hooks/useGlossaryTerms";
-import { companyAPI, socratesAPI } from "@/lib/api";
+import { companyAPI, socratesAPI, type SocratesDialogueRow } from "@/lib/api";
+import { revalidatePublicAnswer } from "./actions";
 import { receiptLine, ASK_SOCRATES_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 import SocratesConversation from "@/components/socrates/SocratesConversation";
@@ -37,6 +38,11 @@ export default function AskSocratesClient() {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
+  /* The dialogue list, fetched once here and handed to both rails (the
+     desktop column and the phone drawer), so a phone does not fetch it for
+     a rail it never sees. */
+  const [rows, setRows] = useState<SocratesDialogueRow[]>([]);
+  const [rowsLoaded, setRowsLoaded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   /* A ?q= question waits until the scope from ?company= has settled. */
@@ -119,6 +125,39 @@ export default function AskSocratesClient() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  useEffect(() => {
+    if (!isSignedIn) {
+      setRows([]);
+      setRowsLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    socratesAPI
+      .listDialogues()
+      .then((r) => {
+        if (!cancelled) setRows(r.results ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setRows([]);
+      })
+      .finally(() => {
+        if (!cancelled) setRowsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSignedIn, dialoguesVersion]);
+
+  const removeDialogue = useCallback(
+    async (id: number) => {
+      const row = rows.find((r) => r.id === id);
+      await deleteDialogue(id);
+      setRows((prev) => prev.filter((r) => r.id !== id));
+      if (row?.is_public) await revalidatePublicAnswer(row.public_slug);
+    },
+    [rows, deleteDialogue],
+  );
+
   const openDialogue = useCallback(
     async (id: number) => {
       setRailOpen(false);
@@ -165,6 +204,7 @@ export default function AskSocratesClient() {
         public_slug: d.public_slug,
       });
       bumpDialogues();
+      if (!d.is_public) await revalidatePublicAnswer(d.public_slug);
     } catch {
       /* shown as unchanged */
     } finally {
@@ -294,12 +334,13 @@ export default function AskSocratesClient() {
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-[230px_minmax(0,1fr)_300px] lg:h-[calc(100dvh-11rem)]">
           <DialoguesRail
             className="hidden lg:flex"
+            rows={rows}
+            loaded={rowsLoaded}
             activeId={dialogueId}
-            version={dialoguesVersion}
             signedIn={isSignedIn}
             onOpen={openDialogue}
             onNew={startNew}
-            onDelete={deleteDialogue}
+            onDelete={removeDialogue}
           />
 
           {/* Below lg the conversation flows with the page and the composer
@@ -350,12 +391,13 @@ export default function AskSocratesClient() {
             </div>
             <DialoguesRail
               className="min-h-0 flex-1"
+              rows={rows}
+              loaded={rowsLoaded}
               activeId={dialogueId}
-              version={dialoguesVersion}
               signedIn={isSignedIn}
               onOpen={openDialogue}
               onNew={startNew}
-              onDelete={deleteDialogue}
+              onDelete={removeDialogue}
             />
           </div>
         </div>

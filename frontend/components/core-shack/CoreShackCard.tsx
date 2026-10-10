@@ -110,8 +110,25 @@ export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
     }
   }, [card.id, c.name, surface]);
 
+  // The endpoint is a toggle, so the button must know whether the reader
+  // already watches the company before its first click.
+  useEffect(() => {
+    if (!accessToken || surface === "preview") return;
+    let cancelled = false;
+    watchlistAPI
+      .get(accessToken)
+      .then((r: { companies?: { id: number }[] }) => {
+        if (!cancelled)
+          setWatched((r.companies ?? []).some((x) => x.id === c.id));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, c.id, surface]);
+
   const toggleWatch = async () => {
-    if (!accessToken || watching) return;
+    if (!accessToken || watching || watched === null) return;
     setWatching(true);
     try {
       const r = await watchlistAPI.toggle(c.id, accessToken);
@@ -282,7 +299,7 @@ export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
               <button
                 type="button"
                 onClick={toggleWatch}
-                disabled={watching}
+                disabled={watching || watched === null}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:text-gold-300 disabled:opacity-50"
               >
                 <Eye className="h-4 w-4" />

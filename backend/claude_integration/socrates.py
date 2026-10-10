@@ -362,37 +362,3 @@ def merge_sources(groups: Iterable[Iterable[Dict]], limit: int = 24) -> List[Dic
             if len(out) >= limit:
                 return out
     return out
-
-
-def receipt(tools_called: Iterable[str]) -> str:
-    """
-    'Checked 3 releases, 1 technical report, SEDI filings.' — one line the
-    Evidence panel prints under the sources. Counts tool calls, not rows.
-    """
-    labels = {
-        "news": "the news archive",
-        "reports": "technical reports",
-        "search_documents": "the document library",
-        "get_document_context": "the document library",
-        "insiders": "SEDI insider filings",
-        "financial": "the market and financing tables",
-        "industry": "metal prices and trade press",
-        "insights": "the analytics tools",
-        "mining": "the company directory",
-        "glossary": "the glossary",
-        "guides": "the guides",
-    }
-    seen: List[str] = []
-    for t in tools_called:
-        if not t:
-            continue
-        for needle, label in labels.items():
-            if needle in t:
-                if label not in seen:
-                    seen.append(label)
-                break
-    if not seen:
-        return ""
-    if len(seen) == 1:
-        return f"Checked {seen[0]}."
-    return "Checked " + ", ".join(seen[:-1]) + " and " + seen[-1] + "."
