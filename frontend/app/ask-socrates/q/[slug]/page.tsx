@@ -136,7 +136,11 @@ export default async function PublicAnswerPage({
       {qaJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(qaJsonLd) }}
+          /* The question is user-typed and the answer model-written: a
+             literal "</script>" in either would end the block. */
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(qaJsonLd).replace(/</g, "\\u003c"),
+          }}
         />
       )}
       <article className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">

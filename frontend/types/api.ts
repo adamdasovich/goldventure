@@ -168,6 +168,13 @@ export interface ChatResponse {
   sources?: SocratesSource[];
   /** The saved dialogue this exchange was appended to (null when not saved). */
   dialogue_id?: number | null;
+  dialogue?: {
+    id: number;
+    title: string;
+    listed_in_agora: boolean;
+    is_public: boolean;
+    public_slug: string | null;
+  } | null;
   usage_remaining?: {
     messages_today: number;
     message_limit: number;

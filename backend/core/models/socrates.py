@@ -19,6 +19,7 @@ Two flags leave the owner's control deliberately:
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
 
 class SocratesDialogue(models.Model):
@@ -36,7 +37,9 @@ class SocratesDialogue(models.Model):
         default=True, help_text="Questions (never answers) may appear anonymised in the Agora feed.",
     )
     is_public = models.BooleanField(default=False, help_text="Published at /ask-socrates/q/<slug>.")
-    public_slug = models.SlugField(max_length=140, null=True, blank=True, unique=True)
+    # '' until published; unique only among published slugs (the constraint
+    # below), so the optional-string rule (blank=True, default='') holds.
+    public_slug = models.SlugField(max_length=140, blank=True, default='')
     published_at = models.DateTimeField(null=True, blank=True)
     published_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
@@ -51,6 +54,13 @@ class SocratesDialogue(models.Model):
         indexes = [
             models.Index(fields=['user', '-updated_at']),
             models.Index(fields=['is_public', '-published_at']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['public_slug'],
+                condition=~Q(public_slug=''),
+                name='socrates_dialogue_public_slug_unique',
+            ),
         ]
 
     def __str__(self):

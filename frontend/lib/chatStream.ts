@@ -20,7 +20,11 @@
  */
 
 import { claudeAPI, ApiError } from "@/lib/api";
-import type { ChatMessage, ChatStreamResult } from "@/lib/api";
+import type {
+  ChatMessage,
+  ChatStreamResult,
+  SocratesDialogueBrief,
+} from "@/lib/api";
 import type { ChatMode, SocratesSource } from "@/types/api";
 
 export type UsageRemaining = NonNullable<ChatStreamResult["usage_remaining"]>;
@@ -34,6 +38,7 @@ export type ChatOutcome =
       sources: SocratesSource[];
       toolsCalled: string[];
       dialogueId: number | null;
+      dialogue: SocratesDialogueBrief | null;
     }
   | { kind: "session-expired" }
   | {
@@ -153,6 +158,7 @@ export async function sendChatMessage(
       sources,
       toolsCalled: (response.tool_calls ?? []).map((t) => t.tool),
       dialogueId: response.dialogue_id ?? null,
+      dialogue: response.dialogue ?? null,
     };
   };
 
@@ -166,6 +172,7 @@ export async function sendChatMessage(
     sources: result.sources ?? streamedSources.slice(),
     toolsCalled: result.tools_called ?? [],
     dialogueId: result.dialogue_id ?? null,
+    dialogue: result.dialogue ?? null,
   });
 
   const failure = (error: unknown): ChatOutcome => ({

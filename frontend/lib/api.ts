@@ -403,6 +403,16 @@ export interface ChatStreamResult {
   sources?: SocratesSource[];
   tools_called?: string[];
   dialogue_id?: number | null;
+  dialogue?: SocratesDialogueBrief | null;
+}
+
+/** The saved dialogue's flags, returned with every answer. */
+export interface SocratesDialogueBrief {
+  id: number;
+  title: string;
+  listed_in_agora: boolean;
+  is_public: boolean;
+  public_slug: string | null;
 }
 
 /**

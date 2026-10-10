@@ -95,7 +95,10 @@ export default function PrivacyPolicyPage() {
             reopen them; you can delete any dialogue at any time. The text of
             a question (never the answer, never your identity) may appear in
             the Agora, the list of recent questions on the Ask Socrates page,
-            unless you keep that dialogue out of it from its menu.
+            unless you keep that dialogue out of it from its menu. Our editor
+            may also publish a dialogue as a public answer page; a published
+            page shows the questions and Socrates&apos;s answers but never
+            who asked, and deleting the dialogue takes the page down.
           </p>
           <p>
             <strong className="text-slate-100">

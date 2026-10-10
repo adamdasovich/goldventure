@@ -242,10 +242,12 @@ def claude_chat(request):
 
         # Add usage info to response
         result['usage_remaining'] = _usage_remaining(usage)
-        result['dialogue_id'] = persist_turns(
+        saved = persist_turns(
             request.user, options, None, message, result.get('message', ''),
             result.get('sources'), result.get('follow_up'), tools_called,
         )
+        result['dialogue'] = saved
+        result['dialogue_id'] = saved['id'] if saved else None
         # Tool inputs/results are the model's business, not the browser's.
         result.pop('conversation_history', None)
         result['tool_calls'] = [{'tool': tc.get('tool')} for tc in result.get('tool_calls', [])]
@@ -525,9 +527,9 @@ def _sse_chat_response(client, usage, message, conversation_history,
                     _log_assistant_turn(log_tag, user_id, tools_called,
                                         event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
-                    event['dialogue_id'] = (
-                        persist(''.join(answer_parts), event) if persist else None
-                    )
+                    saved = persist(''.join(answer_parts), event) if persist else None
+                    event['dialogue'] = saved
+                    event['dialogue_id'] = saved['id'] if saved else None
                 yield f"data: {json.dumps(event, default=str)}\n\n"
                 delivered = True
         except anthropic.APIStatusError as e:
@@ -691,10 +693,12 @@ def company_chat(request, company_id):
 
         # Add usage info to response
         result['usage_remaining'] = _usage_remaining(usage)
-        result['dialogue_id'] = persist_turns(
+        saved = persist_turns(
             request.user, options, company, message, result.get('message', ''),
             result.get('sources'), result.get('follow_up'), tools_called,
         )
+        result['dialogue'] = saved
+        result['dialogue_id'] = saved['id'] if saved else None
         result.pop('conversation_history', None)
         result['tool_calls'] = [{'tool': tc.get('tool')} for tc in result.get('tool_calls', [])]
 

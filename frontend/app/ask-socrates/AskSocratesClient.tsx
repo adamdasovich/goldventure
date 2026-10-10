@@ -41,15 +41,13 @@ export default function AskSocratesClient() {
   const [publishing, setPublishing] = useState(false);
   /* A ?q= question waits until the scope from ?company= has settled. */
   const [pendingQ, setPendingQ] = useState<string | null>(null);
-  const [dialogueMeta, setDialogueMeta] = useState<{
-    listed_in_agora: boolean;
-    is_public: boolean;
-    public_slug: string | null;
-  } | null>(null);
 
   const {
     dialogueId,
+    dialogueMeta,
+    setDialogueMeta,
     dialoguesVersion,
+    bumpDialogues,
     scope,
     setCompanyScope,
     isSignedIn,
@@ -79,12 +77,7 @@ export default function AskSocratesClient() {
     (async () => {
       if (dialogue && isSignedIn) {
         try {
-          const d = await loadDialogue(parseInt(dialogue, 10));
-          setDialogueMeta({
-            listed_in_agora: d.listed_in_agora,
-            is_public: d.is_public,
-            public_slug: d.public_slug,
-          });
+          await loadDialogue(parseInt(dialogue, 10));
         } catch {
           /* a deleted or foreign dialogue: start fresh */
         }
@@ -126,29 +119,6 @@ export default function AskSocratesClient() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Keep the dialogue menu's facts in step with the active dialogue.
-  useEffect(() => {
-    if (!dialogueId) {
-      setDialogueMeta(null);
-      return;
-    }
-    let cancelled = false;
-    socratesAPI
-      .getDialogue(dialogueId)
-      .then((d) => {
-        if (!cancelled)
-          setDialogueMeta({
-            listed_in_agora: d.listed_in_agora,
-            is_public: d.is_public,
-            public_slug: d.public_slug,
-          });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [dialogueId, dialoguesVersion]);
-
   const openDialogue = useCallback(
     async (id: number) => {
       setRailOpen(false);
@@ -175,7 +145,7 @@ export default function AskSocratesClient() {
     try {
       await socratesAPI.updateDialogue(dialogueId, { listed_in_agora: next });
     } catch {
-      setDialogueMeta({ ...dialogueMeta });
+      setDialogueMeta({ ...dialogueMeta, listed_in_agora: !next });
     }
   };
 
@@ -188,10 +158,13 @@ export default function AskSocratesClient() {
         !dialogueMeta.is_public,
       );
       setDialogueMeta({
+        id: d.id,
+        title: d.title,
         listed_in_agora: d.listed_in_agora,
         is_public: d.is_public,
         public_slug: d.public_slug,
       });
+      bumpDialogues();
     } catch {
       /* shown as unchanged */
     } finally {

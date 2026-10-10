@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { sendChatMessage, type UsageRemaining } from "@/lib/chatStream";
-import { socratesAPI, type SocratesCompanyBrief } from "@/lib/api";
+import {
+  socratesAPI,
+  type SocratesCompanyBrief,
+  type SocratesDialogueBrief,
+} from "@/lib/api";
 import {
   fetchSignupOfferClient,
   SIGNUP_OFFER_FALLBACK,
@@ -55,6 +59,10 @@ export function useSocrates(options: UseSocratesOptions) {
     null,
   );
   const [dialogueId, setDialogueId] = useState<number | null>(null);
+  /* The active dialogue's flags (Agora listing, published slug), from the
+     answer itself, so the page never refetches the transcript to read them. */
+  const [dialogueMeta, setDialogueMeta] =
+    useState<SocratesDialogueBrief | null>(null);
   const [scope, setScope] = useState<SocratesScope | null>(
     options.scope ?? null,
   );
@@ -170,10 +178,11 @@ export function useSocrates(options: UseSocratesOptions) {
             followUp: outcome.followUp,
             toolsCalled: outcome.toolsCalled,
           });
+          if (outcome.dialogue) setDialogueMeta(outcome.dialogue);
           if (outcome.dialogueId && outcome.dialogueId !== dialogueId) {
+            // A new dialogue: the rail needs its row. Later answers only
+            // touch updated_at, which the rail does not need live.
             setDialogueId(outcome.dialogueId);
-            setDialoguesVersion((v) => v + 1);
-          } else if (outcome.dialogueId) {
             setDialoguesVersion((v) => v + 1);
           }
           const remaining = outcome.usageRemaining;
@@ -231,6 +240,7 @@ export function useSocrates(options: UseSocratesOptions) {
   const reset = useCallback(() => {
     setMessages([]);
     setDialogueId(null);
+    setDialogueMeta(null);
     setNeedsAccount(false);
     setLiveSources([]);
     setInput("");
@@ -253,6 +263,13 @@ export function useSocrates(options: UseSocratesOptions) {
         })),
       );
       setDialogueId(d.id);
+      setDialogueMeta({
+        id: d.id,
+        title: d.title,
+        listed_in_agora: d.listed_in_agora,
+        is_public: d.is_public,
+        public_slug: d.public_slug,
+      });
       setNeedsAccount(false);
       if (options.scope === undefined) {
         setScope(
@@ -275,6 +292,9 @@ export function useSocrates(options: UseSocratesOptions) {
     },
     [dialogueId, reset],
   );
+
+  /** The rail refetches its list on the next bump (a rename, a publish). */
+  const bumpDialogues = useCallback(() => setDialoguesVersion((v) => v + 1), []);
 
   const setCompanyScope = useCallback(
     (company: SocratesCompanyBrief | null) => {
@@ -313,7 +333,10 @@ export function useSocrates(options: UseSocratesOptions) {
     setNeedsAccount,
     usageRemaining,
     dialogueId,
+    dialogueMeta,
+    setDialogueMeta,
     dialoguesVersion,
+    bumpDialogues,
     scope,
     setCompanyScope,
     scopeLocked: options.scope !== undefined,

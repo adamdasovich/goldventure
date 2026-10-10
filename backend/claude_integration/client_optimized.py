@@ -587,6 +587,13 @@ class OptimizedClaudeClient:
             if response.stop_reason != "tool_use":
                 break
 
+            # A "[[follow-up]]" line written before a tool call belongs to
+            # that intermediate turn, not to the answer. Left in capture
+            # mode, the splitter would swallow every delta of the final
+            # round (reviewed 2026-10-10). Drop it and start clean.
+            splitter.finish()
+            splitter = FollowUpSplitter()
+
             rounds += 1
             tool_results = yield from self._run_tool_round(
                 response, tools, all_tool_calls, tools_loaded_dynamically

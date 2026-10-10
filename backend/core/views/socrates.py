@@ -67,11 +67,23 @@ def _title_from(question: str) -> str:
     return cut + '…'
 
 
+def dialogue_brief(d) -> dict:
+    """The flags the page's dialogue menu needs; rides on every answer."""
+    return {
+        'id': d.id,
+        'title': d.title,
+        'listed_in_agora': d.listed_in_agora,
+        'is_public': d.is_public,
+        'public_slug': d.public_slug or None,
+    }
+
+
 def persist_turns(user, options: dict, company, question: str, answer: str,
                   sources=None, follow_up=None, tools_called=None):
     """
     Append a question/answer pair to the caller's dialogue, creating one on
-    the first exchange. Returns the dialogue id, or None when not saved.
+    the first exchange. Returns ``dialogue_brief`` of it, or None when not
+    saved.
 
     Never raises: a persistence failure must not turn a delivered answer
     into an error for the reader (the tokens are already spent).
@@ -102,7 +114,7 @@ def persist_turns(user, options: dict, company, question: str, answer: str,
                 tools_called=[t for t in (tools_called or []) if t][:40],
             )
             dialogue.save(update_fields=['company', 'updated_at'])
-            return dialogue.pk
+            return dialogue_brief(dialogue)
     except Exception:  # noqa: BLE001
         logger.exception("Could not save Socrates turns for user %s", getattr(user, 'id', None))
         return None
@@ -125,7 +137,7 @@ def _dialogue_row(d, turn_count=None):
         'company': _company_brief(d.company),
         'listed_in_agora': d.listed_in_agora,
         'is_public': d.is_public,
-        'public_slug': d.public_slug,
+        'public_slug': d.public_slug or None,
         'turn_count': turn_count if turn_count is not None else d.turns.count(),
         'created_at': d.created_at.isoformat(),
         'updated_at': d.updated_at.isoformat(),
@@ -155,7 +167,12 @@ def socrates_dialogues(request):
     if request.method == 'POST':
         company = None
         cid = request.data.get('company_id')
-        if cid:
+        if cid not in (None, '', 0):
+            try:
+                cid = int(cid)
+            except (TypeError, ValueError):
+                return Response({'error': 'company_id must be an integer'},
+                                status=status.HTTP_400_BAD_REQUEST)
             company = Company.objects.filter(pk=cid).first()
         d = SocratesDialogue.objects.create(
             user=request.user, company=company,
@@ -285,7 +302,7 @@ def socrates_agora(request):
 
 def _public_qs():
     return (SocratesDialogue.objects.filter(is_public=True)
-            .exclude(public_slug__isnull=True).exclude(public_slug='')
+            .exclude(public_slug='')
             .select_related('company').order_by('-published_at'))
 
 
@@ -372,7 +389,9 @@ def socrates_question_of_the_day(request):
                 },
                 'date': today.isoformat(),
             }
-        cache.set(key, row, 60 * 60 * 6)
+        # An empty window is cached briefly only: a visit before the 7 AM
+        # scrape must not blank the card for everyone until midday.
+        cache.set(key, row, 60 * 60 * 6 if row else 300)
     return Response(row)
 
 

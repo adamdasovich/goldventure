@@ -39,7 +39,9 @@ function glossaryIndex(rows: SocratesGlossaryRow[]): GlossaryIndex | null {
   const cached = glossaryIndexCache.get(rows);
   if (cached) return cached;
   const usable = rows
-    .filter((r) => r.term.length >= 4 && r.term.length <= 40)
+    // Three letters in, so NPV, PEA and IRR (the acronyms the persona is
+    // told to explain) get their definitions; the server ships from 3 too.
+    .filter((r) => r.term.length >= 3 && r.term.length <= 40)
     .sort((a, b) => b.term.length - a.term.length)
     .slice(0, 600);
   if (!usable.length) return null;
@@ -65,7 +67,7 @@ type InlineCtx = {
 };
 
 const INLINE_RE =
-  /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)|(?<!\*)\*(?!\*)[^*]+\*|_[^_\n]+_)/g;
+  /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)|(?<!\*)\*(?!\*)[^*]+\*|(?<![\w/.])_[^_\n]+_(?![\w/.]))/g;
 
 function renderText(text: string, ctx: InlineCtx): React.ReactNode[] {
   if (!ctx.glossary || ctx.hits.n >= MAX_GLOSSARY_HITS) return [text];

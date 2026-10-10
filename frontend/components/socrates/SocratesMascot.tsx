@@ -32,9 +32,14 @@ export default function SocratesMascot({
   const [isVibrating, setIsVibrating] = useState(false);
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClick = useRef(false);
+  /* Android fires contextmenu on a long press as well, in the same tick as
+     the timer; a ref, not the state closure, is what stops the double. */
+  const lastFart = useRef(0);
 
   const fart = useCallback(() => {
-    if (isVibrating) return;
+    const now = Date.now();
+    if (now - lastFart.current < 1500) return;
+    lastFart.current = now;
     setIsVibrating(true);
     trackSocrates("fart", { surface });
     try {
@@ -47,7 +52,7 @@ export default function SocratesMascot({
       // Audio not supported
     }
     setTimeout(() => setIsVibrating(false), 1200);
-  }, [isVibrating, surface]);
+  }, [surface]);
 
   const ask = useCallback(() => {
     if (suppressClick.current) {
@@ -67,10 +72,15 @@ export default function SocratesMascot({
     [fart],
   );
 
-  // Touch: a press held 500ms is the right click.
+  // Touch: a press held 500ms is the right click. Mobile browsers mostly do
+  // not fire click after a long press, so the suppression clears itself
+  // rather than eating the next ordinary tap.
   const onTouchStart = useCallback(() => {
     longPress.current = setTimeout(() => {
       suppressClick.current = true;
+      setTimeout(() => {
+        suppressClick.current = false;
+      }, 700);
       fart();
     }, 500);
   }, [fart]);
