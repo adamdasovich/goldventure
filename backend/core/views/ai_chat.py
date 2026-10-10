@@ -50,6 +50,8 @@ from ..models import (
 )
 
 from claude_integration.client_optimized import OptimizedClaudeClient
+from claude_integration.socrates import socrates_system_prompt
+from .socrates import chat_options, persist_turns
 
 from ..serializers import (
     CompanySerializer, CompanyDetailSerializer,
@@ -217,29 +219,36 @@ def claude_chat(request):
     message, conversation_history, usage, error_response = _validate_chat_request(request)
     if error_response is not None:
         return error_response
+    options = chat_options(request)
 
     try:
         client = OptimizedClaudeClient()
 
-        # Server-built prompt only (system_prompt=None -> the default).
+        # Server-built prompt only: Socrates, with the cross-examine
+        # directive when the reader pressed that button. The body's
+        # system_prompt is ignored (see _validate_chat_request).
         result = client.chat(
             message=message,
             conversation_history=conversation_history,
-            system_prompt=None,
+            system_prompt=socrates_system_prompt(mode=options['mode']),
         )
 
         # Record the real cost of the whole tool loop as the API reported it.
         usage.record_usage(
             result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE
         )
-        _log_assistant_turn(
-            'claude_chat', request.user.id,
-            [tc.get('tool') for tc in result.get('tool_calls', [])],
-            result.get('usage', {}),
-        )
+        tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
+        _log_assistant_turn('claude_chat', request.user.id, tools_called, result.get('usage', {}))
 
         # Add usage info to response
         result['usage_remaining'] = _usage_remaining(usage)
+        result['dialogue_id'] = persist_turns(
+            request.user, options, None, message, result.get('message', ''),
+            result.get('sources'), result.get('follow_up'), tools_called,
+        )
+        # Tool inputs/results are the model's business, not the browser's.
+        result.pop('conversation_history', None)
+        result['tool_calls'] = [{'tool': tc.get('tool')} for tc in result.get('tool_calls', [])]
 
         return Response(result)
 
@@ -456,32 +465,25 @@ def _log_assistant_turn(tag, user_id, tools_called, usage_dict):
 FALLBACK_TOKENS_PER_MESSAGE = 31_000
 
 
-def _company_system_prompt(company) -> str:
-    """Company-specific system prompt shared by company_chat and its stream."""
-    today = datetime.now().strftime('%B %d, %Y')
-    return f"""You are a helpful AI assistant for {company.name} ({company.ticker_symbol}).
-
-Today's date is {today}. All dates in the database are real and current — do NOT treat any dates as test data or futuristic.
-
-You have access to tools for company data including projects, resources, financials, insider trades, news, and documents.
-Every tool is available on every message. Check the relevant tool before saying the platform has no data on something.
-
-Company context:
-- Name: {company.name}
-- Ticker: {company.ticker_symbol} ({company.exchange.upper() if company.exchange else 'N/A'})
-- CEO: {company.ceo_name if company.ceo_name else 'N/A'}
-- HQ: {company.headquarters_city}, {company.headquarters_country}
-
-Be concise but thorough. Cite data sources and dates when relevant."""
+def _company_system_prompt(company, mode: str = '') -> str:
+    """
+    Company-scoped system prompt shared by company_chat and its stream:
+    Socrates, with a company block (claude_integration.socrates).
+    """
+    return socrates_system_prompt(company=company, mode=mode or None)
 
 
 def _sse_chat_response(client, usage, message, conversation_history,
-                       system_prompt, user_id, log_tag):
+                       system_prompt, user_id, log_tag, persist=None):
     """
     Shared body of the streaming chat views: run the client's chat_stream
     generator and frame its events as SSE, recording usage on completion.
+
+    ``persist(answer_text, done_event)`` is called once on the 'done' event
+    and its return value (the dialogue id, or None) rides on that event.
     """
     def event_stream():
+        answer_parts = []
         # Metering must not depend on the stream ending cleanly: a client
         # disconnect closes this generator with GeneratorExit (a BaseException
         # the except clauses below never see), and a mid-stream API error
@@ -513,6 +515,8 @@ def _sse_chat_response(client, usage, message, conversation_history,
             ):
                 if event.get('type') == 'status':
                     tools_called.append(event.get('tool'))
+                elif event.get('type') == 'text':
+                    answer_parts.append(event.get('text') or '')
                 if event.get('type') == 'done':
                     record_once(
                         event.get('usage', {}).get('total_tokens')
@@ -521,7 +525,10 @@ def _sse_chat_response(client, usage, message, conversation_history,
                     _log_assistant_turn(log_tag, user_id, tools_called,
                                         event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
-                yield f"data: {json.dumps(event)}\n\n"
+                    event['dialogue_id'] = (
+                        persist(''.join(answer_parts), event) if persist else None
+                    )
+                yield f"data: {json.dumps(event, default=str)}\n\n"
                 delivered = True
         except anthropic.APIStatusError as e:
             logger.error(f"{log_tag} API error for user {user_id}: {e.status_code} {str(e)}")
@@ -571,17 +578,26 @@ def claude_chat_stream(request):
     message, conversation_history, usage, error_response = _validate_chat_request(request)
     if error_response is not None:
         return error_response
+    options = chat_options(request)
+    user = request.user
+
+    def persist(answer, done):
+        return persist_turns(
+            user, options, None, message, answer,
+            done.get('sources'), done.get('follow_up'), done.get('tools_called'),
+        )
 
     return _sse_chat_response(
         client=OptimizedClaudeClient(),
         usage=usage,
         message=message,
         conversation_history=conversation_history,
-        # Server-built prompt only (None -> the default); the body's
-        # system_prompt is ignored, see the comment above _validate_chat_request.
-        system_prompt=None,
+        # Server-built prompt only; the body's system_prompt is ignored, see
+        # the comment above _validate_chat_request.
+        system_prompt=socrates_system_prompt(mode=options['mode']),
         user_id=request.user.id,
         log_tag='claude_chat_stream',
+        persist=persist,
     )
 
 
@@ -596,6 +612,7 @@ def company_chat_stream(request, company_id):
     message, conversation_history, usage, error_response = _validate_chat_request(request)
     if error_response is not None:
         return error_response
+    options = chat_options(request)
 
     try:
         company = Company.objects.get(pk=company_id)
@@ -605,14 +622,23 @@ def company_chat_stream(request, company_id):
             status=status.HTTP_404_NOT_FOUND
         )
 
+    user = request.user
+
+    def persist(answer, done):
+        return persist_turns(
+            user, options, company, message, answer,
+            done.get('sources'), done.get('follow_up'), done.get('tools_called'),
+        )
+
     return _sse_chat_response(
         client=OptimizedClaudeClient(company_id=company_id, user=request.user),
         usage=usage,
         message=message,
         conversation_history=conversation_history,
-        system_prompt=_company_system_prompt(company),
+        system_prompt=_company_system_prompt(company, options['mode']),
         user_id=request.user.id,
         log_tag=f'company_chat_stream[{company_id}]',
+        persist=persist,
     )
 
 
@@ -637,11 +663,12 @@ def company_chat(request, company_id):
     message, conversation_history, usage, error_response = _validate_chat_request(request)
     if error_response is not None:
         return error_response
+    options = chat_options(request)
 
     try:
         # Get company for context
         company = Company.objects.get(pk=company_id)
-        system_prompt = _company_system_prompt(company)
+        system_prompt = _company_system_prompt(company, options['mode'])
 
         # Initialize Claude client with company context
         user = request.user if request.user.is_authenticated else None
@@ -658,14 +685,18 @@ def company_chat(request, company_id):
         usage.record_usage(
             result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE
         )
-        _log_assistant_turn(
-            f'company_chat[{company_id}]', request.user.id,
-            [tc.get('tool') for tc in result.get('tool_calls', [])],
-            result.get('usage', {}),
-        )
+        tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
+        _log_assistant_turn(f'company_chat[{company_id}]', request.user.id,
+                            tools_called, result.get('usage', {}))
 
         # Add usage info to response
         result['usage_remaining'] = _usage_remaining(usage)
+        result['dialogue_id'] = persist_turns(
+            request.user, options, company, message, result.get('message', ''),
+            result.get('sources'), result.get('follow_up'), tools_called,
+        )
+        result.pop('conversation_history', None)
+        result['tool_calls'] = [{'tool': tc.get('tool')} for tc in result.get('tool_calls', [])]
 
         return Response(result)
 

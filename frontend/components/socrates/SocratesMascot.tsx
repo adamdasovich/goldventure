@@ -1,0 +1,107 @@
+"use client";
+
+import { useCallback, useRef, useState } from "react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { ASK_SOCRATES_PATH, MASCOT_TOOLTIP } from "@/lib/socrates";
+import { trackSocrates } from "@/lib/analytics";
+
+interface SocratesMascotProps {
+  /** Rendered width classes; the image is 280x280. */
+  className?: string;
+  /** Left click goes to /ask-socrates (default) or runs this instead. */
+  onAsk?: () => void;
+  priority?: boolean;
+  /** Where the click came from, for analytics. */
+  surface?: string;
+}
+
+/**
+ * Socrates, the mascot. Left click asks him a question (the /ask-socrates
+ * page); right click keeps the easter egg: he vibrates and, regrettably,
+ * farts. A long press on a phone, where there is no right button, does the
+ * same, so nobody is denied it.
+ */
+export default function SocratesMascot({
+  className = "w-32 sm:w-40 lg:w-48",
+  onAsk,
+  priority = false,
+  surface = "home",
+}: SocratesMascotProps) {
+  const router = useRouter();
+  const [isVibrating, setIsVibrating] = useState(false);
+  const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressClick = useRef(false);
+
+  const fart = useCallback(() => {
+    if (isVibrating) return;
+    setIsVibrating(true);
+    trackSocrates("fart", { surface });
+    try {
+      const audio = new Audio("/sounds/fart.mp3");
+      // play() returns a promise that rejects when autoplay is blocked; the
+      // old try/catch never saw it and the console filled with an unhandled
+      // rejection on every first click.
+      audio.play().catch(() => {});
+    } catch {
+      // Audio not supported
+    }
+    setTimeout(() => setIsVibrating(false), 1200);
+  }, [isVibrating, surface]);
+
+  const ask = useCallback(() => {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      return;
+    }
+    trackSocrates("open", { surface, via: "mascot" });
+    if (onAsk) onAsk();
+    else router.push(ASK_SOCRATES_PATH);
+  }, [onAsk, router, surface]);
+
+  const onContextMenu = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      fart();
+    },
+    [fart],
+  );
+
+  // Touch: a press held 500ms is the right click.
+  const onTouchStart = useCallback(() => {
+    longPress.current = setTimeout(() => {
+      suppressClick.current = true;
+      fart();
+    }, 500);
+  }, [fart]);
+  const onTouchEnd = useCallback(() => {
+    if (longPress.current) clearTimeout(longPress.current);
+    longPress.current = null;
+  }, []);
+
+  return (
+    <button
+      type="button"
+      onClick={ask}
+      onContextMenu={onContextMenu}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
+      title={MASCOT_TOOLTIP}
+      className="relative shrink-0 cursor-pointer bg-transparent border-0 p-0 select-none focus:outline-none focus-visible:outline-2 focus-visible:outline-gold-500 focus-visible:outline-offset-4 rounded-full"
+      aria-label="Ask Socrates"
+      style={{ WebkitTouchCallout: "none" }}
+    >
+      <div className="absolute inset-0 rounded-full bg-gold-500/10 blur-3xl scale-110"></div>
+      <Image
+        src="/images/socrates-miner.png"
+        alt="Socrates, the Junior Mining Intelligence mascot"
+        width={280}
+        height={280}
+        className={`relative h-auto opacity-90 hover:opacity-100 transition-opacity duration-300 drop-shadow-2xl ${className} ${isVibrating ? "animate-vibrate" : ""}`}
+        priority={priority}
+        draggable={false}
+      />
+    </button>
+  );
+}

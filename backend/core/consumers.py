@@ -2018,7 +2018,7 @@ EDITOR_GROUP = 'ask_editor_editors'
 
 class EditorChatConsumer(AsyncWebsocketConsumer):
     """
-    WebSocket consumer for the homepage "Ask the Editor" widget.
+    WebSocket consumer for the homepage "Message the Editor" widget.
 
     Two kinds of connection share this consumer:
 

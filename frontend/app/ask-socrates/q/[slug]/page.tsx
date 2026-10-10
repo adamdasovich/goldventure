@@ -1,0 +1,254 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import Image from "next/image";
+import { notFound } from "next/navigation";
+import SiteNav from "@/components/SiteNav";
+import SocratesMarkdown from "@/components/socrates/SocratesMarkdown";
+import EvidencePanel from "@/components/socrates/EvidencePanel";
+import { CITES_NOT_RECOMMENDS, receiptLine } from "@/lib/socrates";
+import type { SocratesSource } from "@/types/api";
+
+const BASE = "https://juniorminingintelligence.com";
+const API_BASE_URL =
+  process.env.API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8000/api";
+
+export const revalidate = 3600;
+
+/* Published answers appear after a staff action, so there is nothing to
+   prerender at build time; an empty list keeps the route on ISR. */
+export function generateStaticParams() {
+  return [];
+}
+
+interface PublicTurn {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  mode: string;
+  sources: SocratesSource[];
+  follow_up: string | null;
+  tools_called: string[];
+  created_at: string;
+}
+
+interface PublicDialogue {
+  slug: string;
+  title: string;
+  company: { id: number; name: string; slug?: string | null } | null;
+  published_at: string | null;
+  updated_at: string;
+  turns: PublicTurn[];
+}
+
+async function fetchDialogue(slug: string): Promise<PublicDialogue | null> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/socrates/public/${encodeURIComponent(slug)}/`,
+      { next: { revalidate: 3600 } },
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as PublicDialogue;
+  } catch {
+    return null;
+  }
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const d = await fetchDialogue(slug);
+  if (!d) return { title: "Ask Socrates" };
+  const first = d.turns.find((t) => t.role === "assistant");
+  const description = (first?.content || d.title)
+    .replace(/[*_`#>|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 160);
+  return {
+    title: `${d.title} · Ask Socrates`,
+    description,
+    alternates: { canonical: `${BASE}/ask-socrates/q/${d.slug}` },
+    openGraph: {
+      title: d.title,
+      description,
+      url: `${BASE}/ask-socrates/q/${d.slug}`,
+      type: "article",
+    },
+  };
+}
+
+function plain(md: string) {
+  return md
+    .replace(/[*_`#>|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * A published dialogue: the question, Socrates' answer with its sources,
+ * and the exchange that followed. Static-ish (ISR), indexable, and a
+ * canonical home for an answer worth linking to.
+ */
+export default async function PublicAnswerPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = await params;
+  const d = await fetchDialogue(slug);
+  if (!d) notFound();
+
+  const firstQ = d.turns.find((t) => t.role === "user");
+  const firstA = d.turns.find((t) => t.role === "assistant");
+  const qaJsonLd =
+    firstQ && firstA
+      ? {
+          "@context": "https://schema.org",
+          "@type": "QAPage",
+          mainEntity: {
+            "@type": "Question",
+            name: plain(firstQ.content).slice(0, 200),
+            text: plain(firstQ.content),
+            answerCount: 1,
+            dateCreated: firstQ.created_at,
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: plain(firstA.content),
+              dateCreated: firstA.created_at,
+              url: `${BASE}/ask-socrates/q/${d.slug}`,
+              author: {
+                "@type": "Organization",
+                name: "Junior Mining Intelligence",
+              },
+            },
+          },
+        }
+      : null;
+
+  return (
+    <div className="min-h-screen">
+      <SiteNav />
+      {qaJsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(qaJsonLd) }}
+        />
+      )}
+      <article className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
+        <nav className="mb-6 text-xs text-slate-500" aria-label="Breadcrumb">
+          <Link href="/" className="hover:text-gold-300">
+            Home
+          </Link>
+          <span className="mx-1.5">/</span>
+          <Link href="/ask-socrates" className="hover:text-gold-300">
+            Ask Socrates
+          </Link>
+          <span className="mx-1.5">/</span>
+          <span className="text-slate-400">Published answer</span>
+        </nav>
+
+        <header className="mb-8 flex items-start gap-4">
+          <Image
+            src="/images/socrates-miner.png"
+            alt="Socrates, the Junior Mining Intelligence mascot"
+            width={72}
+            height={72}
+            className="h-16 w-16 shrink-0 rounded-full bg-slate-800/60 object-cover sm:h-[72px] sm:w-[72px]"
+          />
+          <div>
+            <p className="font-mono text-[11px] uppercase tracking-widest text-gold-500">
+              A dialogue with Socrates
+              {d.company ? ` · ${d.company.name}` : ""}
+            </p>
+            <h1 className="mt-1 font-display text-2xl font-semibold italic tracking-tight text-gold-400 sm:text-3xl text-balance">
+              {d.title}
+            </h1>
+            {d.published_at && (
+              <p className="mt-1 text-xs text-slate-500">
+                Published{" "}
+                {new Date(d.published_at).toLocaleDateString(undefined, {
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                })}
+                . Figures are as of the date of the answer.
+              </p>
+            )}
+          </div>
+        </header>
+
+        <div className="space-y-6">
+          {d.turns.map((t) =>
+            t.role === "user" ? (
+              <div key={t.id} className="flex justify-end">
+                <div className="max-w-[85%] rounded-[var(--radius-md)] gradient-gold px-4 py-2.5 text-white">
+                  {t.mode === "cross_examine" && (
+                    <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-white/80">
+                      Cross-examination
+                    </div>
+                  )}
+                  <p className="whitespace-pre-wrap text-[15px] leading-relaxed">
+                    {t.content}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div key={t.id}>
+                <div className="mb-1 text-xs font-medium text-slate-400">
+                  Socrates
+                </div>
+                <div className="glass rounded-[var(--radius-md)] border border-slate-700 px-4 py-3">
+                  <SocratesMarkdown text={t.content} glossaryLinks={false} />
+                  {t.tools_called?.length > 0 && (
+                    <p className="mt-3 text-[11px] text-slate-500">
+                      {receiptLine(t.tools_called)}
+                    </p>
+                  )}
+                  {t.sources?.length > 0 && (
+                    <EvidencePanel
+                      compact
+                      sources={t.sources}
+                      className="mt-3 rounded-lg border border-slate-800 bg-slate-900/60 p-1"
+                    />
+                  )}
+                </div>
+                {t.follow_up && (
+                  <Link
+                    href={`/ask-socrates?q=${encodeURIComponent(t.follow_up)}`}
+                    className="mt-2 inline-flex max-w-full items-start gap-2 rounded-xl border border-gold-500/50 bg-gold-500/10 px-3.5 py-2 text-left text-sm text-gold-200 transition-colors hover:bg-gold-500/20"
+                  >
+                    <span className="mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
+                      Socrates asks
+                    </span>
+                    <span>{t.follow_up}</span>
+                  </Link>
+                )}
+              </div>
+            ),
+          )}
+        </div>
+
+        <footer className="mt-10 rounded-2xl border border-gold-500/30 bg-slate-800/40 p-5 text-center">
+          <p className="text-sm italic text-slate-400">
+            {CITES_NOT_RECOMMENDS}
+          </p>
+          <Link
+            href={
+              d.company
+                ? `/ask-socrates?company=${d.company.id}`
+                : "/ask-socrates"
+            }
+            className="mt-3 inline-flex min-h-11 items-center rounded-lg border border-gold-500/40 bg-gold-500/10 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/20"
+          >
+            Ask Socrates your own question →
+          </Link>
+        </footer>
+      </article>
+    </div>
+  );
+}

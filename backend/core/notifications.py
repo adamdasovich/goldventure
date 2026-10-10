@@ -380,7 +380,7 @@ Junior Mining Intelligence Platform
 
 
 def send_editor_question_notification(thread, message):
-    """Alert the editor that a user asked a question from the "Ask the Editor" widget.
+    """Alert the editor that a user asked a question from the "Message the Editor" widget.
 
     The widget is a live WebSocket chat, but nobody sits on the inbox all day,
     so an unanswered question would otherwise just sit there. Throttled by the
@@ -395,7 +395,7 @@ def send_editor_question_notification(thread, message):
     asker_name = asker.get_full_name() or asker.username
     inbox_url = 'https://juniorminingintelligence.com/admin/ask-editor'
 
-    subject = f'💬 Question from {asker_name} — Ask the Editor'
+    subject = f'💬 Question from {asker_name} — Message the Editor'
 
     html_message = f"""
     <html>
@@ -426,7 +426,7 @@ def send_editor_question_notification(thread, message):
                 <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #ddd;">
                     <p style="color: #999; font-size: 12px; margin: 0;">
                         Junior Mining Intelligence Platform<br>
-                        Ask the Editor
+                        Message the Editor
                     </p>
                 </div>
             </div>
@@ -448,7 +448,7 @@ Reply in the editor inbox: {inbox_url}
 
 ---
 Junior Mining Intelligence Platform
-Ask the Editor
+Message the Editor
     """
 
     recipient = getattr(settings, 'EDITOR_NOTIFICATION_EMAIL', '') or ''

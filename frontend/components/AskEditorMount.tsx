@@ -5,10 +5,10 @@ import AskEditorWidget from "@/components/AskEditorWidget";
 import { LoginModal, RegisterModal } from "@/components/auth";
 
 /**
- * The Ask the Editor bubble for pages that are server components.
+ * The Message the Editor bubble for pages that are server components.
  *
  * The homepage mounts the widget inside HomeClient and hands it that page's
- * login modal. The platform map renders the same "Ask the Editor" card, but
+ * login modal. The platform map renders the same "Message the Editor" card, but
  * /platform is a server page with no modal state, so this wrapper owns the
  * sign-in and register modals the widget's "Sign in to ask" button needs.
  */

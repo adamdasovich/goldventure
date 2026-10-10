@@ -5,7 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useEditorChat } from "@/hooks/useEditorChat";
 
 /**
- * Editor inbox for the homepage "Ask the Editor" widget.
+ * Editor inbox for the homepage "Message the Editor" widget.
  *
  * Same socket as the widget — the server decides this connection is an
  * editor from is_staff/is_superuser and sends the thread list instead of a
@@ -90,7 +90,7 @@ export default function AskEditorInboxPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-100">Ask the Editor</h2>
+          <h2 className="text-xl font-bold text-slate-100">Message the Editor</h2>
           <p className="text-sm text-slate-400">
             Questions readers sent from the homepage widget. Replies are live.
           </p>

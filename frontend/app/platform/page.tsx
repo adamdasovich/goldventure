@@ -12,11 +12,11 @@ const BASE = "https://juniorminingintelligence.com";
 export const metadata: Metadata = {
   title: "Platform Map: The Junior Mining Database Behind Every Feature",
   description:
-    "Everything Junior Mining Intelligence does, in one view: a private database of the junior mining sector refreshed every morning, an AI mining assistant that cites its sources, financing tracking, investor tools, briefings, events, forums and a property marketplace.",
+    "Everything Junior Mining Intelligence does, in one view: a private database of the junior mining sector refreshed every morning, Ask Socrates, a research assistant that cites its sources, financing tracking, investor tools, briefings, events, forums and a property marketplace.",
   openGraph: {
     title: "Platform Map - Junior Mining Intelligence",
     description:
-      "One engine, everything you need: how the database powers the AI assistant, financing tracker, investor tools and the rest of the platform.",
+      "One engine, everything you need: how the database powers Ask Socrates, the financing tracker, investor tools and the rest of the platform.",
     url: `${BASE}/platform`,
     type: "website",
     images: [
@@ -82,7 +82,7 @@ export default async function PlatformPage() {
     {
       n: "4",
       title: "Then, the answers",
-      body: `When you ask the assistant a question, it searches those passages, reads the best matches and answers from them, naming the companies, releases and reports it drew on. The investor tools compute from the same tables; the briefings and the weekly snapshot are compiled from them.`,
+      body: `When you ask Socrates a question, he searches those passages, reads the best matches and answers from them, naming the companies, releases and reports it drew on. The investor tools compute from the same tables; the briefings and the weekly snapshot are compiled from them.`,
     },
   ];
 
@@ -152,7 +152,7 @@ export default async function PlatformPage() {
           <p className="mt-6 max-w-3xl mx-auto text-sm leading-relaxed text-slate-400">
             Why the schedule matters: a press release announced at 9 AM is in
             the library by the next morning&rsquo;s crawl, summarised the
-            morning after, and searchable through the assistant from then on.
+            morning after, and searchable through Ask Socrates from then on.
             Nothing here is described as real-time, because it is not; it is
             daily, and the timestamps on the engine card above show when each
             part last ran.
@@ -190,7 +190,7 @@ export default async function PlatformPage() {
         </section>
       </div>
 
-      {/* The map's "Ask the Editor" card opens this. */}
+      {/* The map's "Message the Editor" card opens this. */}
       <AskEditorMount />
     </div>
   );

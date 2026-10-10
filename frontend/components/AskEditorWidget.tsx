@@ -5,7 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useEditorChat } from "@/hooks/useEditorChat";
 
 /**
- * "Ask the Editor" — a floating, live conversation with a real person.
+ * "Message the Editor" — a floating, live conversation with a real person.
  *
  * The homepage already has an AI assistant in the hero, so this one works
  * hard to say what it *isn't*: every label points at a human editor, and the
@@ -18,7 +18,7 @@ import { useEditorChat } from "@/hooks/useEditorChat";
 
 /**
  * Anything on the page can open the panel by dispatching this event — the
- * platform map's "Ask the Editor" card does. A window event rather than a
+ * platform map's "Message the Editor" card does. A window event rather than a
  * context because the widget is mounted per page, not in the layout, and a
  * card on a page without the widget should simply do nothing.
  */
@@ -162,7 +162,7 @@ export default function AskEditorWidget({
         <button
           type="button"
           onClick={open}
-          aria-label="Ask the editor a question about this site"
+          aria-label="Message the editor a question about this site"
           className="group fixed z-40 right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] sm:right-6 sm:bottom-6
                      flex items-center gap-2.5 rounded-full border border-gold-500/50 bg-slate-900/95
                      px-4 py-3 min-h-12 shadow-xl shadow-black/40 backdrop-blur
@@ -194,7 +194,7 @@ export default function AskEditorWidget({
             )}
           </span>
           <span className="text-sm font-semibold text-slate-100 group-hover:text-white">
-            Ask the Editor
+            Message the Editor
           </span>
         </button>
       )}
@@ -217,7 +217,7 @@ export default function AskEditorWidget({
                 id="ask-editor-title"
                 className="flex items-center gap-2 text-base font-bold text-gold-400"
               >
-                Ask the Editor
+                Message the Editor
                 {statusLabel && (
                   <span className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
                     <span
@@ -231,14 +231,14 @@ export default function AskEditorWidget({
                 )}
               </h2>
               <p className="mt-0.5 text-xs leading-snug text-slate-400">
-                A real person — the site&apos;s editor and developer. Not the AI
-                assistant.
+                A real person — the site&apos;s editor and developer. Not
+                Socrates.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              aria-label="Close Ask the Editor"
+              aria-label="Close Message the Editor"
               className="-mr-2 -mt-1 rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-700/60 hover:text-slate-200"
             >
               <svg
@@ -364,7 +364,7 @@ export default function AskEditorWidget({
                     rows={2}
                     maxLength={5000}
                     aria-label="Your question for the editor"
-                    placeholder="Ask the editor a question…"
+                    placeholder="Message the editor a question…"
                     className="min-h-11 flex-1 resize-none rounded-lg border border-slate-600 bg-slate-900 px-3 py-2
                                text-sm text-slate-100 placeholder-slate-500 outline-none
                                focus:border-gold-500/70 focus:ring-1 focus:ring-gold-500/40"

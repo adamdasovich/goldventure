@@ -150,6 +150,17 @@ urlpatterns = [
     path('companies/<int:company_id>/chat/', views.company_chat, name='company_chat'),
     path('companies/<int:company_id>/chat/stream/', views.company_chat_stream, name='company_chat_stream'),
 
+    # Ask Socrates: saved dialogues, the Agora feed, published answers,
+    # the question of the day, the glossary term list (core/views/socrates.py)
+    path('socrates/dialogues/', views.socrates_dialogues, name='socrates_dialogues'),
+    path('socrates/dialogues/<int:dialogue_id>/', views.socrates_dialogue_detail, name='socrates_dialogue_detail'),
+    path('socrates/dialogues/<int:dialogue_id>/publish/', views.socrates_dialogue_publish, name='socrates_dialogue_publish'),
+    path('socrates/agora/', views.socrates_agora, name='socrates_agora'),
+    path('socrates/public/', views.socrates_public_list, name='socrates_public_list'),
+    path('socrates/public/<slug:slug>/', views.socrates_public_detail, name='socrates_public_detail'),
+    path('socrates/question-of-the-day/', views.socrates_question_of_the_day, name='socrates_question_of_the_day'),
+    path('socrates/glossary-terms/', views.socrates_glossary_terms, name='socrates_glossary_terms'),
+
     # News Scraping endpoints
     path('companies/<int:company_id>/scrape-news/', views.scrape_company_news, name='scrape_company_news'),
     path('companies/<int:company_id>/news-releases/', views.company_news_releases, name='company_news_releases'),

@@ -88,15 +88,20 @@ export default function PrivacyPolicyPage() {
             <strong className="text-slate-100">
               If you use the AI research tools.
             </strong>{" "}
-            The questions you type into the research chat are sent to an AI
+            The questions you type into Ask Socrates are sent to an AI
             provider to generate an answer (see Who we share with). We keep a
-            record of your usage volume to apply plan limits.
+            record of your usage volume to apply plan limits. Signed-in
+            conversations are saved to your account as dialogues so you can
+            reopen them; you can delete any dialogue at any time. The text of
+            a question (never the answer, never your identity) may appear in
+            the Agora, the list of recent questions on the Ask Socrates page,
+            unless you keep that dialogue out of it from its menu.
           </p>
           <p>
             <strong className="text-slate-100">
-              If you use &quot;Ask the Editor&quot;.
+              If you use &quot;Message the Editor&quot;.
             </strong>{" "}
-            Questions sent through the Ask the Editor widget go to a person, our
+            Questions sent through the Message the Editor widget go to a person, our
             editor, not to an AI. They are tied to your account and kept as a
             conversation thread so the editor can reply and you can read the
             exchange later. They are not shared with any third party.

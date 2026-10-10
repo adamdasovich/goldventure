@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import AskEditorWidget from "@/components/AskEditorWidget";
+import SocratesMascot from "@/components/socrates/SocratesMascot";
 import NewsArticles from "@/components/NewsArticles";
 import LogoMono from "@/components/LogoMono";
 import SiteHeader, { PRIMARY_NAV, TOOLS_MENU } from "@/components/SiteHeader";
@@ -32,23 +32,7 @@ export default function HomeClient({
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
-  const [isVibrating, setIsVibrating] = useState(false);
   const newsSectionRef = useRef<HTMLElement>(null);
-
-  // Socrates easter egg — click the mascot for a fart sound + shimmy
-  const handleSocratesFart = useCallback(() => {
-    if (isVibrating) return;
-    setIsVibrating(true);
-
-    try {
-      const audio = new Audio("/sounds/fart.mp3");
-      audio.play();
-    } catch {
-      // Audio not supported
-    }
-
-    setTimeout(() => setIsVibrating(false), 1200);
-  }, [isVibrating]);
 
   return (
     <div className="min-h-screen">
@@ -97,21 +81,9 @@ export default function HomeClient({
             text stack — badge, headline, CTA and the map section's heading —
             which shares one left edge. Stacks centred on mobile. */}
         <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-6 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
-          <button
-            onClick={handleSocratesFart}
-            className="relative shrink-0 cursor-pointer bg-transparent border-0 p-0"
-            aria-label="Click Socrates the mascot"
-          >
-            <div className="absolute inset-0 rounded-full bg-gold-500/10 blur-3xl scale-110"></div>
-            <Image
-              src="/images/socrates-miner.png"
-              alt="Socrates, the Junior Mining Intelligence mascot"
-              width={280}
-              height={280}
-              className={`relative w-32 sm:w-40 lg:w-48 h-auto opacity-90 hover:opacity-100 transition-opacity duration-300 drop-shadow-2xl ${isVibrating ? "animate-vibrate" : ""}`}
-              priority
-            />
-          </button>
+          {/* Left click: /ask-socrates. Right click (or a long press on a
+              phone): the easter egg — he vibrates and farts. */}
+          <SocratesMascot priority surface="home" />
 
           <div className="flex flex-col items-center sm:items-start">
             {BETA_FREE_ACCESS && (
@@ -131,12 +103,20 @@ export default function HomeClient({
             <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
               Junior mining research, in minutes
             </h1>
-            <Link
-              href="/news"
-              className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
-            >
-              Recent Company News →
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+              <Link
+                href="/ask-socrates"
+                className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/60 bg-gold-500/10 px-5 py-2.5 text-sm font-semibold text-gold-200 transition-colors hover:bg-gold-500/20"
+              >
+                Ask Socrates →
+              </Link>
+              <Link
+                href="/news"
+                className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
+              >
+                Recent Company News →
+              </Link>
+            </div>
           </div>
         </div>
       </section>

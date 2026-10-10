@@ -1481,3 +1481,30 @@ class InsiderFetchRunAdmin(admin.ModelAdmin):
                     "filings_new", "filings_updated", "companies_covered", "companies_no_data", "errors"]
     list_filter = ["status", "dry_run"]
     readonly_fields = [f.name for f in InsiderFetchRun._meta.fields]
+
+
+# ---------------------------------------------------------------------------
+# Ask Socrates: saved dialogues. Publishing one here (is_public + a slug) puts
+# it at /ask-socrates/q/<slug>; the page's own Publish button does the same.
+# ---------------------------------------------------------------------------
+from .models import SocratesDialogue, SocratesTurn
+
+
+class SocratesTurnInline(admin.TabularInline):
+    model = SocratesTurn
+    extra = 0
+    fields = ["role", "mode", "content", "follow_up", "created_at"]
+    readonly_fields = ["created_at"]
+
+
+@admin.register(SocratesDialogue)
+class SocratesDialogueAdmin(admin.ModelAdmin):
+    list_display = ["id", "title", "user", "company", "is_public", "public_slug",
+                    "listed_in_agora", "updated_at"]
+    list_filter = ["is_public", "listed_in_agora"]
+    search_fields = ["title", "user__username", "user__email", "company__name", "public_slug"]
+    readonly_fields = ["created_at", "updated_at", "published_at", "published_by"]
+    raw_id_fields = ["user", "company"]
+    list_select_related = ["user", "company"]
+    inlines = [SocratesTurnInline]
+    prepopulated_fields = {"public_slug": ("title",)}

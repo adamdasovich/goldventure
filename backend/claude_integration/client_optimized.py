@@ -29,6 +29,13 @@ import json
 
 from mcp_servers.tool_registry import get_registry, ToolCategory, DetailLevel
 from mcp_servers.data_filter import DataFilter, FilterConfig, TokenEstimator
+from claude_integration.socrates import (
+    FollowUpSplitter,
+    extract_sources,
+    merge_sources,
+    socrates_system_prompt,
+    split_follow_up,
+)
 
 # The assistant's model. Sonnet 5 from 2026-09-15 (was claude-sonnet-4-6):
 # current generation, lower per-token price. Non-dated alias on purpose;
@@ -380,8 +387,14 @@ class OptimizedClaudeClient:
             if hasattr(content_block, "text"):
                 final_message += content_block.text
 
+        # The Socratic follow-up rides on the last line of the answer; the
+        # client shows it as a chip, not as text (see claude_integration.socrates).
+        final_message, follow_up = split_follow_up(final_message)
+
         return {
             'message': final_message,
+            'follow_up': follow_up,
+            'sources': merge_sources(tc.get('sources') or [] for tc in all_tool_calls),
             'tool_calls': all_tool_calls,
             # Summed over every round of the tool loop — the same accounting
             # chat_stream's 'done' event reports — so views can meter the
@@ -437,12 +450,19 @@ class OptimizedClaudeClient:
             }
 
             result = self._route_tool_call(tool_name, content_block.input)
+            # The clickable sources behind this result, for the Evidence
+            # panel. Streamed as their own event so the panel fills while the
+            # model is still reading; chat() collects them from tool_calls.
+            sources = extract_sources(tool_name, content_block.input, result)
             all_tool_calls.append({
                 'tool': tool_name,
                 'input': content_block.input,
                 'result_tokens': TokenEstimator.estimate_tokens(result),
-                'cached': result.get('_cached', False) if isinstance(result, dict) else False
+                'cached': result.get('_cached', False) if isinstance(result, dict) else False,
+                'sources': sources,
             })
+            if sources:
+                yield {"type": "sources", "tool": tool_name, "items": sources}
 
             # If load_tool was called, add the new tool to available tools
             if tool_name == "load_tool" and isinstance(result, dict) and result.get("success"):
@@ -460,23 +480,38 @@ class OptimizedClaudeClient:
 
     # Friendly labels for the streaming status line. Fallback is the tool name
     # with underscores spaced out, so unknown tools still read acceptably.
+    # In Socrates' voice: the line sits in the typing bubble under his name.
     _TOOL_STATUS_LABELS = {
         "search_available_tools": "Finding the right tools",
         "load_tool": "Loading a tool",
-        "reports_search_technical": "Finding technical reports",
-        "reports_vector_search": "Searching technical reports",
-        "reports_get_content": "Reading report content",
-        "reports_financials_list": "Listing financial filings",
-        "reports_financials_search": "Searching financial statements",
-        "search_documents": "Searching documents",
-        "ask_document_question": "Consulting documents",
-        "insights_project_due_diligence": "Running project due diligence",
-        "insights_economic_rerate": "Re-running project economics",
-        "search_news_releases": "Searching news releases",
-        "get_latest_news_releases": "Fetching latest news",
-        "industry_search_news": "Searching industry news",
-        "mining_get_company_details": "Looking up company details",
-        "glossary_search": "Checking the glossary",
+        "reports_search_technical": "Finding the technical reports",
+        "reports_vector_search": "Reading the 43-101 so you don't have to",
+        "reports_get_content": "Reading the report, all of it",
+        "reports_financials_list": "Listing the financial filings",
+        "reports_financials_search": "Reading the financial statements",
+        "search_documents": "Searching the document library",
+        "get_document_context": "Pulling the passages that matter",
+        "ask_document_question": "Consulting the documents",
+        "insights_project_due_diligence": "Running the due diligence",
+        "insights_economic_rerate": "Re-running the project economics",
+        "insights_dilution_history": "Counting the shares, again",
+        "insights_resource_growth": "Tracing the resource over time",
+        "insights_peer_valuation": "Lining up the peers",
+        "search_news_releases": "Searching the news releases",
+        "get_latest_news_releases": "Fetching the latest releases",
+        "get_recent_news_all_companies": "Reading this week's releases",
+        "search_news_all_companies": "Searching every company's releases",
+        "industry_search_news": "Checking the trade press",
+        "industry_get_metal_prices": "Checking the metal prices",
+        "insiders_company_summary": "Asking SEDI who bought what",
+        "insiders_recent_buying": "Asking SEDI who has been buying",
+        "insiders_search_insider": "Looking the insider up on SEDI",
+        "financial_get_market_data": "Pulling the price history",
+        "financial_list_financings": "Reading the financing terms",
+        "financial_get_company_financings": "Reading the financing terms",
+        "mining_get_company_details": "Looking the company up",
+        "mining_find_companies_by_description": "Searching the directory by meaning",
+        "glossary_search": "Consulting the glossary. Again.",
         "guides_search": "Searching the guides",
         "guides_list": "Listing the guides",
         "guides_get_section": "Reading a guide",
@@ -516,6 +551,9 @@ class OptimizedClaudeClient:
         total_output_tokens = 0
         emitted_any_text = False
         rounds = 0
+        # Holds back the trailing "[[follow-up]] ..." line so it reaches the
+        # client as its own field, never as bubble text.
+        splitter = FollowUpSplitter()
 
         while True:
             emitted_this_round = False
@@ -531,13 +569,16 @@ class OptimizedClaudeClient:
                 for delta in stream.text_stream:
                     if not delta:
                         continue
+                    shown = splitter.feed(delta)
+                    if not shown:
+                        continue
                     # Rounds are separate assistant turns ("Let me check..."
                     # then tools, then the answer); without a break they would
                     # concatenate mid-sentence in the client's single bubble.
                     if emitted_any_text and not emitted_this_round:
                         yield {"type": "text", "text": "\n\n"}
                     emitted_any_text = emitted_this_round = True
-                    yield {"type": "text", "text": delta}
+                    yield {"type": "text", "text": shown}
                 response = stream.get_final_message()
 
             total_input_tokens += _prompt_tokens(response.usage)
@@ -556,6 +597,10 @@ class OptimizedClaudeClient:
                 {"role": "user", "content": tool_results}
             ])
 
+        rest, follow_up = splitter.finish()
+        if rest:
+            yield {"type": "text", "text": rest}
+
         yield {
             "type": "done",
             "usage": {
@@ -564,46 +609,19 @@ class OptimizedClaudeClient:
                 "total_tokens": total_input_tokens + total_output_tokens,
             },
             "tool_calls": len(all_tool_calls),
+            "tools_called": [tc.get('tool') for tc in all_tool_calls],
             "tools_loaded_dynamically": tools_loaded_dynamically,
+            "follow_up": follow_up,
+            "sources": merge_sources(tc.get('sources') or [] for tc in all_tool_calls),
         }
 
     def _get_optimized_system_prompt(self) -> str:
         """
-        Get a shorter, more focused system prompt.
-
-        The original prompt was ~1500 tokens. This optimized version
-        provides the same guidance in fewer tokens.
+        The default (site-wide) system prompt: Socrates, unscoped. The text
+        lives in claude_integration.socrates so the company-scoped chat and
+        the cross-examine mode build from the same persona.
         """
-        today = datetime.now().strftime('%B %d, %Y')
-        return f"""You are an AI assistant for a junior gold mining investment platform.
-
-Today's date is {today}. All dates in the database are real and current — do NOT treat any dates as test data or futuristic.
-
-You have access to tools for querying:
-- Mining: companies, projects, resources (gold/silver/copper)
-- Financial: stock prices, market cap, financings, investors (financial_get_market_data has the stored daily prices, volume and market cap; there are no live quotes)
-- Insiders: SEDI insider buying and selling by company, by person, and across the market
-- Industry: metal spot prices and history, mining trade-press news
-- Documents: NI 43-101 reports, technical document search
-- News: company releases, announcements, and cross-company news aggregation
-- Glossary: one-line definitions of mining, reporting and finance terms
-- Guides: the platform's own educational guides (reading an NI 43-101, drill results, grade units, resource categories, financings, warrants, flow-through shares, TSXV, evaluating juniors, uranium, critical minerals). For how-to or conceptual questions, search the guides and link the guide URL in your answer so the reader can go deeper.
-
-Every tool is available on every message. Check the relevant tool before saying the platform has no data on something.
-
-When presenting data:
-- Use clear formatting ($5.2M, commas for thousands)
-- Provide context (dates, sources)
-- Explain technical terms if needed (M&I, PEA, NPV)
-- Cite document sources when using search results
-
-Length and style:
-- Lead with the answer. Do not restate the question or describe what you searched.
-- Keep to what was asked. A roundup of several companies is a compact list or one table, not a section per company.
-- No emoji, no decorative headings, no closing offers of further help.
-- Aim for under 300 words unless the user asks for detail or the data genuinely needs more.
-
-If data is unavailable, say so clearly."""
+        return socrates_system_prompt()
 
     def get_session_stats(self) -> Dict:
         """Get statistics about this session for optimization analysis."""

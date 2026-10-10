@@ -1,0 +1,508 @@
+"use client";
+
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { AtSign, ChevronDown, Scale, SendHorizonal, X } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { LoginModal, RegisterModal } from "@/components/auth";
+import type { SocratesGlossaryRow } from "@/lib/api";
+import {
+  CITES_NOT_RECOMMENDS,
+  ERROR_LINE,
+  LIMIT_REACHED_LINE,
+  SIGN_IN_LINE,
+  THINKING_LINES,
+  pickOne,
+  receiptLine,
+  type SocratesMessage,
+} from "@/lib/socrates";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { trackSocrates } from "@/lib/analytics";
+import type { SocratesChat } from "@/hooks/useSocrates";
+import SocratesMarkdown from "./SocratesMarkdown";
+import EvidencePanel from "./EvidencePanel";
+import CompanyScope from "./CompanyScope";
+import SocratesEmptyState from "./SocratesEmptyState";
+
+interface SocratesConversationProps {
+  chat: SocratesChat;
+  variant: "page" | "modal" | "dock";
+  glossary?: SocratesGlossaryRow[];
+  /** Pages that own their login modals pass these; otherwise the
+   *  conversation opens its own. */
+  onSignIn?: () => void;
+  onRegister?: () => void;
+  /** Sources under each answer (the modal and the dock; the page has the
+   *  Evidence panel and shows them inline only below lg). */
+  inlineSources?: "always" | "mobile" | "never";
+  className?: string;
+  /** The composer takes focus on mount. */
+  autoFocus?: boolean;
+  /** Sent once on mount — a suggestion tapped on a launcher. */
+  initialPrompt?: string;
+  /** A ref to the composer so a parent can focus it (the "/" shortcut). */
+  composerRef?: React.RefObject<HTMLTextAreaElement | null>;
+}
+
+function Avatar({ size = 28 }: { size?: number }) {
+  return (
+    <Image
+      src="/images/socrates-miner.png"
+      alt=""
+      width={size}
+      height={size}
+      className="shrink-0 rounded-full bg-slate-800/60 object-cover"
+      aria-hidden="true"
+    />
+  );
+}
+
+function InlineSources({
+  message,
+  className = "",
+}: {
+  message: SocratesMessage;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const n = message.sources?.length ?? 0;
+  if (!n) return null;
+  return (
+    <div className={`mt-2 ${className}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-slate-400 hover:text-gold-300"
+        aria-expanded={open}
+      >
+        <ChevronDown
+          className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`}
+        />
+        {n} source{n === 1 ? "" : "s"}
+      </button>
+      {open && (
+        <EvidencePanel
+          compact
+          sources={message.sources ?? []}
+          receipt={receiptLine(message.toolsCalled)}
+          className="mt-1 rounded-lg border border-slate-800 bg-slate-900/60 p-1"
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The conversation itself: messages, the typing bubble, the Socratic
+ * follow-up chip, Cross-examine, the sign-in card, the quota banner and the
+ * composer with its @company scope. Shared by the page, the modal and the
+ * company dock; the parent owns the frame around it.
+ */
+export default function SocratesConversation({
+  chat,
+  variant,
+  glossary,
+  onSignIn,
+  onRegister,
+  inlineSources = "mobile",
+  className = "",
+  autoFocus = false,
+  initialPrompt,
+  composerRef,
+}: SocratesConversationProps) {
+  const {
+    messages,
+    input,
+    setInput,
+    isLoading,
+    streamStatus,
+    limitReached,
+    needsAccount,
+    offer,
+    tier,
+    scope,
+    scopeLocked,
+    setCompanyScope,
+    send,
+    crossExamine,
+    lastAssistant,
+  } = chat;
+
+  const [showLogin, setShowLogin] = useState(false);
+  const [showRegister, setShowRegister] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const localComposer = useRef<HTMLTextAreaElement | null>(null);
+  const composer = composerRef ?? localComposer;
+  const thinking = useMemo(() => pickOne(THINKING_LINES), []);
+
+  const scrollToBottom = useCallback(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  const prevLen = useRef(0);
+  useEffect(() => {
+    if (messages.length !== prevLen.current) {
+      prevLen.current = messages.length;
+      scrollToBottom();
+    } else if (isLoading) {
+      // Streaming: follow the text after React commits it.
+      requestAnimationFrame(scrollToBottom);
+    }
+  }, [messages, isLoading, scrollToBottom]);
+
+  const firedInitial = useRef(false);
+  useEffect(() => {
+    if (initialPrompt && !firedInitial.current) {
+      firedInitial.current = true;
+      send(initialPrompt);
+    }
+    // Firing once is the whole point; the ref is the control.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPrompt]);
+
+  useEffect(() => {
+    if (autoFocus) composer.current?.focus();
+  }, [autoFocus, composer]);
+
+  // Auto-grow the composer to four lines.
+  useEffect(() => {
+    const el = composer.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [input, composer]);
+
+  const scopePicking = !scopeLocked && input.startsWith("@");
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (scopePicking) return; // CompanyScope owns Enter/Escape while open
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send(input);
+    }
+  };
+
+  const openSignIn = () => (onSignIn ? onSignIn() : setShowLogin(true));
+  const openRegister = () =>
+    onRegister ? onRegister() : setShowRegister(true);
+
+  const lastUserMode = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user") return messages[i].mode || "";
+    }
+    return "";
+  }, [messages]);
+
+  const canCrossExamine =
+    !!lastAssistant &&
+    !lastAssistant.error &&
+    !isLoading &&
+    !limitReached &&
+    lastUserMode !== "cross_examine" &&
+    messages[messages.length - 1]?.role === "assistant";
+
+  const inlineClass =
+    inlineSources === "always"
+      ? ""
+      : inlineSources === "mobile"
+        ? "lg:hidden"
+        : "hidden";
+
+  const placeholder = limitReached
+    ? "Socrates has said enough for today"
+    : scope
+      ? `Ask about ${scope.companyName}…`
+      : scopeLocked
+        ? "Ask a question…"
+        : "Ask about a company, a financing, a report… (@ to scope to a company)";
+
+  return (
+    <div className={`flex min-h-0 flex-1 flex-col ${className}`}>
+      {/* ── Messages ── */}
+      <div
+        ref={listRef}
+        className={`flex-1 overflow-y-auto overscroll-contain ${variant === "page" ? "px-1 py-2 sm:px-2" : "px-4 py-3"}`}
+      >
+        {messages.length === 0 ? (
+          <SocratesEmptyState
+            onAsk={(q) => send(q)}
+            full={variant === "page"}
+            companyName={scope?.companyName}
+          />
+        ) : (
+          <div className="space-y-4">
+            {messages.map((m, idx) => {
+              const isLast = idx === messages.length - 1;
+              if (m.role === "user") {
+                return (
+                  <div
+                    key={m.id}
+                    className="flex justify-end animate-slide-in-up"
+                  >
+                    <div className="max-w-[85%] rounded-[var(--radius-md)] gradient-gold px-4 py-2.5 text-white sm:max-w-[75%]">
+                      {m.mode === "cross_examine" && (
+                        <div className="mb-0.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-white/80">
+                          <Scale className="h-3 w-3" /> Cross-examination
+                        </div>
+                      )}
+                      <div className="whitespace-pre-wrap text-[15px] leading-relaxed">
+                        {m.content}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div key={m.id} className="flex gap-2.5 animate-slide-in-up">
+                  <Avatar />
+                  <div className="min-w-0 max-w-[92%] flex-1">
+                    <div className="mb-1 text-xs font-medium text-slate-400">
+                      Socrates
+                    </div>
+                    <div
+                      className={`rounded-[var(--radius-md)] border px-4 py-3 ${
+                        m.error
+                          ? "border-red-500/30 bg-red-500/5"
+                          : "glass border-slate-700"
+                      }`}
+                    >
+                      {m.error ? (
+                        <p className="text-sm text-red-200">
+                          {ERROR_LINE}
+                          <span className="mt-1 block text-xs text-red-300/70">
+                            {m.content}
+                          </span>
+                        </p>
+                      ) : (
+                        <SocratesMarkdown
+                          text={m.content}
+                          glossary={glossary}
+                        />
+                      )}
+                      {m.toolsCalled && m.toolsCalled.length > 0 && (
+                        <p className="mt-3 text-[11px] text-slate-500">
+                          {receiptLine(m.toolsCalled)}
+                        </p>
+                      )}
+                      {inlineSources !== "never" && (
+                        <InlineSources message={m} className={inlineClass} />
+                      )}
+                    </div>
+
+                    {/* The Socratic follow-up and Cross-examine, under the
+                        last answer only. */}
+                    {isLast && !isLoading && !m.error && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {m.followUp && !limitReached && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              trackSocrates("follow_up");
+                              send(m.followUp!);
+                            }}
+                            className="inline-flex min-h-10 max-w-full items-start gap-2 rounded-xl border border-gold-500/50 bg-gold-500/10 px-3.5 py-2 text-left text-sm text-gold-200 transition-colors hover:bg-gold-500/20"
+                          >
+                            <span className="mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
+                              Socrates asks
+                            </span>
+                            <span className="min-w-0">{m.followUp}</span>
+                          </button>
+                        )}
+                        {canCrossExamine && (
+                          <button
+                            type="button"
+                            onClick={crossExamine}
+                            title="What does the evidence not support?"
+                            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-600 px-3 py-2 text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:text-gold-300"
+                          >
+                            <Scale className="h-4 w-4" />
+                            Cross-examine
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Typing bubble: hidden once the streamed answer starts
+                rendering as a real assistant message above. */}
+            {isLoading &&
+              messages[messages.length - 1]?.role !== "assistant" && (
+                <div className="flex gap-2.5 animate-fade-in">
+                  <Avatar />
+                  <div className="glass rounded-[var(--radius-md)] border border-slate-700 px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <span className="animate-shimmer h-2 w-2 rounded-full bg-gold-500"></span>
+                      <span
+                        className="animate-shimmer h-2 w-2 rounded-full bg-gold-500"
+                        style={{ animationDelay: "0.2s" }}
+                      ></span>
+                      <span
+                        className="animate-shimmer h-2 w-2 rounded-full bg-gold-500"
+                        style={{ animationDelay: "0.4s" }}
+                      ></span>
+                      <span className="pl-1 text-sm text-slate-400">
+                        {streamStatus ? `${streamStatus}…` : thinking}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+            {needsAccount && (
+              <div className="rounded-xl border border-gold-500/40 bg-slate-900/70 p-5 animate-slide-in-up">
+                <p className="mb-1 font-semibold text-white">{SIGN_IN_LINE}</p>
+                <p className="mb-4 text-sm leading-relaxed text-slate-300">
+                  {offer.beta_free_access
+                    ? "Everything is free during the open beta — unlimited research across every company, every investor tool, and every open financing. No credit card."
+                    : offer.free_trial_enabled
+                      ? `It also starts a ${offer.free_trial_days}-day trial with unlimited research across every company, every investor tool, and every open financing. No credit card.`
+                      : `You get ${offer.fallback_chat_limit} research questions a day, free. No credit card.`}
+                </p>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <Button variant="primary" onClick={openRegister}>
+                    {offer.beta_free_access
+                      ? "Create free account"
+                      : offer.free_trial_enabled
+                        ? "Start free trial"
+                        : "Create free account"}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={openSignIn}
+                    className="min-h-11 px-3 py-2 text-left text-sm text-slate-400 transition-colors hover:text-gold-300 sm:text-center"
+                  >
+                    Already have an account? Sign in
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ── Quota ── */}
+      {limitReached && tier === "explorer" && (
+        <div className="border-t border-gold-500/20 bg-gold-500/10 px-4 py-3">
+          <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center">
+            <p className="text-sm text-gold-300">{LIMIT_REACHED_LINE}</p>
+            {!BETA_FREE_ACCESS && (
+              <Link href="/pricing">
+                <Button variant="primary" size="sm">
+                  Upgrade
+                </Button>
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── Composer ── */}
+      <div
+        className={`border-t border-slate-700/50 ${variant === "page" ? "px-1 pt-3 sm:px-2" : "px-4 pt-3"} pb-3`}
+      >
+        {scope && !scopeLocked && (
+          <div className="mb-2 flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-500/40 bg-gold-500/10 py-1 pl-3 pr-1.5 text-xs text-gold-200">
+              Socrates on:{" "}
+              <strong className="font-semibold">{scope.companyName}</strong>
+              <button
+                type="button"
+                onClick={() => setCompanyScope(null)}
+                aria-label="Remove company scope"
+                className="rounded-full p-1 text-gold-300/80 hover:bg-gold-500/20 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          </div>
+        )}
+        <div className="relative flex items-end gap-2">
+          {scopePicking && (
+            <CompanyScope
+              query={input.slice(1)}
+              onPick={(c) => {
+                setCompanyScope(c);
+                setInput("");
+                composer.current?.focus();
+              }}
+              onDismiss={() => setInput("")}
+            />
+          )}
+          {!scopeLocked && !scope && (
+            <button
+              type="button"
+              onClick={() => {
+                setInput("@");
+                composer.current?.focus();
+              }}
+              title="Scope to a company"
+              aria-label="Scope to a company"
+              className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-slate-600 text-slate-400 transition-colors hover:border-gold-500/50 hover:text-gold-300 sm:inline-flex"
+            >
+              <AtSign className="h-4 w-4" />
+            </button>
+          )}
+          <textarea
+            ref={composer}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            rows={1}
+            maxLength={8000}
+            placeholder={placeholder}
+            disabled={isLoading || limitReached}
+            aria-label="Your question for Socrates"
+            className="glass-light min-h-11 flex-1 resize-none rounded-[var(--radius-sm)] border border-slate-600 px-4 py-2.5 text-[15px] text-slate-100 placeholder-slate-500 transition-smooth focus:border-gold-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <Button
+            onClick={() => send(input)}
+            disabled={
+              isLoading || !input.trim() || limitReached || scopePicking
+            }
+            variant="primary"
+            aria-label="Send"
+            className="h-11 px-4"
+          >
+            <SendHorizonal className="h-4 w-4" />
+            <span className="ml-1.5 hidden sm:inline">Ask</span>
+          </Button>
+        </div>
+        {variant !== "page" && (
+          <p className="mt-2 text-[11px] text-slate-500">
+            {CITES_NOT_RECOMMENDS}
+          </p>
+        )}
+      </div>
+
+      {showLogin && (
+        <LoginModal
+          onClose={() => setShowLogin(false)}
+          onSwitchToRegister={() => {
+            setShowLogin(false);
+            setShowRegister(true);
+          }}
+        />
+      )}
+      {showRegister && (
+        <RegisterModal
+          onClose={() => setShowRegister(false)}
+          onSwitchToLogin={() => {
+            setShowRegister(false);
+            setShowLogin(true);
+          }}
+        />
+      )}
+    </div>
+  );
+}

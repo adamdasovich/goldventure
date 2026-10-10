@@ -334,6 +334,46 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
 
 ---
 
+## Ask Socrates (the research assistant)
+
+The Claude-backed chat is branded **Ask Socrates** everywhere (renamed from
+"Claude Mining Assistant" on 2026-10-10); the human live chat is **Message the
+Editor** (was "Ask the Editor"; its routes `ws/ask-editor/` and
+`/admin/ask-editor` are unchanged). Persona, Socratic follow-up and the
+structured sources live in `backend/claude_integration/socrates.py`; the
+chat views in `core/views/ai_chat.py` build the prompt from it, the client
+in `claude_integration/client_optimized.py` streams it.
+
+- **Surfaces:** `/ask-socrates` (full page: dialogues rail, conversation,
+  Evidence panel, `@company` scope, `/` focuses the composer), the modal
+  (every header's "Ask Socrates", Cmd/Ctrl+K), the company dock ("Ask
+  Socrates about X"), the NI 43-101 analyzer embed. All share
+  `hooks/useSocrates.ts` + `components/socrates/SocratesConversation.tsx`;
+  the send policy is `lib/chatStream.ts`.
+- **Mascot:** `components/socrates/SocratesMascot.tsx`. Left click goes to
+  `/ask-socrates`; right click (long press on a phone) vibrates and plays
+  `public/sounds/fart.mp3`.
+- **Wire format additions:** SSE `sources` events (per tool result), and
+  `follow_up`, `sources`, `tools_called`, `dialogue_id` on `done` / the
+  blocking response. Request body takes `mode` (`cross_examine`),
+  `dialogue_id`, `save`. The model ends answers with a
+  `[[follow-up]] <question>` line; `FollowUpSplitter` strips it from the
+  stream so it only ever renders as the chip.
+- **Persistence:** `SocratesDialogue` / `SocratesTurn`
+  (`core/models/socrates.py`, migration 0105). Endpoints under
+  `/api/socrates/` (`core/views/socrates.py`): dialogues CRUD, `publish/`
+  (staff; renders at `/ask-socrates/q/<slug>`, in the sitemap), `agora/`
+  (anonymised recent questions, `listed_in_agora` opt-out per dialogue),
+  `question-of-the-day/` (templated from a release of the last 4 days,
+  deterministic per day), `glossary-terms/` (the underline pass in
+  `SocratesMarkdown`).
+- **Analytics:** GA4 `socrates_*` events via `trackSocrates` in
+  `lib/analytics.ts`.
+- Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
+  (no dependency; bold, lists, tables, links, glossary underlines).
+
+---
+
 ## Insider Activity (SEDI via TMX Money)
 
 Prospector feature (free in beta): insider buys/sells per company on the

@@ -26,12 +26,12 @@ export default function AskTheEngine() {
         See it work
       </p>
       <h3 className="mt-1 text-xl font-bold text-gold-400">
-        Ask the engine a question
+        Ask Socrates a question
       </h3>
       <p className="mt-2 text-sm leading-relaxed text-slate-300">
         Every answer is built from the library and names the releases and
         reports it drew on. Try one of these, or ask your own. A free account
-        is needed to ask; the assistant will prompt you.
+        is needed to ask; Socrates will prompt you.
       </p>
       <div className="mt-4 flex flex-col gap-2">
         {QUESTIONS.map((q) => (

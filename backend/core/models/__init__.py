@@ -91,6 +91,10 @@ from .community import (  # noqa: F401
     EditorQuestionThread,
     EditorQuestionMessage,
 )
+from .socrates import (  # noqa: F401
+    SocratesDialogue,
+    SocratesTurn,
+)
 from .properties import (  # noqa: F401
     ProspectorProfile,
     ProspectorCommissionAgreement,

@@ -11,6 +11,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## In progress
 
+- [>] assistant -- Ask Socrates: the chat rebranded (Claude Mining Assistant -> Ask Socrates; Ask the Editor -> Message the Editor), mascot left-click routes to `/ask-socrates`, right-click keeps the fart; new page with dialogues rail, Evidence panel (streamed `sources` events), Socratic follow-up chip, Cross-examine, `@company` scope, saved dialogues (migration 0105), Agora, published answers at `/ask-socrates/q/<slug>`, question of the day, glossary underlines, GA4 `socrates_*` events. Built and type-checked locally 2026-10-10, not yet committed or deployed; deploy needs `migrate` + gunicorn reload + frontend rebuild, then a live question through each surface <!-- 2026-10-10 -->
+
 ## Waiting on someone else
 
 - [?] social -- LinkedIn weekly autopost: Community Management API stuck on "Review in progress". On approval: `linkedin_auth --url`, approve, dry-run `post_weekly_to_linkedin`, post one with `--post`, set `LINKEDIN_AUTOPOST_ENABLED=true`, restart celery <!-- 2026-09-27, pending since 2026-09-13 -->

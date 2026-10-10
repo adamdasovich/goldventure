@@ -112,6 +112,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     console.error("Failed to fetch insider people for sitemap:", error);
   }
 
+  // Published Ask Socrates dialogues (staff-curated, /ask-socrates/q/<slug>).
+  let publicAnswers: { slug: string; updated_at: string }[] = [];
+  try {
+    const response = await fetch(`${API_BASE_URL}/socrates/public/`, {
+      next: { revalidate: 300 },
+    });
+    if (response.ok) {
+      const data = await response.json();
+      publicAnswers = data.results || [];
+    }
+  } catch (error) {
+    console.error("Failed to fetch published Socrates answers for sitemap:", error);
+  }
+
   // Fetch ALL property listings using pagination
   let properties: any[] = [];
   let propPage = 1;
@@ -177,6 +191,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       url: `${baseUrl}/companies`,
       lastModified: lastModifiedFor("/companies"),
       changeFrequency: "daily",
+      priority: 0.9,
+    },
+    {
+      url: `${baseUrl}/ask-socrates`,
+      lastModified: lastModifiedFor("/ask-socrates"),
+      changeFrequency: "weekly",
       priority: 0.9,
     },
     {
@@ -610,11 +630,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })),
   ];
 
+  const publicAnswerRoutes: MetadataRoute.Sitemap = publicAnswers.map((a) => ({
+    url: `${baseUrl}/ask-socrates/q/${a.slug}`,
+    lastModified: safeLastModified(a.updated_at),
+    changeFrequency: "monthly" as const,
+    priority: 0.6,
+  }));
+
   // One entry per URL. The tool catalogue lists the /insiders board, which
   // is also a static route, so /insiders was submitted twice.
   const seen = new Set<string>();
   return [
     ...staticRoutes,
+    ...publicAnswerRoutes,
     ...commodityFacetRoutes,
     ...glossaryCategoryRoutes,
     ...glossaryTermRoutes,

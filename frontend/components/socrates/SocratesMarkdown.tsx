@@ -1,0 +1,439 @@
+import React from "react";
+import Link from "next/link";
+import type { SocratesGlossaryRow } from "@/lib/api";
+
+/**
+ * Markdown for Socrates' answers, rendered without a dependency.
+ *
+ * The answers used to render as `whitespace-pre-wrap` text, so a table
+ * arrived as pipes and a guide link as a bare URL. This covers what the
+ * persona is told it may use (bold, italics, inline code, links, bullet and
+ * numbered lists, tables, the odd heading or quote) and nothing else: no raw
+ * HTML, no images, no scripts. Links are rendered through next/link when
+ * internal and as new-tab anchors otherwise.
+ *
+ * Glossary pass: when `glossary` is given, the first occurrence of each
+ * known term in the text gets a dotted underline with the definition as its
+ * title and a link to the glossary. Capped so a long answer is not a rash
+ * of underlines.
+ */
+
+interface Props {
+  text: string;
+  glossary?: SocratesGlossaryRow[];
+  className?: string;
+  /** Links to the glossary when a term matches; off for the public page. */
+  glossaryLinks?: boolean;
+}
+
+const MAX_GLOSSARY_HITS = 10;
+
+interface GlossaryIndex {
+  regex: RegExp;
+  byKey: Map<string, SocratesGlossaryRow>;
+}
+
+const glossaryIndexCache = new WeakMap<SocratesGlossaryRow[], GlossaryIndex>();
+
+function glossaryIndex(rows: SocratesGlossaryRow[]): GlossaryIndex | null {
+  const cached = glossaryIndexCache.get(rows);
+  if (cached) return cached;
+  const usable = rows
+    .filter((r) => r.term.length >= 4 && r.term.length <= 40)
+    .sort((a, b) => b.term.length - a.term.length)
+    .slice(0, 600);
+  if (!usable.length) return null;
+  const byKey = new Map<string, SocratesGlossaryRow>();
+  for (const r of usable) byKey.set(r.term.toLowerCase(), r);
+  const escaped = usable.map((r) =>
+    r.term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  );
+  const regex = new RegExp(`(?<![\\w-])(${escaped.join("|")})(?![\\w-])`, "gi");
+  const index = { regex, byKey };
+  glossaryIndexCache.set(rows, index);
+  return index;
+}
+
+/* ---------- inline ---------- */
+
+type InlineCtx = {
+  glossary: GlossaryIndex | null;
+  seen: Set<string>;
+  hits: { n: number };
+  glossaryLinks: boolean;
+  keyBase: string;
+};
+
+const INLINE_RE =
+  /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)|(?<!\*)\*(?!\*)[^*]+\*|_[^_\n]+_)/g;
+
+function renderText(text: string, ctx: InlineCtx): React.ReactNode[] {
+  if (!ctx.glossary || ctx.hits.n >= MAX_GLOSSARY_HITS) return [text];
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  let k = 0;
+  const re = new RegExp(ctx.glossary.regex.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const key = m[1].toLowerCase();
+    const row = ctx.glossary.byKey.get(key);
+    if (!row || ctx.seen.has(key)) continue;
+    if (ctx.hits.n >= MAX_GLOSSARY_HITS) break;
+    ctx.seen.add(key);
+    ctx.hits.n += 1;
+    out.push(text.slice(last, m.index));
+    const cls =
+      "underline decoration-dotted decoration-gold-500/70 underline-offset-4 cursor-help";
+    out.push(
+      ctx.glossaryLinks ? (
+        <Link
+          key={`${ctx.keyBase}g${k++}`}
+          href={`/glossary/category/${row.category || "general"}`}
+          title={row.definition}
+          className={`${cls} hover:text-gold-300`}
+        >
+          {m[1]}
+        </Link>
+      ) : (
+        <abbr
+          key={`${ctx.keyBase}g${k++}`}
+          title={row.definition}
+          className={`${cls} no-underline`}
+          style={{ textDecoration: "underline dotted" }}
+        >
+          {m[1]}
+        </abbr>
+      ),
+    );
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+function renderInline(text: string, ctx: InlineCtx): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  let k = 0;
+  let m: RegExpExecArray | null;
+  const re = new RegExp(INLINE_RE.source, "g");
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last)
+      parts.push(...renderText(text.slice(last, m.index), ctx));
+    const tok = m[0];
+    const key = `${ctx.keyBase}i${k++}`;
+    if (tok.startsWith("**")) {
+      parts.push(
+        <strong key={key} className="font-semibold text-slate-100">
+          {renderText(tok.slice(2, -2), ctx)}
+        </strong>,
+      );
+    } else if (tok.startsWith("`")) {
+      parts.push(
+        <code
+          key={key}
+          className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[0.85em] text-gold-200"
+        >
+          {tok.slice(1, -1)}
+        </code>,
+      );
+    } else if (tok.startsWith("[")) {
+      const close = tok.indexOf("](");
+      const label = tok.slice(1, close);
+      const href = tok.slice(close + 2, -1);
+      const internal = href.startsWith("/");
+      parts.push(
+        internal ? (
+          <Link
+            key={key}
+            href={href}
+            className="text-gold-400 underline underline-offset-2 hover:text-gold-300"
+          >
+            {label}
+          </Link>
+        ) : (
+          <a
+            key={key}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-gold-400 underline underline-offset-2 hover:text-gold-300"
+          >
+            {label}
+          </a>
+        ),
+      );
+    } else {
+      parts.push(
+        <em key={key} className="italic">
+          {renderText(tok.slice(1, -1), ctx)}
+        </em>,
+      );
+    }
+    last = m.index + tok.length;
+  }
+  if (last < text.length) parts.push(...renderText(text.slice(last), ctx));
+  return parts;
+}
+
+/* ---------- blocks ---------- */
+
+type Block =
+  | { t: "p"; lines: string[] }
+  | { t: "h"; level: number; text: string }
+  | { t: "ul"; items: string[] }
+  | { t: "ol"; items: string[] }
+  | { t: "quote"; lines: string[] }
+  | { t: "code"; lines: string[] }
+  | { t: "table"; head: string[]; rows: string[][] }
+  | { t: "hr" };
+
+const isTableRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
+const isTableSep = (l: string) =>
+  /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+const splitRow = (l: string) =>
+  l
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
+
+function parseBlocks(src: string): Block[] {
+  const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: Block[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    if (line.trim().startsWith("```")) {
+      const buf: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```"))
+        buf.push(lines[i++]);
+      i++;
+      blocks.push({ t: "code", lines: buf });
+      continue;
+    }
+    const h = /^\s{0,3}(#{1,4})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (h) {
+      blocks.push({ t: "h", level: h[1].length, text: h[2] });
+      i++;
+      continue;
+    }
+    if (/^\s{0,3}(?:-\s*-\s*-[-\s]*|\*\s*\*\s*\*[*\s]*|_\s*_\s*_[_\s]*)$/.test(line)) {
+      blocks.push({ t: "hr" });
+      i++;
+      continue;
+    }
+    if (isTableRow(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const head = splitRow(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRow(lines[i]))
+        rows.push(splitRow(lines[i++]));
+      blocks.push({ t: "table", head, rows });
+      continue;
+    }
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        let item = lines[i].replace(/^\s*[-*•]\s+/, "");
+        i++;
+        // Continuation lines (indented, not a new bullet) join the item.
+        while (
+          i < lines.length &&
+          /^\s{2,}\S/.test(lines[i]) &&
+          !/^\s*[-*•]\s+/.test(lines[i])
+        ) {
+          item += " " + lines[i].trim();
+          i++;
+        }
+        items.push(item);
+      }
+      blocks.push({ t: "ul", items });
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        let item = lines[i].replace(/^\s*\d+[.)]\s+/, "");
+        i++;
+        while (
+          i < lines.length &&
+          /^\s{2,}\S/.test(lines[i]) &&
+          !/^\s*\d+[.)]\s+/.test(lines[i])
+        ) {
+          item += " " + lines[i].trim();
+          i++;
+        }
+        items.push(item);
+      }
+      blocks.push({ t: "ol", items });
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const buf: string[] = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i]))
+        buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+      blocks.push({ t: "quote", lines: buf });
+      continue;
+    }
+    const buf: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\s*[-*•]\s+/.test(lines[i]) &&
+      !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+      !/^\s{0,3}#{1,4}\s/.test(lines[i]) &&
+      !lines[i].trim().startsWith("```") &&
+      !(
+        isTableRow(lines[i]) &&
+        i + 1 < lines.length &&
+        isTableSep(lines[i + 1])
+      )
+    ) {
+      buf.push(lines[i++]);
+    }
+    blocks.push({ t: "p", lines: buf });
+  }
+  return blocks;
+}
+
+export default function SocratesMarkdown({
+  text,
+  glossary,
+  className = "",
+  glossaryLinks = true,
+}: Props) {
+  const ctx: InlineCtx = {
+    glossary: glossary && glossary.length ? glossaryIndex(glossary) : null,
+    seen: new Set(),
+    hits: { n: 0 },
+    glossaryLinks,
+    keyBase: "",
+  };
+  const blocks = parseBlocks(text || "");
+  return (
+    <div
+      className={`space-y-3 text-[15px] leading-relaxed text-slate-200 ${className}`}
+    >
+      {blocks.map((b, idx) => {
+        ctx.keyBase = `b${idx}`;
+        switch (b.t) {
+          case "h": {
+            const Tag = (b.level <= 2 ? "h3" : "h4") as "h3" | "h4";
+            return (
+              <Tag
+                key={idx}
+                className={
+                  b.level <= 2
+                    ? "font-display text-base font-semibold text-gold-400"
+                    : "text-sm font-semibold uppercase tracking-wide text-slate-400"
+                }
+              >
+                {renderInline(b.text, ctx)}
+              </Tag>
+            );
+          }
+          case "ul":
+            return (
+              <ul
+                key={idx}
+                className="list-disc space-y-1 pl-5 marker:text-gold-500/70"
+              >
+                {b.items.map((it, j) => (
+                  <li key={j}>
+                    {renderInline(it, { ...ctx, keyBase: `b${idx}l${j}` })}
+                  </li>
+                ))}
+              </ul>
+            );
+          case "ol":
+            return (
+              <ol
+                key={idx}
+                className="list-decimal space-y-1 pl-5 marker:text-gold-500/70"
+              >
+                {b.items.map((it, j) => (
+                  <li key={j}>
+                    {renderInline(it, { ...ctx, keyBase: `b${idx}l${j}` })}
+                  </li>
+                ))}
+              </ol>
+            );
+          case "quote":
+            return (
+              <blockquote
+                key={idx}
+                className="border-l-2 border-gold-500/40 pl-3 text-slate-300 italic"
+              >
+                {renderInline(b.lines.join(" "), ctx)}
+              </blockquote>
+            );
+          case "code":
+            return (
+              <pre
+                key={idx}
+                className="overflow-x-auto rounded-lg bg-slate-800/80 p-3 font-mono text-[13px] text-slate-200"
+              >
+                {b.lines.join("\n")}
+              </pre>
+            );
+          case "hr":
+            return <hr key={idx} className="border-slate-700/60" />;
+          case "table":
+            return (
+              <div key={idx} className="-mx-1 overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-700">
+                      {b.head.map((h, j) => (
+                        <th
+                          key={j}
+                          className="whitespace-nowrap px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400"
+                        >
+                          {renderInline(h, { ...ctx, keyBase: `b${idx}h${j}` })}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {b.rows.map((r, ri) => (
+                      <tr
+                        key={ri}
+                        className="border-b border-slate-800/80 last:border-0"
+                      >
+                        {r.map((c, ci) => (
+                          <td key={ci} className="px-2 py-1.5 align-top">
+                            {renderInline(c, {
+                              ...ctx,
+                              keyBase: `b${idx}r${ri}c${ci}`,
+                            })}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          default:
+            return (
+              <p key={idx}>
+                {b.lines.map((l, j) => (
+                  <React.Fragment key={j}>
+                    {j > 0 && <br />}
+                    {renderInline(l, { ...ctx, keyBase: `b${idx}p${j}` })}
+                  </React.Fragment>
+                ))}
+              </p>
+            );
+        }
+      })}
+    </div>
+  );
+}

@@ -1,7 +1,9 @@
-# AI Assistant Tools — Analytics & Research
+# Ask Socrates Tools — Analytics & Research
 
-This document describes the analytics and research tools available to the
-GoldVenture AI assistant, what each one does, and how users reach them.
+This document describes the analytics and research tools available to Ask
+Socrates (the platform's research assistant, persona in
+`backend/claude_integration/socrates.py`), what each one does, and how users
+reach them.
 
 ---
 
@@ -12,12 +14,13 @@ capabilities the **AI chatbot** calls automatically, based on what a user asks
 in plain English. The user never selects a tool — they just ask a question, and
 the assistant picks the right tool, runs it, and answers.
 
-There are two places to chat with the assistant:
+There are three places to talk to Socrates:
 
-| Interface           | Where it lives                                                   | Scope                           |
-| ------------------- | ---------------------------------------------------------------- | ------------------------------- |
-| **Platform chat**   | Homepage, and the `/investor-tools/ni43-101-analyzer` page       | All companies, sector-wide      |
-| **Company chatbot** | Floating widget on every company detail page (`/companies/{id}`) | That company, plus sector tools |
+| Interface           | Where it lives                                                                    | Scope                                   |
+| ------------------- | --------------------------------------------------------------------------------- | --------------------------------------- |
+| **/ask-socrates**   | The full page: dialogues rail, conversation, Evidence panel; `@company` to scope  | All companies, or one via the @ scope   |
+| **Modal**           | "Ask Socrates" in every header, Cmd/Ctrl+K, the `/investor-tools/ni43-101-analyzer` embed | All companies, sector-wide      |
+| **Company dock**    | "Ask Socrates about {company}" on every company detail page (`/companies/{id}`)   | That company, plus sector tools         |
 
 So "how do I use the resource-growth tool?" has no UI answer — you **ask the
 chatbot** something like _"How has Aston Bay's gold resource grown over time?"_

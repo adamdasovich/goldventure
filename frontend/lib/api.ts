@@ -6,6 +6,7 @@ import type {
   Financing,
   ChatRequest,
   ChatResponse,
+  SocratesSource,
   CompanyResource,
   SpeakingEvent,
   CompanySubscription,
@@ -385,6 +386,8 @@ export interface ChatStreamCallbacks {
   onStatus?: (status: string) => void;
   /** A fragment of the answer text arrived. */
   onText?: (delta: string) => void;
+  /** A tool result produced clickable sources (Evidence panel). */
+  onSources?: (items: SocratesSource[], tool: string) => void;
 }
 
 /** Terminal event of a chat stream. */
@@ -396,6 +399,10 @@ export interface ChatStreamResult {
     tokens_today: number;
     token_limit: number;
   };
+  follow_up?: string | null;
+  sources?: SocratesSource[];
+  tools_called?: string[];
+  dialogue_id?: number | null;
 }
 
 /**
@@ -462,6 +469,8 @@ async function streamChat(
         callbacks.onText?.(event.text);
       } else if (event.type === "status" && typeof event.text === "string") {
         callbacks.onStatus?.(event.text);
+      } else if (event.type === "sources" && Array.isArray(event.items)) {
+        callbacks.onSources?.(event.items, String(event.tool || ""));
       } else if (event.type === "error") {
         // The server relays the upstream HTTP status as `code` (429 provider
         // rate limit, 529 overloaded, 500 otherwise).
@@ -522,6 +531,99 @@ export const claudeAPI = {
     apiFetch<{ tools: any[]; count: number }>("/claude/tools/").then(
       applyTierGate,
     ),
+};
+
+// Ask Socrates: saved dialogues, the Agora feed, published answers, the
+// question of the day and the glossary term list (backend core/views/socrates.py)
+export interface SocratesCompanyBrief {
+  id: number;
+  name: string;
+  slug?: string | null;
+  ticker?: string | null;
+  exchange?: string | null;
+}
+
+export interface SocratesDialogueRow {
+  id: number;
+  title: string;
+  company: SocratesCompanyBrief | null;
+  listed_in_agora: boolean;
+  is_public: boolean;
+  public_slug: string | null;
+  turn_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SocratesTurnRow {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  mode: string;
+  sources: SocratesSource[];
+  follow_up: string | null;
+  tools_called: string[];
+  created_at: string;
+}
+
+export interface SocratesDialogueDetail extends SocratesDialogueRow {
+  turns: SocratesTurnRow[];
+}
+
+export interface SocratesAgoraRow {
+  question: string;
+  company: string | null;
+  asked_at: string;
+}
+
+export interface SocratesQuestionOfTheDay {
+  question?: string;
+  company?: SocratesCompanyBrief;
+  release?: { title: string; date: string; url: string | null; type: string };
+  date?: string;
+}
+
+export interface SocratesGlossaryRow {
+  term: string;
+  definition: string;
+  category: string;
+}
+
+export interface SocratesPublicRow {
+  slug: string;
+  title: string;
+  company: SocratesCompanyBrief | null;
+  published_at: string | null;
+  updated_at: string;
+}
+
+export const socratesAPI = {
+  listDialogues: () =>
+    apiFetch<{ results: SocratesDialogueRow[] }>("/socrates/dialogues/"),
+  getDialogue: (id: number) =>
+    apiFetch<SocratesDialogueDetail>(`/socrates/dialogues/${id}/`),
+  updateDialogue: (
+    id: number,
+    patch: { title?: string; listed_in_agora?: boolean },
+  ) =>
+    apiFetch<SocratesDialogueDetail>(`/socrates/dialogues/${id}/`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteDialogue: (id: number) =>
+    apiFetch<void>(`/socrates/dialogues/${id}/`, { method: "DELETE" }),
+  publishDialogue: (id: number, publish: boolean) =>
+    apiFetch<SocratesDialogueRow>(`/socrates/dialogues/${id}/publish/`, {
+      method: "POST",
+      body: JSON.stringify({ publish }),
+    }),
+  agora: () => apiFetch<{ results: SocratesAgoraRow[] }>("/socrates/agora/"),
+  questionOfTheDay: () =>
+    apiFetch<SocratesQuestionOfTheDay>("/socrates/question-of-the-day/"),
+  glossaryTerms: () =>
+    apiFetch<{ results: SocratesGlossaryRow[] }>("/socrates/glossary-terms/"),
+  publicList: () =>
+    apiFetch<{ results: SocratesPublicRow[] }>("/socrates/public/"),
 };
 
 // Metals Pricing API

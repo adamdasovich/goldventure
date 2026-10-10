@@ -1,0 +1,396 @@
+"""
+Ask Socrates endpoints: saved dialogues, the Agora feed, published answers,
+the question of the day and the glossary term list the page underlines with.
+
+The chat itself stays in ai_chat.py (claude_chat / claude_chat_stream and the
+company variants); this module adds the persistence those views call after
+an answer (``persist_turns``) and everything around the conversation.
+"""
+
+import hashlib
+import logging
+import re
+from datetime import date, timedelta
+
+from django.core.cache import cache
+from django.db import transaction
+from django.utils import timezone
+from django.utils.text import slugify
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+
+from ..models import Company, GlossaryTerm, NewsRelease, SocratesDialogue, SocratesTurn
+
+logger = logging.getLogger(__name__)
+
+TITLE_MAX = 120
+AGORA_QUESTION_MAX = 200
+AGORA_LIMIT = 24
+PUBLIC_LIST_LIMIT = 200
+
+
+# --------------------------------------------------------------------------
+# Shared with the chat views
+# --------------------------------------------------------------------------
+
+def chat_options(request) -> dict:
+    """
+    The Socrates fields of a chat request body, validated:
+
+    - ``mode``: '' or 'cross_examine'
+    - ``dialogue_id``: int or None — append to this dialogue (must be the
+      caller's)
+    - ``save``: bool, default True — whether to keep the turns at all
+    """
+    data = request.data
+    mode = data.get('mode') or ''
+    if mode not in ('', 'cross_examine'):
+        mode = ''
+    dialogue_id = data.get('dialogue_id')
+    try:
+        dialogue_id = int(dialogue_id) if dialogue_id not in (None, '', 0) else None
+    except (TypeError, ValueError):
+        dialogue_id = None
+    save = data.get('save', True)
+    if isinstance(save, str):
+        save = save.lower() not in ('0', 'false', 'no')
+    return {'mode': mode, 'dialogue_id': dialogue_id, 'save': bool(save)}
+
+
+def _title_from(question: str) -> str:
+    text = re.sub(r'\s+', ' ', (question or '')).strip()
+    if len(text) <= TITLE_MAX:
+        return text
+    cut = text[:TITLE_MAX].rsplit(' ', 1)[0]
+    return cut + '…'
+
+
+def persist_turns(user, options: dict, company, question: str, answer: str,
+                  sources=None, follow_up=None, tools_called=None):
+    """
+    Append a question/answer pair to the caller's dialogue, creating one on
+    the first exchange. Returns the dialogue id, or None when not saved.
+
+    Never raises: a persistence failure must not turn a delivered answer
+    into an error for the reader (the tokens are already spent).
+    """
+    if not options.get('save', True) or user is None or not getattr(user, 'is_authenticated', False):
+        return None
+    try:
+        with transaction.atomic():
+            dialogue = None
+            if options.get('dialogue_id'):
+                dialogue = (SocratesDialogue.objects
+                            .select_for_update()
+                            .filter(pk=options['dialogue_id'], user=user)
+                            .first())
+            if dialogue is None:
+                dialogue = SocratesDialogue.objects.create(
+                    user=user, company=company, title=_title_from(question),
+                )
+            elif company is not None and dialogue.company_id is None:
+                dialogue.company = company
+            SocratesTurn.objects.create(
+                dialogue=dialogue, role='user', content=question,
+                mode=options.get('mode') or '',
+            )
+            SocratesTurn.objects.create(
+                dialogue=dialogue, role='assistant', content=answer or '',
+                sources=list(sources or []), follow_up=(follow_up or '')[:300],
+                tools_called=[t for t in (tools_called or []) if t][:40],
+            )
+            dialogue.save(update_fields=['company', 'updated_at'])
+            return dialogue.pk
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not save Socrates turns for user %s", getattr(user, 'id', None))
+        return None
+
+
+# --------------------------------------------------------------------------
+# Dialogues (owner)
+# --------------------------------------------------------------------------
+
+def _company_brief(c):
+    if c is None:
+        return None
+    return {'id': c.id, 'name': c.name, 'slug': c.slug, 'ticker': c.ticker_symbol, 'exchange': c.exchange}
+
+
+def _dialogue_row(d, turn_count=None):
+    return {
+        'id': d.id,
+        'title': d.title,
+        'company': _company_brief(d.company),
+        'listed_in_agora': d.listed_in_agora,
+        'is_public': d.is_public,
+        'public_slug': d.public_slug,
+        'turn_count': turn_count if turn_count is not None else d.turns.count(),
+        'created_at': d.created_at.isoformat(),
+        'updated_at': d.updated_at.isoformat(),
+    }
+
+
+def _turn_row(t):
+    return {
+        'id': t.id,
+        'role': t.role,
+        'content': t.content,
+        'mode': t.mode,
+        'sources': t.sources or [],
+        'follow_up': t.follow_up or None,
+        'tools_called': t.tools_called or [],
+        'created_at': t.created_at.isoformat(),
+    }
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def socrates_dialogues(request):
+    """
+    GET  /api/socrates/dialogues/        the caller's dialogues, newest first
+    POST /api/socrates/dialogues/        {title?, company_id?} -> a new, empty one
+    """
+    if request.method == 'POST':
+        company = None
+        cid = request.data.get('company_id')
+        if cid:
+            company = Company.objects.filter(pk=cid).first()
+        d = SocratesDialogue.objects.create(
+            user=request.user, company=company,
+            title=_title_from(request.data.get('title') or ''),
+        )
+        return Response(_dialogue_row(d, 0), status=status.HTTP_201_CREATED)
+
+    from django.db.models import Count
+    qs = (SocratesDialogue.objects.filter(user=request.user)
+          .select_related('company').annotate(n=Count('turns'))
+          .order_by('-updated_at')[:100])
+    return Response({'results': [_dialogue_row(d, d.n) for d in qs]})
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def socrates_dialogue_detail(request, dialogue_id):
+    """
+    GET    one dialogue with its turns
+    PATCH  {title?, listed_in_agora?}
+    DELETE remove it (and its turns)
+    """
+    d = (SocratesDialogue.objects.select_related('company')
+         .filter(pk=dialogue_id, user=request.user).first())
+    if d is None:
+        return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.method == 'DELETE':
+        d.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    if request.method == 'PATCH':
+        fields = []
+        if 'title' in request.data:
+            d.title = _title_from(str(request.data.get('title') or ''))
+            fields.append('title')
+        if 'listed_in_agora' in request.data:
+            d.listed_in_agora = bool(request.data.get('listed_in_agora'))
+            fields.append('listed_in_agora')
+        if fields:
+            d.save(update_fields=fields + ['updated_at'])
+            cache.delete('socrates:agora')
+
+    turns = list(d.turns.all())
+    row = _dialogue_row(d, len(turns))
+    row['turns'] = [_turn_row(t) for t in turns]
+    return Response(row)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def socrates_dialogue_publish(request, dialogue_id):
+    """
+    Staff only. {publish: true|false}. Publishing gives the dialogue a slug
+    from its title and makes /ask-socrates/q/<slug> render it.
+    """
+    if not (request.user.is_staff or request.user.is_superuser):
+        return Response({'error': 'Staff only'}, status=status.HTTP_403_FORBIDDEN)
+    d = SocratesDialogue.objects.select_related('company').filter(pk=dialogue_id).first()
+    if d is None:
+        return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
+    publish = request.data.get('publish', True)
+    if isinstance(publish, str):
+        publish = publish.lower() not in ('0', 'false', 'no')
+    if publish:
+        if not d.turns.filter(role='assistant').exists():
+            return Response({'error': 'Nothing to publish yet'}, status=status.HTTP_400_BAD_REQUEST)
+        if not d.public_slug:
+            base = slugify(d.title)[:100] or 'dialogue'
+            slug = f"{base}-{d.pk}"
+            d.public_slug = slug
+        d.is_public = True
+        d.published_at = timezone.now()
+        d.published_by = request.user
+        d.save(update_fields=['public_slug', 'is_public', 'published_at', 'published_by', 'updated_at'])
+    else:
+        d.is_public = False
+        d.save(update_fields=['is_public', 'updated_at'])
+    cache.delete('socrates:public_list')
+    return Response(_dialogue_row(d))
+
+
+# --------------------------------------------------------------------------
+# Public
+# --------------------------------------------------------------------------
+
+_EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def socrates_agora(request):
+    """
+    Recent questions put to Socrates, anonymised: text and the company
+    scope only, from dialogues whose owner left ``listed_in_agora`` on.
+    Short questions only; anything that looks like an address is skipped.
+    """
+    rows = cache.get('socrates:agora')
+    if rows is None:
+        since = timezone.now() - timedelta(days=14)
+        qs = (SocratesTurn.objects
+              .filter(role='user', mode='', created_at__gte=since,
+                      dialogue__listed_in_agora=True)
+              .select_related('dialogue__company')
+              .order_by('-id')[:200])
+        seen = set()
+        rows = []
+        for t in qs:
+            text = re.sub(r'\s+', ' ', t.content).strip()
+            if not text or len(text) > AGORA_QUESTION_MAX or _EMAIL_RE.search(text):
+                continue
+            key = text.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            c = t.dialogue.company
+            rows.append({
+                'question': text,
+                'company': c.name if c else None,
+                'asked_at': t.created_at.isoformat(),
+            })
+            if len(rows) >= AGORA_LIMIT:
+                break
+        cache.set('socrates:agora', rows, 120)
+    return Response({'results': rows})
+
+
+def _public_qs():
+    return (SocratesDialogue.objects.filter(is_public=True)
+            .exclude(public_slug__isnull=True).exclude(public_slug='')
+            .select_related('company').order_by('-published_at'))
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def socrates_public_list(request):
+    """Published dialogues: slug, title, company, dates. Feeds the sitemap."""
+    rows = cache.get('socrates:public_list')
+    if rows is None:
+        rows = [{
+            'slug': d.public_slug,
+            'title': d.title,
+            'company': _company_brief(d.company),
+            'published_at': d.published_at.isoformat() if d.published_at else None,
+            'updated_at': d.updated_at.isoformat(),
+        } for d in _public_qs()[:PUBLIC_LIST_LIMIT]]
+        cache.set('socrates:public_list', rows, 300)
+    return Response({'results': rows})
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def socrates_public_detail(request, slug):
+    d = _public_qs().filter(public_slug=slug).first()
+    if d is None:
+        return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
+    turns = list(d.turns.all())
+    return Response({
+        'slug': d.public_slug,
+        'title': d.title,
+        'company': _company_brief(d.company),
+        'published_at': d.published_at.isoformat() if d.published_at else None,
+        'updated_at': d.updated_at.isoformat(),
+        'turns': [_turn_row(t) for t in turns],
+    })
+
+
+# --------------------------------------------------------------------------
+# Question of the day
+# --------------------------------------------------------------------------
+
+_QOTD_TEMPLATES = {
+    'drill_results': "What did {company} just report from the drill bit, and how does it compare with its earlier holes?",
+    'resource_update': "{company} updated its resource. What changed, and in which category?",
+    'study_results': "What assumptions sit under the economics {company} just published?",
+    'financing': "{company} is raising money. On what terms, and were insiders buying before it?",
+    'acquisition': "What did {company} just buy or sell, and what did it pay?",
+}
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def socrates_question_of_the_day(request):
+    """
+    One question Socrates poses today, built from a release of the last few
+    days. Deterministic for the day (the pick is hashed on the date), so
+    every visitor sees the same one and the answer can be cached by the
+    model's own prompt cache.
+    """
+    today = date.today()
+    key = f'socrates:qotd:{today.isoformat()}'
+    row = cache.get(key)
+    if row is None:
+        since = today - timedelta(days=4)
+        qs = (NewsRelease.objects
+              .filter(release_date__gte=since, release_type__in=list(_QOTD_TEMPLATES))
+              .select_related('company')
+              .order_by('-is_material', '-release_date', '-id')[:60])
+        candidates = [nr for nr in qs if nr.company_id and nr.company.name]
+        if not candidates:
+            row = {}
+        else:
+            idx = int(hashlib.md5(today.isoformat().encode()).hexdigest(), 16) % len(candidates)
+            nr = candidates[idx]
+            c = nr.company
+            row = {
+                'question': _QOTD_TEMPLATES[nr.release_type].format(company=c.name),
+                'company': _company_brief(c),
+                'release': {
+                    'title': nr.title,
+                    'date': nr.release_date.isoformat(),
+                    'url': nr.url or None,
+                    'type': nr.get_release_type_display(),
+                },
+                'date': today.isoformat(),
+            }
+        cache.set(key, row, 60 * 60 * 6)
+    return Response(row)
+
+
+# --------------------------------------------------------------------------
+# Glossary terms (for the underline pass)
+# --------------------------------------------------------------------------
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def socrates_glossary_terms(request):
+    """Every glossary term with a one-line definition, in one call, cached an hour."""
+    rows = cache.get('socrates:glossary_terms')
+    if rows is None:
+        rows = [{
+            'term': t.term,
+            'definition': (t.definition or '')[:220],
+            'category': t.category,
+        } for t in GlossaryTerm.objects.only('term', 'definition', 'category').order_by('term')[:1500]
+            if t.term and len(t.term) >= 3]
+        cache.set('socrates:glossary_terms', rows, 3600)
+    return Response({'results': rows})

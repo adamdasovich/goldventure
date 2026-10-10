@@ -23,6 +23,16 @@ from .ai_chat import (  # noqa: F401
     company_chat_stream,
     available_tools,
 )
+from .socrates import (  # noqa: F401
+    socrates_dialogues,
+    socrates_dialogue_detail,
+    socrates_dialogue_publish,
+    socrates_agora,
+    socrates_public_list,
+    socrates_public_detail,
+    socrates_question_of_the_day,
+    socrates_glossary_terms,
+)
 from .company_news import (  # noqa: F401
     scrape_company_news,
     check_scrape_status,

@@ -136,20 +136,57 @@ export interface ToolCall {
   result: any;
 }
 
+/** One clickable source behind an answer (the Evidence panel). */
+export interface SocratesSource {
+  kind:
+    | "release"
+    | "article"
+    | "report"
+    | "insiders"
+    | "guide"
+    | "glossary"
+    | "company"
+    | "link"
+    | string;
+  title: string;
+  url: string | null;
+  date: string | null;
+  subtitle: string;
+  document_id?: number;
+}
+
 export interface ChatResponse {
   message: string;
-  tool_calls: ToolCall[];
+  tool_calls: { tool: string }[];
   usage: {
     input_tokens: number;
     output_tokens: number;
+    total_tokens?: number;
   };
-  conversation_history: ChatMessage[];
+  /** The Socratic follow-up question, rendered as a chip. */
+  follow_up?: string | null;
+  sources?: SocratesSource[];
+  /** The saved dialogue this exchange was appended to (null when not saved). */
+  dialogue_id?: number | null;
+  usage_remaining?: {
+    messages_today: number;
+    message_limit: number;
+    tokens_today: number;
+    token_limit: number;
+  };
 }
+
+export type ChatMode = "" | "cross_examine";
 
 export interface ChatRequest {
   message: string;
   conversation_history?: ChatMessage[];
-  system_prompt?: string;
+  /** "cross_examine" asks Socrates what the evidence does not support. */
+  mode?: ChatMode;
+  /** Append to this saved dialogue; omitted = start a new one. */
+  dialogue_id?: number | null;
+  /** false = do not keep the turns server-side. */
+  save?: boolean;
 }
 
 // Company Portal Types

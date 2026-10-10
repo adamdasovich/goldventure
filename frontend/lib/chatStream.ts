@@ -1,7 +1,7 @@
 /**
- * Shared orchestration for the two chat surfaces (ChatInterface and
- * CompanyChatbot): stream-first with recovery, in one place so the policy
- * cannot drift between components.
+ * Shared orchestration for every Socrates surface (the /ask-socrates page,
+ * the site-wide modal, the company-page dock): stream-first with recovery,
+ * in one place so the policy cannot drift between components.
  *
  * Policy:
  * - Stream when signed in; anonymous callers go straight to the blocking
@@ -15,18 +15,26 @@
  *   proxy trouble — a non-ApiError) falls back to the blocking endpoint.
  * - Text callbacks are throttled (~12/s) so a long answer doesn't force a
  *   re-render per SSE chunk.
+ * - Sources arrive as their own events while the model is still reading;
+ *   the follow-up question and the saved dialogue id ride on the final event.
  */
 
 import { claudeAPI, ApiError } from "@/lib/api";
-import type {
-  ChatMessage,
-  ChatStreamResult,
-} from "@/lib/api";
+import type { ChatMessage, ChatStreamResult } from "@/lib/api";
+import type { ChatMode, SocratesSource } from "@/types/api";
 
 export type UsageRemaining = NonNullable<ChatStreamResult["usage_remaining"]>;
 
 export type ChatOutcome =
-  | { kind: "answer"; text: string; usageRemaining?: UsageRemaining }
+  | {
+      kind: "answer";
+      text: string;
+      usageRemaining?: UsageRemaining;
+      followUp: string | null;
+      sources: SocratesSource[];
+      toolsCalled: string[];
+      dialogueId: number | null;
+    }
   | { kind: "session-expired" }
   | {
       kind: "error";
@@ -45,10 +53,18 @@ export interface SendChatOptions {
   refreshAccessToken?: () => Promise<string | null>;
   /** Set to target /api/companies/{id}/chat/ instead of the main assistant. */
   companyId?: number;
-  /** Live tool activity ("Searching technical reports"), null when it clears. */
+  /** "cross_examine" asks what the evidence does not support. */
+  mode?: ChatMode;
+  /** Append to this saved dialogue; null starts a new one. */
+  dialogueId?: number | null;
+  /** false = keep nothing server-side. */
+  save?: boolean;
+  /** Live tool activity ("Reading the 43-101"), null when it clears. */
   onStatus: (status: string | null) => void;
   /** The full accumulated answer text so far (not a delta), throttled. */
   onText: (fullText: string) => void;
+  /** Sources from one tool result, as soon as it ran. */
+  onSources?: (items: SocratesSource[]) => void;
 }
 
 const TEXT_FLUSH_MS = 80;
@@ -59,10 +75,14 @@ export async function sendChatMessage(
   const request = {
     message: opts.message,
     conversation_history: opts.history,
+    mode: (opts.mode || "") as ChatMode,
+    dialogue_id: opts.dialogueId ?? null,
+    save: opts.save !== false,
   };
 
   let text = "";
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  const streamedSources: SocratesSource[] = [];
 
   const flush = () => {
     flushTimer = null;
@@ -88,10 +108,15 @@ export async function sendChatMessage(
         flushTimer = setTimeout(flush, TEXT_FLUSH_MS);
       }
     },
+    onSources: (items: SocratesSource[]) => {
+      streamedSources.push(...items);
+      opts.onSources?.(items);
+    },
   };
 
   const streamOnce = async (token: string): Promise<ChatStreamResult> => {
     text = "";
+    streamedSources.length = 0;
     try {
       return opts.companyId != null
         ? await claudeAPI.companyChatStream(
@@ -109,15 +134,25 @@ export async function sendChatMessage(
   const blockingOnce = async (token: string | null): Promise<ChatOutcome> => {
     const response =
       opts.companyId != null
-        ? await claudeAPI.companyChat(opts.companyId, request, token || undefined)
+        ? await claudeAPI.companyChat(
+            opts.companyId,
+            request,
+            token || undefined,
+          )
         : await claudeAPI.chat(request, token || undefined);
     text = response.message;
     opts.onStatus(null);
     opts.onText(text);
+    const sources = response.sources ?? [];
+    if (sources.length) opts.onSources?.(sources);
     return {
       kind: "answer",
       text,
-      usageRemaining: (response as any).usage_remaining,
+      usageRemaining: response.usage_remaining,
+      followUp: response.follow_up ?? null,
+      sources,
+      toolsCalled: (response.tool_calls ?? []).map((t) => t.tool),
+      dialogueId: response.dialogue_id ?? null,
     };
   };
 
@@ -125,19 +160,24 @@ export async function sendChatMessage(
     kind: "answer",
     text,
     usageRemaining: result.usage_remaining,
+    followUp: result.follow_up ?? null,
+    // The done event carries the de-duplicated list; the streamed ones are
+    // the fallback for a stream that ended without it.
+    sources: result.sources ?? streamedSources.slice(),
+    toolsCalled: result.tools_called ?? [],
+    dialogueId: result.dialogue_id ?? null,
   });
 
   const failure = (error: unknown): ChatOutcome => ({
     kind: "error",
-    message:
-      error instanceof Error ? error.message : "Failed to get response",
+    message: error instanceof Error ? error.message : "Failed to get response",
     partialText: text,
     limitReached: error instanceof ApiError && error.limitReached,
   });
 
   const emptyAnswer = (): ChatOutcome => ({
     kind: "error",
-    message: "The assistant returned an empty response — please try again.",
+    message: "Socrates returned an empty answer — please try again.",
     partialText: "",
     limitReached: false,
   });
@@ -188,11 +228,7 @@ export async function sendChatMessage(
       return failure(error);
     }
   } catch (error) {
-    if (
-      error instanceof ApiError &&
-      error.status === 401 &&
-      opts.accessToken
-    ) {
+    if (error instanceof ApiError && error.status === 401 && opts.accessToken) {
       return { kind: "session-expired" };
     }
     return failure(error);

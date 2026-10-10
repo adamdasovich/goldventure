@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useAssistant } from "@/contexts/AssistantContext";
 import { openAskEditor } from "@/components/AskEditorWidget";
 import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
 import {
@@ -50,11 +49,9 @@ interface MapNode {
   /** A function when the line prints a live count from platform-stats. */
   sub: string | ((s: PlatformStats) => string);
   flagship?: boolean;
-  /** Real destination. Omitted only for the assistant, which opens in place. */
+  /** Real destination. Omitted only for the editor card, which opens in place. */
   href?: string;
-  /** Opens the assistant drawer instead of navigating. */
-  assistant?: boolean;
-  /** Opens the Ask the Editor panel instead of navigating. */
+  /** Opens the Message the Editor panel instead of navigating. */
   editor?: boolean;
 }
 
@@ -62,10 +59,10 @@ const NODES: MapNode[] = [
   {
     key: "chat",
     cluster: "Ask & Analyze",
-    title: "Claude Mining Assistant",
+    title: "Ask Socrates",
     sub: "Ask anything, get sourced answers",
     flagship: true,
-    assistant: true,
+    href: "/ask-socrates",
   },
   {
     key: "companies",
@@ -157,7 +154,7 @@ const NODES: MapNode[] = [
   {
     key: "editor",
     cluster: "Connect",
-    title: "Ask the Editor",
+    title: "Message the Editor",
     sub: "There is a person behind this site. Ask where a number came from, report what is broken, or say what to build next. Replies land in the same window.",
     editor: true,
   },
@@ -202,7 +199,7 @@ const ENGINE_DETAILS: { lead: string; body: string }[] = [
   },
   {
     lead: "It reads the source before it speaks.",
-    body: "The assistant is built on Claude and only answers from what is in the library. Every answer cites the release or report it came from, so you can check it yourself. No other mining site works this way.",
+    body: "Socrates, the research assistant, is built on Claude and only answers from what is in the library. Every answer cites the release or report it came from, so you can check him yourself. No other mining site works this way.",
   },
   {
     lead: "Ask the hard questions.",
@@ -229,7 +226,6 @@ export default function PlatformMap({
   stats?: PlatformStats;
 }) {
   const s = stats ?? PLATFORM_STATS_FALLBACK;
-  const { open: openAssistant } = useAssistant();
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -349,11 +345,11 @@ export default function PlatformMap({
                   </span>
                 </>
               );
-              return n.assistant || n.editor ? (
+              return n.editor ? (
                 <button
                   key={n.key}
                   type="button"
-                  onClick={() => (n.editor ? openAskEditor() : openAssistant())}
+                  onClick={openAskEditor}
                   className={`w-full ${className}`}
                 >
                   {body}

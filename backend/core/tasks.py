@@ -3596,7 +3596,7 @@ def notify_expiring_comp_grants_task(days_ahead: int = 5):
 @shared_task(bind=True, max_retries=3, retry_backoff=True, time_limit=120,
              soft_time_limit=110, on_failure=log_task_failure)
 def notify_editor_question_task(self, thread_id: int, message_id: int):
-    """Email the editor about a new "Ask the Editor" question.
+    """Email the editor about a new "Message the Editor" question.
 
     Dispatched from EditorChatConsumer, which runs in the ASGI event loop -
     send_mail is a blocking SMTP round trip and must not happen there.

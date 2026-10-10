@@ -44,3 +44,26 @@ export function trackSubscribe(
   }
   track("purchase", params, process.env.NEXT_PUBLIC_ADS_SUBSCRIBE_SEND_TO);
 }
+
+/**
+ * Ask Socrates usage. One GA4 event family, `socrates_<name>`, so the
+ * funnel (open → question → source click / follow-up / cross-examine) reads
+ * as one report. No-ops without gtag, like the two above.
+ */
+export type SocratesEvent =
+  | "open"
+  | "question"
+  | "follow_up"
+  | "cross_examine"
+  | "source_click"
+  | "dialogue_open"
+  | "qotd"
+  | "agora_pick"
+  | "fart";
+
+export function trackSocrates(
+  name: SocratesEvent,
+  params: GtagParams = {},
+): void {
+  track(`socrates_${name}`, params);
+}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 
 /**
- * WebSocket client for "Ask the Editor" (`ws/ask-editor/`).
+ * WebSocket client for "Message the Editor" (`ws/ask-editor/`).
  *
  * One hook serves both ends of the conversation, because one consumer does:
  * a reader gets their own single thread, an editor (is_staff/is_superuser)

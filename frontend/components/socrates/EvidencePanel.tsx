@@ -1,0 +1,153 @@
+"use client";
+
+import Link from "next/link";
+import {
+  BookOpen,
+  Building2,
+  FileText,
+  Link as LinkIcon,
+  Newspaper,
+  Rss,
+  Users,
+} from "lucide-react";
+import {
+  CITES_NOT_RECOMMENDS,
+  SOURCE_KIND_LABEL,
+  type SocratesSource,
+} from "@/lib/socrates";
+import { trackSocrates } from "@/lib/analytics";
+
+interface EvidencePanelProps {
+  sources: SocratesSource[];
+  /** 'Checked the news archive and SEDI filings.' */
+  receipt?: string;
+  /** True while an answer is streaming: the panel says it is filling. */
+  working?: boolean;
+  compact?: boolean;
+  className?: string;
+}
+
+const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  release: Newspaper,
+  article: Rss,
+  report: FileText,
+  insiders: Users,
+  guide: BookOpen,
+  glossary: BookOpen,
+  company: Building2,
+  link: LinkIcon,
+};
+
+function fmtDate(d: string | null) {
+  if (!d) return "";
+  const dt = new Date(d);
+  if (Number.isNaN(dt.getTime())) return d;
+  return dt.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+/**
+ * What Socrates read, as cards. Fills while he works (sources stream in
+ * per tool result) and stays as the record of the conversation. The
+ * receipt line under it counts what was consulted, so a reader can see
+ * at a glance whether an answer rests on one release or on the filings.
+ */
+export default function EvidencePanel({
+  sources,
+  receipt,
+  working = false,
+  compact = false,
+  className = "",
+}: EvidencePanelProps) {
+  return (
+    <aside
+      aria-label="Evidence"
+      className={`flex flex-col ${compact ? "" : "rounded-2xl border border-slate-700/60 bg-slate-900/60"} ${className}`}
+    >
+      {!compact && (
+        <div className="flex items-center justify-between border-b border-slate-700/60 px-4 py-3">
+          <h2 className="font-mono text-[11px] uppercase tracking-widest text-slate-400">
+            Evidence
+          </h2>
+          <span className="text-xs text-slate-500">
+            {working
+              ? "filling…"
+              : sources.length
+                ? `${sources.length} source${sources.length === 1 ? "" : "s"}`
+                : ""}
+          </span>
+        </div>
+      )}
+      <div className={`${compact ? "" : "p-3"} flex-1 overflow-y-auto`}>
+        {sources.length === 0 ? (
+          <p className="px-1 py-2 text-sm leading-relaxed text-slate-500">
+            {working
+              ? "Socrates is reading. What he reads will appear here."
+              : "Every source Socrates reads for an answer lands here: the release, the report, the filing. Click any of them to check him."}
+          </p>
+        ) : (
+          <ul className="space-y-1.5">
+            {sources.map((s, i) => {
+              const Icon = ICONS[s.kind] ?? LinkIcon;
+              const label = SOURCE_KIND_LABEL[s.kind] ?? s.kind;
+              const inner = (
+                <>
+                  <Icon className="mt-0.5 h-4 w-4 shrink-0 text-gold-400/80" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm text-slate-100">
+                      {s.title}
+                    </span>
+                    <span className="block truncate text-xs text-slate-500">
+                      {label}
+                      {s.subtitle ? ` · ${s.subtitle}` : ""}
+                      {s.date ? ` · ${fmtDate(s.date)}` : ""}
+                    </span>
+                  </span>
+                </>
+              );
+              const cls =
+                "flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-slate-800/70";
+              const onClick = () =>
+                trackSocrates("source_click", { kind: s.kind });
+              if (!s.url) {
+                return (
+                  <li key={`${s.title}-${i}`} className={cls}>
+                    {inner}
+                  </li>
+                );
+              }
+              return (
+                <li key={`${s.url}-${i}`}>
+                  {s.url.startsWith("/") ? (
+                    <Link href={s.url} className={cls} onClick={onClick}>
+                      {inner}
+                    </Link>
+                  ) : (
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={cls}
+                      onClick={onClick}
+                    >
+                      {inner}
+                    </a>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      {(receipt || !compact) && (
+        <div className="border-t border-slate-700/60 px-4 py-2.5 text-xs leading-relaxed text-slate-500">
+          {receipt ? <p>{receipt}</p> : null}
+          {!compact && <p className="mt-1 italic">{CITES_NOT_RECOMMENDS}</p>}
+        </div>
+      )}
+    </aside>
+  );
+}

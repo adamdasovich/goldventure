@@ -1,0 +1,80 @@
+"""
+Ask Socrates: saved conversations ("Dialogues").
+
+Until 2026-10-10 the assistant kept nothing server-side but daily counters
+(UserAIUsage): history lived in the browser tab and died with it. A Dialogue
+is one conversation; a Turn is one message in it, with the structured
+sources and the Socratic follow-up the answer carried, so the page can
+re-render an old conversation exactly as it was, Evidence panel included.
+
+Two flags leave the owner's control deliberately:
+
+- ``listed_in_agora`` (owner's switch, default on): the question texts of a
+  listed dialogue may appear, anonymised, in the "Others asked Socrates"
+  feed on the empty page. Never the answers, never the user.
+- ``is_public`` (staff only): the whole dialogue is published at
+  /ask-socrates/q/<public_slug>, a canonical page with the sources. The
+  owner's identity is not shown there either.
+"""
+
+from django.conf import settings
+from django.db import models
+
+
+class SocratesDialogue(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='socrates_dialogues',
+    )
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='socrates_dialogues',
+        help_text="Set when the conversation was scoped to one company (@company or the company page).",
+    )
+    title = models.CharField(max_length=200, blank=True, default='',
+                             help_text="The first question, trimmed; the owner may rename it.")
+    listed_in_agora = models.BooleanField(
+        default=True, help_text="Questions (never answers) may appear anonymised in the Agora feed.",
+    )
+    is_public = models.BooleanField(default=False, help_text="Published at /ask-socrates/q/<slug>.")
+    public_slug = models.SlugField(max_length=140, null=True, blank=True, unique=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'socrates_dialogue'
+        ordering = ['-updated_at']
+        indexes = [
+            models.Index(fields=['user', '-updated_at']),
+            models.Index(fields=['is_public', '-published_at']),
+        ]
+
+    def __str__(self):
+        return self.title or f"Dialogue {self.pk}"
+
+
+class SocratesTurn(models.Model):
+    ROLE_CHOICES = [('user', 'User'), ('assistant', 'Assistant')]
+
+    dialogue = models.ForeignKey(SocratesDialogue, on_delete=models.CASCADE, related_name='turns')
+    role = models.CharField(max_length=10, choices=ROLE_CHOICES)
+    content = models.TextField()
+    # 'cross_examine' on the user turn that pressed the button; '' otherwise.
+    mode = models.CharField(max_length=20, blank=True, default='')
+    # Assistant turns only: the Evidence panel rows and the follow-up chip.
+    sources = models.JSONField(default=list, blank=True)
+    follow_up = models.CharField(max_length=300, blank=True, default='')
+    tools_called = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'socrates_turn'
+        ordering = ['id']
+        indexes = [models.Index(fields=['dialogue', 'id'])]
+
+    def __str__(self):
+        return f"{self.role}: {self.content[:60]}"
