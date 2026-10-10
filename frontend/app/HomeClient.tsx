@@ -4,6 +4,8 @@ import { useState, useRef } from "react";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
+import CoreShackCard from "@/components/core-shack/CoreShackCard";
+import type { CoreShackCard as CoreShackCardData } from "@/lib/coreShack";
 import NewsArticles from "@/components/NewsArticles";
 import LogoMono from "@/components/LogoMono";
 import SiteHeader, { PRIMARY_NAV, TOOLS_MENU } from "@/components/SiteHeader";
@@ -22,12 +24,15 @@ interface HomeClientProps {
   initialArticlesTotal?: number;
   /** Live counts for the platform map's engine card (server-fetched). */
   stats?: PlatformStats;
+  /** Today's Core Shack feature (server-fetched), null when the shack is empty. */
+  coreShack?: CoreShackCardData | null;
 }
 
 export default function HomeClient({
   initialArticles,
   initialArticlesTotal,
   stats,
+  coreShack,
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
@@ -120,6 +125,18 @@ export default function HomeClient({
           </div>
         </div>
       </section>
+
+      {/* ════════ The Core Shack (paid featured company) ════════ */}
+      {coreShack && (
+        <section
+          aria-label="The Core Shack"
+          className="px-4 sm:px-6 lg:px-8 pb-2 md:pb-4"
+        >
+          <div className="max-w-5xl mx-auto">
+            <CoreShackCard card={coreShack} surface="home" />
+          </div>
+        </section>
+      )}
 
       {/* ════════ The Platform Map ════════ */}
       {/* Replaced the tabbed feature directory 2026-09-06. Same slot, same

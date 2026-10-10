@@ -1,4 +1,5 @@
 import HomeClient from "./HomeClient";
+import { isCard, type CoreShackCard } from "@/lib/coreShack";
 import { fetchPlatformStats } from "@/lib/platformStats";
 
 const API_BASE_URL =
@@ -53,11 +54,27 @@ const faqPageJsonLd = {
   ],
 };
 
+async function fetchCoreShack(): Promise<CoreShackCard | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/core-shack/current/`, {
+      next: { revalidate: 600 },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return isCard(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 export default async function Home() {
   let initialArticles: any[] = [];
   let initialArticlesTotal = 0;
   // Live counts for the platform map's engine card; falls back to floors.
   const stats = await fetchPlatformStats();
+  // The Core Shack: today's paid featured company, or nothing. Ten-minute
+  // ISR matches the backend cache; the card itself is the platform's data.
+  const coreShack = await fetchCoreShack();
 
   try {
     const res = await fetch(
@@ -83,6 +100,7 @@ export default async function Home() {
       />
       <HomeClient
         initialArticles={initialArticles}
+        coreShack={coreShack}
         initialArticlesTotal={initialArticlesTotal}
         stats={stats}
       />

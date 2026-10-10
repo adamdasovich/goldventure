@@ -23,6 +23,15 @@ from .ai_chat import (  # noqa: F401
     company_chat_stream,
     available_tools,
 )
+from .core_shack import (  # noqa: F401
+    core_shack_current,
+    core_shack_archive,
+    admin_core_shack,
+    admin_core_shack_detail,
+    admin_core_shack_preview,
+    admin_core_shack_image,
+    admin_core_shack_projects,
+)
 from .socrates import (  # noqa: F401
     socrates_dialogues,
     socrates_dialogue_detail,

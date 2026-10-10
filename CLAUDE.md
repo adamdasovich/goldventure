@@ -334,6 +334,34 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
 
 ---
 
+## The Core Shack (paid featured company)
+
+The homepage's paid placement, named for the PDAC room where juniors lay out
+drill core: one issuer a week, labelled "Paid placement" in gold, built
+mostly from the platform's own live data. The company's paid copy is a
+headline (60) and a pitch (160); the price, market cap, last financing,
+90-day SEDI insider net, latest release, flagship project and next event are
+the platform's rows and the buyer cannot remove them. Promotional language
+("undervalued", price targets, "10x") is refused server-side
+(`BANNED_PHRASES`); the CTA must be the company's own domain or a path here.
+
+- Model `CoreShackFeature` (`core/models/core_shack.py`, migration 0107);
+  `CoreShackFeature.current()` = the active row whose window covers today.
+- Views `core/views/core_shack.py`: public `core-shack/current/` (card +
+  dossier, cached 10 min) and `core-shack/archive/`; superuser
+  `admin/core-shack/` CRUD, `.../preview/`, `.../image/` (multipart, 2 MB),
+  `admin/core-shack/projects/<company>/`.
+- Frontend: `components/core-shack/CoreShackCard.tsx` (GA4 `core_shack_*`
+  events via `trackCoreShack`), rendered on the homepage between the hero
+  and the platform map (server-fetched in `app/page.tsx`, ISR 600 s),
+  `/core-shack` (current + archive + explainer, in the sitemap),
+  `/admin/core-shack` (list, form, live preview; also the "The Core Shack"
+  button on the dashboard's Admin Actions and the admin sidebar).
+- Not built: Stripe checkout for the slot (beta blocks company checkout
+  anyway) and the Monday recap email to the buyer. Pricing is by email.
+
+---
+
 ## Ask Socrates (the research assistant)
 
 The Claude-backed chat is branded **Ask Socrates** everywhere (renamed from

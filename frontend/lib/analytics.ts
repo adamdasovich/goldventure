@@ -67,3 +67,19 @@ export function trackSocrates(
 ): void {
   track(`socrates_${name}`, params);
 }
+
+/** The Core Shack (the paid featured-company card): `core_shack_<name>`. */
+export type CoreShackEvent =
+  | "impression"
+  | "cta_click"
+  | "ask_socrates"
+  | "profile"
+  | "watch"
+  | "source_click";
+
+export function trackCoreShack(
+  name: CoreShackEvent,
+  params: GtagParams = {},
+): void {
+  track(`core_shack_${name}`, params);
+}

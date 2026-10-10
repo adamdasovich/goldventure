@@ -11,6 +11,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## In progress
 
+- [>] frontend -- The Core Shack (paid featured company, concept D "live dossier"): model + migration 0107, public card/archive endpoints, superuser CRUD with banned-phrase and CTA-domain checks, homepage card under the hero, `/core-shack` page, `/admin/core-shack` with live preview, GA4 `core_shack_*` events. Built locally 2026-10-10; deploy = migrate + gunicorn reload + frontend build, then create the first feature in the admin and check the homepage. Still to do: Stripe checkout for the slot (after beta), the Monday recap email to the buyer <!-- 2026-10-10 -->
+
 
 ## Waiting on someone else
 

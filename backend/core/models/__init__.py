@@ -95,6 +95,9 @@ from .socrates import (  # noqa: F401
     SocratesDialogue,
     SocratesTurn,
 )
+from .core_shack import (  # noqa: F401
+    CoreShackFeature,
+)
 from .properties import (  # noqa: F401
     ProspectorProfile,
     ProspectorCommissionAgreement,

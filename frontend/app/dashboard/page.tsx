@@ -952,6 +952,25 @@ export default function DashboardPage() {
                 <div className="flex flex-wrap gap-3 mb-4">
                   <Button
                     variant="secondary"
+                    onClick={() => router.push("/admin/core-shack")}
+                  >
+                    <svg
+                      className="w-4 h-4 mr-2 inline"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M4 6h16M4 10h16M4 14h10M4 18h7"
+                      />
+                    </svg>
+                    The Core Shack
+                  </Button>
+                  <Button
+                    variant="secondary"
                     onClick={() =>
                       router.push("/guides/private-placements-and-warrants")
                     }

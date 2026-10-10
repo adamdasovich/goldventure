@@ -175,6 +175,15 @@ urlpatterns = [
     path('hero-section/set-featured/', views.set_featured_property, name='set_featured_property'),
     path('hero-section/reset-featured/', views.reset_featured_property, name='reset_featured_property'),
 
+    # The Core Shack: the paid featured-company card (core/views/core_shack.py)
+    path('core-shack/current/', views.core_shack_current, name='core_shack_current'),
+    path('core-shack/archive/', views.core_shack_archive, name='core_shack_archive'),
+    path('admin/core-shack/', views.admin_core_shack, name='admin_core_shack'),
+    path('admin/core-shack/<int:feature_id>/', views.admin_core_shack_detail, name='admin_core_shack_detail'),
+    path('admin/core-shack/<int:feature_id>/preview/', views.admin_core_shack_preview, name='admin_core_shack_preview'),
+    path('admin/core-shack/<int:feature_id>/image/', views.admin_core_shack_image, name='admin_core_shack_image'),
+    path('admin/core-shack/projects/<int:company_id>/', views.admin_core_shack_projects, name='admin_core_shack_projects'),
+
     # News Articles endpoints
     path('news/articles/', views.news_articles_list, name='news_articles_list'),
     path('news/releases/', views.news_release_feed, name='news_release_feed'),

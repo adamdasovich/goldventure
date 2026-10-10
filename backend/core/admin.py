@@ -1508,3 +1508,21 @@ class SocratesDialogueAdmin(admin.ModelAdmin):
     list_select_related = ["user", "company"]
     inlines = [SocratesTurnInline]
     prepopulated_fields = {"public_slug": ("title",)}
+
+
+# ---------------------------------------------------------------------------
+# The Core Shack: the paid featured-company card. /admin/core-shack in the
+# Next.js admin is the working form (company picker, live preview); this is
+# the fallback.
+# ---------------------------------------------------------------------------
+from .models import CoreShackFeature
+
+
+@admin.register(CoreShackFeature)
+class CoreShackFeatureAdmin(admin.ModelAdmin):
+    list_display = ["id", "company", "headline", "start_date", "end_date", "is_active", "created_by"]
+    list_filter = ["is_active"]
+    search_fields = ["company__name", "headline"]
+    raw_id_fields = ["company", "flagship_project", "created_by"]
+    readonly_fields = ["created_at", "updated_at"]
+    list_select_related = ["company"]
