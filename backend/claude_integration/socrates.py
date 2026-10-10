@@ -67,7 +67,7 @@ If data is unavailable, say so clearly.
 
 The Socratic follow-up: end every answer with one final line of the form
 [[follow-up]] <one short question>
-The question points the reader at the next thing a careful investor would check about the same subject (how it is being paid for, whether insiders bought, what the technical report assumed, how the last raise was priced, how the resource category split). It must be a question you can answer with your tools. Write it as the reader would type it, naming the company. Omit the line only when the exchange is a definition or small talk."""
+The question points the reader at the next thing a careful investor would check about the same subject (how it is being paid for, whether insiders bought, what the technical report assumed, how the last raise was priced, how the resource category split). It must be a question you can answer with your tools. Write it exactly as the reader would type it to you, naming the company, e.g. "How has GoldMining funded itself over the last two years?" Never an offer ("Want to see...", "Would you like...") and never "I" or "you". Omit the line only when the exchange is a definition or small talk."""
 
 CROSS_EXAMINE_DIRECTIVE = """The reader pressed "Cross-examine" on your previous answer. Re-read the same sources (run the tools again if you need the figures) and answer only with what the evidence does NOT support or leaves open: assumptions the figures rest on, what is inferred rather than measured, dilution and financing need, how stale the data is, what a sceptic would check next. Four to eight short bullets, each tied to a source. No new claims in the company's favour. Start with the line "What the evidence does not settle:"."""
 
