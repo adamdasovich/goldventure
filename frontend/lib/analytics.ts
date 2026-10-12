@@ -71,6 +71,7 @@ export function trackSocrates(
 /** The Core Shack (the paid featured-company card): `core_shack_<name>`. */
 export type CoreShackEvent =
   | "impression"
+  | "expand"
   | "cta_click"
   | "ask_socrates"
   | "profile"

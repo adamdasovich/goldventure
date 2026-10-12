@@ -4,7 +4,7 @@ import { useState, useRef } from "react";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
-import CoreShackCard from "@/components/core-shack/CoreShackCard";
+import CoreShackTeaser from "@/components/core-shack/CoreShackTeaser";
 import type { CoreShackCard as CoreShackCardData } from "@/lib/coreShack";
 import NewsArticles from "@/components/NewsArticles";
 import LogoMono from "@/components/LogoMono";
@@ -133,7 +133,7 @@ export default function HomeClient({
           className="px-4 sm:px-6 lg:px-8 pb-2 md:pb-4"
         >
           <div className="max-w-5xl mx-auto">
-            <CoreShackCard card={coreShack} surface="home" />
+            <CoreShackTeaser card={coreShack} />
           </div>
         </section>
       )}

@@ -25,7 +25,7 @@ import { trackCoreShack } from "@/lib/analytics";
 
 interface CoreShackCardProps {
   card: CoreShackCardData;
-  surface: "home" | "page" | "preview";
+  surface: "home" | "page" | "preview" | "modal";
 }
 
 function DossierRow({
