@@ -141,13 +141,9 @@ export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
     }
   };
 
-  const ctaExternal = !card.cta.url.startsWith("/");
-  const cta = (
-    <span className="inline-flex min-h-11 items-center gap-1.5 rounded-lg gradient-gold px-5 py-2.5 text-sm font-semibold text-white shadow-gold transition-transform active:scale-95">
-      {card.cta.label}
-      {ctaExternal && <ArrowUpRight className="h-4 w-4" />}
-    </span>
-  );
+  const profileUrl = card.profile_url || c.url;
+  const extra = card.cta && card.cta.url ? card.cta : null;
+  const extraExternal = !!extra && !extra.url.startsWith("/");
   const onCta = () =>
     trackCoreShack("cta_click", {
       feature_id: card.id,
@@ -269,20 +265,20 @@ export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
           )}
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            {ctaExternal ? (
-              <a
-                href={card.cta.url}
-                target="_blank"
-                rel="noopener noreferrer sponsored"
-                onClick={onCta}
-              >
-                {cta}
-              </a>
-            ) : (
-              <Link href={card.cta.url} onClick={onCta}>
-                {cta}
-              </Link>
-            )}
+            {/* Primary: the profile page. The website is one click from there. */}
+            <Link
+              href={profileUrl}
+              onClick={() =>
+                trackCoreShack("profile", {
+                  feature_id: card.id,
+                  company: c.name,
+                  via: "button",
+                })
+              }
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg gradient-gold px-5 py-2.5 text-sm font-semibold text-white shadow-gold transition-transform active:scale-95"
+            >
+              View the company
+            </Link>
             <Link
               href={card.ask_socrates_url}
               onClick={() =>
@@ -295,6 +291,27 @@ export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
             >
               Ask Socrates about {c.name.split(" ")[0]}
             </Link>
+            {extra &&
+              (extraExternal ? (
+                <a
+                  href={extra.url}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  onClick={onCta}
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:text-gold-300"
+                >
+                  {extra.label}
+                  <ArrowUpRight className="h-4 w-4" />
+                </a>
+              ) : (
+                <Link
+                  href={extra.url}
+                  onClick={onCta}
+                  className="inline-flex min-h-11 items-center rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:text-gold-300"
+                >
+                  {extra.label}
+                </Link>
+              ))}
             {accessToken && (
               <button
                 type="button"

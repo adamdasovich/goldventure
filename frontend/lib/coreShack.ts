@@ -34,7 +34,10 @@ export interface CoreShackCard {
   company: CoreShackCompany;
   headline: string;
   pitch: string;
-  cta: { label: string; url: string };
+  /** The profile page: where the primary button goes. */
+  profile_url: string;
+  /** Optional second link (a deck, a presentation), null when unset. */
+  cta: { label: string; url: string } | null;
   disclosure: string;
   image_url: string | null;
   video_url: string | null;

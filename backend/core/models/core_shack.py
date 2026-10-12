@@ -43,10 +43,12 @@ class CoreShackFeature(models.Model):
     # The paid copy. Everything else on the card is the platform's data.
     headline = models.CharField(max_length=HEADLINE_MAX)
     pitch = models.CharField(max_length=PITCH_MAX)
-    cta_label = models.CharField(max_length=CTA_LABEL_MAX, default='Visit the company')
-    # The company's own site, a platform path, or a document hosted here;
-    # validated in the view with is_safe_url and the domain rule.
-    cta_url = models.CharField(max_length=500)
+    # The primary button always goes to the company's profile page (the
+    # reader reaches the website from there). This optional second link is
+    # for a deck or a presentation: the company's own site, a platform path,
+    # or a document hosted here; validated in the view.
+    cta_label = models.CharField(max_length=CTA_LABEL_MAX, blank=True, default='More from the company')
+    cta_url = models.CharField(max_length=500, blank=True, default='')
 
     start_date = models.DateField()
     end_date = models.DateField()

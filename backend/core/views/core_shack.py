@@ -258,7 +258,9 @@ def build_card(f: CoreShackFeature) -> dict:
         },
         'headline': f.headline,
         'pitch': f.pitch,
-        'cta': {'label': f.cta_label, 'url': f.cta_url},
+        'profile_url': c.profile_path,
+        'cta': ({'label': f.cta_label or 'More from the company', 'url': f.cta_url}
+                if f.cta_url else None),
         'disclosure': f.disclosure_text or f"Paid placement. {company_name} paid for this position.",
         'image_url': f.image_url or None,
         'video_url': f.video_url or None,
@@ -367,10 +369,11 @@ def _banned(text: str) -> str | None:
 
 
 def _check_cta_url(url: str, company: Company) -> str | None:
-    """A platform path, the company's own domain, or a document hosted here."""
+    """A platform path, the company's own domain, or a document hosted here.
+    Empty is fine: the link is optional."""
     url = (url or '').strip()
     if not url:
-        return 'cta_url is required'
+        return None
     if url.startswith('//'):
         # Protocol-relative: an off-site URL dressed as a path.
         return 'cta_url must be https:// or a path on this site'
@@ -434,13 +437,13 @@ def _apply(f: CoreShackFeature, data: dict, creating: bool):
             setattr(f, field, val)
 
     if creating or 'cta_label' in data:
-        val = str(data.get('cta_label') or 'Visit the company').strip()[:CTA_LABEL_MAX]
-        f.cta_label = val or 'Visit the company'
+        val = str(data.get('cta_label') or 'More from the company').strip()[:CTA_LABEL_MAX]
+        f.cta_label = val or 'More from the company'
     if creating or 'cta_url' in data:
         err = _check_cta_url(str(data.get('cta_url') or ''), f.company)
         if err:
             return err
-        f.cta_url = str(data.get('cta_url')).strip()
+        f.cta_url = str(data.get('cta_url') or '').strip()
 
     for field in ('start_date', 'end_date', 'event_date'):
         if creating or field in data:

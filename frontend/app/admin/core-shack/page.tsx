@@ -62,7 +62,7 @@ function emptyForm(): Form {
     company_website: "",
     headline: "",
     pitch: "",
-    cta_label: "Visit the company",
+    cta_label: "More from the company",
     cta_url: "",
     start_date: w.start,
     end_date: w.end,
@@ -484,7 +484,7 @@ export default function CoreShackAdminPage() {
                                 company_id: c.id,
                                 company_name: c.name,
                                 company_website: c.website || "",
-                                cta_url: f.cta_url || c.website || "",
+                                cta_url: f.cta_url,
                               }));
                               setCompanyQuery("");
                               setCompanyHits([]);
@@ -545,7 +545,7 @@ export default function CoreShackAdminPage() {
 
             <div className="grid grid-cols-[1fr_2fr] gap-3">
               <div>
-                <label className={label}>CTA label</label>
+                <label className={label}>Extra link label</label>
                 <input
                   className={field}
                   maxLength={limits.cta_label}
@@ -556,19 +556,18 @@ export default function CoreShackAdminPage() {
                 />
               </div>
               <div>
-                <label className={label}>CTA URL</label>
+                <label className={label}>Extra link (optional)</label>
                 <input
                   className={field}
                   value={form.cta_url}
                   onChange={(e) =>
                     setForm((f) => ({ ...f, cta_url: e.target.value }))
                   }
-                  placeholder={
-                    form.company_website ||
-                    "https://… (the company's own site) or /a/path/here"
-                  }
-                  required
+                  placeholder="A deck or presentation on the company's site, or /a/path/here"
                 />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  The main button always opens the company&apos;s profile page.
+                </p>
               </div>
             </div>
 
