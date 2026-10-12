@@ -105,7 +105,7 @@ STAGE_RANK = {
     'grassroots': 2, 'care_maintenance': 1, 'closed': 0,
 }
 
-_SPLIT_RE = re.compile(r'split-adj\s+([\d.]+):([\d.]+)')
+_SPLIT_RE = re.compile(r'split-adj\s+([\d.]+):([\d.]+) to (\d{4}-\d{2}-\d{2})')
 
 ONE = Decimal('1')
 ZERO = Decimal('0')
@@ -171,6 +171,14 @@ def history_required(as_of: date) -> int:
     of the trading days the feed has had, so one missed fetch in the first
     weeks does not keep a company out of the base basket."""
     return max(1, min(MIN_HISTORY_CLOSES, int(len(trading_days(FEED_START, as_of)) * 0.9)))
+
+
+def continuity_required(as_of: date, incumbent: bool) -> int:
+    """CONTINUITY_MIN (or the incumbent figure) scaled down while the feed
+    is younger than the 30-day window."""
+    base = CONTINUITY_MIN_INCUMBENT if incumbent else CONTINUITY_MIN
+    available = min(CONTINUITY_WINDOW, len(trading_days(FEED_START, as_of)))
+    return max(1, int(base * available / CONTINUITY_WINDOW))
 
 
 def nth_friday(year: int, month: int, n: int) -> date:
@@ -405,7 +413,7 @@ def screen(c: Candidate, as_of: date) -> Candidate:
         return fail('price below floor')
     if c.closes_total < history_required(as_of):
         return fail('history')
-    if c.closes_window < (CONTINUITY_MIN_INCUMBENT if inc else CONTINUITY_MIN):
+    if c.closes_window < continuity_required(as_of, inc):
         return fail('continuity')
     if as_of >= LIQUIDITY_FROM:
         need = LIQUIDITY_MIN_INCUMBENT if inc else LIQUIDITY_MIN
@@ -757,22 +765,37 @@ def split_evidence(company_id: int, day: date) -> bool:
                                      source__contains='split-adj').exists()
 
 
-def apply_split_adjustments(index: IndexDefinition, rows, prev_closes, day: date) -> List[dict]:
-    """When a constituent's previous close row carries the feed's
-    split-adjust marker ('split-adj A:B', A old shares per new), the share
-    count on the spell is restated by the same ratio. Market value is
-    unchanged, so the divisor is not."""
-    changed = []
-    for r in rows:
-        src = prev_closes.get(r.company_id, (None, None, ''))[2] or ''
-        m = _SPLIT_RE.search(src)
+def split_markers(company_ids: Iterable[int]) -> Dict[int, Tuple[str, Decimal, Decimal, date]]:
+    """The latest split-adjust marker the feed wrote on each company's
+    price rows: {id: (marker, A, B, through_date)}, A old shares per B new."""
+    out: Dict[int, Tuple[str, Decimal, Decimal, date]] = {}
+    rows = (StockPrice.objects.filter(company_id__in=list(company_ids), source__contains='split-adj')
+            .values_list('company_id', 'source').distinct())
+    for cid, src in rows:
+        m = _SPLIT_RE.search(src or '')
         if not m:
             continue
-        marker = m.group(0)
-        if r.split_marker == marker:
+        through = date.fromisoformat(m.group(3))
+        if cid not in out or through > out[cid][3]:
+            out[cid] = (m.group(0), Decimal(m.group(1)), Decimal(m.group(2)), through)
+    return out
+
+
+def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dict]:
+    """When the feed has restated a constituent's price history for a split
+    or consolidation during the current spell ('split-adj A:B to DATE', A
+    old shares per B new, DATE on or after the spell started), the share
+    count on the spell is restated by the same ratio. Market value is
+    unchanged, so the divisor is not. A restatement dated before the spell
+    is already in the count the spell was opened with."""
+    changed = []
+    markers = split_markers([r.company_id for r in rows])
+    for r in rows:
+        m = markers.get(r.company_id)
+        if not m:
             continue
-        a, b = Decimal(m.group(1)), Decimal(m.group(2))
-        if a <= 0 or b <= 0:
+        marker, a, b, through = m
+        if r.split_marker == marker or through < r.effective_from or a <= 0 or b <= 0:
             continue
         before = r.shares
         r.shares = int(round(float(Decimal(before) * b / a)))
@@ -803,7 +826,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
     ids = [r.company_id for r in rows]
     closes = closes_as_of(ids, day)
     prev_closes = closes_as_of(ids, prev.date)
-    apply_split_adjustments(index, rows, prev_closes, day)
+    apply_split_adjustments(index, rows, day)
 
     divisor = Decimal(prev.divisor_after)
     prev_used = {h['company_id']: Decimal(str(h['previous'])) for h in (prev.held_names or [])}

@@ -32,6 +32,9 @@ class CalendarTests(SimpleTestCase):
         self.assertEqual(ic.history_required(date(2026, 10, 9)), 60)
         self.assertEqual(ic.history_required(date(2026, 3, 2)), int(len(ic.trading_days(ic.FEED_START, date(2026, 3, 2))) * 0.9))
         self.assertLess(ic.history_required(date(2026, 3, 2)), 60)
+        self.assertEqual(ic.continuity_required(date(2026, 10, 9), False), 20)
+        self.assertEqual(ic.continuity_required(date(2026, 10, 9), True), 10)
+        self.assertEqual(ic.continuity_required(date(2026, 3, 2), False), 12)
 
 
 class CapFactorTests(SimpleTestCase):
@@ -214,6 +217,24 @@ class DailyChainTests(TestCase):
         # MV without B at day-3 close: 55+6+30+25+40 = 156M; with C at 0.216: 160.8M.
         self.assertAlmostEqual(float(v4.level), float(v3.level) * 160.8 / 156, places=3)
         self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi', date=d4).index), [])
+
+    def test_split_adjustment_only_during_the_spell(self):
+        ic.set_base(BASE)
+        a = self.companies['A']
+        row = IndexConstituent.objects.get(index__code='jmi', company=a)
+        # Restated before the spell: the count the spell opened with is
+        # already in new-share terms, so nothing changes.
+        StockPrice.objects.filter(company=a, date__lt=BASE).update(
+            source='Stockwatch (split-adj 10:1 to 2026-02-20)')
+        self.assertEqual(ic.apply_split_adjustments(row.index, [row], BASE), [])
+        self.assertEqual(IndexConstituent.objects.get(pk=row.pk).shares, 50_000_000)
+        # Restated during the spell: the count is divided by the ratio once.
+        d2 = ic.next_trading_day(BASE)
+        StockPrice.objects.filter(company=a).update(source=f'Stockwatch (split-adj 10:1 to {d2.isoformat()})')
+        changed = ic.apply_split_adjustments(row.index, [row], d2)
+        self.assertEqual(changed[0]['shares_after'], 5_000_000)
+        self.assertEqual(ic.apply_split_adjustments(row.index, [row], d2), [])
+        self.assertTrue(IndexEvent.objects.filter(index__code='jmi', kind='share_change', date=d2).exists())
 
     def test_coverage_hold(self):
         ic.set_base(BASE)
