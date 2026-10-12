@@ -42,10 +42,15 @@ find out from the error page.
   other `/admin/*` path falls through to Next.js, which has ~15 real admin
   pages (news-flags, document-queue, store, …). A bare `location /admin/`
   prefix breaks the app pages; a regex without the auth URLs breaks Django
-  login.
-- **`Next-Action` header → 444.** No Server Actions exist in the frontend;
-  the header only ever comes from CVE scanners (~86k pm2 log errors before
-  the block). Remove only if Server Actions are ever adopted.
+  login; the regex needs its `(/|$)` boundary or `core` swallows
+  `/admin/core-shack`.
+- **`Next-Action` header → 444, except on the pages that use Server
+  Actions.** A `map` at the top of the main conf lists them (`/news`,
+  `/ask-socrates`, `/admin/core-shack` as of 2026-10-12); every other
+  request with the header is a CVE scanner (~86k pm2 log errors before the
+  block). A new page that adopts an action must be added to the map or its
+  actions are closed with 444 — that is how the `/news` refresh button was
+  silently dead until the Socrates work found it.
 - **Bot mitigation snippet** is included from inside each `server {}` block.
   Evidence for each rule is documented in the snippet itself.
 - **WebSockets** proxy to daphne on `:8001` from both hosts; the API
