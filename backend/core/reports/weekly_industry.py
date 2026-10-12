@@ -1072,7 +1072,7 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
     """The JMI indexes over the week: level, week change, best and worst
     member, names added or removed, and a 22-day series for the sparkline.
     Empty until the indexes have values (core/index_calc.py)."""
-    from core.index_calc import basket_on, closes_as_of, last_trading_days
+    from core.index_calc import basket_on, basket_weighting, closes_as_of, last_trading_days
     from core.models import IndexDefinition, IndexEvent, IndexValue
 
     start, end = get_week_window(week_ending)
@@ -1114,7 +1114,7 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
             'wow_change_pct': _pct_change(v_start.level if v_start else None, v_end.level),
             'since_base_pct': _pct_change(idx.base_value, v_end.level),
             'members': members,
-            'small_sample': (not idx.is_master) and members < idx.equal_weight_below,
+            'small_sample': (not idx.is_master) and basket_weighting(rows) == 'equal',
             'status': v_end.status,
             'best': member(max(rets, key=lambda x: x[0])) if rets else None,
             'worst': member(min(rets, key=lambda x: x[0])) if rets else None,

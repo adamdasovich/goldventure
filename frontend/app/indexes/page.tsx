@@ -1,4 +1,5 @@
 import SiteNav from "@/components/SiteNav";
+import { fetchJsonOr404 } from "@/lib/apiFetch";
 import IndexesClient from "./IndexesClient";
 import type { IndexHistory, IndexSummary } from "@/lib/indexes";
 
@@ -9,16 +10,12 @@ const API_BASE_URL =
 
 export const revalidate = 600;
 
+// null only on an API 404; anything else throws (lib/apiFetch.ts), so ISR
+// keeps the last good render instead of caching an empty page.
 async function getJson<T>(path: string): Promise<T | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}${path}`, {
-      next: { revalidate: 600 },
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
+  return fetchJsonOr404<T>(`${API_BASE_URL}${path}`, {
+    next: { revalidate: 600 },
+  });
 }
 
 /**

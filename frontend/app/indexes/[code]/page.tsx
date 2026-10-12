@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ApiUnavailable, fetchJsonOr404 } from "@/lib/apiFetch";
 import SiteNav from "@/components/SiteNav";
 import IndexChart from "@/components/indexes/IndexChart";
 import Composition from "@/components/indexes/Composition";
@@ -32,16 +33,13 @@ export function generateStaticParams() {
   return INDEX_CODES.map((code) => ({ code }));
 }
 
+// null only on an API 404; anything else throws (lib/apiFetch.ts), so ISR
+// keeps the last good render instead of caching a 404 or an empty page for
+// the next ten minutes.
 async function getJson<T>(path: string): Promise<T | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}${path}`, {
-      next: { revalidate: 600 },
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
+  return fetchJsonOr404<T>(`${API_BASE_URL}${path}`, {
+    next: { revalidate: 600 },
+  });
 }
 
 type Params = { params: Promise<{ code: string }> };
@@ -96,7 +94,8 @@ export default async function IndexDetailPage({ params }: Params) {
     getJson<{ events: IndexEventRow[] }>(`/indexes/${code}/events/`),
     getJson<IndexComposition>(`/indexes/${code}/composition/`),
   ]);
-  const idx = list?.indexes.find((i) => i.code === code);
+  if (!list) throw new ApiUnavailable("indexes list unavailable");
+  const idx = list.indexes.find((i) => i.code === code);
   if (!idx) notFound();
   const latest = idx.latest;
   const rows = members?.constituents ?? [];

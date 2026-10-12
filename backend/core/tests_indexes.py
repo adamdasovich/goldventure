@@ -7,10 +7,12 @@ from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 
+from unittest import mock
+
 from django.test import SimpleTestCase, TestCase
 
 from core import index_calc as ic
-from core.models import Company, IndexConstituent, IndexEvent, IndexValue, Project, StockPrice
+from core.models import Company, IndexConstituent, IndexEvent, IndexValue, Project, ShareCountSnapshot, StockPrice
 
 
 class CalendarTests(SimpleTestCase):
@@ -29,6 +31,10 @@ class CalendarTests(SimpleTestCase):
         self.assertTrue(ic.is_month_end_trading_day(date(2026, 9, 30)))
         self.assertFalse(ic.is_month_end_trading_day(date(2026, 9, 29)))
         self.assertEqual(ic.trading_days_since(date(2026, 10, 2), date(2026, 10, 9)), 5)
+        # A holiday third Friday rolls the review back to the trading day before it.
+        with mock.patch.object(ic, 'TSX_HOLIDAYS', ic.TSX_HOLIDAYS | {date(2026, 12, 18)}):
+            self.assertEqual(ic.review_dates(date(2026, 12, 1), date(2026, 12, 31)),
+                             [(date(2026, 12, 11), date(2026, 12, 17))])
         self.assertEqual(ic.history_required(date(2026, 10, 9)), 60)
         self.assertEqual(ic.history_required(date(2026, 3, 2)), int(len(ic.trading_days(ic.FEED_START, date(2026, 3, 2))) * 0.9))
         self.assertLess(ic.history_required(date(2026, 3, 2)), 60)
@@ -267,6 +273,107 @@ class DailyChainTests(TestCase):
         self.assertEqual(row.shares, 5_000_000)
         # C is now 5M x 1.18 = 5.9M against 6M at the base: level 170.9/171.
         self.assertAlmostEqual(float(v4.level), 1000 * 170.9 / 171, places=3)
+
+    def test_rerun_of_a_deletion_day_is_idempotent(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for t, p in flat:
+            self.close(t, d2, p)
+        b = self.companies['B']
+        b.is_active = False
+        b.save(update_fields=['is_active'])
+        v = ic.run_day(d2)['jmi']
+        after_first = v.divisor_after
+        self.assertNotEqual(v.divisor, after_first)
+        # The 6 PM retry and a manual --force both run the day again.
+        v = ic.run_day(d2, force=True)['jmi']
+        self.assertEqual(v.divisor_after, after_first)
+        self.assertEqual(IndexEvent.objects.filter(index__code='jmi', date=d2, kind='deletion').count(), 1)
+        self.assertEqual(IndexConstituent.objects.get(index__code='jmi', company=b).exit_reason, 'deactivated')
+        for t, p in flat:
+            if t != 'B':
+                self.close(t, d3, p)
+        v3 = ic.run_day(d3)['jmi']
+        self.assertAlmostEqual(float(v3.level), 1000.0, places=3)   # B's removal cost nothing
+        self.assertEqual(ic.verify(v3.index), [])
+
+    def test_deletion_and_review_on_the_same_day(self):
+        ic.set_base(BASE)
+        eff = date(2026, 3, 20)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in ic.trading_days(ic.next_trading_day(BASE), eff):
+            for t, p in flat:
+                self.close(t, d, p)
+        for d in ic.trading_days(ic.next_trading_day(BASE), ic.prev_trading_day(eff)):
+            ic.run_day(d)
+        c = self.companies['C']
+        c.is_active = False
+        c.save(update_fields=['is_active'])
+        v = ic.run_day(eff)['jmi']
+        row = IndexConstituent.objects.get(index__code='jmi', company=c, effective_from=BASE)
+        self.assertEqual(row.exit_reason, 'deactivated')
+        self.assertEqual(IndexEvent.objects.filter(index__code='jmi', date=eff, kind='deletion').count(), 1)
+        self.assertTrue(IndexEvent.objects.filter(index__code='jmi', date=eff, kind='reconstitution').exists())
+        nxt = ic.next_trading_day(eff)
+        self.assertFalse(ic.basket_on(v.index, nxt).filter(company=c).exists())
+        for t, p in flat:
+            if t != 'C':
+                self.close(t, nxt, p)
+        v_next = ic.run_day(nxt)['jmi']
+        self.assertAlmostEqual(float(v_next.level), float(v.level), places=3)
+        self.assertEqual(ic.verify(v.index), [])
+
+    def test_forced_recompute_refreshes_the_divisor_after_a_deletion(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        b = self.companies['B']
+        b.is_active = False
+        b.save(update_fields=['is_active'])
+        # 4:30 PM: only A, B and D have fresh closes (100 of 171): carried.
+        for t, p in [('A', '1.00'), ('B', '0.50'), ('D', '0.60')]:
+            self.close(t, d2, p)
+        v = ic.run_day(d2)['jmi']
+        self.assertEqual(v.status, 'carried')
+        partial_after = v.divisor_after
+        # 6 PM: the rest arrive, F up 25%. The recompute must re-derive the
+        # divisor in force from the full closes.
+        for t, p in [('C', '0.12'), ('E', '0.25'), ('F', '1.00')]:
+            self.close(t, d2, p)
+        v = ic.run_day(d2, force=True)['jmi']
+        self.assertEqual(v.status, 'published')
+        self.assertNotEqual(v.divisor_after, partial_after)
+        self.assertTrue(IndexEvent.objects.filter(index__code='jmi', date=d2, kind='restatement').exists())
+        for t, p in [('A', '1.00'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '1.00')]:
+            self.close(t, d3, p)
+        v3 = ic.run_day(d3)['jmi']
+        self.assertAlmostEqual(float(v3.level), float(v.level), places=3)
+        self.assertEqual(ic.verify(v3.index), [])
+
+    def test_backfill_snapshots_are_marked_reconstructed(self):
+        eff = date(2026, 3, 20)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in ic.trading_days(ic.next_trading_day(BASE), eff):
+            for t, p in flat:
+                self.close(t, d, p)
+        ic.backfill(BASE, eff)
+        self.assertEqual(set(ShareCountSnapshot.objects.values_list('source', flat=True)), {'reconstructed'})
+        self.assertTrue(ShareCountSnapshot.objects.filter(date=date(2026, 3, 13)).exists())
+
+    def test_weighting_is_read_from_the_spells(self):
+        ic.set_base(BASE)
+        gold = IndexValue.objects.get(index__code='jmi-gold').index
+        master = IndexValue.objects.get(index__code='jmi').index
+        self.assertEqual(ic.basket_weighting(ic.basket_on(gold, BASE)), 'equal')
+        self.assertEqual(ic.basket_weighting(ic.basket_on(master, BASE)), 'cap')
+        s = ic.index_summary(gold)
+        self.assertTrue(s['small_sample'])
+        self.assertEqual(s['members'], 5)
+        top = ic.constituents_on(master, BASE)['rows'][0]
+        self.assertEqual(top['company'].name, 'A Corp')
+        self.assertAlmostEqual(float(top['weight']), 50 / 171, places=6)
 
     def test_coverage_hold(self):
         ic.set_base(BASE)

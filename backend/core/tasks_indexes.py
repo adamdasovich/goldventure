@@ -17,14 +17,14 @@ Registered with Celery through the import at the end of core/tasks.py.
 """
 
 import logging
-from datetime import date, timedelta
+from datetime import date
 
 from celery import shared_task
 from django.utils import timezone
 
 from .index_calc import (
     apply_reconstitution, ensure_definitions, incumbents_by_index, is_trading_day, nth_friday,
-    propose, run_day,
+    propose, review_dates, run_day,
 )
 from .models import IndexEvent, IndexValue
 from .tasks import log_task_failure
@@ -62,6 +62,10 @@ def retry_held_indexes_task(self):
     master = IndexValue.objects.filter(index=defs[0], date=day).first()
     if master is not None and master.status == 'published':
         return {'day': day.isoformat(), 'skipped': 'already published'}
+    if master is not None and master.status == 'held':
+        # An 8% move or a reconciliation failure is not a missing close; a
+        # second fetch of 400 quotes would reproduce it. The admin looks.
+        return {'day': day.isoformat(), 'skipped': f'held for review: {master.note}'}
     from mcp_servers.stock_price_scraper import fetch_and_save_stock_prices
     fetched = fetch_and_save_stock_prices()
     logger.info('Index retry: price fetch %s successful, %s skipped',
@@ -91,8 +95,9 @@ def propose_reconstitution_task(self):
 def apply_reconstitution_task(self):
     """Third Friday after the close and after the day's calculation."""
     eff = _today()
-    if eff != nth_friday(eff.year, eff.month, 3) or not is_trading_day(eff):
-        return {'skipped': f'{eff} is not a third Friday trading day'}
+    review = review_dates(eff, eff)
+    if not review:
+        return {'skipped': f'{eff} is not a review effective date'}
     defs = ensure_definitions()
     if IndexEvent.objects.filter(index=defs[0], date=eff, kind='reconstitution').exists():
         return {'skipped': 'already applied'}
@@ -100,7 +105,7 @@ def apply_reconstitution_task(self):
         calculate_indexes_task(day=eff.isoformat())
     if not IndexValue.objects.filter(index=defs[0], date=eff).exists():
         return {'skipped': f'no value on {eff}; the price fetch has not produced closes'}
-    ref = eff - timedelta(days=7)
+    ref = review[0][0]
     proposals = propose(ref, incumbents_by_index(eff, defs), defs)
     apply_reconstitution(proposals, eff)
     return {code: {'members': len(p.members), 'adds': len(p.adds), 'drops': len(p.drops)}

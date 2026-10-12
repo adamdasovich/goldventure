@@ -25,10 +25,10 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from ..index_calc import (
-    basket_on, benchmark, build_candidates, closes_as_of, composition, ensure_definitions,
-    incumbents_by_index, level_on_or_before, propose, screen,
+    benchmark, build_candidates, composition, constituents_on, ensure_definitions,
+    incumbents_by_index, index_summary, propose, screen,
 )
-from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project, StockPrice
+from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project
 
 logger = logging.getLogger(__name__)
 
@@ -65,18 +65,14 @@ def _summary(idx: IndexDefinition) -> dict:
     }
     if latest is None:
         return out
-    prev = IndexValue.objects.filter(index=idx, date__lt=latest.date).order_by('-date').first()
-    month = level_on_or_before(idx, latest.date - timedelta(days=30))
-    members = basket_on(idx, latest.date).count()
+    s = index_summary(idx)
     out['latest'] = {
         'date': latest.date.isoformat(), 'level': float(latest.level), 'status': latest.status,
-        'note': latest.note, 'day_change': _pct(latest.level, prev.level if prev else None),
-        'month_change': _pct(latest.level, month.level if month else None),
-        'since_base': _pct(latest.level, idx.base_value),
-        'members': members, 'fresh_weight': float(latest.fresh_weight), 'carried': latest.carried,
-        'reconstructed': idx.live_from is None or latest.date < idx.live_from,
-        'small_sample': (not idx.is_master) and members < idx.equal_weight_below,
-        'weighting': 'equal' if (not idx.is_master and members < idx.equal_weight_below) else 'cap',
+        'note': latest.note, 'day_change': s['day_change'], 'month_change': s['month_change'],
+        'since_base': s['since_base'], 'members': s['members'],
+        'fresh_weight': float(latest.fresh_weight), 'carried': latest.carried,
+        'reconstructed': s['reconstructed'], 'small_sample': s['small_sample'],
+        'weighting': s['weighting'],
     }
     return out
 
@@ -139,36 +135,20 @@ def index_constituents(request, code):
     if data is None:
         latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
         as_of = latest.date if latest else date.today()
-        rows = list(basket_on(idx, as_of))
-        ids = [r.company_id for r in rows]
-        closes = closes_as_of(ids, as_of)
-        changes = dict(StockPrice.objects.filter(company_id__in=ids, date=as_of)
-                       .values_list('company_id', 'change_percent'))
-        items = []
-        total = Decimal(0)
-        for r in rows:
-            p = closes.get(r.company_id, (None, None, ''))[0]
-            if p is None:
-                continue
-            mv = Decimal(p) * r.shares * Decimal(r.cap_factor)
-            total += mv
-            items.append((r, Decimal(p), closes[r.company_id][1], mv))
+        basket = constituents_on(idx, as_of)
         out = []
-        for r, p, pd, mv in items:
-            c = r.company
+        for m in basket['rows']:
+            c, r = m['company'], m['row']
             out.append({
                 'company_id': c.id, 'name': c.name, 'ticker': c.ticker_symbol, 'exchange': c.exchange,
-                'path': c.profile_path, 'commodity': r.commodity,
-                'weight': float(mv / total) if total else 0.0,
-                'price': float(p), 'price_date': pd.isoformat(),
-                'change_percent': float(changes[r.company_id]) if r.company_id in changes else None,
-                'market_cap': float(p * r.shares), 'capped': Decimal(r.cap_factor) < 1,
+                'path': c.profile_path, 'commodity': r.commodity, 'weight': float(m['weight']),
+                'price': float(m['price']), 'price_date': m['price_date'].isoformat(),
+                'change_percent': float(m['change_percent']) if m['change_percent'] is not None else None,
+                'market_cap': float(m['market_cap']), 'capped': m['capped'],
                 'member_since': r.effective_from.isoformat(),
             })
-        out.sort(key=lambda x: x['weight'], reverse=True)
         data = {'code': idx.code, 'name': idx.name, 'as_of': as_of.isoformat(), 'count': len(out),
-                'weighting': 'equal' if (not idx.is_master and len(out) < idx.equal_weight_below) else 'cap',
-                'cap_weight': float(idx.cap_weight), 'constituents': out}
+                'weighting': basket['weighting'], 'cap_weight': float(idx.cap_weight), 'constituents': out}
         cache.set(key, data, CACHE_TTL)
     return Response(data)
 
@@ -266,7 +246,7 @@ def admin_index_review(request):
     # What the next review would do with today's data: the same proposal
     # the second-Friday task stores, computed live.
     proposal = {}
-    for p_code, p in propose(today, incumbents_by_index(today, defs), defs).items():
+    for p_code, p in propose(today, incumbents_by_index(today, defs), defs, cands=cands).items():
         proposal[p_code] = {
             'name': p.index.name, 'members': len(p.members), 'weighting': p.weighting,
             'too_small': p.too_small,

@@ -199,6 +199,11 @@ def review_dates(start: date, end: date) -> List[Tuple[date, date]]:
     for year in range(start.year, end.year + 1):
         for month in (3, 6, 9, 12):
             eff = nth_friday(year, month, 3)
+            # A holiday third Friday (Good Friday can be one) rolls back to
+            # the last trading day before it; otherwise the review is skipped
+            # and the quarter runs on the old basket.
+            while not is_trading_day(eff):
+                eff -= timedelta(days=1)
             if start <= eff <= end:
                 out.append((nth_friday(year, month, 2), eff))
     return out
@@ -547,11 +552,12 @@ def incumbents_by_index(day: date, defs=None) -> Dict[str, Set[int]]:
 
 
 def propose(reference_date: date, incumbents: Optional[Dict[str, Set[int]]] = None,
-            defs=None) -> Dict[str, Proposal]:
+            defs=None, cands: Optional[List[Candidate]] = None) -> Dict[str, Proposal]:
     defs = defs or ensure_definitions()
     master = next(d for d in defs if d.is_master)
     incumbents = incumbents if incumbents is not None else incumbents_by_index(reference_date, defs)
-    cands = build_candidates(reference_date, incumbents.get(master.code, set()))
+    if cands is None:
+        cands = build_candidates(reference_date, incumbents.get(master.code, set()))
     for c in cands:
         screen(c, reference_date)
     by_id = {c.company_id: c for c in cands}
@@ -640,11 +646,15 @@ def _rescale(index: IndexDefinition, day: date, old_rows, new_rows, kind: str, d
     mv_new = market_value(new_rows, closes, prices=held)
     d_old = Decimal(value.divisor_after)
     if mv_old > 0 and mv_new > 0:
-        d_new = _q10(d_old * mv_new / mv_old)
+        # The basket handed in as `old_rows` must be the one the divisor in
+        # force reflects: priced at today's closes it must reproduce the
+        # published level. A basket that still holds a name removed earlier
+        # today, or misses one, shows up here.
         before = mv_old / d_old
-        after = mv_new / d_new
-        if abs(after - before) > Decimal('0.000001') * max(before, ONE):
-            raise ValueError(f"{index.code} {day}: continuity broken {before} -> {after}")
+        level = Decimal(value.level)
+        if abs(before - level) > Decimal('0.00001') * max(level, ONE):
+            raise ValueError(f"{index.code} {day}: old basket gives {before}, published level is {level}")
+        d_new = _q10(d_old * mv_new / mv_old)
     elif mv_new > 0:
         # The index had no basket (too small); restart at the last level.
         d_new = _q10(mv_new / Decimal(value.level))
@@ -665,7 +675,10 @@ def apply_reconstitution(proposals: Dict[str, Proposal], effective_date: date,
     with transaction.atomic():
         for code, p in proposals.items():
             idx = p.index
-            old_rows = list(basket_on(idx, effective_date))
+            # Open spells only: a name removed earlier today already has its
+            # effective_to set and its exit reason, and the divisor in force
+            # already excludes it.
+            old_rows = [r for r in basket_on(idx, effective_date) if r.effective_to is None]
             member_ids = {m['company_id'] for m in p.members} if not p.too_small else set()
             for r in old_rows:
                 r.effective_to = start
@@ -898,9 +911,27 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         if abs(recon_return - day_return) > RECONCILE_TOLERANCE * 10:
             status, note = 'held', f'reconciliation {float(recon_return):.6f} vs {float(day_return):.6f}'
 
-    divisor_after = divisor
-    if existing and existing.divisor_after != existing.divisor:
-        divisor_after = Decimal(existing.divisor_after)
+    # The divisor in force after the close reflects the basket in force
+    # tomorrow (spells closed or opened by today's deletions or review),
+    # priced at today's closes. On the first run of a day the two baskets
+    # are the same and this is `divisor`; the post-close steps then rescale
+    # it. On a forced recompute the spells already changed, so it is
+    # recomputed here from the day's full closes rather than kept from the
+    # earlier, partial run.
+    held_prices = {h['company_id']: Decimal(str(h['previous'])) for h in held}
+    tomorrow_rows = list(basket_on(index, next_trading_day(day)))
+    closes_next = dict(closes)
+    missing = {r.company_id for r in tomorrow_rows} - set(closes_next)
+    if missing:
+        closes_next.update(closes_as_of(missing, day))
+    mv_next = market_value(tomorrow_rows, closes_next, prices=held_prices)
+    divisor_after = _q10(divisor * mv_next / mv) if mv_next > 0 else divisor
+    if (existing and existing.divisor_after != existing.divisor
+            and Decimal(existing.divisor_after) != divisor_after):
+        IndexEvent.objects.create(
+            index=index, date=day, kind='restatement', divisor_before=existing.divisor_after,
+            divisor_after=divisor_after, level=level,
+            detail={'reason': "divisor after the close recomputed from the day's full closes"})
     value, _ = IndexValue.objects.update_or_create(
         index=index, date=day,
         defaults={
@@ -921,7 +952,9 @@ def apply_deletions(index: IndexDefinition, day: date) -> List[dict]:
     """After `day`'s close: remove constituents that left the universe
     (deactivated, deleted, off the three exchanges) and, at a month-end
     close, names with no close for STALE_REMOVE_DAYS trading days."""
-    rows = list(basket_on(index, day))
+    # Open spells only, so a second run of the same day (the 6 PM retry, a
+    # forced recompute) finds nothing left to remove and rescales nothing.
+    rows = [r for r in basket_on(index, day) if r.effective_to is None]
     if not rows:
         return []
     ids = [r.company_id for r in rows]
@@ -961,7 +994,8 @@ def apply_deletions(index: IndexDefinition, day: date) -> List[dict]:
     return detail['removed']
 
 
-def run_day(day: date, force: bool = False, defs=None) -> Dict[str, Optional[IndexValue]]:
+def run_day(day: date, force: bool = False, defs=None,
+            snapshot_source: str = 'company') -> Dict[str, Optional[IndexValue]]:
     """One trading day for every index: the level, then deletions after the
     close, then a reconstitution if `day` is a third Friday of a review
     month."""
@@ -975,7 +1009,7 @@ def run_day(day: date, force: bool = False, defs=None) -> Dict[str, Optional[Ind
     review = [ref for ref, eff in review_dates(day, day) if eff == day]
     if review and not IndexEvent.objects.filter(index__in=defs, date=day, kind='reconstitution').exists():
         proposals = propose(review[0], incumbents_by_index(day, defs), defs)
-        apply_reconstitution(proposals, day)
+        apply_reconstitution(proposals, day, snapshot_source=snapshot_source)
     # The post-close steps above may have rescaled divisor_after.
     for v in out.values():
         if v is not None:
@@ -995,7 +1029,7 @@ def backfill(start: Optional[date] = None, end: Optional[date] = None, log=None)
         log(f"  {code}: {len(p.members)} members, {p.weighting}, too_small={p.too_small}")
     day = next_trading_day(start)
     while day <= end:
-        values = run_day(day, defs=defs)
+        values = run_day(day, defs=defs, snapshot_source='reconstructed')
         master = values.get(defs[0].code)
         if master is not None:
             log(f"{day} {defs[0].code} {master.level} {master.status} fresh={master.fresh_weight} carried={master.carried}")
@@ -1090,6 +1124,72 @@ def composition(index: IndexDefinition, day: date) -> dict:
             'by_exchange': by_exchange, 'by_cap_band': by_band, 'concentration': concentration}
 
 
+def basket_weighting(rows) -> str:
+    """The weighting the spells were opened with: 'equal' when every cap
+    factor is off unity (equal-weight factors are total / N / mv and never
+    exactly 1), else 'cap'. Read from the spells, not from today's member
+    count, so a mid-quarter removal does not relabel the basket."""
+    rows = list(rows)
+    if len(rows) >= 2 and all(Decimal(r.cap_factor) != ONE for r in rows):
+        return 'equal'
+    return 'cap'
+
+
+def constituents_on(index: IndexDefinition, day: date) -> dict:
+    """The basket on `day` with prices and weights, largest first. One
+    reader for the API, the assistant tools and the reports."""
+    rows = list(basket_on(index, day))
+    ids = [r.company_id for r in rows]
+    closes = closes_as_of(ids, day)
+    changes = dict(StockPrice.objects.filter(company_id__in=ids, date=day)
+                   .values_list('company_id', 'change_percent'))
+    items = []
+    total = ZERO
+    for r in rows:
+        p, pd, _ = closes.get(r.company_id, (None, None, ''))
+        if p is None:
+            continue
+        p = Decimal(p)
+        mv = p * r.shares * Decimal(r.cap_factor)
+        total += mv
+        items.append((r, p, pd, mv))
+    out = []
+    for r, p, pd, mv in items:
+        out.append({
+            'row': r, 'company': r.company, 'price': p, 'price_date': pd, 'mv': mv,
+            'weight': (mv / total) if total else ZERO,
+            'change_percent': changes.get(r.company_id), 'market_cap': p * r.shares,
+            'capped': Decimal(r.cap_factor) < ONE,
+        })
+    out.sort(key=lambda x: x['weight'], reverse=True)
+    return {'as_of': day, 'weighting': basket_weighting(rows), 'rows': out}
+
+
+def index_summary(index: IndexDefinition) -> dict:
+    """Latest level and the figures every surface shows beside it."""
+    latest = IndexValue.objects.filter(index=index).order_by('-date').first()
+    if latest is None:
+        return {'latest': None}
+    prev = IndexValue.objects.filter(index=index, date__lt=latest.date).order_by('-date').first()
+    month = level_on_or_before(index, latest.date - timedelta(days=30))
+    rows = list(basket_on(index, latest.date))
+    weighting = basket_weighting(rows)
+    return {
+        'latest': latest, 'members': len(rows), 'weighting': weighting,
+        'small_sample': (not index.is_master) and weighting == 'equal',
+        'reconstructed': index.live_from is None or latest.date < index.live_from,
+        'day_change': _ratio(latest.level, prev.level if prev else None),
+        'month_change': _ratio(latest.level, month.level if month else None),
+        'since_base': _ratio(latest.level, index.base_value),
+    }
+
+
+def _ratio(a, b) -> Optional[float]:
+    if a is None or b is None or not b:
+        return None
+    return float(Decimal(a) / Decimal(b) - ONE)
+
+
 def company_index(company_id: int, defs=None) -> Optional[IndexDefinition]:
     """The sub-index a company belongs to today, else the master if it is a
     member, else None."""
@@ -1142,7 +1242,7 @@ def benchmark(company, windows=((30, '1m'), (91, '3m'), (182, '6m')), defs=None)
             'company': float(Decimal(closes_end[0]) / Decimal(cv[0]) - ONE),
             'index': float(Decimal(latest.level) / Decimal(iv.level) - ONE),
         })
-    members = basket_on(idx, end).count()
-    out['small_sample'] = (not idx.is_master) and members < idx.equal_weight_below
-    out['members'] = members
+    rows = list(basket_on(idx, end))
+    out['small_sample'] = (not idx.is_master) and basket_weighting(rows) == 'equal'
+    out['members'] = len(rows)
     return out

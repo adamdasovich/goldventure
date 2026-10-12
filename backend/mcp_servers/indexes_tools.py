@@ -107,25 +107,20 @@ class IndexesToolsServer(BaseMCPServer):
 
     @staticmethod
     def _summary(idx) -> Dict:
-        from core.index_calc import basket_on, level_on_or_before
-        from core.models import IndexValue
-        latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
+        from core.index_calc import index_summary
+        s = index_summary(idx)
         out = {'code': idx.code, 'name': idx.name, 'commodity': idx.commodity or 'all',
                'base': f'{idx.base_value} on {idx.base_date.isoformat()}', 'url': f'/indexes/{idx.code}'}
+        latest = s['latest']
         if latest is None:
             out['status'] = 'not yet calculated'
             return out
-        prev = IndexValue.objects.filter(index=idx, date__lt=latest.date).order_by('-date').first()
-        month = level_on_or_before(idx, latest.date - timedelta(days=30))
-        members = basket_on(idx, latest.date).count()
         out.update({
             'date': latest.date.isoformat(), 'level': _f(latest.level), 'status': latest.status,
-            'day_change': _pct(latest.level, prev.level if prev else None),
-            'month_change': _pct(latest.level, month.level if month else None),
-            'since_base': _pct(latest.level, idx.base_value),
-            'members': members,
-            'weighting': 'equal (small sample)' if (not idx.is_master and members < idx.equal_weight_below) else 'market cap, capped',
-            'reconstructed': idx.live_from is None or latest.date < idx.live_from,
+            'day_change': s['day_change'], 'month_change': s['month_change'],
+            'since_base': s['since_base'], 'members': s['members'],
+            'weighting': 'equal (small sample)' if s['small_sample'] else 'market cap, capped',
+            'reconstructed': s['reconstructed'],
         })
         return out
 
@@ -156,40 +151,23 @@ class IndexesToolsServer(BaseMCPServer):
         return out
 
     def _constituents(self, code: str = 'jmi', limit: int = 25, company: str = None) -> Dict:
-        from core.index_calc import basket_on, closes_as_of
-        from core.models import IndexValue, StockPrice
+        from core.index_calc import constituents_on
+        from core.models import IndexValue
         idx = self._index(code)
         if idx is None:
             return {'error': f'No index {code}; codes are {", ".join(CODES)}'}
         latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
         as_of = latest.date if latest else date.today()
-        rows = list(basket_on(idx, as_of))
-        ids = [r.company_id for r in rows]
-        closes = closes_as_of(ids, as_of)
-        changes = dict(StockPrice.objects.filter(company_id__in=ids, date=as_of)
-                       .values_list('company_id', 'change_percent'))
-        items = []
-        total = Decimal(0)
-        for r in rows:
-            p = closes.get(r.company_id, (None,))[0]
-            if p is None:
-                continue
-            mv = Decimal(p) * r.shares * Decimal(r.cap_factor)
-            total += mv
-            items.append((r, Decimal(p), mv))
         members = []
-        for r, p, mv in items:
-            c = r.company
+        for i, m in enumerate(constituents_on(idx, as_of)['rows'], 1):
+            c, r = m['company'], m['row']
             members.append({
-                'company_id': c.id, 'name': c.name, 'ticker': c.ticker_symbol, 'exchange': c.exchange,
-                'url': c.profile_path, 'commodity': r.commodity,
-                'weight_pct': float(mv / total * 100) if total else 0.0, 'price': float(p),
-                'day_change_pct': _f(changes.get(r.company_id)), 'market_cap': float(p * r.shares),
+                'rank': i, 'company_id': c.id, 'name': c.name, 'ticker': c.ticker_symbol,
+                'exchange': c.exchange, 'url': c.profile_path, 'commodity': r.commodity,
+                'weight_pct': float(m['weight'] * 100), 'price': float(m['price']),
+                'day_change_pct': _f(m['change_percent']), 'market_cap': float(m['market_cap']),
                 'member_since': r.effective_from.isoformat(),
             })
-        members.sort(key=lambda m: m['weight_pct'], reverse=True)
-        for i, m in enumerate(members, 1):
-            m['rank'] = i
         out = {'code': idx.code, 'name': idx.name, 'as_of': as_of.isoformat(), 'members_total': len(members),
                'url': f'/indexes/{idx.code}'}
         if company:
