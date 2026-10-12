@@ -147,6 +147,10 @@ class Company(models.Model):
     description = models.TextField(blank=True)
     logo_url = models.URLField(blank=True)
     is_active = models.BooleanField(default=True)
+    # Admin override for the JMI sub-index assignment (core/index_calc.py
+    # assign_commodity). Empty = read it from the projects. A
+    # Project.COMMODITY_TYPES key; validated by the review endpoint.
+    index_commodity = models.CharField(max_length=20, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

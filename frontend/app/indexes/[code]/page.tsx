@@ -1,0 +1,293 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import SiteNav from "@/components/SiteNav";
+import IndexChart from "@/components/indexes/IndexChart";
+import { exchangeLabel } from "@/lib/companySeo";
+import { titleCase } from "@/lib/companyFormat";
+import {
+  changeClass,
+  fmtCap,
+  fmtLevel,
+  fmtPct,
+  INDEX_CODES,
+  statusLabel,
+  type IndexConstituents,
+  type IndexEventRow,
+  type IndexHistory,
+  type IndexSummary,
+} from "@/lib/indexes";
+
+const BASE = "https://juniorminingintelligence.com";
+const API_BASE_URL =
+  process.env.API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8000/api";
+
+export const revalidate = 600;
+
+export function generateStaticParams() {
+  return INDEX_CODES.map((code) => ({ code }));
+}
+
+async function getJson<T>(path: string): Promise<T | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}${path}`, {
+      next: { revalidate: 600 },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+type Params = { params: Promise<{ code: string }> };
+
+export async function generateMetadata({ params }: Params): Promise<Metadata> {
+  const { code } = await params;
+  const list = await getJson<{ indexes: IndexSummary[] }>("/indexes/");
+  const idx = list?.indexes.find((i) => i.code === code);
+  if (!idx) return { title: "Index not found" };
+  return {
+    title: `${idx.name}: members, weights and daily level`,
+    description: `${idx.name}: a market-cap-weighted index of Canadian-listed junior mining companies, calculated every trading day. Current members, weights, changes and methodology.`,
+    alternates: { canonical: `${BASE}/indexes/${idx.code}` },
+  };
+}
+
+function eventLine(e: IndexEventRow): string {
+  const d = e.detail as {
+    members?: number;
+    adds?: { name: string }[];
+    drops?: { name: string; reason: string }[];
+    removed?: { name: string; reason: string }[];
+    weighting?: string;
+    name?: string;
+    marker?: string;
+  };
+  if (e.kind === "base") return `Base: ${d.members ?? ""} members at 1,000.`;
+  if (e.kind === "reconstitution") {
+    const adds = d.adds?.length ?? 0;
+    const drops = d.drops?.length ?? 0;
+    const names = [
+      ...(d.adds ?? []).slice(0, 6).map((a) => `+ ${a.name}`),
+      ...(d.drops ?? []).slice(0, 6).map((x) => `− ${x.name} (${x.reason})`),
+    ].join("; ");
+    return `Reconstitution: ${d.members ?? ""} members, ${adds} added, ${drops} removed${names ? ". " + names : ""}.`;
+  }
+  if (e.kind === "deletion")
+    return `Removed: ${(d.removed ?? []).map((r) => `${r.name} (${r.reason})`).join(", ")}.`;
+  if (e.kind === "share_change")
+    return `Share count adjusted for ${d.name}: ${d.marker}.`;
+  if (e.kind === "restatement") return "Published level restated.";
+  return e.kind;
+}
+
+export default async function IndexDetailPage({ params }: Params) {
+  const { code } = await params;
+  if (!INDEX_CODES.includes(code as (typeof INDEX_CODES)[number])) notFound();
+  const [list, history, members, events] = await Promise.all([
+    getJson<{ indexes: IndexSummary[] }>("/indexes/"),
+    getJson<IndexHistory>(`/indexes/${code}/history/?days=365&overlay=1`),
+    getJson<IndexConstituents>(`/indexes/${code}/constituents/`),
+    getJson<{ events: IndexEventRow[] }>(`/indexes/${code}/events/`),
+  ]);
+  const idx = list?.indexes.find((i) => i.code === code);
+  if (!idx) notFound();
+  const latest = idx.latest;
+  const rows = members?.constituents ?? [];
+
+  return (
+    <div className="min-h-screen">
+      <SiteNav />
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <p className="mb-2 text-sm">
+          <Link href="/indexes" className="text-slate-400 hover:text-white">
+            ← All JMI indexes
+          </Link>
+        </p>
+        <header className="mb-6">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-gold-400 sm:text-4xl">
+            {idx.name}
+          </h1>
+          {latest ? (
+            <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1">
+              <span className="text-3xl font-semibold tabular-nums text-white">
+                {fmtLevel(latest.level)}
+              </span>
+              <span
+                className={`tabular-nums ${changeClass(latest.day_change)}`}
+              >
+                {fmtPct(latest.day_change, 2)} day
+              </span>
+              <span
+                className={`tabular-nums ${changeClass(latest.month_change)}`}
+              >
+                {fmtPct(latest.month_change)} 1M
+              </span>
+              <span
+                className={`tabular-nums ${changeClass(latest.since_base)}`}
+              >
+                {fmtPct(latest.since_base)} since base
+              </span>
+              <span className="text-sm text-slate-400">
+                {latest.members} members ·{" "}
+                {latest.weighting === "equal"
+                  ? "equal-weighted"
+                  : `market cap, ${Math.round(idx.cap_weight * 100)}% cap`}{" "}
+                · {latest.date}
+              </span>
+            </div>
+          ) : (
+            <p className="mt-3 text-slate-400">Not yet calculated.</p>
+          )}
+          {latest?.small_sample && (
+            <p className="mt-2 text-sm text-amber-400">
+              Small sample: fewer than 15 members, so this index is
+              equal-weighted until the next review brings it to 15.
+            </p>
+          )}
+          {latest && statusLabel(latest.status) && (
+            <p className="mt-2 text-sm text-amber-400">
+              {statusLabel(latest.status)}.
+            </p>
+          )}
+          {latest?.reconstructed && (
+            <p className="mt-2 text-sm text-slate-400">
+              Values are reconstructed from stored closes with today&apos;s
+              share counts until the index goes live.
+            </p>
+          )}
+        </header>
+
+        <section className="rounded-lg bg-slate-900/50 p-4">
+          {history ? (
+            <IndexChart history={history} />
+          ) : (
+            <div className="flex h-64 items-center justify-center text-slate-400">
+              No history yet.
+            </div>
+          )}
+        </section>
+
+        <section className="mt-10">
+          <h2 className="mb-1 text-2xl font-bold text-gold-400">Members</h2>
+          <p className="mb-4 text-sm text-slate-400">
+            {rows.length} companies as of {members?.as_of ?? "–"}, by weight.
+            Weights drift with prices between reviews; the cap is reset at each
+            reconstitution.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full overflow-hidden rounded-lg border border-slate-700 text-sm">
+              <thead>
+                <tr className="bg-slate-800/60 text-slate-400">
+                  <th className="px-3 py-2.5 text-right font-medium">#</th>
+                  <th className="px-3 py-2.5 text-left font-medium">Company</th>
+                  <th className="px-3 py-2.5 text-left font-medium">Listing</th>
+                  <th className="px-3 py-2.5 text-left font-medium">
+                    Commodity
+                  </th>
+                  <th className="px-3 py-2.5 text-right font-medium">Weight</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Price</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Day</th>
+                  <th className="px-3 py-2.5 text-right font-medium">
+                    Market cap
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr
+                    key={r.company_id}
+                    className="border-b border-slate-800 last:border-0"
+                  >
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-500">
+                      {i + 1}
+                    </td>
+                    <td className="px-3 py-2">
+                      <Link
+                        href={r.path}
+                        className="text-slate-100 hover:text-gold-400"
+                      >
+                        {r.name}
+                      </Link>
+                      {r.capped && (
+                        <span className="ml-2 rounded bg-slate-700 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-300">
+                          capped
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-slate-400">
+                      {exchangeLabel(r.exchange)}: {r.ticker}
+                    </td>
+                    <td className="px-3 py-2 text-slate-400">
+                      {r.commodity ? titleCase(r.commodity) : "–"}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-200">
+                      {(r.weight * 100).toFixed(2)}%
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-200">
+                      ${r.price.toFixed(r.price < 1 ? 3 : 2)}
+                    </td>
+                    <td
+                      className={`px-3 py-2 text-right tabular-nums ${changeClass(r.change_percent)}`}
+                    >
+                      {r.change_percent === null
+                        ? "–"
+                        : fmtPct(r.change_percent / 100)}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-200">
+                      {fmtCap(r.market_cap)}
+                    </td>
+                  </tr>
+                ))}
+                {rows.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      className="px-3 py-6 text-center text-slate-500"
+                    >
+                      No members yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="mt-10">
+          <h2 className="mb-1 text-2xl font-bold text-gold-400">Changes</h2>
+          <p className="mb-4 text-sm text-slate-400">
+            Every reconstitution, removal and restatement, newest first.
+          </p>
+          <ul className="space-y-2 text-sm">
+            {(events?.events ?? []).map((e, i) => (
+              <li key={`${e.date}-${e.kind}-${i}`} className="flex gap-3">
+                <span className="w-24 shrink-0 tabular-nums text-slate-500">
+                  {e.date}
+                </span>
+                <span className="text-slate-300">{eventLine(e)}</span>
+              </li>
+            ))}
+            {(events?.events ?? []).length === 0 && (
+              <li className="text-slate-500">No changes recorded yet.</li>
+            )}
+          </ul>
+        </section>
+
+        <p className="mt-10 text-sm text-slate-400">
+          Rules, thresholds and the divisor method:{" "}
+          <Link
+            href="/indexes#methodology"
+            className="text-gold-400 hover:underline"
+          >
+            how the JMI indexes are built
+          </Link>
+          .
+        </p>
+      </main>
+    </div>
+  );
+}

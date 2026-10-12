@@ -5,6 +5,7 @@ import { exchangeLabel, tickerLine } from "@/lib/companySeo";
 import { STAGE_LABELS } from "@/lib/projectStages";
 import { listingPrefix, titleCase } from "@/lib/companyFormat";
 import type { RelatedCompanies } from "@/lib/relatedCompanies";
+import CompanyBenchmark from "@/components/indexes/CompanyBenchmark";
 
 /**
  * Server-rendered reference section for a company profile.
@@ -581,6 +582,9 @@ export default function CompanyProfileContent({
             </div>
           </section>
         )}
+
+        {/* ---------- against its index (client; nothing for a non-member) ---------- */}
+        <CompanyBenchmark companyId={company.id} />
 
         {/* ---------- projects ---------- */}
         {projects.length > 0 && (

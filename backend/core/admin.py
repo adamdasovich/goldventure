@@ -1535,3 +1535,50 @@ class CoreShackFeatureAdmin(admin.ModelAdmin):
     raw_id_fields = ["company", "flagship_project", "created_by"]
     readonly_fields = ["created_at", "updated_at"]
     list_select_related = ["company"]
+
+
+# ---------------------------------------------------------------------------
+# JMI market indexes (core/models/indexes.py, core/index_calc.py)
+# ---------------------------------------------------------------------------
+from .models import IndexConstituent, IndexDefinition, IndexEvent, IndexValue, ShareCountSnapshot  # noqa: E402
+
+
+@admin.register(IndexDefinition)
+class IndexDefinitionAdmin(admin.ModelAdmin):
+    list_display = ['code', 'name', 'commodity', 'cap_weight', 'base_date', 'live_from', 'is_published']
+    list_editable = ['live_from', 'is_published']
+
+
+@admin.register(IndexConstituent)
+class IndexConstituentAdmin(admin.ModelAdmin):
+    list_display = ['index', 'company', 'effective_from', 'effective_to', 'shares', 'cap_factor',
+                    'weight', 'commodity', 'entry_reason', 'exit_reason']
+    list_select_related = ['index', 'company']
+    list_filter = ['index', 'entry_reason', 'exit_reason', 'commodity']
+    search_fields = ['company__name', 'company__ticker_symbol']
+    raw_id_fields = ['company']
+
+
+@admin.register(IndexValue)
+class IndexValueAdmin(admin.ModelAdmin):
+    list_display = ['index', 'date', 'level', 'day_return', 'constituents', 'fresh_weight', 'carried', 'status']
+    list_select_related = ['index']
+    list_filter = ['index', 'status']
+    date_hierarchy = 'date'
+    readonly_fields = ['divisor', 'divisor_after', 'created_at', 'updated_at']
+
+
+@admin.register(IndexEvent)
+class IndexEventAdmin(admin.ModelAdmin):
+    list_display = ['index', 'date', 'kind', 'divisor_before', 'divisor_after', 'level']
+    list_select_related = ['index']
+    list_filter = ['index', 'kind']
+    date_hierarchy = 'date'
+
+
+@admin.register(ShareCountSnapshot)
+class ShareCountSnapshotAdmin(admin.ModelAdmin):
+    list_display = ['company', 'date', 'shares', 'source']
+    list_select_related = ['company']
+    search_fields = ['company__name', 'company__ticker_symbol']
+    raw_id_fields = ['company']

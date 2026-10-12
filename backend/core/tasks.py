@@ -1029,6 +1029,15 @@ def fetch_stock_prices_task(self):
         except Exception as exc:
             logger.error(f"Stale-price check failed: {exc}")
 
+        # The JMI indexes are computed from these closes; chained here, not
+        # on a fixed clock, so a day is never calculated from half a fetch
+        # (core/tasks_indexes.py).
+        try:
+            from .tasks_indexes import calculate_indexes_task
+            calculate_indexes_task.delay()
+        except Exception as exc:
+            logger.error(f"Index calculation dispatch failed: {exc}")
+
         if result['success']:
             logger.info(f"Successfully fetched {result['successful']} stock prices")
             logger.info(f"Failed: {result['failed']}, Skipped: {result['skipped']}")
@@ -4738,3 +4747,5 @@ from . import tasks_financials  # noqa: E402,F401
 from . import tasks_insiders  # noqa: E402,F401
 # Management tab (core/tasks_management.py), same arrangement.
 from . import tasks_management  # noqa: E402,F401
+# JMI indexes (core/tasks_indexes.py), same arrangement.
+from . import tasks_indexes  # noqa: E402,F401

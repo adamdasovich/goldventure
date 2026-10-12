@@ -25,6 +25,13 @@ from .market import (  # noqa: F401
     MetalPrice,
     StockPrice,
 )
+from .indexes import (  # noqa: F401
+    IndexDefinition,
+    IndexConstituent,
+    IndexValue,
+    IndexEvent,
+    ShareCountSnapshot,
+)
 from .news import (  # noqa: F401
     NewsRelease,
     NewsSummaryBatch,

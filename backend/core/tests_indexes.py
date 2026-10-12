@@ -1,0 +1,267 @@
+"""
+JMI indexes (core/index_calc.py). The pure rules run without a database;
+the daily chain runs on a six-company universe with 70 closes each.
+"""
+
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+
+from django.test import SimpleTestCase, TestCase
+
+from core import index_calc as ic
+from core.models import Company, IndexConstituent, IndexEvent, IndexValue, Project, StockPrice
+
+
+class CalendarTests(SimpleTestCase):
+    def test_holidays_and_fridays(self):
+        self.assertFalse(ic.is_trading_day(date(2026, 7, 1)))
+        self.assertFalse(ic.is_trading_day(date(2026, 10, 10)))  # Saturday
+        self.assertTrue(ic.is_trading_day(date(2026, 10, 9)))
+        self.assertEqual(ic.nth_friday(2026, 3, 2), date(2026, 3, 13))
+        self.assertEqual(ic.nth_friday(2026, 3, 3), date(2026, 3, 20))
+        self.assertEqual(ic.nth_friday(2026, 12, 3), date(2026, 12, 18))
+        self.assertEqual(ic.review_dates(date(2026, 3, 2), date(2026, 10, 12)),
+                         [(date(2026, 3, 13), date(2026, 3, 20)), (date(2026, 6, 12), date(2026, 6, 19)),
+                          (date(2026, 9, 11), date(2026, 9, 18))])
+        self.assertEqual(ic.next_trading_day(date(2026, 10, 9)), date(2026, 10, 13))  # over Thanksgiving
+        self.assertEqual(len(ic.last_trading_days(date(2026, 10, 9), 5)), 5)
+        self.assertTrue(ic.is_month_end_trading_day(date(2026, 9, 30)))
+        self.assertFalse(ic.is_month_end_trading_day(date(2026, 9, 29)))
+        self.assertEqual(ic.trading_days_since(date(2026, 10, 2), date(2026, 10, 9)), 5)
+
+
+class CapFactorTests(SimpleTestCase):
+    def test_no_cap_binds(self):
+        f = ic.cap_factors({1: Decimal(50), 2: Decimal(30), 3: Decimal(20)}, Decimal('0.6'))
+        self.assertEqual(set(f.values()), {Decimal(1)})
+
+    def test_dominant_name_sits_at_cap(self):
+        mvs = {1: Decimal(80), 2: Decimal(10), 3: Decimal(10)}
+        f = ic.cap_factors(mvs, Decimal('0.5'))
+        total = sum(mvs[k] * f[k] for k in mvs)
+        self.assertAlmostEqual(float(mvs[1] * f[1] / total), 0.5, places=9)
+        self.assertAlmostEqual(float(mvs[2] * f[2] / total), 0.25, places=9)
+        self.assertEqual(f[2], Decimal(1))
+
+    def test_two_rounds(self):
+        mvs = {1: Decimal(60), 2: Decimal(30), 3: Decimal(5), 4: Decimal(5)}
+        f = ic.cap_factors(mvs, Decimal('0.3'))
+        total = sum(mvs[k] * f[k] for k in mvs)
+        w = {k: float(mvs[k] * f[k] / total) for k in mvs}
+        self.assertAlmostEqual(w[1], 0.3, places=9)
+        self.assertAlmostEqual(w[2], 0.3, places=9)
+        self.assertAlmostEqual(w[3], 0.2, places=9)
+
+    def test_infeasible_cap_leaves_everyone(self):
+        f = ic.cap_factors({1: Decimal(5), 2: Decimal(5)}, Decimal('0.1'))
+        self.assertEqual(set(f.values()), {Decimal(1)})
+
+    def test_equal_factors(self):
+        mvs = {1: Decimal(80), 2: Decimal(10), 3: Decimal(10)}
+        f = ic.equal_factors(mvs)
+        total = sum(mvs[k] * f[k] for k in mvs)
+        for k in mvs:
+            self.assertAlmostEqual(float(mvs[k] * f[k] / total), 1 / 3, places=9)
+
+
+def _p(commodity, stage='early_exploration', flagship=False):
+    return SimpleNamespace(primary_commodity=commodity, project_stage=stage, is_flagship=flagship)
+
+
+class CommodityTests(SimpleTestCase):
+    def test_order_of_rules(self):
+        co = SimpleNamespace(index_commodity='')
+        self.assertEqual(ic.assign_commodity(co, [_p('gold'), _p('gold'), _p('copper')]), ('gold', 'majority'))
+        self.assertEqual(ic.assign_commodity(co, [_p('gold'), _p('copper', flagship=True)]), ('copper', 'flagship'))
+        self.assertEqual(ic.assign_commodity(co, [_p('gold'), _p('copper', 'resource')]), ('copper', 'stage'))
+        self.assertEqual(ic.assign_commodity(co, [_p('gold'), _p('copper')]), ('', 'tie'))
+        self.assertEqual(ic.assign_commodity(co, [_p(''), _p('')]), ('', 'none'))
+        self.assertEqual(ic.assign_commodity(SimpleNamespace(index_commodity='silver'), [_p('gold')]),
+                         ('silver', 'override'))
+
+
+class ScreenTests(SimpleTestCase):
+    def cand(self, **kw):
+        base = dict(company_id=1, name='A', ticker='A', exchange='tsxv', price=Decimal('0.50'),
+                    price_date=date(2026, 10, 9), shares=100_000_000, closes_total=100, closes_window=25)
+        base.update(kw)
+        return ic.Candidate(**base)
+
+    def test_entrant_thresholds(self):
+        day = date(2026, 10, 9)
+        self.assertTrue(ic.screen(self.cand(), day).eligible)
+        self.assertEqual(ic.screen(self.cand(shares=5_000_000), day).reason, 'cap below floor')
+        self.assertEqual(ic.screen(self.cand(shares=2_000_000_000), day).reason, 'cap above ceiling')
+        self.assertEqual(ic.screen(self.cand(price=Decimal('0.04'), shares=500_000_000), day).reason,
+                         'price below floor')
+        self.assertEqual(ic.screen(self.cand(closes_total=59), day).reason, 'history')
+        self.assertEqual(ic.screen(self.cand(closes_window=19), day).reason, 'continuity')
+        self.assertEqual(ic.screen(self.cand(shares=None), day).reason, 'no share count')
+        self.assertEqual(ic.screen(self.cand(price=None), day).reason, 'no close')
+        self.assertEqual(ic.screen(self.cand(price=Decimal('5'), shares=2_000_000_000), day).reason,
+                         'share count sanity')
+
+    def test_incumbent_buffer(self):
+        day = date(2026, 10, 9)
+        c = self.cand(shares=4_000_000_000, price=Decimal('0.15'), incumbent=True)  # C$600M
+        self.assertTrue(ic.screen(c, day).eligible)
+        c = self.cand(shares=4_000_000_000, price=Decimal('0.15'))
+        self.assertEqual(ic.screen(c, day).reason, 'cap above ceiling')
+        self.assertTrue(ic.screen(self.cand(closes_window=12, incumbent=True), day).eligible)
+
+    def test_liquidity_from_2027(self):
+        self.assertTrue(ic.screen(self.cand(liquidity=None), date(2026, 12, 11)).eligible)
+        self.assertEqual(ic.screen(self.cand(liquidity=None), date(2027, 3, 12)).reason, 'liquidity')
+        self.assertTrue(ic.screen(self.cand(liquidity=Decimal(12000)), date(2027, 3, 12)).eligible)
+        self.assertTrue(ic.screen(self.cand(liquidity=Decimal(6000), incumbent=True), date(2027, 3, 12)).eligible)
+
+
+BASE = date(2026, 3, 2)
+
+
+class DailyChainTests(TestCase):
+    """Six companies: five gold, one copper. Caps at the base: A 50M, B 20M,
+    C 6M, D 30M, E 25M, F 40M = 171M. The master is uncapped (6 x 10% < 1),
+    gold is equal-weighted (5 members under 15), copper is too small."""
+
+    @classmethod
+    def setUpTestData(cls):
+        spec = [('A', 'gold', '1.00', 50_000_000), ('B', 'gold', '0.50', 40_000_000),
+                ('C', 'gold', '0.12', 50_000_000), ('D', 'gold', '0.60', 50_000_000),
+                ('E', 'gold', '0.25', 100_000_000), ('F', 'copper', '0.80', 50_000_000)]
+        cls.companies = {}
+        days = ic.last_trading_days(BASE, 70)
+        for ticker, commodity, price, shares in spec:
+            c = Company.objects.create(name=f'{ticker} Corp', status='public', exchange='tsxv',
+                                       ticker_symbol=ticker, shares_outstanding=shares, is_active=True)
+            Project.objects.create(company=c, name=f'{ticker} project', project_stage='early_exploration',
+                                   primary_commodity=commodity, country='Canada')
+            for d in days:
+                StockPrice.objects.create(company=c, date=d, close_price=Decimal(price), volume=10000)
+            # A holiday-stamped copy at a wild price: must be ignored.
+            StockPrice.objects.create(company=c, date=date(2026, 2, 16), close_price=Decimal('9.99'))
+            cls.companies[ticker] = c
+
+    def close(self, ticker, day, price):
+        StockPrice.objects.update_or_create(company=self.companies[ticker], date=day,
+                                            defaults={'close_price': Decimal(price), 'volume': 10000})
+
+    def test_base_day_two_deletion_and_hold(self):
+        proposals = ic.set_base(BASE)
+        self.assertEqual(len(proposals['jmi'].members), 6)
+        self.assertEqual(len(proposals['jmi-gold'].members), 5)
+        self.assertEqual(proposals['jmi-gold'].weighting, 'equal')
+        self.assertTrue(proposals['jmi-copper'].too_small)
+        master = IndexValue.objects.get(index__code='jmi', date=BASE)
+        self.assertEqual(master.level, Decimal('1000'))
+        self.assertEqual(master.divisor, Decimal('171000'))
+        self.assertEqual(master.constituents, 6)
+        self.assertEqual(master.fresh_weight, Decimal('1'))
+        self.assertFalse(IndexValue.objects.filter(index__code='jmi-copper').exists())
+        a_row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['A'])
+        self.assertAlmostEqual(float(a_row.weight), 50 / 171, places=5)
+        gold_rows = IndexConstituent.objects.filter(index__code='jmi-gold')
+        for r in gold_rows:
+            self.assertAlmostEqual(float(r.weight), 0.2, places=5)
+
+        # Day 2: A +10%, everyone else flat. 176/171 x 1000.
+        d2 = ic.next_trading_day(BASE)
+        for t, p in [('A', '1.10'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d2, p)
+        values = ic.run_day(d2)
+        v2 = values['jmi']
+        self.assertEqual(v2.status, 'published')
+        self.assertAlmostEqual(float(v2.level), 1000 * 176 / 171, places=3)
+        self.assertAlmostEqual(float(v2.day_return), 5 / 171, places=6)
+        self.assertEqual(v2.divisor, v2.divisor_after)
+        gold2 = values['jmi-gold']
+        self.assertAlmostEqual(float(gold2.level), 1000 * (1 + 0.1 / 5), places=3)
+
+        # Day 3: B is deactivated before the close; the removal happens after
+        # the day's calculation and rescales the divisor. C jumps 80% with no
+        # split evidence and is held at its previous close.
+        d3 = ic.next_trading_day(d2)
+        for t, p in [('A', '1.10'), ('B', '0.50'), ('C', '0.216'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d3, p)
+        b = self.companies['B']
+        b.is_active = False
+        b.save(update_fields=['is_active'])
+        values = ic.run_day(d3)
+        v3 = values['jmi']
+        self.assertEqual(len(v3.held_names), 1)
+        self.assertEqual(v3.held_names[0]['name'], 'C Corp')
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)   # held at previous close
+        self.assertEqual(v3.carried, 1)
+        self.assertEqual(v3.status, 'published')
+        self.assertNotEqual(v3.divisor, v3.divisor_after)
+        ev = IndexEvent.objects.get(index__code='jmi', date=d3, kind='deletion')
+        self.assertEqual(ev.detail['removed'][0]['name'], 'B Corp')
+        row = IndexConstituent.objects.get(index__code='jmi', company=b)
+        self.assertEqual(row.exit_reason, 'deactivated')
+        self.assertEqual(row.effective_to, ic.next_trading_day(d3))
+
+        # Day 4: flat prices (C now really at 0.216 for a second day, so it
+        # flows). The level moves only by C's rise; B's removal cost nothing.
+        d4 = ic.next_trading_day(d3)
+        for t, p in [('A', '1.10'), ('C', '0.216'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d4, p)
+        v4 = ic.run_day(d4)['jmi']
+        self.assertEqual(v4.constituents, 5)
+        # MV without B at day-3 close: 55+6+30+25+40 = 156M; with C at 0.216: 160.8M.
+        self.assertAlmostEqual(float(v4.level), float(v3.level) * 160.8 / 156, places=3)
+        self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi', date=d4).index), [])
+
+    def test_coverage_hold(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        self.close('C', d2, '0.12')   # only C (3.5% of weight) has a fresh close
+        v = ic.calculate_day(IndexValue.objects.get(index__code='jmi').index, d2)
+        self.assertEqual(v.status, 'carried')
+        self.assertEqual(v.carried, 5)
+        self.assertEqual(v.level, Decimal('1000'))
+        self.assertTrue(IndexEvent.objects.filter(index__code='jmi', date=d2, kind='hold').exists())
+        # A published day is not recomputed without force; a carried one is.
+        self.close('A', d2, '1.00')
+        self.close('B', d2, '0.50')
+        self.close('D', d2, '0.60')
+        self.close('E', d2, '0.25')
+        self.close('F', d2, '0.80')
+        v = ic.calculate_day(v.index, d2)
+        self.assertEqual(v.status, 'published')
+
+    def test_reconstitution_drops_shrunken_name_and_rescales(self):
+        ic.set_base(BASE)
+        ref, eff = date(2026, 3, 13), date(2026, 3, 20)
+        flat = [('A', '1.00'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        # B slides 30% a day to C$0.02 by the reference date: under the
+        # C$3M incumbent floor, with no single day over the 50% hold.
+        b_price = Decimal('0.50')
+        for d in ic.trading_days(ic.next_trading_day(BASE), eff):
+            if d <= ref:
+                b_price = (b_price * Decimal('0.7')).quantize(Decimal('0.0001'))
+            self.close('B', d, str(b_price))
+            for t, p in flat:
+                self.close(t, d, p)
+        for d in ic.trading_days(ic.next_trading_day(BASE), eff):
+            ic.run_day(d)
+        ev = IndexEvent.objects.get(index__code='jmi', date=eff, kind='reconstitution')
+        self.assertEqual([x['name'] for x in ev.detail['drops']], ['B Corp'])
+        self.assertEqual(ev.detail['drops'][0]['reason'], 'cap below floor')
+        v = IndexValue.objects.get(index__code='jmi', date=eff)
+        self.assertNotEqual(v.divisor, v.divisor_after)
+        nxt = ic.next_trading_day(eff)
+        self.assertEqual(ic.basket_on(v.index, nxt).count(), 5)
+        self.assertFalse(ic.basket_on(v.index, nxt).filter(company=self.companies['B']).exists())
+        # Gold is left with four members, under min_members: no basket, and
+        # the event says so.
+        gold = IndexValue.objects.get(index__code='jmi-gold', date=eff).index
+        self.assertEqual(ic.basket_on(gold, nxt).count(), 0)
+        gold_ev = IndexEvent.objects.get(index=gold, date=eff, kind='reconstitution')
+        self.assertTrue(gold_ev.detail['too_small'])
+        # Continuity: flat prices the next day give the same level.
+        for t, p in flat:
+            self.close(t, nxt, p)
+        v_next = ic.run_day(nxt)['jmi']
+        self.assertAlmostEqual(float(v_next.level), float(v.level), places=3)
+        self.assertEqual(ic.verify(v.index), [])

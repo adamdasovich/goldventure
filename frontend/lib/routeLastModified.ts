@@ -29,6 +29,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/companies": "2026-08-09",
   "/glossary": "2026-08-04",
   "/metals": "2026-08-04",
+  "/indexes": "2026-10-12",
   "/insiders": "2026-09-24",
   "/investor-tools/insider-placements": "2026-09-24",
   "/insiders/people": "2026-09-24",

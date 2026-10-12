@@ -15,6 +15,7 @@ import { FreeAccountCTA } from "@/components/FreeAccountCTA";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import MetalsTicker from "@/components/MetalsTicker";
+import IndexStrip from "@/components/indexes/IndexStrip";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import type { PlatformStats } from "@/lib/platformStats";
@@ -71,6 +72,9 @@ export default function HomeClient({
       <div className="bg-slate-900/80 border-b border-slate-700/30 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto py-2">
           <MetalsTicker />
+          <div className="mt-1.5 border-t border-slate-800/60 pt-1.5">
+            <IndexStrip />
+          </div>
         </div>
       </div>
 

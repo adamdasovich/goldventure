@@ -1,0 +1,1034 @@
+"""
+JMI index calculation: eligibility, commodity assignment, cap factors, the
+divisor chain and the daily level. Functions over rows already in
+PostgreSQL; nothing here reaches the network or Claude.
+
+The rules (the "Junior Mining Index Proposal" doc of 2026-10-12 is the
+reference; the user-facing text is on /indexes):
+
+  universe    public, active, TSX / TSX-V / CSE, ticker set
+  size        C$5M to C$500M at entry, C$3M to C$625M to stay
+              (last close x shares outstanding, in the listing currency, CAD)
+  price       >= C$0.05 at entry, >= C$0.03 to stay
+  history     >= 60 closes in the feed, and a close on >= 20 of the last 30
+              trading days (10 to stay)
+  liquidity   median daily value traded over 63 trading days >= C$10,000
+              (C$5,000 to stay), applied from 2027-01-01 when the feed has
+              three months of volume
+  weighting   price x shares x cap factor over a divisor; 10% cap on the
+              master, 15% on a sub-index; a sub-index under 15 members is
+              equal-weighted, under 5 is not calculated
+  calendar    weekdays minus TSX_HOLIDAYS. The feed stamps rows with the
+              fetch date, so a holiday row exists and is a copy; it is
+              ignored here.
+  reviews     reference date = second Friday of Mar/Jun/Sep/Dec, effective
+              after the close of the third Friday (the S&P/TSX convention).
+              Nothing is added in between; a name leaves in between only
+              when it is deactivated, leaves the exchanges, or has no close
+              for 10 trading days (removed at the month-end close).
+  checks      a day publishes only when >= 90% of weight has a close dated
+              that day, no single name moved 50%+ without split evidence
+              (held at its previous close for the day otherwise), the index
+              moved under 8%, and the return reconciles to the weighted
+              constituent returns.
+
+Every divisor change is an IndexEvent with before and after values.
+"""
+
+import logging
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from decimal import Decimal
+from statistics import median
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+from django.db import transaction
+from django.db.models import Count, Q
+
+from .models import (
+    Company, IndexConstituent, IndexDefinition, IndexEvent, IndexValue, InsiderFiling,
+    ShareCountSnapshot, StockPrice,
+)
+from .models.indexes import ensure_definitions
+
+logger = logging.getLogger(__name__)
+
+EXCHANGES = ('tsx', 'tsxv', 'cse')
+CAP_MIN = Decimal('5000000')
+CAP_MAX = Decimal('500000000')
+CAP_MIN_INCUMBENT = Decimal('3000000')
+CAP_MAX_INCUMBENT = Decimal('625000000')
+PRICE_MIN = Decimal('0.05')
+PRICE_MIN_INCUMBENT = Decimal('0.03')
+MIN_HISTORY_CLOSES = 60
+CONTINUITY_WINDOW = 30
+CONTINUITY_MIN = 20
+CONTINUITY_MIN_INCUMBENT = 10
+LIQUIDITY_FROM = date(2027, 1, 1)
+LIQUIDITY_DAYS = 63
+LIQUIDITY_MIN = Decimal('10000')
+LIQUIDITY_MIN_INCUMBENT = Decimal('5000')
+STALE_REMOVE_DAYS = 10
+COVERAGE_MIN = Decimal('0.90')
+SINGLE_MOVE_MAX = Decimal('0.50')
+INDEX_MOVE_MAX = Decimal('0.08')
+RECONCILE_TOLERANCE = Decimal('0.000001')
+# A TSX-V or CSE name computing above this is a share-count error, not a
+# junior (Bunker Hill: 1.37B shares x C$3.54 on 2026-10-12).
+VENTURE_CAP_SANITY = Decimal('5000000000')
+# A share count that moved more than this against the last snapshot, with
+# no split-adjusted price row to explain it, is held for review.
+SHARE_CHANGE_MAX = Decimal('2')
+SPLIT_EVIDENCE_DAYS = 60
+
+# TSX trading holidays. 2027 follows the exchange's published pattern and
+# should be checked against the TMX calendar when it is posted.
+TSX_HOLIDAYS = {
+    date(2026, 1, 1), date(2026, 2, 16), date(2026, 4, 3), date(2026, 5, 18),
+    date(2026, 7, 1), date(2026, 8, 3), date(2026, 9, 7), date(2026, 10, 12),
+    date(2026, 12, 25), date(2026, 12, 28),
+    date(2027, 1, 1), date(2027, 2, 15), date(2027, 3, 26), date(2027, 5, 24),
+    date(2027, 7, 1), date(2027, 8, 2), date(2027, 9, 6), date(2027, 10, 11),
+    date(2027, 12, 27), date(2027, 12, 28),
+}
+
+STAGE_RANK = {
+    'production': 11, 'development': 10, 'permitting': 9, 'fs': 8, 'pfs': 7,
+    'pea': 6, 'resource': 5, 'advanced_exploration': 4, 'early_exploration': 3,
+    'grassroots': 2, 'care_maintenance': 1, 'closed': 0,
+}
+
+_SPLIT_RE = re.compile(r'split-adj\s+([\d.]+):([\d.]+)')
+
+ONE = Decimal('1')
+ZERO = Decimal('0')
+
+
+# ---------------------------------------------------------------------------
+# Calendar
+# ---------------------------------------------------------------------------
+
+def is_trading_day(d: date) -> bool:
+    return d.weekday() < 5 and d not in TSX_HOLIDAYS
+
+
+def next_trading_day(d: date) -> date:
+    d += timedelta(days=1)
+    while not is_trading_day(d):
+        d += timedelta(days=1)
+    return d
+
+
+def prev_trading_day(d: date) -> date:
+    d -= timedelta(days=1)
+    while not is_trading_day(d):
+        d -= timedelta(days=1)
+    return d
+
+
+def trading_days(start: date, end: date) -> List[date]:
+    """Inclusive."""
+    out = []
+    d = start
+    while d <= end:
+        if is_trading_day(d):
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def last_trading_days(end: date, n: int) -> List[date]:
+    """The n trading days ending at `end` (included when it is one)."""
+    out = []
+    d = end if is_trading_day(end) else prev_trading_day(end)
+    while len(out) < n:
+        out.append(d)
+        d = prev_trading_day(d)
+    out.reverse()
+    return out
+
+
+def trading_days_since(earlier: date, later: date) -> int:
+    """Trading days after `earlier` up to and including `later`."""
+    if later <= earlier:
+        return 0
+    return len(trading_days(earlier + timedelta(days=1), later))
+
+
+def is_month_end_trading_day(d: date) -> bool:
+    return is_trading_day(d) and next_trading_day(d).month != d.month
+
+
+def nth_friday(year: int, month: int, n: int) -> date:
+    first = date(year, month, 1)
+    offset = (4 - first.weekday()) % 7
+    return first + timedelta(days=offset + 7 * (n - 1))
+
+
+def review_dates(start: date, end: date) -> List[Tuple[date, date]]:
+    """(reference, effective) pairs with the effective date in [start, end]:
+    the second and third Fridays of March, June, September and December."""
+    out = []
+    for year in range(start.year, end.year + 1):
+        for month in (3, 6, 9, 12):
+            eff = nth_friday(year, month, 3)
+            if start <= eff <= end:
+                out.append((nth_friday(year, month, 2), eff))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Commodity
+# ---------------------------------------------------------------------------
+
+def assign_commodity(company, projects) -> Tuple[str, str]:
+    """(commodity, how). The order is the rule: the admin override, the
+    flagship project, the majority of projects, the tied commodity with
+    the most advanced project, else '' (how = 'none' or 'tie')."""
+    override = getattr(company, 'index_commodity', '') or ''
+    if override:
+        return override, 'override'
+    projects = list(projects)
+    flagship = [p for p in projects if p.is_flagship and p.primary_commodity]
+    if flagship:
+        return flagship[0].primary_commodity, 'flagship'
+    coms = [p.primary_commodity for p in projects if p.primary_commodity]
+    if not coms:
+        return '', 'none'
+    counts = Counter(coms)
+    top, n = counts.most_common(1)[0]
+    if n * 2 > len(coms):
+        return top, 'majority'
+    tied = [k for k, v in counts.items() if v == n]
+
+    def best_stage(k):
+        return max(STAGE_RANK.get(p.project_stage, 0) for p in projects if p.primary_commodity == k)
+
+    ranked = sorted(tied, key=best_stage, reverse=True)
+    if len(ranked) > 1 and best_stage(ranked[0]) == best_stage(ranked[1]):
+        return '', 'tie'
+    return ranked[0], 'stage'
+
+
+# ---------------------------------------------------------------------------
+# Candidates and the screen
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Candidate:
+    company_id: int
+    name: str
+    ticker: str
+    exchange: str
+    price: Optional[Decimal] = None
+    price_date: Optional[date] = None
+    shares: Optional[int] = None
+    shares_source: str = ''
+    closes_total: int = 0
+    closes_window: int = 0
+    liquidity: Optional[Decimal] = None
+    commodity: str = ''
+    commodity_how: str = ''
+    incumbent: bool = False
+    eligible: bool = False
+    reason: str = ''
+    flags: List[str] = field(default_factory=list)
+
+    @property
+    def cap(self) -> Optional[Decimal]:
+        if self.price is None or not self.shares:
+            return None
+        return Decimal(self.price) * Decimal(self.shares)
+
+
+def universe_queryset():
+    return (
+        Company.objects
+        .filter(is_deleted=False, is_active=True, status='public', exchange__in=EXCHANGES)
+        .exclude(ticker_symbol='')
+        .prefetch_related('projects')
+    )
+
+
+def closes_as_of(company_ids: Iterable[int], day: date) -> Dict[int, Tuple[Decimal, date, str]]:
+    """Latest close on or before `day` per company: {id: (price, date, source)}.
+    Holiday-dated rows are copies the feed wrote and are skipped."""
+    rows = (
+        StockPrice.objects
+        .filter(company_id__in=list(company_ids), date__lte=day, close_price__gt=0)
+        .exclude(date__in=TSX_HOLIDAYS)
+        .order_by('company_id', '-date')
+        .distinct('company_id')
+        .values_list('company_id', 'close_price', 'date', 'source')
+    )
+    return {cid: (price, d, src) for cid, price, d, src in rows}
+
+
+def shares_as_of(companies, day: date) -> Dict[int, Tuple[int, str]]:
+    """Company.shares_outstanding as it stands is the only real count; a
+    snapshot on or before `day` is the fallback for a company whose field
+    was cleared. (The back-history therefore carries today's counts, which
+    the methodology page says.)"""
+    out = {}
+    missing = []
+    for c in companies:
+        if c.shares_outstanding:
+            out[c.id] = (c.shares_outstanding, 'company')
+        else:
+            missing.append(c.id)
+    if missing:
+        snaps = (
+            ShareCountSnapshot.objects
+            .filter(company_id__in=missing, date__lte=day)
+            .order_by('company_id', '-date')
+            .distinct('company_id')
+            .values_list('company_id', 'shares', 'date')
+        )
+        for cid, shares, d in snaps:
+            out[cid] = (shares, f'snapshot {d.isoformat()}')
+    return out
+
+
+def _previous_snapshots(ids, day: date) -> Dict[int, Tuple[int, date]]:
+    rows = (
+        ShareCountSnapshot.objects
+        .filter(company_id__in=ids, date__lt=day)
+        .order_by('company_id', '-date')
+        .distinct('company_id')
+        .values_list('company_id', 'shares', 'date')
+    )
+    return {cid: (shares, d) for cid, shares, d in rows}
+
+
+def liquidity_as_of(ids, day: date) -> Dict[int, Decimal]:
+    window = last_trading_days(day, LIQUIDITY_DAYS)
+    per: Dict[int, List[Decimal]] = {}
+    rows = (
+        StockPrice.objects
+        .filter(company_id__in=ids, date__in=window, volume__gt=0)
+        .values_list('company_id', 'close_price', 'volume')
+    )
+    for cid, close, vol in rows:
+        per.setdefault(cid, []).append(Decimal(close) * Decimal(vol))
+    return {cid: Decimal(median(v)) for cid, v in per.items()}
+
+
+def build_candidates(as_of: date, incumbent_ids: Iterable[int] = ()) -> List[Candidate]:
+    incumbent_ids = set(incumbent_ids)
+    companies = list(universe_queryset())
+    ids = [c.id for c in companies]
+    closes = closes_as_of(ids, as_of)
+    shares = shares_as_of(companies, as_of)
+    prev_snaps = _previous_snapshots(ids, as_of)
+    totals = dict(
+        StockPrice.objects.filter(company_id__in=ids, date__lte=as_of)
+        .exclude(date__in=TSX_HOLIDAYS)
+        .values('company_id').annotate(n=Count('id')).values_list('company_id', 'n')
+    )
+    window = last_trading_days(as_of, CONTINUITY_WINDOW)
+    in_window = dict(
+        StockPrice.objects.filter(company_id__in=ids, date__in=window)
+        .values('company_id').annotate(n=Count('id')).values_list('company_id', 'n')
+    )
+    liq = liquidity_as_of(ids, as_of) if as_of >= LIQUIDITY_FROM else {}
+    split_since: Set[int] = set()
+    if prev_snaps:
+        earliest = min(d for _, d in prev_snaps.values())
+        split_since = set(
+            StockPrice.objects.filter(company_id__in=list(prev_snaps), date__gte=earliest,
+                                      source__contains='split-adj')
+            .values_list('company_id', flat=True).distinct()
+        )
+
+    out = []
+    for c in companies:
+        cand = Candidate(company_id=c.id, name=c.name, ticker=c.ticker_symbol, exchange=c.exchange,
+                         incumbent=c.id in incumbent_ids)
+        if c.id in closes:
+            cand.price, cand.price_date, _ = closes[c.id]
+        if c.id in shares:
+            cand.shares, cand.shares_source = shares[c.id]
+        cand.closes_total = totals.get(c.id, 0)
+        cand.closes_window = in_window.get(c.id, 0)
+        cand.liquidity = liq.get(c.id)
+        cand.commodity, cand.commodity_how = assign_commodity(c, c.projects.all())
+        prev = prev_snaps.get(c.id)
+        if prev and cand.shares and prev[0]:
+            ratio = Decimal(cand.shares) / Decimal(prev[0])
+            if (ratio > SHARE_CHANGE_MAX or ratio < ONE / SHARE_CHANGE_MAX) and c.id not in split_since:
+                cand.flags.append(
+                    f"share count {ratio:.2f}x the {prev[1].isoformat()} snapshot with no split-adjusted price row")
+        out.append(cand)
+    return out
+
+
+def screen(c: Candidate, as_of: date) -> Candidate:
+    """Sets eligible / reason on the candidate and returns it."""
+    inc = c.incumbent
+
+    def fail(reason):
+        c.eligible = False
+        c.reason = reason
+        return c
+
+    if c.price is None:
+        return fail('no close')
+    if not c.shares:
+        return fail('no share count')
+    cap = c.cap
+    if c.exchange != 'tsx' and cap > VENTURE_CAP_SANITY:
+        c.flags.append(f"computes to C${cap / Decimal(1e9):.1f}B on {c.exchange}")
+        return fail('share count sanity')
+    if c.flags:
+        return fail('share count sanity')
+    lo = CAP_MIN_INCUMBENT if inc else CAP_MIN
+    hi = CAP_MAX_INCUMBENT if inc else CAP_MAX
+    if cap < lo:
+        return fail('cap below floor')
+    if cap > hi:
+        return fail('cap above ceiling')
+    if c.price < (PRICE_MIN_INCUMBENT if inc else PRICE_MIN):
+        return fail('price below floor')
+    if c.closes_total < MIN_HISTORY_CLOSES:
+        return fail('history')
+    if c.closes_window < (CONTINUITY_MIN_INCUMBENT if inc else CONTINUITY_MIN):
+        return fail('continuity')
+    if as_of >= LIQUIDITY_FROM:
+        need = LIQUIDITY_MIN_INCUMBENT if inc else LIQUIDITY_MIN
+        if c.liquidity is None or c.liquidity < need:
+            return fail('liquidity')
+    c.eligible = True
+    c.reason = ''
+    return c
+
+
+# ---------------------------------------------------------------------------
+# Weights
+# ---------------------------------------------------------------------------
+
+def cap_factors(mvs: Dict[int, Decimal], cap: Decimal) -> Dict[int, Decimal]:
+    """Cap factors so that no name weighs more than `cap`. Capped names sit
+    exactly at the cap; the excess goes to the others in proportion to
+    their market value. An infeasible cap (cap x N < 1) leaves everyone
+    uncapped."""
+    f = {k: ONE for k in mvs}
+    n = len(mvs)
+    if n == 0 or cap <= 0 or cap * n < ONE:
+        return f
+    capped: Set[int] = set()
+    for _ in range(n + 1):
+        free = [k for k in mvs if k not in capped]
+        if not free:
+            return {k: ONE for k in mvs}
+        free_total = sum(mvs[k] for k in free)
+        if free_total <= 0:
+            return {k: ONE for k in mvs}
+        total = free_total / (ONE - cap * len(capped))
+        over = [k for k in free if mvs[k] / total > cap]
+        if not over:
+            for k in capped:
+                f[k] = cap * total / mvs[k]
+            for k in free:
+                f[k] = ONE
+            return f
+        capped.update(over)
+    return {k: ONE for k in mvs}
+
+
+def equal_factors(mvs: Dict[int, Decimal]) -> Dict[int, Decimal]:
+    n = len(mvs)
+    if n == 0:
+        return {}
+    total = sum(mvs.values())
+    return {k: (total / n) / v if v else ONE for k, v in mvs.items()}
+
+
+def weighting_for(index: IndexDefinition, n_members: int) -> str:
+    if index.is_master:
+        return 'cap'
+    return 'equal' if n_members < index.equal_weight_below else 'cap'
+
+
+# ---------------------------------------------------------------------------
+# Baskets and market value
+# ---------------------------------------------------------------------------
+
+def basket_on(index: IndexDefinition, day: date):
+    return (
+        IndexConstituent.objects
+        .filter(index=index, effective_from__lte=day)
+        .filter(Q(effective_to__isnull=True) | Q(effective_to__gt=day))
+        .select_related('company')
+    )
+
+
+def market_value(rows, closes: Dict[int, Tuple[Decimal, date, str]],
+                 prices: Optional[Dict[int, Decimal]] = None) -> Decimal:
+    total = ZERO
+    for r in rows:
+        p = (prices or {}).get(r.company_id)
+        if p is None:
+            p = closes.get(r.company_id, (None,))[0]
+        if p is None:
+            continue
+        total += Decimal(p) * Decimal(r.shares) * Decimal(r.cap_factor)
+    return total
+
+
+def _q6(v: Decimal) -> Decimal:
+    return v.quantize(Decimal('0.000001'))
+
+
+def _q10(v: Decimal) -> Decimal:
+    return v.quantize(Decimal('0.0000000001'))
+
+
+# ---------------------------------------------------------------------------
+# Reconstitution
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Proposal:
+    index: IndexDefinition
+    reference_date: date
+    members: List[dict]
+    adds: List[dict]
+    drops: List[dict]
+    flags: List[dict]
+    commodity_changes: List[dict]
+    weighting: str
+    too_small: bool
+
+    def summary(self) -> dict:
+        return {
+            'index': self.index.code,
+            'reference_date': self.reference_date.isoformat(),
+            'members': len(self.members),
+            'weighting': self.weighting,
+            'too_small': self.too_small,
+            'adds': [{'company_id': a['company_id'], 'name': a['name'], 'ticker': a['ticker'],
+                      'weight': float(a['weight'])} for a in self.adds],
+            'drops': self.drops,
+            'flags': self.flags,
+            'commodity_changes': self.commodity_changes,
+        }
+
+
+def incumbents_by_index(day: date, defs=None) -> Dict[str, Set[int]]:
+    defs = defs or ensure_definitions()
+    return {d.code: set(basket_on(d, day).values_list('company_id', flat=True)) for d in defs}
+
+
+def propose(reference_date: date, incumbents: Optional[Dict[str, Set[int]]] = None,
+            defs=None) -> Dict[str, Proposal]:
+    defs = defs or ensure_definitions()
+    master = next(d for d in defs if d.is_master)
+    incumbents = incumbents if incumbents is not None else incumbents_by_index(reference_date, defs)
+    cands = build_candidates(reference_date, incumbents.get(master.code, set()))
+    for c in cands:
+        screen(c, reference_date)
+    by_id = {c.company_id: c for c in cands}
+    eligible = [c for c in cands if c.eligible]
+    prev_commodity = dict(basket_on(master, reference_date).values_list('company_id', 'commodity'))
+
+    out = {}
+    for idx in defs:
+        members_c = eligible if idx.is_master else [c for c in eligible if c.commodity == idx.commodity]
+        too_small = len(members_c) < idx.min_members
+        weighting = weighting_for(idx, len(members_c))
+        mvs = {c.company_id: c.cap for c in members_c}
+        if too_small:
+            factors = {}
+        elif weighting == 'equal':
+            factors = equal_factors(mvs)
+        else:
+            factors = cap_factors(mvs, Decimal(idx.cap_weight))
+        total = sum(mvs[k] * factors[k] for k in factors) if factors else ZERO
+        members = []
+        for c in members_c:
+            f = factors.get(c.company_id, ONE)
+            members.append({
+                'company_id': c.company_id, 'name': c.name, 'ticker': c.ticker, 'exchange': c.exchange,
+                'commodity': c.commodity, 'commodity_how': c.commodity_how,
+                'shares': c.shares, 'shares_source': c.shares_source,
+                'price': c.price, 'cap': c.cap, 'factor': f,
+                'weight': (c.cap * f / total) if total else ZERO,
+            })
+        members.sort(key=lambda m: m['weight'], reverse=True)
+        inc = incumbents.get(idx.code, set())
+        member_ids = {m['company_id'] for m in members}
+        adds = [m for m in members if m['company_id'] not in inc]
+        drops = []
+        for cid in sorted(inc - member_ids):
+            c = by_id.get(cid)
+            if c is None:
+                reason = 'left the universe'
+            elif not c.eligible:
+                reason = c.reason
+            else:
+                reason = f"commodity now {c.commodity or 'unassigned'}"
+            name = c.name if c else str(cid)
+            drops.append({'company_id': cid, 'name': name, 'reason': reason})
+        flags = []
+        if idx.is_master:
+            for c in cands:
+                for fl in c.flags:
+                    flags.append({'company_id': c.company_id, 'name': c.name, 'flag': fl})
+            for c in eligible:
+                if not c.commodity:
+                    flags.append({'company_id': c.company_id, 'name': c.name,
+                                  'flag': f'no sub-index: commodity {c.commodity_how}'})
+        changes = []
+        if idx.is_master:
+            for c in eligible:
+                before = prev_commodity.get(c.company_id)
+                if before is not None and before != c.commodity:
+                    changes.append({'company_id': c.company_id, 'name': c.name,
+                                    'from': before, 'to': c.commodity, 'how': c.commodity_how})
+        out[idx.code] = Proposal(idx, reference_date, members, adds, drops, flags, changes,
+                                 weighting, too_small)
+    return out
+
+
+def _snapshot_shares(members: List[dict], reference_date: date, source: str):
+    for m in members:
+        ShareCountSnapshot.objects.get_or_create(
+            company_id=m['company_id'], date=reference_date,
+            defaults={'shares': m['shares'], 'source': source},
+        )
+
+
+def _rescale(index: IndexDefinition, day: date, old_rows, new_rows, kind: str, detail: dict):
+    """Rescale the divisor in force after `day`'s close so the level is
+    unchanged by the basket change. Needs the day's IndexValue."""
+    value = IndexValue.objects.filter(index=index, date=day).first()
+    if value is None:
+        raise ValueError(f"{index.code}: no value on {day} to rescale from")
+    ids = {r.company_id for r in old_rows} | {r.company_id for r in new_rows}
+    closes = closes_as_of(ids, day)
+    # A name the day's check held at its previous close is priced that way
+    # here too, so continuity is against the level that was published.
+    held = {h['company_id']: Decimal(str(h['previous'])) for h in (value.held_names or [])}
+    mv_old = market_value(old_rows, closes, prices=held)
+    mv_new = market_value(new_rows, closes, prices=held)
+    d_old = Decimal(value.divisor_after)
+    if mv_old > 0 and mv_new > 0:
+        d_new = _q10(d_old * mv_new / mv_old)
+        before = mv_old / d_old
+        after = mv_new / d_new
+        if abs(after - before) > Decimal('0.000001') * max(before, ONE):
+            raise ValueError(f"{index.code} {day}: continuity broken {before} -> {after}")
+    elif mv_new > 0:
+        # The index had no basket (too small); restart at the last level.
+        d_new = _q10(mv_new / Decimal(value.level))
+    else:
+        d_new = d_old
+    value.divisor_after = d_new
+    value.save(update_fields=['divisor_after', 'updated_at'])
+    IndexEvent.objects.create(index=index, date=day, kind=kind, divisor_before=d_old,
+                              divisor_after=d_new, level=value.level, detail=detail)
+    return d_new
+
+
+def apply_reconstitution(proposals: Dict[str, Proposal], effective_date: date,
+                         snapshot_source: str = 'company') -> None:
+    """Close the current spells after `effective_date`, open the new ones
+    from the next trading day, snapshot share counts and rescale."""
+    start = next_trading_day(effective_date)
+    with transaction.atomic():
+        for code, p in proposals.items():
+            idx = p.index
+            old_rows = list(basket_on(idx, effective_date))
+            member_ids = {m['company_id'] for m in p.members} if not p.too_small else set()
+            for r in old_rows:
+                r.effective_to = start
+                if r.company_id not in member_ids:
+                    r.exit_reason = 'reconstitution'
+                r.save(update_fields=['effective_to', 'exit_reason'])
+            new_rows = []
+            if not p.too_small:
+                for m in p.members:
+                    new_rows.append(IndexConstituent(
+                        index=idx, company_id=m['company_id'], effective_from=start,
+                        shares=m['shares'], cap_factor=_q10(Decimal(m['factor'])),
+                        weight=_q6(Decimal(m['weight'])), commodity=m['commodity'],
+                        commodity_how=m['commodity_how'], entry_reason='reconstitution',
+                    ))
+                IndexConstituent.objects.bulk_create(new_rows)
+                _snapshot_shares(p.members, p.reference_date, snapshot_source)
+            detail = p.summary()
+            detail['effective_date'] = effective_date.isoformat()
+            has_value = IndexValue.objects.filter(index=idx, date=effective_date).exists()
+            if has_value and (old_rows or new_rows):
+                _rescale(idx, effective_date, old_rows, new_rows, 'reconstitution', detail)
+            elif new_rows and not has_value:
+                _start_index(idx, effective_date, new_rows, detail)
+            else:
+                IndexEvent.objects.create(index=idx, date=effective_date, kind='reconstitution',
+                                          detail=detail)
+
+
+def _start_index(index: IndexDefinition, day: date, rows, detail: dict) -> None:
+    """An index with no value chain yet (too small until this review)
+    anchors on `day` at its last level, or the base value."""
+    last = IndexValue.objects.filter(index=index, date__lt=day).order_by('-date').first()
+    level = Decimal(last.level) if last else Decimal(index.base_value)
+    closes = closes_as_of([r.company_id for r in rows], day)
+    mv = market_value(rows, closes)
+    if mv <= 0:
+        IndexEvent.objects.create(index=index, date=day, kind='reconstitution', detail=detail)
+        return
+    divisor = _q10(mv / level)
+    IndexValue.objects.create(
+        index=index, date=day, level=level, divisor=divisor, divisor_after=divisor,
+        constituents=len(rows), fresh_weight=ONE, carried=0, status='published',
+        note='index starts after this close',
+    )
+    IndexEvent.objects.create(index=index, date=day, kind='reconstitution', divisor_before=None,
+                              divisor_after=divisor, level=level, detail=detail)
+
+
+def set_base(base_date: Optional[date] = None, snapshot_source: str = 'reconstructed') -> Dict[str, Proposal]:
+    """Open the first spells on the base date and write the base values."""
+    defs = ensure_definitions()
+    base_date = base_date or defs[0].base_date
+    if not is_trading_day(base_date):
+        raise ValueError(f"{base_date} is not a trading day")
+    if IndexValue.objects.filter(index__in=defs).exists():
+        raise ValueError('index values exist; use index_backfill --reset to start over')
+    proposals = propose(base_date, {d.code: set() for d in defs}, defs)
+    with transaction.atomic():
+        for p in proposals.values():
+            idx = p.index
+            if p.too_small:
+                IndexEvent.objects.create(index=idx, date=base_date, kind='base',
+                                          detail={'too_small': True, 'members': len(p.members)})
+                continue
+            rows = [IndexConstituent(
+                index=idx, company_id=m['company_id'], effective_from=base_date,
+                shares=m['shares'], cap_factor=_q10(Decimal(m['factor'])),
+                weight=_q6(Decimal(m['weight'])), commodity=m['commodity'],
+                commodity_how=m['commodity_how'], entry_reason='base',
+            ) for m in p.members]
+            IndexConstituent.objects.bulk_create(rows)
+            _snapshot_shares(p.members, base_date, snapshot_source)
+            closes = closes_as_of([r.company_id for r in rows], base_date)
+            mv = market_value(rows, closes)
+            divisor = _q10(mv / Decimal(idx.base_value))
+            fresh = sum(Decimal(closes[r.company_id][0]) * r.shares * Decimal(r.cap_factor)
+                        for r in rows if closes.get(r.company_id, (None, None))[1] == base_date)
+            IndexValue.objects.create(
+                index=idx, date=base_date, level=Decimal(idx.base_value), divisor=divisor,
+                divisor_after=divisor, day_return=None, constituents=len(rows),
+                fresh_weight=(fresh / mv).quantize(Decimal('0.0001')) if mv else ZERO,
+                carried=sum(1 for r in rows if closes.get(r.company_id, (None, None))[1] != base_date),
+                status='published',
+            )
+            IndexEvent.objects.create(index=idx, date=base_date, kind='base', divisor_before=None,
+                                      divisor_after=divisor, level=Decimal(idx.base_value),
+                                      detail=p.summary())
+    return proposals
+
+
+# ---------------------------------------------------------------------------
+# Daily calculation
+# ---------------------------------------------------------------------------
+
+def split_evidence(company_id: int, day: date) -> bool:
+    since = day - timedelta(days=SPLIT_EVIDENCE_DAYS)
+    if InsiderFiling.objects.filter(company_id=company_id, tmx_type_code=31,
+                                    transaction_date__gte=since).exists():
+        return True
+    return StockPrice.objects.filter(company_id=company_id, date__gte=since, date__lt=day,
+                                     source__contains='split-adj').exists()
+
+
+def apply_split_adjustments(index: IndexDefinition, rows, prev_closes, day: date) -> List[dict]:
+    """When a constituent's previous close row carries the feed's
+    split-adjust marker ('split-adj A:B', A old shares per new), the share
+    count on the spell is restated by the same ratio. Market value is
+    unchanged, so the divisor is not."""
+    changed = []
+    for r in rows:
+        src = prev_closes.get(r.company_id, (None, None, ''))[2] or ''
+        m = _SPLIT_RE.search(src)
+        if not m:
+            continue
+        marker = m.group(0)
+        if r.split_marker == marker:
+            continue
+        a, b = Decimal(m.group(1)), Decimal(m.group(2))
+        if a <= 0 or b <= 0:
+            continue
+        before = r.shares
+        r.shares = int(round(float(Decimal(before) * b / a)))
+        r.split_marker = marker
+        r.save(update_fields=['shares', 'split_marker'])
+        detail = {'company_id': r.company_id, 'name': r.company.name, 'marker': marker,
+                  'shares_before': before, 'shares_after': r.shares}
+        IndexEvent.objects.create(index=index, date=day, kind='share_change', detail=detail)
+        changed.append(detail)
+    return changed
+
+
+def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Optional[IndexValue]:
+    """The level for `day`. Returns None when the day is not a trading day,
+    the index has no base yet, or its basket is empty. A published day is
+    left alone unless `force`."""
+    if not is_trading_day(day):
+        return None
+    prev = IndexValue.objects.filter(index=index, date__lt=day).order_by('-date').first()
+    if prev is None:
+        return None
+    existing = IndexValue.objects.filter(index=index, date=day).first()
+    if existing and existing.status == 'published' and not force:
+        return existing
+    rows = list(basket_on(index, day))
+    if not rows:
+        return None
+    ids = [r.company_id for r in rows]
+    closes = closes_as_of(ids, day)
+    prev_closes = closes_as_of(ids, prev.date)
+    apply_split_adjustments(index, rows, prev_closes, day)
+
+    divisor = Decimal(prev.divisor_after)
+    prev_used = {h['company_id']: Decimal(str(h['previous'])) for h in (prev.held_names or [])}
+    mv = ZERO
+    fresh_mv = ZERO
+    prev_mv = ZERO
+    recon = ZERO
+    carried = 0
+    held = []
+    priced = []
+    for r in rows:
+        p, pd, _ = closes.get(r.company_id, (None, None, ''))
+        if p is None:
+            continue
+        p = Decimal(p)
+        pp_actual = prev_closes.get(r.company_id, (None, None, ''))[0]
+        pp_actual = Decimal(pp_actual) if pp_actual else None
+        # The price the previous level used: the held price when the check
+        # held this name yesterday, else its close.
+        pp = prev_used.get(r.company_id, pp_actual)
+        price = p
+        fresh = pd == day
+        if (fresh and pp_actual and abs(p / pp_actual - ONE) >= SINGLE_MOVE_MAX
+                and not split_evidence(r.company_id, day)):
+            price = pp
+            fresh = False
+            held.append({'company_id': r.company_id, 'name': r.company.name,
+                         'close': float(p), 'previous': float(pp)})
+        v = price * Decimal(r.shares) * Decimal(r.cap_factor)
+        mv += v
+        if fresh:
+            fresh_mv += v
+        else:
+            carried += 1
+        if pp:
+            pv = pp * Decimal(r.shares) * Decimal(r.cap_factor)
+            prev_mv += pv
+            recon += pv * (price / pp - ONE)
+        priced.append(r)
+    if mv <= 0 or divisor <= 0:
+        return None
+    level = _q6(mv / divisor)
+    prev_level = Decimal(prev.level)
+    day_return = _q6(level / prev_level - ONE) if prev_level else None
+    fresh_weight = (fresh_mv / mv).quantize(Decimal('0.0001'))
+    status, note = 'published', ''
+    if fresh_weight < COVERAGE_MIN:
+        status, note = 'carried', f'coverage {float(fresh_weight) * 100:.1f}% of weight'
+    elif day_return is not None and abs(day_return) >= INDEX_MOVE_MAX:
+        status, note = 'held', f'index moved {float(day_return) * 100:.1f}%'
+    elif prev_mv > 0 and day_return is not None:
+        recon_return = recon / prev_mv
+        if abs(recon_return - day_return) > RECONCILE_TOLERANCE * 10:
+            status, note = 'held', f'reconciliation {float(recon_return):.6f} vs {float(day_return):.6f}'
+
+    divisor_after = divisor
+    if existing and existing.divisor_after != existing.divisor:
+        divisor_after = Decimal(existing.divisor_after)
+    value, _ = IndexValue.objects.update_or_create(
+        index=index, date=day,
+        defaults={
+            'level': level, 'divisor': divisor, 'divisor_after': divisor_after,
+            'day_return': day_return, 'constituents': len(priced), 'fresh_weight': fresh_weight,
+            'carried': carried, 'held_names': held, 'status': status, 'note': note,
+        },
+    )
+    if status != 'published' or held:
+        IndexEvent.objects.update_or_create(
+            index=index, date=day, kind='hold',
+            defaults={'level': level, 'detail': {'status': status, 'note': note, 'held': held}},
+        )
+    return value
+
+
+def apply_deletions(index: IndexDefinition, day: date) -> List[dict]:
+    """After `day`'s close: remove constituents that left the universe
+    (deactivated, deleted, off the three exchanges) and, at a month-end
+    close, names with no close for STALE_REMOVE_DAYS trading days."""
+    rows = list(basket_on(index, day))
+    if not rows:
+        return []
+    ids = [r.company_id for r in rows]
+    companies = Company.objects.in_bulk(ids)
+    closes = closes_as_of(ids, day)
+    month_end = is_month_end_trading_day(day)
+    removals = []
+    for r in rows:
+        c = companies.get(r.company_id)
+        reason = ''
+        if c is None or c.is_deleted or not c.is_active:
+            reason = 'deactivated'
+        elif c.status != 'public' or c.exchange not in EXCHANGES:
+            reason = 'delisted'
+        elif month_end:
+            pd = closes.get(r.company_id, (None, None, ''))[1]
+            if pd is None or trading_days_since(pd, day) >= STALE_REMOVE_DAYS:
+                reason = 'stale'
+        if reason:
+            removals.append((r, reason))
+    if not removals:
+        return []
+    start = next_trading_day(day)
+    removed_ids = {r.company_id for r, _ in removals}
+    with transaction.atomic():
+        for r, reason in removals:
+            r.effective_to = start
+            r.exit_reason = reason
+            r.save(update_fields=['effective_to', 'exit_reason'])
+        remaining = [r for r in rows if r.company_id not in removed_ids]
+        detail = {'removed': [{'company_id': r.company_id, 'name': r.company.name, 'reason': reason}
+                              for r, reason in removals]}
+        if IndexValue.objects.filter(index=index, date=day).exists():
+            _rescale(index, day, rows, remaining, 'deletion', detail)
+        else:
+            IndexEvent.objects.create(index=index, date=day, kind='deletion', detail=detail)
+    return detail['removed']
+
+
+def run_day(day: date, force: bool = False, defs=None) -> Dict[str, Optional[IndexValue]]:
+    """One trading day for every index: the level, then deletions after the
+    close, then a reconstitution if `day` is a third Friday of a review
+    month."""
+    defs = defs or ensure_definitions()
+    out = {}
+    if not is_trading_day(day):
+        return out
+    for idx in defs:
+        out[idx.code] = calculate_day(idx, day, force=force)
+        apply_deletions(idx, day)
+    review = [ref for ref, eff in review_dates(day, day) if eff == day]
+    if review and not IndexEvent.objects.filter(index__in=defs, date=day, kind='reconstitution').exists():
+        proposals = propose(review[0], incumbents_by_index(day, defs), defs)
+        apply_reconstitution(proposals, day)
+    # The post-close steps above may have rescaled divisor_after.
+    for v in out.values():
+        if v is not None:
+            v.refresh_from_db()
+    return out
+
+
+def backfill(start: Optional[date] = None, end: Optional[date] = None, log=None) -> None:
+    """Reconstruct the history from `start` (the base date) to `end`."""
+    log = log or (lambda s: None)
+    defs = ensure_definitions()
+    start = start or defs[0].base_date
+    end = end or date.today()
+    log(f"base on {start}")
+    proposals = set_base(start)
+    for code, p in proposals.items():
+        log(f"  {code}: {len(p.members)} members, {p.weighting}, too_small={p.too_small}")
+    day = next_trading_day(start)
+    while day <= end:
+        values = run_day(day, defs=defs)
+        master = values.get(defs[0].code)
+        if master is not None:
+            log(f"{day} {defs[0].code} {master.level} {master.status} fresh={master.fresh_weight} carried={master.carried}")
+        day = next_trading_day(day)
+
+
+def verify(index: IndexDefinition) -> List[dict]:
+    """Recompute every stored level from its basket and closes with the
+    stored divisor, and check the divisor chain. Returns the differences."""
+    problems = []
+    prev = None
+    for v in IndexValue.objects.filter(index=index).order_by('date'):
+        if prev is not None and v.divisor != prev.divisor_after:
+            problems.append({'date': v.date.isoformat(), 'problem': 'divisor chain',
+                             'stored': str(v.divisor), 'expected': str(prev.divisor_after)})
+        rows = list(basket_on(index, v.date))
+        closes = closes_as_of([r.company_id for r in rows], v.date)
+        held = {h['company_id']: Decimal(str(h['previous'])) for h in (v.held_names or [])}
+        mv = market_value(rows, closes, prices=held)
+        level = _q6(mv / Decimal(v.divisor)) if v.divisor else None
+        if level is not None and abs(level - Decimal(v.level)) > Decimal('0.01'):
+            problems.append({'date': v.date.isoformat(), 'problem': 'level',
+                             'stored': str(v.level), 'recomputed': str(level)})
+        prev = v
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Readers used by the API
+# ---------------------------------------------------------------------------
+
+def company_index(company_id: int, defs=None) -> Optional[IndexDefinition]:
+    """The sub-index a company belongs to today, else the master if it is a
+    member, else None."""
+    defs = defs or ensure_definitions()
+    today = date.today()
+    rows = {r.index_id: r for r in IndexConstituent.objects.filter(
+        company_id=company_id, effective_from__lte=today
+    ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=today))}
+    if not rows:
+        return None
+    for d in defs:
+        if not d.is_master and d.id in rows:
+            return d
+    for d in defs:
+        if d.is_master and d.id in rows:
+            return d
+    return None
+
+
+def level_on_or_before(index: IndexDefinition, day: date) -> Optional[IndexValue]:
+    return IndexValue.objects.filter(index=index, date__lte=day).order_by('-date').first()
+
+
+def benchmark(company, windows=((30, '1m'), (91, '3m'), (182, '6m')), defs=None) -> Optional[dict]:
+    """The company's price return against its index over each window and
+    since the base date. None when the company is in no index."""
+    defs = defs or ensure_definitions()
+    idx = company_index(company.id, defs)
+    if idx is None:
+        return None
+    latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
+    if latest is None:
+        return None
+    end = latest.date
+    closes_end = closes_as_of([company.id], end).get(company.id)
+    if not closes_end:
+        return None
+    out = {'index_code': idx.code, 'index_name': idx.name, 'as_of': end.isoformat(),
+           'small_sample': False, 'windows': []}
+    spans = [(end - timedelta(days=d), label) for d, label in windows] + [(idx.base_date, 'since base')]
+    for start, label in spans:
+        if start >= end:
+            continue
+        iv = level_on_or_before(idx, start)
+        cv = closes_as_of([company.id], start).get(company.id)
+        if iv is None or not cv or iv.date < idx.base_date:
+            continue
+        out['windows'].append({
+            'label': label, 'from': iv.date.isoformat(),
+            'company': float(Decimal(closes_end[0]) / Decimal(cv[0]) - ONE),
+            'index': float(Decimal(latest.level) / Decimal(iv.level) - ONE),
+        })
+    members = basket_on(idx, end).count()
+    out['small_sample'] = (not idx.is_master) and members < idx.equal_weight_below
+    out['members'] = members
+    return out

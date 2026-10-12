@@ -184,6 +184,14 @@ urlpatterns = [
     path('admin/core-shack/<int:feature_id>/image/', views.admin_core_shack_image, name='admin_core_shack_image'),
     path('admin/core-shack/projects/<int:company_id>/', views.admin_core_shack_projects, name='admin_core_shack_projects'),
 
+    # JMI market indexes (core/views/indexes.py)
+    path('indexes/', views.indexes_list, name='indexes_list'),
+    path('indexes/<slug:code>/history/', views.index_history, name='index_history'),
+    path('indexes/<slug:code>/constituents/', views.index_constituents, name='index_constituents'),
+    path('indexes/<slug:code>/events/', views.index_events, name='index_events'),
+    path('companies/<int:company_id>/benchmark/', views.company_benchmark, name='company_benchmark'),
+    path('admin/indexes/review/', views.admin_index_review, name='admin_index_review'),
+
     # News Articles endpoints
     path('news/articles/', views.news_articles_list, name='news_articles_list'),
     path('news/releases/', views.news_release_feed, name='news_release_feed'),

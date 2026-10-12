@@ -362,6 +362,57 @@ the platform's rows and the buyer cannot remove them. Promotional language
 
 ---
 
+## JMI Market Indexes (the Junior Mining Index and four sub-indexes)
+
+Five divisor-based, capped market-cap price indexes in CAD, built 2026-10-12
+from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
+`jmi-silver`, `jmi-copper`, `jmi-lithium`. Base 1,000 on 2026-03-02.
+
+- Rules and arithmetic: `core/index_calc.py` (module docstring is the
+  spec). Universe = public, active, TSX/TSX-V/CSE, ticker set. Entry: cap
+  C$5M-C$500M (price x shares), price >= C$0.05, 60 closes, a close on 20
+  of the last 30 trading days; incumbents keep to C$3M-C$625M, C$0.03, 10
+  of 30. Liquidity screen (median daily value >= C$10K over 63 days) is in
+  the code and switches on at reference dates >= 2027-01-01, when the feed
+  has three months of volume (stored since 2026-09-29 only). Cap 10%
+  master / 15% sub-index; a sub-index under 15 members is equal-weighted,
+  under 5 is not calculated. Commodity = `Company.index_commodity` override,
+  else flagship project, else majority of projects, else stage tie-break.
+- Models `core/models/indexes.py` (migration 0109): `IndexDefinition`,
+  `IndexConstituent` (membership spells with the share snapshot and cap
+  factor), `IndexValue` (level, divisor, `divisor_after`, coverage,
+  status published/carried/held), `IndexEvent` (every divisor change),
+  `ShareCountSnapshot`. Share counts come from `Company.shares_outstanding`
+  at each review (no history exists), so the back-history uses today's
+  counts and `live_from` on the definition marks where real data starts.
+- Calendar: weekdays minus `TSX_HOLIDAYS` in `index_calc.py`. The price
+  feed stamps rows with the fetch date, so holiday rows exist and are
+  ignored; 2027 holidays should be checked against the TMX calendar.
+- Daily: `fetch_stock_prices_task` dispatches
+  `tasks_indexes.calculate_indexes_task` (default queue) when the closes
+  are in; 6:00 PM ET `retry_held_indexes_task` re-fetches once if the day
+  is not published. Reviews: proposal on the second Friday of
+  Mar/Jun/Sep/Dec (`propose_reconstitution_task`), applied after the third
+  Friday's close (`apply_reconstitution_task`); nothing is added between.
+- Commands: `index_backfill [--reset]`, `index_calculate [--date] [--force]
+  [--status]`, `index_reconstitute [--reference-date] [--effective-date]
+  [--apply]` (dry run by default), `index_verify` (recompute, never writes).
+- API (`core/views/indexes.py`, cached 10 min): `indexes/`,
+  `indexes/<code>/history/` (`?days`, `?overlay=1` adds the metal),
+  `.../constituents/`, `.../events/`, `companies/<id>/benchmark/`;
+  superuser `admin/indexes/review/` (GET flags + unassigned, POST
+  `{company_id, index_commodity}`).
+- Frontend: `/indexes` (tiles, chart with metal overlay, methodology),
+  `/indexes/<code>` (members, changes), `components/indexes/*`
+  (hand-drawn SVG chart like `MetalChart`), `CompanyBenchmark` under the
+  profile's key facts, `IndexStrip` under the homepage ticker; both in the
+  sitemap. Tests: `core/tests_indexes.py`.
+- Go-live: migrate, `index_backfill`, review `index_reconstitute` flags
+  (share counts, unassigned commodities) in `/api/admin/indexes/review/`,
+  then set `live_from` and `is_published` on the definitions.
+
+---
+
 ## Ask Socrates (the research assistant)
 
 The Claude-backed chat is branded **Ask Socrates** everywhere (renamed from

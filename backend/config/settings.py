@@ -602,6 +602,12 @@ CELERY_TASK_ROUTES = {
     # waits on it, and on `interactive` its browser shared the 900M cgroup
     # with the onboarding's own news crawl.
     'core.tasks_management.scrape_company_management_task':    {'queue': 'scrape'},
+    # JMI indexes (core/tasks_indexes.py): a query batch over stored closes,
+    # no network, chained behind the price fetch.
+    'core.tasks_indexes.calculate_indexes_task':               {'queue': 'default'},
+    'core.tasks_indexes.retry_held_indexes_task':              {'queue': 'default'},
+    'core.tasks_indexes.propose_reconstitution_task':          {'queue': 'default'},
+    'core.tasks_indexes.apply_reconstitution_task':            {'queue': 'default'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from
@@ -663,6 +669,24 @@ CELERY_BEAT_SCHEDULE = {
     'fetch-stock-prices-daily': {
         'task': 'core.tasks.fetch_stock_prices_task',
         'schedule': crontab(hour=16, minute=30, day_of_week='mon-fri'),  # 4:30 PM ET, Mon-Fri
+    },
+
+    # JMI indexes (core/tasks_indexes.py). The daily calculation is not
+    # scheduled: fetch_stock_prices_task dispatches it when the closes are
+    # in. These three are the retry and the quarterly review.
+    'indexes-retry-held': {
+        'task': 'core.tasks_indexes.retry_held_indexes_task',
+        'schedule': crontab(hour=18, minute=0, day_of_week='mon-fri'),  # 6:00 PM ET, Mon-Fri
+    },
+    'indexes-propose-reconstitution': {
+        'task': 'core.tasks_indexes.propose_reconstitution_task',
+        # Second Friday of Mar/Jun/Sep/Dec after the close
+        'schedule': crontab(hour=18, minute=30, day_of_week=5, day_of_month='8-14', month_of_year='3,6,9,12'),
+    },
+    'indexes-apply-reconstitution': {
+        'task': 'core.tasks_indexes.apply_reconstitution_task',
+        # Third Friday of Mar/Jun/Sep/Dec after the close and the day's calculation
+        'schedule': crontab(hour=18, minute=45, day_of_week=5, day_of_month='15-21', month_of_year='3,6,9,12'),
     },
 
     # Fetch base / critical metals prices (copper from Yahoo Finance) after the
