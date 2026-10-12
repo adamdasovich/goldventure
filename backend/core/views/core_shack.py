@@ -198,8 +198,16 @@ def _stat_rows(keys, c, price, fin, ins, flagship, releases_90d) -> list:
     rows = []
     for k in keys:
         if k == 'market_cap':
-            rows.append({'key': k, 'label': 'Market cap', 'value': _money(c.market_cap_usd) or '—',
-                         'note': 'USD'})
+            # Price x shares in the listing currency, as the profile page
+            # shows it. The stored market_cap_usd is an FX conversion to USD
+            # (backfill_market_cap) and only the fallback.
+            close, shares = price.get('close'), c.shares_outstanding
+            if close is not None and shares:
+                rows.append({'key': k, 'label': 'Market cap', 'value': _money(close * shares),
+                             'note': f"{price.get('currency', 'CAD')}, price x shares"})
+            else:
+                rows.append({'key': k, 'label': 'Market cap', 'value': _money(c.market_cap_usd) or '—',
+                             'note': 'USD' if c.market_cap_usd else ''})
         elif k == 'price':
             v = price.get('close')
             chg = price.get('change_percent')
