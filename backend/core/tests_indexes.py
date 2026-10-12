@@ -30,7 +30,7 @@ class CalendarTests(SimpleTestCase):
         self.assertFalse(ic.is_month_end_trading_day(date(2026, 9, 29)))
         self.assertEqual(ic.trading_days_since(date(2026, 10, 2), date(2026, 10, 9)), 5)
         self.assertEqual(ic.history_required(date(2026, 10, 9)), 60)
-        self.assertEqual(ic.history_required(date(2026, 3, 2)), len(ic.trading_days(ic.FEED_START, date(2026, 3, 2))))
+        self.assertEqual(ic.history_required(date(2026, 3, 2)), int(len(ic.trading_days(ic.FEED_START, date(2026, 3, 2))) * 0.9))
         self.assertLess(ic.history_required(date(2026, 3, 2)), 60)
 
 

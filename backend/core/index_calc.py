@@ -167,8 +167,10 @@ def is_month_end_trading_day(d: date) -> bool:
 
 
 def history_required(as_of: date) -> int:
-    """MIN_HISTORY_CLOSES, or fewer while the feed is younger than that."""
-    return max(1, min(MIN_HISTORY_CLOSES, len(trading_days(FEED_START, as_of))))
+    """MIN_HISTORY_CLOSES, or fewer while the feed is younger than that: 90%
+    of the trading days the feed has had, so one missed fetch in the first
+    weeks does not keep a company out of the base basket."""
+    return max(1, min(MIN_HISTORY_CLOSES, int(len(trading_days(FEED_START, as_of)) * 0.9)))
 
 
 def nth_friday(year: int, month: int, n: int) -> date:
@@ -967,6 +969,10 @@ def verify(index: IndexDefinition) -> List[dict]:
     problems = []
     prev = None
     for v in IndexValue.objects.filter(index=index).order_by('date'):
+        if v.note == 'index starts after this close':
+            # The anchor row: its basket starts the next trading day.
+            prev = v
+            continue
         if prev is not None and v.divisor != prev.divisor_after:
             problems.append({'date': v.date.isoformat(), 'problem': 'divisor chain',
                              'stored': str(v.divisor), 'expected': str(prev.divisor_after)})
