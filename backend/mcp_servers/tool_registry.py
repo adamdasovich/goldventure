@@ -203,6 +203,28 @@ class ToolRegistry:
              "working capital", "going concern", "related party", "share data",
              "net loss", "cash position", "financial statements", "notes", "search"])
 
+        # JMI market indexes — mcp_servers/indexes_tools.py
+        self._register_metadata(
+            "indexes_levels", ToolCategory.MARKET,
+            "The JMI Junior Mining Index and its gold, silver, copper and lithium sub-indexes: "
+            "latest level, day / month / since-base change, members, and the recent history",
+            ["index", "indexes", "indices", "JMI", "benchmark", "sector", "junior mining index",
+             "gold juniors", "silver juniors", "copper juniors", "lithium juniors", "how is the sector",
+             "how are juniors doing", "sector performance", "market index"],
+        )
+        self._register_metadata(
+            "indexes_constituents", ToolCategory.MARKET,
+            "Members of one JMI index with weights, prices and day moves, largest first",
+            ["index", "indexes", "JMI", "constituents", "members", "weights", "who is in",
+             "largest weight", "composition", "benchmark members"],
+        )
+        self._register_metadata(
+            "indexes_company_benchmark", ToolCategory.MARKET,
+            "One company's price return against its JMI index over 1, 3 and 6 months and since the base",
+            ["benchmark", "against the index", "versus the index", "relative performance",
+             "outperform", "underperform", "compared to peers", "peer comparison", "index", "JMI"],
+        )
+
         # Insider activity (SEDI via TMX Money) — mcp_servers/insiders_tools.py
         self._register_metadata(
             "insiders_company_summary", ToolCategory.MARKET,
@@ -428,6 +450,8 @@ class ToolRegistry:
             return "industry"
         if name.startswith("insiders_"):
             return "insiders"
+        if name.startswith("indexes_"):
+            return "indexes"
         if name.startswith("insights_"):
             return "insights"
         if name.startswith("reports_"):
@@ -569,6 +593,9 @@ class ToolRegistry:
             elif server_type == "insiders":
                 from mcp_servers.insiders_tools import InsidersToolsServer
                 self._server_instances[cache_key] = InsidersToolsServer(company_id, user)
+            elif server_type == "indexes":
+                from mcp_servers.indexes_tools import IndexesToolsServer
+                self._server_instances[cache_key] = IndexesToolsServer(company_id, user)
             elif server_type == "insights":
                 from mcp_servers.insights_tools import InsightsToolsServer
                 self._server_instances[cache_key] = InsightsToolsServer(company_id, user)

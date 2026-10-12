@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import SiteNav from "@/components/SiteNav";
 import IndexChart from "@/components/indexes/IndexChart";
+import Composition from "@/components/indexes/Composition";
 import { exchangeLabel } from "@/lib/companySeo";
 import { titleCase } from "@/lib/companyFormat";
 import {
@@ -12,6 +13,7 @@ import {
   fmtPct,
   INDEX_CODES,
   statusLabel,
+  type IndexComposition,
   type IndexConstituents,
   type IndexEventRow,
   type IndexHistory,
@@ -87,11 +89,12 @@ function eventLine(e: IndexEventRow): string {
 export default async function IndexDetailPage({ params }: Params) {
   const { code } = await params;
   if (!INDEX_CODES.includes(code as (typeof INDEX_CODES)[number])) notFound();
-  const [list, history, members, events] = await Promise.all([
+  const [list, history, members, events, composition] = await Promise.all([
     getJson<{ indexes: IndexSummary[] }>("/indexes/"),
     getJson<IndexHistory>(`/indexes/${code}/history/?days=365&overlay=1`),
     getJson<IndexConstituents>(`/indexes/${code}/constituents/`),
     getJson<{ events: IndexEventRow[] }>(`/indexes/${code}/events/`),
+    getJson<IndexComposition>(`/indexes/${code}/composition/`),
   ]);
   const idx = list?.indexes.find((i) => i.code === code);
   if (!idx) notFound();
@@ -170,6 +173,18 @@ export default async function IndexDetailPage({ params }: Params) {
             </div>
           )}
         </section>
+
+        {composition && composition.members > 0 && (
+          <section className="mt-10">
+            <h2 className="mb-1 text-2xl font-bold text-gold-400">Composition</h2>
+            <p className="mb-4 text-sm text-slate-400">
+              Weight by commodity, exchange and size as of {composition.as_of}, and how
+              concentrated the basket is. Effective holdings is the number of equal-sized
+              positions that would be as diversified.
+            </p>
+            <Composition data={composition} isMaster={!idx.commodity} />
+          </section>
+        )}
 
         <section className="mt-10">
           <h2 className="mb-1 text-2xl font-bold text-gold-400">Members</h2>
@@ -280,7 +295,7 @@ export default async function IndexDetailPage({ params }: Params) {
         <p className="mt-10 text-sm text-slate-400">
           Rules, thresholds and the divisor method:{" "}
           <Link
-            href="/indexes#methodology"
+            href="/indexes/methodology"
             className="text-gold-400 hover:underline"
           >
             how the JMI indexes are built

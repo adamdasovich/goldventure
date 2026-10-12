@@ -1031,6 +1031,65 @@ def verify(index: IndexDefinition) -> List[dict]:
 # Readers used by the API
 # ---------------------------------------------------------------------------
 
+CAP_BANDS = [
+    ('under C$5M', ZERO, Decimal(5_000_000)),
+    ('C$5M to 25M', Decimal(5_000_000), Decimal(25_000_000)),
+    ('C$25M to 50M', Decimal(25_000_000), Decimal(50_000_000)),
+    ('C$50M to 100M', Decimal(50_000_000), Decimal(100_000_000)),
+    ('C$100M to 250M', Decimal(100_000_000), Decimal(250_000_000)),
+    ('C$250M to 500M', Decimal(250_000_000), Decimal(500_000_000)),
+    ('over C$500M', Decimal(500_000_000), None),
+]
+
+
+def composition(index: IndexDefinition, day: date) -> dict:
+    """How an index is made up on `day`: weight and member count by
+    commodity, by exchange and by market-cap band, plus concentration."""
+    rows = list(basket_on(index, day))
+    ids = [r.company_id for r in rows]
+    closes = closes_as_of(ids, day)
+    items = []
+    for r in rows:
+        p = closes.get(r.company_id, (None,))[0]
+        if p is None:
+            continue
+        items.append((r, Decimal(p), Decimal(p) * r.shares * Decimal(r.cap_factor), Decimal(p) * r.shares))
+    total = sum(mv for _, _, mv, _ in items)
+    if not items or total <= 0:
+        return {'as_of': day.isoformat(), 'members': 0, 'by_commodity': [], 'by_exchange': [],
+                'by_cap_band': [], 'concentration': None}
+
+    def group(key):
+        acc: Dict[str, List[Decimal]] = {}
+        for r, p, mv, cap in items:
+            acc.setdefault(key(r, cap), []).append(mv)
+        return [{'key': k, 'members': len(v), 'weight': float(sum(v) / total)} for k, v in acc.items()]
+
+    def band_of(cap):
+        for label, lo, hi in CAP_BANDS:
+            if cap >= lo and (hi is None or cap < hi):
+                return label
+        return CAP_BANDS[-1][0]
+
+    by_commodity = sorted(group(lambda r, cap: r.commodity or 'unassigned'), key=lambda x: -x['weight'])
+    by_exchange = sorted(group(lambda r, cap: r.company.exchange), key=lambda x: -x['weight'])
+    bands = {b['key']: b for b in group(lambda r, cap: band_of(cap))}
+    by_band = [bands.get(label, {'key': label, 'members': 0, 'weight': 0.0}) for label, _, _ in CAP_BANDS]
+    weights = sorted((mv / total for _, _, mv, _ in items), reverse=True)
+    largest = max(items, key=lambda x: x[2])
+    caps = sorted(cap for _, _, _, cap in items)
+    concentration = {
+        'top1': float(weights[0]), 'top5': float(sum(weights[:5])), 'top10': float(sum(weights[:10])),
+        'effective_n': float(ONE / sum(w * w for w in weights)),
+        'capped': sum(1 for r, _, _, _ in items if Decimal(r.cap_factor) < ONE),
+        'largest': {'company_id': largest[0].company_id, 'name': largest[0].company.name,
+                    'weight': float(largest[2] / total)},
+        'median_cap': float(caps[len(caps) // 2]), 'total_cap': float(sum(caps)),
+    }
+    return {'as_of': day.isoformat(), 'members': len(items), 'by_commodity': by_commodity,
+            'by_exchange': by_exchange, 'by_cap_band': by_band, 'concentration': concentration}
+
+
 def company_index(company_id: int, defs=None) -> Optional[IndexDefinition]:
     """The sub-index a company belongs to today, else the master if it is a
     member, else None."""

@@ -407,9 +407,24 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   (hand-drawn SVG chart like `MetalChart`), `CompanyBenchmark` under the
   profile's key facts, `IndexStrip` under the homepage ticker; both in the
   sitemap. Tests: `core/tests_indexes.py`.
-- Go-live: migrate, `index_backfill`, review `index_reconstitute` flags
-  (share counts, unassigned commodities) in `/api/admin/indexes/review/`,
-  then set `live_from` and `is_published` on the definitions.
+- Live since 2026-10-13 (`live_from`); the history from 2026-03-02 is
+  reconstructed. Owner decisions: ceiling C$500M; Bunker Hill stays out
+  (not a junior), no restatement of its history.
+- `/indexes/methodology` is the full rule page (thresholds duplicated from
+  `index_calc.py`; change both). `/indexes/<code>` has a Composition
+  section from `indexes/<code>/composition/` (weight by commodity, exchange,
+  cap band; concentration). `/admin/indexes` (sidebar + dashboard button)
+  shows the next review as today's data would run it, flagged share
+  counts, unassigned companies with the `index_commodity` override, and
+  the latest day per index; it reads the review endpoint, which now
+  includes the live proposal (~3 s).
+- Socrates tools `indexes_levels`, `indexes_constituents`,
+  `indexes_company_benchmark` (`mcp_servers/indexes_tools.py`, prefix
+  `indexes_`). Weekly report snapshot key `indexes` from
+  `get_index_week` in `core/reports/weekly_industry.py`, rendered as the
+  "JMI indexes" section in `WeeklyReport.tsx` (absent on older reports).
+- The price fetch skips TSX holidays and weekends
+  (`fetch_all_company_prices`), so holiday-stamped rows stop accruing.
 
 ---
 

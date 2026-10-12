@@ -636,6 +636,20 @@ class StockPriceScraper:
         Returns summary of results.
         """
         from core.models import Company
+        from core.index_calc import TSX_HOLIDAYS
+
+        # Stockwatch quotes carry no trade date (fetch_quote_stockwatch stamps
+        # date.today()), so a fetch on an exchange holiday minted a full set
+        # of rows at the previous close: 361 on Family Day 2026, 355 on
+        # Canada Day. No market, no rows.
+        today = date.today()
+        if today in TSX_HOLIDAYS or today.weekday() >= 5:
+            logger.info(f"No price fetch on {today}: not a TSX trading day")
+            return {
+                'success': True, 'total_companies': 0, 'successful': 0, 'failed': 0,
+                'skipped': 0, 'details': [], 'errors': [], 'holiday': today.isoformat(),
+                'timestamp': timezone.now().isoformat(),
+            }
 
         # Get all active companies with ticker symbols
         companies = Company.objects.filter(

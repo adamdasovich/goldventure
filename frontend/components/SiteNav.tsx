@@ -15,6 +15,7 @@ const LINKS = [
   // lands on.
   { href: "/open-financings", label: "Open Financings" },
   { href: "/insiders", label: "Insiders" },
+  { href: "/indexes", label: "Indexes" },
   { href: "/financial-hub", label: "Financial Hub" },
 ];
 

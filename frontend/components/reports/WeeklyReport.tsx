@@ -196,6 +196,31 @@ const kindLabel = (k: string) =>
     other_financial: "Financial document",
   })[k] || label(k);
 
+export interface IndexWeekMember {
+  company_id: number;
+  name: string;
+  ticker?: string | null;
+  slug?: string | null;
+  ret_pct: number;
+}
+
+export interface IndexWeek {
+  code: string;
+  name: string;
+  date: string;
+  level: number;
+  wow_change_pct: number | null;
+  since_base_pct: number | null;
+  members: number;
+  small_sample: boolean;
+  status: string;
+  best: IndexWeekMember | null;
+  worst: IndexWeekMember | null;
+  added: string[];
+  removed: string[];
+  series: { d: string; p: number }[];
+}
+
 export interface WeeklyData {
   week_ending: string;
   window_start: string;
@@ -225,6 +250,7 @@ export interface WeeklyData {
   stock_movers?: Development[];
   top_developments?: Development[];
   metals?: Metal[];
+  indexes?: IndexWeek[];
   gold_silver_ratio?: { now: number | null; prev: number | null };
   financings?: {
     count: number;
@@ -1179,6 +1205,96 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
           </div>
         )}
       </section>
+
+      {/* JMI indexes */}
+      {(data.indexes?.length ?? 0) > 0 && (
+        <section id="indexes" className="mt-9 scroll-mt-14">
+          <SectionHead
+            title="JMI indexes"
+            sub="Market-cap weighted, 1,000 on March 2, 2026 · week change · best and worst member"
+          />
+          <div className="rounded-lg border border-slate-200 bg-white">
+            {data.indexes!.map((ix) => (
+              <div
+                key={ix.code}
+                className="grid grid-cols-[1fr_96px_80px_70px] items-center gap-2.5 border-t border-slate-200 px-3 py-2 first:border-t-0 sm:grid-cols-[1fr_96px_80px_70px_1.4fr]"
+              >
+                <div>
+                  <Link
+                    href={`/indexes/${ix.code}`}
+                    className="font-semibold text-slate-900 hover:text-gold-700 hover:underline"
+                  >
+                    {ix.name}
+                  </Link>
+                  <span className="ml-2 text-xs text-slate-500">
+                    {ix.members} members
+                    {ix.small_sample ? " · equal-weighted" : ""}
+                  </span>
+                </div>
+                <div title="Last 22 trading days">
+                  <Sparkline series={ix.series} />
+                </div>
+                <div className="text-right font-semibold tabular-nums">
+                  {ix.level.toLocaleString("en-US", {
+                    maximumFractionDigits: 1,
+                  })}
+                </div>
+                <div
+                  className={`text-right font-semibold ${tone(ix.wow_change_pct)}`}
+                >
+                  {pct(ix.wow_change_pct, 2)}
+                </div>
+                <div className="col-span-4 text-xs text-slate-600 sm:col-span-1">
+                  {ix.best && (
+                    <>
+                      <span className="text-green-700">
+                        {pct(ix.best.ret_pct)}
+                      </span>{" "}
+                      <Co
+                        id={ix.best.company_id}
+                        slug={ix.best.slug}
+                        name={ix.best.name}
+                      />
+                    </>
+                  )}
+                  {ix.best && ix.worst && " · "}
+                  {ix.worst && (
+                    <>
+                      <span className="text-red-700">
+                        {pct(ix.worst.ret_pct)}
+                      </span>{" "}
+                      <Co
+                        id={ix.worst.company_id}
+                        slug={ix.worst.slug}
+                        name={ix.worst.name}
+                      />
+                    </>
+                  )}
+                  {(ix.added.length > 0 || ix.removed.length > 0) && (
+                    <div className="mt-0.5 text-slate-500">
+                      {ix.added.length > 0 && `Added: ${ix.added.join(", ")}`}
+                      {ix.added.length > 0 && ix.removed.length > 0 && " · "}
+                      {ix.removed.length > 0 &&
+                        `Removed: ${ix.removed.join(", ")}`}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-slate-500">
+            Price indexes in Canadian dollars from the platform&apos;s own
+            closes;{" "}
+            <Link
+              href="/indexes/methodology"
+              className="text-gold-700 hover:underline"
+            >
+              how they are built
+            </Link>
+            .
+          </p>
+        </section>
+      )}
 
       {/* capital */}
       {f && (

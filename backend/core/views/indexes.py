@@ -25,8 +25,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from ..index_calc import (
-    basket_on, benchmark, build_candidates, closes_as_of, ensure_definitions, incumbents_by_index,
-    level_on_or_before, screen,
+    basket_on, benchmark, build_candidates, closes_as_of, composition, ensure_definitions,
+    incumbents_by_index, level_on_or_before, propose, screen,
 )
 from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project, StockPrice
 
@@ -173,6 +173,20 @@ def index_constituents(request, code):
     return Response(data)
 
 
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def index_composition(request, code):
+    idx = _index_or_404(code)
+    key = f'indexes:composition:{code}'
+    data = cache.get(key)
+    if data is None:
+        latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
+        as_of = latest.date if latest else date.today()
+        data = {'code': idx.code, 'name': idx.name, **composition(idx, as_of)}
+        cache.set(key, data, CACHE_TTL)
+    return Response(data)
+
+
 def _public_detail(e: IndexEvent) -> dict:
     d = e.detail or {}
     if e.kind in ('reconstitution', 'base'):
@@ -249,8 +263,27 @@ def admin_index_review(request):
             reasons[c.reason] = reasons.get(c.reason, 0) + 1
     overrides = [{'company_id': c.id, 'name': c.name, 'index_commodity': c.index_commodity}
                  for c in Company.objects.filter(is_deleted=False).exclude(index_commodity='').order_by('name')]
+    # What the next review would do with today's data: the same proposal
+    # the second-Friday task stores, computed live.
+    proposal = {}
+    for p_code, p in propose(today, incumbents_by_index(today, defs), defs).items():
+        proposal[p_code] = {
+            'name': p.index.name, 'members': len(p.members), 'weighting': p.weighting,
+            'too_small': p.too_small,
+            'adds': [{'company_id': a['company_id'], 'name': a['name'], 'ticker': a['ticker'],
+                      'weight': float(a['weight'])} for a in p.adds],
+            'drops': p.drops, 'commodity_changes': p.commodity_changes,
+        }
+    latest = {d.code: IndexValue.objects.filter(index=d).order_by('-date').first() for d in defs}
     return Response({
         'as_of': today.isoformat(), 'universe': len(cands), 'eligible': sum(1 for c in cands if c.eligible),
         'ineligible_by_reason': reasons, 'flagged_share_counts': flagged, 'unassigned': unassigned,
         'overrides': overrides, 'commodities': [k for k, _ in Project.COMMODITY_TYPES],
+        'proposal': proposal,
+        'latest': {code: ({'date': v.date.isoformat(), 'level': float(v.level), 'status': v.status,
+                           'note': v.note, 'members': v.constituents, 'fresh_weight': float(v.fresh_weight),
+                           'carried': v.carried, 'held': v.held_names} if v else None)
+                   for code, v in latest.items()},
+        'definitions': [{'code': d.code, 'live_from': d.live_from.isoformat() if d.live_from else None,
+                         'is_published': d.is_published} for d in defs],
     })

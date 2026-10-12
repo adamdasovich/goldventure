@@ -239,9 +239,12 @@ export default function IndexesClient({
         <p>
           Values from March 2026 to the launch date are reconstructed from
           stored prices using the same rules and today&apos;s share counts, and
-          are shaded on the chart. The full rules, including every threshold and
-          how the divisor is adjusted, are in the methodology document; the
-          member list of each index shows the weights in force.
+          are shaded on the chart. The full rules, including every threshold,
+          how the divisor is adjusted and the review calendar, are on the{" "}
+          <Link href="/indexes/methodology" className="text-gold-400 hover:underline">
+            methodology page
+          </Link>
+          ; each index&apos;s page shows its members, weights and composition.
         </p>
       </section>
     </div>

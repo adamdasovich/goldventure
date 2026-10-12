@@ -1068,6 +1068,61 @@ def get_previous_week(week_ending: date) -> dict[str, Any]:
 # top-level collector
 # ---------------------------------------------------------------------------
 
+def get_index_week(week_ending: date) -> list[dict[str, Any]]:
+    """The JMI indexes over the week: level, week change, best and worst
+    member, names added or removed, and a 22-day series for the sparkline.
+    Empty until the indexes have values (core/index_calc.py)."""
+    from core.index_calc import basket_on, closes_as_of, last_trading_days
+    from core.models import IndexDefinition, IndexEvent, IndexValue
+
+    start, end = get_week_window(week_ending)
+    out: list[dict[str, Any]] = []
+    for idx in IndexDefinition.objects.order_by('id'):
+        v_end = IndexValue.objects.filter(index=idx, date__lte=end).order_by('-date').first()
+        if v_end is None:
+            continue
+        v_start = IndexValue.objects.filter(index=idx, date__lte=start).order_by('-date').first()
+        rows = list(basket_on(idx, v_end.date))
+        ids = [r.company_id for r in rows]
+        c_end = closes_as_of(ids, v_end.date)
+        c_start = closes_as_of(ids, start)
+        rets = []
+        for r in rows:
+            a = c_start.get(r.company_id)
+            b = c_end.get(r.company_id)
+            if a and b and a[0] > 0:
+                rets.append((float(Decimal(b[0]) / Decimal(a[0]) - 1) * 100.0, r))
+
+        def member(item):
+            ret, r = item
+            return {'company_id': r.company_id, 'name': r.company.name, 'ticker': r.company.ticker_symbol,
+                    'slug': r.company.slug or '', 'ret_pct': round(ret, 2)}
+
+        events = IndexEvent.objects.filter(index=idx, date__gt=start, date__lte=end,
+                                           kind__in=('reconstitution', 'deletion')).order_by('date')
+        added, removed = [], []
+        for e in events:
+            d = e.detail or {}
+            added += [a['name'] for a in d.get('adds', [])]
+            removed += [x['name'] for x in d.get('drops', [])] + [x['name'] for x in d.get('removed', [])]
+        days = last_trading_days(v_end.date, 22)
+        series = [{'d': d.isoformat(), 'p': float(lv)} for d, lv in
+                  IndexValue.objects.filter(index=idx, date__in=days).order_by('date').values_list('date', 'level')]
+        members = len(rows)
+        out.append({
+            'code': idx.code, 'name': idx.name, 'date': v_end.date.isoformat(), 'level': float(v_end.level),
+            'wow_change_pct': _pct_change(v_start.level if v_start else None, v_end.level),
+            'since_base_pct': _pct_change(idx.base_value, v_end.level),
+            'members': members,
+            'small_sample': (not idx.is_master) and members < idx.equal_weight_below,
+            'status': v_end.status,
+            'best': member(max(rets, key=lambda x: x[0])) if rets else None,
+            'worst': member(min(rets, key=lambda x: x[0])) if rets else None,
+            'added': added[:8], 'removed': removed[:8], 'series': series,
+        })
+    return out
+
+
 def collect_weekly_data(week_ending: date) -> dict[str, Any]:
     """
     One-shot collector used by the Celery task. Returns a single
@@ -1130,6 +1185,7 @@ def collect_weekly_data(week_ending: date) -> dict[str, Any]:
         'stock_movers': movers,
         'metals': metals,
         'gold_silver_ratio': get_gold_silver_ratio(metals),
+        'indexes': get_index_week(week_ending),
         'financings': get_financings_in_window(week_ending),
         'technical_reports': get_new_technical_reports(week_ending),
         'material_releases': material,

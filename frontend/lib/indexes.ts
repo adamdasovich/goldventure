@@ -181,3 +181,103 @@ export function statusLabel(status: IndexStatus): string | null {
   if (status === "held") return "Held for review";
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Composition (/indexes/<code>/composition/) and the superuser review
+// ---------------------------------------------------------------------------
+
+export interface CompositionRow {
+  key: string;
+  members: number;
+  weight: number;
+}
+
+export interface IndexComposition {
+  code: string;
+  name: string;
+  as_of: string;
+  members: number;
+  by_commodity: CompositionRow[];
+  by_exchange: CompositionRow[];
+  by_cap_band: CompositionRow[];
+  concentration: {
+    top1: number;
+    top5: number;
+    top10: number;
+    effective_n: number;
+    capped: number;
+    largest: { company_id: number; name: string; weight: number };
+    median_cap: number;
+    total_cap: number;
+  } | null;
+}
+
+export interface ReviewProposal {
+  name: string;
+  members: number;
+  weighting: "cap" | "equal";
+  too_small: boolean;
+  adds: { company_id: number; name: string; ticker: string; weight: number }[];
+  drops: { company_id: number; name: string; reason: string }[];
+  commodity_changes: {
+    company_id: number;
+    name: string;
+    from: string;
+    to: string;
+    how: string;
+  }[];
+}
+
+export interface AdminReview {
+  as_of: string;
+  universe: number;
+  eligible: number;
+  ineligible_by_reason: Record<string, number>;
+  flagged_share_counts: {
+    company_id: number;
+    name: string;
+    ticker: string;
+    exchange: string;
+    shares: number | null;
+    price: number | null;
+    flags: string[];
+  }[];
+  unassigned: {
+    company_id: number;
+    name: string;
+    ticker: string;
+    commodity_how: string;
+    cap: number | null;
+  }[];
+  overrides: { company_id: number; name: string; index_commodity: string }[];
+  commodities: string[];
+  proposal: Record<string, ReviewProposal>;
+  latest: Record<
+    string,
+    {
+      date: string;
+      level: number;
+      status: IndexStatus;
+      note: string;
+      members: number;
+      fresh_weight: number;
+      carried: number;
+      held: { name: string; reason?: string }[];
+    } | null
+  >;
+  definitions: { code: string; live_from: string | null; is_published: boolean }[];
+}
+
+export const indexesAdminAPI = {
+  review: () => apiFetch<AdminReview>("/admin/indexes/review/"),
+  setOverride: (company_id: number, index_commodity: string) =>
+    apiFetch<{ company_id: number; index_commodity: string }>(
+      "/admin/indexes/review/",
+      { method: "POST", body: JSON.stringify({ company_id, index_commodity }) },
+    ),
+};
+
+export const indexesCompositionAPI = {
+  get: (code: string) =>
+    apiFetch<IndexComposition>(`/indexes/${code}/composition/`),
+};

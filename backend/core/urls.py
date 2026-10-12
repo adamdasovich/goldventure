@@ -189,6 +189,7 @@ urlpatterns = [
     path('indexes/<slug:code>/history/', views.index_history, name='index_history'),
     path('indexes/<slug:code>/constituents/', views.index_constituents, name='index_constituents'),
     path('indexes/<slug:code>/events/', views.index_events, name='index_events'),
+    path('indexes/<slug:code>/composition/', views.index_composition, name='index_composition'),
     path('companies/<int:company_id>/benchmark/', views.company_benchmark, name='company_benchmark'),
     path('admin/indexes/review/', views.admin_index_review, name='admin_index_review'),
 

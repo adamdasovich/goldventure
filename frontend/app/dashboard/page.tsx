@@ -971,6 +971,25 @@ export default function DashboardPage() {
                   </Button>
                   <Button
                     variant="secondary"
+                    onClick={() => router.push("/admin/indexes")}
+                  >
+                    <svg
+                      className="w-4 h-4 mr-2 inline"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M3 17l6-6 4 4 8-8M14 7h7v7"
+                      />
+                    </svg>
+                    JMI Indexes
+                  </Button>
+                  <Button
+                    variant="secondary"
                     onClick={() =>
                       router.push("/guides/private-placements-and-warrants")
                     }

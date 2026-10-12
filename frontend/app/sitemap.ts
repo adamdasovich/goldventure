@@ -223,6 +223,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "daily",
       priority: 0.8,
     },
+    {
+      url: `${baseUrl}/indexes/methodology`,
+      lastModified: lastModifiedFor("/indexes/methodology"),
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
     ...["jmi", "jmi-gold", "jmi-silver", "jmi-copper", "jmi-lithium"].map(
       (code) => ({
         url: `${baseUrl}/indexes/${code}`,
