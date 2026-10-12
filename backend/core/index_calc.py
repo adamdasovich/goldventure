@@ -63,6 +63,11 @@ CAP_MAX_INCUMBENT = Decimal('625000000')
 PRICE_MIN = Decimal('0.05')
 PRICE_MIN_INCUMBENT = Decimal('0.03')
 MIN_HISTORY_CLOSES = 60
+# The daily feed covers the universe from this date (38 closes on Feb 2,
+# 274 on Feb 4, full from Feb 5). Before 60 trading days have passed since
+# then, the history test asks for closes on every trading day the feed has
+# had, which is what the reconstructed period can show.
+FEED_START = date(2026, 2, 4)
 CONTINUITY_WINDOW = 30
 CONTINUITY_MIN = 20
 CONTINUITY_MIN_INCUMBENT = 10
@@ -159,6 +164,11 @@ def trading_days_since(earlier: date, later: date) -> int:
 
 def is_month_end_trading_day(d: date) -> bool:
     return is_trading_day(d) and next_trading_day(d).month != d.month
+
+
+def history_required(as_of: date) -> int:
+    """MIN_HISTORY_CLOSES, or fewer while the feed is younger than that."""
+    return max(1, min(MIN_HISTORY_CLOSES, len(trading_days(FEED_START, as_of))))
 
 
 def nth_friday(year: int, month: int, n: int) -> date:
@@ -391,7 +401,7 @@ def screen(c: Candidate, as_of: date) -> Candidate:
         return fail('cap above ceiling')
     if c.price < (PRICE_MIN_INCUMBENT if inc else PRICE_MIN):
         return fail('price below floor')
-    if c.closes_total < MIN_HISTORY_CLOSES:
+    if c.closes_total < history_required(as_of):
         return fail('history')
     if c.closes_window < (CONTINUITY_MIN_INCUMBENT if inc else CONTINUITY_MIN):
         return fail('continuity')

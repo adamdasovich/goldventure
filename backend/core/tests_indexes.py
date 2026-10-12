@@ -29,6 +29,9 @@ class CalendarTests(SimpleTestCase):
         self.assertTrue(ic.is_month_end_trading_day(date(2026, 9, 30)))
         self.assertFalse(ic.is_month_end_trading_day(date(2026, 9, 29)))
         self.assertEqual(ic.trading_days_since(date(2026, 10, 2), date(2026, 10, 9)), 5)
+        self.assertEqual(ic.history_required(date(2026, 10, 9)), 60)
+        self.assertEqual(ic.history_required(date(2026, 3, 2)), len(ic.trading_days(ic.FEED_START, date(2026, 3, 2))))
+        self.assertLess(ic.history_required(date(2026, 3, 2)), 60)
 
 
 class CapFactorTests(SimpleTestCase):
