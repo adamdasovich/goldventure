@@ -32,7 +32,8 @@ class CalendarTests(SimpleTestCase):
         self.assertFalse(ic.is_month_end_trading_day(date(2026, 9, 29)))
         self.assertEqual(ic.trading_days_since(date(2026, 10, 2), date(2026, 10, 9)), 5)
         # A holiday third Friday rolls the review back to the trading day before it.
-        with mock.patch.object(ic, 'TSX_HOLIDAYS', ic.TSX_HOLIDAYS | {date(2026, 12, 18)}):
+        from core import trading_calendar
+        with mock.patch.object(trading_calendar, 'TSX_HOLIDAYS', ic.TSX_HOLIDAYS | {date(2026, 12, 18)}):
             self.assertEqual(ic.review_dates(date(2026, 12, 1), date(2026, 12, 31)),
                              [(date(2026, 12, 11), date(2026, 12, 17))])
         self.assertEqual(ic.history_required(date(2026, 10, 9)), 60)
@@ -269,10 +270,86 @@ class DailyChainTests(TestCase):
         self.close('C', d4, '1.18')
         v4 = ic.run_day(d4)['jmi']
         self.assertEqual(v4.held_names, [])
+        self.assertEqual(v4.status, 'published')
         row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['C'])
         self.assertEqual(row.shares, 5_000_000)
-        # C is now 5M x 1.18 = 5.9M against 6M at the base: level 170.9/171.
-        self.assertAlmostEqual(float(v4.level), 1000 * 170.9 / 171, places=3)
+        # The release is a non-market event: C's value in use switches from
+        # 0.12 x 50M to its previous close 1.18 x 5M, absorbed by the
+        # divisor, and C is flat on the day, so the level does not move.
+        self.assertAlmostEqual(float(v4.level), 1000.0, places=3)
+        self.assertTrue(IndexEvent.objects.filter(index__code='jmi', date=d4, kind='restatement').exists())
+        self.assertEqual(ic.verify(v4.index), [])
+
+    def test_a_real_run_up_is_never_frozen(self):
+        ic.set_base(BASE)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        days = []
+        d = BASE
+        for _ in range(4):
+            d = ic.next_trading_day(d)
+            days.append(d)
+        # C: +80%, +76%, +71%, flat. Held once, then it flows; never frozen.
+        for d, p in zip(days, ['0.216', '0.38', '0.65', '0.65']):
+            self.close('C', d, p)
+            for t, pf in flat:
+                self.close(t, d, pf)
+        v1 = ic.run_day(days[0])['jmi']
+        self.assertIn('held one day', v1.held_names[0]['reason'])
+        v2 = ic.run_day(days[1])['jmi']
+        self.assertEqual(v2.held_names, [])
+        self.assertAlmostEqual(float(v2.level), 1000 * (165 + 0.38 * 50) / 171, places=3)
+        v3 = ic.run_day(days[2])['jmi']
+        self.assertIn('held one day', v3.held_names[0]['reason'])   # +71% on the day, held once more
+        v4 = ic.run_day(days[3])['jmi']
+        self.assertEqual(v4.held_names, [])
+        self.assertAlmostEqual(float(v4.level), 1000 * (165 + 0.65 * 50) / 171, places=3)
+        for v in (v1, v2, v3, v4):
+            self.assertEqual(v.status, 'published')
+        self.assertEqual(ic.verify(v4.index), [])
+
+    def test_liquidity_counts_quiet_days_as_zero(self):
+        a = self.companies['A']
+        StockPrice.objects.filter(company=a).update(volume=0)
+        window = ic.last_trading_days(BASE, ic.LIQUIDITY_DAYS)
+        for d in window[-6:]:
+            StockPrice.objects.filter(company=a, date=d).update(volume=40_000)
+        self.assertEqual(ic.liquidity_as_of([a.id], BASE)[a.id], Decimal(0))
+        for d in window:
+            StockPrice.objects.filter(company=a, date=d).update(volume=40_000)
+        self.assertEqual(ic.liquidity_as_of([a.id], BASE)[a.id], Decimal(40_000))
+
+    def test_screen_flags_once(self):
+        c = ic.Candidate(company_id=1, name='X', ticker='X', exchange='tsxv', price=Decimal('5'),
+                         price_date=BASE, shares=2_000_000_000, closes_total=100, closes_window=25)
+        ic.screen(c, BASE)
+        ic.screen(c, BASE)
+        self.assertEqual(len(c.flags), 1)
+
+    def test_base_date_follows_the_backfill(self):
+        later = ic.next_trading_day(ic.next_trading_day(BASE))
+        for d in ic.trading_days(ic.next_trading_day(BASE), later):
+            for t, p in [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+                self.close(t, d, p)
+        ic.backfill(later, later)
+        self.assertEqual(IndexValue.objects.get(index__code='jmi').index.base_date, later)
+
+    def test_review_task_applies_once(self):
+        from core import tasks_indexes
+        ic.set_base(BASE)
+        eff = date(2026, 3, 20)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in ic.trading_days(ic.next_trading_day(BASE), eff):
+            for t, p in flat:
+                self.close(t, d, p)
+        for d in ic.trading_days(ic.next_trading_day(BASE), ic.prev_trading_day(eff)):
+            ic.run_day(d)
+        # 4:30 PM failed: no value on the third Friday when the 6:45 task runs.
+        with mock.patch.object(tasks_indexes, '_today', return_value=eff):
+            result = tasks_indexes.apply_reconstitution_task()
+        self.assertEqual(result, {'applied_by': 'the daily calculation'})
+        self.assertEqual(IndexEvent.objects.filter(index__code='jmi', date=eff, kind='reconstitution').count(), 1)
+        with mock.patch.object(tasks_indexes, '_today', return_value=eff):
+            self.assertEqual(tasks_indexes.apply_reconstitution_task(), {'skipped': 'already applied'})
 
     def test_rerun_of_a_deletion_day_is_idempotent(self):
         ic.set_base(BASE)

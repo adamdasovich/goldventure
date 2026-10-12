@@ -1077,7 +1077,7 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
 
     start, end = get_week_window(week_ending)
     out: list[dict[str, Any]] = []
-    for idx in IndexDefinition.objects.order_by('id'):
+    for idx in IndexDefinition.objects.filter(is_published=True).order_by('id'):
         v_end = IndexValue.objects.filter(index=idx, date__lte=end).order_by('-date').first()
         if v_end is None:
             continue

@@ -23,12 +23,6 @@ def _f(v):
     return float(v) if v is not None else None
 
 
-def _pct(a, b):
-    if a is None or b is None or not b:
-        return None
-    return float(Decimal(a) / Decimal(b) - 1)
-
-
 class IndexesToolsServer(BaseMCPServer):
     """JMI index tools."""
 
@@ -103,7 +97,7 @@ class IndexesToolsServer(BaseMCPServer):
         code = (code or 'jmi').strip().lower()
         if code in ('gold', 'silver', 'copper', 'lithium'):
             code = f'jmi-{code}'
-        return IndexDefinition.objects.filter(code=code).first()
+        return IndexDefinition.objects.filter(code=code, is_published=True).first()
 
     @staticmethod
     def _summary(idx) -> Dict:
@@ -128,7 +122,7 @@ class IndexesToolsServer(BaseMCPServer):
     def _levels(self, code: str = None, days: int = 30) -> Dict:
         from core.models import IndexDefinition, IndexValue
         from core.models.indexes import ensure_definitions
-        defs = ensure_definitions()
+        defs = [d for d in ensure_definitions() if d.is_published]
         out = {'as_of': None, 'indexes': [self._summary(d) for d in defs],
                'note': 'Price indexes in Canadian dollars, calculated after each TSX close from the '
                        "platform's own price feed; levels before the live date are reconstructed. "

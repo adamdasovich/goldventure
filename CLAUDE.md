@@ -424,7 +424,13 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   `get_index_week` in `core/reports/weekly_industry.py`, rendered as the
   "JMI indexes" section in `WeeklyReport.tsx` (absent on older reports).
 - The price fetch skips TSX holidays and weekends
-  (`fetch_all_company_prices`), so holiday-stamped rows stop accruing.
+  (`fetch_all_company_prices`), so holiday-stamped rows stop accruing. The
+  calendar (holiday set, trading-day helpers) is `core/trading_calendar.py`,
+  shared by the index calculation and the stale-price alarm.
+- `is_published` on a definition hides an index from every public endpoint,
+  page, Socrates tool and the weekly report. A name whose close jumps 5x in
+  a day is frozen at the previous price until `adjust_price_history`
+  restates it; the release is divisor-neutral (a `restatement` event).
 
 ---
 

@@ -97,7 +97,7 @@ export default function IndexChart({
       .filter((e) => e.kind === "reconstitution" && dateIndex.has(e.date))
       .map((e) => ({ x: xOf(dateIndex.get(e.date)!), date: e.date }));
 
-    const labels = [0, Math.floor((n - 1) / 2), n - 1].map((i) => ({
+    const labels = Array.from(new Set([0, Math.floor((n - 1) / 2), n - 1])).map((i) => ({
       x: xOf(i),
       text: values[i].date,
       anchor: i === 0 ? "start" : i === n - 1 ? "end" : "middle",

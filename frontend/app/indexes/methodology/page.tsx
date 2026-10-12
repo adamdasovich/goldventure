@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteNav from "@/components/SiteNav";
+import { fetchJsonOr404 } from "@/lib/apiFetch";
+import type { IndexList, ReviewDate } from "@/lib/indexes";
 
 const BASE = "https://juniorminingintelligence.com";
+const API_BASE_URL =
+  process.env.API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8000/api";
 
 export const revalidate = 86400;
 
@@ -13,28 +19,14 @@ export const metadata: Metadata = {
   alternates: { canonical: `${BASE}/indexes/methodology` },
 };
 
-function nthFriday(year: number, month: number, n: number): Date {
-  const first = new Date(Date.UTC(year, month - 1, 1));
-  const offset = (5 - first.getUTCDay() + 7) % 7;
-  return new Date(Date.UTC(year, month - 1, 1 + offset + 7 * (n - 1)));
-}
-
-function iso(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
-function nextReviews(count = 4): { reference: string; effective: string }[] {
-  const out: { reference: string; effective: string }[] = [];
-  const today = new Date();
-  for (let y = today.getUTCFullYear(); out.length < count; y += 1) {
-    for (const m of [3, 6, 9, 12]) {
-      const eff = nthFriday(y, m, 3);
-      if (eff >= today && out.length < count) {
-        out.push({ reference: iso(nthFriday(y, m, 2)), effective: iso(eff) });
-      }
-    }
-  }
-  return out;
+// null only on an API 404; anything else throws (lib/apiFetch.ts) so ISR
+// keeps the last good render. The calendar comes from the backend
+// (review_dates), which rolls a holiday third Friday back a day.
+async function loadReviews(): Promise<ReviewDate[]> {
+  const list = await fetchJsonOr404<IndexList>(`${API_BASE_URL}/indexes/`, {
+    next: { revalidate: 86400 },
+  });
+  return list?.next_reviews ?? [];
 }
 
 const H2 = "mt-10 text-2xl font-bold text-gold-400";
@@ -47,8 +39,8 @@ const TD = "px-3 py-2 align-top text-slate-200";
  * wants to check a number. Thresholds here are the ones in
  * backend/core/index_calc.py; change both together.
  */
-export default function IndexMethodologyPage() {
-  const reviews = nextReviews();
+export default async function IndexMethodologyPage() {
+  const reviews = await loadReviews();
   return (
     <div className="min-h-screen">
       <SiteNav />

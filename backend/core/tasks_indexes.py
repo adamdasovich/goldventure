@@ -59,6 +59,8 @@ def retry_held_indexes_task(self):
     if not is_trading_day(day):
         return {'day': day.isoformat(), 'skipped': 'not a trading day'}
     defs = ensure_definitions()
+    if not IndexValue.objects.filter(index=defs[0]).exists():
+        return {'day': day.isoformat(), 'skipped': 'no base yet (run index_backfill)'}
     master = IndexValue.objects.filter(index=defs[0], date=day).first()
     if master is not None and master.status == 'published':
         return {'day': day.isoformat(), 'skipped': 'already published'}
@@ -102,7 +104,10 @@ def apply_reconstitution_task(self):
     if IndexEvent.objects.filter(index=defs[0], date=eff, kind='reconstitution').exists():
         return {'skipped': 'already applied'}
     if not IndexValue.objects.filter(index=defs[0], date=eff).exists():
+        # The day's run applies the review itself on an effective date.
         calculate_indexes_task(day=eff.isoformat())
+        if IndexEvent.objects.filter(index=defs[0], date=eff, kind='reconstitution').exists():
+            return {'applied_by': 'the daily calculation'}
     if not IndexValue.objects.filter(index=defs[0], date=eff).exists():
         return {'skipped': f'no value on {eff}; the price fetch has not produced closes'}
     ref = review[0][0]

@@ -124,8 +124,18 @@ export const SHORT_NAMES: Record<string, string> = {
   "jmi-lithium": "Lithium",
 };
 
+export interface ReviewDate {
+  reference: string;
+  effective: string;
+}
+
+export interface IndexList {
+  indexes: IndexSummary[];
+  next_reviews: ReviewDate[];
+}
+
 export const indexesAPI = {
-  list: () => apiFetch<{ indexes: IndexSummary[] }>("/indexes/"),
+  list: () => apiFetch<IndexList>("/indexes/"),
   history: (code: string, days = 365, overlay = true) =>
     apiFetch<IndexHistory>(
       `/indexes/${code}/history/?days=${days}${overlay ? "&overlay=1" : ""}`,

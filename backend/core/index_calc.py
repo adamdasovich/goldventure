@@ -44,6 +44,7 @@ from decimal import Decimal
 from statistics import median
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, Q
 
@@ -52,6 +53,10 @@ from .models import (
     ShareCountSnapshot, StockPrice,
 )
 from .models.indexes import ensure_definitions
+from .trading_calendar import (  # noqa: F401  (re-exported)
+    TSX_HOLIDAYS, is_month_end_trading_day, is_trading_day, last_trading_days, next_trading_day,
+    prev_trading_day, trading_days, trading_days_since,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -92,17 +97,8 @@ VENTURE_CAP_SANITY = Decimal('5000000000')
 # no split-adjusted price row to explain it, is held for review.
 SHARE_CHANGE_MAX = Decimal('2')
 SPLIT_EVIDENCE_DAYS = 60
-
-# TSX trading holidays. 2027 follows the exchange's published pattern and
-# should be checked against the TMX calendar when it is posted.
-TSX_HOLIDAYS = {
-    date(2026, 1, 1), date(2026, 2, 16), date(2026, 4, 3), date(2026, 5, 18),
-    date(2026, 7, 1), date(2026, 8, 3), date(2026, 9, 7), date(2026, 10, 12),
-    date(2026, 12, 25), date(2026, 12, 28),
-    date(2027, 1, 1), date(2027, 2, 15), date(2027, 3, 26), date(2027, 5, 24),
-    date(2027, 7, 1), date(2027, 8, 2), date(2027, 9, 6), date(2027, 10, 11),
-    date(2027, 12, 27), date(2027, 12, 28),
-}
+RUN_LOCK = 'indexes-run-lock'
+RUN_LOCK_TTL = 900
 
 STAGE_RANK = {
     'production': 11, 'development': 10, 'permitting': 9, 'fs': 8, 'pfs': 7,
@@ -117,59 +113,8 @@ ZERO = Decimal('0')
 
 
 # ---------------------------------------------------------------------------
-# Calendar
+# Calendar (core/trading_calendar.py; re-exported for the readers below)
 # ---------------------------------------------------------------------------
-
-def is_trading_day(d: date) -> bool:
-    return d.weekday() < 5 and d not in TSX_HOLIDAYS
-
-
-def next_trading_day(d: date) -> date:
-    d += timedelta(days=1)
-    while not is_trading_day(d):
-        d += timedelta(days=1)
-    return d
-
-
-def prev_trading_day(d: date) -> date:
-    d -= timedelta(days=1)
-    while not is_trading_day(d):
-        d -= timedelta(days=1)
-    return d
-
-
-def trading_days(start: date, end: date) -> List[date]:
-    """Inclusive."""
-    out = []
-    d = start
-    while d <= end:
-        if is_trading_day(d):
-            out.append(d)
-        d += timedelta(days=1)
-    return out
-
-
-def last_trading_days(end: date, n: int) -> List[date]:
-    """The n trading days ending at `end` (included when it is one)."""
-    out = []
-    d = end if is_trading_day(end) else prev_trading_day(end)
-    while len(out) < n:
-        out.append(d)
-        d = prev_trading_day(d)
-    out.reverse()
-    return out
-
-
-def trading_days_since(earlier: date, later: date) -> int:
-    """Trading days after `earlier` up to and including `later`."""
-    if later <= earlier:
-        return 0
-    return len(trading_days(earlier + timedelta(days=1), later))
-
-
-def is_month_end_trading_day(d: date) -> bool:
-    return is_trading_day(d) and next_trading_day(d).month != d.month
-
 
 def history_required(as_of: date) -> int:
     """MIN_HISTORY_CLOSES, or fewer while the feed is younger than that: 90%
@@ -333,16 +278,19 @@ def _previous_snapshots(ids, day: date) -> Dict[int, Tuple[int, date]]:
 
 
 def liquidity_as_of(ids, day: date) -> Dict[int, Decimal]:
+    """Median daily value traded over the window, a day with no volume
+    (or no row) counting as zero: a name that trades six days in sixty-three
+    has a median of nothing."""
     window = last_trading_days(day, LIQUIDITY_DAYS)
-    per: Dict[int, List[Decimal]] = {}
+    per: Dict[int, Dict[date, Decimal]] = {}
     rows = (
         StockPrice.objects
-        .filter(company_id__in=ids, date__in=window, volume__gt=0)
-        .values_list('company_id', 'close_price', 'volume')
+        .filter(company_id__in=ids, date__in=window)
+        .values_list('company_id', 'date', 'close_price', 'volume')
     )
-    for cid, close, vol in rows:
-        per.setdefault(cid, []).append(Decimal(close) * Decimal(vol))
-    return {cid: Decimal(median(v)) for cid, v in per.items()}
+    for cid, d, close, vol in rows:
+        per.setdefault(cid, {})[d] = Decimal(close) * Decimal(vol or 0)
+    return {cid: Decimal(median(by_day.get(d, ZERO) for d in window)) for cid, by_day in per.items()}
 
 
 def build_candidates(as_of: date, incumbent_ids: Iterable[int] = ()) -> List[Candidate]:
@@ -353,13 +301,13 @@ def build_candidates(as_of: date, incumbent_ids: Iterable[int] = ()) -> List[Can
     shares = shares_as_of(companies, as_of)
     prev_snaps = _previous_snapshots(ids, as_of)
     totals = dict(
-        StockPrice.objects.filter(company_id__in=ids, date__lte=as_of)
+        StockPrice.objects.filter(company_id__in=ids, date__lte=as_of, close_price__gt=0)
         .exclude(date__in=TSX_HOLIDAYS)
         .values('company_id').annotate(n=Count('id')).values_list('company_id', 'n')
     )
     window = last_trading_days(as_of, CONTINUITY_WINDOW)
     in_window = dict(
-        StockPrice.objects.filter(company_id__in=ids, date__in=window)
+        StockPrice.objects.filter(company_id__in=ids, date__in=window, close_price__gt=0)
         .values('company_id').annotate(n=Count('id')).values_list('company_id', 'n')
     )
     liq = liquidity_as_of(ids, as_of) if as_of >= LIQUIDITY_FROM else {}
@@ -409,7 +357,9 @@ def screen(c: Candidate, as_of: date) -> Candidate:
         return fail('no share count')
     cap = c.cap
     if c.exchange != 'tsx' and cap > VENTURE_CAP_SANITY:
-        c.flags.append(f"computes to C${cap / Decimal(1e9):.1f}B on {c.exchange}")
+        flag = f"computes to C${cap / Decimal(1e9):.1f}B on {c.exchange}"
+        if flag not in c.flags:
+            c.flags.append(flag)
         return fail('share count sanity')
     if c.flags:
         return fail('share count sanity')
@@ -740,6 +690,10 @@ def set_base(base_date: Optional[date] = None, snapshot_source: str = 'reconstru
         raise ValueError('index values exist; use index_backfill --reset to start over')
     proposals = propose(base_date, {d.code: set() for d in defs}, defs)
     with transaction.atomic():
+        for idx in defs:
+            if idx.base_date != base_date:
+                idx.base_date = base_date
+                idx.save(update_fields=['base_date'])
         for p in proposals.values():
             idx = p.index
             if p.too_small:
@@ -848,11 +802,12 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         return None
     ids = [r.company_id for r in rows]
     closes = closes_as_of(ids, day)
+    adjustments = {c['company_id']: c for c in apply_split_adjustments(index, rows, day)}
+    adjusted = set(adjustments)
     prev_closes = closes_as_of(ids, prev.date)
-    adjusted = {c['company_id'] for c in apply_split_adjustments(index, rows, day)}
-
-    divisor = Decimal(prev.divisor_after)
     prev_used = {h['company_id']: Decimal(str(h['previous'])) for h in (prev.held_names or [])}
+    _release_frozen(index, prev, rows, prev_closes, prev_used, adjustments, day)
+    divisor = Decimal(prev.divisor_after)
     mv = ZERO
     fresh_mv = ZERO
     prev_mv = ZERO
@@ -874,11 +829,22 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         price = p
         fresh = pd == day
         reason = ''
-        if fresh and pp and r.company_id not in adjusted and (p / pp >= FREEZE_RATIO or p / pp <= ONE / FREEZE_RATIO):
-            reason = f'{float(p / pp):.1f}x the price in use; frozen until the history is restated'
-        elif (fresh and pp_actual and abs(p / pp_actual - ONE) >= SINGLE_MOVE_MAX
-                and not split_evidence(r.company_id, day)):
-            reason = f'moved {float(p / pp_actual - ONE) * 100:.0f}% with no split evidence; held one day'
+        was_held = r.company_id in prev_used
+        if fresh and pp and pp_actual and r.company_id not in adjusted:
+            jump = p / pp_actual
+            if jump >= FREEZE_RATIO or jump <= ONE / FREEZE_RATIO:
+                # A single-day 5x jump is a consolidation the feed never
+                # restated or a different instrument, never a trade.
+                reason = f'{float(jump):.1f}x the previous close; frozen until the history is restated'
+            elif was_held and (p / pp >= FREEZE_RATIO or p / pp <= ONE / FREEZE_RATIO):
+                # Still 5x away from the price in use: the freeze continues.
+                reason = f'{float(p / pp):.1f}x the price in use; frozen until the history is restated'
+            elif (not was_held and abs(jump - ONE) >= SINGLE_MOVE_MAX
+                    and not split_evidence(r.company_id, day)):
+                # A 50% move with nothing on file is held for one day; if
+                # the next close confirms it, it flows. A name held
+                # yesterday is never held a second day for the same reason.
+                reason = f'moved {float(jump - ONE) * 100:.0f}% with no split evidence; held one day'
         if reason:
             price = pp
             fresh = False
@@ -886,9 +852,12 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
                          'close': float(p), 'previous': float(pp), 'reason': reason})
         v = price * Decimal(r.shares) * Decimal(r.cap_factor)
         mv += v
-        if fresh:
+        # Coverage counts a close dated today whether or not the check held
+        # the name; `carried` counts every name priced at an earlier close,
+        # for either reason.
+        if pd == day:
             fresh_mv += v
-        else:
+        if not fresh:
             carried += 1
         if pp:
             pv = pp * Decimal(r.shares) * Decimal(r.cap_factor)
@@ -945,7 +914,47 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
             index=index, date=day, kind='hold',
             defaults={'level': level, 'detail': {'status': status, 'note': note, 'held': held}},
         )
+    else:
+        IndexEvent.objects.filter(index=index, date=day, kind='hold').delete()
     return value
+
+
+def _release_frozen(index, prev, rows, prev_closes, prev_used, adjustments, day: date) -> None:
+    """A frozen name whose history was restated today stops being priced at
+    the frozen price x the old share count and is priced at its restated
+    previous close x the new count. That switch is a non-market event, so
+    the divisor in force after yesterday's close absorbs it and the level
+    does not move on the release."""
+    delta = ZERO
+    released = []
+    for r in rows:
+        adj = adjustments.get(r.company_id)
+        frozen = prev_used.get(r.company_id)
+        if not adj or frozen is None:
+            continue
+        restated = prev_closes.get(r.company_id, (None,))[0]
+        if restated is None:
+            continue
+        f = Decimal(r.cap_factor)
+        before = frozen * Decimal(adj['shares_before']) * f
+        after = Decimal(restated) * Decimal(adj['shares_after']) * f
+        delta += after - before
+        released.append({'company_id': r.company_id, 'name': r.company.name, 'frozen_at': float(frozen),
+                         'restated_close': float(restated), 'shares_before': adj['shares_before'],
+                         'shares_after': adj['shares_after']})
+    if not released:
+        return
+    d_old = Decimal(prev.divisor_after)
+    mv_prev = Decimal(prev.level) * d_old
+    if mv_prev <= 0 or mv_prev + delta <= 0:
+        return
+    d_new = _q10(d_old * (mv_prev + delta) / mv_prev)
+    prev.divisor_after = d_new
+    prev.save(update_fields=['divisor_after', 'updated_at'])
+    IndexEvent.objects.create(
+        index=index, date=day, kind='restatement', divisor_before=d_old, divisor_after=d_new,
+        level=prev.level, detail={'reason': 'frozen name released at its restated history',
+                                  'released': released})
 
 
 def apply_deletions(index: IndexDefinition, day: date) -> List[dict]:
@@ -1003,13 +1012,21 @@ def run_day(day: date, force: bool = False, defs=None,
     out = {}
     if not is_trading_day(day):
         return out
-    for idx in defs:
-        out[idx.code] = calculate_day(idx, day, force=force)
-        apply_deletions(idx, day)
-    review = [ref for ref, eff in review_dates(day, day) if eff == day]
-    if review and not IndexEvent.objects.filter(index__in=defs, date=day, kind='reconstitution').exists():
-        proposals = propose(review[0], incumbents_by_index(day, defs), defs)
-        apply_reconstitution(proposals, day, snapshot_source=snapshot_source)
+    # One run at a time: the 6 PM retry and the 6:45 review apply can
+    # otherwise overlap on a third Friday.
+    if not cache.add(RUN_LOCK, day.isoformat(), RUN_LOCK_TTL):
+        logger.warning('Index run for %s skipped: another run holds %s', day, RUN_LOCK)
+        return out
+    try:
+        for idx in defs:
+            out[idx.code] = calculate_day(idx, day, force=force)
+            apply_deletions(idx, day)
+        review = [ref for ref, eff in review_dates(day, day) if eff == day]
+        if review and not IndexEvent.objects.filter(index__in=defs, date=day, kind='reconstitution').exists():
+            proposals = propose(review[0], incumbents_by_index(day, defs), defs)
+            apply_reconstitution(proposals, day, snapshot_source=snapshot_source)
+    finally:
+        cache.delete(RUN_LOCK)
     # The post-close steps above may have rescaled divisor_after.
     for v in out.values():
         if v is not None:
@@ -1052,7 +1069,25 @@ def verify(index: IndexDefinition) -> List[dict]:
         rows = list(basket_on(index, v.date))
         closes = closes_as_of([r.company_id for r in rows], v.date)
         held = {h['company_id']: Decimal(str(h['previous'])) for h in (v.held_names or [])}
-        mv = market_value(rows, closes, prices=held)
+        # A split restated after this day rewrote the stored closes and the
+        # spell's share count together, so an ordinary day recomputes with
+        # both as they stand now. A day that held the name at a frozen
+        # price (old terms) needs the count of the time, which the
+        # share_change event keeps.
+        shares_then = {}
+        for e in IndexEvent.objects.filter(index=index, kind='share_change', date__gt=v.date).order_by('date'):
+            d = e.detail or {}
+            if d.get('company_id') is not None and d['company_id'] not in shares_then:
+                shares_then[d['company_id']] = d.get('shares_before')
+        mv = ZERO
+        for r in rows:
+            p = held.get(r.company_id)
+            if p is None:
+                p = closes.get(r.company_id, (None,))[0]
+            if p is None:
+                continue
+            shares = shares_then.get(r.company_id, r.shares) if r.company_id in held else r.shares
+            mv += Decimal(p) * Decimal(shares) * Decimal(r.cap_factor)
         level = _q6(mv / Decimal(v.divisor)) if v.divisor else None
         if level is not None and abs(level - Decimal(v.level)) > Decimal('0.01'):
             problems.append({'date': v.date.isoformat(), 'problem': 'level',
@@ -1122,6 +1157,17 @@ def composition(index: IndexDefinition, day: date) -> dict:
     }
     return {'as_of': day.isoformat(), 'members': len(items), 'by_commodity': by_commodity,
             'by_exchange': by_exchange, 'by_cap_band': by_band, 'concentration': concentration}
+
+
+def next_reviews(today: Optional[date] = None, count: int = 4) -> List[dict]:
+    """The next review dates, as the calendar the code runs them on."""
+    today = today or date.today()
+    out = []
+    for ref, eff in review_dates(today, today + timedelta(days=460)):
+        out.append({'reference': ref.isoformat(), 'effective': eff.isoformat()})
+        if len(out) == count:
+            break
+    return out
 
 
 def basket_weighting(rows) -> str:
@@ -1200,6 +1246,7 @@ def company_index(company_id: int, defs=None) -> Optional[IndexDefinition]:
     ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=today))}
     if not rows:
         return None
+    defs = [d for d in defs if d.is_published]
     for d in defs:
         if not d.is_master and d.id in rows:
             return d

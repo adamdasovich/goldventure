@@ -636,7 +636,7 @@ class StockPriceScraper:
         Returns summary of results.
         """
         from core.models import Company
-        from core.index_calc import TSX_HOLIDAYS
+        from core.trading_calendar import TSX_HOLIDAYS
 
         # Stockwatch quotes carry no trade date (fetch_quote_stockwatch stamps
         # date.today()), so a fetch on an exchange holiday minted a full set
@@ -779,19 +779,12 @@ def get_price_problem(company_id: int) -> Optional[Dict]:
 
 
 def trading_days_since(last: Optional[date], today: date) -> Optional[int]:
-    """Weekdays after `last` up to and including `today`. Exchange holidays
-    are counted as trading days, which is why the threshold is 3, not 1."""
+    """TSX trading days after `last` up to and including `today`
+    (core/trading_calendar.py: weekdays minus exchange holidays)."""
     if last is None:
         return None
-    days = (today - last).days
-    if days <= 0:
-        return 0
-    weeks, rest = divmod(days, 7)
-    n = weeks * 5
-    for i in range(1, rest + 1):
-        if (last + timedelta(days=weeks * 7 + i)).weekday() < 5:
-            n += 1
-    return n
+    from core.trading_calendar import trading_days_since as _since
+    return _since(last, today)
 
 
 def find_stale_prices(today: Optional[date] = None,

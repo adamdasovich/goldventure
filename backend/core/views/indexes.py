@@ -26,7 +26,7 @@ from rest_framework.response import Response
 
 from ..index_calc import (
     benchmark, build_candidates, composition, constituents_on, ensure_definitions,
-    incumbents_by_index, index_summary, propose, screen,
+    incumbents_by_index, index_summary, next_reviews, propose, screen,
 )
 from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project
 
@@ -43,15 +43,14 @@ def _superuser(request):
     return None
 
 
-def _pct(a, b):
-    """a / b - 1 as a float, or None."""
-    if a is None or b is None or not b:
-        return None
-    return float(Decimal(a) / Decimal(b) - 1)
+def _published():
+    return [d for d in ensure_definitions() if d.is_published]
 
 
 def _index_or_404(code: str) -> IndexDefinition:
-    return get_object_or_404(IndexDefinition, code=code)
+    """An index the public can see: the admin's is_published switch hides
+    one from every public endpoint, the pages, the tools and the report."""
+    return get_object_or_404(IndexDefinition, code=code, is_published=True)
 
 
 def _summary(idx: IndexDefinition) -> dict:
@@ -83,7 +82,7 @@ def indexes_list(request):
     key = 'indexes:list'
     data = cache.get(key)
     if data is None:
-        data = {'indexes': [_summary(d) for d in ensure_definitions()]}
+        data = {'indexes': [_summary(d) for d in _published()], 'next_reviews': next_reviews()}
         cache.set(key, data, CACHE_TTL)
     return Response(data)
 
