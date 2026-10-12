@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import LogoMono from "@/components/LogoMono";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import AskAssistantButton from "@/components/AskAssistantButton";
@@ -163,14 +163,19 @@ export default function SiteHeader({
 
             {/* ── Desktop ── */}
             <div className="hidden lg:flex items-center space-x-1">
+              {/* Links styled as buttons, not buttons inside links: a
+                  <button> nested in an <a> is invalid HTML and browsers
+                  disagree about whether the click reaches the link. */}
               {links.map((link) => (
-                <Link key={link.href} href={link.href}>
-                  <Button
-                    variant={active === link.href ? "primary" : "ghost"}
-                    size="sm"
-                  >
-                    {link.label}
-                  </Button>
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={buttonClasses(
+                    active === link.href ? "primary" : "ghost",
+                    "sm",
+                  )}
+                >
+                  {link.label}
                 </Link>
               ))}
 
@@ -222,27 +227,28 @@ export default function SiteHeader({
               )}
 
               {!BETA_FREE_ACCESS && (
-                <Link href="/pricing">
-                  <Button variant="ghost" size="sm">
-                    Pricing
-                  </Button>
+                <Link href="/pricing" className={buttonClasses("ghost", "sm")}>
+                  Pricing
                 </Link>
               )}
 
               {user && (
-                <Link href="/dashboard">
-                  <Button variant="ghost" size="sm">
-                    Dashboard
-                  </Button>
+                <Link
+                  href="/dashboard"
+                  className={buttonClasses("ghost", "sm")}
+                >
+                  Dashboard
                 </Link>
               )}
 
               {user &&
                 userLinks.map((link) => (
-                  <Link key={link.href} href={link.href}>
-                    <Button variant="ghost" size="sm">
-                      {link.label}
-                    </Button>
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className={buttonClasses("ghost", "sm")}
+                  >
+                    {link.label}
                   </Link>
                 ))}
 
@@ -273,7 +279,7 @@ export default function SiteHeader({
             <div className="flex items-center gap-1 lg:hidden">
               <button
                 onClick={() => setMenuOpen((o) => !o)}
-                className="-mr-2 p-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
+                className="-mr-2 p-3 rounded-lg cursor-pointer text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
                 aria-label={menuOpen ? "Close menu" : "Open menu"}
                 aria-expanded={menuOpen}
                 aria-controls="site-menu"

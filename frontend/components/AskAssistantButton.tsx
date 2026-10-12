@@ -20,7 +20,7 @@ export default function AskAssistantButton({
   const { open } = useAssistant();
 
   const base =
-    "inline-flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors";
+    "inline-flex items-center gap-1.5 whitespace-nowrap font-medium cursor-pointer transition-colors";
 
   const styles =
     variant === "chip"
