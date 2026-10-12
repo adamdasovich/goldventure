@@ -37,7 +37,9 @@ export default function IndexChart({
     let metalRebased: number[] = [];
     if (showMetal && history.metal && history.metal.values.length > 1) {
       // Rebase to the index level on the first date both series share.
-      const first = history.metal.values.find((m) => dateIndex.has(m.date));
+      const first = history.metal.values.find(
+        (m) => dateIndex.has(m.date) && m.price > 0,
+      );
       if (first) {
         const level0 = values[dateIndex.get(first.date)!].level;
         metalRebased = history.metal.values

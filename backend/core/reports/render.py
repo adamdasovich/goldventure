@@ -156,6 +156,34 @@ def _render_metals_rows_html(metals: list[dict]) -> str:
     return ''.join(rows)
 
 
+def _render_indexes_rows_html(indexes: list[dict]) -> str:
+    if not indexes:
+        return ''
+    rows = []
+    for ix in indexes:
+        change = ix.get('wow_change_pct')
+        if change is None:
+            change_html = '<span class="flat">—</span>'
+        elif change > 0:
+            change_html = f'<span class="pos">+{change:.2f}%</span>'
+        elif change < 0:
+            change_html = f'<span class="neg">{change:.2f}%</span>'
+        else:
+            change_html = '<span class="flat">flat</span>'
+        label = escape(ix.get('name', ''))
+        if ix.get('small_sample'):
+            label += ' <span class="meta">(equal-weighted)</span>'
+        rows.append(
+            f'<tr>'
+            f'<td class="name">{label}</td>'
+            f'<td>{ix.get("level", 0):,.1f}</td>'
+            f'<td>{change_html}</td>'
+            f'<td class="meta">{ix.get("members", 0)} members</td>'
+            f'</tr>'
+        )
+    return ''.join(rows)
+
+
 def _render_financings_html(financings: dict) -> str:
     total_m = round((financings.get('total_amount_usd') or 0) / 1e6, 1)
     count = financings.get('count', 0)
@@ -291,6 +319,7 @@ def _prepare_template_context(data: dict[str, Any]) -> dict[str, Any]:
             data.get('technical_reports', []) or []
         ),
         'metals_rows_html': _render_metals_rows_html(data.get('metals', []) or []),
+        'indexes_rows_html': _render_indexes_rows_html(data.get('indexes', []) or []),
         'financings_html': _render_financings_html(data.get('financings', {}) or {}),
         'insiders_html': _render_insiders_html(data.get('insider_activity', {}) or {}),
         'theme_html': (

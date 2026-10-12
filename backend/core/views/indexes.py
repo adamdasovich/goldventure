@@ -25,15 +25,17 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from ..index_calc import (
-    benchmark, build_candidates, composition, constituents_on, ensure_definitions,
-    incumbents_by_index, index_summary, next_reviews, propose, screen,
+    accept_count, accept_price, benchmark, build_candidates, bump_index_cache, cache_version,
+    composition, constituents_on, ensure_definitions, incumbents_by_index, index_summary,
+    next_reviews, propose, screen, today_et,
 )
+from ..models import IndexConstituent
 from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project
 
 logger = logging.getLogger(__name__)
 
 CACHE_TTL = 600
-PUBLIC_EVENT_KINDS = ('base', 'reconstitution', 'deletion', 'restatement', 'share_change')
+PUBLIC_EVENT_KINDS = ('base', 'proposal', 'reconstitution', 'deletion', 'restatement', 'share_change', 'accept')
 HISTORY_MAX_DAYS = 3660
 
 
@@ -66,7 +68,8 @@ def _summary(idx: IndexDefinition) -> dict:
         return out
     s = index_summary(idx)
     out['latest'] = {
-        'date': latest.date.isoformat(), 'level': float(latest.level), 'status': latest.status,
+        'date': latest.date.isoformat(), 'level': float(latest.level),
+        'status': latest.status if s['active'] else 'not calculated',
         'note': latest.note, 'day_change': s['day_change'], 'month_change': s['month_change'],
         'since_base': s['since_base'], 'members': s['members'],
         'fresh_weight': float(latest.fresh_weight), 'carried': latest.carried,
@@ -79,7 +82,7 @@ def _summary(idx: IndexDefinition) -> dict:
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def indexes_list(request):
-    key = 'indexes:list'
+    key = f'indexes:{cache_version()}:list'
     data = cache.get(key)
     if data is None:
         data = {'indexes': [_summary(d) for d in _published()], 'next_reviews': next_reviews()}
@@ -96,10 +99,10 @@ def index_history(request, code):
     except (TypeError, ValueError):
         days = 365
     overlay = request.query_params.get('overlay') in ('1', 'true')
-    key = f'indexes:history:{code}:{days}:{int(overlay)}'
+    key = f'indexes:{cache_version()}:history:{code}:{days}:{int(overlay)}'
     data = cache.get(key)
     if data is None:
-        since = date.today() - timedelta(days=days)
+        since = today_et() - timedelta(days=days)
         values = (IndexValue.objects.filter(index=idx, date__gte=since).order_by('date')
                   .values_list('date', 'level', 'status'))
         data = {
@@ -129,11 +132,11 @@ def index_history(request, code):
 @permission_classes([AllowAny])
 def index_constituents(request, code):
     idx = _index_or_404(code)
-    key = f'indexes:constituents:{code}'
+    key = f'indexes:{cache_version()}:constituents:{code}'
     data = cache.get(key)
     if data is None:
         latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
-        as_of = latest.date if latest else date.today()
+        as_of = latest.date if latest else today_et()
         basket = constituents_on(idx, as_of)
         out = []
         for m in basket['rows']:
@@ -156,11 +159,11 @@ def index_constituents(request, code):
 @permission_classes([AllowAny])
 def index_composition(request, code):
     idx = _index_or_404(code)
-    key = f'indexes:composition:{code}'
+    key = f'indexes:{cache_version()}:composition:{code}'
     data = cache.get(key)
     if data is None:
         latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
-        as_of = latest.date if latest else date.today()
+        as_of = latest.date if latest else today_et()
         data = {'code': idx.code, 'name': idx.name, **composition(idx, as_of)}
         cache.set(key, data, CACHE_TTL)
     return Response(data)
@@ -168,9 +171,11 @@ def index_composition(request, code):
 
 def _public_detail(e: IndexEvent) -> dict:
     d = e.detail or {}
-    if e.kind in ('reconstitution', 'base'):
+    if e.kind in ('reconstitution', 'base', 'proposal'):
         return {k: d.get(k) for k in ('members', 'weighting', 'too_small', 'adds', 'drops',
                                       'effective_date', 'reference_date') if k in d}
+    if e.kind == 'accept':
+        return {k: d.get(k) for k in ('name', 'frozen_at', 'accepted_close', 'close_date') if k in d}
     if e.kind == 'deletion':
         return {'removed': d.get('removed', [])}
     if e.kind == 'share_change':
@@ -182,7 +187,7 @@ def _public_detail(e: IndexEvent) -> dict:
 @permission_classes([AllowAny])
 def index_events(request, code):
     idx = _index_or_404(code)
-    key = f'indexes:events:{code}'
+    key = f'indexes:{cache_version()}:events:{code}'
     data = cache.get(key)
     if data is None:
         events = IndexEvent.objects.filter(index=idx, kind__in=PUBLIC_EVENT_KINDS).order_by('-date', '-id')[:50]
@@ -198,7 +203,7 @@ def index_events(request, code):
 @permission_classes([AllowAny])
 def company_benchmark(request, company_id):
     company = get_object_or_404(Company, pk=company_id, is_deleted=False)
-    key = f'indexes:benchmark:{company_id}'
+    key = f'indexes:{cache_version()}:benchmark:{company_id}'
     data = cache.get(key)
     if data is None:
         data = {'benchmark': benchmark(company)}
@@ -209,6 +214,12 @@ def company_benchmark(request, company_id):
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def admin_index_review(request):
+    """GET: the latest day per index, the stored second-Friday proposal (or a
+    live one with ?recompute=1), frozen names, share counts that failed
+    their sanity check, eligible companies no sub-index can take, and the
+    overrides. POST {action, company_id, ...}: `override` sets
+    index_commodity, `accept_price` releases a frozen name at its actual
+    close, `accept_count` makes the current share count the baseline."""
     denied = _superuser(request)
     if denied:
         return denied
@@ -217,16 +228,25 @@ def admin_index_review(request):
             company = Company.objects.get(pk=int(request.data.get('company_id')), is_deleted=False)
         except (Company.DoesNotExist, TypeError, ValueError):
             return Response({'error': 'company_id'}, status=status.HTTP_400_BAD_REQUEST)
+        action = (request.data.get('action') or 'override').strip()
+        note = (request.data.get('note') or '')[:200]
+        if action == 'accept_price':
+            return Response({'company_id': company.id, 'accepted': accept_price(company.id, note)})
+        if action == 'accept_count':
+            return Response({'company_id': company.id, 'snapshot': accept_count(company.id, note)})
+        if action != 'override':
+            return Response({'error': f'unknown action {action}'}, status=status.HTTP_400_BAD_REQUEST)
         commodity = (request.data.get('index_commodity') or '').strip().lower()
         if commodity and commodity not in dict(Project.COMMODITY_TYPES):
             return Response({'error': f'unknown commodity {commodity}'}, status=status.HTTP_400_BAD_REQUEST)
         company.index_commodity = commodity
         company.save(update_fields=['index_commodity', 'updated_at'])
-        cache.delete_pattern('indexes:*') if hasattr(cache, 'delete_pattern') else None
+        bump_index_cache()
         return Response({'company_id': company.id, 'index_commodity': commodity})
 
-    today = date.today()
+    today = today_et()
     defs = ensure_definitions()
+    recompute = request.query_params.get('recompute') in ('1', 'true')
     cands = build_candidates(today, incumbents_by_index(today, defs).get(defs[0].code, set()))
     for c in cands:
         screen(c, today)
@@ -242,27 +262,50 @@ def admin_index_review(request):
             reasons[c.reason] = reasons.get(c.reason, 0) + 1
     overrides = [{'company_id': c.id, 'name': c.name, 'index_commodity': c.index_commodity}
                  for c in Company.objects.filter(is_deleted=False).exclude(index_commodity='').order_by('name')]
-    # What the next review would do with today's data: the same proposal
-    # the second-Friday task stores, computed live.
+    frozen = [{'index': r.index.code, 'company_id': r.company_id, 'name': r.company.name,
+               'ticker': r.company.ticker_symbol, 'held_price': float(r.held_price),
+               'held_since': r.held_since.isoformat() if r.held_since else None}
+              for r in IndexConstituent.objects.filter(effective_to__isnull=True, held_price__isnull=False)
+              .select_related('index', 'company').order_by('index_id', 'company__name')]
+    # The stored proposal from the last second Friday, if no review has
+    # been applied since; the live one only on request (it is the whole
+    # screen plus five basket solutions).
     proposal = {}
-    for p_code, p in propose(today, incumbents_by_index(today, defs), defs, cands=cands).items():
-        proposal[p_code] = {
-            'name': p.index.name, 'members': len(p.members), 'weighting': p.weighting,
-            'too_small': p.too_small,
-            'adds': [{'company_id': a['company_id'], 'name': a['name'], 'ticker': a['ticker'],
-                      'weight': float(a['weight'])} for a in p.adds],
-            'drops': p.drops, 'commodity_changes': p.commodity_changes,
-        }
-    latest = {d.code: IndexValue.objects.filter(index=d).order_by('-date').first() for d in defs}
+    proposal_source = 'stored'
+    for d in defs:
+        ev = IndexEvent.objects.filter(index=d, kind='proposal').order_by('-date', '-id').first()
+        applied = IndexEvent.objects.filter(index=d, kind='reconstitution').order_by('-date', '-id').first()
+        if ev and (applied is None or applied.date < ev.date):
+            det = ev.detail or {}
+            proposal[d.code] = {'name': d.name, 'reference_date': ev.date.isoformat(),
+                                'effective_date': det.get('effective_date'), 'members': det.get('members'),
+                                'weighting': det.get('weighting'), 'too_small': det.get('too_small'),
+                                'adds': det.get('adds', []), 'drops': det.get('drops', []),
+                                'commodity_changes': det.get('commodity_changes', [])}
+    if recompute or not proposal:
+        proposal_source = 'live'
+        proposal = {}
+        for p_code, p in propose(today, incumbents_by_index(today, defs), defs, cands=cands).items():
+            proposal[p_code] = {
+                'name': p.index.name, 'reference_date': today.isoformat(), 'effective_date': None,
+                'members': len(p.members), 'weighting': p.weighting, 'too_small': p.too_small,
+                'adds': [{'company_id': a['company_id'], 'name': a['name'], 'ticker': a['ticker'],
+                          'weight': float(a['weight'])} for a in p.adds],
+                'drops': p.drops, 'commodity_changes': p.commodity_changes,
+            }
+    latest = {}
+    for d in defs:
+        sm = index_summary(d)
+        v = sm['latest']
+        latest[d.code] = ({'date': v.date.isoformat(), 'level': float(v.level),
+                           'status': v.status if sm['active'] else 'not calculated',
+                           'note': v.note, 'members': sm['members'], 'fresh_weight': float(v.fresh_weight),
+                           'carried': v.carried, 'held': v.held_names} if v else None)
     return Response({
         'as_of': today.isoformat(), 'universe': len(cands), 'eligible': sum(1 for c in cands if c.eligible),
         'ineligible_by_reason': reasons, 'flagged_share_counts': flagged, 'unassigned': unassigned,
-        'overrides': overrides, 'commodities': [k for k, _ in Project.COMMODITY_TYPES],
-        'proposal': proposal,
-        'latest': {code: ({'date': v.date.isoformat(), 'level': float(v.level), 'status': v.status,
-                           'note': v.note, 'members': v.constituents, 'fresh_weight': float(v.fresh_weight),
-                           'carried': v.carried, 'held': v.held_names} if v else None)
-                   for code, v in latest.items()},
+        'frozen': frozen, 'overrides': overrides, 'commodities': [k for k, _ in Project.COMMODITY_TYPES],
+        'proposal': proposal, 'proposal_source': proposal_source, 'latest': latest,
         'definitions': [{'code': d.code, 'live_from': d.live_from.isoformat() if d.live_from else None,
                          'is_published': d.is_published} for d in defs],
     })

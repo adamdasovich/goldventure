@@ -108,6 +108,14 @@ class IndexConstituent(models.Model):
     shares = models.BigIntegerField()
     cap_factor = models.DecimalField(max_digits=16, decimal_places=10, default=Decimal('1'))
     split_marker = models.CharField(max_length=60, blank=True, default='')
+    # A close 5x from the previous close in use freezes the name: it is
+    # priced at held_price (the previous close) every day, fresh close or
+    # not, until a restatement of its history or an admin acceptance clears
+    # it. Both releases are divisor-neutral.
+    held_price = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    held_since = models.DateField(null=True, blank=True)
+    # 'cap' or 'equal': the weighting the spell was opened with.
+    weighting = models.CharField(max_length=5, default='cap')
     # Weight on the day the spell started; informational.
     weight = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     commodity = models.CharField(max_length=20, blank=True, default='')
@@ -174,6 +182,7 @@ class IndexEvent(models.Model):
         ('deletion', 'Deletion between reviews'),
         ('share_change', 'Share count adjusted for a split'),
         ('restatement', 'Published level restated'),
+        ('accept', 'Admin accepted a frozen price or a share count'),
         ('hold', 'Day held or carried'),
     ]
 
@@ -212,3 +221,17 @@ class ShareCountSnapshot(models.Model):
 
     def __str__(self):
         return f"{self.company_id} {self.date}: {self.shares}"
+
+
+# A change to a definition (is_published, live_from) must reach the public
+# API at once, not when its 10-minute cache rolls.
+from django.db.models.signals import post_save  # noqa: E402
+
+
+def _bump_cache_on_definition_change(sender, **kwargs):
+    from core.index_calc import bump_index_cache
+    bump_index_cache()
+
+
+post_save.connect(_bump_cache_on_definition_change, sender=IndexDefinition,
+                  dispatch_uid='index_definition_cache_bump')

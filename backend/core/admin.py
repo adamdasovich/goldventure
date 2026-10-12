@@ -1552,7 +1552,8 @@ class IndexDefinitionAdmin(admin.ModelAdmin):
 @admin.register(IndexConstituent)
 class IndexConstituentAdmin(admin.ModelAdmin):
     list_display = ['index', 'company', 'effective_from', 'effective_to', 'shares', 'cap_factor',
-                    'weight', 'commodity', 'entry_reason', 'exit_reason']
+                    'weight', 'weighting', 'commodity', 'held_price', 'held_since', 'entry_reason',
+                    'exit_reason']
     list_select_related = ['index', 'company']
     list_filter = ['index', 'entry_reason', 'exit_reason', 'commodity']
     search_fields = ['company__name', 'company__ticker_symbol']

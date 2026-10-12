@@ -17,14 +17,14 @@ Registered with Celery through the import at the end of core/tasks.py.
 """
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 
 from celery import shared_task
-from django.utils import timezone
 
 from .index_calc import (
-    apply_reconstitution, ensure_definitions, incumbents_by_index, is_trading_day, nth_friday,
-    propose, review_dates, run_day,
+    _snapshot_shares, _upsert_event, apply_reconstitution, bump_index_cache, ensure_definitions,
+    incumbents_by_index, is_trading_day, nth_friday, propose, review_dates, run_day, run_lock,
+    today_et,
 )
 from .models import IndexEvent, IndexValue
 from .tasks import log_task_failure
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 def _today() -> date:
-    return timezone.localtime(timezone.now()).date()
+    return today_et()
 
 
 @shared_task(bind=True, max_retries=2, default_retry_delay=300, time_limit=900,
@@ -82,13 +82,20 @@ def propose_reconstitution_task(self):
     if ref != nth_friday(ref.year, ref.month, 2):
         return {'skipped': f'{ref} is not a second Friday'}
     defs = ensure_definitions()
-    eff = nth_friday(ref.year, ref.month, 3)
+    review = review_dates(ref, ref + timedelta(days=10))
+    eff = review[0][1] if review else nth_friday(ref.year, ref.month, 3)
     proposals = propose(ref, incumbents_by_index(ref, defs), defs)
+    # The reference date's share counts, dated today, so the apply a week
+    # later (which recomputes from the reference date) uses these, not the
+    # counts of the apply day.
+    master = proposals[defs[0].code]
+    _snapshot_shares([{'company_id': c.company_id, 'shares': c.shares}
+                      for c in master.candidates if c.shares and not c.flags], ref, 'reference')
     for code, p in proposals.items():
         detail = p.summary()
         detail['effective_date'] = eff.isoformat()
-        IndexEvent.objects.update_or_create(
-            index=p.index, date=ref, kind='proposal', defaults={'detail': detail})
+        _upsert_event(p.index, ref, 'proposal', detail=detail)
+    bump_index_cache()
     return {code: {'members': len(p.members), 'adds': len(p.adds), 'drops': len(p.drops)}
             for code, p in proposals.items()}
 
@@ -111,7 +118,13 @@ def apply_reconstitution_task(self):
     if not IndexValue.objects.filter(index=defs[0], date=eff).exists():
         return {'skipped': f'no value on {eff}; the price fetch has not produced closes'}
     ref = review[0][0]
-    proposals = propose(ref, incumbents_by_index(eff, defs), defs)
-    apply_reconstitution(proposals, eff)
+    with run_lock(f'review {eff.isoformat()}') as acquired:
+        if not acquired:
+            return {'skipped': 'another index run holds the lock; the daily run applies the review itself'}
+        if IndexEvent.objects.filter(index=defs[0], date=eff, kind='reconstitution').exists():
+            return {'skipped': 'already applied'}
+        proposals = propose(ref, incumbents_by_index(eff, defs), defs)
+        apply_reconstitution(proposals, eff)
+    bump_index_cache()
     return {code: {'members': len(p.members), 'adds': len(p.adds), 'drops': len(p.drops)}
             for code, p in proposals.items()}

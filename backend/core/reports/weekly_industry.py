@@ -1079,8 +1079,8 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for idx in IndexDefinition.objects.filter(is_published=True).order_by('id'):
         v_end = IndexValue.objects.filter(index=idx, date__lte=end).order_by('-date').first()
-        if v_end is None:
-            continue
+        if v_end is None or v_end.date < start:
+            continue   # not calculated this week (too few members since its last review)
         v_start = IndexValue.objects.filter(index=idx, date__lte=start).order_by('-date').first()
         rows = list(basket_on(idx, v_end.date))
         ids = [r.company_id for r in rows]

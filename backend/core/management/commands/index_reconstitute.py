@@ -17,7 +17,8 @@ from datetime import date
 from django.core.management.base import BaseCommand, CommandError
 
 from core.index_calc import (
-    apply_reconstitution, ensure_definitions, incumbents_by_index, is_trading_day, propose,
+    apply_reconstitution, bump_index_cache, ensure_definitions, incumbents_by_index, is_trading_day,
+    propose, run_lock, today_et,
 )
 from core.models import IndexEvent, IndexValue
 
@@ -33,7 +34,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         defs = ensure_definitions()
-        ref = date.fromisoformat(opts['reference_date']) if opts['reference_date'] else date.today()
+        ref = date.fromisoformat(opts['reference_date']) if opts['reference_date'] else today_et()
         eff = date.fromisoformat(opts['effective_date']) if opts['effective_date'] else None
         if opts['apply']:
             if eff is None:
@@ -66,5 +67,9 @@ class Command(BaseCommand):
         if not opts['apply']:
             self.stdout.write('dry run; nothing written')
             return
-        apply_reconstitution(proposals, eff)
+        with run_lock(f'review {eff.isoformat()}') as acquired:
+            if not acquired:
+                raise CommandError('another index run holds the lock; try again in a minute')
+            apply_reconstitution(proposals, eff)
+        bump_index_cache()
         self.stdout.write(self.style.SUCCESS(f'applied; new spells start {eff} + 1 trading day'))

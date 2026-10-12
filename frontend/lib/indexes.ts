@@ -224,6 +224,8 @@ export interface IndexComposition {
 
 export interface ReviewProposal {
   name: string;
+  reference_date?: string;
+  effective_date?: string | null;
   members: number;
   weighting: "cap" | "equal";
   too_small: boolean;
@@ -260,8 +262,17 @@ export interface AdminReview {
     cap: number | null;
   }[];
   overrides: { company_id: number; name: string; index_commodity: string }[];
+  frozen: {
+    index: string;
+    company_id: number;
+    name: string;
+    ticker: string;
+    held_price: number;
+    held_since: string | null;
+  }[];
   commodities: string[];
   proposal: Record<string, ReviewProposal>;
+  proposal_source: "stored" | "live";
   latest: Record<
     string,
     {
@@ -279,12 +290,28 @@ export interface AdminReview {
 }
 
 export const indexesAdminAPI = {
-  review: () => apiFetch<AdminReview>("/admin/indexes/review/"),
+  review: (recompute = false) =>
+    apiFetch<AdminReview>(
+      `/admin/indexes/review/${recompute ? "?recompute=1" : ""}`,
+    ),
   setOverride: (company_id: number, index_commodity: string) =>
     apiFetch<{ company_id: number; index_commodity: string }>(
       "/admin/indexes/review/",
-      { method: "POST", body: JSON.stringify({ company_id, index_commodity }) },
+      {
+        method: "POST",
+        body: JSON.stringify({ action: "override", company_id, index_commodity }),
+      },
     ),
+  acceptPrice: (company_id: number) =>
+    apiFetch<{ company_id: number }>("/admin/indexes/review/", {
+      method: "POST",
+      body: JSON.stringify({ action: "accept_price", company_id }),
+    }),
+  acceptCount: (company_id: number) =>
+    apiFetch<{ company_id: number }>("/admin/indexes/review/", {
+      method: "POST",
+      body: JSON.stringify({ action: "accept_count", company_id }),
+    }),
 };
 
 export const indexesCompositionAPI = {

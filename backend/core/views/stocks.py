@@ -401,9 +401,12 @@ def stock_quote(request, company_id):
                 quote_result.get('latest_trading_day', str(today)), 'alpha_vantage')
 
     # 4. Database fallback
-    market_data = MarketData.objects.filter(company=company, date=today).first()
+    # The latest stored close on or before today: the feed writes no row on
+    # an exchange holiday or a weekend (2026-10-12), so an exact-date lookup
+    # would miss exactly when the live sources are quietest.
+    market_data = MarketData.objects.filter(company=company, date__lte=today).order_by('-date').first()
     if market_data:
-        yesterday = MarketData.objects.filter(company=company, date__lt=today).order_by('-date').first()
+        yesterday = MarketData.objects.filter(company=company, date__lt=market_data.date).order_by('-date').first()
         change, change_pct = 0.0, 0.0
         if yesterday and yesterday.close_price and yesterday.close_price > 0:
             change = float(market_data.close_price - yesterday.close_price)

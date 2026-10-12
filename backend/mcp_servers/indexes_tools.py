@@ -14,6 +14,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Dict
 
+from core.trading_calendar import today_et
+
 from .base import BaseMCPServer
 
 CODES = ('jmi', 'jmi-gold', 'jmi-silver', 'jmi-copper', 'jmi-lithium')
@@ -110,7 +112,8 @@ class IndexesToolsServer(BaseMCPServer):
             out['status'] = 'not yet calculated'
             return out
         out.update({
-            'date': latest.date.isoformat(), 'level': _f(latest.level), 'status': latest.status,
+            'date': latest.date.isoformat(), 'level': _f(latest.level),
+            'status': latest.status if s['active'] else 'not calculated (too few members since this date)',
             'day_change': s['day_change'], 'month_change': s['month_change'],
             'since_base': s['since_base'], 'members': s['members'],
             'weighting': 'equal (small sample)' if s['small_sample'] else 'market cap, capped',
@@ -135,7 +138,7 @@ class IndexesToolsServer(BaseMCPServer):
                 out['error'] = f'No index {code}; codes are {", ".join(CODES)}'
                 return out
             days = max(5, min(int(days or 30), 400))
-            since = date.today() - timedelta(days=days)
+            since = today_et() - timedelta(days=days)
             out['history'] = {
                 'code': idx.code,
                 'values': [{'date': d.isoformat(), 'level': _f(lv), 'status': st}
@@ -151,7 +154,7 @@ class IndexesToolsServer(BaseMCPServer):
         if idx is None:
             return {'error': f'No index {code}; codes are {", ".join(CODES)}'}
         latest = IndexValue.objects.filter(index=idx).order_by('-date').first()
-        as_of = latest.date if latest else date.today()
+        as_of = latest.date if latest else today_et()
         members = []
         for i, m in enumerate(constituents_on(idx, as_of)['rows'], 1):
             c, r = m['company'], m['row']

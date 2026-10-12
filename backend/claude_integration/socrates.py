@@ -284,6 +284,29 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
                 ids.append(r["document_id"])
         return _document_sources(ids)
 
+    # JMI indexes: the index pages and the members they list.
+    if tool_name.startswith("indexes_"):
+        if isinstance(result, dict):
+            for r in _rows(result, "indexes")[:6]:
+                row = _source("index", r.get("name", "JMI index"), r.get("url"), r.get("date"),
+                              f"level {r.get('level')}" if r.get("level") is not None else "")
+                if row:
+                    out.append(row)
+            for r in _rows(result, "members")[:6]:
+                row = _source("index", r.get("name", "Company"), r.get("url"), r.get("member_since"),
+                              f"{r.get('weight_pct', 0):.2f}% of {result.get('name', 'the index')}")
+                if row:
+                    out.append(row)
+            if result.get("index_url") and result.get("index_name"):
+                row = _source("index", result["index_name"], result["index_url"], result.get("as_of"), "benchmark")
+                if row:
+                    out.append(row)
+            if result.get("url") and result.get("company") and result.get("in_index"):
+                row = _source("index", result["company"], result["url"], None, result.get("ticker") or "")
+                if row:
+                    out.append(row)
+        return out
+
     # Insiders: the company's insider tab.
     if tool_name.startswith("insiders_"):
         if isinstance(result, dict) and isinstance(result.get("company"), dict):

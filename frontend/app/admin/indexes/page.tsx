@@ -30,17 +30,35 @@ export default function IndexesAdminPage() {
   const [saving, setSaving] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (recompute = false) => {
     setLoading(true);
     setError(null);
     try {
-      setData(await indexesAdminAPI.review());
+      setData(await indexesAdminAPI.review(recompute));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load");
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const act = async (
+    label: string,
+    companyId: number,
+    fn: () => Promise<unknown>,
+  ) => {
+    setSaving(companyId);
+    setNotice(null);
+    try {
+      await fn();
+      setNotice(label);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Action failed");
+    } finally {
+      setSaving(null);
+    }
+  };
 
   useEffect(() => {
     if (user?.is_superuser) load();
@@ -87,7 +105,7 @@ export default function IndexesAdminPage() {
             </Link>
           </p>
         </div>
-        <Button variant="secondary" onClick={load} disabled={loading}>
+        <Button variant="secondary" onClick={() => load()} disabled={loading}>
           {loading ? "Loading…" : "Refresh"}
         </Button>
       </div>
@@ -211,8 +229,23 @@ export default function IndexesAdminPage() {
           {/* Next review */}
           <section>
             <h3 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-400">
-              Next review, as today&apos;s data would run it
+              {data.proposal_source === "stored"
+                ? "Next review, as proposed on the second Friday"
+                : "Next review, as today's data would run it"}
             </h3>
+            <p className="mb-3 text-xs text-slate-500">
+              {data.proposal_source === "stored"
+                ? "This is the stored proposal the apply will use (reference-date share counts). "
+                : "No stored proposal since the last review; computed from today's data. "}
+              <button
+                type="button"
+                className="text-gold-400 hover:underline"
+                onClick={() => load(true)}
+                disabled={loading}
+              >
+                Recompute with today&apos;s data
+              </button>
+            </p>
             <div className="grid gap-4 lg:grid-cols-2">
               {Object.entries(data.proposal).map(([code, p]) => (
                 <div
@@ -263,6 +296,46 @@ export default function IndexesAdminPage() {
                 </div>
               ))}
             </div>
+          </section>
+
+          {/* Frozen names */}
+          <section>
+            <h3 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-400">
+              Frozen at a previous close ({data.frozen.length})
+            </h3>
+            {data.frozen.length === 0 ? (
+              <p className="text-sm text-slate-500">None.</p>
+            ) : (
+              <ul className="space-y-1 text-sm">
+                {data.frozen.map((f) => (
+                  <li key={`${f.index}-${f.company_id}`} className="flex flex-wrap items-center gap-3 text-slate-300">
+                    <span className="text-slate-500">{f.index}</span>
+                    <Link href={`/companies/${f.company_id}`} className="text-slate-100 hover:text-gold-400">
+                      {f.name}
+                    </Link>
+                    <span className="text-slate-500">
+                      {f.ticker} · held at ${f.held_price} since {f.held_since ?? "?"}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      disabled={saving === f.company_id}
+                      onClick={() =>
+                        act("Price accepted; the name flows from its latest close.", f.company_id, () =>
+                          indexesAdminAPI.acceptPrice(f.company_id),
+                        )
+                      }
+                    >
+                      {saving === f.company_id ? "Saving…" : "Accept the print"}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-2 text-xs text-slate-500">
+              A close 5× from the previous one is a consolidation the feed never restated, or a
+              different instrument. Restate it with <code>adjust_price_history</code> on the server
+              (the index releases the name on its own), or accept the print if the move is real.
+            </p>
           </section>
 
           {/* Flagged share counts */}

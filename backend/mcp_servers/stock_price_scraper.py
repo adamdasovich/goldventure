@@ -47,7 +47,7 @@ class StockPriceScraper:
     # A quote this far from our last stored close is treated as a different
     # instrument rather than a real move. Juniors are volatile, so the band is
     # wide; the collisions we saw were 26x to 1,514x.
-    MAX_PRICE_RATIO = 5.0
+    MAX_PRICE_RATIO = 5.0   # == core.trading_calendar.PRICE_JUMP_RATIO; the index freezes on the same band
 
     # A per-venue volume row is a bad print, and is left out of the day's
     # volume, when it is more than BAD_PRINT_RATIO times a reference the bad
@@ -719,6 +719,11 @@ def fetch_and_save_stock_prices() -> Dict:
 # ---------------------------------------------------------------------------
 
 PRICE_FEED_EXCHANGES = ('tsx', 'tsxv', 'cse')   # the listings Stockwatch quotes
+# Counted on the TSX calendar (core/trading_calendar.py) since 2026-10-12;
+# before that holidays counted as trading days, which is why this was set
+# to 3 rather than 1. Kept at 3: two missed sessions are within a thin
+# name's normal silence, and the index's own coverage check reports a dead
+# feed the same evening.
 STALE_PRICE_TRADING_DAYS = 3
 # A one-day move this large is either real or a consolidation/split whose
 # history was never adjusted: anything inside MAX_PRICE_RATIO passes the

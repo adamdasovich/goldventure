@@ -112,6 +112,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     console.error("Failed to fetch insider people for sitemap:", error);
   }
 
+  // JMI indexes: only the published ones have a page (the others 404).
+  let indexCodes: string[] = [];
+  try {
+    const response = await fetch(`${API_BASE_URL}/indexes/`, {
+      next: { revalidate: 3600 },
+    });
+    if (response.ok) {
+      const data = await response.json();
+      indexCodes = (data.indexes || []).map((i: { code: string }) => i.code);
+    }
+  } catch (error) {
+    console.error("Failed to fetch index list for sitemap:", error);
+  }
+
   // Published Ask Socrates dialogues (staff-curated, /ask-socrates/q/<slug>).
   let publicAnswers: { slug: string; updated_at: string }[] = [];
   try {
@@ -229,14 +243,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly",
       priority: 0.6,
     },
-    ...["jmi", "jmi-gold", "jmi-silver", "jmi-copper", "jmi-lithium"].map(
-      (code) => ({
-        url: `${baseUrl}/indexes/${code}`,
-        lastModified: lastModifiedFor("/indexes"),
-        changeFrequency: "daily" as const,
-        priority: 0.7,
-      }),
-    ),
+    ...indexCodes.map((code) => ({
+      url: `${baseUrl}/indexes/${code}`,
+      lastModified: lastModifiedFor("/indexes"),
+      changeFrequency: "daily" as const,
+      priority: 0.7,
+    })),
     {
       url: `${baseUrl}/insiders`,
       lastModified: lastModifiedFor("/insiders"),

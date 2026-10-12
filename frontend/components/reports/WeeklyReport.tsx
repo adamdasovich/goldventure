@@ -858,7 +858,9 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             ["ahead", "Week ahead"],
             ["corporate", "Corporate"],
             ["themes", "Themes"],
-          ].map(([id, t]) => (
+          ]
+            .concat((data.indexes?.length ?? 0) > 0 ? [["indexes", "JMI indexes"]] : [])
+            .map(([id, t]) => (
             <li key={id}>
               <a
                 href={`#${id}`}

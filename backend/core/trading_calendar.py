@@ -8,7 +8,14 @@ against the TMX calendar when it is posted.
 """
 
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import List
+
+# A quote this far from the last close in use is a different instrument or
+# an unrestated consolidation, never a trade: the feed rejects it
+# (stock_price_scraper._is_plausible) and the index freezes a name on it
+# (index_calc). One number, owned here so neither side re-invents it.
+PRICE_JUMP_RATIO = Decimal('5')
 
 TSX_HOLIDAYS = {
     date(2026, 1, 1), date(2026, 2, 16), date(2026, 4, 3), date(2026, 5, 18),
@@ -69,3 +76,11 @@ def trading_days_since(earlier: date, later: date) -> int:
 
 def is_month_end_trading_day(d: date) -> bool:
     return is_trading_day(d) and next_trading_day(d).month != d.month
+
+
+def today_et() -> date:
+    """Today in the exchange's time zone (settings.TIME_ZONE, America/Toronto).
+    `date.today()` is the process's local date, UTC on the droplet, and is a
+    day ahead of the market from 8 PM ET."""
+    from django.utils import timezone
+    return timezone.localtime(timezone.now()).date()

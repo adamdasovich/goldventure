@@ -15,7 +15,7 @@ from datetime import date
 
 from django.core.management.base import BaseCommand
 
-from core.index_calc import ensure_definitions, is_trading_day, run_day
+from core.index_calc import ensure_definitions, is_trading_day, run_day, today_et
 from core.models import IndexValue
 
 
@@ -39,7 +39,14 @@ class Command(BaseCommand):
                     f'{d.code:<12} {v.date} {v.level:>12} {v.status:<9} members={v.constituents} '
                     f'fresh={v.fresh_weight} carried={v.carried} {v.note}')
             return
-        day = date.fromisoformat(opts['date']) if opts['date'] else date.today()
+        day = date.fromisoformat(opts['date']) if opts['date'] else today_et()
+        latest = IndexValue.objects.filter(index=defs[0]).order_by('-date').first()
+        if opts['force'] and latest and day < latest.date:
+            self.stdout.write(self.style.ERROR(
+                f'--force on {day} would break the divisor chain: {latest.date} and every day after it '
+                f'start from {day}\'s divisor. Recompute from {day} forward with index_backfill --reset, '
+                f'or restate through the admin.'))
+            return
         if not is_trading_day(day):
             self.stdout.write(self.style.WARNING(f'{day} is not a trading day'))
             return

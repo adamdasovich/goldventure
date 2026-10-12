@@ -186,6 +186,13 @@
             {{ metals_rows_html|safe }}
           </table>
 
+          {% if indexes_rows_html %}
+          <h2>JMI Indexes (WoW)</h2>
+          <table class="metals-tbl">
+            {{ indexes_rows_html|safe }}
+          </table>
+          {% endif %}
+
           <h2>Financings Closed</h2>
           {{ financings_html|safe }}
 

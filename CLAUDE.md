@@ -428,9 +428,18 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   calendar (holiday set, trading-day helpers) is `core/trading_calendar.py`,
   shared by the index calculation and the stale-price alarm.
 - `is_published` on a definition hides an index from every public endpoint,
-  page, Socrates tool and the weekly report. A name whose close jumps 5x in
-  a day is frozen at the previous price until `adjust_price_history`
-  restates it; the release is divisor-neutral (a `restatement` event).
+  page, Socrates tool and the weekly report. A name whose close jumps 5x
+  (`trading_calendar.PRICE_JUMP_RATIO`, the feed's own band) is frozen:
+  `IndexConstituent.held_price` prices it every day until
+  `adjust_price_history` restates the history or the admin page accepts
+  the print; both releases are divisor-neutral (`restatement` / `accept`
+  events). Moves inside 5x flow. A share-count sanity flag excludes the
+  name until the admin page accepts the count (a dated snapshot).
+- Every reader uses `trading_calendar.today_et()` (Toronto), never
+  `date.today()`: the droplet is UTC and a day ahead from 8 PM ET. Public
+  index cache keys carry `cache_version()`; `bump_index_cache()` runs after
+  every run, admin action and definition save.
+- Review findings and the deferred design items: `docs/INDEX_REVIEW_3.md`.
 
 ---
 

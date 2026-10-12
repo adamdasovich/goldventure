@@ -192,10 +192,10 @@ class DailyChainTests(TestCase):
         self.assertAlmostEqual(float(gold2.level), 1000 * (1 + 0.1 / 5), places=3)
 
         # Day 3: B is deactivated before the close; the removal happens after
-        # the day's calculation and rescales the divisor. C jumps 80% with no
-        # split evidence and is held at its previous close.
+        # the day's calculation and rescales the divisor. C prints 10x its
+        # previous close with no restated history: frozen at 0.12.
         d3 = ic.next_trading_day(d2)
-        for t, p in [('A', '1.10'), ('B', '0.50'), ('C', '0.216'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+        for t, p in [('A', '1.10'), ('B', '0.50'), ('C', '1.20'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
             self.close(t, d3, p)
         b = self.companies['B']
         b.is_active = False
@@ -204,7 +204,7 @@ class DailyChainTests(TestCase):
         v3 = values['jmi']
         self.assertEqual(len(v3.held_names), 1)
         self.assertEqual(v3.held_names[0]['name'], 'C Corp')
-        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)   # held at previous close
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)   # frozen at the previous close
         self.assertEqual(v3.carried, 1)
         self.assertEqual(v3.status, 'published')
         self.assertNotEqual(v3.divisor, v3.divisor_after)
@@ -213,16 +213,19 @@ class DailyChainTests(TestCase):
         row = IndexConstituent.objects.get(index__code='jmi', company=b)
         self.assertEqual(row.exit_reason, 'deactivated')
         self.assertEqual(row.effective_to, ic.next_trading_day(d3))
+        c_row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['C'])
+        self.assertEqual(c_row.held_price, Decimal('0.1200'))
+        self.assertEqual(c_row.held_since, d3)
 
-        # Day 4: flat prices (C now really at 0.216 for a second day, so it
-        # flows). The level moves only by C's rise; B's removal cost nothing.
+        # Day 4: flat prices. C stays frozen, so the level is unchanged and
+        # B's removal cost nothing.
         d4 = ic.next_trading_day(d3)
-        for t, p in [('A', '1.10'), ('C', '0.216'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+        for t, p in [('A', '1.10'), ('C', '1.18'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
             self.close(t, d4, p)
         v4 = ic.run_day(d4)['jmi']
         self.assertEqual(v4.constituents, 5)
-        # MV without B at day-3 close: 55+6+30+25+40 = 156M; with C at 0.216: 160.8M.
-        self.assertAlmostEqual(float(v4.level), float(v3.level) * 160.8 / 156, places=3)
+        self.assertEqual(len(v4.held_names), 1)
+        self.assertAlmostEqual(float(v4.level), float(v3.level), places=3)
         self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi', date=d4).index), [])
 
     def test_split_adjustment_only_for_a_new_restatement(self):
@@ -280,7 +283,7 @@ class DailyChainTests(TestCase):
         self.assertTrue(IndexEvent.objects.filter(index__code='jmi', date=d4, kind='restatement').exists())
         self.assertEqual(ic.verify(v4.index), [])
 
-    def test_a_real_run_up_is_never_frozen(self):
+    def test_a_real_run_up_flows(self):
         ic.set_base(BASE)
         flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
         days = []
@@ -288,24 +291,118 @@ class DailyChainTests(TestCase):
         for _ in range(4):
             d = ic.next_trading_day(d)
             days.append(d)
-        # C: +80%, +76%, +71%, flat. Held once, then it flows; never frozen.
+        # C: +80%, +76%, +71%, flat. Inside the 5x band every print flows.
         for d, p in zip(days, ['0.216', '0.38', '0.65', '0.65']):
             self.close('C', d, p)
             for t, pf in flat:
                 self.close(t, d, pf)
-        v1 = ic.run_day(days[0])['jmi']
-        self.assertIn('held one day', v1.held_names[0]['reason'])
-        v2 = ic.run_day(days[1])['jmi']
+        levels = []
+        for d, p in zip(days, [0.216, 0.38, 0.65, 0.65]):
+            v = ic.run_day(d)['jmi']
+            self.assertEqual(v.held_names, [])
+            self.assertAlmostEqual(float(v.level), 1000 * (165 + p * 50) / 171, places=3)
+            levels.append(v)
+        self.assertEqual(levels[0].status, 'published')
+        self.assertEqual(ic.verify(levels[-1].index), [])
+
+    def test_frozen_name_stays_frozen_without_a_fresh_close(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        self.close('C', d2, '1.20')   # 10x, frozen; no close at all on d3
+        v2 = ic.run_day(d2)['jmi']
+        self.assertEqual(v2.level, Decimal('1000'))
+        v3 = ic.run_day(d3)['jmi']
+        self.assertEqual(v3.level, Decimal('1000'))
+        self.assertEqual(v3.held_names[0]['name'], 'C Corp')
+        self.assertEqual(v3.carried, 1)
+        # And a forced re-run of the release day reproduces it exactly.
+        StockPrice.objects.filter(company=self.companies['C'], date__lte=BASE).update(
+            close_price=Decimal('1.20'), source=f'Stockwatch (split-adj 10:1 to {BASE.isoformat()})')
+        d4 = ic.next_trading_day(d3)
+        for t, p in flat:
+            self.close(t, d4, p)
+        self.close('C', d4, '1.18')
+        first = ic.run_day(d4)['jmi']
+        self.assertEqual(first.held_names, [])
+        again = ic.run_day(d4, force=True)['jmi']
+        self.assertEqual(again.held_names, [])
+        self.assertEqual(again.level, first.level)
+        self.assertEqual(again.divisor_after, first.divisor_after)
+        self.assertEqual(IndexEvent.objects.filter(index__code='jmi', date=d4, kind='restatement').count(), 1)
+        self.assertEqual(ic.verify(again.index), [])
+
+    def test_small_consolidation_flows_and_its_restatement_is_absorbed(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        d4 = ic.next_trading_day(d3)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3, d4):
+            for t, p in flat:
+                self.close(t, d, p)
+        # A 3:1 consolidation the feed accepted: 0.12 -> 0.36 flows as a move.
+        self.close('C', d2, '0.36')
+        self.close('C', d3, '0.35')
+        self.close('C', d4, '0.35')
+        v2 = ic.run_day(d2)['jmi']
         self.assertEqual(v2.held_names, [])
-        self.assertAlmostEqual(float(v2.level), 1000 * (165 + 0.38 * 50) / 171, places=3)
-        v3 = ic.run_day(days[2])['jmi']
-        self.assertIn('held one day', v3.held_names[0]['reason'])   # +71% on the day, held once more
-        v4 = ic.run_day(days[3])['jmi']
-        self.assertEqual(v4.held_names, [])
-        self.assertAlmostEqual(float(v4.level), 1000 * (165 + 0.65 * 50) / 171, places=3)
-        for v in (v1, v2, v3, v4):
-            self.assertEqual(v.status, 'published')
+        self.assertAlmostEqual(float(v2.level), 1000 * (165 + 18) / 171, places=3)
+        v3 = ic.run_day(d3)['jmi']
+        # The admin restates the history through the base date (old rows x3)
+        # and the count is divided by 3; the prints since were already in
+        # new-share terms, so the count change is absorbed by the divisor.
+        StockPrice.objects.filter(company=self.companies['C'], date__lte=BASE).update(
+            close_price=Decimal('0.36'), source=f'Stockwatch (split-adj 3:1 to {BASE.isoformat()})')
+        v4 = ic.run_day(d4)['jmi']
+        self.assertEqual(v4.status, 'published')
+        self.assertAlmostEqual(float(v4.level), float(v3.level), places=3)
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['C'])
+        self.assertEqual(row.shares, 16_666_667)
+        ev = IndexEvent.objects.get(index__code='jmi', date=d4, kind='restatement')
+        self.assertEqual(len(ev.detail['absorbed']), 1)
         self.assertEqual(ic.verify(v4.index), [])
+
+    def test_accept_price_releases_a_frozen_name(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        self.close('C', d2, '1.20')
+        self.close('C', d3, '1.20')
+        v2 = ic.run_day(d2)['jmi']
+        self.assertEqual(len(v2.held_names), 1)
+        out = ic.accept_price(self.companies['C'].id, 'takeover bid')
+        self.assertEqual([o['index'] for o in out], ['jmi', 'jmi-gold'])
+        self.assertFalse(IndexConstituent.objects.filter(company=self.companies['C'], held_price__isnull=False).exists())
+        self.assertTrue(IndexEvent.objects.filter(index__code='jmi', kind='accept').exists())
+        v3 = ic.run_day(d3)['jmi']
+        self.assertEqual(v3.held_names, [])
+        self.assertEqual(v3.status, 'published')
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)   # the release was neutral
+
+    def test_universe_rules(self):
+        pending = Company.objects.create(name='Pending Corp', status='public', exchange='tsxv',
+                                         ticker_symbol='PND', shares_outstanding=10_000_000,
+                                         approval_status='pending_approval')
+        self.assertNotIn(pending.id, [c.id for c in ic.universe_queryset()])
+        a = self.companies['A']
+        Project.objects.create(company=a, name='Sold copper mine', project_stage='production',
+                               primary_commodity='copper', country='Canada', is_flagship=True, is_active=False)
+        a = next(c for c in ic.universe_queryset() if c.id == a.id)
+        self.assertEqual(ic.assign_commodity(a, a.projects.all()), ('gold', 'majority'))
+
+    def test_cache_version_bumps(self):
+        v = ic.cache_version()
+        ic.bump_index_cache()
+        self.assertEqual(ic.cache_version(), v + 1)
 
     def test_liquidity_counts_quiet_days_as_zero(self):
         a = self.companies['A']

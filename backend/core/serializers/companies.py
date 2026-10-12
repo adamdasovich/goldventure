@@ -44,6 +44,10 @@ class CompanySerializer(serializers.ModelSerializer):
     news_count = serializers.SerializerMethodField()
     insider_activity = serializers.SerializerMethodField()
 
+    # The JMI sub-index override (core/index_calc.py); set through the
+    # superuser review endpoint, read-only here.
+    index_commodity = serializers.CharField(read_only=True)
+
     class Meta:
         model = Company
         fields = [
@@ -51,7 +55,7 @@ class CompanySerializer(serializers.ModelSerializer):
             'incorporation_date', 'jurisdiction', 'website', 'news_url',
             'headquarters_city', 'headquarters_country',
             'ceo_name', 'cfo_name', 'ir_contact_name', 'ir_contact_email', 'ir_contact_phone',
-            'market_cap_usd', 'shares_outstanding', 'current_price',
+            'market_cap_usd', 'shares_outstanding', 'current_price', 'index_commodity',
             'description', 'logo_url', 'is_active',
             'tagline', 'logo_file', 'data_completeness_score',
             'general_email', 'media_email', 'general_phone',
@@ -547,6 +551,10 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
     has_management = serializers.SerializerMethodField()
     has_financial_filings = serializers.SerializerMethodField()
 
+    # The JMI sub-index override (core/index_calc.py); set through the
+    # superuser review endpoint, read-only here.
+    index_commodity = serializers.CharField(read_only=True)
+
     class Meta:
         model = Company
         fields = [
@@ -554,7 +562,7 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
             'incorporation_date', 'jurisdiction', 'website', 'news_url',
             'headquarters_city', 'headquarters_country',
             'ceo_name', 'cfo_name', 'ir_contact_name', 'ir_contact_email', 'ir_contact_phone',
-            'market_cap_usd', 'shares_outstanding', 'current_price',
+            'market_cap_usd', 'shares_outstanding', 'current_price', 'index_commodity',
             'description', 'logo_url', 'is_active',
             'tagline', 'logo_file', 'data_completeness_score',
             'general_email', 'media_email', 'general_phone',

@@ -198,11 +198,12 @@ export default async function IndexMethodologyPage() {
         </p>
         <p className={P}>
           A member that is halted stays in at its last close. A member whose
-          close is 5× or more the price in use (an unrestated consolidation, or
-          a different instrument under the same symbol) is frozen at the
-          previous price until its history is restated or it leaves at a review;
-          one that moves 50% to 5× without a split on file is held for one day
-          and flows on the next if the second close confirms.
+          close is 5× or more away from its previous close (an unrestated
+          consolidation, or a different instrument under the same symbol) is
+          frozen at the previous close, every day, until its price history is
+          restated or an editor confirms the print is real; either release is
+          absorbed by the divisor so the level does not move on it. Moves inside
+          that band flow as trades.
         </p>
 
         <h2 className={H2}>Reviews and changes between them</h2>
