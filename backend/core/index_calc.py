@@ -207,6 +207,8 @@ class Candidate:
     exchange: str
     price: Optional[Decimal] = None
     price_date: Optional[date] = None
+    # The printed close when `price` is a frozen name's held price.
+    actual_price: Optional[Decimal] = None
     shares: Optional[int] = None
     shares_source: str = ''
     closes_total: int = 0
@@ -344,6 +346,7 @@ def build_candidates(as_of: date, incumbent_ids: Iterable[int] = (),
         if c.id in closes:
             cand.price, cand.price_date, _ = closes[c.id]
         if c.id in held:
+            cand.actual_price = cand.price
             cand.price = Decimal(held[c.id])
         if c.id in shares:
             cand.shares, cand.shares_source = shares[c.id]
@@ -395,6 +398,16 @@ def screen(c: Candidate, as_of: date) -> Candidate:
         return fail('cap below floor')
     if cap > hi:
         return fail('cap above ceiling')
+    # A frozen name is weighted at its held price, but it is judged on its
+    # printed close too: if the print is real the company has outgrown the
+    # index, and if it is an unrestated consolidation the count is wrong.
+    # Either way it does not belong until someone resolves it.
+    if c.actual_price is not None and c.shares:
+        printed = Decimal(c.actual_price) * Decimal(c.shares)
+        if c.exchange != 'tsx' and printed > VENTURE_CAP_SANITY:
+            return fail('share count sanity')
+        if printed > hi:
+            return fail('cap above ceiling at the printed close')
     if c.price < (PRICE_MIN_INCUMBENT if inc else PRICE_MIN):
         return fail('price below floor')
     if c.closes_total < history_required(as_of):

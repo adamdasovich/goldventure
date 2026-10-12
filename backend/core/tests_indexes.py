@@ -115,6 +115,13 @@ class ScreenTests(SimpleTestCase):
         self.assertEqual(ic.screen(self.cand(price=Decimal('5'), shares=2_000_000_000), day).reason,
                          'share count sanity')
 
+    def test_frozen_name_is_judged_on_its_printed_close_too(self):
+        day = date(2026, 10, 9)
+        c = self.cand(price=Decimal('0.50'), actual_price=Decimal('7.00'), incumbent=True)   # 14x print, 700M at the print
+        self.assertEqual(ic.screen(c, day).reason, 'cap above ceiling at the printed close')
+        c = self.cand(price=Decimal('0.50'), actual_price=Decimal('0.60'), incumbent=True)
+        self.assertTrue(ic.screen(c, day).eligible)
+
     def test_incumbent_buffer(self):
         day = date(2026, 10, 9)
         c = self.cand(shares=4_000_000_000, price=Decimal('0.15'), incumbent=True)  # C$600M
