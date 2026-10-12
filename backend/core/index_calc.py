@@ -78,6 +78,11 @@ LIQUIDITY_MIN_INCUMBENT = Decimal('5000')
 STALE_REMOVE_DAYS = 10
 COVERAGE_MIN = Decimal('0.90')
 SINGLE_MOVE_MAX = Decimal('0.50')
+# A close this far from the price the previous level used is a different
+# instrument or an unrestated consolidation, not a trade (the feed's own
+# MAX_PRICE_RATIO). The name is frozen at the previous price until the
+# history is restated (a new split-adjust marker) or it leaves at a review.
+FREEZE_RATIO = Decimal('5')
 INDEX_MOVE_MAX = Decimal('0.08')
 RECONCILE_TOLERANCE = Decimal('0.000001')
 # A TSX-V or CSE name computing above this is a share-count error, not a
@@ -669,12 +674,14 @@ def apply_reconstitution(proposals: Dict[str, Proposal], effective_date: date,
                 r.save(update_fields=['effective_to', 'exit_reason'])
             new_rows = []
             if not p.too_small:
+                markers = split_markers([m['company_id'] for m in p.members])
                 for m in p.members:
                     new_rows.append(IndexConstituent(
                         index=idx, company_id=m['company_id'], effective_from=start,
                         shares=m['shares'], cap_factor=_q10(Decimal(m['factor'])),
                         weight=_q6(Decimal(m['weight'])), commodity=m['commodity'],
                         commodity_how=m['commodity_how'], entry_reason='reconstitution',
+                        split_marker=markers.get(m['company_id'], ('',))[0],
                     ))
                 IndexConstituent.objects.bulk_create(new_rows)
                 _snapshot_shares(p.members, p.reference_date, snapshot_source)
@@ -726,11 +733,13 @@ def set_base(base_date: Optional[date] = None, snapshot_source: str = 'reconstru
                 IndexEvent.objects.create(index=idx, date=base_date, kind='base',
                                           detail={'too_small': True, 'members': len(p.members)})
                 continue
+            markers = split_markers([m['company_id'] for m in p.members])
             rows = [IndexConstituent(
                 index=idx, company_id=m['company_id'], effective_from=base_date,
                 shares=m['shares'], cap_factor=_q10(Decimal(m['factor'])),
                 weight=_q6(Decimal(m['weight'])), commodity=m['commodity'],
                 commodity_how=m['commodity_how'], entry_reason='base',
+                split_marker=markers.get(m['company_id'], ('',))[0],
             ) for m in p.members]
             IndexConstituent.objects.bulk_create(rows)
             _snapshot_shares(p.members, base_date, snapshot_source)
@@ -782,12 +791,13 @@ def split_markers(company_ids: Iterable[int]) -> Dict[int, Tuple[str, Decimal, D
 
 
 def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dict]:
-    """When the feed has restated a constituent's price history for a split
-    or consolidation during the current spell ('split-adj A:B to DATE', A
-    old shares per B new, DATE on or after the spell started), the share
-    count on the spell is restated by the same ratio. Market value is
-    unchanged, so the divisor is not. A restatement dated before the spell
-    is already in the count the spell was opened with."""
+    """When the feed restates a constituent's price history for a split or
+    consolidation after its spell opened ('split-adj A:B to DATE', A old
+    shares per B new), the share count on the spell is restated by the
+    same ratio. Market value is unchanged, so the divisor is not. A spell
+    records the marker its history already carried when it opened, so a
+    restatement made before then (the whole reconstructed period) is never
+    applied to a count that already reflects it."""
     changed = []
     markers = split_markers([r.company_id for r in rows])
     for r in rows:
@@ -795,7 +805,7 @@ def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dic
         if not m:
             continue
         marker, a, b, through = m
-        if r.split_marker == marker or through < r.effective_from or a <= 0 or b <= 0:
+        if r.split_marker == marker or a <= 0 or b <= 0:
             continue
         before = r.shares
         r.shares = int(round(float(Decimal(before) * b / a)))
@@ -826,7 +836,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
     ids = [r.company_id for r in rows]
     closes = closes_as_of(ids, day)
     prev_closes = closes_as_of(ids, prev.date)
-    apply_split_adjustments(index, rows, day)
+    adjusted = {c['company_id'] for c in apply_split_adjustments(index, rows, day)}
 
     divisor = Decimal(prev.divisor_after)
     prev_used = {h['company_id']: Decimal(str(h['previous'])) for h in (prev.held_names or [])}
@@ -845,16 +855,22 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         pp_actual = prev_closes.get(r.company_id, (None, None, ''))[0]
         pp_actual = Decimal(pp_actual) if pp_actual else None
         # The price the previous level used: the held price when the check
-        # held this name yesterday, else its close.
-        pp = prev_used.get(r.company_id, pp_actual)
+        # held this name yesterday, else its close. A history restated
+        # today is consistent again, so the hold is released.
+        pp = pp_actual if r.company_id in adjusted else prev_used.get(r.company_id, pp_actual)
         price = p
         fresh = pd == day
-        if (fresh and pp_actual and abs(p / pp_actual - ONE) >= SINGLE_MOVE_MAX
+        reason = ''
+        if fresh and pp and r.company_id not in adjusted and (p / pp >= FREEZE_RATIO or p / pp <= ONE / FREEZE_RATIO):
+            reason = f'{float(p / pp):.1f}x the price in use; frozen until the history is restated'
+        elif (fresh and pp_actual and abs(p / pp_actual - ONE) >= SINGLE_MOVE_MAX
                 and not split_evidence(r.company_id, day)):
+            reason = f'moved {float(p / pp_actual - ONE) * 100:.0f}% with no split evidence; held one day'
+        if reason:
             price = pp
             fresh = False
             held.append({'company_id': r.company_id, 'name': r.company.name,
-                         'close': float(p), 'previous': float(pp)})
+                         'close': float(p), 'previous': float(pp), 'reason': reason})
         v = price * Decimal(r.shares) * Decimal(r.cap_factor)
         mv += v
         if fresh:

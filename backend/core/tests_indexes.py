@@ -218,23 +218,55 @@ class DailyChainTests(TestCase):
         self.assertAlmostEqual(float(v4.level), float(v3.level) * 160.8 / 156, places=3)
         self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi', date=d4).index), [])
 
-    def test_split_adjustment_only_during_the_spell(self):
-        ic.set_base(BASE)
+    def test_split_adjustment_only_for_a_new_restatement(self):
         a = self.companies['A']
-        row = IndexConstituent.objects.get(index__code='jmi', company=a)
-        # Restated before the spell: the count the spell opened with is
-        # already in new-share terms, so nothing changes.
+        # Restated before the spell opens: the spell records the marker and
+        # the count it opened with stands.
         StockPrice.objects.filter(company=a, date__lt=BASE).update(
             source='Stockwatch (split-adj 10:1 to 2026-02-20)')
+        ic.set_base(BASE)
+        row = IndexConstituent.objects.get(index__code='jmi', company=a)
+        self.assertEqual(row.split_marker, 'split-adj 10:1 to 2026-02-20')
         self.assertEqual(ic.apply_split_adjustments(row.index, [row], BASE), [])
         self.assertEqual(IndexConstituent.objects.get(pk=row.pk).shares, 50_000_000)
-        # Restated during the spell: the count is divided by the ratio once.
+        # A new restatement during the spell: the count is divided once.
         d2 = ic.next_trading_day(BASE)
         StockPrice.objects.filter(company=a).update(source=f'Stockwatch (split-adj 10:1 to {d2.isoformat()})')
         changed = ic.apply_split_adjustments(row.index, [row], d2)
         self.assertEqual(changed[0]['shares_after'], 5_000_000)
         self.assertEqual(ic.apply_split_adjustments(row.index, [row], d2), [])
         self.assertTrue(IndexEvent.objects.filter(index__code='jmi', kind='share_change', date=d2).exists())
+
+    def test_unrestated_consolidation_is_frozen(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        self.close('C', d2, '1.20')   # 10x: a consolidation the feed never restated
+        self.close('C', d3, '1.18')
+        v2 = ic.run_day(d2)['jmi']
+        self.assertEqual(v2.level, Decimal('1000'))
+        self.assertIn('frozen', v2.held_names[0]['reason'])
+        v3 = ic.run_day(d3)['jmi']   # still frozen: the second close confirms nothing
+        self.assertEqual(v3.level, Decimal('1000'))
+        self.assertEqual(v3.held_names[0]['previous'], 0.12)
+        # The admin restates the history (old rows x10) and the count is
+        # divided by 10: the name flows again at its real price.
+        d4 = ic.next_trading_day(d3)
+        StockPrice.objects.filter(company=self.companies['C'], date__lte=BASE).update(
+            close_price=Decimal('1.20'), source=f'Stockwatch (split-adj 10:1 to {BASE.isoformat()})')
+        for t, p in flat:
+            self.close(t, d4, p)
+        self.close('C', d4, '1.18')
+        v4 = ic.run_day(d4)['jmi']
+        self.assertEqual(v4.held_names, [])
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['C'])
+        self.assertEqual(row.shares, 5_000_000)
+        # C is now 5M x 1.18 = 5.9M against 6M at the base: level 170.9/171.
+        self.assertAlmostEqual(float(v4.level), 1000 * 170.9 / 171, places=3)
 
     def test_coverage_hold(self):
         ic.set_base(BASE)
