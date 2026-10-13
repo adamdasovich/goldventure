@@ -243,8 +243,20 @@ def login_user(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # Authenticate user
+    # Authenticate user. The field is labelled "username" but people type the
+    # email address they registered with (phones autofill a plus-addressed
+    # variant into the username box, so they never know it). If the value
+    # contains an @ and no username matches, fall back to the account whose
+    # email it is. Email is not unique on the model: only an unambiguous
+    # single active match is tried.
     user = authenticate(username=username, password=password)
+
+    if user is None and '@' in username:
+        matches = list(
+            User.objects.filter(email__iexact=username.strip(), is_active=True)[:2]
+        )
+        if len(matches) == 1:
+            user = authenticate(username=matches[0].username, password=password)
 
     if user is None:
         return Response(

@@ -197,7 +197,7 @@ export function LoginModal({ onClose, onSwitchToRegister }: LoginModalProps) {
                 htmlFor="username"
                 className="block text-sm font-medium text-slate-300 mb-2"
               >
-                Username
+                Username or email
               </label>
               <input
                 type="text"
@@ -205,7 +205,8 @@ export function LoginModal({ onClose, onSwitchToRegister }: LoginModalProps) {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className={inputClass}
-                placeholder="Enter your username"
+                placeholder="Enter your username or email"
+                autoComplete="username"
                 required
               />
             </div>
