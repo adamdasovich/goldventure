@@ -79,6 +79,18 @@ class IndexesToolsServer(BaseMCPServer):
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
+    def _resolve_with_candidates(ref: str):
+        """(company, candidate names): one resolution, the ambiguity kept."""
+        from .rag_utils import resolve_company
+        ref = (ref or '').strip()
+        if not ref:
+            return None, []
+        if ref.isdigit():
+            from core.models import Company
+            return Company.objects.filter(id=int(ref), is_deleted=False).first(), []
+        return resolve_company(ref)
+
+    @staticmethod
     def _index(code: str):
         from core.models import IndexDefinition
         code = (code or 'jmi').strip().lower()
@@ -153,11 +165,8 @@ class IndexesToolsServer(BaseMCPServer):
         out = {'code': idx.code, 'name': idx.name, 'as_of': as_of.isoformat(), 'members_total': len(members),
                'url': f'/indexes/{idx.code}'}
         if company:
-            c = self._resolve_company(company)
+            c, names = self._resolve_with_candidates(company)
             if c is None:
-                from .rag_utils import resolve_company
-                _, candidates = resolve_company(company)
-                names = [getattr(x, 'name', x) for x in candidates]
                 out['lookup'] = {'company': company, 'found': False, 'in_index': None, 'member': None,
                                  'note': (f'"{company}" matches several companies: {", ".join(names)}'
                                           if names else f'No company matches "{company}"')}

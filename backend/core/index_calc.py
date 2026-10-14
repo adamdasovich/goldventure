@@ -929,9 +929,9 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
             since = date.fromisoformat(d['since']) if d.get('since') else None
             if (d.get('company_id') is not None and d.get('held_price') is not None
                     and since is not None and since <= day and d['company_id'] not in accepted):
-                accepted[d['company_id']] = {**d, 'event_date': e.date.isoformat()}
-        replay_prices = {cid: Decimal(a['held_price']) for cid, a in accepted.items()
-                         if date.fromisoformat(a['event_date']) > day}
+                accepted[d['company_id']] = {'held_price': Decimal(d['held_price']), 'since': since,
+                                             'event_date': e.date}
+        replay_prices = {cid: a['held_price'] for cid, a in accepted.items() if a['event_date'] > day}
         adjustments = {c['company_id']: c for c in apply_split_adjustments(index, rows, day)}
         _absorb_restatements(index, prev, rows, prev_closes, adjustments, day)
         prev.refresh_from_db(fields=['divisor_after'])
@@ -951,21 +951,26 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
             p = Decimal(p)
             pp_actual = prev_closes.get(r.company_id, (None, None, ''))[0]
             pp_actual = Decimal(pp_actual) if pp_actual else None
-            acc = accepted.get(r.company_id) if r.held_price is None else None
+            # An accept whose freeze covers this day is replayed whatever the
+            # spell says now (a later freeze can be open). The spell's own
+            # freeze applies only from the day it began; a recompute of an
+            # earlier day sees the name as it was then.
+            acc = accepted.get(r.company_id)
+            frozen_now = r.held_price is not None and (r.held_since is None or r.held_since <= day)
             if (acc is None and r.held_price is None and pd == day and pp_actual
                     and (p / pp_actual >= FREEZE_RATIO or p / pp_actual <= ONE / FREEZE_RATIO)):
                 r.held_price = pp_actual
                 r.held_since = day
                 r.save(update_fields=['held_price', 'held_since'])
+                frozen_now = True
             if acc is not None:
-                price = Decimal(acc['held_price'])
-                since = date.fromisoformat(acc['since']) if acc.get('since') else None
-                pp = price if (since and since < day) else pp_actual
+                price = acc['held_price']
+                pp = price if acc['since'] < day else pp_actual
                 carried += 1
                 held.append({'company_id': r.company_id, 'name': r.company.name, 'close': float(p),
-                             'previous': float(price), 'since': acc.get('since'),
+                             'previous': float(price), 'since': acc['since'].isoformat(),
                              'reason': 'frozen through this close; the print was accepted after it'})
-            elif r.held_price is not None:
+            elif frozen_now:
                 price = Decimal(r.held_price)
                 # The price in use yesterday: the held price when the freeze
                 # predates today, else yesterday's actual close.
@@ -1133,20 +1138,18 @@ def accept_count(company_id: int, note: str = '') -> Optional[dict]:
     master = next(d for d in ensure_definitions() if d.is_master)
     ref = pending_reference_date(master)
     snap_date = today
-    if ref is not None and ref <= today:
+    if ref is not None and ref < today:
         # Date it where the apply judges the flag, unless the second-Friday
         # task already wrote the reference date's count there: that row is
-        # the count on the reference date and the review sizes on it, so an
-        # accept must not replace it with a later count.
+        # the count on the reference date and the review sizes on it, so a
+        # later accept must not replace it. (On the reference day itself the
+        # accept corrects that day's row, which is what an edit that day
+        # means.)
         if not ShareCountSnapshot.objects.filter(company=company, date=ref).exists():
             snap_date = ref
-    existing = ShareCountSnapshot.objects.filter(company=company, date=snap_date).first()
-    if existing is not None and existing.source == 'reference':
-        snap = existing
-    else:
-        snap, _ = ShareCountSnapshot.objects.update_or_create(
-            company=company, date=snap_date,
-            defaults={'shares': company.shares_outstanding, 'source': 'accepted'})
+    snap, _ = ShareCountSnapshot.objects.update_or_create(
+        company=company, date=snap_date,
+        defaults={'shares': company.shares_outstanding, 'source': 'accepted'})
     bump_index_cache()
     return {'company_id': company_id, 'name': company.name, 'shares': snap.shares, 'date': snap.date.isoformat()}
 

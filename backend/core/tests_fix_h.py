@@ -253,6 +253,19 @@ class StalePriceAlarmTests(TestCase):
         self.assertTrue(out['success'])
         self.assertNotIn('price_feed_check', out)
 
+    def test_price_task_retries_once_when_another_fetch_holds_the_lock(self):
+        from celery.exceptions import Retry
+        from core.tasks import fetch_stock_prices_task
+        locked = {'success': False, 'locked': True, 'successful': 0, 'failed': 0, 'skipped': 0, 'errors': []}
+        with mock.patch('mcp_servers.stock_price_scraper.fetch_and_save_stock_prices', return_value=locked), \
+                mock.patch.object(fetch_stock_prices_task, 'retry', side_effect=Retry('locked')) as retry:
+            result = fetch_stock_prices_task.apply()
+        self.assertEqual(result.status, 'RETRY')
+        # One retry, five minutes out, with a budget that outlasts the lock's TTL;
+        # the generic handler must not schedule a second one on top of it.
+        self.assertEqual(retry.call_count, 1)
+        self.assertEqual(retry.call_args.kwargs, {'countdown': 300, 'max_retries': 4})
+
     def test_price_task_attaches_the_check(self):
         from core.tasks import fetch_stock_prices_task
         result = {'success': True, 'successful': 1, 'failed': 0, 'skipped': 0, 'errors': []}

@@ -480,6 +480,16 @@ class DailyChainTests(TestCase):
         self.assertEqual(v1.level, Decimal('1000'))
         self.assertEqual(v1.divisor_after, levels[0].divisor_after)
         self.assertEqual(v1.held_names[0]['name'], 'C Corp')
+        # A second freeze later does not change how the accepted days replay.
+        d4 = ic.next_trading_day(days[2])
+        for t, p in flat:
+            self.close(t, d4, p)
+        self.close('C', d4, '12.00')   # 10x again: frozen at 1.20 from d4
+        ic.run_day(d4)
+        again = ic.calculate_day(levels[0].index, days[0], force=True)
+        self.assertEqual(again.level, Decimal('1000'))
+        self.assertEqual(again.held_names[0]['previous'], 0.12)
+        self.assertEqual(again.divisor_after, levels[0].divisor_after)
         # And the accept's own day absorbs the switch exactly as before.
         v3 = ic.calculate_day(levels[2].index, days[2], force=True)
         self.assertEqual(v3.level, Decimal('1000'))

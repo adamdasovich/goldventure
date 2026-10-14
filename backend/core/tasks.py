@@ -8,6 +8,7 @@ import logging
 import time
 import traceback
 from celery import shared_task
+from celery.exceptions import Retry
 from django.conf import settings
 from django.utils import timezone
 from datetime import datetime
@@ -1024,8 +1025,9 @@ def fetch_stock_prices_task(self):
             # lock a killed fetch left behind (SIGKILL at the time limit, a
             # worker restart mid-batch) expires in 15 min, so retry rather
             # than give the day up: this is the acks-late redelivery path.
+            # Four tries five minutes apart outlast the lock's 15-minute TTL.
             logger.warning('Stock price fetch skipped: another fetch is running; retrying in 5 min')
-            raise self.retry(countdown=300)
+            raise self.retry(countdown=300, max_retries=4)
 
         # A missing quote is only counted as 'skipped' above, which is how
         # 26 public companies sat on frozen prices for up to six months
@@ -1059,6 +1061,10 @@ def fetch_stock_prices_task(self):
                     logger.info(f"  - {error}")
             return result
 
+    except Retry:
+        # The lock retry above: Celery's Retry is an Exception, and the
+        # handler below would schedule a second retry on top of it.
+        raise
     except Exception as e:
         logger.error(f"Error in stock price fetching task: {str(e)}")
         self.retry(exc=e)  # Retry with exponential backoff
