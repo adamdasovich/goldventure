@@ -211,6 +211,7 @@ export default function SiteHeader({
                   className={buttonClasses(
                     active === link.href ? "primary" : "ghost",
                     "sm",
+                    "whitespace-nowrap",
                   )}
                 >
                   {link.label}
@@ -290,7 +291,7 @@ export default function SiteHeader({
                   </Link>
                 ))}
 
-              <AskAssistantButton className="mr-1" />
+              <AskAssistantButton className="mr-1" compact />
 
               {user ? (
                 <div className="flex items-center space-x-3 ml-3 pl-3 border-l border-slate-700">
