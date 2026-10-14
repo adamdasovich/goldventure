@@ -11,9 +11,11 @@ the days we are missing and never touches a day we have.
 
 What it writes
 --------------
-One ``StockPrice`` and one ``MarketData`` row per missing trading day, source
-'Yahoo', in the quote's own currency. The change columns are derived from the
-previous bar of the fetched series, as save_price does from the stored one.
+One ``StockPrice`` and one ``MarketData`` row per missing trading day before
+today, source 'Yahoo', built by ``StockPriceScraper.price_row_fields`` so a
+back-filled row has the same columns as a daily one; the change columns come
+from the previous bar of the fetched series. Today is left to the daily
+task: during the session Yahoo's last bar is the trade so far, not a close.
 Published index levels are not restated: a back-filled name was not a
 constituent on those days. ``index_backfill --reset`` would see the longer
 history and could pick a different universe at past reviews; that is the
@@ -44,13 +46,12 @@ Usage
 
 import time
 from datetime import date
-from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from core.models import Company, MarketData, StockPrice
-from core.trading_calendar import PRICE_JUMP_RATIO
+from core.trading_calendar import PRICE_JUMP_RATIO, today_et
 from mcp_servers.stock_price_scraper import StockPriceScraper
 
 
@@ -65,12 +66,13 @@ class Command(BaseCommand):
         parser.add_argument('--range', default='1y',
                             help="Yahoo range to fetch (default 1y; 2y, 6mo, ...).")
         parser.add_argument('--delay', type=float, default=0.7,
-                            help="Seconds between companies (default 0.7).")
+                            help="Seconds between Yahoo requests (default 0.7).")
         parser.add_argument('--apply', action='store_true',
                             help="Write the rows. Without it, report only.")
 
     def handle(self, *args, **opts):
         scraper = StockPriceScraper()
+        today = today_et().isoformat()
         companies = (
             Company.objects.filter(is_active=True, is_deleted=False)
             .exclude(ticker_symbol='')
@@ -82,35 +84,35 @@ class Command(BaseCommand):
         total_written = 0
         rows = []
         for company in companies:
-            stored = StockPrice.objects.filter(company=company).count()
-            if not opts['company'] and stored >= opts['min_closes']:
+            # One query gives the count, the stored dates and the latest close.
+            stored = list(StockPrice.objects.filter(company=company)
+                          .order_by('date').values_list('date', 'close_price'))
+            if not opts['company'] and len(stored) >= opts['min_closes']:
                 continue
             if scraper.yahoo_symbol(company.ticker_symbol, company.exchange) is None:
-                rows.append((company, stored, 'no Yahoo suffix for exchange %r' % company.exchange, 0))
+                rows.append((company, len(stored), 'no Yahoo suffix for exchange %r' % company.exchange, 0))
                 continue
 
-            bars = scraper.fetch_yahoo_bars(company.ticker_symbol, company.exchange,
-                                            range_=opts['range'])
+            bars = [b for b in scraper.fetch_yahoo_bars(company.ticker_symbol, company.exchange,
+                                                        range_=opts['range'])
+                    if b['date'] < today]
             time.sleep(opts['delay'])
             if not bars:
-                rows.append((company, stored, 'no bars from Yahoo', 0))
+                rows.append((company, len(stored), 'no bars from Yahoo', 0))
                 continue
 
-            latest = (StockPrice.objects.filter(company=company)
-                      .order_by('-date').first())
-            if latest and latest.close_price and latest.close_price > 0:
-                ratio = float(bars[-1]['close']) / float(latest.close_price)
+            latest_close = stored[-1][1] if stored else None
+            if latest_close and latest_close > 0:
+                ratio = float(bars[-1]['close']) / float(latest_close)
                 if ratio > float(PRICE_JUMP_RATIO) or ratio < 1 / float(PRICE_JUMP_RATIO):
-                    rows.append((company, stored,
+                    rows.append((company, len(stored),
                                  f"REFUSED: Yahoo {bars[-1]['close']} vs stored "
-                                 f"{latest.close_price} ({ratio:.1f}x), wrong symbol?", 0))
+                                 f"{latest_close} ({ratio:.1f}x), wrong symbol?", 0))
                     continue
 
-            have = set(StockPrice.objects.filter(company=company)
-                       .values_list('date', flat=True))
-            have_iso = {d.isoformat() for d in have}
-            missing = [b for b in bars if b['date'] not in have_iso]
-            rows.append((company, stored,
+            have = {d for d, _ in stored}
+            missing = [b for b in bars if date.fromisoformat(b['date']) not in have]
+            rows.append((company, len(stored),
                          f"{len(bars)} bars {bars[0]['date']}..{bars[-1]['date']}, "
                          f"{len(missing)} missing", len(missing)))
             if opts['apply'] and missing:
@@ -133,33 +135,13 @@ class Command(BaseCommand):
         prev_close = None
         with transaction.atomic():
             for bar in bars:
-                close = bar['close']
-                if prev_close:
-                    change_amount = (close - prev_close).quantize(Decimal('0.0001'))
-                    change_percent = ((close - prev_close) / prev_close * 100).quantize(Decimal('0.01'))
-                else:
-                    change_amount = change_percent = Decimal('0')
-                prev_close = close
-
                 day = date.fromisoformat(bar['date'])
+                stock_fields, market_fields = StockPriceScraper.price_row_fields(
+                    company, bar, prev_close)
+                prev_close = bar['close']
                 if day in have:
                     continue
-                currency = bar.get('currency') or (
-                    'CAD' if company.exchange in StockPriceScraper.CANADIAN_EXCHANGES else 'USD')
-                StockPrice.objects.create(
-                    company=company, date=day, close_price=close, volume=bar['volume'],
-                    open_price=bar['open'], high_price=bar['high'], low_price=bar['low'],
-                    change_amount=change_amount, change_percent=change_percent,
-                    currency=currency, source='Yahoo',
-                )
-                MarketData.objects.get_or_create(
-                    company=company, date=day,
-                    defaults=dict(
-                        open_price=bar['open'] or close, high_price=bar['high'] or close,
-                        low_price=bar['low'] or close, close_price=close,
-                        volume=bar['volume'], change_amount=change_amount,
-                        change_percent=change_percent, currency=currency, source='Yahoo',
-                    ),
-                )
+                StockPrice.objects.create(company=company, date=day, **stock_fields)
+                MarketData.objects.get_or_create(company=company, date=day, defaults=market_fields)
                 written += 1
         return written

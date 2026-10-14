@@ -141,9 +141,12 @@ class PriceProblemTests(TestCase):
             self.scraper.last_problem = ('defunct', 'Stockwatch marks the symbol DEFUNCT')
             return None
         with mock.patch.object(self.scraper, 'fetch_quote_stockwatch', side_effect=defunct), \
+                mock.patch.object(self.scraper, 'fetch_quote_yahoo') as yahoo, \
                 mock.patch.object(self.scraper, 'fetch_quote_alpha_vantage', return_value=None):
             self.assertIsNone(self.scraper.fetch_company_price(self.company))
         self.assertEqual(get_price_problem(self.company.id)['kind'], 'defunct')
+        # Stockwatch's verdict stands; Yahoo's carried-forward bar is not asked for.
+        yahoo.assert_not_called()
 
     def test_the_first_reason_of_the_day_stands(self):
         from mcp_servers.stock_price_scraper import get_price_problem
@@ -158,6 +161,7 @@ class PriceProblemTests(TestCase):
         for day in (date(2026, 9, 24), date(2026, 9, 25)):
             with mock.patch('mcp_servers.stock_price_scraper.today_et', return_value=day), \
                     mock.patch.object(self.scraper, 'fetch_quote_stockwatch', side_effect=defunct), \
+                    mock.patch.object(self.scraper, 'fetch_quote_yahoo', return_value=None), \
                     mock.patch.object(self.scraper, 'fetch_quote_alpha_vantage', return_value=av):
                 self.assertIsNone(self.scraper.fetch_company_price(self.company))
         p = get_price_problem(self.company.id)

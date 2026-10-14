@@ -6,6 +6,7 @@ Designed to run after market close (4:30 PM ET weekdays).
 """
 
 import re
+import time
 import requests
 from bs4 import BeautifulSoup
 from typing import Dict, List, Optional
@@ -69,6 +70,10 @@ class StockPriceScraper:
         'nasdaq': '',
     }
     CANADIAN_EXCHANGES = ('tsx', 'tsxv', 'cse')
+    # Yahoo answers a burst with 429s. A Stockwatch outage would otherwise
+    # send one request per company back to back; this spaces them.
+    YAHOO_MIN_INTERVAL = 0.25
+    YAHOO_TIMEOUT = 10
 
     # A quote this far from our last stored close is treated as a different
     # instrument rather than a real move. Juniors are volatile, so the band is
@@ -106,6 +111,7 @@ class StockPriceScraper:
         self.alpha_vantage_url = "https://www.alphavantage.co/query"
         self.stockwatch_url = "https://www.stockwatch.com/Quote/Detail"
         self.yahoo_chart_url = "https://query1.finance.yahoo.com/v8/finance/chart"
+        self._yahoo_last_request = 0.0
         # (kind, detail) of the last Stockwatch miss, for the stale-price alarm.
         self.last_problem = None
         self.session = requests.Session()
@@ -516,13 +522,12 @@ class StockPriceScraper:
         if not symbol:
             return []
         try:
-            response = self.session.get(
-                f"{self.yahoo_chart_url}/{symbol}",
-                params={'range': range_, 'interval': '1d'},
-                timeout=20,
-            )
+            response = self._yahoo_get(symbol, range_)
             if response.status_code == 404:
                 logger.warning(f"Yahoo has no data for {symbol}")
+                return []
+            if response.status_code == 429:
+                logger.error(f"Yahoo is throttling us; no bars for {symbol}")
                 return []
             response.raise_for_status()
             payload = response.json()
@@ -567,10 +572,55 @@ class StockPriceScraper:
             }
         return [bars[d] for d in sorted(bars)]
 
+    def _yahoo_get(self, symbol: str, range_: str):
+        """One chart request, spaced from the last and retried once on 429."""
+        for attempt in (0, 1):
+            wait = self._yahoo_last_request + self.YAHOO_MIN_INTERVAL - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            response = self.session.get(
+                f"{self.yahoo_chart_url}/{symbol}",
+                params={'range': range_, 'interval': '1d'},
+                timeout=self.YAHOO_TIMEOUT,
+            )
+            self._yahoo_last_request = time.monotonic()
+            if response.status_code != 429 or attempt:
+                return response
+            logger.warning(f"Yahoo throttled the request for {symbol}; retrying once")
+            time.sleep(2)
+        return response
+
     def fetch_quote_yahoo(self, ticker: str, exchange: str) -> Optional[Dict]:
         """The latest daily bar from Yahoo, or None."""
         bars = self.fetch_yahoo_bars(ticker, exchange, range_='5d')
         return bars[-1] if bars else None
+
+    def _yahoo_fallback_for_canadian(self, ticker: str, exchange: str) -> Optional[Dict]:
+        """
+        Yahoo for a Canadian listing Stockwatch did not quote, with two
+        refusals that keep the fallback from undoing what Stockwatch does.
+
+        Stockwatch's DEFUNCT and no-bid/ask misses are a verdict on the
+        listing, recorded for the stale-price alarm; Yahoo carries the last
+        close forward as a zero-volume bar every day, so answering from it
+        would mint a fresh row at a months-old price and clear the alarm
+        (the Urano UE case the no-quote guard exists for). And a bar dated
+        before today is yesterday's session, which Stockwatch already stored
+        exactly; saving it again would overwrite that row with Yahoo's
+        rounded close and venue-only volume. So: only a transport miss, and
+        only today's bar with trades in it.
+        """
+        if self.last_problem and self.last_problem[0] in ('defunct', 'no_quote'):
+            return None
+        quote = self.fetch_quote_yahoo(ticker, exchange)
+        if not quote:
+            return None
+        if quote['date'] != today_et().isoformat() or not quote['volume']:
+            logger.info(
+                "Yahoo bar for %s is dated %s with volume %s; not today's "
+                "session, so no fallback", ticker, quote['date'], quote['volume'])
+            return None
+        return quote
 
     def fetch_company_price(self, company) -> Optional[Dict]:
         """
@@ -594,8 +644,9 @@ class StockPriceScraper:
                 return quote
             if self.last_problem:
                 record_price_problem(company.id, *self.last_problem)
-
-        quote = self.fetch_quote_yahoo(ticker, exchange)
+            quote = self._yahoo_fallback_for_canadian(ticker, exchange)
+        else:
+            quote = self.fetch_quote_yahoo(ticker, exchange)
         if quote and self._is_plausible(company, quote):
             clear_price_problem(company.id)
             return quote
@@ -667,6 +718,43 @@ class StockPriceScraper:
 
         return True
 
+    @classmethod
+    def price_row_fields(cls, company, quote: Dict, prev_close) -> tuple:
+        """
+        The (StockPrice, MarketData) column values for one day's quote.
+
+        Shared by save_price and the history backfill so the two write the
+        same row: the change columns from `prev_close` (the day before's
+        close, None for the first day), the quote's own currency when the
+        source states it (Yahoo does: AUD on the ASX) else by exchange, and
+        MarketData's non-null OHLC filled from the close when the source has
+        no open/high/low.
+        """
+        close = Decimal(str(quote['close']))
+        if prev_close and prev_close > 0:
+            prev_close = Decimal(str(prev_close))
+            change_amount = (close - prev_close).quantize(Decimal('0.0001'))
+            change_percent = ((close - prev_close) / prev_close * Decimal('100')).quantize(Decimal('0.01'))
+        else:
+            change_amount = change_percent = Decimal('0')
+        currency = quote.get('currency') or (
+            'CAD' if company.exchange in cls.CANADIAN_EXCHANGES else 'USD'
+        )
+        common = {
+            'close_price': quote['close'],
+            'volume': quote.get('volume', 0),
+            'change_amount': change_amount,
+            'change_percent': change_percent,
+            'currency': currency,
+            'source': quote.get('source', 'Unknown'),
+        }
+        stock = dict(common, open_price=quote.get('open'), high_price=quote.get('high'),
+                     low_price=quote.get('low'))
+        market = dict(common, open_price=quote.get('open') or quote['close'],
+                      high_price=quote.get('high') or quote['close'],
+                      low_price=quote.get('low') or quote['close'])
+        return stock, market
+
     def save_price(self, company, quote: Dict) -> bool:
         """
         Save price data to both StockPrice and MarketData models.
@@ -678,64 +766,26 @@ class StockPriceScraper:
         try:
             trade_date = datetime.strptime(quote['date'], '%Y-%m-%d').date() if quote.get('date') else today_et()
 
-            # The quote's own currency when the source states it (Yahoo
-            # does: AUD on the ASX, GBp on AIM), else by exchange.
-            currency = quote.get('currency') or (
-                'CAD' if company.exchange in self.CANADIAN_EXCHANGES else 'USD'
-            )
-
             # Derive day-over-day change from our own previous stored close
             # rather than the scraper's fragile positional HTML parse (which
             # produced change_percent values unrelated to the close prices).
-            close = Decimal(str(quote['close']))
             prev = (
                 StockPrice.objects
                 .filter(company=company, date__lt=trade_date)
                 .order_by('-date')
                 .first()
             )
-            if prev and prev.close_price and prev.close_price > 0:
-                change_amount = (close - prev.close_price).quantize(Decimal('0.0001'))
-                change_percent = (
-                    (close - prev.close_price) / prev.close_price * Decimal('100')
-                ).quantize(Decimal('0.01'))
-            else:
-                change_amount = Decimal('0')
-                change_percent = Decimal('0')
+            prev_close = prev.close_price if prev else None
+            stock_fields, market_fields = self.price_row_fields(company, quote, prev_close)
 
             # Create or update the StockPrice record
             price_obj, created = StockPrice.objects.update_or_create(
-                company=company,
-                date=trade_date,
-                defaults={
-                    'close_price': quote['close'],
-                    'volume': quote.get('volume', 0),
-                    'open_price': quote.get('open'),
-                    'high_price': quote.get('high'),
-                    'low_price': quote.get('low'),
-                    'change_amount': change_amount,
-                    'change_percent': change_percent,
-                    'currency': currency,
-                    'source': quote.get('source', 'Unknown')
-                }
+                company=company, date=trade_date, defaults=stock_fields,
             )
 
             # Also save to MarketData for AI assistant access
-            # MarketData requires non-null OHLC values, so provide defaults
             MarketData.objects.update_or_create(
-                company=company,
-                date=trade_date,
-                defaults={
-                    'open_price': quote.get('open') or quote['close'],
-                    'high_price': quote.get('high') or quote['close'],
-                    'low_price': quote.get('low') or quote['close'],
-                    'close_price': quote['close'],
-                    'volume': quote.get('volume', 0),
-                    'change_amount': change_amount,
-                    'change_percent': change_percent,
-                    'currency': currency,
-                    'source': quote.get('source', 'Unknown')
-                }
+                company=company, date=trade_date, defaults=market_fields,
             )
 
             # Also update the company's current_price field

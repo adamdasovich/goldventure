@@ -116,15 +116,63 @@ class FetchCompanyPriceOrderTests(TestCase):
             self.assertEqual(self.s.fetch_company_price(self.dc)['source'], 'Yahoo')
         sw.assert_not_called()
 
-    def test_canadian_listing_falls_back_to_yahoo(self):
+    def _canadian(self, stockwatch_problem, yahoo_quote):
+        """fetch_company_price for QGR with Stockwatch missing and Yahoo answering."""
+        def miss(ticker, exchange):
+            self.s.last_problem = stockwatch_problem
+            return None
+        with patch('mcp_servers.stock_price_scraper.today_et', return_value=date(2026, 10, 14)), \
+                patch.object(self.s, 'fetch_quote_stockwatch', side_effect=miss) as sw, \
+                patch.object(self.s, 'fetch_quote_yahoo', return_value=yahoo_quote) as yahoo, \
+                patch.object(self.s, 'fetch_quote_alpha_vantage', return_value=None) as av:
+            result = self.s.fetch_company_price(self.qgr)
+        sw.assert_called_once()
+        return result, yahoo, av
+
+    def test_canadian_listing_falls_back_to_yahoo_on_a_transport_miss(self):
         quote = {'ticker': 'QGR', 'close': Decimal('0.19'), 'date': '2026-10-14',
                  'volume': 10, 'currency': 'CAD', 'source': 'Yahoo'}
-        with patch.object(self.s, 'fetch_quote_stockwatch', return_value=None) as sw, \
-                patch.object(self.s, 'fetch_quote_yahoo', return_value=quote), \
-                patch.object(self.s, 'fetch_quote_alpha_vantage') as av:
-            self.assertEqual(self.s.fetch_company_price(self.qgr)['source'], 'Yahoo')
-        sw.assert_called_once()
+        result, yahoo, av = self._canadian(None, quote)
+        self.assertEqual(result['source'], 'Yahoo')
         av.assert_not_called()
+
+    def test_stockwatch_no_quote_verdict_is_not_second_guessed(self):
+        # Urano UE: no bid/ask on Stockwatch, Yahoo carries the May close
+        # forward every day. The guard must keep minting nothing.
+        quote = {'ticker': 'QGR', 'close': Decimal('0.19'), 'date': '2026-10-14',
+                 'volume': 0, 'currency': 'CAD', 'source': 'Yahoo'}
+        for kind in ('no_quote', 'defunct'):
+            result, yahoo, _ = self._canadian((kind, 'x'), quote)
+            self.assertIsNone(result)
+            yahoo.assert_not_called()
+
+    def test_yesterdays_yahoo_bar_does_not_replace_stockwatchs_row(self):
+        # Yahoo has not posted today's bar yet; its last bar is a day
+        # Stockwatch already stored exactly.
+        quote = {'ticker': 'QGR', 'close': Decimal('0.15'), 'date': '2026-10-13',
+                 'volume': 321100, 'currency': 'CAD', 'source': 'Yahoo'}
+        result, _, _ = self._canadian(None, quote)
+        self.assertIsNone(result)
+
+    def test_a_zero_volume_yahoo_bar_is_no_fallback(self):
+        quote = {'ticker': 'QGR', 'close': Decimal('0.19'), 'date': '2026-10-14',
+                 'volume': 0, 'currency': 'CAD', 'source': 'Yahoo'}
+        result, _, _ = self._canadian(None, quote)
+        self.assertIsNone(result)
+
+    def test_yahoo_requests_are_spaced_and_retried_once_on_429(self):
+        payload = chart('DC', 'USD', 'America/New_York', [1791984600], [5.32])
+        responses = [FakeResponse({}, 429), FakeResponse(payload)]
+        with patch.object(self.s.session, 'get', side_effect=responses) as get, \
+                patch('mcp_servers.stock_price_scraper.time.sleep') as sleep:
+            bars = self.s.fetch_yahoo_bars('DC', 'nyse_american')
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(get.call_count, 2)
+        self.assertTrue(sleep.called)
+        with patch.object(self.s.session, 'get', return_value=FakeResponse({}, 429)) as get, \
+                patch('mcp_servers.stock_price_scraper.time.sleep'):
+            self.assertEqual(self.s.fetch_yahoo_bars('DC', 'nyse_american'), [])
+        self.assertEqual(get.call_count, 2)
 
     def test_save_price_keeps_the_quote_currency(self):
         quote = {'ticker': 'DC', 'close': Decimal('5.32'), 'date': '2026-10-13',
@@ -152,9 +200,10 @@ class BackfillPriceHistoryTests(TestCase):
              'currency': 'CAD', 'source': 'Yahoo'},
         ]
 
-    def run_cmd(self, *args):
+    def run_cmd(self, *args, today=date(2026, 10, 15)):
         out = StringIO()
-        call_command('backfill_price_history', *args, stdout=out, stderr=out)
+        with patch('core.management.commands.backfill_price_history.today_et', return_value=today):
+            call_command('backfill_price_history', *args, stdout=out, stderr=out)
         return out.getvalue()
 
     def test_dry_run_writes_nothing(self):
@@ -163,6 +212,15 @@ class BackfillPriceHistoryTests(TestCase):
         self.assertIn('2 missing', out)
         self.assertIn('Dry run', out)
         self.assertEqual(StockPrice.objects.filter(company=self.c).count(), 1)
+
+    def test_todays_bar_is_left_to_the_daily_task(self):
+        # Run during the session: Yahoo's last bar is the trade so far.
+        StockPrice.objects.filter(company=self.c).delete()
+        with patch.object(StockPriceScraper, 'fetch_yahoo_bars', return_value=self.bars):
+            out = self.run_cmd('--delay', '0', '--apply', today=date(2026, 10, 14))
+        self.assertIn('rows written=2', out)
+        self.assertEqual(sorted(StockPrice.objects.filter(company=self.c).values_list('date', flat=True)),
+                         [date(2026, 10, 9), date(2026, 10, 13)])
 
     def test_apply_fills_only_the_missing_days(self):
         with patch.object(StockPriceScraper, 'fetch_yahoo_bars', return_value=self.bars):
