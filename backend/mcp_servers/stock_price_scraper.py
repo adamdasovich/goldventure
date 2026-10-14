@@ -16,7 +16,15 @@ from django.conf import settings
 from django.utils import timezone
 import logging
 
+from core.trading_calendar import PRICE_JUMP_RATIO, today_et
+
 logger = logging.getLogger(__name__)
+
+# One price fetch at a time. The 4:30 PM task's retries can still be running
+# when the 6 PM index retry asks for a second fetch, and two scrapers writing
+# the same rows raced each other on the plausibility check.
+PRICE_FETCH_LOCK = 'stock-price-fetch-lock'
+PRICE_FETCH_LOCK_TTL = 900   # over fetch_stock_prices_task's 600 s time limit
 
 
 class StockPriceScraper:
@@ -47,7 +55,7 @@ class StockPriceScraper:
     # A quote this far from our last stored close is treated as a different
     # instrument rather than a real move. Juniors are volatile, so the band is
     # wide; the collisions we saw were 26x to 1,514x.
-    MAX_PRICE_RATIO = 5.0   # == core.trading_calendar.PRICE_JUMP_RATIO; the index freezes on the same band
+    MAX_PRICE_RATIO = float(PRICE_JUMP_RATIO)   # the index freezes a name on the same band
 
     # A per-venue volume row is a bad print, and is left out of the day's
     # volume, when it is more than BAD_PRINT_RATIO times a reference the bad
@@ -397,7 +405,7 @@ class StockPriceScraper:
             'change': self._parse_price(cell('Chg')) or Decimal('0'),
             'change_percent': self._parse_price(cell('%Ch')) or Decimal('0'),
             'last_trade': cell('Last Tr'),
-            'date': date.today().strftime('%Y-%m-%d'),
+            'date': today_et().strftime('%Y-%m-%d'),
             'source': 'Stockwatch',
         }
         ohl = [self._parse_price(p) for p in cell('Open-Hi-Lo', ' ').split()]
@@ -454,7 +462,7 @@ class StockPriceScraper:
                 'low': Decimal(quote.get("04. low", "0")) if quote.get("04. low") else None,
                 'close': Decimal(quote.get("05. price", "0")),
                 'volume': int(quote.get("06. volume", "0")),
-                'date': quote.get("07. latest trading day", date.today().strftime('%Y-%m-%d')),
+                'date': quote.get("07. latest trading day", today_et().strftime('%Y-%m-%d')),
                 'change': Decimal(quote.get("09. change", "0")),
                 'change_percent': Decimal(quote.get("10. change percent", "0%").rstrip("%")),
                 'source': 'Alpha Vantage'
@@ -560,7 +568,7 @@ class StockPriceScraper:
         from core.models import StockPrice, MarketData
 
         try:
-            trade_date = datetime.strptime(quote['date'], '%Y-%m-%d').date() if quote.get('date') else date.today()
+            trade_date = datetime.strptime(quote['date'], '%Y-%m-%d').date() if quote.get('date') else today_et()
 
             # Determine currency based on exchange
             currency = 'CAD' if company.exchange in ['tsx', 'tsxv', 'cse'] else 'USD'
@@ -639,10 +647,12 @@ class StockPriceScraper:
         from core.trading_calendar import TSX_HOLIDAYS
 
         # Stockwatch quotes carry no trade date (fetch_quote_stockwatch stamps
-        # date.today()), so a fetch on an exchange holiday minted a full set
+        # today's date), so a fetch on an exchange holiday minted a full set
         # of rows at the previous close: 361 on Family Day 2026, 355 on
-        # Canada Day. No market, no rows.
-        today = date.today()
+        # Canada Day. No market, no rows. Toronto's date, not the droplet's
+        # UTC one: from 8 PM ET a Friday fetch would read as Saturday and
+        # refuse, and a Sunday one as Monday and mint rows.
+        today = today_et()
         if today in TSX_HOLIDAYS or today.weekday() >= 5:
             logger.info(f"No price fetch on {today}: not a TSX trading day")
             return {
@@ -700,9 +710,24 @@ def fetch_and_save_stock_prices() -> Dict:
     """
     Main function to fetch and save all stock prices.
     Call this from scheduled task.
+
+    Returns {'locked': True, 'success': False, ...} without fetching when
+    another fetch holds PRICE_FETCH_LOCK; the caller decides what that
+    means for it (the index retry skips, the daily task returns).
     """
-    scraper = StockPriceScraper()
-    return scraper.fetch_all_company_prices()
+    from django.core.cache import cache
+    if not cache.add(PRICE_FETCH_LOCK, timezone.now().isoformat(), PRICE_FETCH_LOCK_TTL):
+        logger.warning('Price fetch skipped: another fetch has held the lock since %s', cache.get(PRICE_FETCH_LOCK))
+        return {
+            'success': False, 'locked': True, 'total_companies': 0, 'successful': 0, 'failed': 0,
+            'skipped': 0, 'details': [], 'errors': ['another price fetch is running'],
+            'timestamp': timezone.now().isoformat(),
+        }
+    try:
+        scraper = StockPriceScraper()
+        return scraper.fetch_all_company_prices()
+    finally:
+        cache.delete(PRICE_FETCH_LOCK)
 
 
 # ---------------------------------------------------------------------------
@@ -742,7 +767,7 @@ def record_price_problem(company_id: int, kind: str, detail: str, today: Optiona
     """Remember why a company got no quote ('defunct', 'no_quote',
     'rejected'), counting the distinct days it has happened in a row."""
     from django.core.cache import cache
-    today_s = (today or date.today()).isoformat()
+    today_s = (today or today_et()).isoformat()
     key = _PROBLEM_KEY.format(company_id)
     try:
         prev = cache.get(key) or {}
@@ -799,7 +824,7 @@ def find_stale_prices(today: Optional[date] = None,
     from django.db.models import Max
     from core.models import Company, StockPrice
 
-    today = today or date.today()
+    today = today or today_et()
     rows = (
         Company.objects
         .filter(is_active=True, is_deleted=False, exchange__in=PRICE_FEED_EXCHANGES)
@@ -981,7 +1006,7 @@ def check_price_feed(today: Optional[date] = None, send_email: bool = True) -> D
         try:
             cache.set(_ALERTED_KEY, sorted(current if emailed else (alerted & current)), 30 * 86400)
             if emailed:
-                cutoff = ((today or date.today()) - timedelta(days=30)).isoformat()
+                cutoff = ((today or today_et()) - timedelta(days=30)).isoformat()
                 keep = {k for k in moves_alerted | move_keys if k.split(':', 1)[-1] >= cutoff}
                 cache.set(_MOVES_ALERTED_KEY, sorted(keep), 30 * 86400)
         except Exception:

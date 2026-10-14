@@ -70,6 +70,10 @@ def retry_held_indexes_task(self):
         return {'day': day.isoformat(), 'skipped': f'held for review: {master.note}'}
     from mcp_servers.stock_price_scraper import fetch_and_save_stock_prices
     fetched = fetch_and_save_stock_prices()
+    if fetched.get('locked'):
+        # The 4:30 PM task is still fetching (or retrying a feed outage);
+        # it dispatches the calculation itself when it finishes.
+        return {'day': day.isoformat(), 'skipped': 'the daily price fetch is still running'}
     logger.info('Index retry: price fetch %s successful, %s skipped',
                 fetched.get('successful'), fetched.get('skipped'))
     return calculate_indexes_task(day=day.isoformat(), force=True)

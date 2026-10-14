@@ -338,6 +338,12 @@ def build_candidates(as_of: date, incumbent_ids: Iterable[int] = (),
     )
     liq = liquidity_as_of(ids, as_of) if as_of >= LIQUIDITY_FROM else {}
     markers = split_markers(list(prev_snaps)) if prev_snaps else {}
+    # A count the admin accepted as of this date (accept_count) is the
+    # baseline, not a change to judge against the one before it.
+    accepted_ids = set(
+        ShareCountSnapshot.objects.filter(company_id__in=ids, date=as_of, source='accepted')
+        .values_list('company_id', flat=True)
+    )
 
     out = []
     for c in companies:
@@ -355,7 +361,7 @@ def build_candidates(as_of: date, incumbent_ids: Iterable[int] = (),
         cand.liquidity = liq.get(c.id)
         cand.commodity, cand.commodity_how = assign_commodity(c, c.projects.all())
         prev = prev_snaps.get(c.id)
-        if prev and cand.shares and prev[0]:
+        if prev and cand.shares and prev[0] and c.id not in accepted_ids:
             ratio = Decimal(cand.shares) / Decimal(prev[0])
             if ratio > SHARE_CHANGE_MAX or ratio < ONE / SHARE_CHANGE_MAX:
                 # Explained when the feed's latest restatement for the name
@@ -905,6 +911,17 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         ids = [r.company_id for r in rows]
         closes = closes_as_of(ids, day)
         prev_closes = closes_as_of(ids, prev.date)
+        # A print the admin accepted after this close (accept_price, dated
+        # to the day whose divisor_after it adjusted). The day is reproduced
+        # as it was published, the name at its held price, and the switch
+        # to the actual close is what divisor_after absorbs below, exactly
+        # as the accept did. Without this a forced recompute (the 6 PM
+        # retry) froze the name again and overwrote the adjustment.
+        accepted: Dict[int, dict] = {}
+        for e in IndexEvent.objects.filter(index=index, date=day, kind='accept'):
+            d = e.detail or {}
+            if d.get('company_id') is not None and d.get('held_price') is not None:
+                accepted[d['company_id']] = d
         adjustments = {c['company_id']: c for c in apply_split_adjustments(index, rows, day)}
         _absorb_restatements(index, prev, rows, prev_closes, adjustments, day)
         prev.refresh_from_db(fields=['divisor_after'])
@@ -924,12 +941,21 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
             p = Decimal(p)
             pp_actual = prev_closes.get(r.company_id, (None, None, ''))[0]
             pp_actual = Decimal(pp_actual) if pp_actual else None
-            if (r.held_price is None and pd == day and pp_actual
+            acc = accepted.get(r.company_id) if r.held_price is None else None
+            if (acc is None and r.held_price is None and pd == day and pp_actual
                     and (p / pp_actual >= FREEZE_RATIO or p / pp_actual <= ONE / FREEZE_RATIO)):
                 r.held_price = pp_actual
                 r.held_since = day
                 r.save(update_fields=['held_price', 'held_since'])
-            if r.held_price is not None:
+            if acc is not None:
+                price = Decimal(acc['held_price'])
+                since = date.fromisoformat(acc['since']) if acc.get('since') else None
+                pp = price if (since and since < day) else pp_actual
+                carried += 1
+                held.append({'company_id': r.company_id, 'name': r.company.name, 'close': float(p),
+                             'previous': float(price), 'since': acc.get('since'),
+                             'reason': 'frozen through this close; the print was accepted after it'})
+            elif r.held_price is not None:
                 price = Decimal(r.held_price)
                 # The price in use yesterday: the held price when the freeze
                 # predates today, else yesterday's actual close.
@@ -1031,7 +1057,11 @@ def accept_price(company_id: int, note: str = '') -> List[dict]:
     """Admin: the frozen print is real (a takeover bid, a re-rating the
     feed's 5x band could not tell from a consolidation). Every open spell
     of the company switches from its held price to its latest actual close,
-    the switch absorbed by the divisor in force, and the freeze ends."""
+    the switch absorbed by the divisor in force, and the freeze ends.
+
+    The event is dated to the day whose divisor_after it adjusted, with the
+    held price and its start, so a forced recompute of that day
+    (calculate_day) reproduces it instead of freezing the name again."""
     out = []
     today = today_et()
     with transaction.atomic():
@@ -1052,8 +1082,11 @@ def accept_price(company_id: int, note: str = '') -> List[dict]:
             latest.divisor_after = d_new
             latest.save(update_fields=['divisor_after', 'updated_at'])
             detail = {'company_id': company_id, 'name': r.company.name, 'frozen_at': float(held),
-                      'accepted_close': float(close[0]), 'close_date': close[1].isoformat(), 'note': note}
-            IndexEvent.objects.create(index=r.index, date=today, kind='accept', divisor_before=d_old,
+                      'held_price': str(held),
+                      'since': r.held_since.isoformat() if r.held_since else None,
+                      'accepted_close': float(close[0]), 'close_date': close[1].isoformat(),
+                      'accepted_on': today.isoformat(), 'note': note}
+            IndexEvent.objects.create(index=r.index, date=latest.date, kind='accept', divisor_before=d_old,
                                       divisor_after=d_new, level=latest.level, detail=detail)
             r.held_price = None
             r.held_since = None
@@ -1063,15 +1096,35 @@ def accept_price(company_id: int, note: str = '') -> List[dict]:
     return out
 
 
+def pending_reference_date(master: IndexDefinition) -> Optional[date]:
+    """The reference date of a stored second-Friday proposal that no review
+    has applied yet, else None."""
+    ev = IndexEvent.objects.filter(index=master, kind='proposal').order_by('-date', '-id').first()
+    if ev is None:
+        return None
+    applied = IndexEvent.objects.filter(index=master, kind='reconstitution').order_by('-date', '-id').first()
+    if applied is not None and applied.date >= ev.date:
+        return None
+    return ev.date
+
+
 def accept_count(company_id: int, note: str = '') -> Optional[dict]:
-    """Admin: the share count that failed its sanity check is right. A
-    snapshot dated today becomes the baseline the next review compares
-    against, so the flag clears there."""
+    """Admin: the share count that failed its sanity check is right. The
+    snapshot is dated where the flag is judged: the pending review's
+    reference date when a proposal is waiting to be applied (the apply
+    recomputes from that date, and would otherwise still see the old
+    baseline), else today. build_candidates takes an 'accepted' snapshot on
+    its date as the baseline, so the flag clears on the admin screen at
+    once and at the review."""
     company = Company.objects.filter(pk=company_id, is_deleted=False).first()
     if company is None or not company.shares_outstanding:
         return None
+    today = today_et()
+    master = next(d for d in ensure_definitions() if d.is_master)
+    ref = pending_reference_date(master)
+    snap_date = ref if ref is not None and ref <= today else today
     snap, _ = ShareCountSnapshot.objects.update_or_create(
-        company=company, date=today_et(),
+        company=company, date=snap_date,
         defaults={'shares': company.shares_outstanding, 'source': 'accepted'})
     bump_index_cache()
     return {'company_id': company_id, 'name': company.name, 'shares': snap.shares, 'date': snap.date.isoformat()}

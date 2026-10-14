@@ -46,18 +46,31 @@ export default function HomeClient({
   useEffect(() => {
     const id = window.location.hash.slice(1);
     if (!id) return;
+    // Where the last re-alignment left the page. A scroll that moves away
+    // from it is the visitor's (a scrollbar drag, a window resize) and
+    // ends the re-alignment; wheel, touch and keys end it before they
+    // move anything.
+    let placed: number | null = null;
     const observer = new ResizeObserver(() => {
-      document.getElementById(id)?.scrollIntoView({ block: "start" });
+      const target = document.getElementById(id);
+      if (!target) return;
+      target.scrollIntoView({ block: "start" });
+      placed = window.scrollY;
     });
+    const onScroll = () => {
+      if (placed !== null && Math.abs(window.scrollY - placed) > 2) stop();
+    };
     const stop = () => {
       observer.disconnect();
       window.clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
       window.removeEventListener("wheel", stop);
       window.removeEventListener("touchstart", stop);
       window.removeEventListener("keydown", stop);
     };
     const timer = window.setTimeout(stop, 5000);
     observer.observe(document.body);
+    window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("wheel", stop, { passive: true });
     window.addEventListener("touchstart", stop, { passive: true });
     window.addEventListener("keydown", stop);

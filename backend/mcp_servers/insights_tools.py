@@ -85,18 +85,6 @@ class InsightsToolsServer(BaseMCPServer):
         return self._rag_manager
 
     @staticmethod
-    def _resolve_company(identifier: str):
-        """
-        Resolve a name or ticker to a single non-deleted Company, by the
-        shared rule in rag_utils.resolve_company: an exact name, ticker or
-        legal name, else a unique partial match. An ambiguous partial match
-        is None — `.first()` of it answered for an arbitrary company.
-        """
-        from .rag_utils import resolve_company
-
-        return resolve_company(identifier)[0]
-
-    @staticmethod
     def _ticker_display(company) -> str:
         ticker = (company.ticker_symbol or "").strip()
         exchange = (company.exchange or "").upper()

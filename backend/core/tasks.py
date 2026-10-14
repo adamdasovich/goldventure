@@ -1018,6 +1018,11 @@ def fetch_stock_prices_task(self):
         from mcp_servers.stock_price_scraper import fetch_and_save_stock_prices
 
         result = fetch_and_save_stock_prices()
+        if result.get('locked'):
+            # The fetch that holds the lock calculates the indexes when it
+            # finishes; a second calculation here would run on its half.
+            logger.warning('Stock price fetch skipped: another fetch is running')
+            return result
 
         # A missing quote is only counted as 'skipped' above, which is how
         # 26 public companies sat on frozen prices for up to six months

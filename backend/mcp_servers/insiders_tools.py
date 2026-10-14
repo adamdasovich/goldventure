@@ -79,21 +79,6 @@ class InsidersToolsServer(BaseMCPServer):
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
-    def _resolve_company(ref: str):
-        from core.models import Company
-        ref = (ref or '').strip()
-        if not ref:
-            return None
-        qs = Company.objects.filter(is_deleted=False)
-        if ref.isdigit():
-            return qs.filter(id=int(ref)).first()
-        by_ticker = qs.filter(ticker_symbol__iexact=ref).first()
-        if by_ticker:
-            return by_ticker
-        return (qs.filter(Company.name_q(ref)).order_by('name').first()
-                or qs.filter(name__icontains=ref).order_by('name').first())
-
-    @staticmethod
     def _filing(f) -> Dict:
         return {
             'date': _iso(f.transaction_date), 'filed': _iso(f.filing_date),

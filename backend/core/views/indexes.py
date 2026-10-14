@@ -247,19 +247,6 @@ def admin_index_review(request):
     today = today_et()
     defs = ensure_definitions()
     recompute = request.query_params.get('recompute') in ('1', 'true')
-    cands = build_candidates(today, incumbents_by_index(today, defs).get(defs[0].code, set()))
-    for c in cands:
-        screen(c, today)
-    flagged = [{'company_id': c.company_id, 'name': c.name, 'ticker': c.ticker, 'exchange': c.exchange,
-                'shares': c.shares, 'price': float(c.price) if c.price is not None else None,
-                'flags': c.flags} for c in cands if c.flags]
-    unassigned = [{'company_id': c.company_id, 'name': c.name, 'ticker': c.ticker,
-                   'commodity_how': c.commodity_how, 'cap': float(c.cap) if c.cap else None}
-                  for c in cands if c.eligible and not c.commodity]
-    reasons = {}
-    for c in cands:
-        if not c.eligible:
-            reasons[c.reason] = reasons.get(c.reason, 0) + 1
     overrides = [{'company_id': c.id, 'name': c.name, 'index_commodity': c.index_commodity}
                  for c in Company.objects.filter(is_deleted=False).exclude(index_commodity='').order_by('name')]
     frozen = [{'index': r.index.code, 'company_id': r.company_id, 'name': r.company.name,
@@ -282,17 +269,50 @@ def admin_index_review(request):
                                 'weighting': det.get('weighting'), 'too_small': det.get('too_small'),
                                 'adds': det.get('adds', []), 'drops': det.get('drops', []),
                                 'commodity_changes': det.get('commodity_changes', [])}
-    if recompute or not proposal:
+    need_live = recompute or not proposal
+    # The screen (the universe built, screened and, when asked, proposed
+    # on) is the expensive part: ~3 s of queries for ~400 companies. It
+    # is computed once per data version and day; every admin action and
+    # index run bumps the version, so a reload after one is fresh and a
+    # reload for its own sake is free.
+    key = f'indexes:{cache_version()}:admin-screen:{today.isoformat()}:{int(need_live)}'
+    screen_data = cache.get(key)
+    if screen_data is None:
+        cands = build_candidates(today, incumbents_by_index(today, defs).get(defs[0].code, set()))
+        for c in cands:
+            screen(c, today)
+        reasons = {}
+        for c in cands:
+            if not c.eligible:
+                reasons[c.reason] = reasons.get(c.reason, 0) + 1
+        screen_data = {
+            'universe': len(cands), 'eligible': sum(1 for c in cands if c.eligible),
+            'ineligible_by_reason': reasons,
+            'flagged_share_counts': [
+                {'company_id': c.company_id, 'name': c.name, 'ticker': c.ticker, 'exchange': c.exchange,
+                 'shares': c.shares, 'price': float(c.price) if c.price is not None else None,
+                 'flags': c.flags} for c in cands if c.flags],
+            'unassigned': [
+                {'company_id': c.company_id, 'name': c.name, 'ticker': c.ticker,
+                 'commodity_how': c.commodity_how, 'cap': float(c.cap) if c.cap else None}
+                for c in cands if c.eligible and not c.commodity],
+            'live_proposal': None,
+        }
+        if need_live:
+            live = {}
+            for p_code, p in propose(today, incumbents_by_index(today, defs), defs, cands=cands).items():
+                live[p_code] = {
+                    'name': p.index.name, 'reference_date': today.isoformat(), 'effective_date': None,
+                    'members': len(p.members), 'weighting': p.weighting, 'too_small': p.too_small,
+                    'adds': [{'company_id': a['company_id'], 'name': a['name'], 'ticker': a['ticker'],
+                              'weight': float(a['weight'])} for a in p.adds],
+                    'drops': p.drops, 'commodity_changes': p.commodity_changes,
+                }
+            screen_data['live_proposal'] = live
+        cache.set(key, screen_data, CACHE_TTL)
+    if need_live:
         proposal_source = 'live'
-        proposal = {}
-        for p_code, p in propose(today, incumbents_by_index(today, defs), defs, cands=cands).items():
-            proposal[p_code] = {
-                'name': p.index.name, 'reference_date': today.isoformat(), 'effective_date': None,
-                'members': len(p.members), 'weighting': p.weighting, 'too_small': p.too_small,
-                'adds': [{'company_id': a['company_id'], 'name': a['name'], 'ticker': a['ticker'],
-                          'weight': float(a['weight'])} for a in p.adds],
-                'drops': p.drops, 'commodity_changes': p.commodity_changes,
-            }
+        proposal = screen_data['live_proposal'] or {}
     latest = {}
     for d in defs:
         sm = index_summary(d)
@@ -302,8 +322,9 @@ def admin_index_review(request):
                            'note': v.note, 'members': sm['members'], 'fresh_weight': float(v.fresh_weight),
                            'carried': v.carried, 'held': v.held_names} if v else None)
     return Response({
-        'as_of': today.isoformat(), 'universe': len(cands), 'eligible': sum(1 for c in cands if c.eligible),
-        'ineligible_by_reason': reasons, 'flagged_share_counts': flagged, 'unassigned': unassigned,
+        'as_of': today.isoformat(), 'universe': screen_data['universe'], 'eligible': screen_data['eligible'],
+        'ineligible_by_reason': screen_data['ineligible_by_reason'],
+        'flagged_share_counts': screen_data['flagged_share_counts'], 'unassigned': screen_data['unassigned'],
         'frozen': frozen, 'overrides': overrides, 'commodities': [k for k, _ in Project.COMMODITY_TYPES],
         'proposal': proposal, 'proposal_source': proposal_source, 'latest': latest,
         'definitions': [{'code': d.code, 'live_from': d.live_from.isoformat() if d.live_from else None,

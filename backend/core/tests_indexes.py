@@ -395,6 +395,70 @@ class DailyChainTests(TestCase):
         self.assertEqual(v3.status, 'published')
         self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)   # the release was neutral
 
+    def test_forced_recompute_keeps_an_accepted_print(self):
+        """The 6 PM retry recomputes the day with force after an accept made
+        at 5 PM: the name must not freeze again, the day keeps the level it
+        published, and the divisor in force after the close keeps the
+        accept's adjustment so the next day is neutral."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        self.close('C', d2, '1.20')
+        self.close('C', d3, '1.20')
+        v2 = ic.run_day(d2)['jmi']
+        self.assertEqual(len(v2.held_names), 1)
+        with mock.patch.object(ic, 'today_et', return_value=d2):
+            ic.accept_price(self.companies['C'].id, 'takeover bid')
+        accepted = IndexValue.objects.get(index__code='jmi', date=d2)
+        divisor_after_accept = accepted.divisor_after
+        ev = IndexEvent.objects.get(index__code='jmi', kind='accept')
+        self.assertEqual(ev.date, d2)
+        # The forced recompute of d2.
+        v2b = ic.run_day(d2, force=True)['jmi']
+        self.assertFalse(IndexConstituent.objects.filter(company=self.companies['C'], held_price__isnull=False).exists())
+        self.assertEqual(v2b.level, v2.level)
+        self.assertAlmostEqual(float(v2b.divisor_after), float(divisor_after_accept), places=6)
+        self.assertIn('accepted', v2b.held_names[0]['reason'])
+        v3 = ic.run_day(d3)['jmi']
+        self.assertEqual(v3.held_names, [])
+        self.assertEqual(v3.status, 'published')
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
+        self.assertEqual(ic.verify(v3.index), [])
+
+    def test_accept_count_clears_the_flag_where_the_review_looks(self):
+        """A count flagged at the second Friday and accepted three days
+        later: the apply a week on recomputes from the reference date and
+        must not flag it, and the admin screen for today must not either."""
+        ic.set_base(BASE)
+        master = ic.ensure_definitions()[0]
+        c = self.companies['C']
+        c.shares_outstanding = 150_000_000   # 3x the base snapshot
+        c.save(update_fields=['shares_outstanding'])
+        ref = ic.next_trading_day(BASE)
+        later = ic.next_trading_day(ic.next_trading_day(ref))
+        IndexEvent.objects.create(index=master, date=ref, kind='proposal', detail={})
+        flagged = [x for x in ic.build_candidates(ref) if x.company_id == c.id][0]
+        self.assertTrue(flagged.flags)
+        with mock.patch.object(ic, 'today_et', return_value=later):
+            out = ic.accept_count(c.id, 'rights offering')
+        self.assertEqual(out['date'], ref.isoformat())
+        snap = ShareCountSnapshot.objects.get(company=c, date=ref)
+        self.assertEqual((snap.shares, snap.source), (150_000_000, 'accepted'))
+        at_ref = [x for x in ic.build_candidates(ref) if x.company_id == c.id][0]
+        self.assertEqual(at_ref.flags, [])
+        self.assertEqual(at_ref.shares, 150_000_000)
+        at_later = [x for x in ic.build_candidates(later) if x.company_id == c.id][0]
+        self.assertEqual(at_later.flags, [])
+        # No proposal pending: dated today.
+        IndexEvent.objects.create(index=master, date=later, kind='reconstitution', detail={})
+        with mock.patch.object(ic, 'today_et', return_value=later):
+            out = ic.accept_count(c.id)
+        self.assertEqual(out['date'], later.isoformat())
+
     def test_universe_rules(self):
         pending = Company.objects.create(name='Pending Corp', status='public', exchange='tsxv',
                                          ticker_symbol='PND', shares_outstanding=10_000_000,

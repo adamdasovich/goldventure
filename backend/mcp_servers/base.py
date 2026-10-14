@@ -93,6 +93,22 @@ class BaseMCPServer(ABC):
                 'parameters': parameters
             }
 
+    @staticmethod
+    def _resolve_company(ref):
+        """A numeric id, else the assistant's one resolution rule
+        (rag_utils.resolve_company: exact name, ticker or legal name, then
+        a unique partial match; ambiguous is None). One copy, so every tool
+        answers "Bunker Hill" with the same company."""
+        from .rag_utils import resolve_company
+
+        ref = (ref or '').strip()
+        if not ref:
+            return None
+        if ref.isdigit():
+            from core.models import Company
+            return Company.objects.filter(id=int(ref), is_deleted=False).first()
+        return resolve_company(ref)[0]
+
     def _format_decimal(self, value) -> float:
         """Helper to convert Decimal to float"""
         if isinstance(value, Decimal):
