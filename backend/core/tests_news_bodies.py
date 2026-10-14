@@ -186,3 +186,18 @@ class OnDemandAttemptTests(TestCase):
         self.assertEqual(release.body_status, "short")
         self.assertEqual(release.body_attempts, 0)
         self.assertIn(release.id, missing_body_queryset(days=30).values_list("id", flat=True))
+
+
+class RegistrationTests(TestCase):
+    def test_the_worker_knows_every_new_task(self):
+        """core.tasks imports the sibling modules; that is what registers them."""
+        import core.tasks  # noqa: F401
+        from config.celery import app
+        for name in ("core.tasks_news_bodies.fetch_release_body_task",
+                     "core.tasks_news_bodies.fetch_missing_release_bodies_task",
+                     "core.tasks_financing_hygiene.financing_hygiene_task",
+                     "core.tasks_socrates.socrates_quality_report_task"):
+            self.assertIn(name, app.tasks, name)
+        from django.conf import settings
+        for entry in settings.CELERY_BEAT_SCHEDULE.values():
+            self.assertIn(entry['task'], app.tasks, entry['task'])

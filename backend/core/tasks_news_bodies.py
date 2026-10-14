@@ -46,6 +46,7 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
     from core.models import NewsRelease
     lock_key = f'news-body-lock-{release_id}'
     if not cache.add(lock_key, 1, LOCK_TTL):
+        logger.info('[NEWS BODY] release %s skipped: another fetch holds its lock', release_id)
         return {'release_id': release_id, 'skipped': 'locked'}
     slot = None
     try:
