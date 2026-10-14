@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 @shared_task(queue='default', soft_time_limit=300, time_limit=360)
 def socrates_quality_report_task(days: int = 7, send: bool = True) -> dict:
     from core.notifications import _deliver
-    from core.socrates_quality import quality_stats, render_report, superuser_emails
+    from core.socrates_quality import quality_stats, render_report, report_recipients
 
     stats = quality_stats(days=days)
     text = render_report(stats)
@@ -23,7 +23,7 @@ def socrates_quality_report_task(days: int = 7, send: bool = True) -> dict:
         subject = (f"Ask Socrates: {stats['answers']} answers, {stats['negative_answers']} negative, "
                    f"{stats['avg_duration_ms'] / 1000:.0f} s average")
         html = '<pre style="font: 13px/1.4 monospace">' + text.replace('<', '&lt;') + '</pre>'
-        for email in superuser_emails():
+        for email in report_recipients():
             try:
                 _deliver(subject, text, html, email)
                 sent.append(email)

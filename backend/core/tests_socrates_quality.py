@@ -54,13 +54,18 @@ class PersistStatsTests(TestCase):
         self.assertIn("negative answers: 2", text)
         self.assertIn("2x what did discovery silver just buy?", text)
 
-    def test_weekly_task_mails_superusers(self):
-        get_user_model().objects.create_superuser(username="root", email="root@x.com", password="x" * 12)
+    def test_weekly_task_mails_the_configured_recipients(self):
+        from core.socrates_quality import report_recipients
         from core.tasks_socrates import socrates_quality_report_task
-        with mock.patch("core.notifications._deliver") as deliver:
+        get_user_model().objects.create_superuser(username="root", email="root@example.com", password="x" * 12)
+        get_user_model().objects.create_superuser(username="owner2", email="owner@x.com", password="x" * 12)
+        with mock.patch.dict("os.environ", {"SOCRATES_REPORT_EMAILS": ""}),              self.settings(EDITOR_NOTIFICATION_EMAIL="admin@example.com"):
+            self.assertEqual(report_recipients(), ["owner@x.com"])
+        with mock.patch.dict("os.environ", {"SOCRATES_REPORT_EMAILS": ""}),              self.settings(EDITOR_NOTIFICATION_EMAIL="info@jmi.com"):
+            self.assertEqual(report_recipients(), ["info@jmi.com"])
+        with mock.patch.dict("os.environ", {"SOCRATES_REPORT_EMAILS": "a@x.com, b@x.com"}),              mock.patch("core.notifications._deliver") as deliver:
             out = socrates_quality_report_task.apply(kwargs={'days': 7}).get()
-        self.assertEqual(out['sent'], ['root@x.com'])
-        self.assertEqual(deliver.call_args.args[3], 'root@x.com')
+        self.assertEqual(out['sent'], ['a@x.com', 'b@x.com'])
         self.assertIn('Ask Socrates', deliver.call_args.args[0])
 
 

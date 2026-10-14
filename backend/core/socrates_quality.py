@@ -124,7 +124,20 @@ def render_report(stats: Dict[str, Any]) -> str:
     return '\n'.join(lines)
 
 
-def superuser_emails() -> List[str]:
+def report_recipients() -> List[str]:
+    """Who gets the Monday mail: SOCRATES_REPORT_EMAILS (comma-separated) in
+    the environment; else the editor notification address; else the active
+    superusers minus placeholder addresses. Not every superuser as such:
+    on 2026-10-14 production's superusers included admin@example.com and a
+    customer's address."""
+    import os
+    from django.conf import settings
+    env = [e.strip() for e in os.getenv('SOCRATES_REPORT_EMAILS', '').split(',') if e.strip()]
+    if env:
+        return env
+    editor = getattr(settings, 'EDITOR_NOTIFICATION_EMAIL', '') or ''
+    if editor and 'example.com' not in editor:
+        return [editor]
     from django.contrib.auth import get_user_model
     return [e for e in get_user_model().objects.filter(is_superuser=True, is_active=True)
-            .exclude(email='').values_list('email', flat=True)]
+            .exclude(email='').values_list('email', flat=True) if 'example.com' not in e]
