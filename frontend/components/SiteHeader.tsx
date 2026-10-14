@@ -28,7 +28,6 @@ export const PRIMARY_NAV: NavLink[] = [
   { href: "/companies", label: "Companies" },
   { href: "/news", label: "News" },
   { href: "/properties", label: "Prospector's Exchange" },
-  { href: "/guides", label: "Guides" },
 ];
 
 export const TOOLS_MENU: ToolsLink[] = [
@@ -62,6 +61,16 @@ export const TOOLS_MENU: ToolsLink[] = [
     href: "/financial-hub",
     label: "Financial Hub",
     desc: "Invest in private deals",
+  },
+  {
+    href: "/guides",
+    label: "Guides",
+    desc: "How junior mining investing works",
+  },
+  {
+    href: "/glossary",
+    label: "Glossary",
+    desc: "Mining and financing terms explained",
   },
 ];
 
