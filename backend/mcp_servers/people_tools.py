@@ -255,13 +255,15 @@ class PeopleToolsServer(BaseMCPServer):
         flag = getattr(nr, "financing_flag", None)
         if flag is None:
             return None
-        fin = flag.created_financing
-        kind = "announced"
-        matched_by = "flag"
+        # The amendment names the step (upsize, tranche, close); the flag's
+        # direct link only says the release belongs to the round, so it is
+        # read second, as the announcement.
+        fin, kind, matched_by = None, "announced", "flag"
+        amendment = flag.amendments.select_related("financing").order_by("-effective_date").first()
+        if amendment is not None:
+            fin, kind = amendment.financing, amendment.kind
         if fin is None:
-            amendment = flag.amendments.select_related("financing").order_by("-effective_date").first()
-            if amendment is not None:
-                fin, kind = amendment.financing, amendment.kind
+            fin = flag.created_financing
         if fin is None:
             fin = flag.closed_financings.first()
             kind = "closed" if fin is not None else kind

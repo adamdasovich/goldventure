@@ -149,6 +149,15 @@ class PeopleSearchTests(TestCase):
         # The bare surname also reaches Sofia's release.
         self.assertEqual(self._run("harquail")["releases_total"], 5)
 
+    def test_a_linked_flag_with_an_amendment_reports_the_step(self):
+        # A reviewer links every release of a round to it (created_financing
+        # set on the upsize flag too); the amendment still says which step.
+        NewsReleaseFlag.objects.filter(news_release__title__startswith="Gold Terra Announces Upsize").update(
+            created_financing=self.fin)
+        r = self._run("David Harquail")
+        upsize = next(x for x in r["releases"] if x["title"].startswith("Gold Terra Announces Upsize"))
+        self.assertEqual(upsize["financing"]["this_release"], "upsize")
+
     def test_unlinked_flag_is_matched_to_the_round_by_date(self):
         # The reviewer marked the upsize a false positive (an update on a known
         # round) and never linked it: the round on file still comes back,
