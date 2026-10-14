@@ -28,6 +28,7 @@ class ToolCategory(Enum):
     SEARCH = "search"
     GLOSSARY = "glossary"
     GUIDES = "guides"
+    PEOPLE = "people"
 
 
 class DetailLevel(Enum):
@@ -242,9 +243,24 @@ class ToolRegistry:
         )
         self._register_metadata(
             "insiders_search_insider", ToolCategory.MARKET,
-            "One insider's filings across every company they are an insider of",
+            "One insider's SEDI filings across every company they are an insider of "
+            "(filings only; people_search_person covers the rest of the platform)",
             ["insider", "SEDI", "director", "officer", "person", "who is", "insider of",
              "filings by", "bought", "sold"],
+        )
+
+        # People — mcp_servers/people_tools.py. The one tool for a question
+        # about a named person: management table, SEDI filings, the releases
+        # naming them and their financings, the news RAG. Added 2026-10-14
+        # after the assistant answered a person question from the insider
+        # filings alone and declared "no record" with eleven releases on file.
+        self._register_metadata(
+            "people_search_person", ToolCategory.PEOPLE,
+            "Everything on one named person: management/board roles, SEDI filings, every "
+            "release naming them with the financing each belongs to, news passages",
+            ["person", "people", "who is", "director", "officer", "ceo", "chairman", "geologist",
+             "investor", "shareholder", "strategic investor", "involved with", "management",
+             "board", "financings by", "participated", "insider", "name"],
         )
         self._register_metadata("reports_get_content", ToolCategory.DOCUMENTS,
             "Fetch full content or accessible URL for a stored report by document_id",
@@ -450,6 +466,8 @@ class ToolRegistry:
             return "industry"
         if name.startswith("insiders_"):
             return "insiders"
+        if name.startswith("people_"):
+            return "people"
         if name.startswith("indexes_"):
             return "indexes"
         if name.startswith("insights_"):
@@ -593,6 +611,9 @@ class ToolRegistry:
             elif server_type == "insiders":
                 from mcp_servers.insiders_tools import InsidersToolsServer
                 self._server_instances[cache_key] = InsidersToolsServer(company_id, user)
+            elif server_type == "people":
+                from mcp_servers.people_tools import PeopleToolsServer
+                self._server_instances[cache_key] = PeopleToolsServer(company_id, user)
             elif server_type == "indexes":
                 from mcp_servers.indexes_tools import IndexesToolsServer
                 self._server_instances[cache_key] = IndexesToolsServer(company_id, user)

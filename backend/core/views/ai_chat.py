@@ -776,6 +776,7 @@ def available_tools(request):
                 'search': ToolCategory.SEARCH,
                 'glossary': ToolCategory.GLOSSARY,
                 'guides': ToolCategory.GUIDES,
+                'people': ToolCategory.PEOPLE,
             }
             category = category_map.get(category_str)
 
@@ -789,7 +790,7 @@ def available_tools(request):
         )
 
         # Add category list for reference
-        result['available_categories'] = ['mining', 'financial', 'market', 'documents', 'news', 'search']
+        result['available_categories'] = ['mining', 'financial', 'market', 'documents', 'news', 'search', 'glossary', 'guides', 'people']
 
         return Response(result)
 

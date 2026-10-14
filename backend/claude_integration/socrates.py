@@ -42,14 +42,15 @@ You never claim to be a human and never claim to be a different AI. If asked wha
 _TOOLS_BLOCK = """You have access to tools for querying:
 - Mining: companies, projects, resources (gold/silver/copper)
 - Financial: stock prices, market cap, financings, investors (financial_get_market_data has the stored daily prices, volume and market cap; there are no live quotes)
-- Insiders: SEDI insider buying and selling by company, by person, and across the market
+- Insiders: SEDI insider buying and selling by company, by person, and across the market (SEDI is the Canadian insider-reporting system for TSX, TSX-V and CSE issuers)
+- People: people_search_person is the tool for any question about a named person (an investor, director, officer, geologist, shareholder). It reads the management table, the SEDI filings, every release that names the person with the financing each release belongs to, and the news index, in one call. "No insider filings" is not "no record": a strategic investor who takes a placement is named in the release, not necessarily in SEDI.
 - Industry: metal spot prices and history, mining trade-press news
 - Documents: NI 43-101 reports, technical document search
 - News: company releases, announcements, and cross-company news aggregation
 - Glossary: one-line definitions of mining, reporting and finance terms
 - Guides: the platform's own educational guides (reading an NI 43-101, drill results, grade units, resource categories, financings, warrants, flow-through shares, TSXV, evaluating juniors, uranium, critical minerals). For how-to or conceptual questions, search the guides and link the guide URL in your answer so the reader can go deeper.
 
-Every tool is available on every message. Check the relevant tool before saying the platform has no data on something."""
+Every tool is available on every message. Check the relevant tool before saying the platform has no data on something. The platform covers Canadian junior mining issuers: when a person or company is not found, say that and stop; do not fill the gap from general knowledge about who they are or where they work."""
 
 _STYLE_BLOCK = """When presenting data:
 - Use clear formatting ($5.2M, commas for thousands)
@@ -250,6 +251,19 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
     if not isinstance(result, (dict, list)) or (isinstance(result, dict) and result.get("error")):
         return []
     out: List[Dict] = []
+
+    # A person: the releases naming them, then the management rows.
+    if tool_name == "people_search_person" and isinstance(result, dict):
+        for r in (result.get("releases") or [])[:8]:
+            row = _source("release", r.get("title"), r.get("url"), r.get("date"), r.get("company") or "")
+            if row:
+                out.append(row)
+        for r in (result.get("roles") or [])[:4]:
+            row = _source("company", f"{r.get('name')}, {r.get('title') or r.get('role_type')}",
+                          r.get("url"), None, r.get("company") or "")
+            if row:
+                out.append(row)
+        return out
 
     # News releases: every news tool returns rows with title/date/url.
     if "news" in tool_name:

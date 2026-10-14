@@ -162,16 +162,29 @@ class InsidersToolsServer(BaseMCPServer):
 
     def _search_insider(self, name: str, limit: int = 20) -> Dict:
         from core.models import InsiderFiling
+        from .people_tools import name_q, name_tokens
         name = (name or '').strip()
         if len(name) < 3:
             return {'found': False, 'error': 'Give at least three characters of the name'}
         limit = max(1, min(int(limit or 20), 100))
-        qs = InsiderFiling.objects.filter(insider_name__icontains=name).select_related('company')
+        # Word by word in any order: SEDI files "Harquail, David", the reader
+        # types "David Harquail", and the substring match this used to be
+        # found nothing (2026-10-14). A single token still matches a surname.
+        tokens = name_tokens(name)
+        if not tokens:
+            return {'found': False, 'error': 'Give at least three characters of the name'}
+        qs = InsiderFiling.objects.filter(name_q('insider_name', tokens)).select_related('company')
         people = (qs.order_by().values('insider_number', 'insider_name')
                   .annotate(filings=Count('id'), companies=Count('company_id', distinct=True))
                   .order_by('-filings')[:10])
         if not people:
-            return {'found': False, 'error': f'No insider filings match "{name}"'}
+            return {
+                'found': False,
+                'error': f'No SEDI insider filings match "{name}". That is only the insider '
+                         'filings: run people_search_person for the management table, the '
+                         'news releases naming them and their financings before saying the '
+                         'platform has no record of this person.',
+            }
         filings = list(qs.order_by('-transaction_date', '-tmx_transaction_id')[:limit])
         by_company = (qs.order_by().values('company_id', 'company__name', 'company__ticker_symbol', 'company__slug')
                       .annotate(filings=Count('id'),
