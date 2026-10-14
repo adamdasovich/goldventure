@@ -74,6 +74,7 @@ class StockPriceScraper:
     # send one request per company back to back; this spaces them.
     YAHOO_MIN_INTERVAL = 0.25
     YAHOO_TIMEOUT = 10
+    YAHOO_BACKOFF = 300          # seconds the breaker stays open after two 429s
 
     # A quote this far from our last stored close is treated as a different
     # instrument rather than a real move. Juniors are volatile, so the band is
@@ -112,6 +113,7 @@ class StockPriceScraper:
         self.stockwatch_url = "https://www.stockwatch.com/Quote/Detail"
         self.yahoo_chart_url = "https://query1.finance.yahoo.com/v8/finance/chart"
         self._yahoo_last_request = 0.0
+        self._yahoo_throttled_until = 0.0
         # (kind, detail) of the last Stockwatch miss, for the stale-price alarm.
         self.last_problem = None
         self.session = requests.Session()
@@ -523,11 +525,10 @@ class StockPriceScraper:
             return []
         try:
             response = self._yahoo_get(symbol, range_)
+            if response is None or response.status_code == 429:
+                return []
             if response.status_code == 404:
                 logger.warning(f"Yahoo has no data for {symbol}")
-                return []
-            if response.status_code == 429:
-                logger.error(f"Yahoo is throttling us; no bars for {symbol}")
                 return []
             response.raise_for_status()
             payload = response.json()
@@ -573,21 +574,38 @@ class StockPriceScraper:
         return [bars[d] for d in sorted(bars)]
 
     def _yahoo_get(self, symbol: str, range_: str):
-        """One chart request, spaced from the last and retried once on 429."""
-        for attempt in (0, 1):
-            wait = self._yahoo_last_request + self.YAHOO_MIN_INTERVAL - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            response = self.session.get(
-                f"{self.yahoo_chart_url}/{symbol}",
-                params={'range': range_, 'interval': '1d'},
-                timeout=self.YAHOO_TIMEOUT,
-            )
-            self._yahoo_last_request = time.monotonic()
-            if response.status_code != 429 or attempt:
-                return response
+        """
+        One chart request, spaced from the last and retried once on 429.
+
+        A second 429 trips a run-level breaker: for YAHOO_BACKOFF seconds
+        every further request returns None without going out, because a
+        run that keeps asking a throttling host pays a 429, a 2 s sleep and
+        a second 429 per company and the 600 s task limit kills it mid-batch.
+        """
+        if time.monotonic() < self._yahoo_throttled_until:
+            logger.debug(f"Yahoo breaker open; not asking for {symbol}")
+            return None
+        response = self._yahoo_request(symbol, range_)
+        if response.status_code == 429:
             logger.warning(f"Yahoo throttled the request for {symbol}; retrying once")
             time.sleep(2)
+            response = self._yahoo_request(symbol, range_)
+            if response.status_code == 429:
+                self._yahoo_throttled_until = time.monotonic() + self.YAHOO_BACKOFF
+                logger.error(f"Yahoo is throttling us; no Yahoo requests for "
+                             f"{self.YAHOO_BACKOFF:.0f} s (from {symbol})")
+        return response
+
+    def _yahoo_request(self, symbol: str, range_: str):
+        wait = self._yahoo_last_request + self.YAHOO_MIN_INTERVAL - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        response = self.session.get(
+            f"{self.yahoo_chart_url}/{symbol}",
+            params={'range': range_, 'interval': '1d'},
+            timeout=self.YAHOO_TIMEOUT,
+        )
+        self._yahoo_last_request = time.monotonic()
         return response
 
     def fetch_quote_yahoo(self, ticker: str, exchange: str) -> Optional[Dict]:
@@ -595,32 +613,10 @@ class StockPriceScraper:
         bars = self.fetch_yahoo_bars(ticker, exchange, range_='5d')
         return bars[-1] if bars else None
 
-    def _yahoo_fallback_for_canadian(self, ticker: str, exchange: str) -> Optional[Dict]:
-        """
-        Yahoo for a Canadian listing Stockwatch did not quote, with two
-        refusals that keep the fallback from undoing what Stockwatch does.
-
-        Stockwatch's DEFUNCT and no-bid/ask misses are a verdict on the
-        listing, recorded for the stale-price alarm; Yahoo carries the last
-        close forward as a zero-volume bar every day, so answering from it
-        would mint a fresh row at a months-old price and clear the alarm
-        (the Urano UE case the no-quote guard exists for). And a bar dated
-        before today is yesterday's session, which Stockwatch already stored
-        exactly; saving it again would overwrite that row with Yahoo's
-        rounded close and venue-only volume. So: only a transport miss, and
-        only today's bar with trades in it.
-        """
-        if self.last_problem and self.last_problem[0] in ('defunct', 'no_quote'):
-            return None
-        quote = self.fetch_quote_yahoo(ticker, exchange)
-        if not quote:
-            return None
-        if quote['date'] != today_et().isoformat() or not quote['volume']:
-            logger.info(
-                "Yahoo bar for %s is dated %s with volume %s; not today's "
-                "session, so no fallback", ticker, quote['date'], quote['volume'])
-            return None
-        return quote
+    @staticmethod
+    def _is_todays_session(quote: Dict) -> bool:
+        """Today's bar with trades in it, which is all a fallback may answer with."""
+        return quote.get('date') == today_et().isoformat() and bool(quote.get('volume'))
 
     def fetch_company_price(self, company) -> Optional[Dict]:
         """
@@ -629,33 +625,50 @@ class StockPriceScraper:
         Everything else: Yahoo -> Alpha Vantage. Alpha Vantage's free key
         allows 25 calls a day and knows only TSX/TSX-V suffixes, so it is
         the last resort rather than the fallback it was built as.
+
+        Two refusals keep a fallback from undoing what Stockwatch does for
+        a Canadian listing. Stockwatch's DEFUNCT and no-bid/ask misses are
+        a verdict on the listing, recorded for the stale-price alarm; the
+        fallbacks carry the last close forward (Yahoo as a zero-volume bar
+        every day, Alpha Vantage with a months-old "latest trading day"),
+        so answering from them would mint a row at a months-old price and
+        clear the alarm (the Urano UE case the no-quote guard exists for).
+        No verdict, no fallback. And a fallback bar dated before today is
+        yesterday's session, which Stockwatch already stored exactly;
+        saving it would overwrite that row with a rounded close and
+        venue-only volume. Only today's bar with trades in it is taken.
         """
         if not company.ticker_symbol:
             return None
 
         ticker = company.ticker_symbol.upper()
         exchange = company.exchange or 'tsxv'
+        canadian = exchange in self.CANADIAN_EXCHANGES
 
         # For Canadian exchanges, try Stockwatch first
-        if exchange in self.CANADIAN_EXCHANGES:
+        if canadian:
             quote = self.fetch_quote_stockwatch(ticker, exchange)
             if quote and self._is_plausible(company, quote):
                 clear_price_problem(company.id)
                 return quote
             if self.last_problem:
                 record_price_problem(company.id, *self.last_problem)
-            quote = self._yahoo_fallback_for_canadian(ticker, exchange)
-        else:
-            quote = self.fetch_quote_yahoo(ticker, exchange)
-        if quote and self._is_plausible(company, quote):
-            clear_price_problem(company.id)
-            return quote
+                if self.last_problem[0] in ('defunct', 'no_quote'):
+                    return None
 
-        # Fallback to Alpha Vantage
-        quote = self.fetch_quote_alpha_vantage(ticker, exchange)
-        if quote and self._is_plausible(company, quote):
-            clear_price_problem(company.id)
-            return quote
+        for fetch in (self.fetch_quote_yahoo, self.fetch_quote_alpha_vantage):
+            quote = fetch(ticker, exchange)
+            if not quote:
+                continue
+            if canadian and not self._is_todays_session(quote):
+                logger.info(
+                    "%s bar for %s is dated %s with volume %s; not today's "
+                    "session, so no fallback", quote.get('source'), ticker,
+                    quote.get('date'), quote.get('volume'))
+                continue
+            if self._is_plausible(company, quote):
+                clear_price_problem(company.id)
+                return quote
 
         return None
 
@@ -741,7 +754,7 @@ class StockPriceScraper:
             'CAD' if company.exchange in cls.CANADIAN_EXCHANGES else 'USD'
         )
         common = {
-            'close_price': quote['close'],
+            'close_price': close,
             'volume': quote.get('volume', 0),
             'change_amount': change_amount,
             'change_percent': change_percent,
@@ -750,9 +763,9 @@ class StockPriceScraper:
         }
         stock = dict(common, open_price=quote.get('open'), high_price=quote.get('high'),
                      low_price=quote.get('low'))
-        market = dict(common, open_price=quote.get('open') or quote['close'],
-                      high_price=quote.get('high') or quote['close'],
-                      low_price=quote.get('low') or quote['close'])
+        market = dict(common, open_price=quote.get('open') or close,
+                      high_price=quote.get('high') or close,
+                      low_price=quote.get('low') or close)
         return stock, market
 
     def save_price(self, company, quote: Dict) -> bool:

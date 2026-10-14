@@ -160,6 +160,27 @@ class FetchCompanyPriceOrderTests(TestCase):
         result, _, _ = self._canadian(None, quote)
         self.assertIsNone(result)
 
+    def test_alpha_vantage_is_held_to_the_same_rule(self):
+        # AV's GLOBAL_QUOTE carries a "latest trading day" that can be
+        # months old; it must not rewrite that day's row either.
+        old = {'ticker': 'QGR', 'close': Decimal('0.19'), 'date': '2026-05-12',
+               'volume': 5000, 'source': 'Alpha Vantage'}
+        with patch('mcp_servers.stock_price_scraper.today_et', return_value=date(2026, 10, 14)), \
+                patch.object(self.s, 'fetch_quote_stockwatch', return_value=None), \
+                patch.object(self.s, 'fetch_quote_yahoo', return_value=None), \
+                patch.object(self.s, 'fetch_quote_alpha_vantage', return_value=old):
+            self.assertIsNone(self.s.fetch_company_price(self.qgr))
+        # On a verdict neither fallback is asked.
+        def no_quote(ticker, exchange):
+            self.s.last_problem = ('no_quote', 'no bid/ask on Stockwatch')
+            return None
+        with patch.object(self.s, 'fetch_quote_stockwatch', side_effect=no_quote), \
+                patch.object(self.s, 'fetch_quote_yahoo') as yahoo, \
+                patch.object(self.s, 'fetch_quote_alpha_vantage') as av:
+            self.assertIsNone(self.s.fetch_company_price(self.qgr))
+        yahoo.assert_not_called()
+        av.assert_not_called()
+
     def test_yahoo_requests_are_spaced_and_retried_once_on_429(self):
         payload = chart('DC', 'USD', 'America/New_York', [1791984600], [5.32])
         responses = [FakeResponse({}, 429), FakeResponse(payload)]
@@ -169,10 +190,21 @@ class FetchCompanyPriceOrderTests(TestCase):
         self.assertEqual(len(bars), 1)
         self.assertEqual(get.call_count, 2)
         self.assertTrue(sleep.called)
+
+    def test_two_429s_open_the_breaker_for_the_rest_of_the_run(self):
         with patch.object(self.s.session, 'get', return_value=FakeResponse({}, 429)) as get, \
                 patch('mcp_servers.stock_price_scraper.time.sleep'):
             self.assertEqual(self.s.fetch_yahoo_bars('DC', 'nyse_american'), [])
-        self.assertEqual(get.call_count, 2)
+            self.assertEqual(get.call_count, 2)
+            # The next symbols do not go out at all.
+            self.assertEqual(self.s.fetch_yahoo_bars('UEC', 'nyse_american'), [])
+            self.assertEqual(self.s.fetch_yahoo_bars('QGR', 'tsxv'), [])
+            self.assertEqual(get.call_count, 2)
+        # A fresh scraper (the next run) asks again.
+        payload = chart('DC', 'USD', 'America/New_York', [1791984600], [5.32])
+        fresh = StockPriceScraper()
+        with patch.object(fresh.session, 'get', return_value=FakeResponse(payload)):
+            self.assertEqual(len(fresh.fetch_yahoo_bars('DC', 'nyse_american')), 1)
 
     def test_save_price_keeps_the_quote_currency(self):
         quote = {'ticker': 'DC', 'close': Decimal('5.32'), 'date': '2026-10-13',
@@ -221,6 +253,11 @@ class BackfillPriceHistoryTests(TestCase):
         self.assertIn('rows written=2', out)
         self.assertEqual(sorted(StockPrice.objects.filter(company=self.c).values_list('date', flat=True)),
                          [date(2026, 10, 9), date(2026, 10, 13)])
+        # A name listed today has only today's bar: say so, not "no bars".
+        with patch.object(StockPriceScraper, 'fetch_yahoo_bars', return_value=self.bars[-1:]):
+            out = self.run_cmd('--delay', '0', '--company', str(self.c.id), today=date(2026, 10, 14))
+        self.assertIn("only today's bar", out)
+        self.assertNotIn('no bars', out)
 
     def test_apply_fills_only_the_missing_days(self):
         with patch.object(StockPriceScraper, 'fetch_yahoo_bars', return_value=self.bars):

@@ -49,6 +49,7 @@ from datetime import date
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Count
 
 from core.models import Company, MarketData, StockPrice
 from core.trading_calendar import PRICE_JUMP_RATIO, today_et
@@ -83,22 +84,27 @@ class Command(BaseCommand):
 
         total_written = 0
         rows = []
+        if not opts['company']:
+            companies = companies.annotate(n_closes=Count('stock_prices')).filter(
+                n_closes__lt=opts['min_closes'])
+
         for company in companies:
-            # One query gives the count, the stored dates and the latest close.
+            # The stored dates and the latest close in one query, for the
+            # few companies that pass the count test above.
             stored = list(StockPrice.objects.filter(company=company)
                           .order_by('date').values_list('date', 'close_price'))
-            if not opts['company'] and len(stored) >= opts['min_closes']:
-                continue
             if scraper.yahoo_symbol(company.ticker_symbol, company.exchange) is None:
                 rows.append((company, len(stored), 'no Yahoo suffix for exchange %r' % company.exchange, 0))
                 continue
 
-            bars = [b for b in scraper.fetch_yahoo_bars(company.ticker_symbol, company.exchange,
-                                                        range_=opts['range'])
-                    if b['date'] < today]
+            fetched = scraper.fetch_yahoo_bars(company.ticker_symbol, company.exchange,
+                                               range_=opts['range'])
             time.sleep(opts['delay'])
+            bars = [b for b in fetched if b['date'] < today]
             if not bars:
-                rows.append((company, len(stored), 'no bars from Yahoo', 0))
+                note = ("only today's bar, left to the daily task" if fetched
+                        else 'no bars from Yahoo')
+                rows.append((company, len(stored), note, 0))
                 continue
 
             latest_close = stored[-1][1] if stored else None
