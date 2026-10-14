@@ -56,6 +56,8 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
             if release.full_text:
                 return {'release_id': release_id, 'skipped': 'has body'}
             if release.body_status in FINAL or release.body_attempts >= MAX_ATTEMPTS:
+                logger.info('[NEWS BODY] release %s skipped: %s after %d attempts',
+                            release_id, release.body_status or 'no status', release.body_attempts)
                 return {'release_id': release_id, 'skipped': release.body_status or 'attempts'}
         if allow_browser:
             slot = _acquire_browser_slot()
@@ -64,6 +66,8 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
                     raise self.retry(countdown=45 + random.randint(0, 30))
                 allow_browser = False   # read without a browser rather than never
         status = fetch_and_store_body(release, allow_browser=allow_browser)
+        logger.info('[NEWS BODY] release %s (%s): %s%s', release_id, release.company.name[:30], status,
+                    ' (browser allowed)' if allow_browser else '')
         return {'release_id': release_id, 'status': status, 'browser': bool(slot)}
     finally:
         if slot:

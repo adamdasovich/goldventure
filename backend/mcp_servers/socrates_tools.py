@@ -591,7 +591,7 @@ class SocratesToolsServer(BaseMCPServer):
         from django.db import connection
         from core.news_bodies import fetch_and_store_body
         try:
-            status = fetch_and_store_body(nr, allow_browser=False, embed=False)
+            status = fetch_and_store_body(nr, allow_browser=False, embed=False, count_attempt=False)
             if status == 'stored':
                 nr.refresh_from_db(fields=['full_text', 'body_status'])
             return status

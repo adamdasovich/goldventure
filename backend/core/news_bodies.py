@@ -71,18 +71,23 @@ def body_fetch_auto() -> bool:
     return os.getenv('NEWS_BODY_FETCH_AUTO', '1').strip().lower() not in ('0', 'false', 'no', '')
 
 
-def _record(release, status: str, note: str = '') -> None:
+def _record(release, status: str, note: str = '', count_attempt: bool = True) -> None:
     """Write the outcome with a queryset update: no save() side effects, no
-    race with the scrape that may be re-seeing the row."""
+    race with the scrape that may be re-seeing the row.
+
+    ``count_attempt`` False for the quick plain fetch a chat tool makes on
+    the spot: on 2026-10-14 three of those inside one answer spent the whole
+    MAX_ATTEMPTS budget on Discovery Silver's release and the browser task
+    queued behind them skipped it as exhausted."""
     from core.models import NewsRelease
     from django.db.models import F
-    NewsRelease.objects.filter(id=release.id).update(
-        body_status=status,
-        body_attempts=F('body_attempts') + 1,
-        body_checked_at=timezone.now(),
-    )
+    fields = {'body_status': status, 'body_checked_at': timezone.now()}
+    if count_attempt:
+        fields['body_attempts'] = F('body_attempts') + 1
+    NewsRelease.objects.filter(id=release.id).update(**fields)
     release.body_status = status
-    release.body_attempts = (release.body_attempts or 0) + 1
+    if count_attempt:
+        release.body_attempts = (release.body_attempts or 0) + 1
     if note:
         logger.info('[NEWS BODY] %s %s: %s (%s)', release.company_id, release.id, status, note[:160])
 
@@ -115,7 +120,8 @@ def fetch_release_body(url: str, allow_browser: bool) -> Tuple[Optional[str], st
     return text, note or 'plain'
 
 
-def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = True) -> str:
+def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = True,
+                         count_attempt: bool = True) -> str:
     """Fetch one release's body, store it, chunk and embed it. Returns the
     body_status written. Safe to call on a row that already has text: the
     text is replaced only by a usable fetch, and chunks are rebuilt."""
@@ -123,15 +129,15 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
     from mcp_servers.news_content_processor import NewsContentProcessor
 
     if release.summary_model in BODY_REJECTED_MARKS:
-        _record(release, 'rejected', 'summariser marked the page as not the release')
+        _record(release, 'rejected', 'summariser marked the page as not the release', count_attempt)
         return 'rejected'
     if not release.url:
-        _record(release, 'error', 'no url')
+        _record(release, 'error', 'no url', count_attempt)
         return 'error'
 
     text, note = fetch_release_body(release.url, allow_browser)
     if note.startswith('unsafe:'):
-        _record(release, 'unsafe', note)
+        _record(release, 'unsafe', note, count_attempt)
         return 'unsafe'
 
     processor = NewsContentProcessor()
@@ -149,7 +155,7 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
                 status = 'challenge'
             elif note not in ('plain', 'browser'):
                 status = 'error'
-        _record(release, status, f'{reason}; {note}')
+        _record(release, status, f'{reason}; {note}', count_attempt)
         return status
 
     stored_by_processor = False
@@ -168,7 +174,7 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         from core.models import NewsRelease
         NewsRelease.objects.filter(id=release.id).update(full_text=processor._sanitize_text(text))
     release.full_text = text
-    _record(release, 'stored', f'{len(text)} chars via {note}' + ('' if stored_by_processor else ', not embedded'))
+    _record(release, 'stored', f'{len(text)} chars via {note}' + ('' if stored_by_processor else ', not embedded'), count_attempt)
     return 'stored'
 
 

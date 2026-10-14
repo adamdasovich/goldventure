@@ -173,3 +173,16 @@ class TaskTests(TestCase):
              mock.patch.object(fetch_release_body_task, "apply_async") as enqueue:
             enqueue_body_fetch(self.release.id)
         self.assertFalse(enqueue.called)
+
+
+class OnDemandAttemptTests(TestCase):
+    def test_a_tool_fetch_does_not_spend_the_attempt_budget(self):
+        company = Company.objects.create(name="Discovery Silver Corp.", is_active=True, status="public")
+        release = _release(company, title="Asset Purchase Agreement")
+        with mock.patch("core.financing_extraction.fetch_release_text", return_value=""):
+            for _ in range(3):
+                fetch_and_store_body(release, allow_browser=False, embed=False, count_attempt=False)
+        release.refresh_from_db()
+        self.assertEqual(release.body_status, "short")
+        self.assertEqual(release.body_attempts, 0)
+        self.assertIn(release.id, missing_body_queryset(days=30).values_list("id", flat=True))

@@ -240,11 +240,11 @@ def _build(message: str, scoped_company=None) -> str:
             for metal in metals[:3]:
                 res = industry._get_metal_prices({'metal': metal})
                 for row in (res.get('prices') or [])[:1]:
-                    price = row.get('price') or row.get('ask') or row.get('ask_price') or row.get('bid_price')
-                    unit = row.get('unit') or row.get('currency') or 'USD'
-                    when = row.get('date') or row.get('scraped_at') or ''
+                    price = row.get('ask') if row.get('ask') is not None else row.get('bid')
+                    unit = row.get('unit') or 'USD/oz'
+                    when = row.get('as_of') or ''
                     if price is not None:
-                        quotes.append(f"{metal} {unit} {price} ({str(when)[:10]})")
+                        quotes.append(f"{metal} {price:,.2f} {unit}" + (f" ({str(when)[:10]})" if when else ''))
             if quotes:
                 parts.append('- metal prices on file: ' + '; '.join(quotes))
         except Exception:  # noqa: BLE001
