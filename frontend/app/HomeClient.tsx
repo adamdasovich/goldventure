@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
@@ -38,6 +38,33 @@ export default function HomeClient({
   const [showRegister, setShowRegister] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
   const newsSectionRef = useRef<HTMLElement>(null);
+
+  /* Arriving with #news-section from another page (the Media nav item, the
+     platform map, /news): the browser scrolls to the section on commit, then
+     HeroCards finishes its fetch and inserts ~800px above it, leaving the
+     visitor mid-page. Re-align on each growth until the visitor scrolls
+     themselves or the page has had 5 s to settle. */
+  useEffect(() => {
+    if (window.location.hash !== "#news-section") return;
+    const target = newsSectionRef.current;
+    if (!target) return;
+    const observer = new ResizeObserver(() => {
+      target.scrollIntoView({ block: "start" });
+    });
+    const stop = () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+      window.removeEventListener("keydown", stop);
+    };
+    const timer = window.setTimeout(stop, 5000);
+    observer.observe(document.body);
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchstart", stop, { passive: true });
+    window.addEventListener("keydown", stop);
+    return stop;
+  }, []);
 
   /* "Media" is this page's own section, so the nav item scrolls to it rather
      than routing. The hash href is the no-JS fallback and what the mobile
