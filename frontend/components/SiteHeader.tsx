@@ -29,7 +29,7 @@ export interface ToolsLink extends NavLink {
 export const PRIMARY_NAV: NavLink[] = [
   { href: "/companies", label: "Companies" },
   { href: "/news", label: "News" },
-  { href: "/properties", label: "Properties" },
+  { href: "/properties", label: "Prospectors EX" },
   // Two homepage sections: the live events / financings / property cards
   // and the "In the Media" feed. Elsewhere they route home and land on the
   // section; the homepage itself swaps in a smooth scroll.
