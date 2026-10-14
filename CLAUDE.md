@@ -510,6 +510,41 @@ in `claude_integration/client_optimized.py` streams it.
   `lib/analytics.ts`.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
   (no dependency; bold, lists, tables, links, glossary underlines).
+- **Tools (2026-10-14 consolidation):** ~32 tools, all sent on every message.
+  `mcp_servers/socrates_tools.py` holds the seven that replaced 29 overlapping
+  ones (`ToolRegistry.RETIRED_TOOLS`): `company_dossier` (one call per
+  company), `screen_companies` (the screener), `news_search` (keyword via the
+  full-text index, or semantic; fetches bodies for the top text-less rows on
+  the spot), `news_read_release` (full text, fetched on demand),
+  `documents_search` / `documents_list`, `industry_news`. `people_tools.py`
+  has `people_search_person` (management table + SEDI + releases naming the
+  person + their financings + news RAG). Retired names are refused by
+  `is_chat_tool`. Tool rounds cap at 8 with a nudge at 6; several tool_use
+  blocks in one response run in parallel. Every tool call adds a `checked`
+  row to the Evidence panel (what was consulted, found or not).
+- **Question context:** `core/socrates_context.py` resolves the companies
+  (name or ticker), projects, people and metals a question names and puts a
+  verified card per company into the system prompt before the model runs.
+- **Release bodies:** the scrapers store title/date/URL; `core/news_bodies.py`
+  fetches the body the moment a row is created (`tasks_news_bodies`, scrape
+  queue, browser fallback with two slots), records the outcome on the row
+  (`body_status`, `body_attempts`, `body_checked_at`; final outcomes are not
+  retried), and the 2:15 AM sweep retries the 30-day window before the 3 AM
+  embed run (now every company, 30 days, reading stored text).
+  `manage.py fetch_release_bodies` (dry run by default), `/admin/news-bodies`
+  (coverage by age, outcomes, retry with browser, run the sweep),
+  `NEWS_BODY_FETCH_AUTO=0` switches the per-release enqueue off.
+- **Full-text indexes:** GIN on `news_chunks.text`, `news_releases.full_text`
+  and `document_chunks.text` (migrations 0111/0112); the BM25 arm of the
+  retrievers filters candidates through them (`_has_fts_index`).
+- **Quality:** every turn stores `duration_ms`, `rounds`, tokens, `tool_log`
+  and `negative` (migration 0113, `core/socrates_quality.py`); Monday 7:30 AM
+  `tasks_socrates.socrates_quality_report_task` mails the superusers;
+  `admin/socrates-quality/` returns the same numbers.
+- **Financing hygiene:** 11:30 PM `tasks_financing_hygiene.financing_hygiene_task`
+  runs `supersede_recorded_flags --apply`, `backfill_closing_flags --apply`,
+  reopens confirmed flags that produced no record, and counts rounds with no
+  close amendment or source flag (listed in the weekly quality mail).
 
 ---
 

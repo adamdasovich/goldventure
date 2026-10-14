@@ -79,6 +79,16 @@ class SocratesTurn(models.Model):
     sources = models.JSONField(default=list, blank=True)
     follow_up = models.CharField(max_length=300, blank=True, default='')
     tools_called = models.JSONField(default=list, blank=True)
+    # Per-answer metrics (core/socrates_quality.py): wall time of the whole
+    # tool loop, tool rounds, tokens, one log entry per tool call
+    # ({tool, seconds, found, error}), and whether the answer said the
+    # platform has nothing.
+    duration_ms = models.IntegerField(null=True, blank=True)
+    rounds = models.PositiveSmallIntegerField(null=True, blank=True)
+    input_tokens = models.IntegerField(null=True, blank=True)
+    output_tokens = models.IntegerField(null=True, blank=True)
+    tool_log = models.JSONField(default=list, blank=True)
+    negative = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -3,6 +3,7 @@ API Views for GoldVenture Platform
 """
 
 import json
+import time
 import logging
 import requests
 import re
@@ -222,6 +223,7 @@ def claude_chat(request):
     options = chat_options(request)
 
     try:
+        started = time.monotonic()
         client = OptimizedClaudeClient()
 
         # Server-built prompt only: Socrates, with the cross-examine
@@ -230,7 +232,7 @@ def claude_chat(request):
         result = client.chat(
             message=message,
             conversation_history=conversation_history,
-            system_prompt=socrates_system_prompt(mode=options['mode']),
+            system_prompt=socrates_system_prompt(mode=options['mode'], message=message),
         )
 
         # Record the real cost of the whole tool loop as the API reported it.
@@ -245,6 +247,7 @@ def claude_chat(request):
         saved = persist_turns(
             request.user, options, None, message, result.get('message', ''),
             result.get('sources'), result.get('follow_up'), tools_called,
+            stats=_turn_stats(started, result),
         )
         result['dialogue'] = saved
         result['dialogue_id'] = saved['id'] if saved else None
@@ -467,12 +470,24 @@ def _log_assistant_turn(tag, user_id, tools_called, usage_dict):
 FALLBACK_TOKENS_PER_MESSAGE = 31_000
 
 
-def _company_system_prompt(company, mode: str = '') -> str:
+def _turn_stats(started: float, done: dict) -> dict:
+    """What persist_turns records about one answer: wall time of the whole
+    tool loop, rounds, tokens and the per-tool log (core/socrates_quality)."""
+    return {
+        'duration_ms': int((time.monotonic() - started) * 1000),
+        'rounds': done.get('rounds'),
+        'usage': done.get('usage') or {},
+        'tool_log': done.get('tool_log') or [],
+    }
+
+
+def _company_system_prompt(company, mode: str = '', message: str = '') -> str:
     """
     Company-scoped system prompt shared by company_chat and its stream:
-    Socrates, with a company block (claude_integration.socrates).
+    Socrates, with a company block (claude_integration.socrates) and the
+    entities the question names resolved up front.
     """
-    return socrates_system_prompt(company=company, mode=mode or None)
+    return socrates_system_prompt(company=company, mode=mode or None, message=message or None)
 
 
 def _sse_chat_response(client, usage, message, conversation_history,
@@ -583,10 +598,13 @@ def claude_chat_stream(request):
     options = chat_options(request)
     user = request.user
 
+    started = time.monotonic()
+
     def persist(answer, done):
         return persist_turns(
             user, options, None, message, answer,
             done.get('sources'), done.get('follow_up'), done.get('tools_called'),
+            stats=_turn_stats(started, done),
         )
 
     return _sse_chat_response(
@@ -596,7 +614,7 @@ def claude_chat_stream(request):
         conversation_history=conversation_history,
         # Server-built prompt only; the body's system_prompt is ignored, see
         # the comment above _validate_chat_request.
-        system_prompt=socrates_system_prompt(mode=options['mode']),
+        system_prompt=socrates_system_prompt(mode=options['mode'], message=message),
         user_id=request.user.id,
         log_tag='claude_chat_stream',
         persist=persist,
@@ -626,10 +644,13 @@ def company_chat_stream(request, company_id):
 
     user = request.user
 
+    started = time.monotonic()
+
     def persist(answer, done):
         return persist_turns(
             user, options, company, message, answer,
             done.get('sources'), done.get('follow_up'), done.get('tools_called'),
+            stats=_turn_stats(started, done),
         )
 
     return _sse_chat_response(
@@ -637,7 +658,7 @@ def company_chat_stream(request, company_id):
         usage=usage,
         message=message,
         conversation_history=conversation_history,
-        system_prompt=_company_system_prompt(company, options['mode']),
+        system_prompt=_company_system_prompt(company, options['mode'], message),
         user_id=request.user.id,
         log_tag=f'company_chat_stream[{company_id}]',
         persist=persist,
@@ -670,7 +691,8 @@ def company_chat(request, company_id):
     try:
         # Get company for context
         company = Company.objects.get(pk=company_id)
-        system_prompt = _company_system_prompt(company, options['mode'])
+        started = time.monotonic()
+        system_prompt = _company_system_prompt(company, options['mode'], message)
 
         # Initialize Claude client with company context
         user = request.user if request.user.is_authenticated else None
@@ -696,6 +718,7 @@ def company_chat(request, company_id):
         saved = persist_turns(
             request.user, options, company, message, result.get('message', ''),
             result.get('sources'), result.get('follow_up'), tools_called,
+            stats=_turn_stats(started, result),
         )
         result['dialogue'] = saved
         result['dialogue_id'] = saved['id'] if saved else None

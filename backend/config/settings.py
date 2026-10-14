@@ -578,6 +578,15 @@ CELERY_TASK_ROUTES = {
     'core.tasks.backfill_document_dates_task':          {'queue': 'scrape'},
     'core.tasks.process_company_news_for_rag_task':     {'queue': 'scrape'},
     'core.tasks.embed_recent_news_for_rag_task':        {'queue': 'scrape'},
+    # Release bodies (core/tasks_news_bodies.py): a fetch per new release
+    # with a browser fallback, and the nightly sweep. Browser slots and the
+    # embedding function both live on the scrape worker.
+    'core.tasks_news_bodies.fetch_release_body_task':          {'queue': 'scrape'},
+    'core.tasks_news_bodies.fetch_missing_release_bodies_task': {'queue': 'scrape'},
+    # Nightly financing hygiene and the weekly Socrates quality mail: small
+    # queries and a few Claude reads, no browser.
+    'core.tasks_financing_hygiene.financing_hygiene_task':      {'queue': 'default'},
+    'core.tasks_socrates.socrates_quality_report_task':         {'queue': 'default'},
     # Batches API calls and a poll loop; no browser, so it must not queue
     # behind the morning crawl.
     'core.tasks.summarize_news_releases_task':          {'queue': 'default'},
@@ -915,10 +924,20 @@ CELERY_BEAT_SCHEDULE = {
     #     was available at 06:05.
     #   - Each release that gains a body is summarised at 4:30 (~$0.0085 at
     #     batch pricing), so the first nights add roughly $2.
+    # Bodies first (2:15), vectors after (3:00). Since 2026-10-14 the scrape
+    # paths fetch a body the moment a release is stored, so the sweep is
+    # the safety net for broker hiccups and retryable outcomes, and the
+    # embed run below mostly reads stored text, which is why its caps went
+    # from 70 companies / 14 days to every company / 30 days.
+    'fetch-missing-release-bodies': {
+        'task': 'core.tasks_news_bodies.fetch_missing_release_bodies_task',
+        'schedule': crontab(hour=2, minute=15),  # 2:15 AM ET
+        'kwargs': {'days': 30, 'limit': 300},
+    },
     'embed-recent-news-daily': {
         'task': 'core.tasks.embed_recent_news_for_rag_task',
         'schedule': crontab(hour=3, minute=0),  # 3 AM ET
-        'kwargs': {'days': 14, 'max_companies': 70, 'limit_per_company': 10},
+        'kwargs': {'days': 30, 'max_companies': 400, 'limit_per_company': 20},
     },
 
     # AI summaries for releases whose body the 3 AM task just fetched. Submit
@@ -950,6 +969,21 @@ CELERY_BEAT_SCHEDULE = {
     'send-weekly-briefings': {
         'task': 'core.tasks.send_weekly_briefings_task',
         'schedule': crontab(hour=7, minute=0, day_of_week=1),  # Mon 7 AM ET
+    },
+    # What Ask Socrates did last week: answers, wall time, rounds, tools that
+    # found nothing, the answers that said "no data", repeated questions.
+    # core/socrates_quality.py; mailed to the superusers.
+    'socrates-quality-report': {
+        'task': 'core.tasks_socrates.socrates_quality_report_task',
+        'schedule': crontab(hour=7, minute=30, day_of_week=1),  # Mon 7:30 AM ET
+    },
+    # Financing hygiene (core/tasks_financing_hygiene.py): link early-step
+    # flags of closed rounds, flag missing closings, reopen confirmed flags
+    # that produced no record, count rounds with gaps. After the day's
+    # scrape, flags and extractions have settled.
+    'financing-hygiene-nightly': {
+        'task': 'core.tasks_financing_hygiene.financing_hygiene_task',
+        'schedule': crontab(hour=23, minute=30),  # 11:30 PM ET
     },
 
     # Weekly industry report — Friday 5:30 PM ET

@@ -1,0 +1,683 @@
+"""
+The consolidated tools Ask Socrates reasons with (2026-10-14).
+
+Fifty-four tools, seven of them overlapping ways to read news and six to
+read documents, made the model wander: a "what did X just report" answer
+averaged 6-12 calls and one screener-shaped question took 21 calls and
+198k tokens because no tool could list producers. These seven replace
+twenty-nine of the old ones (tool_registry.py has the list):
+
+  company_dossier      one company in one call: identity, market, projects,
+                       resources, latest releases, financings, insiders,
+                       people, documents
+  screen_companies     the screener: stage, commodity, country, exchange,
+                       cap band, study stage, insider net buying; sorted,
+                       limited
+  news_search          releases by company, keyword, date, type; keyword
+                       (full-text index) or semantic; summaries, snippets,
+                       and a quick body fetch for the top rows without text
+  news_read_release    one release's full text, fetched on demand when the
+                       row has none
+  documents_search     technical reports and financial filings, by meaning
+  documents_list       the catalogue of a company's reports and filings
+  industry_news        trade-press articles, latest or by keyword
+
+Each handler composes the server that owns the data (mining_data,
+financial_data, ni43101_reports, insiders_tools, news_content_processor),
+so the search logic stays in one place.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+from django.db.models import Count, Q
+
+from .base import BaseMCPServer
+
+logger = logging.getLogger(__name__)
+
+ON_DEMAND_FETCHES = 2          # releases without text fetched inside one news_search
+ON_DEMAND_BUDGET_S = 9.0       # wall clock for all of them together
+SNIPPET_WIDTH = 220
+
+
+def _iso(d) -> Optional[str]:
+    return d.isoformat() if d else None
+
+
+def _f(v) -> Optional[float]:
+    return float(v) if v is not None else None
+
+
+def _parse_day(value, name: str):
+    if not value:
+        return None
+    if isinstance(value, date):
+        return value
+    try:
+        return datetime.strptime(str(value)[:10], '%Y-%m-%d').date()
+    except ValueError:
+        raise ValueError(f'{name} must be YYYY-MM-DD')
+
+
+def _snippet(text: str, terms: List[str], width: int = SNIPPET_WIDTH) -> str:
+    """The first passage of `text` around any of `terms`, else its start."""
+    if not text:
+        return ''
+    flat = ' '.join(text.split())
+    for term in terms:
+        m = re.search(r'\b' + re.escape(term) + r'\b', flat, re.I)
+        if m:
+            lo, hi = max(0, m.start() - width), min(len(flat), m.end() + width)
+            return ('...' if lo else '') + flat[lo:hi] + ('...' if hi < len(flat) else '')
+    return flat[:width * 2] + ('...' if len(flat) > width * 2 else '')
+
+
+class SocratesToolsServer(BaseMCPServer):
+
+    def __init__(self, company_id: int = None, user=None):
+        self.company_id = company_id
+        self.user = user
+        self._servers: Dict[str, Any] = {}
+        super().__init__()
+
+    # ------------------------------------------------------------ servers
+    def _server(self, name: str):
+        if name not in self._servers:
+            if name == 'mining':
+                from .mining_data import MiningDataServer
+                self._servers[name] = MiningDataServer(self.company_id, self.user)
+            elif name == 'financial':
+                from .financial_data import FinancialDataServer
+                self._servers[name] = FinancialDataServer(self.company_id, self.user)
+            elif name == 'reports':
+                from .ni43101_reports import NI43101ReportsServer
+                self._servers[name] = NI43101ReportsServer(self.company_id, self.user)
+            elif name == 'insiders':
+                from .insiders_tools import InsidersToolsServer
+                self._servers[name] = InsidersToolsServer(self.company_id, self.user)
+            elif name == 'news_content':
+                from .news_content_processor import NewsContentProcessor
+                self._servers[name] = NewsContentProcessor(self.company_id, self.user)
+            elif name == 'industry':
+                from .industry_data import IndustryDataServer
+                self._servers[name] = IndustryDataServer(self.company_id, self.user)
+        return self._servers[name]
+
+    # ------------------------------------------------------------ registry
+    def _register_tools(self):
+        stages = ['grassroots', 'early_exploration', 'advanced_exploration', 'resource', 'pea', 'pfs', 'fs',
+                  'permitting', 'development', 'production', 'care_maintenance', 'closed']
+        self.register_tool(
+            'company_dossier',
+            "One company in one call: identity and listing, latest price, market cap and 30-day move, "
+            "projects (flagship first) with stage and commodity, resource totals, the latest releases "
+            "with their summaries, open and recent financings, insider buying and selling, management "
+            "and board, and the technical reports and financial filings on file. Call this FIRST for "
+            "any question about a named company; only reach for a narrower tool when the dossier does "
+            "not answer it.",
+            {'type': 'object',
+             'properties': {'company': {'type': 'string', 'description': 'Company name, ticker or numeric id'},
+                            'releases': {'type': 'integer', 'description': 'Latest releases to include (default 6, max 15)'}},
+             'required': ['company']},
+            self._company_dossier,
+        )
+        self.register_tool(
+            'screen_companies',
+            "The screener: list and rank companies by stage, commodity, country, exchange, market-cap "
+            "band, completed study stage and insider net buying. Use for 'which juniors are producing', "
+            "'copper companies in BC under C$50M', 'largest gold names on the CSE', 'who has a feasibility "
+            "study', 'where are insiders buying'. Returns one row per company with its flagship project.",
+            {'type': 'object',
+             'properties': {
+                 'stage': {'type': 'string', 'enum': stages,
+                           'description': "Project stage any of the company's projects must have (production = producing)"},
+                 'commodity': {'type': 'string', 'description': "Primary commodity (gold, silver, copper, lithium, uranium, nickel, ...)"},
+                 'country': {'type': 'string', 'description': 'Project country (whole word, e.g. Canada, Mexico, Peru)'},
+                 'province_state': {'type': 'string', 'description': 'Province or state of the project (e.g. British Columbia, Nevada)'},
+                 'exchange': {'type': 'string', 'enum': ['tsx', 'tsxv', 'cse', 'asx', 'nyse', 'nasdaq', 'otc']},
+                 'min_market_cap': {'type': 'number', 'description': 'Lower bound, CAD'},
+                 'max_market_cap': {'type': 'number', 'description': 'Upper bound, CAD'},
+                 'study': {'type': 'string', 'enum': ['pea', 'pfs', 'fs'],
+                           'description': 'At least this economic study completed on a project (fs = feasibility)'},
+                 'insider_net_buying_days': {'type': 'integer',
+                                             'description': 'Only companies whose insiders are net open-market buyers over this many days (30-365)'},
+                 'sort': {'type': 'string', 'enum': ['market_cap', 'name', 'insider_net'], 'description': 'Default market_cap, largest first'},
+                 'with_resources': {'type': 'boolean', 'description': 'Add gold/silver/copper resource totals (slower; limit <= 25)'},
+                 'limit': {'type': 'integer', 'description': 'Rows (default 20, max 50)'},
+             }},
+            self._screen_companies,
+        )
+        self.register_tool(
+            'news_search',
+            "Company news releases. With a company and no keyword: its latest releases. With a keyword: "
+            "releases whose title, summary or full text contain it (full-text index), across one company "
+            "or all of them. mode='semantic' searches by meaning instead. Optional date window and "
+            "release type. Each row carries the AI summary, a snippet around the keyword, and whether the "
+            "full text is stored; the top rows without text are fetched on the spot when possible. Use "
+            "news_read_release for the whole text of one release.",
+            {'type': 'object',
+             'properties': {
+                 'company': {'type': 'string', 'description': 'Company name, ticker or id; omit for all companies'},
+                 'keyword': {'type': 'string', 'description': "Words to find, e.g. 'drill results Pamour', 'David Harquail', 'PEA'"},
+                 'mode': {'type': 'string', 'enum': ['keyword', 'semantic'], 'description': 'Default keyword'},
+                 'start_date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+                 'end_date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+                 'release_type': {'type': 'string',
+                                  'enum': ['drill_results', 'resource_update', 'study_results', 'financing', 'acquisition',
+                                           'management', 'corporate', 'other']},
+                 'limit': {'type': 'integer', 'description': 'Rows (default 10, max 25)'},
+                 'fetch_missing': {'type': 'boolean', 'description': 'Fetch bodies for the top rows without text (default true)'},
+             }},
+            self._news_search,
+        )
+        self.register_tool(
+            'news_read_release',
+            "The full text of one news release, by release_id (from news_search or the dossier) or by URL. "
+            "If the body is not stored yet it is fetched now; if the page cannot be read without a browser, "
+            "a browser fetch is queued and the tool says so. Use this for the terms of a deal, the assay "
+            "table of a drill release, the pricing of a financing: anything the summary does not carry.",
+            {'type': 'object',
+             'properties': {'release_id': {'type': 'integer'},
+                            'url': {'type': 'string'},
+                            'max_chars': {'type': 'integer', 'description': 'Default 9000, max 20000'}}},
+            self._news_read_release,
+        )
+        self.register_tool(
+            'documents_search',
+            "Search inside stored documents by meaning: NI 43-101 technical reports (kind='technical'), "
+            "financial statements and MD&A (kind='financial', with optional section_type balance_sheet / "
+            "income_statement / cash_flow / mda and fiscal_year), or both. Returns the passages with their "
+            "document_id; reports_get_content reads a whole document.",
+            {'type': 'object',
+             'properties': {
+                 'query': {'type': 'string'},
+                 'company': {'type': 'string', 'description': 'Company name, ticker or id (recommended)'},
+                 'kind': {'type': 'string', 'enum': ['technical', 'financial', 'all'], 'description': 'Default all'},
+                 'section_type': {'type': 'string', 'enum': ['balance_sheet', 'income_statement', 'cash_flow', 'mda', 'notes']},
+                 'fiscal_year': {'type': 'integer'},
+                 'max_results': {'type': 'integer', 'description': 'Per kind (default 5, max 12)'},
+             },
+             'required': ['query']},
+            self._documents_search,
+        )
+        self.register_tool(
+            'documents_list',
+            "The catalogue: a company's technical reports (NI 43-101, PEA, PFS, FS) and financial filings "
+            "(annual and quarterly statements, MD&A) by period, with document_id where the text is "
+            "searchable and the PDF link otherwise.",
+            {'type': 'object',
+             'properties': {'company': {'type': 'string'},
+                            'kind': {'type': 'string', 'enum': ['technical', 'financial', 'all'], 'description': 'Default all'},
+                            'limit': {'type': 'integer', 'description': 'Per kind (default 10, max 40)'}},
+             'required': ['company']},
+            self._documents_list,
+        )
+        self.register_tool(
+            'industry_news',
+            "Mining trade-press articles (Mining.com, Northern Miner and similar), latest or by keyword. "
+            "This is coverage ABOUT the sector, not company releases: use news_search for those.",
+            {'type': 'object',
+             'properties': {'keyword': {'type': 'string'},
+                            'limit': {'type': 'integer', 'description': 'Default 10, max 30'}}},
+            self._industry_news,
+        )
+
+    # ------------------------------------------------------------ helpers
+    @staticmethod
+    def _company_row(c) -> Dict[str, Any]:
+        return {
+            'company_id': c.id, 'company': c.name, 'ticker': c.ticker_symbol,
+            'exchange': c.get_exchange_display() if c.exchange else None,
+            'url': f'/companies/{c.id}-{c.slug}',
+        }
+
+    @staticmethod
+    def _release_row(nr, terms: Optional[List[str]] = None) -> Dict[str, Any]:
+        text = nr.full_text or ''
+        row = {
+            'release_id': nr.id,
+            'company_id': nr.company_id, 'company': nr.company.name, 'ticker': nr.company.ticker_symbol,
+            'date': _iso(nr.release_date), 'title': nr.title,
+            'type': nr.get_release_type_display() if nr.release_type else None,
+            'url': nr.url,
+            'summary': (nr.summary or '')[:600],
+            'has_text': bool(text),
+            'text_chars': len(text),
+        }
+        if terms and text:
+            row['snippet'] = _snippet(text, terms)
+        elif not nr.summary and text:
+            row['snippet'] = _snippet(text, [])
+        return row
+
+    def _resolve_or_error(self, ref: Optional[str]):
+        """(company, error_dict). A named company that does not resolve is an
+        answer: the tool must not silently search everything."""
+        if not ref:
+            return None, None
+        from .rag_utils import resolve_company
+        if str(ref).strip().isdigit():
+            from core.models import Company
+            c = Company.objects.filter(id=int(ref), is_deleted=False).first()
+            return (c, None) if c else (None, {'found': False, 'error': f'No company with id {ref}'})
+        company, candidates = resolve_company(str(ref))
+        if company is None:
+            return None, {'found': False, 'error': f"No company matched '{ref}'."
+                          + (' Did you mean: ' + '; '.join(candidates) + '?' if candidates else ''),
+                          'candidates': candidates}
+        return company, None
+
+    # ------------------------------------------------------------ dossier
+    def _company_dossier(self, company: str, releases: int = 6) -> Dict[str, Any]:
+        from core.models import (
+            CompanyPerson, EconomicStudy, Financing, MarketData, NewsRelease, Project,
+        )
+        from core.views.investor_tools import company_resource_totals
+
+        c, err = self._resolve_or_error(company)
+        if err:
+            return err
+        releases = max(1, min(int(releases or 6), 15))
+        out: Dict[str, Any] = {'found': True, **self._company_row(c)}
+        out['identity'] = {
+            'legal_name': c.legal_name, 'status': c.get_status_display() if c.status else None,
+            'headquarters': ', '.join(x for x in (c.headquarters_city, c.headquarters_country) if x),
+            'website': c.website, 'ceo': c.ceo_name,
+            'description': (c.description or c.brief_description or '')[:700],
+            'index_commodity': c.index_commodity or None,
+        }
+
+        # Market: the stored daily prices (no live quotes).
+        prices = list(MarketData.objects.filter(company=c).order_by('-date')[:1])
+        month_ago = list(MarketData.objects.filter(company=c, date__lte=date.today() - timedelta(days=30))
+                         .order_by('-date')[:1])
+        latest = prices[0] if prices else None
+        out['market'] = {
+            'price': _f(latest.close_price) if latest else _f(c.current_price),
+            'price_date': _iso(latest.date) if latest else None,
+            'currency': latest.currency if latest else 'CAD',
+            'day_change_pct': _f(latest.change_percent) if latest else None,
+            'change_30d_pct': (round(100 * (float(latest.close_price) / float(month_ago[0].close_price) - 1), 1)
+                               if latest and month_ago and month_ago[0].close_price else None),
+            'volume': latest.volume if latest else None,
+            'market_cap': _f(latest.market_cap_usd) if latest and latest.market_cap_usd is not None else _f(c.market_cap_usd),
+            'shares_outstanding': c.shares_outstanding,
+        }
+
+        projects = list(Project.objects.filter(company=c, is_active=True).order_by('-is_flagship', 'name')[:12])
+        studies = {s.project_id: s for s in EconomicStudy.objects.filter(project__in=projects).order_by('project_id', '-id')}
+        out['projects'] = [{
+            'project_id': p.id, 'name': p.name, 'flagship': p.is_flagship,
+            'stage': p.get_project_stage_display(), 'commodity': p.get_primary_commodity_display(),
+            'location': ', '.join(x for x in (p.province_state, p.country) if x),
+            'ownership_pct': _f(p.ownership_percentage),
+            'latest_study': (f'{studies[p.id].get_study_type_display()}'
+                             + (f', NPV ${float(studies[p.id].npv_5_usd) / 1e6:,.0f}M' if studies[p.id].npv_5_usd else '')
+                             + (f', IRR {float(studies[p.id].irr_percent):.0f}%' if studies[p.id].irr_percent else ''))
+            if p.id in studies else None,
+        } for p in projects]
+        try:
+            totals = company_resource_totals(c)
+            out['resources'] = {k: _f(v) for k, v in totals.items() if v}
+        except Exception as exc:  # a resource table in an odd state must not sink the dossier
+            out['resources'] = {'error': str(exc)[:120]}
+
+        rows = list(NewsRelease.objects.filter(company=c).select_related('company').order_by('-release_date', '-id')[:releases])
+        out['latest_releases'] = [self._release_row(nr) for nr in rows]
+        out['releases_on_file'] = NewsRelease.objects.filter(company=c).count()
+
+        fins = list(Financing.objects.filter(company=c, is_deleted=False).order_by('-announced_date')[:8])
+        out['financings'] = {
+            'open': [self._financing_row(f) for f in fins if not f.is_closed and f.status != 'cancelled'],
+            'recent_closed': [self._financing_row(f) for f in fins if f.is_closed][:4],
+            'total_on_file': Financing.objects.filter(company=c, is_deleted=False).count(),
+        }
+
+        try:
+            ins = self._server('insiders')._company_summary(str(c.id), limit=5)
+            if isinstance(ins, dict) and ins.get('found', True) and not ins.get('error'):
+                out['insiders'] = {k: v for k, v in ins.items() if k in
+                                   ('coverage', 'filings_on_record', 'latest_transaction_date', 'windows',
+                                    'conviction', 'cluster', 'latest_filings')}
+                out['insiders']['url'] = f'/companies/{c.id}-{c.slug}?tab=insiders'
+            else:
+                out['insiders'] = {'filings': 0, 'note': (ins or {}).get('error') or 'no SEDI filings on file'}
+        except Exception as exc:
+            out['insiders'] = {'error': str(exc)[:120]}
+
+        people = list(CompanyPerson.displayed(c.id).order_by('display_order', 'id')[:12])
+        out['people'] = {
+            'count': CompanyPerson.displayed(c.id).count(),
+            'rows': [{'name': p.full_name, 'title': p.title, 'role': p.get_role_type_display(),
+                      'director': p.is_director} for p in people],
+            'url': f'/companies/{c.id}-{c.slug}?tab=management',
+        }
+
+        try:
+            reports = self._server('reports')
+            tech = reports._search_technical({'company_name': c.name, 'limit': 5})
+            fin = reports._financials_list({'company_name': c.name, 'limit': 5})
+            out['documents'] = {
+                'technical_reports': tech.get('total_matches', 0) if isinstance(tech, dict) else 0,
+                'latest_technical': [{k: r.get(k) for k in ('document_id', 'title', 'document_type', 'document_date', 'project')}
+                                     for r in (tech.get('results') or [])[:3]] if isinstance(tech, dict) else [],
+                'financial_filings': fin.get('total_matches', 0) if isinstance(fin, dict) else 0,
+                'latest_filings': [{k: r.get(k) for k in r if k in ('document_id', 'kind', 'title', 'period_end', 'fiscal_year', 'fiscal_quarter', 'source_url')}
+                                   for r in (fin.get('results') or [])[:3]] if isinstance(fin, dict) else [],
+            }
+        except Exception as exc:
+            out['documents'] = {'error': str(exc)[:120]}
+        return out
+
+    @staticmethod
+    def _financing_row(f) -> Dict[str, Any]:
+        return {
+            'financing_id': f.id, 'type': f.get_financing_type_display(), 'status': f.get_status_display(),
+            'amount': _f(f.amount_raised_usd), 'original_amount': _f(f.original_amount),
+            'closed_to_date': _f(f.amount_closed_to_date),
+            'announced': _iso(f.announced_date), 'closed': _iso(f.closing_date),
+            'price_per_share': _f(f.price_per_share), 'is_life': bool(getattr(f, 'is_life', False)),
+            'press_release_url': f.press_release_url,
+        }
+
+    # ------------------------------------------------------------ screener
+    def _screen_companies(self, stage: str = None, commodity: str = None, country: str = None,
+                          province_state: str = None, exchange: str = None,
+                          min_market_cap: float = None, max_market_cap: float = None,
+                          study: str = None, insider_net_buying_days: int = None,
+                          sort: str = 'market_cap', with_resources: bool = False,
+                          limit: int = 20) -> Dict[str, Any]:
+        from core.models import Company, Project
+        from core.insider_signals import net_by_company
+
+        limit = max(1, min(int(limit or 20), 50))
+        qs = Company.objects.filter(is_active=True, is_deleted=False)
+        applied: Dict[str, Any] = {}
+        projects = Project.objects.filter(is_active=True)
+        pq = Q()
+        if stage:
+            stage = 'production' if stage == 'producing' else stage
+            pq &= Q(project_stage=stage)
+            applied['stage'] = stage
+        if commodity:
+            key = commodity.strip().lower().replace(' ', '_')
+            pq &= Q(primary_commodity=key)
+            applied['commodity'] = key
+        if country:
+            pq &= Q(country__iregex=r'\m' + re.escape(country.strip()) + r'\M')
+            applied['country'] = country
+        if province_state:
+            pq &= Q(province_state__iregex=r'\m' + re.escape(province_state.strip()) + r'\M')
+            applied['province_state'] = province_state
+        if study:
+            order = {'pea': ['pea', 'pfs', 'fs'], 'pfs': ['pfs', 'fs'], 'fs': ['fs']}[study]
+            pq &= Q(economic_studies__study_type__in=order) | Q(project_stage__in=order + ['permitting', 'development', 'production'])
+            applied['study'] = study
+        if pq:
+            qs = qs.filter(id__in=projects.filter(pq).values('company_id'))
+        if exchange:
+            qs = qs.filter(exchange__iexact=exchange)
+            applied['exchange'] = exchange
+        if min_market_cap is not None:
+            qs = qs.filter(market_cap_usd__gte=min_market_cap)
+            applied['min_market_cap'] = min_market_cap
+        if max_market_cap is not None:
+            qs = qs.filter(market_cap_usd__lte=max_market_cap)
+            applied['max_market_cap'] = max_market_cap
+
+        net: Dict[int, Dict] = {}
+        if insider_net_buying_days:
+            days = max(30, min(int(insider_net_buying_days), 365))
+            ids = list(qs.values_list('id', flat=True))
+            net = net_by_company(ids, days=days)
+            buyers = [cid for cid, n in net.items() if float(n.get('net_value') or 0) > 0]
+            qs = qs.filter(id__in=buyers)
+            applied['insider_net_buying_days'] = days
+
+        total = qs.count()
+        if sort == 'name':
+            qs = qs.order_by('name')
+        elif sort == 'insider_net' and net:
+            ordered = sorted(qs, key=lambda c: -float((net.get(c.id) or {}).get('net_value') or 0))
+            companies = ordered[:limit]
+        else:
+            qs = qs.order_by('-market_cap_usd', 'name')
+        if sort != 'insider_net' or not net:
+            companies = list(qs[:limit])
+
+        flagships = {}
+        for p in Project.objects.filter(company__in=companies, is_active=True).order_by('-is_flagship', 'name'):
+            flagships.setdefault(p.company_id, p)
+        matching = {}
+        if pq:
+            for p in projects.filter(pq, company__in=companies).order_by('-is_flagship', 'name'):
+                matching.setdefault(p.company_id, p)
+
+        rows = []
+        for c in companies:
+            p = matching.get(c.id) or flagships.get(c.id)
+            row = {
+                **self._company_row(c),
+                'market_cap': _f(c.market_cap_usd), 'price': _f(c.current_price),
+                'project': p.name if p else None,
+                'stage': p.get_project_stage_display() if p else None,
+                'commodity': p.get_primary_commodity_display() if p else None,
+                'location': ', '.join(x for x in ((p.province_state, p.country) if p else ()) if x) or None,
+            }
+            if net.get(c.id):
+                n = net[c.id]
+                row['insider_net_value'] = _f(n.get('net_value'))
+                row['insider_buys'] = n.get('buy_count')
+                row['insider_sells'] = n.get('sell_count')
+            if with_resources and len(companies) <= 25:
+                from core.views.investor_tools import company_resource_totals
+                try:
+                    row['resources'] = {k: _f(v) for k, v in company_resource_totals(c).items() if v}
+                except Exception:
+                    row['resources'] = None
+            rows.append(row)
+        return {
+            'found': bool(rows), 'total_matches': total, 'returned': len(rows),
+            'filters': applied, 'sort': sort, 'rows': rows,
+            'note': 'Market caps are the stored daily figures in CAD; a stage filter matches any project of the company.',
+        }
+
+    # ------------------------------------------------------------ news
+    def _news_search(self, company: str = None, keyword: str = None, mode: str = 'keyword',
+                     start_date: str = None, end_date: str = None, release_type: str = None,
+                     limit: int = 10, fetch_missing: bool = True) -> Dict[str, Any]:
+        from core.models import NewsRelease
+        from django.contrib.postgres.search import SearchQuery, SearchVector
+
+        c, err = self._resolve_or_error(company)
+        if err:
+            return err
+        limit = max(1, min(int(limit or 10), 25))
+        try:
+            start, end = _parse_day(start_date, 'start_date'), _parse_day(end_date, 'end_date')
+        except ValueError as exc:
+            return {'found': False, 'error': str(exc)}
+        keyword = (keyword or '').strip()
+        terms = [t for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-']+", keyword) if len(t) >= 2]
+
+        if mode == 'semantic' and keyword:
+            res = self._server('news_content')._search_news_content(
+                query=keyword, company_name=c.name if c else None, max_results=limit)
+            if isinstance(res, dict):
+                res['mode'] = 'semantic'
+                res['hint'] = 'Each result has a source.url; news_read_release reads the whole release.'
+            return res
+
+        qs = NewsRelease.objects.select_related('company')
+        if c:
+            qs = qs.filter(company=c)
+        if start:
+            qs = qs.filter(release_date__gte=start)
+        if end:
+            qs = qs.filter(release_date__lte=end)
+        if release_type:
+            qs = qs.filter(release_type=release_type)
+        if terms:
+            tsq = None
+            for t in terms:
+                part = SearchQuery(t, config='english')
+                tsq = part if tsq is None else (tsq & part)
+            word = Q()
+            for t in terms:
+                word &= Q(title__iregex=r'\m' + re.escape(t) + r'\M') | Q(summary__iregex=r'\m' + re.escape(t) + r'\M')
+            qs = qs.annotate(_fts=SearchVector('full_text', config='english')).filter(Q(_fts=tsq) | word)
+        total = qs.count()
+        rows = list(qs.order_by('-release_date', '-id')[:limit])
+
+        fetched = []
+        if fetch_missing and rows:
+            fetched = self._fetch_on_demand([nr for nr in rows[:5] if not nr.full_text][:ON_DEMAND_FETCHES])
+            stored = {f['release_id'] for f in fetched if f.get('status') == 'stored'}
+            for nr in rows:
+                if nr.id in stored:
+                    nr.refresh_from_db(fields=['full_text', 'body_status', 'summary'])
+
+        out = {
+            'found': bool(rows), 'mode': 'keyword' if terms else 'latest',
+            'company': c.name if c else None, 'keyword': keyword or None,
+            'total_matches': total, 'returned': len(rows),
+            'results': [self._release_row(nr, terms) for nr in rows],
+        }
+        if fetched:
+            out['fetched_now'] = fetched
+        missing = [nr.id for nr in rows if not nr.full_text]
+        if missing:
+            out['without_text'] = missing
+            out['hint'] = ('Rows listed in without_text have no stored body yet (a browser fetch has been queued '
+                           'for the ones tried); their title and summary are what is known.')
+        else:
+            out['hint'] = 'news_read_release(release_id) gives the full text of any row.'
+        return out
+
+    def _fetch_on_demand(self, rows) -> List[Dict[str, Any]]:
+        """A quick plain fetch for a few releases without text, inside a wall
+        clock budget, so the answer can quote the release the reader asked
+        about. Whatever still has no text gets a browser fetch queued."""
+        if not rows:
+            return []
+        from core.news_bodies import fetch_and_store_body
+        out = []
+        started = time.monotonic()
+        pool = ThreadPoolExecutor(max_workers=len(rows))
+        futures = {pool.submit(self._fetch_one, nr): nr for nr in rows}
+        for fut, nr in futures.items():
+            left = ON_DEMAND_BUDGET_S - (time.monotonic() - started)
+            try:
+                status = fut.result(timeout=max(0.1, left))
+            except FutureTimeout:
+                status = 'timeout'
+            except Exception as exc:
+                status = f'error: {exc}'[:80]
+            out.append({'release_id': nr.id, 'status': status})
+            if status != 'stored':
+                self._queue_browser_fetch(nr.id)
+        pool.shutdown(wait=False)
+        return out
+
+    @staticmethod
+    def _fetch_one(nr) -> str:
+        from django.db import connection
+        from core.news_bodies import fetch_and_store_body
+        try:
+            status = fetch_and_store_body(nr, allow_browser=False, embed=False)
+            if status == 'stored':
+                nr.refresh_from_db(fields=['full_text', 'body_status'])
+            return status
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _queue_browser_fetch(release_id: int) -> None:
+        try:
+            from core.tasks_news_bodies import fetch_release_body_task
+            fetch_release_body_task.apply_async(args=[release_id], countdown=2)
+        except Exception as exc:
+            logger.warning('[NEWS BODY] could not queue browser fetch for %s: %s', release_id, exc)
+
+    def _news_read_release(self, release_id: int = None, url: str = None, max_chars: int = 9000) -> Dict[str, Any]:
+        from core.models import NewsRelease
+        max_chars = max(1000, min(int(max_chars or 9000), 20000))
+        nr = None
+        if release_id:
+            nr = NewsRelease.objects.select_related('company').filter(id=int(release_id)).first()
+        elif url:
+            nr = NewsRelease.objects.select_related('company').filter(url=url.strip()).first()
+            if nr is None:
+                nr = NewsRelease.objects.select_related('company').filter(url__istartswith=url.strip().rstrip('/')).first()
+        if nr is None:
+            return {'found': False, 'error': 'No release matches that id or URL. Find it with news_search first.'}
+        fetched_now = None
+        if not nr.full_text:
+            fetched_now = self._fetch_on_demand([nr])
+            nr.refresh_from_db(fields=['full_text', 'body_status', 'summary'])
+        row = self._release_row(nr)
+        if not nr.full_text:
+            row.update({
+                'found': True, 'text': None,
+                'message': ('The body of this release is not stored and could not be read without a browser '
+                            f'(outcome: {nr.body_status or "not tried"}). A browser fetch has been queued; the '
+                            'title and summary above are what is known now. The URL is the source.'),
+                'fetched_now': fetched_now,
+            })
+            return row
+        text = nr.full_text
+        row.update({'found': True, 'text': text[:max_chars], 'truncated': len(text) > max_chars,
+                    'fetched_now': fetched_now})
+        return row
+
+    # ------------------------------------------------------------ documents
+    def _documents_search(self, query: str, company: str = None, kind: str = 'all',
+                          section_type: str = None, fiscal_year: int = None, max_results: int = 5) -> Dict[str, Any]:
+        c, err = self._resolve_or_error(company)
+        if err:
+            return err
+        max_results = max(1, min(int(max_results or 5), 12))
+        reports = self._server('reports')
+        out: Dict[str, Any] = {'query': query, 'company': c.name if c else None, 'kind': kind or 'all'}
+        if kind in (None, '', 'all', 'technical'):
+            out['technical'] = reports._vector_search({
+                'query': query, 'company_name': c.name if c else None, 'max_results': max_results})
+        if kind in (None, '', 'all', 'financial'):
+            params = {'query': query, 'company_name': c.name if c else None, 'max_results': max_results}
+            if section_type:
+                params['section_type'] = section_type
+            if fiscal_year:
+                params['fiscal_year'] = int(fiscal_year)
+            out['financial'] = reports._financials_search(params)
+        out['found'] = any(isinstance(v, dict) and v.get('found') for k, v in out.items() if k in ('technical', 'financial'))
+        out['hint'] = 'reports_get_content(document_id) reads a whole document; documents_list shows the catalogue.'
+        return out
+
+    def _documents_list(self, company: str, kind: str = 'all', limit: int = 10) -> Dict[str, Any]:
+        c, err = self._resolve_or_error(company)
+        if err:
+            return err
+        limit = max(1, min(int(limit or 10), 40))
+        reports = self._server('reports')
+        out: Dict[str, Any] = {'company': c.name, 'kind': kind or 'all', **self._company_row(c)}
+        if kind in (None, '', 'all', 'technical'):
+            out['technical'] = reports._search_technical({'company_name': c.name, 'limit': limit})
+        if kind in (None, '', 'all', 'financial'):
+            out['financial'] = reports._financials_list({'company_name': c.name, 'limit': limit})
+        out['found'] = any(isinstance(v, dict) and v.get('found') for k, v in out.items() if k in ('technical', 'financial'))
+        return out
+
+    # ------------------------------------------------------------ industry
+    def _industry_news(self, keyword: str = None, limit: int = 10) -> Dict[str, Any]:
+        limit = max(1, min(int(limit or 10), 30))
+        industry = self._server('industry')
+        if keyword:
+            return industry._search_news({'keyword': keyword, 'limit': limit})
+        return industry._latest_news({'limit': limit})

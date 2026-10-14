@@ -1,0 +1,256 @@
+"""
+Entities resolved from the question before the model runs (2026-10-14).
+
+The assistant used to learn what a question was about only by calling
+tools: a company question cost a details call, a price call and a news
+call before any reasoning. This module reads the question server-side,
+finds the companies, projects, people and metals it names, and renders a
+compact, verified block for the system prompt, so many questions need no
+tool call at all and the rest start with the company already in hand.
+
+Everything here is cheap: the company and project name tables are cached
+for ten minutes, the per-company card is a handful of indexed queries, and
+the whole block is capped (three companies, two projects, two people).
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Tuple
+
+from django.core.cache import cache
+
+logger = logging.getLogger(__name__)
+
+MAX_COMPANIES = 3
+MAX_PROJECTS = 2
+MAX_PEOPLE = 2
+NAME_TABLE_TTL = 600
+
+# Words that are company names on their own but also ordinary words in a
+# mining question. A one-word name must appear capitalised to count.
+_GENERIC_WORDS = frozenset({
+    'gold', 'silver', 'copper', 'lithium', 'nickel', 'uranium', 'metals', 'mining', 'resources',
+    'minerals', 'exploration', 'corp', 'inc', 'ltd', 'company', 'north', 'south', 'west', 'east',
+    'american', 'canadian', 'pacific', 'atlantic', 'royal', 'first', 'new', 'great', 'western',
+})
+_METALS = ['gold', 'silver', 'platinum', 'palladium', 'copper', 'nickel', 'lithium', 'cobalt',
+           'uranium', 'zinc', 'rare earths']
+
+
+def _name_table() -> List[Tuple[int, str, str, List[str]]]:
+    """[(company_id, name, ticker, [aliases...])] for active companies."""
+    rows = cache.get('socrates-ctx-names')
+    if rows is not None:
+        return rows
+    from core.models import Company
+    rows = []
+    for c in Company.objects.filter(is_active=True, is_deleted=False).values('id', 'name', 'ticker_symbol', 'legal_name'):
+        aliases = []
+        if c['legal_name'] and c['legal_name'] != c['name']:
+            aliases.append(c['legal_name'])
+        rows.append((c['id'], c['name'], (c['ticker_symbol'] or '').upper(), aliases))
+    cache.set('socrates-ctx-names', rows, NAME_TABLE_TTL)
+    return rows
+
+
+def _project_table() -> List[Tuple[int, int, str]]:
+    rows = cache.get('socrates-ctx-projects')
+    if rows is not None:
+        return rows
+    from core.models import Project
+    rows = [(p['id'], p['company_id'], p['name']) for p in
+            Project.objects.filter(is_active=True).values('id', 'company_id', 'name')
+            if p['name'] and len(p['name']) >= 5]
+    cache.set('socrates-ctx-projects', rows, NAME_TABLE_TTL)
+    return rows
+
+
+_LEGAL_TAIL = re.compile(r'\b(inc|inc\.|ltd|ltd\.|corp|corp\.|corporation|limited|plc|co\.|company)\s*$', re.I)
+
+
+def _core_name(name: str) -> str:
+    """'Gold Terra Resource Corp.' -> 'gold terra resource'; the legal tail
+    is what readers leave out."""
+    return _LEGAL_TAIL.sub('', name.strip().rstrip('.')).strip().lower()
+
+
+def _present(phrase: str, text_lower: str) -> bool:
+    return re.search(r'(?<![a-z0-9])' + re.escape(phrase) + r'(?![a-z0-9])', text_lower) is not None
+
+
+def find_companies(message: str) -> List[int]:
+    """Company ids the message names, by ticker (an upper-case token) or by
+    name (the name without its legal tail, as a whole phrase; a one-word
+    generic name only when written capitalised)."""
+    text = message or ''
+    lower = text.lower()
+    upper_tokens = set(re.findall(r'\b[A-Z][A-Z0-9.\-]{1,7}\b', text))
+    found: List[Tuple[int, int]] = []   # (position, id)
+    for cid, name, ticker, aliases in _name_table():
+        pos = None
+        if ticker and ticker in upper_tokens and len(ticker) >= 2:
+            pos = text.find(ticker)
+        else:
+            variants = []
+            for candidate in [name, *aliases]:
+                core = _core_name(candidate)
+                variants.append(core)
+                words = core.split()
+                # "Gold Terra" for "Gold Terra Resource Corp.": readers drop
+                # the descriptive tail; two leading words that are not both
+                # generic are still the name.
+                if len(words) >= 3 and not all(w in _GENERIC_WORDS for w in words[:2]):
+                    variants.append(' '.join(words[:2]))
+            for core in variants:
+                if len(core) < 3:
+                    continue
+                if ' ' not in core and core in _GENERIC_WORDS:
+                    continue
+                if ' ' not in core and len(core) < 5:
+                    continue
+                if _present(core, lower):
+                    if ' ' not in core and not re.search(r'\b' + re.escape(core[0].upper() + core[1:]), text):
+                        continue   # a one-word name must be written as a name
+                    pos = lower.find(core)
+                    break
+        if pos is not None:
+            found.append((pos, cid))
+    found.sort()
+    seen, out = set(), []
+    for _, cid in found:
+        if cid not in seen:
+            seen.add(cid)
+            out.append(cid)
+    return out[:MAX_COMPANIES]
+
+
+def find_projects(message: str, exclude_company_ids: List[int]) -> List[Tuple[int, int]]:
+    lower = (message or '').lower()
+    out = []
+    for pid, cid, name in _project_table():
+        core = name.lower().strip()
+        if ' ' not in core and len(core) < 6:
+            continue
+        if core in _GENERIC_WORDS:
+            continue
+        if _present(core, lower):
+            out.append((pid, cid))
+    return out[:MAX_PROJECTS]
+
+
+def find_people(message: str) -> List[str]:
+    """Capitalised two- or three-word runs that are on the management table
+    or in the SEDI filings."""
+    from core.models import CompanyPerson, InsiderFiling
+    from mcp_servers.people_tools import name_q, name_tokens
+    out = []
+    for m in re.finditer(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b", message or ''):
+        phrase = m.group(1)
+        tokens = name_tokens(phrase)
+        if len(tokens) < 2 or tokens[0] in _GENERIC_WORDS or tokens[-1] in _GENERIC_WORDS:
+            continue
+        if (CompanyPerson.objects.filter(name_q('full_name', tokens), is_current=True, last_seen_at__isnull=False).exists()
+                or InsiderFiling.objects.filter(name_q('insider_name', tokens)).exists()):
+            out.append(phrase)
+        if len(out) >= MAX_PEOPLE:
+            break
+    return out
+
+
+def company_card(company) -> str:
+    """Eight lines on one company from the stored data."""
+    from core.models import CompanyPerson, Financing, MarketData, NewsRelease, Project
+    from core.insider_signals import net_by_company
+    lines = [f"- {company.name} ({company.ticker_symbol or 'no ticker'}, "
+             f"{company.get_exchange_display() if company.exchange else 'unlisted'}; id {company.id}; "
+             f"/companies/{company.id}-{company.slug})"]
+    latest = MarketData.objects.filter(company=company).order_by('-date').first()
+    if latest:
+        cap = latest.market_cap_usd if latest.market_cap_usd is not None else company.market_cap_usd
+        lines.append(f"  price {latest.currency} {float(latest.close_price):.2f} on {latest.date.isoformat()}"
+                     + (f", day {float(latest.change_percent):+.1f}%" if latest.change_percent is not None else '')
+                     + (f", market cap {latest.currency} {float(cap) / 1e6:,.1f}M" if cap else ''))
+    flagship = Project.objects.filter(company=company, is_active=True).order_by('-is_flagship', 'name').first()
+    if flagship:
+        lines.append(f"  flagship: {flagship.name} ({flagship.get_project_stage_display()}, "
+                     f"{flagship.get_primary_commodity_display()}, {flagship.country})"
+                     + f"; {Project.objects.filter(company=company, is_active=True).count()} projects")
+    releases = list(NewsRelease.objects.filter(company=company).order_by('-release_date', '-id')[:3])
+    for nr in releases:
+        has = 'text stored' if nr.full_text else ('summary only' if nr.summary else 'title only')
+        lines.append(f"  release {nr.release_date.isoformat()} [id {nr.id}, {has}]: {nr.title[:110]}")
+    open_rounds = Financing.objects.filter(company=company, is_deleted=False, is_closed=False).exclude(status='cancelled').count()
+    total_rounds = Financing.objects.filter(company=company, is_deleted=False).count()
+    lines.append(f"  financings on file: {total_rounds} ({open_rounds} open)")
+    net = net_by_company([company.id], days=90).get(company.id)
+    if net:
+        lines.append(f"  insiders, 90 days: {net.get('buy_count', 0)} buys / {net.get('sell_count', 0)} sells, "
+                     f"net C${float(net.get('net_value') or 0):,.0f}")
+    else:
+        lines.append("  insiders, 90 days: no open-market trades filed")
+    people = CompanyPerson.displayed(company.id).count()
+    lines.append(f"  management/board on file: {people} people")
+    return '\n'.join(lines)
+
+
+def build_context(message: str, scoped_company=None) -> str:
+    """The block for the system prompt, or '' when the question names
+    nothing the platform knows. Never raises."""
+    try:
+        return _build(message, scoped_company)
+    except Exception:  # noqa: BLE001
+        logger.exception('socrates context failed')
+        return ''
+
+
+def _build(message: str, scoped_company=None) -> str:
+    from core.models import Company, Project
+    from mcp_servers.industry_data import IndustryDataServer
+
+    company_ids = find_companies(message)
+    if scoped_company is not None and scoped_company.id not in company_ids:
+        company_ids = [scoped_company.id, *company_ids][:MAX_COMPANIES]
+    parts: List[str] = []
+
+    companies = list(Company.objects.filter(id__in=company_ids)) if company_ids else []
+    companies.sort(key=lambda c: company_ids.index(c.id))
+    for c in companies:
+        parts.append(company_card(c))
+
+    for pid, cid in find_projects(message, company_ids):
+        if cid in company_ids:
+            continue
+        p = Project.objects.select_related('company').filter(id=pid).first()
+        if p:
+            parts.append(f"- project {p.name} belongs to {p.company.name} ({p.company.ticker_symbol or 'no ticker'}; "
+                         f"id {p.company_id}): {p.get_project_stage_display()}, {p.get_primary_commodity_display()}, {p.country}")
+
+    for phrase in find_people(message):
+        parts.append(f"- person on file: {phrase} (people_search_person has their roles, filings and releases)")
+
+    lower = (message or '').lower()
+    metals = [m for m in _METALS if re.search(r'\b' + m + r'\b', lower)]
+    if metals:
+        try:
+            industry = IndustryDataServer()
+            quotes = []
+            for metal in metals[:3]:
+                res = industry._get_metal_prices({'metal': metal})
+                for row in (res.get('prices') or [])[:1]:
+                    price = row.get('price') or row.get('ask') or row.get('ask_price') or row.get('bid_price')
+                    unit = row.get('unit') or row.get('currency') or 'USD'
+                    when = row.get('date') or row.get('scraped_at') or ''
+                    if price is not None:
+                        quotes.append(f"{metal} {unit} {price} ({str(when)[:10]})")
+            if quotes:
+                parts.append('- metal prices on file: ' + '; '.join(quotes))
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not parts:
+        return ''
+    return ('Resolved from the question (verified platform data as of today; use it directly and call tools only '
+            'for what it does not carry):\n' + '\n'.join(parts))

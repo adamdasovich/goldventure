@@ -39,18 +39,17 @@ Voice: direct, dry, a philosopher who has read every technical report so the rea
 
 You never claim to be a human and never claim to be a different AI. If asked what you are, say you are Socrates, the platform's research assistant, built on Claude."""
 
-_TOOLS_BLOCK = """You have access to tools for querying:
-- Mining: companies, projects, resources (gold/silver/copper)
-- Financial: stock prices, market cap, financings, investors (financial_get_market_data has the stored daily prices, volume and market cap; there are no live quotes)
-- Insiders: SEDI insider buying and selling by company, by person, and across the market (SEDI is the Canadian insider-reporting system for TSX, TSX-V and CSE issuers)
-- People: people_search_person is the tool for any question about a named person (an investor, director, officer, geologist, shareholder). It reads the management table, the SEDI filings, every release that names the person with the financing each release belongs to, and the news index, in one call. "No insider filings" is not "no record": a strategic investor who takes a placement is named in the release, not necessarily in SEDI.
-- Industry: metal spot prices and history, mining trade-press news
-- Documents: NI 43-101 reports, technical document search
-- News: company releases, announcements, and cross-company news aggregation
-- Glossary: one-line definitions of mining, reporting and finance terms
-- Guides: the platform's own educational guides (reading an NI 43-101, drill results, grade units, resource categories, financings, warrants, flow-through shares, TSXV, evaluating juniors, uranium, critical minerals). For how-to or conceptual questions, search the guides and link the guide URL in your answer so the reader can go deeper.
+_TOOLS_BLOCK = """Your tools, and the order to reach for them:
+- company_dossier: the first call for any question about a named company. One call returns identity, price and market cap, projects, resources, the latest releases with summaries, financings, insider activity, management and the documents on file. Most company questions end here.
+- news_search: releases for a company (latest, or by keyword, date, type) or across all companies by keyword; mode='semantic' for by-meaning. Then news_read_release(release_id) for the whole text when the answer needs the terms, the table, the price: it fetches the body on the spot if it is not stored.
+- screen_companies: any list, ranking or "which companies" question (producers, by commodity, country, exchange, cap band, study stage, insider net buying).
+- people_search_person: any question about a named person: roles on the management table, SEDI filings, every release naming them with the financing each belongs to. "No insider filings" is not "no record".
+- documents_search / documents_list / reports_get_content: inside technical reports and financial filings (sections, fiscal periods), the catalogue, a whole document.
+- financial_list_financings, financial_top_movers, insights_* (price performance, catalyst impact, resource growth, economic re-rate, dilution, capital flow, peer valuation, unusual volume, daily briefing), indexes_* (the JMI indexes), insiders_* (company summary, market-wide buying, one insider's filings).
+- industry_get_metal_prices / industry_metal_price_history / industry_news: metals and the trade press.
+- glossary_search, guides_search, guides_get_section: definitions and the platform's own guides; link the guide URL for how-to questions.
 
-Every tool is available on every message. Check the relevant tool before saying the platform has no data on something. The platform covers Canadian junior mining issuers: when a person or company is not found, say that and stop; do not fill the gap from general knowledge about who they are or where they work."""
+Prices, caps and volumes are the stored daily figures (no live quotes). SEDI is the Canadian insider-reporting system for TSX, TSX-V and CSE issuers. When a question names a company or person, the system prompt may already carry a resolved block of verified data for it: use that directly and call tools only for what it lacks. Check the relevant tool before saying the platform has no data; when a person or company is not found, say that and stop, and do not fill the gap from general knowledge about who they are or where they work."""
 
 _STYLE_BLOCK = """When presenting data:
 - Use clear formatting ($5.2M, commas for thousands)
@@ -77,16 +76,24 @@ def _today() -> str:
     return datetime.now().strftime('%B %d, %Y')
 
 
-def socrates_system_prompt(company=None, mode: Optional[str] = None) -> str:
+def socrates_system_prompt(company=None, mode: Optional[str] = None, message: Optional[str] = None) -> str:
     """
     The system prompt. ``company`` scopes it to one issuer (the company page's
     chat and the @company scope on /ask-socrates); ``mode='cross_examine'``
-    appends the cross-examination directive.
+    appends the cross-examination directive. ``message`` is the question:
+    the companies, projects, people and metals it names are resolved
+    server-side (core/socrates_context.py) and their verified data goes in
+    as a block, so the model starts with the entities in hand.
     """
     parts = [
         _PERSONA,
         f"Today's date is {_today()}. All dates in the database are real and current — do NOT treat any dates as test data or futuristic.",
     ]
+    if message:
+        from core.socrates_context import build_context
+        context = build_context(message, company)
+        if context:
+            parts.append(context)
     if company is not None:
         exchange = company.exchange.upper() if getattr(company, 'exchange', '') else 'N/A'
         parts.append(
@@ -247,10 +254,109 @@ def extract_sources(tool_name: str, parameters: Dict, result: Any) -> List[Dict]
         return []
 
 
+_TOOL_RESULT_LABELS = {
+    "company_dossier": "company file",
+    "screen_companies": "screener",
+    "news_search": "news releases",
+    "news_read_release": "release text",
+    "documents_search": "reports and filings",
+    "documents_list": "documents on file",
+    "industry_news": "trade press",
+    "people_search_person": "people, filings and releases",
+    "insiders_company_summary": "SEDI filings",
+    "insiders_search_insider": "SEDI filings",
+    "insiders_recent_buying": "SEDI filings",
+    "financial_list_financings": "financings",
+    "reports_get_content": "document",
+    "glossary_search": "glossary",
+    "guides_search": "guides",
+}
+
+
+def _result_count(result: Any) -> Optional[int]:
+    if isinstance(result, list):
+        return len(result)
+    if not isinstance(result, dict):
+        return None
+    for key in ("returned", "total_matches", "count", "filings_on_record", "releases_total"):
+        if isinstance(result.get(key), int):
+            return result[key]
+    for key in ("results", "rows", "releases", "filings", "articles", "news_releases", "matches", "prices"):
+        if isinstance(result.get(key), list):
+            return len(result[key])
+    return None
+
+
+def checked_row(tool_name: str, label: str, result: Any) -> Dict:
+    """The Evidence panel's trail: one row per tool call saying what was
+    consulted and whether it found anything, so a negative answer still
+    shows the search behind it."""
+    what = _TOOL_RESULT_LABELS.get(tool_name) or tool_name.replace("_", " ")
+    found: Optional[bool] = None
+    outcome = ""
+    if isinstance(result, dict) and result.get("error"):
+        found = False
+        outcome = "error"
+    elif isinstance(result, dict) and result.get("found") is False:
+        found = False
+        outcome = "nothing found"
+    else:
+        n = _result_count(result)
+        if n is not None:
+            found = n > 0
+            outcome = f"{n} result{'s' if n != 1 else ''}" if n else "nothing found"
+        elif isinstance(result, dict):
+            found = True
+            outcome = "read"
+    return {
+        "kind": "checked",
+        "title": f"Checked {what}: {outcome}" if outcome else f"Checked {what}",
+        "url": None,
+        "date": None,
+        "subtitle": label,
+        "found": found,
+    }
+
+
 def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
     if not isinstance(result, (dict, list)) or (isinstance(result, dict) and result.get("error")):
         return []
     out: List[Dict] = []
+
+    # The dossier: the company, then its latest releases.
+    if tool_name == "company_dossier" and isinstance(result, dict) and result.get("found"):
+        row = _source("company", result.get("company"), result.get("url"), None,
+                      f"{result.get('ticker') or ''} {result.get('exchange') or ''}".strip())
+        if row:
+            out.append(row)
+        for r in (result.get("latest_releases") or [])[:5]:
+            row = _source("release", r.get("title"), r.get("url"), r.get("date"), result.get("company") or "")
+            if row:
+                out.append(row)
+        return out
+
+    # One release read in full.
+    if tool_name == "news_read_release" and isinstance(result, dict) and result.get("found"):
+        row = _source("release", result.get("title"), result.get("url"), result.get("date"), result.get("company") or "")
+        return [row] if row else []
+
+    # The screener: company rows.
+    if tool_name == "screen_companies" and isinstance(result, dict):
+        for r in (result.get("rows") or [])[:8]:
+            row = _source("company", r.get("company"), r.get("url"), None,
+                          " · ".join(x for x in (r.get("ticker"), r.get("stage"), r.get("commodity")) if x))
+            if row:
+                out.append(row)
+        return out
+
+    # Documents: the technical and financial halves each carry hits.
+    if tool_name in ("documents_search", "documents_list") and isinstance(result, dict):
+        for half in ("technical", "financial"):
+            sub = result.get(half)
+            if isinstance(sub, dict):
+                out.extend(_extract("reports_search_technical" if tool_name == "documents_list" else "reports_vector_search",
+                                    parameters, sub)[:5])
+        return out
 
     # A person: the releases naming them, then the management rows.
     if tool_name == "people_search_person" and isinstance(result, dict):

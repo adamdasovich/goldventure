@@ -126,6 +126,8 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
                     is_material=is_material_release_type(release_type),
                 )
                 stats['created'] += 1
+                from core.tasks_news_bodies import enqueue_body_fetch
+                enqueue_body_fetch(release.id)
                 # Then retyped by Jev like a release the scrape tasks create,
                 # so the same headline gets the same type whichever path
                 # stored it. This path flags nothing, so the financing

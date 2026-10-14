@@ -8,6 +8,7 @@ import {
   Link as LinkIcon,
   Newspaper,
   Rss,
+  Search,
   Users,
 } from "lucide-react";
 import {
@@ -36,6 +37,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   glossary: BookOpen,
   company: Building2,
   link: LinkIcon,
+  checked: Search,
 };
 
 function fmtDate(d: string | null) {

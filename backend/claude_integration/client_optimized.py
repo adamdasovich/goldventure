@@ -31,6 +31,7 @@ from mcp_servers.tool_registry import get_registry, ToolCategory, DetailLevel
 from mcp_servers.data_filter import DataFilter, FilterConfig, TokenEstimator
 from claude_integration.socrates import (
     FollowUpSplitter,
+    checked_row,
     extract_sources,
     merge_sources,
     socrates_system_prompt,
@@ -159,6 +160,9 @@ class OptimizedClaudeClient:
             elif server_type == "people":
                 from mcp_servers.people_tools import PeopleToolsServer
                 self._servers[server_type] = PeopleToolsServer(self.company_id, self.user)
+            elif server_type == "socrates":
+                from mcp_servers.socrates_tools import SocratesToolsServer
+                self._servers[server_type] = SocratesToolsServer(self.company_id, self.user)
             elif server_type == "indexes":
                 from mcp_servers.indexes_tools import IndexesToolsServer
                 self._servers[server_type] = IndexesToolsServer(self.company_id, self.user)
@@ -366,7 +370,7 @@ class OptimizedClaudeClient:
         while response.stop_reason == "tool_use":
             rounds += 1
             tool_results = _drain(self._run_tool_round(
-                response, tools, all_tool_calls, tools_loaded_dynamically
+                response, tools, all_tool_calls, tools_loaded_dynamically, rounds=rounds
             ))
 
             # Continue conversation
@@ -402,6 +406,9 @@ class OptimizedClaudeClient:
             'follow_up': follow_up,
             'sources': merge_sources(tc.get('sources') or [] for tc in all_tool_calls),
             'tool_calls': all_tool_calls,
+            'rounds': rounds,
+            'tool_log': [{'tool': tc.get('tool'), 'seconds': tc.get('seconds'), 'found': tc.get('found'),
+                          'error': tc.get('error')} for tc in all_tool_calls],
             # Summed over every round of the tool loop — the same accounting
             # chat_stream's 'done' event reports — so views can meter the
             # real cost of the whole question, not just the final round.
@@ -426,7 +433,13 @@ class OptimizedClaudeClient:
     # registry) would otherwise loop forever, pinning a gunicorn worker and
     # burning tokens. At the cap, the next request forbids tool use, which
     # forces a text answer from whatever the model has gathered.
-    MAX_TOOL_ROUNDS = 15
+    # 15 until 2026-10-14. With the consolidated tools a question needs one
+    # to three rounds; the audit found answers of 8-21 calls that were the
+    # model re-searching the same gap. The nudge two rounds before the cap
+    # asks for an answer from what is in hand.
+    MAX_TOOL_ROUNDS = 8
+    NUDGE_TEXT = ("Two tool rounds remain. Answer from the results you already have unless one more "
+                  "call is decisive; say plainly what the platform does not hold.")
 
     def _round_cap_kwargs(self, rounds: int) -> Dict:
         if rounds >= self.MAX_TOOL_ROUNDS:
@@ -435,7 +448,8 @@ class OptimizedClaudeClient:
 
     def _run_tool_round(self, response, tools: List[Dict],
                         all_tool_calls: List[Dict],
-                        tools_loaded_dynamically: List[str]):
+                        tools_loaded_dynamically: List[str],
+                        rounds: int = 0):
         """
         Execute every tool_use block in `response`. Shared by chat() and
         chat_stream() so the two paths cannot drift.
@@ -443,32 +457,57 @@ class OptimizedClaudeClient:
         Generator: yields a status event dict before each tool executes
         (chat_stream forwards these to the client; chat() discards them via
         _drain) and returns the tool_results list for the follow-up message.
-        """
-        tool_results = []
-        for content_block in response.content:
-            if content_block.type != "tool_use":
-                continue
-            tool_name = content_block.name
-            yield {
-                "type": "status",
-                "tool": tool_name,
-                "text": self._status_label(tool_name),
-            }
 
-            result = self._route_tool_call(tool_name, content_block.input)
+        Several tool_use blocks in one response run in parallel (a thread
+        each, its own DB connection closed on exit): the model asks for a
+        dossier and a news search together and used to wait for them in
+        series. Every result also yields a 'checked' row for the Evidence
+        panel, so a negative answer still shows what was consulted.
+        """
+        import time as _time
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import connection
+
+        blocks = [b for b in response.content if b.type == "tool_use"]
+        tool_results = []
+        if not blocks:
+            return tool_results
+        for block in blocks:
+            yield {"type": "status", "tool": block.name, "text": self._status_label(block.name)}
+
+        def run(block):
+            started = _time.monotonic()
+            try:
+                return self._route_tool_call(block.name, block.input), _time.monotonic() - started
+            finally:
+                connection.close()
+
+        if len(blocks) == 1:
+            started = _time.monotonic()
+            outcomes = [(self._route_tool_call(blocks[0].name, blocks[0].input), _time.monotonic() - started)]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(blocks))) as pool:
+                outcomes = list(pool.map(run, blocks))
+
+        for content_block, (result, seconds) in zip(blocks, outcomes):
+            tool_name = content_block.name
             # The clickable sources behind this result, for the Evidence
             # panel. Streamed as their own event so the panel fills while the
             # model is still reading; chat() collects them from tool_calls.
             sources = extract_sources(tool_name, content_block.input, result)
+            trail = checked_row(tool_name, self._status_label(tool_name), result)
             all_tool_calls.append({
                 'tool': tool_name,
                 'input': content_block.input,
                 'result_tokens': TokenEstimator.estimate_tokens(result),
                 'cached': result.get('_cached', False) if isinstance(result, dict) else False,
-                'sources': sources,
+                'sources': [trail] + list(sources),
+                'seconds': round(seconds, 2),
+                'found': trail.get('found'),
+                'error': (result.get('error') if isinstance(result, dict) else None),
             })
-            if sources:
-                yield {"type": "sources", "tool": tool_name, "items": sources}
+            items = [trail] + list(sources)
+            yield {"type": "sources", "tool": tool_name, "items": items}
 
             # If load_tool was called, add the new tool to available tools
             if tool_name == "load_tool" and isinstance(result, dict) and result.get("success"):
@@ -482,12 +521,22 @@ class OptimizedClaudeClient:
                 "tool_use_id": content_block.id,
                 "content": serialize_tool_result(result)
             })
+        if rounds and rounds == self.MAX_TOOL_ROUNDS - 2:
+            tool_results.append({"type": "text", "text": self.NUDGE_TEXT})
         return tool_results
 
     # Friendly labels for the streaming status line. Fallback is the tool name
     # with underscores spaced out, so unknown tools still read acceptably.
     # In Socrates' voice: the line sits in the typing bubble under his name.
     _TOOL_STATUS_LABELS = {
+        "company_dossier": "Pulling the company's file",
+        "screen_companies": "Running the screen",
+        "news_search": "Searching the releases",
+        "news_read_release": "Reading the release in full",
+        "documents_search": "Reading the reports and filings",
+        "documents_list": "Listing the documents on file",
+        "industry_news": "Checking the trade press",
+        "people_search_person": "Looking the person up",
         "search_available_tools": "Finding the right tools",
         "load_tool": "Loading a tool",
         "reports_search_technical": "Finding the technical reports",
@@ -605,7 +654,7 @@ class OptimizedClaudeClient:
 
             rounds += 1
             tool_results = yield from self._run_tool_round(
-                response, tools, all_tool_calls, tools_loaded_dynamically
+                response, tools, all_tool_calls, tools_loaded_dynamically, rounds=rounds
             )
 
             messages.extend([
@@ -626,6 +675,9 @@ class OptimizedClaudeClient:
             },
             "tool_calls": len(all_tool_calls),
             "tools_called": [tc.get('tool') for tc in all_tool_calls],
+            "rounds": rounds,
+            "tool_log": [{'tool': tc.get('tool'), 'seconds': tc.get('seconds'), 'found': tc.get('found'),
+                          'error': tc.get('error')} for tc in all_tool_calls],
             "tools_loaded_dynamically": tools_loaded_dynamically,
             "follow_up": follow_up,
             "sources": merge_sources(tc.get('sources') or [] for tc in all_tool_calls),

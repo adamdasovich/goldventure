@@ -127,6 +127,7 @@ import tiktoken
 import chromadb
 from chromadb.config import Settings
 from django.db import transaction
+from django.db.models import Q
 
 from core.models import (
     Company, NewsRelease, NewsArticle, CompanyNews, NewsChunk
@@ -665,6 +666,14 @@ class NewsContentProcessor(BaseMCPServer):
                 logger.info("[NEWS RAG] not storing %s %s (%s) from %s",
                             content_type, source_id, reason,
                             urlparse(url or '').netloc or 'stored text')
+            # The outcome goes on the release row so the nightly runs stop
+            # re-fetching a page that is the wrong page, and the admin board
+            # (news-bodies) can show why a release has no text.
+            if content_type == 'news_release' and not existing_text:
+                from core.news_bodies import _REASON_TO_STATUS, _record
+                row = NewsRelease.objects.filter(id=source_id).first()
+                if row is not None:
+                    _record(row, _REASON_TO_STATUS.get(reason, 'error') if text else 'error')
             return 0
 
         # Delete existing chunks (a replacement is in hand)
@@ -691,7 +700,9 @@ class NewsContentProcessor(BaseMCPServer):
         # re-fetch, and a rotted URL lost text we had already held.
         # A queryset update, so no save() side effects and no race.
         if content_type == 'news_release':
-            NewsRelease.objects.filter(id=source_id).update(full_text=text)
+            from django.utils import timezone as _tz
+            NewsRelease.objects.filter(id=source_id).update(
+                full_text=text, body_status='stored', body_checked_at=_tz.now())
         elif content_type == 'company_news':
             CompanyNews.objects.filter(id=source_id).update(content=text)
 
@@ -789,9 +800,14 @@ class NewsContentProcessor(BaseMCPServer):
             # the release (core/news_summaries.BODY_REJECTED_MARKS) had their
             # text and chunks removed; re-fetching would store the same junk.
             from core.news_summaries import BODY_REJECTED_MARKS
+            from core.news_bodies import FINAL, MAX_ATTEMPTS
             news_releases = (
                 NewsRelease.objects.filter(company=company)
                 .exclude(summary_model__in=BODY_REJECTED_MARKS)
+                # A page already judged wrong, or fetched MAX_ATTEMPTS times
+                # without a body, is not fetched again here; the admin board
+                # retries those by hand. Rows with stored text pass.
+                .exclude(Q(full_text='') & (Q(body_status__in=FINAL) | Q(body_attempts__gte=MAX_ATTEMPTS)))
                 .order_by('-release_date')[:limit]
             )
             for nr in news_releases:

@@ -163,4 +163,5 @@ export const SOURCE_KIND_LABEL: Record<string, string> = {
   glossary: "Glossary",
   company: "Company",
   link: "Link",
+  checked: "Checked",
 };

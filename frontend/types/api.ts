@@ -147,6 +147,7 @@ export interface SocratesSource {
     | "glossary"
     | "company"
     | "link"
+    | "checked"
     | string;
   title: string;
   url: string | null;

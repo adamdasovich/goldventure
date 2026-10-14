@@ -382,11 +382,18 @@ class StockwatchListingRowTests(SimpleTestCase):
 
 class EmbedScheduleTests(SimpleTestCase):
     def test_entry_is_sized_for_the_backlog(self):
+        # Since 2026-10-14 the scrape paths store a release's body the moment
+        # the row exists (core/news_bodies.py) and the 2:15 sweep retries the
+        # window, so the embed run mostly reads stored text and covers every
+        # company over 30 days. Rows the fetch has given up on are not
+        # pending, and the task's time budget (EmbedTimeBudgetTests) stops it
+        # before the soft limit and leaves the rest to the next night, so the
+        # old per-company worst case no longer bounds the entry.
         entry = settings.CELERY_BEAT_SCHEDULE['embed-recent-news-daily']
-        self.assertEqual(entry['kwargs'], {'days': 14, 'max_companies': 70, 'limit_per_company': 10})
-        from core.tasks import embed_recent_news_for_rag_task
-        # 70 companies at the worst observed 33 s plus ~5 s must fit the soft limit.
-        self.assertLess(70 * 38, embed_recent_news_for_rag_task.soft_time_limit)
+        self.assertEqual(entry['kwargs'], {'days': 30, 'max_companies': 400, 'limit_per_company': 20})
+        bodies = settings.CELERY_BEAT_SCHEDULE['fetch-missing-release-bodies']
+        self.assertEqual(bodies['kwargs'], {'days': 30, 'limit': 300})
+        self.assertLess(min(bodies['schedule'].hour), min(entry['schedule'].hour))
 
 
 class EmbedTimeBudgetTests(TestCase):

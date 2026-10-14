@@ -429,6 +429,60 @@ class ToolRegistry:
             ["guide", "section", "full text", "read", "chapter", "table",
              "worked example"])
 
+        # The consolidated tools (mcp_servers/socrates_tools.py, 2026-10-14).
+        self._register_metadata("company_dossier", ToolCategory.MINING,
+            "One company in one call: identity, price and cap, projects, resources, latest releases, "
+            "financings, insiders, people, documents",
+            ["company", "dossier", "profile", "overview", "about", "details", "tell me about",
+             "price", "market cap", "projects", "management", "who runs", "latest"])
+        self._register_metadata("screen_companies", ToolCategory.MINING,
+            "Screener: companies by stage, commodity, country, exchange, cap band, study stage, "
+            "insider net buying; sorted and limited",
+            ["screen", "screener", "list", "which companies", "producers", "producing", "in production",
+             "feasibility", "PEA", "PFS", "copper companies", "under", "largest", "smallest", "rank", "best"])
+        self._register_metadata("news_search", ToolCategory.NEWS,
+            "Company news releases: latest, by keyword (full-text index) or by meaning, with summaries and snippets",
+            ["news", "release", "releases", "announce", "announced", "latest", "search", "drill results",
+             "what did", "just", "recent", "keyword", "semantic", "press release"])
+        self._register_metadata("news_read_release", ToolCategory.NEWS,
+            "The full text of one release, fetched on demand when not stored",
+            ["read", "full text", "release", "terms", "assay table", "details", "what did it say", "deal terms"])
+        self._register_metadata("documents_search", ToolCategory.DOCUMENTS,
+            "Search inside technical reports and financial filings by meaning",
+            ["NI 43-101", "technical report", "financial statements", "MD&A", "balance sheet", "cash",
+             "working capital", "search", "resource", "metallurgy", "due diligence", "report"])
+        self._register_metadata("documents_list", ToolCategory.DOCUMENTS,
+            "A company's technical reports and financial filings on file",
+            ["list", "reports", "filings", "documents", "which periods", "annual report", "quarterly"])
+        self._register_metadata("industry_news", ToolCategory.NEWS,
+            "Mining trade-press articles, latest or by keyword",
+            ["industry", "trade press", "mining.com", "northern miner", "sector news", "headlines"])
+
+        # Retired in favour of the consolidated tools: seven overlapping news
+        # readers, six document readers, the company dump and the project
+        # list that stood in for a screener, the investors table (one row),
+        # the glossary and guide listings. Their servers stay; chat no longer
+        # offers or executes them (is_chat_tool). The old names remain in
+        # saved dialogues' tools_called only.
+        for retired in self.RETIRED_TOOLS:
+            self._tool_metadata.pop(retired, None)
+            self._tool_servers.pop(retired, None)
+
+    RETIRED_TOOLS = frozenset({
+        "mining_list_companies", "mining_list_projects", "mining_get_company_details",
+        "mining_get_total_resources",
+        "financial_get_market_data", "financial_compare_market_caps", "financial_list_investors",
+        "financial_financing_analytics", "financial_get_company_financings",
+        "get_latest_news_releases", "search_news_releases", "get_news_by_date_range",
+        "get_recent_news_all_companies", "search_news_all_companies", "search_news_content",
+        "get_news_context",
+        "search_documents", "get_document_context", "reports_vector_search",
+        "reports_search_technical", "reports_financials_list", "reports_financials_search",
+        "insights_project_due_diligence",
+        "industry_latest_news", "industry_search_news",
+        "glossary_list_all", "glossary_list_by_category", "guides_list",
+    })
+
     def _register_metadata(self, name: str, category: ToolCategory,
                           description: str, keywords: List[str]):
         """Register tool metadata"""
@@ -446,6 +500,14 @@ class ToolRegistry:
     # them and search_news_releases / search_news_all_companies resolved to a
     # server that has no such tool — they returned "Unknown tool" to Claude.
     EXPLICIT_SERVERS = {
+        # The consolidated tools (socrates_tools.py) share no prefix.
+        "company_dossier": "socrates",
+        "screen_companies": "socrates",
+        "news_search": "socrates",
+        "news_read_release": "socrates",
+        "documents_search": "socrates",
+        "documents_list": "socrates",
+        "industry_news": "socrates",
         "search_news_releases": "news_release",
         "search_news_all_companies": "news_release",
         "search_news_content": "news_content",
@@ -614,6 +676,9 @@ class ToolRegistry:
             elif server_type == "people":
                 from mcp_servers.people_tools import PeopleToolsServer
                 self._server_instances[cache_key] = PeopleToolsServer(company_id, user)
+            elif server_type == "socrates":
+                from mcp_servers.socrates_tools import SocratesToolsServer
+                self._server_instances[cache_key] = SocratesToolsServer(company_id, user)
             elif server_type == "indexes":
                 from mcp_servers.indexes_tools import IndexesToolsServer
                 self._server_instances[cache_key] = IndexesToolsServer(company_id, user)

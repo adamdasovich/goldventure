@@ -341,14 +341,31 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         help_text='Versioned model id the API reported, for calibration across releases',
     )
 
+    # The body fetch (core/news_bodies.py): outcome of the last attempt,
+    # how many were made, and when. '' means never tried.
+    body_status = models.CharField(
+        max_length=12, blank=True, default='',
+        choices=[('', 'Not tried'), ('stored', 'Stored'), ('short', 'Too short or empty'),
+                 ('challenge', 'Bot challenge'), ('not_found', 'Not found'),
+                 ('duplicate', 'Template page'), ('unsafe', 'Unsafe URL'),
+                 ('error', 'Fetch error'), ('rejected', 'Rejected by the summariser')],
+        help_text='Outcome of the last body fetch (core/news_bodies.py)',
+    )
+    body_attempts = models.PositiveSmallIntegerField(default=0)
+    body_checked_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    # Full-text index on the body, for keyword search by name or rare term.
+    FTS_INDEX_NAME = 'news_releases_fulltext_gin'
 
     class Meta:
         db_table = 'news_releases'
         ordering = ['-release_date']
         indexes = [
             models.Index(fields=['company', '-release_date']),
+            GinIndex(SearchVector('full_text', config='english'), name='news_releases_fulltext_gin'),
         ]
 
 
@@ -452,11 +469,16 @@ class DocumentChunk(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # Full-text index the BM25 arm of the technical-report search filters
+    # candidates through (retrieval_enhancements.bm25_search_postgres).
+    FTS_INDEX_NAME = 'document_chunks_text_gin'
+
     class Meta:
         db_table = 'document_chunks'
         ordering = ['document', 'chunk_index']
         indexes = [
             models.Index(fields=['document', 'chunk_index']),
+            GinIndex(SearchVector('text', config='english'), name='document_chunks_text_gin'),
         ]
 
 

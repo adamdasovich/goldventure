@@ -1,0 +1,97 @@
+"""
+Celery side of release bodies (core/news_bodies.py).
+
+  fetch_release_body_task(release_id)        one release, enqueued by the
+                                             scrape paths the moment a row is
+                                             created; browser fallback
+  fetch_missing_release_bodies_task(days)    nightly sweep (2:15 AM ET, before
+                                             the 3 AM embed run) that enqueues
+                                             the window's text-less releases
+
+Both run on the `scrape` queue, which has the browser slots and the memory
+for the embedding function. Browser fetches are limited to BROWSER_SLOTS at
+a time with cache keys, so a burst of new releases cannot start a browser
+per task alongside the morning crawl.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+
+from celery import shared_task
+from django.core.cache import cache
+
+from core.news_bodies import (
+    FINAL, MAX_ATTEMPTS, fetch_and_store_body, missing_body_queryset,
+)
+
+logger = logging.getLogger(__name__)
+
+BROWSER_SLOTS = 2
+BROWSER_SLOT_TTL = 240   # seconds; a browser fetch is 5-15 s, a hung one is freed by the TTL
+LOCK_TTL = 300
+
+
+def _acquire_browser_slot():
+    for i in range(BROWSER_SLOTS):
+        key = f'news-body-browser-slot-{i}'
+        if cache.add(key, 1, BROWSER_SLOT_TTL):
+            return key
+    return None
+
+
+@shared_task(bind=True, queue='scrape', max_retries=5, soft_time_limit=200, time_limit=260)
+def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, force: bool = False):
+    from core.models import NewsRelease
+    lock_key = f'news-body-lock-{release_id}'
+    if not cache.add(lock_key, 1, LOCK_TTL):
+        return {'release_id': release_id, 'skipped': 'locked'}
+    slot = None
+    try:
+        release = NewsRelease.objects.select_related('company').filter(id=release_id).first()
+        if release is None:
+            return {'release_id': release_id, 'skipped': 'gone'}
+        if not force:
+            if release.full_text:
+                return {'release_id': release_id, 'skipped': 'has body'}
+            if release.body_status in FINAL or release.body_attempts >= MAX_ATTEMPTS:
+                return {'release_id': release_id, 'skipped': release.body_status or 'attempts'}
+        if allow_browser:
+            slot = _acquire_browser_slot()
+            if slot is None:
+                if self.request.retries < self.max_retries:
+                    raise self.retry(countdown=45 + random.randint(0, 30))
+                allow_browser = False   # read without a browser rather than never
+        status = fetch_and_store_body(release, allow_browser=allow_browser)
+        return {'release_id': release_id, 'status': status, 'browser': bool(slot)}
+    finally:
+        if slot:
+            cache.delete(slot)
+        cache.delete(lock_key)
+
+
+@shared_task(queue='scrape', soft_time_limit=120, time_limit=180)
+def fetch_missing_release_bodies_task(days: int = 30, limit: int = 300, allow_browser: bool = True):
+    """Enqueue a fetch for every text-less release in the window that may
+    still be read, newest first, spread over a few minutes."""
+    ids = list(missing_body_queryset(days=days).values_list('id', flat=True)[:limit])
+    for i, release_id in enumerate(ids):
+        fetch_release_body_task.apply_async(
+            args=[release_id], kwargs={'allow_browser': allow_browser}, countdown=i * 4,
+        )
+    logger.info('[NEWS BODY] sweep: %d releases without text in %d days, %d enqueued',
+                missing_body_queryset(days=days, include_final=True).count(), days, len(ids))
+    return {'days': days, 'enqueued': len(ids)}
+
+
+def enqueue_body_fetch(release_id: int, countdown: int = 10) -> None:
+    """What the scrape paths call for a created row. Never raises: a broker
+    hiccup must not fail the scrape that stored the release."""
+    from core.news_bodies import body_fetch_auto
+    if not body_fetch_auto():
+        return
+    try:
+        fetch_release_body_task.apply_async(args=[release_id], countdown=countdown)
+    except Exception as exc:
+        logger.warning('[NEWS BODY] could not enqueue release %s: %s', release_id, exc)

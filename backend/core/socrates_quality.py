@@ -1,0 +1,130 @@
+"""
+Socrates quality: what the saved turns say about the assistant (2026-10-14).
+
+Until now nothing measured an answer: no wall time, no record of which
+tools returned nothing, and turns were saved only when the page asked.
+The audit found six identical questions in five minutes, each a 6-12 call
+answer saying "only the headline is indexed", by reading the gunicorn
+journal. From now on every turn carries its duration, rounds, tokens and a
+per-tool log (SocratesTurn.duration_ms, rounds, input_tokens,
+output_tokens, tool_log, negative), this module summarises them, and a
+weekly task mails the summary to the superusers.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections import Counter
+from datetime import timedelta
+from typing import Any, Dict, List
+
+from django.db.models import Avg, Count, Q
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+# An answer that says the platform has nothing, or that a tool failed.
+NEGATIVE_RE = re.compile(
+    r"(no (sedi |insider )?(record|data|filings|results|information|news|releases)\b"
+    r"|not (tracked|available|found|in the platform|covered|stored|indexed)"
+    r"|doesn't (track|cover|have|hold)|does not (track|cover|have|hold|carry)"
+    r"|isn't (tracked|available|covered|stored)|platform (has|holds) no"
+    r"|unavailable|isn't responding|not responding|couldn't (find|retrieve|pull)|unable to"
+    r"|only (the|its) (headline|title)|hasn't been (processed|ingested|indexed))",
+    re.I,
+)
+
+
+def is_negative(answer: str) -> bool:
+    return bool(NEGATIVE_RE.search(answer or ''))
+
+
+def quality_stats(days: int = 7) -> Dict[str, Any]:
+    from core.models.socrates import SocratesTurn
+    since = timezone.now() - timedelta(days=days)
+    turns = SocratesTurn.objects.filter(role='assistant', created_at__gte=since)
+    n = turns.count()
+    agg = turns.aggregate(duration=Avg('duration_ms'), rounds=Avg('rounds'),
+                          tokens_in=Avg('input_tokens'), tokens_out=Avg('output_tokens'))
+    tool_calls: Counter = Counter()
+    tool_empty: Counter = Counter()
+    tool_errors: Counter = Counter()
+    tool_seconds: Dict[str, List[float]] = {}
+    for log in turns.values_list('tool_log', flat=True):
+        for entry in log or []:
+            name = entry.get('tool') or '?'
+            tool_calls[name] += 1
+            if entry.get('found') is False:
+                tool_empty[name] += 1
+            if entry.get('error'):
+                tool_errors[name] += 1
+            if entry.get('seconds') is not None:
+                tool_seconds.setdefault(name, []).append(float(entry['seconds']))
+    negatives = []
+    for t in turns.filter(negative=True).select_related('dialogue').order_by('-created_at')[:40]:
+        q = (SocratesTurn.objects.filter(dialogue_id=t.dialogue_id, role='user', id__lt=t.id)
+             .order_by('-id').values_list('content', flat=True).first())
+        negatives.append({
+            'when': t.created_at.isoformat(), 'question': (q or '')[:160],
+            'tools': t.tools_called, 'answer': (t.content or '')[:240],
+            'duration_ms': t.duration_ms, 'rounds': t.rounds,
+        })
+    questions = Counter(
+        (c or '').strip().lower()[:120]
+        for c in SocratesTurn.objects.filter(role='user', created_at__gte=since).values_list('content', flat=True)
+    )
+    repeats = [{'question': q, 'times': k} for q, k in questions.most_common(10) if k > 1]
+    slow = list(turns.filter(duration_ms__isnull=False).order_by('-duration_ms')[:5]
+                .values('id', 'duration_ms', 'rounds', 'tools_called'))
+    return {
+        'days': days, 'since': since.isoformat(), 'answers': n,
+        'users': SocratesTurn.objects.filter(created_at__gte=since).values('dialogue__user').distinct().count(),
+        'negative_answers': turns.filter(negative=True).count(),
+        'avg_duration_ms': round(agg['duration'] or 0), 'avg_rounds': round(agg['rounds'] or 0, 1),
+        'avg_input_tokens': round(agg['tokens_in'] or 0), 'avg_output_tokens': round(agg['tokens_out'] or 0),
+        'rounds_histogram': dict(Counter(turns.values_list('rounds', flat=True))),
+        'tools': [{
+            'tool': name, 'calls': calls, 'empty': tool_empty[name], 'errors': tool_errors[name],
+            'avg_seconds': round(sum(tool_seconds.get(name, [])) / max(len(tool_seconds.get(name, [])), 1), 2),
+        } for name, calls in tool_calls.most_common()],
+        'negatives': negatives,
+        'repeated_questions': repeats,
+        'slowest': slow,
+    }
+
+
+def render_report(stats: Dict[str, Any]) -> str:
+    lines = [
+        f"Ask Socrates, last {stats['days']} days",
+        f"Answers: {stats['answers']} from {stats['users']} users; negative answers: {stats['negative_answers']}",
+        f"Average: {stats['avg_duration_ms'] / 1000:.1f} s, {stats['avg_rounds']} tool rounds, "
+        f"{stats['avg_input_tokens']:,} input / {stats['avg_output_tokens']:,} output tokens",
+        '',
+        'Tools (calls / empty / errors / avg s):',
+    ]
+    for t in stats['tools'][:25]:
+        lines.append(f"  {t['tool']:<32} {t['calls']:>4} {t['empty']:>4} {t['errors']:>4} {t['avg_seconds']:>6}")
+    if stats['repeated_questions']:
+        lines += ['', 'Questions asked more than once:']
+        lines += [f"  {r['times']}x {r['question']}" for r in stats['repeated_questions']]
+    if stats['negatives']:
+        lines += ['', 'Answers that said the platform has nothing (newest first):']
+        for x in stats['negatives'][:25]:
+            lines.append(f"  {x['when'][:16]} Q: {x['question']}")
+            lines.append(f"      tools: {', '.join(x['tools'] or []) or 'none'}")
+            lines.append(f"      A: {x['answer']}")
+    try:
+        from core.tasks_financing_hygiene import rounds_with_gaps
+        gaps = rounds_with_gaps()
+        lines += ['', f"Financing rounds with gaps: {len(gaps['no_close_amendment'])} closed without a close amendment, "
+                      f"{len(gaps['no_source_flag'])} without a source flag"]
+    except Exception:  # noqa: BLE001
+        pass
+    return '\n'.join(lines)
+
+
+def superuser_emails() -> List[str]:
+    from django.contrib.auth import get_user_model
+    return [e for e in get_user_model().objects.filter(is_superuser=True, is_active=True)
+            .exclude(email='').values_list('email', flat=True)]

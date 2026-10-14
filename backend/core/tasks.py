@@ -768,6 +768,10 @@ def scrape_company_news_task(self, company_id):
                 },
                 keep_ids=flagged_ids,
             )
+            if created:
+                # The body, the moment the row exists (core/news_bodies.py).
+                from core.tasks_news_bodies import enqueue_body_fetch
+                enqueue_body_fetch(obj.id)
 
             # Also create/update CompanyNews record (used by frontend API).
             # The date is create-only here too, as on NewsRelease above.
@@ -2891,10 +2895,14 @@ def embed_recent_news_for_rag_task(self, days: int = 7, max_companies: int = 40,
         company_news__isnull=False).values('company_news_id')
 
     # Companies with recent news that has no vectors.
+    from core.news_bodies import FINAL, MAX_ATTEMPTS
     pending = set(
         NewsRelease.objects
         .filter(release_date__gte=cutoff)
         .exclude(id__in=embedded_nr)
+        # Text-less rows the body fetch has given up on are not pending:
+        # they would hold their company in this set every night.
+        .exclude(Q(full_text='') & (Q(body_status__in=FINAL) | Q(body_attempts__gte=MAX_ATTEMPTS)))
         .values_list('company_id', flat=True)
     ) | set(
         CompanyNews.objects

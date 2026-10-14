@@ -1,0 +1,189 @@
+"""
+Release bodies: fetch the text of a news release and store it on the row.
+
+Until 2026-10-14 the scrapers stored a release's title, date and URL only.
+The body was fetched by the 3 AM embedding task, at most 70 companies a
+night with a plain HTTP get, so a release published today had no text
+until the next night at best, and a JavaScript page or a bot-challenge
+page never got any: last night's run touched 70 companies and stored 9
+bodies. Releases under a day old had text 22% of the time, and 130 of the
+270 companies with a release in the last 30 days had no text on any of
+them. "What did X just announce" was the most-asked question and the one
+Socrates could not answer.
+
+Now a release gets its body the moment it is stored (the scrape paths
+enqueue `fetch_release_body_task`), with a browser fallback for pages a
+plain get cannot read, and the outcome is recorded on the row:
+
+    body_status      '' not tried | stored | short | challenge | not_found |
+                     duplicate | unsafe | error | rejected
+    body_attempts    how many fetches were made
+    body_checked_at  when the last one ran
+
+`RETRYABLE` statuses are tried again (up to MAX_ATTEMPTS, by the nightly
+`fetch_missing_release_bodies_task`); the others are final until an admin
+asks for a retry. The summariser's own verdicts (BODY_REJECTED_MARKS: the
+page is not the release) map to 'rejected'.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Optional, Tuple
+
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+BODY_STATUS_CHOICES = [
+    ('', 'Not tried'),
+    ('stored', 'Stored'),
+    ('short', 'Too short or empty'),
+    ('challenge', 'Bot challenge'),
+    ('not_found', 'Not found'),
+    ('duplicate', 'Template page'),
+    ('unsafe', 'Unsafe URL'),
+    ('error', 'Fetch error'),
+    ('rejected', 'Rejected by the summariser'),
+]
+BODY_STATUS_LABELS = dict(BODY_STATUS_CHOICES)
+
+# Tried again automatically: an empty shell or a challenge page clears with
+# a browser, an error may be transient.
+RETRYABLE = ('', 'short', 'challenge', 'error')
+# Final until an admin retries: the page is the wrong page or forbidden.
+FINAL = ('not_found', 'duplicate', 'unsafe', 'rejected')
+MAX_ATTEMPTS = 3
+
+_REASON_TO_STATUS = {
+    'short': 'short',
+    'challenge page': 'challenge',
+    'not-found page': 'not_found',
+    'same body as a different release': 'duplicate',
+}
+
+
+def body_fetch_auto() -> bool:
+    """NEWS_BODY_FETCH_AUTO=0 in the environment stops the scrape paths from
+    enqueueing a fetch per new release (the command and admin page still
+    work)."""
+    import os
+    return os.getenv('NEWS_BODY_FETCH_AUTO', '1').strip().lower() not in ('0', 'false', 'no', '')
+
+
+def _record(release, status: str, note: str = '') -> None:
+    """Write the outcome with a queryset update: no save() side effects, no
+    race with the scrape that may be re-seeing the row."""
+    from core.models import NewsRelease
+    from django.db.models import F
+    NewsRelease.objects.filter(id=release.id).update(
+        body_status=status,
+        body_attempts=F('body_attempts') + 1,
+        body_checked_at=timezone.now(),
+    )
+    release.body_status = status
+    release.body_attempts = (release.body_attempts or 0) + 1
+    if note:
+        logger.info('[NEWS BODY] %s %s: %s (%s)', release.company_id, release.id, status, note[:160])
+
+
+def fetch_release_body(url: str, allow_browser: bool) -> Tuple[Optional[str], str]:
+    """(text, note). A plain get first; when that is unusable and a browser is
+    allowed, the browser. The note says what happened for the log."""
+    from core.financing_extraction import (
+        ExtractionError, fetch_release_text, fetch_release_text_browser, unusable,
+    )
+    text, note = None, ''
+    try:
+        text = fetch_release_text(url)
+    except ExtractionError as exc:
+        note = str(exc)
+        if 'Refusing' in note:
+            return None, 'unsafe: ' + note
+    except Exception as exc:  # DNS, TLS, timeouts
+        note = f'{type(exc).__name__}: {exc}'
+    if allow_browser and unusable(text):
+        try:
+            browser_text = fetch_release_text_browser(url)
+            if not unusable(browser_text):
+                return browser_text, 'browser'
+            note = (note + '; browser: unusable').strip('; ')
+        except ExtractionError as exc:
+            note = (note + f'; browser: {exc}').strip('; ')
+        except Exception as exc:
+            note = (note + f'; browser: {type(exc).__name__}: {exc}').strip('; ')
+    return text, note or 'plain'
+
+
+def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = True) -> str:
+    """Fetch one release's body, store it, chunk and embed it. Returns the
+    body_status written. Safe to call on a row that already has text: the
+    text is replaced only by a usable fetch, and chunks are rebuilt."""
+    from core.news_summaries import BODY_REJECTED_MARKS
+    from mcp_servers.news_content_processor import NewsContentProcessor
+
+    if release.summary_model in BODY_REJECTED_MARKS:
+        _record(release, 'rejected', 'summariser marked the page as not the release')
+        return 'rejected'
+    if not release.url:
+        _record(release, 'error', 'no url')
+        return 'error'
+
+    text, note = fetch_release_body(release.url, allow_browser)
+    if note.startswith('unsafe:'):
+        _record(release, 'unsafe', note)
+        return 'unsafe'
+
+    processor = NewsContentProcessor()
+    reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
+    if reason:
+        status = _REASON_TO_STATUS.get(reason, 'error')
+        if status == 'short' and not (text or '').strip():
+            # Nothing readable came back. The browser's verdict, when it
+            # ran, is the more specific one; a plain transport failure is
+            # retryable.
+            lowered = note.lower()
+            if 'not found' in lowered:
+                status = 'not_found'
+            elif 'challenge' in lowered:
+                status = 'challenge'
+            elif note not in ('plain', 'browser'):
+                status = 'error'
+        _record(release, status, f'{reason}; {note}')
+        return status
+
+    stored_by_processor = False
+    if embed:
+        try:
+            # Stores full_text, rebuilds the chunks and the vectors.
+            stored_by_processor = processor._process_news_item(
+                'news_release', release.id, release.company, release.title,
+                release.url, release.release_date, existing_text=text,
+            ) > 0
+        except Exception as exc:
+            logger.warning('[NEWS BODY] embed failed for release %s: %s', release.id, exc)
+    if not stored_by_processor:
+        # The text is the point; vectors can follow on the nightly embed run,
+        # which reads stored text without a fetch.
+        from core.models import NewsRelease
+        NewsRelease.objects.filter(id=release.id).update(full_text=processor._sanitize_text(text))
+    release.full_text = text
+    _record(release, 'stored', f'{len(text)} chars via {note}' + ('' if stored_by_processor else ', not embedded'))
+    return 'stored'
+
+
+def missing_body_queryset(days: int = 30, company_id: Optional[int] = None, include_final: bool = False):
+    """Releases inside the window with no stored text that may still be
+    fetched: not tried, or a retryable outcome under the attempt cap."""
+    from datetime import timedelta
+    from core.models import NewsRelease
+    from django.db.models import Q
+    qs = NewsRelease.objects.filter(
+        release_date__gte=timezone.localtime().date() - timedelta(days=days),
+        full_text='',
+    ).exclude(url='')
+    if company_id:
+        qs = qs.filter(company_id=company_id)
+    if not include_final:
+        qs = qs.filter(body_status__in=RETRYABLE, body_attempts__lt=MAX_ATTEMPTS)
+    return qs.select_related('company').order_by('-release_date', '-id')

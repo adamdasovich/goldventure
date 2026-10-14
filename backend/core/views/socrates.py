@@ -79,7 +79,7 @@ def dialogue_brief(d) -> dict:
 
 
 def persist_turns(user, options: dict, company, question: str, answer: str,
-                  sources=None, follow_up=None, tools_called=None):
+                  sources=None, follow_up=None, tools_called=None, stats: dict = None):
     """
     Append a question/answer pair to the caller's dialogue, creating one on
     the first exchange. Returns ``dialogue_brief`` of it, or None when not
@@ -108,10 +108,19 @@ def persist_turns(user, options: dict, company, question: str, answer: str,
                 dialogue=dialogue, role='user', content=question,
                 mode=options.get('mode') or '',
             )
+            from core.socrates_quality import is_negative
+            stats = stats or {}
+            usage = stats.get('usage') or {}
             SocratesTurn.objects.create(
                 dialogue=dialogue, role='assistant', content=answer or '',
                 sources=list(sources or []), follow_up=(follow_up or '')[:300],
                 tools_called=[t for t in (tools_called or []) if t][:40],
+                duration_ms=stats.get('duration_ms'),
+                rounds=stats.get('rounds'),
+                input_tokens=usage.get('input_tokens'),
+                output_tokens=usage.get('output_tokens'),
+                tool_log=list(stats.get('tool_log') or [])[:40],
+                negative=is_negative(answer or ''),
             )
             dialogue.save(update_fields=['company', 'updated_at'])
             return dialogue_brief(dialogue)

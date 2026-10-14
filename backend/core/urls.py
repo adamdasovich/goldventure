@@ -72,6 +72,8 @@ router.register(r'admin/financial-pipeline', views.FinancialPipelineViewSet, bas
 # Insider activity (SEDI via TMX Money): superuser pipeline admin — status,
 # coverage (companies TMX does not answer for), runs, fetch-now, state edits.
 router.register(r'admin/insider-pipeline', views.InsiderPipelineViewSet, basename='insider-pipeline')
+router.register(r'admin/news-bodies', views.NewsBodiesViewSet, basename='news-bodies')
+router.register(r'admin/socrates-quality', views.SocratesQualityViewSet, basename='socrates-quality')
 
 urlpatterns = [
     # Authentication endpoints
