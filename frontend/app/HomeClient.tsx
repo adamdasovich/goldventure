@@ -131,10 +131,10 @@ export default function HomeClient({
       <div className="bg-slate-900/80 border-b border-slate-700/30 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto py-2">
           <IndexTicker />
-          <div className="mt-1 flex justify-center">
+          <div className="-mt-0.5 flex justify-end">
             <Link
               href="/indexes/methodology"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-gold-500/40 bg-gold-500/10 px-3.5 py-1 text-xs font-semibold text-gold-300 transition-colors hover:border-gold-400 hover:bg-gold-500/20 hover:text-gold-200"
+              className="inline-flex items-center gap-1 py-0.5 text-[11px] text-slate-500 transition-colors hover:text-gold-300"
             >
               How the JMI indexes work
               <span aria-hidden="true">&rarr;</span>
