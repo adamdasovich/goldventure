@@ -89,7 +89,7 @@ def _record(release, status: str, note: str = '', count_attempt: bool = True) ->
     if count_attempt:
         release.body_attempts = (release.body_attempts or 0) + 1
     if note:
-        logger.info('[NEWS BODY] %s %s: %s (%s)', release.company_id, release.id, status, note[:160])
+        logger.info('[NEWS BODY] %s %s: %s (%s)', release.company_id, release.id, status, note[:400])
 
 
 def fetch_release_body(url: str, allow_browser: bool) -> Tuple[Optional[str], str]:
@@ -149,8 +149,8 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
             # ran, is the more specific one; a plain transport failure is
             # retryable.
             lowered = note.lower()
-            if 'not found' in lowered:
-                status = 'not_found'
+            if 'not found' in lowered or '404 client error' in lowered:
+                status = 'not_found'          # the site itself says the page is gone
             elif 'challenge' in lowered:
                 status = 'challenge'
             elif note not in ('plain', 'browser'):

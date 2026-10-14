@@ -201,3 +201,14 @@ class RegistrationTests(TestCase):
         from django.conf import settings
         for entry in settings.CELERY_BEAT_SCHEDULE.values():
             self.assertIn(entry['task'], app.tasks, entry['task'])
+
+
+class HttpErrorMappingTests(TestCase):
+    def test_a_404_from_the_plain_fetch_is_final(self):
+        company = Company.objects.create(name="Silverco Mining", is_active=True, status="public")
+        release = _release(company, title="Intercepts")
+        import requests
+        with mock.patch("core.financing_extraction.fetch_release_text",
+                        side_effect=requests.HTTPError("404 Client Error: Not Found for url: x")):
+            status = fetch_and_store_body(release, allow_browser=False)
+        self.assertEqual(status, "not_found")
