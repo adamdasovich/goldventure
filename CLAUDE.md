@@ -395,8 +395,17 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   Mar/Jun/Sep/Dec (`propose_reconstitution_task`), applied after the third
   Friday's close (`apply_reconstitution_task`); nothing is added between.
 - Commands: `index_backfill [--reset]`, `index_calculate [--date] [--force]
-  [--status]`, `index_reconstitute [--reference-date] [--effective-date]
-  [--apply]` (dry run by default), `index_verify` (recompute, never writes).
+[--status]`, `index_reconstitute [--reference-date] [--effective-date]
+[--apply]` (dry run by default), `index_verify` (recompute, never writes).
+- A company onboarded without its ticker has no feed history, and the
+  entry rule wants 60 closes: `backfill_price_history [--company ID]
+[--apply]` (dry run by default) writes the missing days from Yahoo's
+  chart endpoint, never a day already stored, and refuses a series whose
+  latest close is outside `PRICE_JUMP_RATIO` of ours. Published levels are
+  not restated. Yahoo is also the daily source for ASX, AIM and US
+  listings (`StockPriceScraper.fetch_quote_yahoo`, suffixes in
+  `YAHOO_SUFFIXES`); Stockwatch stays first for TSX/TSX-V/CSE. Alpha
+  Vantage's key is the 25-calls-a-day tier and is the last resort only.
 - API (`core/views/indexes.py`, cached 10 min): `indexes/`,
   `indexes/<code>/history/` (`?days`, `?overlay=1` adds the metal),
   `.../constituents/`, `.../events/`, `companies/<id>/benchmark/`;

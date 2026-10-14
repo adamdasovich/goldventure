@@ -10,6 +10,7 @@ import requests
 from bs4 import BeautifulSoup
 from typing import Dict, List, Optional
 from datetime import datetime, date, timedelta
+from zoneinfo import ZoneInfo
 import decimal
 from decimal import Decimal
 from django.conf import settings
@@ -30,7 +31,8 @@ PRICE_FETCH_LOCK_TTL = 900   # over fetch_stock_prices_task's 600 s time limit
 class StockPriceScraper:
     """
     Scrapes daily stock prices for all companies using Stockwatch.com.
-    Falls back to Alpha Vantage or Yahoo Finance if Stockwatch fails.
+    Falls back to Yahoo Finance (the only source for ASX, AIM and US
+    listings), then Alpha Vantage, if Stockwatch fails.
     """
 
     # Exchanges we will let Alpha Vantage answer for, and the suffix it wants.
@@ -51,6 +53,22 @@ class StockPriceScraper:
         'tsx': '.TO',
         'tsxv': '.V',
     }
+
+    # Exchanges Yahoo's chart endpoint answers for, and the suffix it wants.
+    # US venues take the bare symbol, which on Yahoo means the US-listed
+    # security of that name, so a Canadian ticker never goes bare. OTC and
+    # 'other' are left out: the venue is not known, so neither is the suffix.
+    YAHOO_SUFFIXES = {
+        'tsx': '.TO',
+        'tsxv': '.V',
+        'cse': '.CN',
+        'asx': '.AX',
+        'aim': '.L',
+        'nyse': '',
+        'nyse_american': '',
+        'nasdaq': '',
+    }
+    CANADIAN_EXCHANGES = ('tsx', 'tsxv', 'cse')
 
     # A quote this far from our last stored close is treated as a different
     # instrument rather than a real move. Juniors are volatile, so the band is
@@ -87,6 +105,7 @@ class StockPriceScraper:
         self.alpha_vantage_key = getattr(settings, 'ALPHA_VANTAGE_API_KEY', None)
         self.alpha_vantage_url = "https://www.alphavantage.co/query"
         self.stockwatch_url = "https://www.stockwatch.com/Quote/Detail"
+        self.yahoo_chart_url = "https://query1.finance.yahoo.com/v8/finance/chart"
         # (kind, detail) of the last Stockwatch miss, for the stale-price alarm.
         self.last_problem = None
         self.session = requests.Session()
@@ -472,10 +491,94 @@ class StockPriceScraper:
             logger.error(f"Error fetching Alpha Vantage quote for {ticker}: {e}")
             return None
 
+    def yahoo_symbol(self, ticker: str, exchange: str) -> Optional[str]:
+        """The Yahoo symbol for a listing, or None for an exchange with no suffix."""
+        suffix = self.YAHOO_SUFFIXES.get((exchange or '').lower())
+        if suffix is None or not ticker:
+            return None
+        ticker = ticker.strip().upper()
+        # Some tickers are stored with the suffix already ("ABA.V").
+        return ticker if '.' in ticker else f"{ticker}{suffix}"
+
+    def fetch_yahoo_bars(self, ticker: str, exchange: str, range_: str = '5d') -> List[Dict]:
+        """
+        Daily bars from Yahoo's chart endpoint, oldest first.
+
+        Each bar is a quote dict in the shape save_price takes (ticker, date,
+        open/high/low/close, volume, currency, source) with the change fields
+        zero; save_price derives the change from the stored history. A bar
+        with no close (a holiday row, a halt) is dropped. The bar's date is
+        the exchange's own calendar day, not the droplet's: an ASX close is
+        stamped in Sydney, a NYSE one in New York. Returns [] for an unknown
+        symbol, an exchange Yahoo is not asked for, or a transport error.
+        """
+        symbol = self.yahoo_symbol(ticker, exchange)
+        if not symbol:
+            return []
+        try:
+            response = self.session.get(
+                f"{self.yahoo_chart_url}/{symbol}",
+                params={'range': range_, 'interval': '1d'},
+                timeout=20,
+            )
+            if response.status_code == 404:
+                logger.warning(f"Yahoo has no data for {symbol}")
+                return []
+            response.raise_for_status()
+            payload = response.json()
+            result = (payload.get('chart') or {}).get('result') or []
+            if not result:
+                logger.warning(f"Yahoo returned no result for {symbol}: "
+                               f"{(payload.get('chart') or {}).get('error')}")
+                return []
+            result = result[0]
+            meta = result.get('meta') or {}
+            tz = ZoneInfo(meta.get('exchangeTimezoneName') or 'America/Toronto')
+            currency = (meta.get('currency') or '').upper()[:3] or None
+            stamps = result.get('timestamp') or []
+            quote = ((result.get('indicators') or {}).get('quote') or [{}])[0]
+        except Exception as e:
+            logger.error(f"Error fetching Yahoo bars for {symbol}: {e}")
+            return []
+
+        def cell(key, i):
+            series = quote.get(key) or []
+            return series[i] if i < len(series) else None
+
+        bars = {}
+        for i, stamp in enumerate(stamps):
+            close = cell('close', i)
+            if close is None or close <= 0:
+                continue
+            day = datetime.fromtimestamp(stamp, tz).date()
+            dec = lambda v: Decimal(str(round(v, 4))) if v is not None else None
+            bars[day] = {
+                'ticker': ticker.upper(),
+                'date': day.isoformat(),
+                'open': dec(cell('open', i)),
+                'high': dec(cell('high', i)),
+                'low': dec(cell('low', i)),
+                'close': dec(close),
+                'volume': int(cell('volume', i) or 0),
+                'change': Decimal('0'),
+                'change_percent': Decimal('0'),
+                'currency': currency,
+                'source': 'Yahoo',
+            }
+        return [bars[d] for d in sorted(bars)]
+
+    def fetch_quote_yahoo(self, ticker: str, exchange: str) -> Optional[Dict]:
+        """The latest daily bar from Yahoo, or None."""
+        bars = self.fetch_yahoo_bars(ticker, exchange, range_='5d')
+        return bars[-1] if bars else None
+
     def fetch_company_price(self, company) -> Optional[Dict]:
         """
         Fetch price for a single company, trying multiple sources.
-        Priority: Stockwatch (Canadian exchanges) -> Alpha Vantage -> Yahoo
+        Canadian listings: Stockwatch -> Yahoo -> Alpha Vantage.
+        Everything else: Yahoo -> Alpha Vantage. Alpha Vantage's free key
+        allows 25 calls a day and knows only TSX/TSX-V suffixes, so it is
+        the last resort rather than the fallback it was built as.
         """
         if not company.ticker_symbol:
             return None
@@ -484,13 +587,18 @@ class StockPriceScraper:
         exchange = company.exchange or 'tsxv'
 
         # For Canadian exchanges, try Stockwatch first
-        if exchange in ['tsx', 'tsxv', 'cse']:
+        if exchange in self.CANADIAN_EXCHANGES:
             quote = self.fetch_quote_stockwatch(ticker, exchange)
             if quote and self._is_plausible(company, quote):
                 clear_price_problem(company.id)
                 return quote
             if self.last_problem:
                 record_price_problem(company.id, *self.last_problem)
+
+        quote = self.fetch_quote_yahoo(ticker, exchange)
+        if quote and self._is_plausible(company, quote):
+            clear_price_problem(company.id)
+            return quote
 
         # Fallback to Alpha Vantage
         quote = self.fetch_quote_alpha_vantage(ticker, exchange)
@@ -570,8 +678,11 @@ class StockPriceScraper:
         try:
             trade_date = datetime.strptime(quote['date'], '%Y-%m-%d').date() if quote.get('date') else today_et()
 
-            # Determine currency based on exchange
-            currency = 'CAD' if company.exchange in ['tsx', 'tsxv', 'cse'] else 'USD'
+            # The quote's own currency when the source states it (Yahoo
+            # does: AUD on the ASX, GBp on AIM), else by exchange.
+            currency = quote.get('currency') or (
+                'CAD' if company.exchange in self.CANADIAN_EXCHANGES else 'USD'
+            )
 
             # Derive day-over-day change from our own previous stored close
             # rather than the scraper's fragile positional HTML parse (which
