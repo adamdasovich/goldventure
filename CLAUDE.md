@@ -416,24 +416,31 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   cap band; concentration). `/admin/indexes` (sidebar + dashboard button)
   shows the next review as today's data would run it, flagged share
   counts, unassigned companies with the `index_commodity` override, and
-  the latest day per index; it reads the review endpoint, which now
-  includes the live proposal (~3 s).
+  the latest day per index; it reads the review endpoint, which
+  includes the live proposal. The screen is cached per data version and
+  day (~6 s cold, 0.15 s after); every admin action bumps the version.
 - Socrates tools `indexes_levels`, `indexes_constituents`,
   `indexes_company_benchmark` (`mcp_servers/indexes_tools.py`, prefix
   `indexes_`). Weekly report snapshot key `indexes` from
   `get_index_week` in `core/reports/weekly_industry.py`, rendered as the
   "JMI indexes" section in `WeeklyReport.tsx` (absent on older reports).
 - The price fetch skips TSX holidays and weekends
-  (`fetch_all_company_prices`), so holiday-stamped rows stop accruing. The
-  calendar (holiday set, trading-day helpers) is `core/trading_calendar.py`,
-  shared by the index calculation and the stale-price alarm.
+  (`fetch_all_company_prices`), so holiday-stamped rows stop accruing, and
+  every date in it is Toronto's (`today_et`). One fetch at a time
+  (`PRICE_FETCH_LOCK`): the 6 PM index retry skips while the 4:30 PM task
+  is still fetching or retrying. The calendar (holiday set, trading-day
+  helpers) is `core/trading_calendar.py`, shared by the index calculation
+  and the stale-price alarm.
 - `is_published` on a definition hides an index from every public endpoint,
   page, Socrates tool and the weekly report. A name whose close jumps 5x
   (`trading_calendar.PRICE_JUMP_RATIO`, the feed's own band) is frozen:
   `IndexConstituent.held_price` prices it every day until
   `adjust_price_history` restates the history or the admin page accepts
   the print; both releases are divisor-neutral (`restatement` / `accept`
-  events). Moves inside 5x flow. A share-count sanity flag excludes the
+  events). An accept is dated to the day whose divisor it adjusted and a
+  forced recompute of that day replays it. An accepted share count is
+  snapshotted at the pending review's reference date and is the baseline
+  there. Moves inside 5x flow. A share-count sanity flag excludes the
   name until the admin page accepts the count (a dated snapshot).
 - Every reader uses `trading_calendar.today_et()` (Toronto), never
   `date.today()`: the droplet is UTC and a day ahead from 8 PM ET. Public
