@@ -14,7 +14,7 @@ import { BETA_FREE_ACCESS } from "@/lib/beta";
 export interface NavLink {
   href: string;
   label: string;
-  /** An in-page item (the homepage's "Media") scrolls instead of routing. */
+  /** An in-page item (the homepage's "Live Now", "Media") scrolls instead of routing. */
   onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
@@ -29,9 +29,11 @@ export interface ToolsLink extends NavLink {
 export const PRIMARY_NAV: NavLink[] = [
   { href: "/companies", label: "Companies" },
   { href: "/news", label: "News" },
-  { href: "/properties", label: "Prospector's Exchange" },
-  // The homepage's "In the Media" feed. Elsewhere it routes home and lands
-  // on the section; the homepage itself swaps in a smooth scroll.
+  { href: "/properties", label: "Properties" },
+  // Two homepage sections: the live events / financings / property cards
+  // and the "In the Media" feed. Elsewhere they route home and land on the
+  // section; the homepage itself swaps in a smooth scroll.
+  { href: "/#happening-now", label: "Live Now" },
   { href: "/#news-section", label: "Media" },
 ];
 

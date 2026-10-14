@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
@@ -37,19 +37,17 @@ export default function HomeClient({
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
-  const newsSectionRef = useRef<HTMLElement>(null);
-
-  /* Arriving with #news-section from another page (the Media nav item, the
-     platform map, /news): the browser scrolls to the section on commit, then
-     HeroCards finishes its fetch and inserts ~800px above it, leaving the
-     visitor mid-page. Re-align on each growth until the visitor scrolls
-     themselves or the page has had 5 s to settle. */
+  /* Arriving with a section hash from another page (the Live Now and Media
+     nav items, the platform map, /news): the browser scrolls to the section
+     on commit, then HeroCards finishes its fetch and inserts ~800px, leaving
+     the visitor mid-page; and #happening-now IS HeroCards, which does not
+     exist until that fetch returns. Re-align on each growth until the
+     visitor scrolls themselves or the page has had 5 s to settle. */
   useEffect(() => {
-    if (window.location.hash !== "#news-section") return;
-    const target = newsSectionRef.current;
-    if (!target) return;
+    const id = window.location.hash.slice(1);
+    if (!id) return;
     const observer = new ResizeObserver(() => {
-      target.scrollIntoView({ block: "start" });
+      document.getElementById(id)?.scrollIntoView({ block: "start" });
     });
     const stop = () => {
       observer.disconnect();
@@ -66,27 +64,26 @@ export default function HomeClient({
     return stop;
   }, []);
 
-  /* "Media" is this page's own section, so the nav item scrolls to it rather
-     than routing. The hash href is the no-JS fallback and what the mobile
-     panel's close leaves in the URL bar. */
-  const navLinks = PRIMARY_NAV.map((link) =>
-    link.label === "Media"
-      ? {
-          ...link,
-          onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
-            e.preventDefault();
-            // After the mobile panel closes: its body overflow lock lifts on
-            // the next render, and a scroll issued under the lock is dropped.
-            requestAnimationFrame(() => {
-              newsSectionRef.current?.scrollIntoView({
-                behavior: "smooth",
-                block: "start",
-              });
-            });
-          },
-        }
-      : link,
-  );
+  /* "Live Now" and "Media" are this page's own sections, so the nav items
+     scroll to them rather than routing. The hash href is the no-JS fallback,
+     and what a click falls back to while the section has not rendered yet. */
+  const navLinks = PRIMARY_NAV.map((link) => {
+    const id = link.href.split("#")[1];
+    if (!id) return link;
+    return {
+      ...link,
+      onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
+        const target = document.getElementById(id);
+        if (!target) return;
+        e.preventDefault();
+        // After the mobile panel closes: its body overflow lock lifts on
+        // the next render, and a scroll issued under the lock is dropped.
+        requestAnimationFrame(() => {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      },
+    };
+  });
 
   return (
     <div className="min-h-screen">
@@ -230,7 +227,6 @@ export default function HomeClient({
 
       {/* ════════ News Articles Section ════════ */}
       <section
-        ref={newsSectionRef}
         id="news-section"
         className="py-10 md:py-14 px-4 sm:px-6 lg:px-8 bg-gradient-slate scroll-mt-16 lg:scroll-mt-24"
       >

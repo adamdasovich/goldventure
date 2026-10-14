@@ -187,7 +187,7 @@ export function HeroCards({ onLoginClick }: HeroCardsProps) {
   return (
     <section
       id="happening-now"
-      className="py-10 md:py-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
+      className="py-10 md:py-14 px-4 sm:px-6 lg:px-8 scroll-mt-16 lg:scroll-mt-24"
     >
       <div className="max-w-4xl mx-auto">
         <SectionHeading
