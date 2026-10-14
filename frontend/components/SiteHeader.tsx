@@ -22,12 +22,17 @@ export interface ToolsLink extends NavLink {
   desc: string;
 }
 
-/* Top-level nav is kept to three items. Secondary destinations live in the
-   "Tools" dropdown so a first-time visitor isn't faced with 11 choices. */
+/* Top-level nav is kept to four items. Secondary destinations live in the
+   "Tools" dropdown so a first-time visitor isn't faced with 15 choices.
+   This is the one nav for the whole site: the server-rendered guide, report
+   and insider pages render it too, so every page offers the same places. */
 export const PRIMARY_NAV: NavLink[] = [
   { href: "/companies", label: "Companies" },
   { href: "/news", label: "News" },
   { href: "/properties", label: "Prospector's Exchange" },
+  // The homepage's "In the Media" feed. Elsewhere it routes home and lands
+  // on the section; the homepage itself swaps in a smooth scroll.
+  { href: "/#news-section", label: "Media" },
 ];
 
 export const TOOLS_MENU: ToolsLink[] = [
@@ -53,6 +58,11 @@ export const TOOLS_MENU: ToolsLink[] = [
     desc: "Who is buying their own stock",
   },
   {
+    href: "/open-financings",
+    label: "Open Financings",
+    desc: "Capital raises you can still join",
+  },
+  {
     href: "/closed-financings",
     label: "Financing Tracker",
     desc: "Private placements & deals",
@@ -61,6 +71,11 @@ export const TOOLS_MENU: ToolsLink[] = [
     href: "/financial-hub",
     label: "Financial Hub",
     desc: "Invest in private deals",
+  },
+  {
+    href: "/reports/weekly",
+    label: "Weekly Snapshot",
+    desc: "The industry's week in one report",
   },
   {
     href: "/guides",
@@ -164,6 +179,10 @@ export default function SiteHeader({
 
   const closeMenu = () => setMenuOpen(false);
 
+  // A page inside the Tools menu lights the Tools button, the way a
+  // top-level page lights its own.
+  const toolsActive = toolsMenu.some((item) => item.href === active);
+
   return (
     <>
       <nav
@@ -199,7 +218,7 @@ export default function SiteHeader({
               {toolsMenu.length > 0 && (
                 <div className="relative" ref={toolsRef}>
                   <Button
-                    variant="ghost"
+                    variant={toolsActive ? "primary" : "ghost"}
                     size="sm"
                     onClick={() => setToolsOpen((o) => !o)}
                     aria-expanded={toolsOpen}

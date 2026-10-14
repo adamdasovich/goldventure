@@ -1,15 +1,18 @@
 import { test, expect } from "@playwright/test";
 import { visit } from "./helpers";
 
-// SiteHeader (the app shell) vs SiteNav (the static SEO/report routes).
+// One SiteHeader for every page; the last three are the server-rendered
+// SEO/report routes that used to carry a JS-free chip strip instead.
 const HEADER_ROUTES = [
   "/",
   "/companies",
   "/properties",
   "/metals",
   "/dashboard",
+  "/guides",
+  "/about",
+  "/reports/weekly",
 ];
-const STATIC_NAV_ROUTES = ["/guides", "/about", "/reports/weekly"];
 
 test.describe("SiteHeader mobile menu", () => {
   for (const route of HEADER_ROUTES) {
@@ -69,37 +72,6 @@ test.describe("SiteHeader mobile menu", () => {
       expect(
         await page.evaluate(() => getComputedStyle(document.body).overflow),
       ).not.toBe("hidden");
-    });
-  }
-});
-
-test.describe("SiteNav on the static routes", () => {
-  for (const route of STATIC_NAV_ROUTES) {
-    test(`${route} keeps its destinations reachable`, async ({ page }, testInfo) => {
-      await visit(page, route);
-
-      // These are server-rendered SEO pages, so the nav is plain markup with
-      // almost no client JS. Which half shows is a width question: the strip
-      // covers everything below `lg`, because the inline row measured 576px
-      // and did not fit a 667px landscape phone.
-      const vw = testInfo.project.use.viewport!.width;
-      const strip = page.locator('nav[aria-label="Site sections"]');
-      const inline = page.locator("nav.glass-nav div.hidden").first();
-
-      if (vw < 1024) {
-        await expect(strip, "chip strip is rendered below lg").toBeVisible();
-        expect(await strip.locator("a").count()).toBeGreaterThanOrEqual(4);
-
-        // It may scroll sideways; it may not clip silently.
-        const scrolls = await strip.evaluate((el) => ({
-          overflowX: getComputedStyle(el).overflowX,
-          canScroll: el.scrollWidth > el.clientWidth + 1,
-        }));
-        if (scrolls.canScroll) expect(scrolls.overflowX).toBe("auto");
-      } else {
-        await expect(inline, "inline link row is rendered at or above lg").toBeVisible();
-        expect(await inline.locator("a").count()).toBeGreaterThanOrEqual(4);
-      }
     });
   }
 });

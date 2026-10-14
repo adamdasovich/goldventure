@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import { ALL_FACETS, getFacet } from "@/lib/commodityFacets";
 import {
   COMMODITY_FEED_DAYS,
@@ -119,7 +119,7 @@ export default async function CommodityNewsPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
-      <SiteNav />
+      <SiteHeader active="/news" />
 
       <div className="min-h-screen bg-slate-900">
         <div className="bg-gradient-to-b from-slate-800 to-slate-900 border-b border-slate-700">

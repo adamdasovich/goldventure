@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -12,8 +12,7 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-junior-mining-companies-raise-money";
 
 export const metadata: Metadata = {
-  title:
-    "How Junior Mining Companies Raise Money (and What It Costs You)",
+  title: "How Junior Mining Companies Raise Money (and What It Costs You)",
   description:
     "Junior mining financing explained: private placements, bought deals, flow-through shares and warrants, with the dilution math worked out so you can see what each raise costs you.",
   keywords: [
@@ -211,7 +210,7 @@ const howToSchema = {
 export default function FinancingPillarGuide() {
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}

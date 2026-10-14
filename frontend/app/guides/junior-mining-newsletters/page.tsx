@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -157,7 +157,7 @@ const SECTIONS = [
 export default function JuniorMiningNewslettersGuide() {
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
@@ -581,12 +581,14 @@ export default function JuniorMiningNewslettersGuide() {
                   reports within days of the event. EDGAR does the same for US
                   filers, and SEDI records insider trades (summed per company on
                   our{" "}
-                  <Link href="/insiders" className="text-gold-400 hover:underline">
+                  <Link
+                    href="/insiders"
+                    className="text-gold-400 hover:underline"
+                  >
                     insider activity board
                   </Link>
-                  ). A filing is what the
-                  company is legally accountable for; a press release is what it
-                  wants you to notice.
+                  ). A filing is what the company is legally accountable for; a
+                  press release is what it wants you to notice.
                 </li>
                 <li>
                   <strong className="text-gold-400">
@@ -879,9 +881,11 @@ export default function JuniorMiningNewslettersGuide() {
                   <Link
                     href="/guides/how-to-evaluate-junior-mining-stocks"
                     className="text-gold-400 hover:underline"
-                  >How to Evaluate a Junior Mining Stock: a 10-point checklist</Link>
+                  >
+                    How to Evaluate a Junior Mining Stock: a 10-point checklist
+                  </Link>
                 </li>
-              <li>
+                <li>
                   <Link
                     href="/guides/how-to-interpret-mining-drill-results"
                     className="text-gold-400 hover:underline"

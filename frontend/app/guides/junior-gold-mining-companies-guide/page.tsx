@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -153,7 +153,7 @@ const howToSchema = {
 export default function JuniorGoldMiningCompaniesGuide() {
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/guides" />
       {/* Schema markup */}
       <script
         type="application/ld+json"

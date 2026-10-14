@@ -650,7 +650,7 @@ export default function GlossaryPage() {
         />
 
         {/* Navigation */}
-        <SiteHeader />
+        <SiteHeader active="/glossary" />
 
         {/* Header */}
         <div className="bg-gradient-to-b from-slate-800 to-slate-900 border-b border-slate-700">

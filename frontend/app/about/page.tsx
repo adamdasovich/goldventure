@@ -1,73 +1,77 @@
-import { Metadata } from 'next';
-import Link from 'next/link';
-import { fetchPlatformStats } from '@/lib/platformStats';
-import SiteNav from "@/components/SiteNav";
+import { Metadata } from "next";
+import Link from "next/link";
+import { fetchPlatformStats } from "@/lib/platformStats";
+import SiteHeader from "@/components/SiteHeader";
 
 export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
-  title: 'About Us',
-  description: 'Learn about Junior Mining Intelligence, the AI-powered platform providing 390+ junior mining companies, 17,000+ news releases and 3,200+ NI 43-101 documents, with AI research, purpose-built investor tools and live financing rounds.',
+  title: "About Us",
+  description:
+    "Learn about Junior Mining Intelligence, the AI-powered platform providing 390+ junior mining companies, 17,000+ news releases and 3,200+ NI 43-101 documents, with AI research, purpose-built investor tools and live financing rounds.",
   keywords: [
-    'about junior mining intelligence',
-    'mining data platform',
-    'junior mining research',
-    'AI mining analysis',
-    'NI 43-101 reports',
-    'mining investment research',
-    'TSXV mining companies',
+    "about junior mining intelligence",
+    "mining data platform",
+    "junior mining research",
+    "AI mining analysis",
+    "NI 43-101 reports",
+    "mining investment research",
+    "TSXV mining companies",
   ],
   openGraph: {
-    title: 'About Us - Junior Mining Intelligence Platform',
-    description: 'AI-powered platform providing 390+ junior mining companies, 17,000+ news releases and 3,200+ NI 43-101 documents, with AI research, purpose-built investor tools and live financing rounds.',
-    url: 'https://juniorminingintelligence.com/about',
-    type: 'website',
+    title: "About Us - Junior Mining Intelligence Platform",
+    description:
+      "AI-powered platform providing 390+ junior mining companies, 17,000+ news releases and 3,200+ NI 43-101 documents, with AI research, purpose-built investor tools and live financing rounds.",
+    url: "https://juniorminingintelligence.com/about",
+    type: "website",
     images: [
       {
-        url: '/og-image.png',
+        url: "/og-image.png",
         width: 1200,
         height: 630,
-        alt: 'Junior Mining Intelligence Platform',
+        alt: "Junior Mining Intelligence Platform",
       },
     ],
   },
   twitter: {
-    card: 'summary_large_image',
-    title: 'About Us - Junior Mining Intelligence Platform',
-    description: 'A research platform covering 390+ junior mining companies, with AI analysis, purpose-built investor tools and live financing rounds.',
-    images: ['/og-image.png'],
+    card: "summary_large_image",
+    title: "About Us - Junior Mining Intelligence Platform",
+    description:
+      "A research platform covering 390+ junior mining companies, with AI analysis, purpose-built investor tools and live financing rounds.",
+    images: ["/og-image.png"],
   },
   alternates: {
-    canonical: 'https://juniorminingintelligence.com/about',
+    canonical: "https://juniorminingintelligence.com/about",
   },
 };
 
 // AboutPage structured data
 const aboutPageSchema = {
-  '@context': 'https://schema.org',
-  '@type': 'AboutPage',
-  '@id': 'https://juniorminingintelligence.com/about',
-  url: 'https://juniorminingintelligence.com/about',
-  name: 'About Junior Mining Intelligence',
-  description: 'Learn about Junior Mining Intelligence, a research platform covering 390+ junior mining companies with AI analysis, purpose-built investor tools and live financing rounds.',
+  "@context": "https://schema.org",
+  "@type": "AboutPage",
+  "@id": "https://juniorminingintelligence.com/about",
+  url: "https://juniorminingintelligence.com/about",
+  name: "About Junior Mining Intelligence",
+  description:
+    "Learn about Junior Mining Intelligence, a research platform covering 390+ junior mining companies with AI analysis, purpose-built investor tools and live financing rounds.",
   mainEntity: {
-    '@type': 'Organization',
-    '@id': 'https://juniorminingintelligence.com/#organization',
-    name: 'Junior Mining Intelligence',
+    "@type": "Organization",
+    "@id": "https://juniorminingintelligence.com/#organization",
+    name: "Junior Mining Intelligence",
   },
   breadcrumb: {
-    '@type': 'BreadcrumbList',
+    "@type": "BreadcrumbList",
     itemListElement: [
       {
-        '@type': 'ListItem',
+        "@type": "ListItem",
         position: 1,
-        name: 'Home',
-        item: 'https://juniorminingintelligence.com',
+        name: "Home",
+        item: "https://juniorminingintelligence.com",
       },
       {
-        '@type': 'ListItem',
+        "@type": "ListItem",
         position: 2,
-        name: 'About',
-        item: 'https://juniorminingintelligence.com/about',
+        name: "About",
+        item: "https://juniorminingintelligence.com/about",
       },
     ],
   },
@@ -78,7 +82,7 @@ export default async function AboutPage() {
   const stats = await fetchPlatformStats();
   return (
     <>
-      <SiteNav />
+      <SiteHeader />
       {/* Structured Data */}
       <script
         type="application/ld+json"
@@ -131,12 +135,16 @@ export default async function AboutPage() {
                 </p>
               </div>
               <div className="bg-gradient-to-br from-amber-500/20 to-amber-600/10 p-8 rounded-lg border border-amber-500/30">
-                <h3 className="text-2xl font-semibold text-amber-400 mb-4">What You Can Do</h3>
+                <h3 className="text-2xl font-semibold text-amber-400 mb-4">
+                  What You Can Do
+                </h3>
                 <ul className="space-y-3 text-slate-300">
                   <li className="flex items-start">
                     <span className="text-amber-500 mr-2">•</span>
                     <span>
-                      <strong className="text-white">Participate in open financings:</strong>{" "}
+                      <strong className="text-white">
+                        Participate in open financings:
+                      </strong>{" "}
                       see every round still accepting subscriptions, with terms,
                       warrants and closing dates — then register the amount you
                       want and watch how far the round has filled.
@@ -145,7 +153,9 @@ export default async function AboutPage() {
                   <li className="flex items-start">
                     <span className="text-amber-500 mr-2">•</span>
                     <span>
-                      <strong className="text-white">Ask the AI anything:</strong>{" "}
+                      <strong className="text-white">
+                        Ask the AI anything:
+                      </strong>{" "}
                       unlimited Claude-powered research across any company in
                       the database, grounded in its own filings and news.
                     </span>
@@ -153,7 +163,9 @@ export default async function AboutPage() {
                   <li className="flex items-start">
                     <span className="text-amber-500 mr-2">•</span>
                     <span>
-                      <strong className="text-white">Run 19 purpose-built tools:</strong>{" "}
+                      <strong className="text-white">
+                        Run 19 purpose-built tools:
+                      </strong>{" "}
                       rank deposits by grade, measure warrant overhang and
                       dilution, scan drill results across the sector, and
                       compare peers on the numbers that matter.
@@ -162,7 +174,9 @@ export default async function AboutPage() {
                   <li className="flex items-start">
                     <span className="text-amber-500 mr-2">•</span>
                     <span>
-                      <strong className="text-white">Get a daily briefing:</strong>{" "}
+                      <strong className="text-white">
+                        Get a daily briefing:
+                      </strong>{" "}
                       build a watchlist and receive what changed on it — price
                       moves with the news behind them, financings, and newly
                       filed technical reports.
@@ -171,7 +185,9 @@ export default async function AboutPage() {
                   <li className="flex items-start">
                     <span className="text-amber-500 mr-2">•</span>
                     <span>
-                      <strong className="text-white">Read the week in one page:</strong>{" "}
+                      <strong className="text-white">
+                        Read the week in one page:
+                      </strong>{" "}
                       a Friday sector report covering top movers with their
                       catalysts, financings closed, and new NI 43-101 filings.
                     </span>
@@ -179,7 +195,9 @@ export default async function AboutPage() {
                   <li className="flex items-start">
                     <span className="text-amber-500 mr-2">•</span>
                     <span>
-                      <strong className="text-white">Take the data with you:</strong>{" "}
+                      <strong className="text-white">
+                        Take the data with you:
+                      </strong>{" "}
                       export the full company database as CSV, and discuss any
                       company on its own live board.
                     </span>
@@ -200,7 +218,9 @@ export default async function AboutPage() {
               {/* Precious Metals */}
               <div className="bg-slate-800 p-8 rounded-lg border border-slate-700 hover:border-amber-500/50 transition-all">
                 <div className="text-4xl mb-4">🥇</div>
-                <h3 className="text-2xl font-semibold text-amber-400 mb-4">Precious Metals</h3>
+                <h3 className="text-2xl font-semibold text-amber-400 mb-4">
+                  Precious Metals
+                </h3>
                 <ul className="space-y-2 text-slate-300">
                   <li>• Gold exploration companies</li>
                   <li>• Silver mining projects</li>
@@ -212,7 +232,9 @@ export default async function AboutPage() {
               {/* Battery Metals */}
               <div className="bg-slate-800 p-8 rounded-lg border border-slate-700 hover:border-amber-500/50 transition-all">
                 <div className="text-4xl mb-4">🔋</div>
-                <h3 className="text-2xl font-semibold text-amber-400 mb-4">Battery Metals</h3>
+                <h3 className="text-2xl font-semibold text-amber-400 mb-4">
+                  Battery Metals
+                </h3>
                 <ul className="space-y-2 text-slate-300">
                   <li>• Lithium exploration</li>
                   <li>• Nickel projects</li>
@@ -224,7 +246,9 @@ export default async function AboutPage() {
               {/* Critical Minerals */}
               <div className="bg-slate-800 p-8 rounded-lg border border-slate-700 hover:border-amber-500/50 transition-all">
                 <div className="text-4xl mb-4">⚡</div>
-                <h3 className="text-2xl font-semibold text-amber-400 mb-4">Critical Minerals</h3>
+                <h3 className="text-2xl font-semibold text-amber-400 mb-4">
+                  Critical Minerals
+                </h3>
                 <ul className="space-y-2 text-slate-300">
                   <li>• Copper exploration</li>
                   <li>• Rare earth elements</li>
@@ -245,56 +269,76 @@ export default async function AboutPage() {
             <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">📊</div>
-                <h3 className="text-lg font-semibold text-white mb-2">Company Profiles</h3>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  Company Profiles
+                </h3>
                 <p className="text-sm text-slate-400">
-                  Detailed profiles with management, projects, financials, and historical data
+                  Detailed profiles with management, projects, financials, and
+                  historical data
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">📄</div>
-                <h3 className="text-lg font-semibold text-white mb-2">NI 43-101 Database</h3>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  NI 43-101 Database
+                </h3>
                 <p className="text-sm text-slate-400">
                   Access technical reports and mineral resource estimates
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">💰</div>
-                <h3 className="text-lg font-semibold text-white mb-2">Financing Tracker</h3>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  Financing Tracker
+                </h3>
                 <p className="text-sm text-slate-400">
-                  Monitor private placements, debt financings, and capital raises
+                  Monitor private placements, debt financings, and capital
+                  raises
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">🤖</div>
-                <h3 className="text-lg font-semibold text-white mb-2">AI-Powered Chat</h3>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  AI-Powered Chat
+                </h3>
                 <p className="text-sm text-slate-400">
-                  Ask questions and get instant insights about companies and projects
+                  Ask questions and get instant insights about companies and
+                  projects
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">📈</div>
-                <h3 className="text-lg font-semibold text-white mb-2">Resource Estimates</h3>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  Resource Estimates
+                </h3>
                 <p className="text-sm text-slate-400">
                   Measured, indicated, and inferred resource data
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">📰</div>
-                <h3 className="text-lg font-semibold text-white mb-2">News Aggregation</h3>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  News Aggregation
+                </h3>
                 <p className="text-sm text-slate-400">
                   Real-time news releases and press announcements
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">🗺️</div>
-                <h3 className="text-lg font-semibold text-white mb-2">Property Database</h3>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  Property Database
+                </h3>
                 <p className="text-sm text-slate-400">
-                  Explore mining properties with location data and project details
+                  Explore mining properties with location data and project
+                  details
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">📚</div>
-                <h3 className="text-lg font-semibold text-white mb-2">Mining Glossary</h3>
+                <h3 className="text-lg font-semibold text-white mb-2">
+                  Mining Glossary
+                </h3>
                 <p className="text-sm text-slate-400">
                   Comprehensive glossary of 60+ mining industry terms
                 </p>
@@ -312,10 +356,13 @@ export default async function AboutPage() {
             <div className="bg-gradient-to-br from-slate-800 to-slate-900 p-8 rounded-lg border border-slate-700">
               <div className="grid md:grid-cols-2 gap-8">
                 <div>
-                  <h3 className="text-xl font-semibold text-amber-400 mb-4">AI & Machine Learning</h3>
+                  <h3 className="text-xl font-semibold text-amber-400 mb-4">
+                    AI & Machine Learning
+                  </h3>
                   <p className="text-slate-300 mb-4">
-                    Our platform leverages cutting-edge AI to analyze thousands of documents, extract key data points,
-                    and provide intelligent insights on junior mining companies.
+                    Our platform leverages cutting-edge AI to analyze thousands
+                    of documents, extract key data points, and provide
+                    intelligent insights on junior mining companies.
                   </p>
                   <ul className="space-y-2 text-slate-400 text-sm">
                     <li>• Natural language processing for document analysis</li>
@@ -324,10 +371,13 @@ export default async function AboutPage() {
                   </ul>
                 </div>
                 <div>
-                  <h3 className="text-xl font-semibold text-amber-400 mb-4">Real-Time Data Pipeline</h3>
+                  <h3 className="text-xl font-semibold text-amber-400 mb-4">
+                    Real-Time Data Pipeline
+                  </h3>
                   <p className="text-slate-300 mb-4">
-                    Automated data collection and processing ensures you have access to the most current information
-                    on junior mining companies and their exploration activities.
+                    Automated data collection and processing ensures you have
+                    access to the most current information on junior mining
+                    companies and their exploration activities.
                   </p>
                   <ul className="space-y-2 text-slate-400 text-sm">
                     <li>• Daily news release monitoring</li>
@@ -350,15 +400,20 @@ export default async function AboutPage() {
               <div className="flex items-start gap-4">
                 <div className="text-5xl">📋</div>
                 <div>
-                  <h3 className="text-2xl font-semibold text-amber-400 mb-4">NI 43-101 Compliance</h3>
+                  <h3 className="text-2xl font-semibold text-amber-400 mb-4">
+                    NI 43-101 Compliance
+                  </h3>
                   <p className="text-slate-300 mb-4">
-                    National Instrument 43-101 is the Canadian standard for disclosure of scientific and technical
-                    information about mineral projects. All resource estimates and technical reports in our database
-                    adhere to these rigorous standards.
+                    National Instrument 43-101 is the Canadian standard for
+                    disclosure of scientific and technical information about
+                    mineral projects. All resource estimates and technical
+                    reports in our database adhere to these rigorous standards.
                   </p>
                   <p className="text-slate-400 text-sm">
-                    NI 43-101 requires that all public disclosures of mineral resources and reserves be prepared
-                    or supervised by a Qualified Person and follow strict reporting standards for transparency and accuracy.
+                    NI 43-101 requires that all public disclosures of mineral
+                    resources and reserves be prepared or supervised by a
+                    Qualified Person and follow strict reporting standards for
+                    transparency and accuracy.
                   </p>
                 </div>
               </div>
@@ -373,7 +428,9 @@ export default async function AboutPage() {
               Start Exploring Junior Mining Companies
             </h2>
             <p className="text-xl text-slate-300 mb-8">
-              390+ junior miners across gold, silver, lithium, copper and critical minerals — with the tools to research them and the financings to act on
+              390+ junior miners across gold, silver, lithium, copper and
+              critical minerals — with the tools to research them and the
+              financings to act on
             </p>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
               <Link
@@ -381,8 +438,18 @@ export default async function AboutPage() {
                 className="inline-flex items-center justify-center px-8 py-4 bg-gradient-to-r from-amber-500 to-amber-600 text-slate-900 font-semibold rounded-lg hover:from-amber-600 hover:to-amber-700 transition-all shadow-lg hover:shadow-amber-500/50"
               >
                 Browse Companies
-                <svg className="w-5 h-5 ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                <svg
+                  className="w-5 h-5 ml-2"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M9 5l7 7-7 7"
+                  />
                 </svg>
               </Link>
               <Link
@@ -398,9 +465,12 @@ export default async function AboutPage() {
         {/* Contact Section */}
         <section className="py-12 px-4 bg-slate-800/50 border-t border-slate-700">
           <div className="max-w-4xl mx-auto text-center">
-            <h3 className="text-2xl font-semibold text-white mb-4">Questions or Feedback?</h3>
+            <h3 className="text-2xl font-semibold text-white mb-4">
+              Questions or Feedback?
+            </h3>
             <p className="text-slate-300 mb-6">
-              We're constantly improving our platform. Contact us with questions, suggestions, or partnership inquiries.
+              We're constantly improving our platform. Contact us with
+              questions, suggestions, or partnership inquiries.
             </p>
             <a
               href="mailto:info@juniorminingintelligence.com"

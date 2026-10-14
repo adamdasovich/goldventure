@@ -99,7 +99,7 @@ export function StoreHeader() {
         {/* Mobile Navigation */}
         <nav className="md:hidden flex items-center gap-2 pb-3 overflow-x-auto">
           <span className="contents sm:hidden">
-            <AskAssistantButton variant="chip" />
+            <AskAssistantButton />
           </span>
           {storeNavItems.map((item) => {
             const isActive = pathname === item.href ||

@@ -8,7 +8,7 @@ import {
   getGlossaryCategory,
   termAnchor,
 } from "@/lib/glossaryCategories";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import { hasTermPage } from "@/lib/glossaryTermExtras";
 
 const BASE = "https://juniorminingintelligence.com";
@@ -120,7 +120,7 @@ export default async function GlossaryCategoryPage({ params }: Props) {
 
   return (
     <div className="min-h-screen bg-slate-900">
-      <SiteNav />
+      <SiteHeader active="/glossary" />
 
       <script
         type="application/ld+json"

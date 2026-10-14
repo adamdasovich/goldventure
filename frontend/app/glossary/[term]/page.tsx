@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import {
   GLOSSARY_CATEGORIES,
   fetchGlossaryTerms,
@@ -178,7 +178,7 @@ export default async function GlossaryTermPage({ params }: Props) {
 
   return (
     <div className="min-h-screen bg-slate-900">
-      <SiteNav />
+      <SiteHeader active="/glossary" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

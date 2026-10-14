@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -214,7 +214,7 @@ const howToSchema = {
 export default function HowToReadNI43101Guide() {
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}

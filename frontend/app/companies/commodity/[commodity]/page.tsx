@@ -11,7 +11,7 @@ import {
   fetchFacetCompanies,
   getFacet,
 } from "@/lib/commodityFacets";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -80,9 +80,7 @@ export default async function CommodityFacetPage({ params }: Props) {
   const canonical = `${BASE}/companies/commodity/${facet.slug}`;
 
   // Other facets to cross-link (internal linking spreads authority).
-  const otherFacets = ALL_FACETS.filter(
-    (f) => f.slug !== facet.slug,
-  );
+  const otherFacets = ALL_FACETS.filter((f) => f.slug !== facet.slug);
 
   const collectionJsonLd = {
     "@context": "https://schema.org",
@@ -120,7 +118,7 @@ export default async function CommodityFacetPage({ params }: Props) {
 
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/companies" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd) }}

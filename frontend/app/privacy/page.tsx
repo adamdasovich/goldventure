@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 
 const CANONICAL = "https://juniorminingintelligence.com/privacy";
 const EFFECTIVE = "September 13, 2026";
@@ -40,7 +40,7 @@ function H2({ id, children }: { id: string; children: React.ReactNode }) {
 export default function PrivacyPolicyPage() {
   return (
     <div className="min-h-screen bg-slate-900">
-      <SiteNav />
+      <SiteHeader />
       <main className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <nav className="text-sm mb-6">
           <Link href="/" className="text-slate-400 hover:text-gold-400">
@@ -88,25 +88,25 @@ export default function PrivacyPolicyPage() {
             <strong className="text-slate-100">
               If you use the AI research tools.
             </strong>{" "}
-            The questions you type into Ask Socrates are sent to an AI
-            provider to generate an answer (see Who we share with). We keep a
-            record of your usage volume to apply plan limits. Signed-in
-            conversations are saved to your account as dialogues so you can
-            reopen them; you can delete any dialogue at any time. The text of
-            a question (never the answer, never your identity) may appear in
-            the Agora, the list of recent questions on the Ask Socrates page,
-            unless you keep that dialogue out of it from its menu. Our editor
-            may also publish a dialogue as a public answer page; a published
-            page shows the questions and Socrates&apos;s answers but never
-            who asked, and deleting the dialogue takes the page down.
+            The questions you type into Ask Socrates are sent to an AI provider
+            to generate an answer (see Who we share with). We keep a record of
+            your usage volume to apply plan limits. Signed-in conversations are
+            saved to your account as dialogues so you can reopen them; you can
+            delete any dialogue at any time. The text of a question (never the
+            answer, never your identity) may appear in the Agora, the list of
+            recent questions on the Ask Socrates page, unless you keep that
+            dialogue out of it from its menu. Our editor may also publish a
+            dialogue as a public answer page; a published page shows the
+            questions and Socrates&apos;s answers but never who asked, and
+            deleting the dialogue takes the page down.
           </p>
           <p>
             <strong className="text-slate-100">
               If you use &quot;Message the Editor&quot;.
             </strong>{" "}
-            Questions sent through the Message the Editor widget go to a person, our
-            editor, not to an AI. They are tied to your account and kept as a
-            conversation thread so the editor can reply and you can read the
+            Questions sent through the Message the Editor widget go to a person,
+            our editor, not to an AI. They are tied to your account and kept as
+            a conversation thread so the editor can reply and you can read the
             exchange later. They are not shared with any third party.
           </p>
           <p>

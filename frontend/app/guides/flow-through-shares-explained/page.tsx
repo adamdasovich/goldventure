@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -157,7 +157,7 @@ const faqSchema = {
 export default function FlowThroughSharesExplainedGuide() {
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
@@ -1262,9 +1262,11 @@ export default function FlowThroughSharesExplainedGuide() {
                   <Link
                     href="/guides/how-to-evaluate-junior-mining-stocks"
                     className="text-gold-400 hover:underline"
-                  >How to Evaluate a Junior Mining Stock: a 10-point checklist</Link>
+                  >
+                    How to Evaluate a Junior Mining Stock: a 10-point checklist
+                  </Link>
                 </li>
-              <li>
+                <li>
                   <Link
                     href="/guides/how-junior-mining-companies-raise-money"
                     className="text-gold-400 hover:underline"

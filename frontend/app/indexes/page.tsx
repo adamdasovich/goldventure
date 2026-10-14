@@ -1,4 +1,4 @@
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import { fetchJsonOr404 } from "@/lib/apiFetch";
 import IndexesClient from "./IndexesClient";
 import type { IndexHistory, IndexSummary } from "@/lib/indexes";
@@ -30,7 +30,7 @@ export default async function IndexesPage() {
   ]);
   return (
     <div className="min-h-screen">
-      <SiteNav />
+      <SiteHeader active="/indexes" />
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <header className="mb-6">
           <p className="font-mono text-[11px] uppercase tracking-widest text-gold-500">

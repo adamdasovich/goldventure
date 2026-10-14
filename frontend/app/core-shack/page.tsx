@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import CoreShackCard from "@/components/core-shack/CoreShackCard";
 import {
   fmtDate,
@@ -58,7 +58,7 @@ export default async function CoreShackPage() {
 
   return (
     <div className="min-h-screen">
-      <SiteNav />
+      <SiteHeader />
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
         <header className="mb-6">
           <p className="font-mono text-[11px] uppercase tracking-widest text-gold-500">

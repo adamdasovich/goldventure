@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 
 const CANONICAL = "https://juniorminingintelligence.com/reports/weekly";
 const API_BASE_URL =
@@ -68,7 +68,7 @@ export default async function WeeklyReportsArchivePage() {
 
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/reports/weekly" />
       {/* The site body is slate-900; these pages are light documents, so
           they carry their own surface. */}
       <div className="min-h-screen bg-slate-50">

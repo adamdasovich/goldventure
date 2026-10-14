@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -208,7 +208,7 @@ const howToSchema = {
 export default function DrillResultsGuide() {
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}

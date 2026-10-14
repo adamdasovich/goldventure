@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
-import { RelatedResources, COMPANY_DATABASE, OPEN_FINANCINGS } from "@/components/guides/RelatedResources";
+import SiteHeader from "@/components/SiteHeader";
+import {
+  RelatedResources,
+  COMPANY_DATABASE,
+  OPEN_FINANCINGS,
+} from "@/components/guides/RelatedResources";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/inferred-vs-indicated-vs-measured-resources";
@@ -142,7 +146,7 @@ const faqSchema = {
 export default function InferredIndicatedMeasuredGuide() {
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
@@ -782,9 +786,10 @@ Measured Resource ──── (economic study) ────► Proven Reserve`}
                 </li>
               </ul>
             </section>
-          
+
             <RelatedResources
-              slugs={["ni43-101-analyzer","resource-growth","grade-ranker"]} extra={[COMPANY_DATABASE, OPEN_FINANCINGS]}
+              slugs={["ni43-101-analyzer", "resource-growth", "grade-ranker"]}
+              extra={[COMPANY_DATABASE, OPEN_FINANCINGS]}
               intro="Resource categories matter most when you watch them move between reports. These track that for you:"
             />
           </article>

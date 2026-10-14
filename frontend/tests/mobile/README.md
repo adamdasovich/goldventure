@@ -37,12 +37,12 @@ not decorative here, it is where a tall modal fails first.
 
 ## What each file guards
 
-| File                    | Guards                                                                                                                                                                            |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `overflow.spec.ts`      | No element escapes the viewport on 25 public routes. Also re-checks five routes with the `overflow-x: clip` guard lifted.                                                         |
-| `navigation.spec.ts`    | The mobile trigger exists, is 44px, opens the full destination list, locks the page behind it, and closes cleanly. Covers both `SiteHeader` and the JS-free `SiteNav` chip strip. |
-| `modals.spec.ts`        | Login and register fit the viewport, cap to it, scroll internally, and can be reached top and bottom. Read-only — never submits.                                                  |
-| `touch-targets.spec.ts` | 44px floor for controls that bypass `ui/Button`, and a 16px floor on form controls so iOS Safari does not auto-zoom.                                                              |
+| File                    | Guards                                                                                                                                                                                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `overflow.spec.ts`      | No element escapes the viewport on 25 public routes. Also re-checks five routes with the `overflow-x: clip` guard lifted.                                                                                   |
+| `navigation.spec.ts`    | The mobile trigger exists, is 44px, opens the full destination list, locks the page behind it, and closes cleanly. Covers `SiteHeader` on the app pages and on the server-rendered guide and report routes. |
+| `modals.spec.ts`        | Login and register fit the viewport, cap to it, scroll internally, and can be reached top and bottom. Read-only — never submits.                                                                            |
+| `touch-targets.spec.ts` | 44px floor for controls that bypass `ui/Button`, and a 16px floor on form controls so iOS Safari does not auto-zoom.                                                                                        |
 
 ## Two traps worth knowing
 

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ApiUnavailable, fetchJsonOr404 } from "@/lib/apiFetch";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import IndexChart from "@/components/indexes/IndexChart";
 import Composition from "@/components/indexes/Composition";
 import { exchangeLabel } from "@/lib/companySeo";
@@ -102,7 +102,7 @@ export default async function IndexDetailPage({ params }: Params) {
 
   return (
     <div className="min-h-screen">
-      <SiteNav />
+      <SiteHeader active="/indexes" />
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <p className="mb-2 text-sm">
           <Link href="/indexes" className="text-slate-400 hover:text-white">
@@ -175,11 +175,13 @@ export default async function IndexDetailPage({ params }: Params) {
 
         {composition && composition.members > 0 && (
           <section className="mt-10">
-            <h2 className="mb-1 text-2xl font-bold text-gold-400">Composition</h2>
+            <h2 className="mb-1 text-2xl font-bold text-gold-400">
+              Composition
+            </h2>
             <p className="mb-4 text-sm text-slate-400">
-              Weight by commodity, exchange and size as of {composition.as_of}, and how
-              concentrated the basket is. Effective holdings is the number of equal-sized
-              positions that would be as diversified.
+              Weight by commodity, exchange and size as of {composition.as_of},
+              and how concentrated the basket is. Effective holdings is the
+              number of equal-sized positions that would be as diversified.
             </p>
             <Composition data={composition} isMaster={!idx.commodity} />
           </section>

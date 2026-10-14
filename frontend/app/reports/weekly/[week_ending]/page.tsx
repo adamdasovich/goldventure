@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { fetchJsonOr404 } from "@/lib/apiFetch";
 
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import WeeklyReport, {
   type WeeklyData,
 } from "@/components/reports/WeeklyReport";
@@ -96,7 +96,7 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
 
   return (
     <>
-      <SiteNav />
+      <SiteHeader active="/reports/weekly" />
       {/* The site body is slate-900; the report is a light document, so it
           carries its own surface. */}
       <div className="min-h-screen bg-slate-50 text-slate-800">

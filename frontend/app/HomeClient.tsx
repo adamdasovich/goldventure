@@ -42,24 +42,24 @@ export default function HomeClient({
   /* "Media" is this page's own section, so the nav item scrolls to it rather
      than routing. The hash href is the no-JS fallback and what the mobile
      panel's close leaves in the URL bar. */
-  const navLinks = [
-    ...PRIMARY_NAV,
-    {
-      href: "#news-section",
-      label: "Media",
-      onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
-        e.preventDefault();
-        // After the mobile panel closes: its body overflow lock lifts on the
-        // next render, and a scroll issued under the lock is dropped.
-        requestAnimationFrame(() => {
-          newsSectionRef.current?.scrollIntoView({
-            behavior: "smooth",
-            block: "start",
-          });
-        });
-      },
-    },
-  ];
+  const navLinks = PRIMARY_NAV.map((link) =>
+    link.label === "Media"
+      ? {
+          ...link,
+          onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
+            e.preventDefault();
+            // After the mobile panel closes: its body overflow lock lifts on
+            // the next render, and a scroll issued under the lock is dropped.
+            requestAnimationFrame(() => {
+              newsSectionRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              });
+            });
+          },
+        }
+      : link,
+  );
 
   return (
     <div className="min-h-screen">

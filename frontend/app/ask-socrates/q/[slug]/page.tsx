@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import SocratesMarkdown from "@/components/socrates/SocratesMarkdown";
 import EvidencePanel from "@/components/socrates/EvidencePanel";
 import { CITES_NOT_RECOMMENDS, receiptLine } from "@/lib/socrates";
@@ -134,7 +134,7 @@ export default async function PublicAnswerPage({
 
   return (
     <div className="min-h-screen">
-      <SiteNav />
+      <SiteHeader />
       {qaJsonLd && (
         <script
           type="application/ld+json"

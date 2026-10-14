@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
@@ -65,7 +65,7 @@ export default function ResetPasswordClient() {
 
   return (
     <div className="min-h-screen bg-slate-900">
-      <SiteNav />
+      <SiteHeader />
       <main className="max-w-md mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <nav className="text-sm mb-6">
           <Link href="/" className="text-slate-400 hover:text-gold-400">

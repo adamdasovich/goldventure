@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import { fetchJsonOr404 } from "@/lib/apiFetch";
 import type { IndexList, ReviewDate } from "@/lib/indexes";
 
@@ -43,7 +43,7 @@ export default async function IndexMethodologyPage() {
   const reviews = await loadReviews();
   return (
     <div className="min-h-screen">
-      <SiteNav />
+      <SiteHeader active="/indexes" />
       <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
         <p className="mb-2 text-sm">
           <Link href="/indexes" className="text-slate-400 hover:text-white">

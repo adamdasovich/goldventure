@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
 import { companyStaticParams } from "@/lib/companyStaticParams";
 import { tickerLine } from "@/lib/companySeo";
@@ -284,7 +284,9 @@ export default async function CompanyNewsPage({ params }: Props) {
   // The alternative was an hour of "No press releases are on file", cached
   // and indexable.
   if (!archive)
-    throw new Error(`company ${numericId}: news archive unavailable after retry`);
+    throw new Error(
+      `company ${numericId}: news archive unavailable after retry`,
+    );
 
   const releases = archive?.releases ?? [];
   const count = archive?.count ?? 0;
@@ -333,7 +335,7 @@ export default async function CompanyNewsPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
-      <SiteNav />
+      <SiteHeader active="/companies" />
 
       <div className="min-h-screen bg-slate-900">
         <div className="bg-gradient-to-b from-slate-800 to-slate-900 border-b border-slate-700">

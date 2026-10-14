@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import SiteNav from "@/components/SiteNav";
+import SiteHeader from "@/components/SiteHeader";
 
 export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
@@ -149,7 +149,7 @@ const guides = [
 export default function GuidesPage() {
   return (
     <div className="min-h-screen bg-slate-900">
-      <SiteNav />
+      <SiteHeader active="/guides" />
       {/* Header */}
       <header className="bg-slate-800/50 border-b border-slate-700">
         <div className="max-w-7xl mx-auto px-4 py-6">
