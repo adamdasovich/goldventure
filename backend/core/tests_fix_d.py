@@ -155,7 +155,7 @@ class LegacyClientGateTests(TestCase):
         for attr in ("mining_server", "financial_server", "alpha_vantage_server",
                      "document_processor", "document_search", "news_release_server",
                      "news_content_processor", "ni43101_reports_server",
-                     "insiders_server", "insights_server"):
+                     "insiders_server", "insights_server", "people_server"):
             setattr(client, attr, server)
         client.server_map = {
             "document_": server,

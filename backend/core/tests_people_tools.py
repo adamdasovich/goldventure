@@ -210,3 +210,18 @@ class RegistryTests(TestCase):
         self.assertIn("people_search_person", [t["name"] for t in reg.get_chat_tools()])
         hits = reg.search_tools("who is this person a director of")
         self.assertIn("people_search_person", str(hits))
+
+    def test_every_registered_tool_has_a_server_in_both_clients(self):
+        """The registry knew people_search_person before the chat client did:
+        the first live question got 'server unavailable' (2026-10-14).
+        Every registered tool must resolve to a server that answers to it."""
+        from claude_integration.client_optimized import OptimizedClaudeClient
+        from claude_integration.client import ClaudeClient
+        reg = get_registry()
+        opt = OptimizedClaudeClient()
+        for name in reg._tool_metadata:
+            server = opt._get_server(ToolRegistry.server_for(name))
+            self.assertIsNotNone(server, name)
+            self.assertIn(name, [t["name"] for t in server.get_tool_definitions()], name)
+        legacy = ClaudeClient()
+        self.assertIn("people_search_person", [t["name"] for t in legacy._get_all_tools()])

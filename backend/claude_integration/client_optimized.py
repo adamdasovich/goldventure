@@ -156,6 +156,9 @@ class OptimizedClaudeClient:
             elif server_type == "insiders":
                 from mcp_servers.insiders_tools import InsidersToolsServer
                 self._servers[server_type] = InsidersToolsServer(self.company_id, self.user)
+            elif server_type == "people":
+                from mcp_servers.people_tools import PeopleToolsServer
+                self._servers[server_type] = PeopleToolsServer(self.company_id, self.user)
             elif server_type == "indexes":
                 from mcp_servers.indexes_tools import IndexesToolsServer
                 self._servers[server_type] = IndexesToolsServer(self.company_id, self.user)

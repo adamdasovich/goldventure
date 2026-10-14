@@ -17,6 +17,7 @@ from mcp_servers.news_content_processor import NewsContentProcessor
 from mcp_servers.ni43101_reports import NI43101ReportsServer
 from mcp_servers.insights_tools import InsightsToolsServer
 from mcp_servers.insiders_tools import InsidersToolsServer
+from mcp_servers.people_tools import PeopleToolsServer
 from mcp_servers.tool_registry import get_registry
 
 # The assistant's model. Sonnet 5 from 2026-09-15 (was claude-sonnet-4-6):
@@ -57,11 +58,13 @@ class ClaudeClient:
         self.ni43101_reports_server = NI43101ReportsServer(company_id, user)
         self.insights_server = InsightsToolsServer(company_id, user)
         self.insiders_server = InsidersToolsServer(company_id, user)
+        self.people_server = PeopleToolsServer(company_id, user)
 
         # Map tool name prefixes to servers
         self.server_map = {
             'reports_': self.ni43101_reports_server,
             'insiders_': self.insiders_server,
+            'people_': self.people_server,
             'insights_': self.insights_server,
             'mining_': self.mining_server,
             'financial_': self.financial_server,
@@ -91,6 +94,7 @@ class ClaudeClient:
         tools.extend(self.news_content_processor.get_tool_definitions())
         tools.extend(self.ni43101_reports_server.get_tool_definitions())
         tools.extend(self.insiders_server.get_tool_definitions())
+        tools.extend(self.people_server.get_tool_definitions())
         tools.extend(self.insights_server.get_tool_definitions())
         # Same gate as the optimized client: only tools the chat registry
         # registers. This list used to be every server's full set, so any
