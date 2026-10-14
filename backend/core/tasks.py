@@ -1020,9 +1020,12 @@ def fetch_stock_prices_task(self):
         result = fetch_and_save_stock_prices()
         if result.get('locked'):
             # The fetch that holds the lock calculates the indexes when it
-            # finishes; a second calculation here would run on its half.
-            logger.warning('Stock price fetch skipped: another fetch is running')
-            return result
+            # finishes; a second calculation here would run on its half. A
+            # lock a killed fetch left behind (SIGKILL at the time limit, a
+            # worker restart mid-batch) expires in 15 min, so retry rather
+            # than give the day up: this is the acks-late redelivery path.
+            logger.warning('Stock price fetch skipped: another fetch is running; retrying in 5 min')
+            raise self.retry(countdown=300)
 
         # A missing quote is only counted as 'skipped' above, which is how
         # 26 public companies sat on frozen prices for up to six months

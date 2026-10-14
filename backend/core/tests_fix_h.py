@@ -154,12 +154,9 @@ class PriceProblemTests(TestCase):
         # Stockwatch DEFUNCT, then an Alpha Vantage quote 10x the stored close
         # that the plausibility check rejects: the kind stays 'defunct'.
         av = {'close': Decimal('0.55'), 'source': 'Alpha Vantage'}
+        # The scraper reads the exchange's date through today_et (2026-10-14).
         for day in (date(2026, 9, 24), date(2026, 9, 25)):
-            class Day(date):
-                @classmethod
-                def today(cls, _day=day):
-                    return _day
-            with mock.patch('mcp_servers.stock_price_scraper.date', Day), \
+            with mock.patch('mcp_servers.stock_price_scraper.today_et', return_value=day), \
                     mock.patch.object(self.scraper, 'fetch_quote_stockwatch', side_effect=defunct), \
                     mock.patch.object(self.scraper, 'fetch_quote_alpha_vantage', return_value=av):
                 self.assertIsNone(self.scraper.fetch_company_price(self.company))

@@ -459,6 +459,53 @@ class DailyChainTests(TestCase):
             out = ic.accept_count(c.id)
         self.assertEqual(out['date'], later.isoformat())
 
+    def test_accept_replays_every_frozen_day(self):
+        ic.set_base(BASE)
+        days = []
+        d = BASE
+        for _ in range(3):
+            d = ic.next_trading_day(d)
+            days.append(d)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in days:
+            for t, p in flat:
+                self.close(t, d, p)
+            self.close('C', d, '1.20')   # 10x on day 1, frozen through day 3
+        levels = [ic.run_day(d)['jmi'] for d in days]
+        self.assertTrue(all(v.level == Decimal('1000') for v in levels))
+        ic.accept_price(self.companies['C'].id)
+        # Recomputing the first frozen day reproduces it: the name at its
+        # held price, the divisor after the close unchanged.
+        v1 = ic.calculate_day(levels[0].index, days[0], force=True)
+        self.assertEqual(v1.level, Decimal('1000'))
+        self.assertEqual(v1.divisor_after, levels[0].divisor_after)
+        self.assertEqual(v1.held_names[0]['name'], 'C Corp')
+        # And the accept's own day absorbs the switch exactly as before.
+        v3 = ic.calculate_day(levels[2].index, days[2], force=True)
+        self.assertEqual(v3.level, Decimal('1000'))
+        self.assertEqual(v3.divisor_after, IndexValue.objects.get(index__code='jmi', date=days[2]).divisor_after)
+        self.assertEqual(ic.verify(v3.index), [])
+
+    def test_accept_count_keeps_a_reference_snapshot(self):
+        from core import tasks_indexes
+        ic.set_base(BASE)
+        ref = date(2026, 3, 13)
+        for d in ic.trading_days(ic.next_trading_day(BASE), ref):
+            for t, p in [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+                self.close(t, d, p)
+            ic.run_day(d)
+        with mock.patch.object(tasks_indexes, '_today', return_value=ref):
+            tasks_indexes.propose_reconstitution_task()
+        a = self.companies['A']
+        self.assertTrue(ShareCountSnapshot.objects.filter(company=a, date=ref, source='reference').exists())
+        a.shares_outstanding = 150_000_000
+        a.save(update_fields=['shares_outstanding'])
+        with mock.patch.object(ic, 'today_et', return_value=date(2026, 3, 17)):
+            out = ic.accept_count(a.id)
+        self.assertEqual(ShareCountSnapshot.objects.get(company=a, date=ref).shares, 50_000_000)
+        self.assertEqual(out['date'], '2026-03-17')
+        self.assertEqual(ShareCountSnapshot.objects.get(company=a, date=date(2026, 3, 17)).source, 'accepted')
+
     def test_universe_rules(self):
         pending = Company.objects.create(name='Pending Corp', status='public', exchange='tsxv',
                                          ticker_symbol='PND', shares_outstanding=10_000_000,

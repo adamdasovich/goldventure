@@ -251,7 +251,7 @@ def login_user(request):
     # single active match is tried.
     user = authenticate(username=username, password=password)
 
-    if user is None and '@' in username:
+    if user is None and isinstance(username, str) and '@' in username:
         matches = list(
             User.objects.filter(email__iexact=username.strip(), is_active=True)[:2]
         )

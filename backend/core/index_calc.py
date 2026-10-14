@@ -917,11 +917,21 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         # to the actual close is what divisor_after absorbs below, exactly
         # as the accept did. Without this a forced recompute (the 6 PM
         # retry) froze the name again and overwrote the adjustment.
+        # Every day of the freeze is replayed, not only the one the accept
+        # adjusted: the spell no longer carries the held price, so the days
+        # from `since` to the accept's day price the name at it from the
+        # event. On the days before the accept's day the basket in force
+        # tomorrow is priced the same way, so divisor_after absorbs the
+        # switch only where the accept did.
         accepted: Dict[int, dict] = {}
-        for e in IndexEvent.objects.filter(index=index, date=day, kind='accept'):
+        for e in IndexEvent.objects.filter(index=index, date__gte=day, kind='accept').order_by('date'):
             d = e.detail or {}
-            if d.get('company_id') is not None and d.get('held_price') is not None:
-                accepted[d['company_id']] = d
+            since = date.fromisoformat(d['since']) if d.get('since') else None
+            if (d.get('company_id') is not None and d.get('held_price') is not None
+                    and since is not None and since <= day and d['company_id'] not in accepted):
+                accepted[d['company_id']] = {**d, 'event_date': e.date.isoformat()}
+        replay_prices = {cid: Decimal(a['held_price']) for cid, a in accepted.items()
+                         if date.fromisoformat(a['event_date']) > day}
         adjustments = {c['company_id']: c for c in apply_split_adjustments(index, rows, day)}
         _absorb_restatements(index, prev, rows, prev_closes, adjustments, day)
         prev.refresh_from_db(fields=['divisor_after'])
@@ -1007,7 +1017,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         missing = {r.company_id for r in tomorrow_rows} - set(closes_next)
         if missing:
             closes_next.update(closes_as_of(missing, day))
-        mv_next = market_value(tomorrow_rows, closes_next)
+        mv_next = market_value(tomorrow_rows, closes_next, prices=replay_prices)
         divisor_after = _q10(divisor * mv_next / mv) if mv_next > 0 else divisor
         if (existing and existing.divisor_after != existing.divisor
                 and Decimal(existing.divisor_after) != divisor_after):
@@ -1122,10 +1132,21 @@ def accept_count(company_id: int, note: str = '') -> Optional[dict]:
     today = today_et()
     master = next(d for d in ensure_definitions() if d.is_master)
     ref = pending_reference_date(master)
-    snap_date = ref if ref is not None and ref <= today else today
-    snap, _ = ShareCountSnapshot.objects.update_or_create(
-        company=company, date=snap_date,
-        defaults={'shares': company.shares_outstanding, 'source': 'accepted'})
+    snap_date = today
+    if ref is not None and ref <= today:
+        # Date it where the apply judges the flag, unless the second-Friday
+        # task already wrote the reference date's count there: that row is
+        # the count on the reference date and the review sizes on it, so an
+        # accept must not replace it with a later count.
+        if not ShareCountSnapshot.objects.filter(company=company, date=ref).exists():
+            snap_date = ref
+    existing = ShareCountSnapshot.objects.filter(company=company, date=snap_date).first()
+    if existing is not None and existing.source == 'reference':
+        snap = existing
+    else:
+        snap, _ = ShareCountSnapshot.objects.update_or_create(
+            company=company, date=snap_date,
+            defaults={'shares': company.shares_outstanding, 'source': 'accepted'})
     bump_index_cache()
     return {'company_id': company_id, 'name': company.name, 'shares': snap.shares, 'date': snap.date.isoformat()}
 

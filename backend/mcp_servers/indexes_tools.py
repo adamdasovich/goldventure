@@ -154,8 +154,16 @@ class IndexesToolsServer(BaseMCPServer):
                'url': f'/indexes/{idx.code}'}
         if company:
             c = self._resolve_company(company)
-            hit = next((m for m in members if c and m['company_id'] == c.id), None)
-            out['lookup'] = {'company': c.name if c else company, 'in_index': hit is not None, 'member': hit}
+            if c is None:
+                from .rag_utils import resolve_company
+                _, candidates = resolve_company(company)
+                names = [getattr(x, 'name', x) for x in candidates]
+                out['lookup'] = {'company': company, 'found': False, 'in_index': None, 'member': None,
+                                 'note': (f'"{company}" matches several companies: {", ".join(names)}'
+                                          if names else f'No company matches "{company}"')}
+            else:
+                hit = next((m for m in members if m['company_id'] == c.id), None)
+                out['lookup'] = {'company': c.name, 'found': True, 'in_index': hit is not None, 'member': hit}
         limit = max(1, min(int(limit or 25), 300))
         out['members'] = members[:limit]
         return out

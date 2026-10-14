@@ -27,7 +27,7 @@ from rest_framework.response import Response
 from ..index_calc import (
     accept_count, accept_price, benchmark, build_candidates, bump_index_cache, cache_version,
     composition, constituents_on, ensure_definitions, incumbents_by_index, index_summary,
-    next_reviews, propose, screen, today_et,
+    next_reviews, pending_reference_date, propose, screen, today_et,
 )
 from ..models import IndexConstituent
 from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project
@@ -259,10 +259,11 @@ def admin_index_review(request):
     # screen plus five basket solutions).
     proposal = {}
     proposal_source = 'stored'
+    pending_ref = pending_reference_date(defs[0])
     for d in defs:
-        ev = IndexEvent.objects.filter(index=d, kind='proposal').order_by('-date', '-id').first()
-        applied = IndexEvent.objects.filter(index=d, kind='reconstitution').order_by('-date', '-id').first()
-        if ev and (applied is None or applied.date < ev.date):
+        ev = (IndexEvent.objects.filter(index=d, kind='proposal', date=pending_ref).order_by('-id').first()
+              if pending_ref else None)
+        if ev:
             det = ev.detail or {}
             proposal[d.code] = {'name': d.name, 'reference_date': ev.date.isoformat(),
                                 'effective_date': det.get('effective_date'), 'members': det.get('members'),
@@ -275,10 +276,14 @@ def admin_index_review(request):
     # is computed once per data version and day; every admin action and
     # index run bumps the version, so a reload after one is fresh and a
     # reload for its own sake is free.
+    # An explicit recompute always rebuilds: the edits an admin makes to
+    # clear a flag (a share count, a project, is_active in the Django admin)
+    # do not bump the version.
     key = f'indexes:{cache_version()}:admin-screen:{today.isoformat()}:{int(need_live)}'
-    screen_data = cache.get(key)
+    screen_data = None if recompute else cache.get(key)
     if screen_data is None:
-        cands = build_candidates(today, incumbents_by_index(today, defs).get(defs[0].code, set()))
+        inc = incumbents_by_index(today, defs)
+        cands = build_candidates(today, inc.get(defs[0].code, set()))
         for c in cands:
             screen(c, today)
         reasons = {}
@@ -300,7 +305,7 @@ def admin_index_review(request):
         }
         if need_live:
             live = {}
-            for p_code, p in propose(today, incumbents_by_index(today, defs), defs, cands=cands).items():
+            for p_code, p in propose(today, inc, defs, cands=cands).items():
                 live[p_code] = {
                     'name': p.index.name, 'reference_date': today.isoformat(), 'effective_date': None,
                     'members': len(p.members), 'weighting': p.weighting, 'too_small': p.too_small,
