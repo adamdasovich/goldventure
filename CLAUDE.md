@@ -402,7 +402,9 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
 [--apply]` (dry run by default) writes the missing days from Yahoo's
   chart endpoint, never a day already stored, and refuses a series whose
   latest close is outside `PRICE_JUMP_RATIO` of ours. Published levels are
-  not restated. Yahoo is also the daily source for ASX, AIM and US
+  not restated. Yahoo rounds a TSX-V half-cent close to the cent and
+  reports the listing venue's volume only, so a back-filled day is a fair
+  close, not Stockwatch's print. Yahoo is also the daily source for ASX, AIM and US
   listings (`StockPriceScraper.fetch_quote_yahoo`, suffixes in
   `YAHOO_SUFFIXES`); Stockwatch stays first for TSX/TSX-V/CSE. Alpha
   Vantage's key is the 25-calls-a-day tier and is the last resort only.

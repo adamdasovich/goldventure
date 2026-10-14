@@ -19,6 +19,15 @@ constituent on those days. ``index_backfill --reset`` would see the longer
 history and could pick a different universe at past reviews; that is the
 reason to leave it alone.
 
+What Yahoo's bars are not
+-------------------------
+Checked 2026-10-14 against ten stored Stockwatch days for five juniors: on
+the CSE names every close matched; on TSX-V names Yahoo rounds a half-cent
+close to the cent (0.145 -> 0.15) and its volume is the listing venue's
+alone where ours is consolidated across venues (855,800 vs 321,100). So a
+back-filled day is a fair close, not the exact print, and the daily task
+keeps Stockwatch first for Canadian listings.
+
 Safety
 ------
 Yahoo's latest close must be within ``PRICE_JUMP_RATIO`` of our own latest
