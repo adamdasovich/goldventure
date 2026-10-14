@@ -7,14 +7,15 @@
 
 /**
  * Currency prefix for figures quoted in the listing currency: price, market
- * cap and financing amounts. The Canadian exchanges report in C$; anything
- * else is shown as a plain $. Metal prices are USD and never pass through
- * here.
+ * cap and financing amounts. The Canadian exchanges report in C$, the ASX
+ * in A$; anything else is shown as a plain $. Metal prices are USD and
+ * never pass through here.
  */
 export function listingPrefix(exchange?: string | null): string {
-  return ["tsx", "tsxv", "cse"].includes((exchange || "").toLowerCase())
-    ? "C$"
-    : "$";
+  const ex = (exchange || "").toLowerCase();
+  if (["tsx", "tsxv", "cse"].includes(ex)) return "C$";
+  if (ex === "asx") return "A$";
+  return "$";
 }
 
 /** "multi_metal" → "Multi metal". Commodity, stage and category keys are snake_case. */

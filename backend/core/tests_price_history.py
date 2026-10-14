@@ -191,6 +191,15 @@ class FetchCompanyPriceOrderTests(TestCase):
         self.assertEqual(get.call_count, 2)
         self.assertTrue(sleep.called)
 
+    def test_two_timeouts_open_the_breaker(self):
+        import requests
+        with patch.object(self.s.session, 'get', side_effect=requests.Timeout('slow')) as get, \
+                patch('mcp_servers.stock_price_scraper.time.sleep'):
+            self.assertEqual(self.s.fetch_yahoo_bars('DC', 'nyse_american'), [])
+            self.assertEqual(self.s.fetch_yahoo_bars('UEC', 'nyse_american'), [])
+            self.assertEqual(self.s.fetch_yahoo_bars('QGR', 'tsxv'), [])
+        self.assertEqual(get.call_count, 2)
+
     def test_two_429s_open_the_breaker_for_the_rest_of_the_run(self):
         with patch.object(self.s.session, 'get', return_value=FakeResponse({}, 429)) as get, \
                 patch('mcp_servers.stock_price_scraper.time.sleep'):
@@ -209,9 +218,53 @@ class FetchCompanyPriceOrderTests(TestCase):
     def test_save_price_keeps_the_quote_currency(self):
         quote = {'ticker': 'DC', 'close': Decimal('5.32'), 'date': '2026-10-13',
                  'volume': 10, 'currency': 'AUD', 'source': 'Yahoo'}
-        self.assertTrue(self.s.save_price(self.dc, quote))
+        with patch.object(self.s, 'fx_to_usd', return_value=None):
+            self.assertTrue(self.s.save_price(self.dc, quote))
         self.assertEqual(StockPrice.objects.get(company=self.dc).currency, 'AUD')
         self.assertEqual(MarketData.objects.get(company=self.dc).currency, 'AUD')
+
+    def test_row_currency_defaults_by_exchange_when_the_source_states_none(self):
+        quote = {'close': Decimal('0.19'), 'volume': 10, 'source': 'Stockwatch'}
+        stock, market = StockPriceScraper.price_row_fields(self.qgr, quote, None)
+        self.assertEqual((stock['currency'], market['currency']), ('CAD', 'CAD'))
+        stock, _ = StockPriceScraper.price_row_fields(self.dc, quote, None)
+        self.assertEqual(stock['currency'], 'USD')
+
+    def test_a_halted_foreign_listing_gets_no_row_and_a_recorded_problem(self):
+        from mcp_servers.stock_price_scraper import get_price_problem
+        from django.core.cache import cache
+        cache.clear()
+        quote = {'ticker': 'DC', 'close': Decimal('0.011'), 'date': '2026-10-14',
+                 'volume': 0, 'currency': 'AUD', 'source': 'Yahoo'}
+        with patch.object(self.s, 'fetch_quote_yahoo', return_value=quote), \
+                patch.object(self.s, 'fetch_quote_alpha_vantage', return_value=None):
+            self.assertIsNone(self.s.fetch_company_price(self.dc))
+        self.assertEqual(get_price_problem(self.dc.id)['kind'], 'no_quote')
+
+    def test_save_price_stamps_the_days_market_cap(self):
+        self.dc.shares_outstanding = 134_172_991
+        self.dc.save(update_fields=['shares_outstanding'])
+        quote = {'ticker': 'DC', 'close': Decimal('5.24'), 'date': '2026-10-14',
+                 'volume': 10, 'currency': 'USD', 'source': 'Yahoo'}
+        with patch.object(self.s, 'fx_to_usd', return_value=Decimal('1')) as fx:
+            self.assertTrue(self.s.save_price(self.dc, quote))
+        fx.assert_called_once_with('USD')
+        cap = Decimal('5.24') * 134_172_991
+        self.assertEqual(MarketData.objects.get(company=self.dc).market_cap_usd, cap)
+        self.dc.refresh_from_db()
+        self.assertEqual(self.dc.market_cap_usd, cap)
+        # No rate: the cap is left alone rather than guessed.
+        with patch.object(self.s, 'fx_to_usd', return_value=None):
+            self.assertTrue(self.s.save_price(self.qgr, dict(quote, currency='CAD')))
+        self.assertIsNone(MarketData.objects.get(company=self.qgr).market_cap_usd)
+
+    def test_fx_rate_is_fetched_once_per_run(self):
+        payload = {'chart': {'result': [{'meta': {'regularMarketPrice': 0.7006}}]}}
+        with patch.object(self.s.session, 'get', return_value=FakeResponse(payload)) as get:
+            self.assertEqual(self.s.fx_to_usd('CAD'), Decimal('0.7006'))
+            self.assertEqual(self.s.fx_to_usd('CAD'), Decimal('0.7006'))
+            self.assertEqual(self.s.fx_to_usd('USD'), Decimal('1'))
+        self.assertEqual(get.call_count, 1)
 
 
 class BackfillPriceHistoryTests(TestCase):
@@ -274,6 +327,29 @@ class BackfillPriceHistoryTests(TestCase):
         md = MarketData.objects.get(company=self.c, date=date(2026, 10, 13))
         self.assertEqual(md.open_price, Decimal('0.21'))
         self.assertEqual(MarketData.objects.filter(company=self.c).count(), 2)
+
+    def test_the_stored_row_after_a_filled_gap_gets_its_change_recomputed(self):
+        # Q-Gold's first Stockwatch close was saved with change 0: no
+        # earlier row. Once 2026-10-13 exists, 10-14 is 0.19 after 0.21.
+        with patch.object(StockPriceScraper, 'fetch_yahoo_bars', return_value=self.bars):
+            self.run_cmd('--delay', '0', '--apply')
+        row = StockPrice.objects.get(company=self.c, date=date(2026, 10, 14))
+        self.assertEqual((row.change_amount, row.change_percent), (Decimal('-0.0200'), Decimal('-9.52')))
+        self.assertEqual(row.source, 'Stockwatch')
+        self.assertEqual(row.close_price, Decimal('0.19'))
+
+    def test_a_consolidation_inside_the_range_is_refused_unless_since_is_given(self):
+        # 10:1 consolidation between 10-09 and 10-13.
+        bars = [dict(self.bars[0], close=Decimal('0.02')), self.bars[1], self.bars[2]]
+        with patch.object(StockPriceScraper, 'fetch_yahoo_bars', return_value=bars):
+            out = self.run_cmd('--delay', '0', '--apply')
+            self.assertIn('REFUSED: 0.02 on 2026-10-09 -> 0.21 on 2026-10-13', out)
+            self.assertIn('--since 2026-10-13', out)
+            self.assertEqual(StockPrice.objects.filter(company=self.c).count(), 1)
+            out = self.run_cmd('--delay', '0', '--apply', '--since', '2026-10-13')
+        self.assertIn('rows written=1', out)
+        self.assertEqual(sorted(StockPrice.objects.filter(company=self.c).values_list('date', flat=True)),
+                         [date(2026, 10, 13), date(2026, 10, 14)])
 
     def test_a_history_far_from_our_close_is_refused(self):
         bars = [dict(self.bars[-1], close=Decimal('219.53'))]

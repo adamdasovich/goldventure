@@ -178,7 +178,10 @@ class StalePriceAlarmTests(TestCase):
         self.stale = _company('G2 Goldfields', 'GTWO', 'tsx')
         _price(self.stale, date(2026, 8, 6), '9.68')
         self.never = _company('Meta Critical', 'MTTA', 'cse')
-        _company('Waratah', 'WTM', 'asx')                        # not a feed exchange
+        # Yahoo feeds the ASX since 2026-10-14, so a halted ASX name (no
+        # row: its bar has no volume) is the alarm's to report too.
+        self.waratah = _company('Waratah', 'WTM', 'asx')
+        _company('Pink Sheet Corp', 'PNKS', 'otc')               # not a feed exchange
         gone = _company('Gone Corp', 'GONE', is_active=False)
         _price(gone, date(2026, 1, 5), '0.10')
 
@@ -193,9 +196,10 @@ class StalePriceAlarmTests(TestCase):
     def test_find_stale_prices(self):
         from mcp_servers.stock_price_scraper import find_stale_prices
         rows = find_stale_prices(today=self.TODAY)
-        self.assertEqual([r['company_id'] for r in rows], [self.never.id, self.stale.id])
-        g2 = rows[1]
-        self.assertEqual((g2['last_date'], g2['last_close']), ('2026-08-06', 9.68))
+        self.assertEqual(sorted(r['company_id'] for r in rows[:2]), sorted([self.never.id, self.waratah.id]))
+        g2 = rows[2]
+        self.assertEqual((g2['company_id'], g2['last_date'], g2['last_close']),
+                         (self.stale.id, '2026-08-06', 9.68))
 
     def test_emails_only_when_a_company_newly_goes_stale(self):
         from mcp_servers import stock_price_scraper as sps
@@ -205,7 +209,8 @@ class StalePriceAlarmTests(TestCase):
             self.assertEqual(email.call_count, 1)
             self.assertIn('G2 Goldfields (TSX:GTWO', email.call_args[0][1])
             self.assertIn('no close ever stored', email.call_args[0][1])
-            self.assertEqual((first['stale'], len(first['newly_stale']), first['emailed']), (2, 2, True))
+            self.assertIn('Waratah (ASX:WTM', email.call_args[0][1])
+            self.assertEqual((first['stale'], len(first['newly_stale']), first['emailed']), (3, 3, True))
             self.assertEqual((second['newly_stale'], second['emailed']), ([], False))
             late = _company('Late Corp', 'LTE')
             _price(late, date(2026, 9, 10), '0.50')

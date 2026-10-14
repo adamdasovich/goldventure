@@ -114,6 +114,8 @@ class StockPriceScraper:
         self.yahoo_chart_url = "https://query1.finance.yahoo.com/v8/finance/chart"
         self._yahoo_last_request = 0.0
         self._yahoo_throttled_until = 0.0
+        self._yahoo_failures = 0
+        self._fx = {}
         # (kind, detail) of the last Stockwatch miss, for the stale-price alarm.
         self.last_problem = None
         self.session = requests.Session()
@@ -585,16 +587,50 @@ class StockPriceScraper:
         if time.monotonic() < self._yahoo_throttled_until:
             logger.debug(f"Yahoo breaker open; not asking for {symbol}")
             return None
-        response = self._yahoo_request(symbol, range_)
-        if response.status_code == 429:
-            logger.warning(f"Yahoo throttled the request for {symbol}; retrying once")
-            time.sleep(2)
+        try:
             response = self._yahoo_request(symbol, range_)
             if response.status_code == 429:
-                self._yahoo_throttled_until = time.monotonic() + self.YAHOO_BACKOFF
-                logger.error(f"Yahoo is throttling us; no Yahoo requests for "
-                             f"{self.YAHOO_BACKOFF:.0f} s (from {symbol})")
+                logger.warning(f"Yahoo throttled the request for {symbol}; retrying once")
+                time.sleep(2)
+                response = self._yahoo_request(symbol, range_)
+                if response.status_code == 429:
+                    self._open_breaker(f"throttling us (429 twice for {symbol})")
+        except requests.RequestException as e:
+            # A timeout costs YAHOO_TIMEOUT seconds a company; two in a row
+            # is an outage, not a blip, and the run stops asking.
+            self._yahoo_failures += 1
+            logger.warning(f"Yahoo request for {symbol} failed: {e}")
+            if self._yahoo_failures >= 2:
+                self._open_breaker(f"unreachable ({self._yahoo_failures} failures in a row, last {symbol})")
+            return None
+        self._yahoo_failures = 0
         return response
+
+    def _open_breaker(self, why: str):
+        self._yahoo_throttled_until = time.monotonic() + self.YAHOO_BACKOFF
+        logger.error(f"Yahoo is {why}; no Yahoo requests for {self.YAHOO_BACKOFF:.0f} s")
+
+    def fx_to_usd(self, currency: str) -> Optional[Decimal]:
+        """
+        Rate from `currency` to USD from Yahoo's FX pairs, fetched once per
+        scraper (one run) and remembered; None when it cannot be had, in
+        which case the market cap is left unset rather than guessed.
+        """
+        currency = (currency or '').upper()
+        if currency == 'USD':
+            return Decimal('1')
+        if currency in self._fx:
+            return self._fx[currency]
+        rate = None
+        try:
+            response = self._yahoo_get(f"{currency}USD=X", '1d')
+            if response is not None and response.status_code == 200:
+                meta = response.json()['chart']['result'][0]['meta']
+                rate = Decimal(str(meta['regularMarketPrice']))
+        except Exception as e:
+            logger.warning(f"No FX rate for {currency}: {e}")
+        self._fx[currency] = rate
+        return rate
 
     def _yahoo_request(self, symbol: str, range_: str):
         wait = self._yahoo_last_request + self.YAHOO_MIN_INTERVAL - time.monotonic()
@@ -665,6 +701,14 @@ class StockPriceScraper:
                     "%s bar for %s is dated %s with volume %s; not today's "
                     "session, so no fallback", quote.get('source'), ticker,
                     quote.get('date'), quote.get('volume'))
+                continue
+            if not canadian and not quote.get('volume'):
+                # Yahoo repeats a halted name's last close as a zero-volume
+                # bar every day. Storing it would hide the halt from the
+                # stale-price alarm; recorded instead, as Stockwatch's
+                # no-bid/ask verdict is for a Canadian listing.
+                record_price_problem(company.id, 'no_quote',
+                                     f"no trades in {quote.get('source')}'s latest bar ({quote.get('date')})")
                 continue
             if self._is_plausible(company, quote):
                 clear_price_problem(company.id)
@@ -796,6 +840,18 @@ class StockPriceScraper:
                 company=company, date=trade_date, defaults=stock_fields,
             )
 
+            # The day's market cap in USD, when the share count and the FX
+            # rate are both known. The screeners and peer comparison read it
+            # off the latest MarketData row, which every daily fetch used to
+            # leave null; the company's own figure moves with it.
+            market_cap_usd = None
+            if company.shares_outstanding:
+                rate = self.fx_to_usd(stock_fields['currency'])
+                if rate:
+                    market_cap_usd = (stock_fields['close_price'] * company.shares_outstanding * rate
+                                      ).quantize(Decimal('0.01'))
+                    market_fields['market_cap_usd'] = market_cap_usd
+
             # Also save to MarketData for AI assistant access
             MarketData.objects.update_or_create(
                 company=company, date=trade_date, defaults=market_fields,
@@ -803,7 +859,11 @@ class StockPriceScraper:
 
             # Also update the company's current_price field
             company.current_price = quote['close']
-            company.save(update_fields=['current_price', 'updated_at'])
+            fields = ['current_price', 'updated_at']
+            if market_cap_usd is not None:
+                company.market_cap_usd = market_cap_usd
+                fields.append('market_cap_usd')
+            company.save(update_fields=fields)
 
             logger.info(f"{'Created' if created else 'Updated'} price for {company.ticker_symbol}: ${quote['close']}")
             return True
@@ -917,7 +977,11 @@ def fetch_and_save_stock_prices() -> Dict:
 # deactivates or edits a company.
 # ---------------------------------------------------------------------------
 
-PRICE_FEED_EXCHANGES = ('tsx', 'tsxv', 'cse')   # the listings Stockwatch quotes
+# The listings the fetch covers: Stockwatch's three Canadian venues and the
+# exchanges Yahoo answers for (since 2026-10-14). A halted ASX or US name
+# gets no row (its Yahoo bar has no volume), so this alarm is what reports it.
+PRICE_FEED_EXCHANGES = tuple(dict.fromkeys(
+    StockPriceScraper.CANADIAN_EXCHANGES + tuple(StockPriceScraper.YAHOO_SUFFIXES)))
 # Counted on the TSX calendar (core/trading_calendar.py) since 2026-10-12;
 # before that holidays counted as trading days, which is why this was set
 # to 3 rather than 1. Kept at 3: two missed sessions are within a thin

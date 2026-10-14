@@ -400,18 +400,26 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   (recompute, never writes).
 - A company onboarded without its ticker has no feed history, and the
   entry rule wants 60 closes: `backfill_price_history` (dry run by
-  default; `--company ID`, `--apply`) writes the missing days before
-  today from Yahoo's chart endpoint, never a day already stored, and
-  refuses a series whose latest close is outside `PRICE_JUMP_RATIO` of
-  ours. Published levels are not restated. Yahoo rounds a TSX-V
-  half-cent close to the cent and reports the listing venue's volume
-  only, so a back-filled day is a fair close, not Stockwatch's print.
-  Yahoo is also the daily source for ASX and US listings
-  (`StockPriceScraper.fetch_quote_yahoo`, suffixes in `YAHOO_SUFFIXES`,
-  requests spaced and retried once on 429); for TSX/TSX-V/CSE it is only
-  the fallback for a Stockwatch transport miss, takes today's bar with
-  trades in it, and never answers over a DEFUNCT / no-bid-ask verdict.
-  Alpha Vantage's key is the 25-calls-a-day tier and is the last resort.
+  default; `--company ID`, `--since DATE`, `--apply`) writes the missing
+  days before today from Yahoo's chart endpoint, never a day already
+  stored, and refuses a series whose latest close is outside
+  `PRICE_JUMP_RATIO` of ours or that jumps that far between two bars
+  (Yahoo's closes are raw prints, unadjusted for a consolidation; re-run
+  with `--since` the day after it). Published levels are not restated.
+  Yahoo rounds a TSX-V half-cent close to the cent and reports the
+  listing venue's volume only, so a back-filled day is a fair close, not
+  Stockwatch's print. Yahoo is also the daily source for ASX and US
+  listings (`StockPriceScraper.fetch_quote_yahoo`, suffixes in
+  `YAHOO_SUFFIXES`; requests spaced, one retry on 429, and a run-level
+  breaker after two 429s or two timeouts); a zero-volume bar there is a
+  halt and gets no row, which the stale-price alarm (scope
+  `PRICE_FEED_EXCHANGES`, now every exchange the fetch covers) reports.
+  For TSX/TSX-V/CSE Yahoo is only the fallback for a Stockwatch transport
+  miss, takes today's bar with trades in it, and never answers over a
+  DEFUNCT / no-bid-ask verdict. Alpha Vantage's key is the
+  25-calls-a-day tier and is the last resort. Each daily save stamps the
+  day's market cap in USD (shares x close x Yahoo FX, one FX call a run)
+  on the MarketData row and the company.
 - API (`core/views/indexes.py`, cached 10 min): `indexes/`,
   `indexes/<code>/history/` (`?days`, `?overlay=1` adds the metal),
   `.../constituents/`, `.../events/`, `companies/<id>/benchmark/`;
