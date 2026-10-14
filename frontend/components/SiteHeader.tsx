@@ -14,6 +14,8 @@ import { BETA_FREE_ACCESS } from "@/lib/beta";
 export interface NavLink {
   href: string;
   label: string;
+  /** An in-page item (the homepage's "Media") scrolls instead of routing. */
+  onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
 export interface ToolsLink extends NavLink {
@@ -175,6 +177,7 @@ export default function SiteHeader({
                 <Link
                   key={link.href}
                   href={link.href}
+                  onClick={link.onClick}
                   className={buttonClasses(
                     active === link.href ? "primary" : "ghost",
                     "sm",
@@ -349,7 +352,10 @@ export default function SiteHeader({
                 <Link
                   key={link.href}
                   href={link.href}
-                  onClick={closeMenu}
+                  onClick={(e) => {
+                    closeMenu();
+                    link.onClick?.(e);
+                  }}
                   className="block px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
                 >
                   {link.label}

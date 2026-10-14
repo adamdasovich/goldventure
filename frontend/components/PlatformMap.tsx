@@ -125,7 +125,7 @@ const NODES: MapNode[] = [
   {
     key: "industry-news",
     cluster: "Stay Current",
-    title: "Latest Mining News",
+    title: "In the Media",
     sub: "Trade-press coverage of discoveries, deals and market moves, refreshed three times a day",
     // The homepage feed section; same in-page anchor pattern as Live Events.
     href: "/#news-section",

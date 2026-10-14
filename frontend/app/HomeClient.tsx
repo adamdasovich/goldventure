@@ -39,10 +39,33 @@ export default function HomeClient({
   const { user, isLoading: authLoading } = useAuth();
   const newsSectionRef = useRef<HTMLElement>(null);
 
+  /* "Media" is this page's own section, so the nav item scrolls to it rather
+     than routing. The hash href is the no-JS fallback and what the mobile
+     panel's close leaves in the URL bar. */
+  const navLinks = [
+    ...PRIMARY_NAV,
+    {
+      href: "#news-section",
+      label: "Media",
+      onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
+        e.preventDefault();
+        // After the mobile panel closes: its body overflow lock lifts on the
+        // next render, and a scroll issued under the lock is dropped.
+        requestAnimationFrame(() => {
+          newsSectionRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          });
+        });
+      },
+    },
+  ];
+
   return (
     <div className="min-h-screen">
       {/* ════════ Navigation ════════ */}
       <SiteHeader
+        links={navLinks}
         onLoginClick={() => setShowLogin(true)}
         onRegisterClick={() => setShowRegister(true)}
       />
@@ -182,12 +205,12 @@ export default function HomeClient({
       <section
         ref={newsSectionRef}
         id="news-section"
-        className="py-10 md:py-14 px-4 sm:px-6 lg:px-8 bg-gradient-slate"
+        className="py-10 md:py-14 px-4 sm:px-6 lg:px-8 bg-gradient-slate scroll-mt-16 lg:scroll-mt-24"
       >
         <div className="max-w-4xl mx-auto">
           <SectionHeading
             eyebrow="Updated 3&times; daily"
-            title="Latest mining news"
+            title="In the Media"
             description="Discoveries, market moves and industry developments across gold, silver, lithium, copper and critical minerals."
           />
 
