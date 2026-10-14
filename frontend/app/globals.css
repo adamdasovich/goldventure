@@ -741,7 +741,8 @@ body {
 }
 
 .ticker-track {
-  animation: tickerScroll 40s linear infinite;
+  /* 40s read too fast once the strip carried fifteen chips (2026-10-14). */
+  animation: tickerScroll 60s linear infinite;
   width: max-content;
 }
 
