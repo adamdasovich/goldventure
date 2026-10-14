@@ -3,6 +3,8 @@ from datetime import date, timedelta
 from urllib.parse import urlparse
 
 from django.db import models
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVector
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
 from decimal import Decimal
@@ -528,12 +530,19 @@ class NewsChunk(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # Name of the full-text index the keyword arm of the news retriever
+    # filters through (retrieval_enhancements.bm25_search_postgres). The
+    # expression must match the SearchVector the query annotates, or the
+    # planner scans the 284 MB table (3-4 s a term, measured 2026-10-14).
+    FTS_INDEX_NAME = 'news_chunks_text_fts_gin'
+
     class Meta:
         db_table = 'news_chunks'
         ordering = ['company', 'source_date', 'chunk_index']
         indexes = [
             models.Index(fields=['company', 'content_type']),
             models.Index(fields=['source_date']),
+            GinIndex(SearchVector('text', config='english'), name='news_chunks_text_fts_gin'),
         ]
 
     def __str__(self):

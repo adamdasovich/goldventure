@@ -132,6 +132,40 @@ def bm25_score_results(query: str, candidates: List[Dict]) -> List[Dict]:
         return candidates
 
 
+# Words that say nothing about which chunk is wanted. The 'english' text
+# search config drops its own stop words too; these are the question words
+# and platform nouns a chat query carries on top of them.
+_FTS_STOP = frozenset({
+    "the", "and", "for", "with", "what", "when", "where", "which", "who", "why",
+    "how", "did", "does", "has", "have", "had", "was", "were", "are", "been",
+    "about", "from", "into", "that", "this", "these", "those", "their", "they",
+    "say", "said", "says", "tell", "show", "find", "give", "news", "release",
+    "releases", "announce", "announced", "announcement", "company", "companies",
+    "recent", "latest", "any", "all", "its", "our", "your",
+})
+
+
+def _fts_terms(query: str, limit: int = 12) -> List[str]:
+    """The query words worth matching: three letters or more, not a stop
+    word, in order of appearance, de-duplicated."""
+    import re
+    seen = []
+    for word in re.findall(r"[a-z0-9][a-z0-9\-]+", (query or "").lower()):
+        if len(word) >= 3 and word not in _FTS_STOP and word not in seen:
+            seen.append(word)
+    return seen[:limit]
+
+
+def _has_fts_index(model_class) -> bool:
+    """Whether the model declares the full-text GIN index the candidate
+    filter relies on (NewsChunk.FTS_INDEX_NAME). Without it the filter would
+    be a sequential scan of the whole table per term."""
+    name = getattr(model_class, "FTS_INDEX_NAME", None)
+    if not name:
+        return False
+    return any(getattr(ix, "name", "") == name for ix in model_class._meta.indexes)
+
+
 def bm25_search_postgres(query: str, model_class, top_k: int = 20,
                          filter_company: str = None,
                          filter_company_id: int = None) -> List[Dict]:
@@ -177,7 +211,29 @@ def bm25_search_postgres(query: str, model_class, top_k: int = 20,
                 qs = qs.filter(company__name=filter_company)
 
         # Fetch id and text — limit to 2000 chunks to bound memory
-        chunks = list(qs.values('id', 'text', 'chunk_index').order_by('-id')[:2000])
+        # Candidates. The newest 2,000 chunks alone are days of news out of
+        # 145,000, so a name or a rare term from months back never reached
+        # BM25 ("David Harquail", 2026-10-14: the only hit was an unrelated
+        # issuer's). Where the model has a full-text index, the candidates
+        # are the newest 2,000 chunks containing ANY meaningful query word,
+        # found through the index; BM25 then ranks them. A query with no
+        # usable word, or one that matches nothing, keeps the old window.
+        chunks = []
+        terms = _fts_terms(query)
+        if terms and _has_fts_index(model_class):
+            from django.contrib.postgres.search import SearchQuery, SearchVector
+            tsquery = None
+            for term in terms:
+                part = SearchQuery(term, config='english')
+                tsquery = part if tsquery is None else (tsquery | part)
+            chunks = list(
+                qs.annotate(_fts=SearchVector('text', config='english'))
+                  .filter(_fts=tsquery)
+                  .values('id', 'text', 'chunk_index')
+                  .order_by('-id')[:2000]
+            )
+        if not chunks:
+            chunks = list(qs.values('id', 'text', 'chunk_index').order_by('-id')[:2000])
 
         if not chunks:
             return []
