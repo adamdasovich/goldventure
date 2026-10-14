@@ -125,6 +125,8 @@ class PeopleSearchTests(TestCase):
         self.assertNotIn("Aston Bay Appoints Sofia Harquail", titles)
         by_title = {x["title"]: x for x in r["releases"]}
         self.assertEqual(by_title["Aston Bay Announces Board Changes"]["named_in"], "text")
+        self.assertEqual(by_title["Aston Bay Announces Board Changes"]["mentions"],
+                         ["Aston Bay is pleased to welcome David Harquail to the board of directors."])
         self.assertEqual(by_title[self.announce.title]["named_in"], "title")
         # Three releases, one round: the financings list has one row with
         # all three releases under it, announce / upsize / close.
@@ -146,6 +148,32 @@ class PeopleSearchTests(TestCase):
             self.assertEqual(r["insider"]["filings"], 1, q)
         # The bare surname also reaches Sofia's release.
         self.assertEqual(self._run("harquail")["releases_total"], 5)
+
+    def test_unlinked_flag_is_matched_to_the_round_by_date(self):
+        # The reviewer marked the upsize a false positive (an update on a known
+        # round) and never linked it: the round on file still comes back,
+        # labelled as a date-window match.
+        FinancingAmendment.objects.filter(kind="upsize").delete()
+        r = self._run("David Harquail")
+        upsize = next(x for x in r["releases"] if x["title"].startswith("Gold Terra Announces Upsize"))
+        self.assertEqual(upsize["financing"]["financing_id"], self.fin.id)
+        self.assertEqual(upsize["financing"]["this_release"], "related")
+        self.assertIn("date window", upsize["financing"]["matched_by"])
+        self.assertEqual(len(r["financings"]), 1)
+        # No round in the window: the flag's status is all that is reported.
+        self.fin.announced_date = date(2024, 1, 1)
+        self.fin.closing_date = date(2024, 2, 1)
+        self.fin.save()
+        r = self._run("David Harquail")
+        upsize = next(x for x in r["releases"] if x["title"].startswith("Gold Terra Announces Upsize"))
+        self.assertIsNone(upsize["financing"]["financing_id"])
+
+    def test_passages_are_asked_per_company_then_platform_wide(self):
+        with mock.patch("mcp_servers.rag_utils.get_rag_manager") as rag:
+            rag.return_value.search_news.return_value = []
+            PeopleToolsServer().execute_tool("people_search_person", {"name": "David Harquail"})
+        calls = [c.kwargs.get("filter_company") for c in rag.return_value.search_news.call_args_list]
+        self.assertEqual(calls, ["Gold Terra Resource Corp.", "Aston Bay Holdings Inc.", None])
 
     def test_rag_outage_costs_only_the_passages(self):
         with mock.patch("mcp_servers.rag_utils.get_rag_manager", side_effect=RuntimeError("chroma down")):

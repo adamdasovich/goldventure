@@ -25,6 +25,7 @@ its substring match could not see "Harquail, David".
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 from django.db.models import Count, Q
@@ -103,7 +104,11 @@ class PeopleToolsServer(BaseMCPServer):
         insider = self._insider(tokens)
         releases, releases_total = self._releases(tokens, limit)
         financings = self._financings(releases)
-        passages = self._passages(" ".join(tokens))
+        companies = []
+        for r in releases:
+            if r["company"] not in companies:
+                companies.append(r["company"])
+        passages = self._passages(" ".join(tokens), companies[:3])
 
         found = bool(roles or insider["filings"] or releases_total or passages)
         result: Dict[str, Any] = {
@@ -207,6 +212,7 @@ class PeopleToolsServer(BaseMCPServer):
                 "type": nr.get_release_type_display() if nr.release_type else None,
                 "named_in": "title" if in_title else "text",
                 "summary": (nr.summary or "")[:400],
+                "mentions": self._snippets(nr.full_text or "", tokens),
             }
             fin = self._release_financing(nr)
             if fin:
@@ -215,13 +221,43 @@ class PeopleToolsServer(BaseMCPServer):
         return out, total
 
     @staticmethod
+    def _snippets(text: str, tokens: List[str], width: int = 160, limit: int = 3) -> List[str]:
+        """The sentences of the release around the name, exact, from Postgres.
+        A proper name is a keyword problem, not a semantic one: the news
+        retriever's vector arm cannot match one and its BM25 arm scores only
+        the newest 2,000 chunks, so this is the reliable quote."""
+        if not text:
+            return []
+        surname = tokens[-1]
+        out = []
+        for m in re.finditer(r"\b" + re.escape(surname) + r"\b", text, re.I):
+            lo = max(0, m.start() - width)
+            hi = min(len(text), m.end() + width)
+            snippet = " ".join(text[lo:hi].split())
+            if all(re.search(r"\b" + re.escape(t) + r"\b", snippet, re.I) for t in tokens):
+                out.append(("..." if lo else "") + snippet + ("..." if hi < len(text) else ""))
+            if len(out) >= limit:
+                break
+        return out
+
+    @staticmethod
     def _release_financing(nr) -> Optional[Dict[str, Any]]:
-        """The Financing a flagged release announced, upsized or closed."""
+        """The Financing a flagged release announced, upsized or closed.
+
+        A flag the reviewer never linked (marked a false positive as an
+        "update on a known round", or confirmed with no record created) is
+        matched to the company's round whose window covers the release date,
+        and says so: ``this_release`` is "related" and ``matched_by`` names
+        the rule. Gold Terra's July 2026 LIFE announcement, upsize and first
+        close were all flagged and none linked to the round on file."""
+        from core.models import Financing
+
         flag = getattr(nr, "financing_flag", None)
         if flag is None:
             return None
         fin = flag.created_financing
         kind = "announced"
+        matched_by = "flag"
         if fin is None:
             amendment = flag.amendments.select_related("financing").order_by("-effective_date").first()
             if amendment is not None:
@@ -229,11 +265,20 @@ class PeopleToolsServer(BaseMCPServer):
         if fin is None:
             fin = flag.closed_financings.first()
             kind = "closed" if fin is not None else kind
+        if fin is None and nr.release_date:
+            day = nr.release_date
+            fin = (Financing.objects
+                   .filter(company_id=nr.company_id, announced_date__lte=day + timedelta(days=45))
+                   .filter(Q(closing_date__gte=day) | Q(closing_date__isnull=True, announced_date__gte=day - timedelta(days=120)))
+                   .order_by("-announced_date").first())
+            if fin is not None:
+                kind, matched_by = "related", "date window: release within the round's announce-to-close span"
         if fin is None:
             return {"flag_status": flag.get_status_display(), "financing_id": None}
         return {
             "financing_id": fin.id,
             "this_release": kind,
+            "matched_by": matched_by,
             "type": fin.get_financing_type_display(),
             "status": fin.get_status_display(),
             "amount": float(fin.amount_raised_usd) if fin.amount_raised_usd is not None else None,
@@ -270,19 +315,35 @@ class PeopleToolsServer(BaseMCPServer):
         return sorted(seen.values(), key=lambda f: f["announced_date"] or "", reverse=True)
 
     @staticmethod
-    def _passages(query: str, n: int = 5) -> List[Dict[str, Any]]:
+    def _passages(query: str, companies: List[str], n: int = 3) -> List[Dict[str, Any]]:
         """News passages mentioning the person from the hybrid retriever
-        (Chroma vectors + BM25, cross-encoder re-ranked). A retriever outage
-        costs the passages, not the answer."""
+        (Chroma vectors + BM25, cross-encoder re-ranked), one query per
+        company the releases named, then one across the platform.
+
+        Per company because of how the retriever is built: its BM25 arm
+        scores only the 2,000 newest chunks platform-wide (days of news),
+        but a company filter narrows it to that issuer's chunks, where the
+        name is found. A retriever outage costs the passages, not the answer."""
         try:
             from .rag_utils import get_rag_manager
-            hits = get_rag_manager().search_news(query, n_results=n) or []
+            manager = get_rag_manager()
         except Exception:
             return []
+        hits: List[Dict[str, Any]] = []
+        for company in [*companies, None]:
+            try:
+                hits.extend(manager.search_news(query, n_results=n, filter_company=company) or [])
+            except Exception:
+                continue
         out = []
+        seen = set()
         for h in hits:
             if h.get("below_threshold"):
                 continue
+            key = (h.get("text") or "")[:200]
+            if key in seen:
+                continue
+            seen.add(key)
             meta = h.get("metadata") or {}
             out.append({
                 "text": (h.get("text") or "")[:600],
