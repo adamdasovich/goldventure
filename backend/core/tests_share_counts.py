@@ -91,6 +91,8 @@ class NamesAgreeTests(SimpleTestCase):
             ('Bunker Hill Mining Corp.', 'Bunker Hill Mining Corp.'),
             ('Awalé Resources', 'Awale Resources Limited'),
             ('Ørsted Minerals', 'Orsted Minerals Inc'),
+            ('Gold-Bull Resources', 'Gold Bull Resources Ltd.'),
+            ('Q-Gold', 'Q-Gold Resources Ltd.'),
             ('Generation Mining', ''),
         ]:
             self.assertTrue(names_agree(ours, theirs), (ours, theirs))

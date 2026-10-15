@@ -55,14 +55,13 @@ from django.db.models import Count
 from django.forms.models import model_to_dict
 from django.utils import timezone
 
+from core.management.commands.upsert_project_rows import fold
 from core.models import (
-
     Company, NewsRelease, Project, ResourceEstimate,
 )
-
-from ._release_backup import write_backup as _write_backup
-from core.management.commands.upsert_project_rows import fold
 from core.project_linking import clear_alias_cache
+
+from ._release_backup import write_backup
 
 NOISE_WORDS = {
     # Structural words only. Commodity names are deliberately NOT noise:
@@ -191,10 +190,6 @@ def merge_into(survivor, duplicates):
     return moved
 
 
-def write_backup(entries) -> str:
-    return _write_backup('merge_duplicate_projects', entries)
-
-
 class Command(BaseCommand):
     help = "Merge duplicate Project rows created from naming variants (dry run unless --apply)."
 
@@ -238,7 +233,7 @@ class Command(BaseCommand):
 
         # The backup is written before anything changes, so a failure part-way
         # still leaves a record of every group.
-        path = write_backup([snapshot(s, d) for s, d in plan])
+        path = write_backup('merge_duplicate_projects', [snapshot(s, d) for s, d in plan])
         self.stdout.write(f'Backup: {path}')
 
         totals = defaultdict(int)

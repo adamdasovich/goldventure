@@ -999,7 +999,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
                 pp = pp_actual
                 if pd != day:
                     carried += 1
-            shares = _shares_on(r, corrections, day) or Decimal(r.shares)
+            shares = _shares_on(r, corrections) or Decimal(r.shares)
             v = price * shares * Decimal(r.cap_factor)
             mv += v
             if pd == day:
@@ -1049,7 +1049,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
             else:
                 for r in tomorrow_rows:
                     if r.company_id == cid:
-                        n = _shares_on(r, corrections, day)
+                        n = _shares_on(r, corrections)
                         if n is not None:
                             shares_next[cid] = n
         mv_next = market_value(tomorrow_rows, closes_next, prices=replay_prices, shares=shares_next)
@@ -1270,6 +1270,7 @@ def _corrections_for(index: IndexDefinition, day: date) -> Dict[int, dict]:
                 'closes': {date.fromisoformat(k): Decimal(v) for k, v in (d.get('old_closes') or {}).items()},
                 'shares_before': d.get('shares_before'), 'shares_after': d.get('shares_after'),
                 'spell_from': date.fromisoformat(d['spell_from']) if d.get('spell_from') else None,
+                'held_price': d.get('held_price'), 'since': d.get('since'),
             })
         cached = (n, entries)
         _CORRECTIONS_CACHE[index.id] = cached
@@ -1281,12 +1282,19 @@ def _corrections_for(index: IndexDefinition, day: date) -> Dict[int, dict]:
         first = out.get(cid)
         if first is None:
             out[cid] = dict(entry)
-        elif entry['event_date'] == first['event_date'] and entry.get('shares_after'):
-            # Two corrections the same day (a price fix, then a count fix,
-            # Power Metallic 2026-10-14): the day was published on the
-            # first's series and count, and the basket in force after it
-            # carries the last's count.
-            first['shares_after'] = entry['shares_after']
+        elif entry['event_date'] == first['event_date']:
+            # Two corrections the same day (a price fix and a count fix,
+            # Power Metallic 2026-10-14, in either order): the day was
+            # published on the series and count the first recorded, the
+            # replaced series is whichever of them carries one, and the
+            # basket in force after the day carries the last's count.
+            if not first['closes'] and entry['closes']:
+                first['closes'] = entry['closes']
+            for key in ('held_price', 'since'):
+                if first.get(key) is None and entry.get(key) is not None:
+                    first[key] = entry[key]
+            if entry.get('shares_after'):
+                first['shares_after'] = entry['shares_after']
     return out
 
 
@@ -1300,13 +1308,14 @@ def _overlay_old_closes(closes: dict, corrections: Dict[int, dict], day: date) -
             closes[cid] = (series[d], d, 'correction replay')
 
 
-def _shares_on(r, corrections: Dict[int, dict], day: date) -> Optional[Decimal]:
-    """The count the spell carried on `day` when a correction dated on or
-    after `day` recorded it, else None. The earliest later correction's
-    shares_before is the count in force on `day` whether or not that
-    correction changed it (a price-only fix records the count as it was,
-    and a later count-only fix records the next). The spell is matched by
-    its start, so the replay holds after the spell is retired."""
+def _shares_on(r, corrections: Dict[int, dict]) -> Optional[Decimal]:
+    """The count the spell carried on the day the corrections were looked
+    up for, when a correction dated on or after it recorded one, else
+    None. The earliest later correction's shares_before is the count in
+    force whether or not that correction changed it (a price-only fix
+    records the count as it was, and a later count-only fix records the
+    next). The spell is matched by its start, so the replay holds after
+    the spell is retired."""
     corr = corrections.get(r.company_id)
     if corr is None or not corr.get('shares_before'):
         return None
@@ -1315,21 +1324,43 @@ def _shares_on(r, corrections: Dict[int, dict], day: date) -> Optional[Decimal]:
     return Decimal(corr['shares_before'])
 
 
-def correction_check(company_id: int, history_from: Optional[date], history_to: Optional[date]) -> List[str]:
-    """Why correct_price could not switch an open spell with a history
-    running `history_from`..`history_to`: for each index whose latest
-    published day the history does not cover, one line. Empty when fine.
-    fix_listing asks before deleting anything; correct_price raises the
-    same answer."""
-    problems = []
+def _count_in_force(spell_shares, correction: Optional[Tuple[date, Decimal]],
+                    split: Optional[Tuple[date, Decimal]]) -> Decimal:
+    """The count a day was published on, from the events after it that
+    recorded the count they found: a correction (its shares_before) and a
+    split restatement whose `through` the day is past (its shares_before).
+    Whichever came first after the day knew the count then; with neither,
+    the spell's count as it stands."""
+    candidates = [c for c in (correction, split) if c is not None]
+    if not candidates:
+        return Decimal(spell_shares)
+    return Decimal(min(candidates, key=lambda c: c[0])[1])
+
+
+def latest_published_day(company_id: int) -> Dict[str, date]:
+    """{index code: latest published day} for each open spell of the company."""
+    out = {}
     for r in (IndexConstituent.objects.filter(company_id=company_id, effective_to__isnull=True)
               .select_related('index')):
         latest = IndexValue.objects.filter(index=r.index).order_by('-date').first()
-        if latest is None:
-            continue
-        if history_to is None or history_to < latest.date or (history_from and history_from > latest.date):
-            problems.append(f"{r.index.code}: the history ({history_from}..{history_to}) must cover the "
-                            f"latest published day {latest.date}")
+        if latest is not None:
+            out[r.index.code] = latest.date
+    return out
+
+
+def correction_check(company_id: int, history_from: Optional[date], history_to: Optional[date]) -> List[str]:
+    """Why correct_price could not switch an open spell with a history
+    running `history_from`..`history_to`: one line per index whose latest
+    published day has no close on or before it in that history (the day
+    the switch is valued on). Empty when fine. fix_listing asks before
+    deleting anything; correct_price raises on the same condition. A
+    history whose last bar is a few sessions old is fine: the switch is
+    valued on that bar, as the feed would be."""
+    problems = []
+    for code, latest in latest_published_day(company_id).items():
+        if history_from is None or history_from > latest:
+            problems.append(f"{code}: the history ({history_from}..{history_to}) has no close on or before "
+                            f"the latest published day {latest}")
     return problems
 
 
@@ -1550,10 +1581,10 @@ def verify(index: IndexDefinition) -> List[dict]:
         for e in IndexEvent.objects.filter(index=index, kind='share_change', date__gt=v.date).order_by('date'):
             d = e.detail or {}
             through = date.fromisoformat(d['through']) if d.get('through') else None
-            if d.get('company_id') is None or d['company_id'] in shares_then:
+            if d.get('company_id') is None or d['company_id'] in shares_then or not d.get('shares_before'):
                 continue
             if through is None or v.date > through:
-                shares_then[d['company_id']] = d.get('shares_before')
+                shares_then[d['company_id']] = (e.date, Decimal(d['shares_before']))
         mv = ZERO
         for r in rows:
             p = held.get(r.company_id)
@@ -1561,11 +1592,15 @@ def verify(index: IndexDefinition) -> List[dict]:
                 p = closes.get(r.company_id, (None,))[0]
             if p is None:
                 continue
-            # A correction dated on or after this day knows the count in
-            # force then; a later split restatement's count applies only
-            # to days no correction covers.
-            shares = _shares_on(r, corrections, v.date) or shares_then.get(r.company_id) or r.shares
-            mv += Decimal(p) * Decimal(shares) * Decimal(r.cap_factor)
+            # The count this day was published on: whichever later event
+            # (a correction, a split restatement) first recorded the count
+            # it found. A correction after a split must not undo the
+            # split's record for the days between them.
+            corr_count = _shares_on(r, corrections)
+            corr = corrections.get(r.company_id)
+            correction = (corr['event_date'], corr_count) if corr_count is not None and corr else None
+            shares = _count_in_force(r.shares, correction, shares_then.get(r.company_id))
+            mv += Decimal(p) * shares * Decimal(r.cap_factor)
         level = _q6(mv / Decimal(v.divisor)) if v.divisor else None
         if level is not None and abs(level - Decimal(v.level)) > Decimal('0.01'):
             problems.append({'date': v.date.isoformat(), 'problem': 'level',

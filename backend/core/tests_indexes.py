@@ -552,6 +552,33 @@ class DailyChainTests(TestCase):
         self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
         self.assertEqual(ic.verify(v3.index), [])
 
+    def test_two_corrections_the_same_day_in_the_other_order(self):
+        """The count fix written before the price fix: the replaced series
+        must still be found for the replay."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        v2 = ic.run_day(d2)['jmi']
+        c = self.companies['C']
+        ic.correct_price(c.id, {}, 'wrong count', shares=60_000_000)
+        old = {sp.date: sp.close_price for sp in StockPrice.objects.filter(company=c)}
+        StockPrice.objects.filter(company=c).delete()
+        for d in sorted(old):
+            StockPrice.objects.create(company=c, date=d, close_price=Decimal('0.40'), volume=10000)
+        self.close('C', d3, '0.40')
+        ic.correct_price(c.id, old, 'wrong listing')
+        fixed = IndexValue.objects.get(index__code='jmi', date=d2)
+        v2b = ic.run_day(d2, force=True)['jmi']
+        self.assertEqual(v2b.level, v2.level)
+        self.assertAlmostEqual(float(v2b.divisor_after), float(fixed.divisor_after), places=6)
+        v3 = ic.run_day(d3)['jmi']
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
+        self.assertEqual(ic.verify(v3.index), [])
+
     def test_correction_check_names_the_index_the_history_misses(self):
         ic.set_base(BASE)
         d2 = ic.next_trading_day(BASE)
@@ -560,12 +587,29 @@ class DailyChainTests(TestCase):
         ic.run_day(d2)
         c = self.companies['C']
         self.assertEqual(ic.correction_check(c.id, BASE, d2), [])
-        # A history that ends before the latest published day, or starts after it.
-        short = ic.correction_check(c.id, date(2026, 1, 5), date(2026, 1, 30))
-        self.assertEqual(sorted(p.split(':')[0] for p in short), ['jmi', 'jmi-gold'])
+        # A history whose last bar is a few sessions old is valued on that bar: fine.
+        self.assertEqual(ic.correction_check(c.id, date(2026, 1, 5), date(2026, 1, 30)), [])
+        # One that starts after the latest published day has nothing to value the switch on.
         late = ic.correction_check(c.id, ic.next_trading_day(d2), ic.next_trading_day(d2))
-        self.assertEqual(len(late), 2)
+        self.assertEqual(sorted(p.split(':')[0] for p in late), ['jmi', 'jmi-gold'])
         self.assertEqual(len(ic.correction_check(c.id, None, None)), 2)
+        self.assertEqual(sorted(ic.latest_published_day(c.id)), ['jmi', 'jmi-gold'])
+
+    def test_the_earlier_event_knows_the_count(self):
+        """verify picks the count a day was published on from the events
+        after it, whichever came first."""
+        from core.index_calc import _count_in_force
+        z, x = date(2026, 9, 1), date(2026, 10, 15)
+        # Split restated on Z (count before it 50M), correction on X after it (count found 25M):
+        # a day between `through` and Z was published on 50M.
+        self.assertEqual(_count_in_force(25_000_000, (x, Decimal(25_000_000)), (z, Decimal(50_000_000))),
+                         Decimal(50_000_000))
+        # Correction first, split later: the correction's record wins.
+        self.assertEqual(_count_in_force(25_000_000, (z, Decimal(50_000_000)), (x, Decimal(25_000_000))),
+                         Decimal(50_000_000))
+        self.assertEqual(_count_in_force(25_000_000, None, (x, Decimal(40_000_000))), Decimal(40_000_000))
+        self.assertEqual(_count_in_force(25_000_000, (x, Decimal(40_000_000)), None), Decimal(40_000_000))
+        self.assertEqual(_count_in_force(25_000_000, None, None), Decimal(25_000_000))
 
     def test_a_frozen_name_corrected_survives_a_forced_recompute(self):
         """The 6 PM retry recomputes with force. A correction on a frozen

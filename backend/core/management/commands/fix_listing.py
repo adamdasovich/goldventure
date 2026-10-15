@@ -44,7 +44,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.forms.models import model_to_dict
 
-from core.index_calc import correct_price, correction_check
+from core.index_calc import correct_price, correction_check, latest_published_day
 from core.management.commands.backfill_price_history import Command as Backfill, internal_jump
 from core.models import Company, IndexConstituent, MarketData, StockPrice
 from core.tasks_share_counts import company_names, names_agree
@@ -122,10 +122,14 @@ class Command(BaseCommand):
         open_spells = [r for r in spells if r.effective_to is None]
         past_codes = sorted({r.index.code for r in spells if r.effective_to is not None}
                             - {r.index.code for r in open_spells})
-        blockers = correction_check(company.id, date.fromisoformat(bars[0]['date']),
-                                    date.fromisoformat(bars[-1]['date']))
+        first_bar, last_bar = date.fromisoformat(bars[0]['date']), date.fromisoformat(bars[-1]['date'])
+        blockers = correction_check(company.id, first_bar, last_bar)
         if blockers:
-            raise CommandError("; ".join(blockers) + " (widen --range or move --since)")
+            raise CommandError("; ".join(blockers) + " (widen --range, or move --since back)")
+        for code, latest in latest_published_day(company.id).items():
+            if last_bar < latest:
+                w(f"  note: {code}'s latest published day is {latest}; the switch is valued on the "
+                  f"history's last bar, {last_bar}")
         for r in open_spells:
             w(f"  open spell in {r.index.code}: count carried {r.shares:,} -> {shares:,}; the switch from "
               f"the old value in use to the new close x count is absorbed by the divisor (correct_price)")

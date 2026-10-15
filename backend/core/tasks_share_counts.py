@@ -106,13 +106,16 @@ _JOINED = re.compile(r'(?<=[A-Za-z0-9])[-&.](?=[A-Za-z0-9])')
 
 
 def _name_tokens(name: str) -> List[str]:
-    # Accents folded ('Awalé' is 'Awale' on the exchange), joined words
-    # kept whole ('Q-Gold' is the distinctive 'qgold', not a dropped 'q'
-    # and a generic 'gold').
+    # Accents folded ('Awalé' is 'Awale' on the exchange). A joined word
+    # yields both spellings: 'Q-Gold' is the distinctive 'qgold' (not a
+    # dropped 'q' and a generic 'gold'), and 'Gold-Bull' still shares
+    # 'bull' with 'Gold Bull Resources'.
     folded = unicodedata.normalize('NFKD', (name or '').translate(_TRANSLITERATE))
-    folded = folded.encode('ascii', 'ignore').decode()
-    folded = _JOINED.sub('', folded)
-    return [t for t in re.findall(r'[a-z0-9]+', folded.lower()) if len(t) >= 2]
+    folded = folded.encode('ascii', 'ignore').decode().lower()
+    split = re.findall(r'[a-z0-9]+', folded)
+    glued = re.findall(r'[a-z0-9]+', _JOINED.sub('', folded))
+    out = [t for t in glued if t not in split] + split
+    return [t for t in out if len(t) >= 2]
 
 
 def names_agree(ours: str, theirs: str) -> bool:

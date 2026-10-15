@@ -17,15 +17,10 @@ import json
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
-from django.utils import timezone
 
 from core.models import NewsArticle
 
-from ._release_backup import write_backup as _write_backup
-
-
-def write_backup(payload) -> str:
-    return _write_backup('hide_promoted_news_articles', payload)
+from ._release_backup import write_backup
 
 
 class Command(BaseCommand):
@@ -61,7 +56,7 @@ class Command(BaseCommand):
         if not opts['apply']:
             self.stdout.write('Dry run. Re-run with --apply to hide them.')
             return
-        path = write_backup({'hidden_ids': [h[0] for h in hits],
+        path = write_backup('hide_promoted_news_articles', {'hidden_ids': [h[0] for h in hits],
                              'titles': {h[0]: h[1] for h in hits}})
         self.stdout.write(f"Backup: {path}")
         n = NewsArticle.objects.filter(id__in=[h[0] for h in hits]).update(is_visible=False)

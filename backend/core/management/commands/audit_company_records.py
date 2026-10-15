@@ -51,7 +51,7 @@ from django.utils import timezone
 
 from core.models import Company, InsiderCoverageState, NewsRelease
 
-from ._release_backup import write_backup as _write_backup
+from ._release_backup import write_backup
 
 # Titles that announce a change to the company's own identity or listing.
 IDENTITY_RE = re.compile(
@@ -74,10 +74,6 @@ _SUFFIX_RE = re.compile(r"\b(?:inc|incorporated|corp|corporation|ltd|limited|co|
 def normalise_name(name: str) -> str:
     name = _SUFFIX_RE.sub(' ', (name or '').lower())
     return ' '.join(re.sub(r'[^a-z0-9 ]+', ' ', name).split())
-
-
-def write_backup(payload) -> str:
-    return _write_backup('audit_company_records', payload)
 
 
 def find_rename_candidates(days: int = 365, today=None) -> list:
@@ -255,7 +251,7 @@ class Command(BaseCommand):
         if not apply:
             w(f"{len(plan)} change(s) would be made. Re-run with --apply to write.")
             return
-        path = write_backup(backup)
+        path = write_backup('audit_company_records', backup)
         w(f"Backup: {path}")
         with transaction.atomic():
             for c, field, value in plan:
