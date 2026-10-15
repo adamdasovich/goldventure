@@ -46,6 +46,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [ ] frontend -- the Ask Socrates starter chips and the company dock's suggested questions should point at what the consolidated tools answer best (one-call dossier, screener, a named person); the chip 'What did X just buy or sell, and what did it pay?' is the one that failed six times on 2026-10-13 and now depends on the release body being fetchable <!-- 2026-10-14 -->
 - [ ] scraping -- data seen wrong in the Socrates audit: Discovery Silver's Cordero project is stored as 'Early Stage Exploration, Gold' (a silver project at feasibility); 55 North Mining's stored market cap read $12.36 on 2026-10-10 <!-- 2026-10-14 -->
 - [ ] assistant -- the Investor table has one row, so `financial_list_investors` was retired; either populate it (placement participants named in releases, SEDI 10% holders) or drop the model and its serializer <!-- 2026-10-14 -->
+- [ ] financings -- on `/open-financings` Scottie Resources Corp. shows three financings open; reconcile them (one round with upsizes / tranches, or separate rounds already closed) <!-- 2026-10-15 -->
 
 ## Someday
 - [ ] Indexes: stamp price rows with Stockwatch's own last-trade date (the parser already reads it) so holidays, no-trade days and the continuity test are right at the source; re-tune the coverage test and stale alarm with it (docs/INDEX_REVIEW_3.md C29) <!-- 2026-10-12 -->
