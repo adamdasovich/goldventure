@@ -432,6 +432,16 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   run. Why not Yahoo alone: on 2026-10-14 it had Strikepoint at 102M
   against the exchange's 7.2M. The index still snapshots counts at each
   review and flags a 2x move until the admin page accepts it.
+- A company stored under another issuer's symbol collects that issuer's
+  closes (Power Metallic under CRE, Mogotes under ISO, found 2026-10-15 by
+  the refresh's issuer-name guard). `manage.py fix_listing --company ID
+  --ticker SYM [--shares N] [--apply]` checks the name with TMX, backs up
+  and deletes the wrong history, sets the ticker and count, writes the
+  real history from Yahoo, and for an open constituent calls
+  `index_calc.correct_price`: the switch from the old close in use to the
+  new one is absorbed by the divisor (a `correction` event dated to the
+  day it adjusted, carrying the replaced closes so a forced recompute and
+  `index_verify` still reproduce the published days).
 - API (`core/views/indexes.py`, cached 10 min): `indexes/`,
   `indexes/<code>/history/` (`?days`, `?overlay=1` adds the metal),
   `.../constituents/`, `.../events/`, `companies/<id>/benchmark/`;

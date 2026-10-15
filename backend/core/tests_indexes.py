@@ -429,6 +429,45 @@ class DailyChainTests(TestCase):
         self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
         self.assertEqual(ic.verify(v3.index), [])
 
+    def test_a_replaced_history_is_absorbed_and_replayed(self):
+        """C's rows were another listing's prints (Power Metallic under CRE,
+        2026-10-15). After the swap the level must not move on the fix, a
+        forced recompute of the published day must reproduce it, and
+        verify must stay clean."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        v2 = ic.run_day(d2)['jmi']
+        c = self.companies['C']
+        old = {sp.date: sp.close_price for sp in StockPrice.objects.filter(company=c)}
+        # The real listing: C$0.40 every day, a 3.3x re-pricing (inside the freeze band).
+        StockPrice.objects.filter(company=c).delete()
+        for d in sorted(old):
+            StockPrice.objects.create(company=c, date=d, close_price=Decimal('0.40'), volume=10000)
+        self.close('C', d3, '0.40')
+        out = ic.correct_price(c.id, old, 'wrong listing')
+        self.assertEqual([o['index'] for o in out], ['jmi', 'jmi-gold'])
+        v2 = IndexValue.objects.get(index__code='jmi', date=d2)
+        ev = IndexEvent.objects.get(index__code='jmi', kind='correction')
+        self.assertEqual((ev.date, ev.detail['old_close'], ev.detail['new_close']), (d2, '0.1200', '0.4000'))
+        self.assertNotEqual(ev.divisor_before, ev.divisor_after)
+        self.assertEqual(v2.divisor_after, ev.divisor_after)
+        divisor_after_fix = v2.divisor_after
+        # A forced recompute of d2 prices C on the old series and keeps the level.
+        v2b = ic.run_day(d2, force=True)['jmi']
+        self.assertEqual(v2b.level, v2.level)
+        self.assertAlmostEqual(float(v2b.divisor_after), float(divisor_after_fix), places=6)
+        # The next day, flat prices: the fix was neutral.
+        v3 = ic.run_day(d3)['jmi']
+        self.assertEqual(v3.status, 'published')
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
+        self.assertEqual(ic.verify(v3.index), [])
+        self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi-gold', date=d3).index), [])
+
     def test_accept_count_clears_the_flag_where_the_review_looks(self):
         """A count flagged at the second Friday and accepted three days
         later: the apply a week on recomputes from the reference date and

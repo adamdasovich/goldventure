@@ -184,6 +184,7 @@ class IndexEvent(models.Model):
         ('restatement', 'Published level restated'),
         ('accept', 'Admin accepted a frozen price or a share count'),
         ('hold', 'Day held or carried'),
+        ('correction', 'Price history replaced; the switch absorbed by the divisor'),
     ]
 
     index = models.ForeignKey(IndexDefinition, on_delete=models.CASCADE, related_name='events')

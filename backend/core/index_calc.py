@@ -912,6 +912,14 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         ids = [r.company_id for r in rows]
         closes = closes_as_of(ids, day)
         prev_closes = closes_as_of(ids, prev.date)
+        # A name whose history was replaced after this day (correct_price)
+        # is priced as it was published: on its old series. Its actual
+        # close is kept for the basket in force after the correction's own
+        # day, where the divisor absorbed the switch.
+        corrections = _corrections_for(index, day)
+        actual_closes = {cid: closes[cid] for cid in corrections if cid in closes}
+        _overlay_old_closes(closes, corrections, day)
+        _overlay_old_closes(prev_closes, corrections, prev.date)
         # A print the admin accepted after this close (accept_price, dated
         # to the day whose divisor_after it adjusted). The day is reproduced
         # as it was published, the name at its held price, and the switch
@@ -1023,6 +1031,9 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         missing = {r.company_id for r in tomorrow_rows} - set(closes_next)
         if missing:
             closes_next.update(closes_as_of(missing, day))
+        for cid, corr in corrections.items():
+            if corr['event_date'] == day and cid in actual_closes:
+                closes_next[cid] = actual_closes[cid]
         mv_next = market_value(tomorrow_rows, closes_next, prices=replay_prices)
         divisor_after = _q10(divisor * mv_next / mv) if mv_next > 0 else divisor
         if (existing and existing.divisor_after != existing.divisor
@@ -1110,6 +1121,89 @@ def accept_price(company_id: int, note: str = '') -> List[dict]:
             out.append({'index': r.index.code, **detail})
     bump_index_cache()
     return out
+
+
+def correct_price(company_id: int, old_closes: Dict[date, Decimal], note: str = '') -> List[dict]:
+    """Operator: a constituent's price history was replaced, because the
+    rows were another listing's prints (Power Metallic carried Critical
+    Elements' closes under the wrong ticker, 2026-10-15). Every open spell
+    switches from the old close in use on the latest published day to the
+    actual close now stored for that day, the switch absorbed by the
+    divisor in force, so the level does not move on a data fix; a freeze
+    ends. `old_closes` is the replaced series ({date: close}); the event
+    keeps it so a forced recompute or `verify` of an earlier day prices
+    the name as it was published (calculate_day and verify replay it).
+
+    Dated, like an accept, to the day whose divisor_after it adjusted."""
+    out = []
+    today = today_et()
+    series = {d: Decimal(str(p)) for d, p in old_closes.items() if d not in TSX_HOLIDAYS}
+    with transaction.atomic():
+        spells = list(IndexConstituent.objects.filter(
+            company_id=company_id, effective_to__isnull=True).select_related('index', 'company'))
+        for r in spells:
+            latest = IndexValue.objects.filter(index=r.index).order_by('-date').first()
+            if latest is None:
+                continue
+            new = closes_as_of([company_id], latest.date).get(company_id)
+            if new is None:
+                continue
+            if r.held_price is not None:
+                old = Decimal(r.held_price)
+            else:
+                dates = [d for d in series if d <= latest.date]
+                if not dates:
+                    continue
+                old = series[max(dates)]
+            f = Decimal(r.cap_factor)
+            delta = (Decimal(new[0]) - old) * Decimal(r.shares) * f
+            d_old = Decimal(latest.divisor_after)
+            mv_prev = Decimal(latest.level) * d_old
+            d_new = _q10(d_old * (mv_prev + delta) / mv_prev) if mv_prev > 0 else d_old
+            latest.divisor_after = d_new
+            latest.save(update_fields=['divisor_after', 'updated_at'])
+            detail = {'company_id': company_id, 'name': r.company.name, 'old_close': str(old),
+                      'new_close': str(new[0]), 'close_date': new[1].isoformat(),
+                      'corrected_on': today.isoformat(), 'note': note,
+                      'old_closes': {d.isoformat(): str(p) for d, p in sorted(series.items())}}
+            IndexEvent.objects.create(index=r.index, date=latest.date, kind='correction',
+                                      divisor_before=d_old, divisor_after=d_new, level=latest.level,
+                                      detail=detail)
+            if r.held_price is not None:
+                r.held_price = None
+                r.held_since = None
+                r.save(update_fields=['held_price', 'held_since'])
+            out.append({'index': r.index.code, 'date': latest.date.isoformat(), 'old_close': str(old),
+                        'new_close': str(new[0]), 'divisor_before': str(d_old), 'divisor_after': str(d_new)})
+    bump_index_cache()
+    return out
+
+
+def _corrections_for(index: IndexDefinition, day: date) -> Dict[int, dict]:
+    """The replaced closes of names whose history was corrected on or after
+    `day` ({company_id: {'closes': {date: close}, 'event_date': date}}):
+    on those days the index was published on the old series, and a
+    recompute must see it. The basket in force after the event's own day
+    is priced at the new close, which is the switch its divisor absorbed."""
+    out: Dict[int, dict] = {}
+    for e in IndexEvent.objects.filter(index=index, date__gte=day, kind='correction').order_by('date'):
+        d = e.detail or {}
+        cid = d.get('company_id')
+        if cid is None or cid in out or not d.get('old_closes'):
+            continue
+        out[cid] = {'closes': {date.fromisoformat(k): Decimal(v) for k, v in d['old_closes'].items()},
+                    'event_date': e.date}
+    return out
+
+
+def _overlay_old_closes(closes: dict, corrections: Dict[int, dict], day: date) -> None:
+    """Price corrected names at their replaced close on or before `day`."""
+    for cid, corr in corrections.items():
+        series = corr['closes']
+        dates = [d for d in series if d <= day]
+        if dates:
+            d = max(dates)
+            closes[cid] = (series[d], d, 'correction replay')
 
 
 def pending_reference_date(master: IndexDefinition) -> Optional[date]:
@@ -1316,6 +1410,7 @@ def verify(index: IndexDefinition) -> List[dict]:
                              'stored': str(v.divisor), 'expected': str(prev.divisor_after)})
         rows = list(basket_on(index, v.date))
         closes = closes_as_of([r.company_id for r in rows], v.date)
+        _overlay_old_closes(closes, _corrections_for(index, v.date), v.date)
         held = {h['company_id']: Decimal(str(h['previous'])) for h in (v.held_names or [])}
         # A restatement applied after this day rewrote the closes up to its
         # `through` date and the spell's count together. A day on or before
