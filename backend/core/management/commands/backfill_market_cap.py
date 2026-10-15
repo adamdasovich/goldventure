@@ -12,7 +12,9 @@ locally either.
 Since 2026-10-14 the weekly `refresh_share_counts` keeps the share count
 current from the exchange's own figure (TMX) and the daily price save
 stamps the market cap, so this is the one-off filler for a name neither
-covers yet. A count it writes is marked source 'yahoo' with today's date.
+covers yet. A count it writes is marked source 'yahoo' with today's date;
+a count the exchange or an admin wrote ('tmx', 'admin') is left alone and
+only the market cap and price are refreshed.
 
 Source
 ------
@@ -104,10 +106,15 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _save(company, shares, mcap_usd, price):
+    # Counts these sources wrote are not replaced by Yahoo's: the exchange's
+    # figure and a hand correction both outrank it (Strikepoint, 2026-10-14:
+    # Yahoo 102M, the exchange 7.2M, the truth in between for a week).
+    PROTECTED_SOURCES = ('tmx', 'admin')
+
+    @classmethod
+    def _save(cls, company, shares, mcap_usd, price):
         fields = []
-        if shares:
+        if shares and company.shares_outstanding_source not in cls.PROTECTED_SOURCES:
             company.shares_outstanding = int(shares)
             company.shares_outstanding_source = 'yahoo'
             company.shares_outstanding_as_of = today_et()

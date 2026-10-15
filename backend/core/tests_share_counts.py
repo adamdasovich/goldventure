@@ -1,6 +1,7 @@
 """
 Share counts from the exchange (2026-10-14): the TMX quote parse, the
-change rules, and the weekly refresh's writes and provenance.
+change rules, the issuer-name guard, the admin hold, the lock, and the
+weekly refresh's writes and provenance.
 
 The TMX payloads are cut down from real answers for CUAU:CNX, GENM and
 CUEX on 2026-10-14.
@@ -9,10 +10,12 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 
 from core.models import Company, InsiderCoverageState, StockPrice
-from core.tasks_share_counts import classify, format_report, refresh_share_counts
+from core.tasks_share_counts import (LOCK_KEY, admin_count_holds, classify, format_report,
+                                     names_agree, refresh_share_counts)
 from mcp_servers.tmx_insider_client import TMXInsiderError, fetch_share_count
 
 
@@ -38,10 +41,9 @@ class FakeSession:
         answer = self.answers.get(symbol, TMX_404)
         if isinstance(answer, Exception):
             raise answer
-        resp = FakeResponse(answer)
         if isinstance(answer, int):
-            resp = FakeResponse({}, answer)
-        return resp
+            return FakeResponse({}, answer)
+        return FakeResponse(answer)
 
 
 class FakeResponse:
@@ -78,6 +80,28 @@ class FetchShareCountTests(SimpleTestCase):
             fetch_share_count('GENM', session=FakeSession({'GENM': other}))
 
 
+class NamesAgreeTests(SimpleTestCase):
+    def test_same_company_in_different_spellings(self):
+        for ours, theirs in [
+            ('Strike Point Gold', 'Strikepoint Gold Inc.'),
+            ('CopperEx', 'CopperEx Resources Corporation'),
+            ('Meta Critical Minerals Inc.', 'Meta Critical Minerals Inc Com'),
+            ('Q-Gold', 'Q-Gold Resources Ltd.'),
+            ('Metals Group', 'Metals Group Inc'),
+            ('Bunker Hill Mining Corp.', 'Bunker Hill Mining Corp.'),
+            ('Generation Mining', ''),
+        ]:
+            self.assertTrue(names_agree(ours, theirs), (ours, theirs))
+
+    def test_another_issuer_under_the_symbol(self):
+        for ours, theirs in [
+            ('Laiva Gold', 'Edgemont Gold Corp.'),
+            ('Generation Mining', 'X Corp'),
+            ('Silver Spruce Resources', 'Aurora Copper Ltd.'),
+        ]:
+            self.assertFalse(names_agree(ours, theirs), (ours, theirs))
+
+
 class ClassifyTests(SimpleTestCase):
     def test_plain_cases(self):
         self.assertEqual(classify(None, 100, None, None)[0], 'filled')
@@ -99,6 +123,7 @@ class ClassifyTests(SimpleTestCase):
 
 class RefreshTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.genm = Company.objects.create(name='Generation Mining', ticker_symbol='GENM', exchange='tsx',
                                            status='public', shares_outstanding=322_722_573)
         self.cuau = Company.objects.create(name='Forte Minerals', ticker_symbol='CUAU', exchange='cse',
@@ -108,9 +133,9 @@ class RefreshTests(TestCase):
         StockPrice.objects.create(company=self.cuex, date=date(2026, 9, 17), close_price=Decimal('0.045'))
         self.private = Company.objects.create(name='Private Co', ticker_symbol='', exchange='', status='private')
         self.answers = {
-            'GENM': tmx_quote('GENM', 697_840_243, 0.46),
-            'CUAU:CNX': tmx_quote('CUAU:CNX', 78_200_058, 1.6),
-            'CUEX': tmx_quote('CUEX', 3_183_301, 0.45),
+            'GENM': tmx_quote('GENM', 697_840_243, 0.46, name='Generation Mining Limited'),
+            'CUAU:CNX': tmx_quote('CUAU:CNX', 78_200_058, 1.6, name='Forte Minerals Corp.'),
+            'CUEX': tmx_quote('CUEX', 3_183_301, 0.45, name='CopperEx Resources Corporation'),
         }
 
     def run_refresh(self, apply=False, answers=None, **kw):
@@ -129,7 +154,6 @@ class RefreshTests(TestCase):
         self.assertEqual(self.genm.shares_outstanding_source, '')
         # CSE symbols go to TMX with the :CNX suffix first.
         self.assertIn('CUAU:CNX', session.calls)
-        self.assertNotIn('', session.calls)
         text = format_report(report)
         self.assertIn('dry run', text)
         self.assertIn('Needs a look', text)
@@ -147,29 +171,52 @@ class RefreshTests(TestCase):
                          ('tmx', date(2026, 10, 18)))
         self.assertEqual(self.genm.shares_outstanding_source, 'tmx')
 
+    def test_another_issuers_count_is_refused_by_name(self):
+        # The symbol fell through to the other venue's spelling and found a
+        # different company there.
+        answers = {'GENM:CNX': tmx_quote('GENM:CNX', 48_000_000, 0.1, name='Genmark Diagnostics Corp.')}
+        report, session = self.run_refresh(apply=True, answers=answers, company_ids=[self.genm.id])
+        self.assertEqual(session.calls, ['GENM', 'GENM:CNX'])
+        self.assertEqual(len(report['mismatch']), 1)
+        self.assertIn('Genmark Diagnostics', report['mismatch'][0])
+        self.assertEqual(report['changes'], [])
+        self.genm.refresh_from_db()
+        self.assertEqual(self.genm.shares_outstanding, 322_722_573)
+        self.assertIn('Name mismatches', format_report(report))
+
     def test_a_recent_admin_count_outranks_the_exchange(self):
         # Strikepoint: TMX lagged the receipt conversion; the hand-set
         # 102.2M must survive the Saturday refresh, for a month.
-        skp = Company.objects.create(name='Strikepoint', ticker_symbol='SKP', exchange='tsxv', status='public',
-                                     shares_outstanding=102_239_241, shares_outstanding_source='admin',
+        skp = Company.objects.create(name='Strike Point Gold', ticker_symbol='SKP', exchange='tsxv',
+                                     status='public', shares_outstanding=102_239_241,
+                                     shares_outstanding_source='admin',
                                      shares_outstanding_as_of=date(2026, 10, 15))
-        answers = {'SKP': tmx_quote('SKP', 7_239_241, 1.7)}
+        answers = {'SKP': tmx_quote('SKP', 7_239_241, 1.7, name='Strikepoint Gold Inc.')}
         report, _ = self.run_refresh(apply=True, answers=answers, company_ids=[skp.id])
         skp.refresh_from_db()
         self.assertEqual((skp.shares_outstanding, skp.shares_outstanding_source), (102_239_241, 'admin'))
         self.assertEqual(report['held'], 1)
         self.assertEqual(report['changes'][0]['kind'], 'held')
         self.assertIn('held (admin count kept)', format_report(report))
+        # TMX agreeing one Saturday must not strip the hold.
+        answers = {'SKP': tmx_quote('SKP', 102_239_241, 1.7, name='Strikepoint Gold Inc.')}
+        report, _ = self.run_refresh(apply=True, answers=answers, company_ids=[skp.id])
+        skp.refresh_from_db()
+        self.assertEqual((skp.shares_outstanding_source, skp.shares_outstanding_as_of),
+                         ('admin', date(2026, 10, 15)))
+        self.assertEqual(report['unchanged'], 1)
         # A month on, the exchange's figure resumes.
         skp.shares_outstanding_as_of = date(2026, 9, 1)
         skp.save(update_fields=['shares_outstanding_as_of'])
+        self.assertFalse(admin_count_holds(skp, date(2026, 10, 18)))
+        answers = {'SKP': tmx_quote('SKP', 7_239_241, 1.7, name='Strikepoint Gold Inc.')}
         report, _ = self.run_refresh(apply=True, answers=answers, company_ids=[skp.id])
         skp.refresh_from_db()
         self.assertEqual((skp.shares_outstanding, skp.shares_outstanding_source), (7_239_241, 'tmx'))
 
     def test_the_insider_feeds_symbol_override_is_honoured(self):
         InsiderCoverageState.objects.create(company=self.genm, symbol_override='GENM.A')
-        answers = dict(self.answers, **{'GENM.A': tmx_quote('GENM.A', 500, 1.0)})
+        answers = {'GENM.A': tmx_quote('GENM.A', 500, 1.0, name='Generation Mining Limited')}
         report, session = self.run_refresh(answers=answers, company_ids=[self.genm.id])
         self.assertEqual(session.calls, ['GENM.A'])
         self.assertEqual(report['changes'][0]['new'], 500)
@@ -190,14 +237,53 @@ class RefreshTests(TestCase):
         self.assertEqual(len(report['errors']), 5)
         self.assertLess(report['checked'], 6)
 
-    def test_foreign_listings_come_from_yahoo(self):
+    def test_an_unexpected_answer_costs_one_company_not_the_run(self):
+        # A share count TMX formats as a string: int() fails inside the parse.
+        bad = tmx_quote('GENM', 697_840_243, 0.46, name='Generation Mining Limited')
+        bad['data']['getQuoteBySymbol']['totalSharesOutStanding'] = '697,840,243'
+        answers = dict(self.answers, GENM=bad)
+        report, _ = self.run_refresh(apply=True, answers=answers)
+        self.assertEqual(report['checked'], 3)
+        self.assertEqual(len(report['errors']), 1)
+        self.assertIn('GENM', report['errors'][0])
+        self.assertFalse(report['stopped'])
+        self.cuex.refresh_from_db()
+        self.assertEqual(self.cuex.shares_outstanding, 3_183_301)
+
+    def test_one_run_at_a_time(self):
+        cache.add(LOCK_KEY, 'running', 60)
+        report, session = self.run_refresh(apply=True)
+        self.assertTrue(report['locked'])
+        self.assertEqual(session.calls, [])
+        self.assertIn('another share-count refresh is running', format_report(report))
+        cache.delete(LOCK_KEY)
+        report, _ = self.run_refresh()
+        self.assertFalse(report['locked'])
+        self.assertIsNone(cache.get(LOCK_KEY))   # released afterwards
+
+    def test_foreign_listings_come_from_yahoo_without_fx(self):
         dc = Company.objects.create(name='Dakota Gold', ticker_symbol='DC', exchange='nyse_american',
                                     status='public', shares_outstanding=134_172_991)
         with patch('mcp_servers.yahoo_quotes.YahooQuoteClient.quote',
-                   return_value=(134_500_000, 700_000_000, 'USD', 5.24)) as quote:
+                   return_value=(134_500_000, None, 'USD', 5.24)) as quote:
             report, session = self.run_refresh(apply=True, company_ids=[dc.id])
-        quote.assert_called_once_with('DC')
+        quote.assert_called_once_with('DC', want_mcap=False)
         self.assertEqual(session.calls, [])
         dc.refresh_from_db()
         self.assertEqual((dc.shares_outstanding, dc.shares_outstanding_source), (134_500_000, 'yahoo'))
         self.assertEqual(report['updated'], 1)
+
+
+class BackfillMarketCapTests(TestCase):
+    def test_a_count_from_the_exchange_or_an_admin_is_not_replaced_by_yahoo(self):
+        from core.management.commands.backfill_market_cap import Command
+        tmx = Company.objects.create(name='A', ticker_symbol='AAA', exchange='tsxv', status='public',
+                                     shares_outstanding=100, shares_outstanding_source='tmx')
+        fresh = Company.objects.create(name='B', ticker_symbol='BBB', exchange='tsxv', status='public')
+        Command._save(tmx, 999, 5_000_000, 0.5)
+        Command._save(fresh, 999, 5_000_000, 0.5)
+        tmx.refresh_from_db()
+        fresh.refresh_from_db()
+        self.assertEqual((tmx.shares_outstanding, tmx.shares_outstanding_source), (100, 'tmx'))
+        self.assertEqual(tmx.market_cap_usd, Decimal('5000000'))
+        self.assertEqual((fresh.shares_outstanding, fresh.shares_outstanding_source), (999, 'yahoo'))

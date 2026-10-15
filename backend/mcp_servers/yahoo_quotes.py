@@ -107,11 +107,14 @@ class YahooQuoteClient:
         self.fx = rates
         return rates
 
-    def quote(self, symbol: str) -> Optional[Tuple[Optional[int], Optional[int], str, Optional[float]]]:
-        """(shares outstanding, market cap in USD, currency, price) or None."""
+    def quote(self, symbol: str, want_mcap: bool = True
+              ) -> Optional[Tuple[Optional[int], Optional[int], str, Optional[float]]]:
+        """(shares outstanding, market cap in USD, currency, price) or None.
+        With want_mcap False the FX rates are not fetched and the market cap
+        comes back None: the share-count refresh reads only the count."""
         if self.crumb is None and not self.authenticate():
             return None
-        if self.fx is None:
+        if self.fx is None and want_mcap:
             self.load_fx()
         data = self._get(
             'https://query1.finance.yahoo.com/v10/finance/quoteSummary/'
@@ -132,6 +135,8 @@ class YahooQuoteClient:
         price = raw(price_mod, 'regularMarketPrice')
         currency = (price_mod.get('currency') or 'USD').upper()
 
+        if not want_mcap:
+            return (int(shares) if shares else None), None, currency, price
         rate = self.fx.get('GBP_PENCE' if currency == 'GBP' and price and price > 50 else currency)
         if rate is None:
             return None

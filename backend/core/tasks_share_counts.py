@@ -33,9 +33,23 @@ it is the count; but a move of 2x or more is reported for a look, and a
 drop that the exchange's price mirrors (shares down k-fold, price up about
 k-fold against our last close) is reported as a consolidation the price
 history has not caught up with, to be restated with
-`adjust_price_history`. The index protects itself separately: it snapshots
-counts at each review and flags a 2x move against its snapshot until the
-admin page accepts it.
+`adjust_price_history`. Three guards:
+
+- The issuer's name must agree with ours. The symbol candidates fall
+  through to the other venue's spelling, so a reassigned symbol would
+  otherwise return another issuer's count; a mismatch is reported and
+  nothing is written.
+- A count set by hand in the last ADMIN_HOLD_DAYS (source 'admin', which
+  the Django admin stamps on an edit) outranks the exchange's: TMX lagged
+  Strikepoint's receipt conversion by more than a week (7.2M against the
+  real 102.2M), and the refresh would have undone the correction every
+  Saturday. A held count keeps its provenance too.
+- Five TMX errors in a row, or the task's soft time limit, end the run
+  with the report so far; one run at a time (a cache lock, as the insider
+  fetch has).
+
+The index protects itself separately: it snapshots counts at each review
+and flags a 2x move against its snapshot until the admin page accepts it.
 
 Weekly on Saturday morning (`refresh_share_counts_task`, default queue):
 ~370 small JSON requests. Dry run and one-company runs via
@@ -43,13 +57,15 @@ Weekly on Saturday morning (`refresh_share_counts_task`, default queue):
 """
 
 import logging
+import re
 import time
 from decimal import Decimal
 from typing import Dict, List, Optional
 
 import requests
 from celery import shared_task
-from django.db import transaction
+from celery.exceptions import SoftTimeLimitExceeded
+from django.core.cache import cache
 
 from core.trading_calendar import today_et
 from mcp_servers.tmx_insider_client import (TMX_EXCHANGES, TMXInsiderError, fetch_share_count,
@@ -65,8 +81,41 @@ LARGE_CHANGE = Decimal('2')        # a change this big (either way) is reported
 CONSOLIDATION_TOLERANCE = Decimal('1.5')   # price ratio within this factor of the share ratio
 REQUEST_DELAY_S = 0.3
 MAX_CONSECUTIVE_ERRORS = 5         # an outage, not five unlucky companies
+ADMIN_HOLD_DAYS = 30
+LOCK_KEY = 'share-count-refresh-lock'
+LOCK_TTL = 3600
 
 FLAGGED_KINDS = ('consolidation', 'large_drop', 'large_rise')
+
+# Words that say nothing about which issuer a name belongs to.
+_GENERIC = {
+    'inc', 'corp', 'corporation', 'ltd', 'limited', 'co', 'company', 'the', 'group', 'holdings',
+    'international', 'mining', 'mines', 'minerals', 'metals', 'metal', 'resources', 'resource',
+    'exploration', 'explorations', 'gold', 'silver', 'copper', 'lithium', 'uranium', 'nickel',
+    'energy', 'ventures', 'capital', 'com', 'cl', 'class', 'a', 'b', 'j', 'sv', 'nv',
+}
+
+
+def _name_tokens(name: str) -> List[str]:
+    return [t for t in re.findall(r'[a-z0-9]+', (name or '').lower()) if len(t) >= 2]
+
+
+def names_agree(ours: str, theirs: str) -> bool:
+    """
+    Whether the exchange's issuer name is the same company as ours. True on
+    a shared distinctive word ('strikepoint', 'bunker'), or when nothing
+    distinctive is left on either side, a shared first word. An empty name
+    from the exchange cannot be judged and passes.
+    """
+    a, b = _name_tokens(ours), _name_tokens(theirs)
+    if not a or not b:
+        return True
+    da = [t for t in a if t not in _GENERIC]
+    db = [t for t in b if t not in _GENERIC]
+    if da and db:
+        return bool(set(da) & set(db)) or any(x.startswith(y) or y.startswith(x)
+                                               for x in da for y in db if min(len(x), len(y)) >= 4)
+    return a[0] == b[0]
 
 
 def listed_companies(company_ids: Optional[List[int]] = None):
@@ -93,20 +142,26 @@ def tmx_symbols_for(company) -> List[str]:
 def observe(company, session, yahoo) -> Optional[Dict]:
     """
     The exchange's current count for a company, or None when no source
-    has it. Raises TMXInsiderError on a TMX transport problem.
+    has it. A TMX answer whose issuer name does not match ours comes back
+    with 'mismatch' set and no count. Raises TMXInsiderError on a TMX
+    transport problem.
     """
     if company.exchange in TMX_EXCHANGES:
         for symbol in tmx_symbols_for(company):
             q = fetch_share_count(symbol, session=session)
-            if q:
-                return {'shares': q['shares'], 'price': q['price'], 'name': q['name'],
-                        'symbol': q['symbol'], 'source': SOURCE_TMX}
+            if not q:
+                continue
+            if not names_agree(company.name, q['name']):
+                return {'mismatch': True, 'name': q['name'], 'symbol': q['symbol'],
+                        'shares': q['shares'], 'source': SOURCE_TMX}
+            return {'shares': q['shares'], 'price': q['price'], 'name': q['name'],
+                    'symbol': q['symbol'], 'source': SOURCE_TMX}
         return None
     from mcp_servers.yahoo_quotes import yahoo_symbol
     symbol = yahoo_symbol(company.ticker_symbol, company.exchange)
     if not symbol or yahoo is None:
         return None
-    data = yahoo.quote(symbol)
+    data = yahoo.quote(symbol, want_mcap=False)
     if not data or not data[0]:
         return None
     shares, _, _, price = data
@@ -135,20 +190,50 @@ def classify(old: Optional[int], new: int, exchange_price, last_close) -> tuple:
     return 'updated', f"{(ratio - 1) * 100:+.1f}%"
 
 
+def admin_count_holds(company, today) -> bool:
+    """A count set by hand in the last ADMIN_HOLD_DAYS is kept over the
+    exchange's; after that the exchange's figure resumes."""
+    return (company.shares_outstanding_source == 'admin'
+            and company.shares_outstanding_as_of is not None
+            and (today - company.shares_outstanding_as_of).days < ADMIN_HOLD_DAYS)
+
+
+def _empty_report(apply: bool) -> Dict:
+    return {'checked': 0, 'unchanged': 0, 'updated': 0, 'filled': 0, 'flagged': 0, 'held': 0,
+            'mismatch': [], 'no_data': [], 'errors': [], 'changes': [], 'applied': apply,
+            'stopped': '', 'locked': False}
+
+
 def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = False,
                          delay: float = REQUEST_DELAY_S, session=None, log=None) -> Dict:
     """
     Check every listed company's count against the exchange; write the
     changes when `apply`. Returns the report: counts per outcome and one
-    line per company that changed, was flagged, or could not be read.
+    line per company that changed, was flagged, held, mismatched, or could
+    not be read. A second run while one holds the lock returns at once
+    with 'locked' set.
     """
-    from .models import StockPrice
     log = log or (lambda s: None)
-    session = session or requests.Session()
+    report = _empty_report(apply)
+    if not cache.add(LOCK_KEY, 'running', LOCK_TTL):
+        report['locked'] = True
+        report['stopped'] = 'another share-count refresh is running'
+        log(report['stopped'])
+        return report
+    try:
+        _walk(report, company_ids, apply, delay, session or requests.Session(), log)
+    except SoftTimeLimitExceeded:
+        report['stopped'] = f"time limit reached after {report['checked']} companies"
+        log(report['stopped'])
+    finally:
+        cache.delete(LOCK_KEY)
+    return report
+
+
+def _walk(report: Dict, company_ids, apply: bool, delay: float, session, log) -> None:
+    from .models import StockPrice
     yahoo = None
     today = today_et()
-    report = {'checked': 0, 'unchanged': 0, 'updated': 0, 'filled': 0, 'flagged': 0, 'held': 0,
-              'no_data': [], 'errors': [], 'changes': [], 'applied': apply, 'stopped': ''}
     consecutive_errors = 0
 
     for company in listed_companies(company_ids):
@@ -159,11 +244,15 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
         try:
             obs = observe(company, session, yahoo)
             consecutive_errors = 0
-        except TMXInsiderError as exc:
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            # A transport problem, or an answer shaped in a way the parser
+            # did not expect: the company is reported, the run goes on.
             consecutive_errors += 1
             report['errors'].append(f"{company.ticker_symbol}: {exc}")
             log(f"  {company.ticker_symbol}: error {exc}")
-            if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+            if isinstance(exc, TMXInsiderError) and consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
                 report['stopped'] = f"{consecutive_errors} TMX errors in a row; stopped at {company.ticker_symbol}"
                 log(report['stopped'])
                 break
@@ -173,17 +262,24 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
         if obs is None:
             report['no_data'].append(f"{company.ticker_symbol} ({company.exchange})")
             continue
+        if obs.get('mismatch'):
+            line = (f"{company.ticker_symbol} ({company.exchange}): {obs['symbol']} is "
+                    f"'{obs['name']}' on the exchange, not '{company.name}'; nothing written")
+            report['mismatch'].append(line)
+            log(f"  {line}")
+            continue
 
         old = company.shares_outstanding
         new = obs['shares']
+        held = admin_count_holds(company, today)
+        if held and old == new:
+            # The hand-set count is confirmed; its provenance stays 'admin'.
+            report['unchanged'] += 1
+            continue
         last_close = (StockPrice.objects.filter(company=company).order_by('-date')
                       .values_list('close_price', flat=True).first())
         kind, note = classify(old, new, obs['price'], last_close)
-        if kind != 'unchanged' and admin_count_holds(company, today):
-            # A count someone set by hand recently outranks the exchange's
-            # for a while: TMX lagged Strikepoint's receipt conversion by
-            # more than a week (7.2M against the real 102.2M), and the
-            # refresh would have undone the correction every Saturday.
+        if held:
             kind, note = 'held', (f"admin count of {company.shares_outstanding_as_of} kept; "
                                   f"the exchange says {new:,} ({note})")
         if kind in FLAGGED_KINDS:
@@ -204,28 +300,18 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
             if kind != 'unchanged':
                 company.shares_outstanding = new
                 fields.append('shares_outstanding')
-            with transaction.atomic():
-                company.save(update_fields=fields)
-    return report
-
-
-ADMIN_HOLD_DAYS = 30
-
-
-def admin_count_holds(company, today) -> bool:
-    """A count set by hand in the last ADMIN_HOLD_DAYS is kept over the
-    exchange's; after that the exchange's figure resumes."""
-    return (company.shares_outstanding_source == 'admin'
-            and company.shares_outstanding_as_of is not None
-            and (today - company.shares_outstanding_as_of).days < ADMIN_HOLD_DAYS)
+            company.save(update_fields=fields)
 
 
 def format_report(report: Dict) -> str:
+    if report.get('locked'):
+        return report['stopped']
     lines = [
         f"Share counts checked against the exchange: {report['checked']} companies, "
         f"{report['unchanged']} unchanged, {report['updated']} updated, {report['filled']} filled, "
         f"{report['flagged']} flagged, {report['held']} held (admin count kept), "
-        f"{len(report['no_data'])} without data, {len(report['errors'])} errors"
+        f"{len(report['mismatch'])} name mismatches, {len(report['no_data'])} without data, "
+        f"{len(report['errors'])} errors"
         + ("" if report['applied'] else " (dry run, nothing written)"),
     ]
     flagged = [c for c in report['changes'] if c['kind'] in FLAGGED_KINDS]
@@ -234,7 +320,15 @@ def format_report(report: Dict) -> str:
         for c in flagged:
             lines.append(f"  {c['name']} ({c['exchange'].upper()}:{c['ticker']}, id {c['company_id']}): "
                          f"{c['old']:,} -> {c['new']:,}; {c['kind']}: {c['note']}")
-    plain = [c for c in report['changes'] if c['kind'] not in FLAGGED_KINDS]
+    held = [c for c in report['changes'] if c['kind'] == 'held']
+    if held:
+        lines.append("\nHeld (a hand-set count kept over the exchange's):")
+        for c in held:
+            lines.append(f"  {c['ticker']:6} {c['note']}")
+    if report['mismatch']:
+        lines.append("\nName mismatches (nothing written; check the symbol or set an override):")
+        lines += [f"  {m}" for m in report['mismatch']]
+    plain = [c for c in report['changes'] if c['kind'] not in FLAGGED_KINDS and c['kind'] != 'held']
     if plain:
         lines.append("\nUpdated:")
         for c in plain:
@@ -249,7 +343,7 @@ def format_report(report: Dict) -> str:
     return "\n".join(lines)
 
 
-@shared_task(bind=True, time_limit=1800, soft_time_limit=1700, on_failure=log_task_failure)
+@shared_task(bind=True, time_limit=3600, soft_time_limit=3500, on_failure=log_task_failure)
 def refresh_share_counts_task(self, company_ids=None, dry_run=False):
     """Weekly: every listed company's count from the exchange; a mail when
     anything changed or stands out."""
@@ -258,9 +352,12 @@ def refresh_share_counts_task(self, company_ids=None, dry_run=False):
     text = format_report(report)
     logger.info(text)
     emailed = False
-    if not dry_run and (report['changes'] or report['errors'] or report['stopped']):
+    noteworthy = report['changes'] or report['mismatch'] or report['errors'] or report['stopped']
+    if not dry_run and not report['locked'] and noteworthy:
         emailed = _email_admin(
-            f"Share counts: {report['updated'] + report['filled']} updated, {report['flagged']} flagged", text)
+            f"Share counts: {report['updated'] + report['filled']} updated, {report['flagged']} flagged, "
+            f"{len(report['mismatch'])} mismatches", text)
     return {'checked': report['checked'], 'updated': report['updated'], 'filled': report['filled'],
-            'flagged': report['flagged'], 'no_data': len(report['no_data']),
-            'errors': len(report['errors']), 'emailed': emailed, 'stopped': report['stopped']}
+            'flagged': report['flagged'], 'held': report['held'], 'mismatch': len(report['mismatch']),
+            'no_data': len(report['no_data']), 'errors': len(report['errors']), 'emailed': emailed,
+            'stopped': report['stopped'], 'locked': report['locked']}

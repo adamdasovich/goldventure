@@ -13,6 +13,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsStaffOrReadOnly
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Max, Q
@@ -120,7 +121,10 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     ALLOWED_LIST_PARAMS = frozenset({'commodity', 'limit', 'ticker'})
     STRICT_LIST_PARAMS = False
     queryset = Company.objects.all()
-    permission_classes = [IsAuthenticatedOrReadOnly]  # Allow reads, require auth for writes
+    # Reads for anyone; create / update / delete for staff. Company
+    # representatives edit their own company through the company-portal
+    # views, never through this endpoint (core/permissions.py).
+    permission_classes = [IsStaffOrReadOnly]
     pagination_class = FlexiblePagePagination
 
     def get_serializer_class(self):

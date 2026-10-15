@@ -48,6 +48,17 @@ class CompanyAdmin(admin.ModelAdmin):
     list_display = ['name', 'ticker_symbol', 'exchange', 'status', 'is_active']
     list_filter = ['status', 'exchange', 'is_active']
     search_fields = ['name', 'former_names', 'ticker_symbol']
+    readonly_fields = ['shares_outstanding_source', 'shares_outstanding_as_of']
+
+    def save_model(self, request, obj, form, change):
+        # A share count edited here is a hand correction: the weekly
+        # exchange refresh keeps it for 30 days (core/tasks_share_counts.py
+        # admin_count_holds), which only works if the edit is marked.
+        if 'shares_outstanding' in form.changed_data:
+            from .trading_calendar import today_et
+            obj.shares_outstanding_source = 'admin'
+            obj.shares_outstanding_as_of = today_et()
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(Project)

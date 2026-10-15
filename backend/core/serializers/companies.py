@@ -67,7 +67,9 @@ class CompanySerializer(serializers.ModelSerializer):
             'created_at', 'updated_at', 'project_count', 'latest_news_date', 'news_count',
             'insider_activity',
         ]
-        read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score']
+        read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score',
+                            # Provenance is written by the refresh and the admin, never by a client.
+                            'shares_outstanding_source', 'shares_outstanding_as_of']
         extra_kwargs = {
             # Optional for user submissions, but with an explicit default:
             # the model field has none, so an omitted status stored '' — an
@@ -580,7 +582,9 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
             'presentation_url', 'fact_sheet_url', 'technical_report_url',
             'has_management', 'has_financial_filings',
         ]
-        read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score']
+        read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score',
+                            # Provenance is written by the refresh and the admin, never by a client.
+                            'shares_outstanding_source', 'shares_outstanding_as_of']
 
     def get_has_management(self, obj):
         from core.models import CompanyPerson
