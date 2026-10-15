@@ -32,15 +32,29 @@ class CompanyWritePermissionTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data['shares_outstanding_source'], 'tmx')
 
-    def test_a_registered_account_cannot_write(self):
+    def test_a_registered_account_cannot_edit_or_delete(self):
         client = APIClient()
         client.force_authenticate(self.investor)
         self.assertEqual(client.patch(self.url, {'name': 'Owned'}, format='json').status_code, 403)
-        self.assertEqual(client.post('/api/companies/', {'name': 'New', 'status': 'public'},
-                                     format='json').status_code, 403)
         self.assertEqual(client.delete(self.url).status_code, 403)
         self.company.refresh_from_db()
         self.assertEqual(self.company.name, 'Q-Gold')
+
+    def test_a_registered_account_can_still_submit_a_company(self):
+        # The "Submit a company" page: the row waits for a superuser's approval.
+        client = APIClient()
+        client.force_authenticate(self.investor)
+        submission = {
+            'name': 'Submitted Gold Corp', 'status': 'public', 'website_url': 'https://submittedgold.example.com/',
+            'company_size': '1-10', 'industry': 'Mining', 'location': 'Vancouver, BC',
+            'contact_email': 'ir@submittedgold.example.com',
+            'brief_description': 'A gold explorer with two early-stage projects in the Golden Triangle '
+                                 'of British Columbia, submitted through the public form for review.',
+        }
+        resp = client.post('/api/companies/', submission, format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(Company.objects.get(name='Submitted Gold Corp').approval_status, 'pending_approval')
+        self.assertEqual(APIClient().post('/api/companies/', {'name': 'Anon'}, format='json').status_code, 401)
 
     def test_staff_can_write_but_not_the_provenance(self):
         client = APIClient()

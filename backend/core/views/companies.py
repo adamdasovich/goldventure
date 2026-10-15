@@ -12,8 +12,8 @@ logger = logging.getLogger(__name__)
 from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
-from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
-from ..permissions import IsStaffOrReadOnly
+from rest_framework.permissions import IsAuthenticated, AllowAny
+from ..permissions import StaffEditsOrReadOnly
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Max, Q
@@ -121,10 +121,11 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     ALLOWED_LIST_PARAMS = frozenset({'commodity', 'limit', 'ticker'})
     STRICT_LIST_PARAMS = False
     queryset = Company.objects.all()
-    # Reads for anyone; create / update / delete for staff. Company
-    # representatives edit their own company through the company-portal
-    # views, never through this endpoint (core/permissions.py).
-    permission_classes = [IsStaffOrReadOnly]
+    # Reads for anyone; create for any registered account (the submit page,
+    # see create() below: the row waits for approval); update / delete for
+    # staff. Company representatives edit their own company through the
+    # company-portal views, never through this endpoint (core/permissions.py).
+    permission_classes = [StaffEditsOrReadOnly]
     pagination_class = FlexiblePagePagination
 
     def get_serializer_class(self):
