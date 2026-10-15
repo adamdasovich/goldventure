@@ -98,7 +98,8 @@ from .trading_calendar import PRICE_JUMP_RATIO as FREEZE_RATIO  # noqa: E402
 INDEX_MOVE_MAX = Decimal('0.08')
 RECONCILE_TOLERANCE = Decimal('0.000001')
 # A TSX-V or CSE name computing above this is a share-count error, not a
-# junior (Bunker Hill: 1.37B shares x C$3.54 on 2026-10-12).
+# junior (Bunker Hill on 2026-10-12: the pre-split 1.37B shares x C$3.54;
+# the exchange's 47.2M made it a C$153M name and it was admitted 2026-10-15).
 VENTURE_CAP_SANITY = Decimal('5000000000')
 # A share count that moved more than this against the last snapshot, with
 # no split-adjusted price row to explain it, is held for review.
