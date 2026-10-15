@@ -443,8 +443,11 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   profile's key facts, `IndexStrip` under the homepage ticker; both in the
   sitemap. Tests: `core/tests_indexes.py`.
 - Live since 2026-10-13 (`live_from`); the history from 2026-03-02 is
-  reconstructed. Owner decisions: ceiling C$500M; Bunker Hill stays out
-  (not a junior), no restatement of its history.
+  reconstructed. Owner decisions: ceiling C$500M. Bunker Hill was kept
+  out on 2026-10-12 on a pre-split share count (1.37B, a C$4.85B cap);
+  with the exchange's 47.2M it is a C$153M TSX name, so on 2026-10-15
+  its history was restated 35:1 through 2026-03-05, the count accepted,
+  and it enters at the December review.
 - `/indexes/methodology` is the full rule page (thresholds duplicated from
   `index_calc.py`; change both). `/indexes/<code>` has a Composition
   section from `indexes/<code>/composition/` (weight by commodity, exchange,
