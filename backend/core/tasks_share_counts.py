@@ -118,6 +118,15 @@ def names_agree(ours: str, theirs: str) -> bool:
     return a[0] == b[0]
 
 
+def company_names(company) -> List[str]:
+    """The names a company is known by here: display, legal, and former
+    (one per line). Eastplats is 'Eastern Platinum Limited' on the
+    exchange; a renamed issuer keeps its old name in former_names."""
+    names = [company.name, getattr(company, 'legal_name', '') or '']
+    names += (getattr(company, 'former_names', '') or '').splitlines()
+    return [n.strip() for n in names if n and n.strip()]
+
+
 def listed_companies(company_ids: Optional[List[int]] = None):
     from .models import Company
     qs = (Company.objects
@@ -151,7 +160,7 @@ def observe(company, session, yahoo) -> Optional[Dict]:
             q = fetch_share_count(symbol, session=session)
             if not q:
                 continue
-            if not names_agree(company.name, q['name']):
+            if not any(names_agree(ours, q['name']) for ours in company_names(company)):
                 return {'mismatch': True, 'name': q['name'], 'symbol': q['symbol'],
                         'shares': q['shares'], 'source': SOURCE_TMX}
             return {'shares': q['shares'], 'price': q['price'], 'name': q['name'],

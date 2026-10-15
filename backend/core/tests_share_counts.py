@@ -184,6 +184,22 @@ class RefreshTests(TestCase):
         self.assertEqual(self.genm.shares_outstanding, 322_722_573)
         self.assertIn('Name mismatches', format_report(report))
 
+    def test_the_legal_and_former_names_count_too(self):
+        # Eastplats is 'Eastern Platinum Limited' on the exchange.
+        elr = Company.objects.create(name='Eastplats', legal_name='Eastern Platinum Limited',
+                                     ticker_symbol='ELR', exchange='tsx', status='public',
+                                     shares_outstanding=205_991_426)
+        answers = {'ELR': tmx_quote('ELR', 205_991_426, 0.275, name='Eastern Platinum Limited')}
+        report, _ = self.run_refresh(answers=answers, company_ids=[elr.id])
+        self.assertEqual((report['mismatch'], report['unchanged']), ([], 1))
+        # A company renamed here keeps matching the exchange's old name.
+        grg = Company.objects.create(name='GRG Resources Corp.', former_names='Golden Arrow Resources Corp.',
+                                     ticker_symbol='GRG', exchange='tsxv', status='public',
+                                     shares_outstanding=169_666_596)
+        answers = {'GRG': tmx_quote('GRG', 169_666_596, 0.095, name='Golden Arrow Resources Corp.')}
+        report, _ = self.run_refresh(answers=answers, company_ids=[grg.id])
+        self.assertEqual((report['mismatch'], report['unchanged']), ([], 1))
+
     def test_a_recent_admin_count_outranks_the_exchange(self):
         # Strikepoint: TMX lagged the receipt conversion; the hand-set
         # 102.2M must survive the Saturday refresh, for a month.
