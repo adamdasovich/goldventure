@@ -16,19 +16,16 @@ each changed id first; --restore makes those ids visible again.
 import json
 from pathlib import Path
 
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from core.models import NewsArticle
 
+from ._release_backup import write_backup as _write_backup
 
-def write_backup(payload) -> Path:
-    folder = Path(settings.BASE_DIR) / 'data_backups'
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f'hide_promoted_news_articles-{timezone.now():%Y%m%dT%H%M%S}.json'
-    path.write_text(json.dumps(payload, indent=1, default=str, ensure_ascii=False), encoding='utf-8')
-    return path
+
+def write_backup(payload) -> str:
+    return _write_backup('hide_promoted_news_articles', payload)
 
 
 class Command(BaseCommand):

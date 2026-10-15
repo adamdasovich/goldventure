@@ -44,9 +44,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.forms.models import model_to_dict
 
-from core.index_calc import correct_price
+from core.index_calc import correct_price, correction_check
 from core.management.commands.backfill_price_history import Command as Backfill, internal_jump
-from core.models import Company, IndexConstituent, IndexValue, MarketData, StockPrice
+from core.models import Company, IndexConstituent, MarketData, StockPrice
 from core.tasks_share_counts import company_names, names_agree
 from core.trading_calendar import today_et
 from mcp_servers.stock_price_scraper import StockPriceScraper, clear_price_problem
@@ -122,11 +122,11 @@ class Command(BaseCommand):
         open_spells = [r for r in spells if r.effective_to is None]
         past_codes = sorted({r.index.code for r in spells if r.effective_to is not None}
                             - {r.index.code for r in open_spells})
+        blockers = correction_check(company.id, date.fromisoformat(bars[0]['date']),
+                                    date.fromisoformat(bars[-1]['date']))
+        if blockers:
+            raise CommandError("; ".join(blockers) + " (widen --range or move --since)")
         for r in open_spells:
-            latest = IndexValue.objects.filter(index=r.index).order_by('-date').first()
-            if latest and bars[-1]['date'] < latest.date.isoformat():
-                raise CommandError(f"{r.index.code}: the new history ends {bars[-1]['date']}, before the "
-                                   f"latest published day {latest.date}; widen --range")
             w(f"  open spell in {r.index.code}: count carried {r.shares:,} -> {shares:,}; the switch from "
               f"the old value in use to the new close x count is absorbed by the divisor (correct_price)")
         if past_codes:
@@ -161,8 +161,12 @@ class Command(BaseCommand):
             written = Backfill._write(company, bars, {})
             w(f"  wrote {written} days of {ticker} history")
             if spells:
-                events = correct_price(company.id, old_closes, opts['note'] or 'stored under the wrong symbol',
-                                       shares=shares)
+                try:
+                    events = correct_price(company.id, old_closes, opts['note'] or 'stored under the wrong symbol',
+                                           shares=shares)
+                except ValueError as exc:
+                    # The transaction rolls everything back; the backup stays.
+                    raise CommandError(f"index correction refused, nothing changed: {exc}") from exc
                 for ev in events:
                     if ev['old_close'] is None:
                         w(f"  {ev['index']}: past spell; replaced closes recorded for the replay")

@@ -99,9 +99,19 @@ _GENERIC = _SUFFIXES | {
 _PREFIX_MIN = 5     # 'strike' / 'strikepoint' agree; 'west' / 'western' do not
 
 
+# Letters NFKD cannot decompose, spelled as the exchange spells them.
+_TRANSLITERATE = str.maketrans({'ø': 'o', 'Ø': 'O', 'æ': 'ae', 'Æ': 'AE', 'œ': 'oe', 'Œ': 'OE',
+                                'ł': 'l', 'Ł': 'L', 'ß': 'ss', 'đ': 'd', 'Đ': 'D', 'þ': 'th', 'Þ': 'TH'})
+_JOINED = re.compile(r'(?<=[A-Za-z0-9])[-&.](?=[A-Za-z0-9])')
+
+
 def _name_tokens(name: str) -> List[str]:
-    # Accents folded: 'Awalé Resources' is 'Awale Resources Limited' on the exchange.
-    folded = unicodedata.normalize('NFKD', name or '').encode('ascii', 'ignore').decode()
+    # Accents folded ('Awalé' is 'Awale' on the exchange), joined words
+    # kept whole ('Q-Gold' is the distinctive 'qgold', not a dropped 'q'
+    # and a generic 'gold').
+    folded = unicodedata.normalize('NFKD', (name or '').translate(_TRANSLITERATE))
+    folded = folded.encode('ascii', 'ignore').decode()
+    folded = _JOINED.sub('', folded)
     return [t for t in re.findall(r'[a-z0-9]+', folded.lower()) if len(t) >= 2]
 
 

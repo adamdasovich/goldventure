@@ -481,6 +481,92 @@ class DailyChainTests(TestCase):
         self.assertAlmostEqual(float(v4.level), expected, places=2)
         self.assertEqual(ic.verify(v4.index), [])
 
+    def test_corrections_compose_and_outlive_the_spell(self):
+        """A price-only correction, then a count-only one, then the spell
+        retires: every published day must still reproduce."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        d4 = ic.next_trading_day(d3)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3, d4):
+            for t, p in flat:
+                self.close(t, d, p)
+        ic.run_day(d2)
+        c = self.companies['C']
+        # Day 2: the history was another listing's.
+        old = {sp.date: sp.close_price for sp in StockPrice.objects.filter(company=c)}
+        StockPrice.objects.filter(company=c).delete()
+        for d in sorted(old):
+            StockPrice.objects.create(company=c, date=d, close_price=Decimal('0.40'), volume=10000)
+        ic.correct_price(c.id, old, 'wrong listing')
+        v3 = ic.run_day(d3)['jmi']
+        # Day 3: the count was the other issuer's too.
+        ic.correct_price(c.id, {}, 'wrong count', shares=60_000_000)
+        v4 = ic.run_day(d4)['jmi']
+        self.assertAlmostEqual(float(v4.level), float(v3.level), places=3)
+        self.assertEqual(ic.verify(v4.index), [])
+        # A recompute of day 2 sees the old series and the old count; of day 3 the new series, old count.
+        v2b = ic.run_day(d2, force=True)['jmi']
+        self.assertEqual(v2b.level, IndexValue.objects.get(index__code='jmi', date=d2).level)
+        v3b = ic.run_day(d3, force=True)['jmi']
+        self.assertEqual(v3b.level, v3.level)
+        self.assertEqual(ic.verify(v4.index), [])
+        # The spell retires: the replay must not depend on it being open.
+        spell = IndexConstituent.objects.get(company=c, index__code='jmi', effective_to__isnull=True)
+        spell.effective_to = ic.next_trading_day(d4)
+        spell.exit_reason = 'test'
+        spell.save(update_fields=['effective_to', 'exit_reason'])
+        ic._CORRECTIONS_CACHE.clear()
+        self.assertEqual(ic.verify(v4.index), [])
+        self.assertEqual(ic.run_day(d2, force=True)['jmi'].level, v2b.level)
+        self.assertEqual(ic.run_day(d3, force=True)['jmi'].level, v3.level)
+        self.assertEqual(ic.verify(v4.index), [])
+
+    def test_two_corrections_the_same_day_replay_as_one(self):
+        """Power Metallic 2026-10-14: the price fix, then the count fix,
+        both dated to the latest published day. A forced recompute of that
+        day must keep the divisor both of them set."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        v2 = ic.run_day(d2)['jmi']
+        c = self.companies['C']
+        old = {sp.date: sp.close_price for sp in StockPrice.objects.filter(company=c)}
+        StockPrice.objects.filter(company=c).delete()
+        for d in sorted(old):
+            StockPrice.objects.create(company=c, date=d, close_price=Decimal('0.40'), volume=10000)
+        self.close('C', d3, '0.40')
+        ic.correct_price(c.id, old, 'wrong listing')
+        ic.correct_price(c.id, {}, 'wrong count', shares=60_000_000)
+        fixed = IndexValue.objects.get(index__code='jmi', date=d2)
+        self.assertEqual(IndexEvent.objects.filter(index__code='jmi', kind='correction', date=d2).count(), 2)
+        v2b = ic.run_day(d2, force=True)['jmi']
+        self.assertEqual(v2b.level, v2.level)
+        self.assertAlmostEqual(float(v2b.divisor_after), float(fixed.divisor_after), places=6)
+        v3 = ic.run_day(d3)['jmi']
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
+        self.assertEqual(ic.verify(v3.index), [])
+
+    def test_correction_check_names_the_index_the_history_misses(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        for t, p in [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d2, p)
+        ic.run_day(d2)
+        c = self.companies['C']
+        self.assertEqual(ic.correction_check(c.id, BASE, d2), [])
+        # A history that ends before the latest published day, or starts after it.
+        short = ic.correction_check(c.id, date(2026, 1, 5), date(2026, 1, 30))
+        self.assertEqual(sorted(p.split(':')[0] for p in short), ['jmi', 'jmi-gold'])
+        late = ic.correction_check(c.id, ic.next_trading_day(d2), ic.next_trading_day(d2))
+        self.assertEqual(len(late), 2)
+        self.assertEqual(len(ic.correction_check(c.id, None, None)), 2)
+
     def test_a_frozen_name_corrected_survives_a_forced_recompute(self):
         """The 6 PM retry recomputes with force. A correction on a frozen
         name must replay like an accept: the day keeps its level and the

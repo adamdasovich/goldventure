@@ -90,6 +90,7 @@ class NamesAgreeTests(SimpleTestCase):
             ('Metals Group', 'Metals Group Inc'),
             ('Bunker Hill Mining Corp.', 'Bunker Hill Mining Corp.'),
             ('Awalé Resources', 'Awale Resources Limited'),
+            ('Ørsted Minerals', 'Orsted Minerals Inc'),
             ('Generation Mining', ''),
         ]:
             self.assertTrue(names_agree(ours, theirs), (ours, theirs))
@@ -101,6 +102,7 @@ class NamesAgreeTests(SimpleTestCase):
             ('Silver Spruce Resources', 'Aurora Copper Ltd.'),
             ('West Mining Corp', 'Western Copper and Gold'),       # a four-letter prefix is not a match
             ('Gold Resources Corp', 'Gold Mining Inc'),             # all generic: word for word or nothing
+            ('Q-Gold', 'Gold Mountain Mining Corp'),                # 'qgold' is the distinctive word
         ]:
             self.assertFalse(names_agree(ours, theirs), (ours, theirs))
 

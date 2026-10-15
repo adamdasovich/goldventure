@@ -46,12 +46,9 @@ holds each deleted row, the ids of every row moved off it and the survivor's
 aliases before and after.
 """
 
-import json
 import re
 from collections import defaultdict
-from pathlib import Path
 
-from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Count
@@ -59,8 +56,11 @@ from django.forms.models import model_to_dict
 from django.utils import timezone
 
 from core.models import (
+
     Company, NewsRelease, Project, ResourceEstimate,
 )
+
+from ._release_backup import write_backup as _write_backup
 from core.management.commands.upsert_project_rows import fold
 from core.project_linking import clear_alias_cache
 
@@ -191,13 +191,8 @@ def merge_into(survivor, duplicates):
     return moved
 
 
-def write_backup(entries):
-    folder = Path(settings.BASE_DIR) / 'data_backups'
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f'merge_duplicate_projects-{timezone.now():%Y%m%dT%H%M%S}.json'
-    path.write_text(json.dumps(entries, indent=1, default=str, ensure_ascii=False),
-                    encoding='utf-8')
-    return path
+def write_backup(entries) -> str:
+    return _write_backup('merge_duplicate_projects', entries)
 
 
 class Command(BaseCommand):

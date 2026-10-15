@@ -41,18 +41,17 @@ repair_financing_records' job. Price history is split-adjusted by
 adjust_price_history. The rest of a rename (description text, Chroma profile,
 price rows after the new-ticker day) follows the rename checklist.
 """
-import json
 import re
 from collections import defaultdict
 from datetime import date, timedelta
-from pathlib import Path
 
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
 from core.models import Company, InsiderCoverageState, NewsRelease
+
+from ._release_backup import write_backup as _write_backup
 
 # Titles that announce a change to the company's own identity or listing.
 IDENTITY_RE = re.compile(
@@ -77,12 +76,8 @@ def normalise_name(name: str) -> str:
     return ' '.join(re.sub(r'[^a-z0-9 ]+', ' ', name).split())
 
 
-def write_backup(payload) -> Path:
-    folder = Path(settings.BASE_DIR) / 'data_backups'
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f'audit_company_records-{timezone.now():%Y%m%dT%H%M%S}.json'
-    path.write_text(json.dumps(payload, indent=1, default=str, ensure_ascii=False), encoding='utf-8')
-    return path
+def write_backup(payload) -> str:
+    return _write_backup('audit_company_records', payload)
 
 
 def find_rename_candidates(days: int = 365, today=None) -> list:

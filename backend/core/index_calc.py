@@ -54,7 +54,7 @@ from contextlib import contextmanager
 
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Max, Prefetch, Q
 
 from .models import (
     Company, IndexConstituent, IndexDefinition, IndexEvent, IndexValue, Project,
@@ -999,7 +999,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
                 pp = pp_actual
                 if pd != day:
                     carried += 1
-            shares = _shares_on(r, corrections, day)
+            shares = _shares_on(r, corrections, day) or Decimal(r.shares)
             v = price * shares * Decimal(r.cap_factor)
             mv += v
             if pd == day:
@@ -1040,13 +1040,18 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         for cid, corr in corrections.items():
             if corr['event_date'] == day:
                 # The correction's own day: the basket in force tomorrow is
-                # priced at the new close x the new count.
+                # priced at the new close x the count that correction left
+                # (a later one may have changed the spell's count again).
                 if cid in actual_closes:
                     closes_next[cid] = actual_closes[cid]
+                if corr.get('shares_after'):
+                    shares_next[cid] = Decimal(corr['shares_after'])
             else:
                 for r in tomorrow_rows:
                     if r.company_id == cid:
-                        shares_next[cid] = _shares_on(r, corrections, day)
+                        n = _shares_on(r, corrections, day)
+                        if n is not None:
+                            shares_next[cid] = n
         mv_next = market_value(tomorrow_rows, closes_next, prices=replay_prices, shares=shares_next)
         divisor_after = _q10(divisor * mv_next / mv) if mv_next > 0 else divisor
         if (existing and existing.divisor_after != existing.divisor
@@ -1187,7 +1192,8 @@ def correct_price(company_id: int, old_closes: Dict[date, Decimal], note: str = 
             new = closes_as_of([company_id], latest.date).get(company_id)
             if new is None:
                 raise ValueError(f"{r.index.code}: {r.company.name} has no close on or before "
-                                 f"{latest.date}; the new history must reach the latest published day")
+                                 f"{latest.date}; the history must cover the latest published day "
+                                 f"(correction_check says so before anything is written)")
             if r.held_price is not None:
                 old = Decimal(r.held_price)
             elif series:
@@ -1234,10 +1240,10 @@ def correct_price(company_id: int, old_closes: Dict[date, Decimal], note: str = 
     return out
 
 
-# Parsed correction events per index: {index_id: (event count, [entries])}.
+# Parsed correction events per index: {index_id: ((count, newest id), [entries])}.
 # The replaced series is parsed once per process, not on every recomputed
 # day of a backfill or verify.
-_CORRECTIONS_CACHE: Dict[int, Tuple[int, List[dict]]] = {}
+_CORRECTIONS_CACHE: Dict[int, Tuple[tuple, List[dict]]] = {}
 
 
 def _corrections_for(index: IndexDefinition, day: date) -> Dict[int, dict]:
@@ -1248,7 +1254,10 @@ def _corrections_for(index: IndexDefinition, day: date) -> Dict[int, dict]:
     day is priced at the new close x new count, which is the switch its
     divisor absorbed."""
     qs = IndexEvent.objects.filter(index=index, kind='correction')
-    n = qs.count()
+    # Keyed on the count and the newest id: an event deleted and written
+    # again in another process would keep the same count.
+    agg = qs.aggregate(n=Count('id'), newest=Max('id'))
+    n = (agg['n'], agg['newest'])
     cached = _CORRECTIONS_CACHE.get(index.id)
     if cached is None or cached[0] != n:
         entries = []
@@ -1266,8 +1275,18 @@ def _corrections_for(index: IndexDefinition, day: date) -> Dict[int, dict]:
         _CORRECTIONS_CACHE[index.id] = cached
     out: Dict[int, dict] = {}
     for entry in cached[1]:
-        if entry['event_date'] >= day and entry['company_id'] not in out:
-            out[entry['company_id']] = entry
+        if entry['event_date'] < day:
+            continue
+        cid = entry['company_id']
+        first = out.get(cid)
+        if first is None:
+            out[cid] = dict(entry)
+        elif entry['event_date'] == first['event_date'] and entry.get('shares_after'):
+            # Two corrections the same day (a price fix, then a count fix,
+            # Power Metallic 2026-10-14): the day was published on the
+            # first's series and count, and the basket in force after it
+            # carries the last's count.
+            first['shares_after'] = entry['shares_after']
     return out
 
 
@@ -1281,16 +1300,37 @@ def _overlay_old_closes(closes: dict, corrections: Dict[int, dict], day: date) -
             closes[cid] = (series[d], d, 'correction replay')
 
 
-def _shares_on(r, corrections: Dict[int, dict], day: date) -> Decimal:
-    """The count the spell carried on `day`: the old one until a correction
-    restated it (its event is dated on or after `day`), for the spell the
-    correction touched."""
+def _shares_on(r, corrections: Dict[int, dict], day: date) -> Optional[Decimal]:
+    """The count the spell carried on `day` when a correction dated on or
+    after `day` recorded it, else None. The earliest later correction's
+    shares_before is the count in force on `day` whether or not that
+    correction changed it (a price-only fix records the count as it was,
+    and a later count-only fix records the next). The spell is matched by
+    its start, so the replay holds after the spell is retired."""
     corr = corrections.get(r.company_id)
-    if (corr and corr['shares_before'] and corr['shares_before'] != corr['shares_after']
-            and r.effective_to is None
-            and (corr['spell_from'] is None or (r.effective_from or day) >= corr['spell_from'])):
-        return Decimal(corr['shares_before'])
-    return Decimal(r.shares)
+    if corr is None or not corr.get('shares_before'):
+        return None
+    if corr['spell_from'] is not None and r.effective_from != corr['spell_from']:
+        return None
+    return Decimal(corr['shares_before'])
+
+
+def correction_check(company_id: int, history_from: Optional[date], history_to: Optional[date]) -> List[str]:
+    """Why correct_price could not switch an open spell with a history
+    running `history_from`..`history_to`: for each index whose latest
+    published day the history does not cover, one line. Empty when fine.
+    fix_listing asks before deleting anything; correct_price raises the
+    same answer."""
+    problems = []
+    for r in (IndexConstituent.objects.filter(company_id=company_id, effective_to__isnull=True)
+              .select_related('index')):
+        latest = IndexValue.objects.filter(index=r.index).order_by('-date').first()
+        if latest is None:
+            continue
+        if history_to is None or history_to < latest.date or (history_from and history_from > latest.date):
+            problems.append(f"{r.index.code}: the history ({history_from}..{history_to}) must cover the "
+                            f"latest published day {latest.date}")
+    return problems
 
 
 def pending_reference_date(master: IndexDefinition) -> Optional[date]:
@@ -1521,7 +1561,10 @@ def verify(index: IndexDefinition) -> List[dict]:
                 p = closes.get(r.company_id, (None,))[0]
             if p is None:
                 continue
-            shares = shares_then.get(r.company_id) or _shares_on(r, corrections, v.date)
+            # A correction dated on or after this day knows the count in
+            # force then; a later split restatement's count applies only
+            # to days no correction covers.
+            shares = _shares_on(r, corrections, v.date) or shares_then.get(r.company_id) or r.shares
             mv += Decimal(p) * Decimal(shares) * Decimal(r.cap_factor)
         level = _q6(mv / Decimal(v.divisor)) if v.divisor else None
         if level is not None and abs(level - Decimal(v.level)) > Decimal('0.01'):
