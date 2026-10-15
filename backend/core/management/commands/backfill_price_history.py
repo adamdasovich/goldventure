@@ -149,7 +149,7 @@ class Command(BaseCommand):
                              f"--since {b['date']} or restate with adjust_price_history", 0))
                 continue
 
-            have = {d for d, _ in stored}
+            have = {d: c for d, c in stored}      # stored date -> stored close
             missing = [b for b in bars if date.fromisoformat(b['date']) not in have]
             rows.append((company, len(stored),
                          f"{len(bars)} bars {bars[0]['date']}..{bars[-1]['date']}, "
@@ -169,11 +169,15 @@ class Command(BaseCommand):
 
     @staticmethod
     def _write(company, bars, have):
-        """Insert the bars not in `have`; returns the number of days written.
+        """Insert the bars not in `have` (stored date -> stored close);
+        returns the number of days written.
 
-        A stored row that directly follows a newly written bar had no
-        earlier row when it was saved, so its change columns say zero;
-        they are recomputed from the bar now before it.
+        The previous close for a change column is always what the database
+        holds for the day before: the stored print for a day we had, the
+        Yahoo bar for a day just written. A stored row that directly
+        follows a newly written bar had no earlier row when it was saved,
+        so its change columns say zero; they are recomputed from the bar
+        now before it.
         """
         written = 0
         prev_close = None
@@ -182,16 +186,14 @@ class Command(BaseCommand):
             for bar in bars:
                 day = date.fromisoformat(bar['date'])
                 if day in have:
+                    stored_close = have[day]
                     if prev_written:
-                        row = StockPrice.objects.get(company=company, date=day)
                         stock_fields, _ = StockPriceScraper.price_row_fields(
-                            company, {'close': row.close_price}, prev_close)
+                            company, {'close': stored_close}, prev_close)
                         change = {k: stock_fields[k] for k in ('change_amount', 'change_percent')}
-                        StockPrice.objects.filter(pk=row.pk).update(**change)
+                        StockPrice.objects.filter(company=company, date=day).update(**change)
                         MarketData.objects.filter(company=company, date=day).update(**change)
-                        prev_close = row.close_price
-                    else:
-                        prev_close = bar['close']
+                    prev_close = stored_close
                     prev_written = False
                     continue
                 stock_fields, market_fields = StockPriceScraper.price_row_fields(

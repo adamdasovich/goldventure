@@ -4777,3 +4777,5 @@ from . import tasks_indexes  # noqa: E402,F401
 from . import tasks_news_bodies  # noqa: E402,F401
 from . import tasks_financing_hygiene  # noqa: E402,F401
 from . import tasks_socrates  # noqa: E402,F401
+# Share counts from the exchange, weekly (core/tasks_share_counts.py).
+from . import tasks_share_counts  # noqa: E402,F401

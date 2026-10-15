@@ -172,6 +172,55 @@ def fetch_insider_transactions(symbol: str, months: int, session: Optional[reque
     return [r for r in rows if isinstance(r, dict)]
 
 
+_QUOTE_QUERY = (
+    'query getQuoteBySymbol($symbol: String!) '
+    '{ getQuoteBySymbol(symbol: $symbol, locale: "en") '
+    '{ symbol name price shareOutStanding totalSharesOutStanding MarketCapAllClasses exchangeName } }'
+)
+
+
+def fetch_share_count(symbol: str, session: Optional[requests.Session] = None) -> Optional[Dict]:
+    """
+    The exchange's own share count for one TMX symbol (TSX, TSX-V, or CSE
+    with the ':CNX' suffix): `shares` is totalSharesOutStanding (every
+    listed class), `listed_shares` the quoted class alone, with the quote's
+    price and name for cross-checks. None when TMX knows no such symbol
+    (its "couldn't find any results" answer, a null quote under a 404
+    code); raises TMXInsiderError on transport / protocol problems.
+    """
+    payload = {'operationName': 'getQuoteBySymbol', 'variables': {'symbol': symbol}, 'query': _QUOTE_QUERY}
+    http = session or requests
+    try:
+        resp = http.post(GRAPHQL_URL, json=payload, headers=_HEADERS, timeout=REQUEST_TIMEOUT)
+    except requests.RequestException as exc:
+        raise TMXInsiderError(f'{symbol}: {exc.__class__.__name__}: {exc}') from exc
+    if resp.status_code != 200:
+        raise TMXInsiderError(f'{symbol}: HTTP {resp.status_code}')
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise TMXInsiderError(f'{symbol}: non-JSON response') from exc
+    data = body.get('data') if isinstance(body.get('data'), dict) else {}
+    quote = data.get('getQuoteBySymbol')
+    if not isinstance(quote, dict):
+        errors = body.get('errors') or []
+        if any(str(e.get('code')) == '404' or "couldn't find" in (e.get('message') or '') for e in errors):
+            return None
+        raise TMXInsiderError(f"{symbol}: {errors[0].get('message') if errors else 'missing getQuoteBySymbol'}")
+    shares = quote.get('totalSharesOutStanding') or quote.get('shareOutStanding')
+    if not shares:
+        return None
+    return {
+        'symbol': quote.get('symbol') or symbol,
+        'name': quote.get('name') or '',
+        'shares': int(shares),
+        'listed_shares': int(quote.get('shareOutStanding') or 0) or None,
+        'price': _dec(quote.get('price'), 4),
+        'market_cap': _dec(quote.get('MarketCapAllClasses'), 2),
+        'exchange_name': quote.get('exchangeName') or '',
+    }
+
+
 # ---------------------------------------------------------------------------
 # Normalisation
 # ---------------------------------------------------------------------------

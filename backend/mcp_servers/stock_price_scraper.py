@@ -858,7 +858,7 @@ class StockPriceScraper:
             )
 
             # Also update the company's current_price field
-            company.current_price = quote['close']
+            company.current_price = stock_fields['close_price']
             fields = ['current_price', 'updated_at']
             if market_cap_usd is not None:
                 company.market_cap_usd = market_cap_usd

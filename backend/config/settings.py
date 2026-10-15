@@ -604,6 +604,9 @@ CELERY_TASK_ROUTES = {
     # Insider-activity fetch (core/tasks_insiders.py): ~200 small JSON
     # requests to TMX Money, no browser, so the default worker carries it.
     'core.tasks_insiders.fetch_insider_filings_task':          {'queue': 'default'},
+    # Share counts from the exchange (core/tasks_share_counts.py): ~370
+    # small JSON requests to TMX Money, weekly.
+    'core.tasks_share_counts.refresh_share_counts_task':       {'queue': 'default'},
     # Management tab (core/tasks_management.py): a crawl4ai browser crawl of
     # each company's team pages plus one Claude call when they changed.
     'core.tasks_management.refresh_management_task':           {'queue': 'scrape'},
@@ -870,6 +873,14 @@ CELERY_BEAT_SCHEDULE = {
     'fetch-insider-filings-daily': {
         'task': 'core.tasks_insiders.fetch_insider_filings_task',
         'schedule': crontab(hour=21, minute=30),  # 9:30 PM ET
+    },
+
+    # Share counts from the exchange's own figure (core/tasks_share_counts.py),
+    # the input to the daily market cap and the index's review weights.
+    # Saturday morning: the week's filings are on TMX, no fetch is running.
+    'refresh-share-counts-weekly': {
+        'task': 'core.tasks_share_counts.refresh_share_counts_task',
+        'schedule': crontab(hour=7, minute=0, day_of_week='sat'),  # 7:00 AM ET Saturday
     },
 
     # Management and board members for the profile's Management tab. Each

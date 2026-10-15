@@ -420,6 +420,18 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   25-calls-a-day tier and is the last resort. Each daily save stamps the
   day's market cap in USD (shares x close x Yahoo FX, one FX call a run)
   on the MarketData row and the company.
+- Share counts: `Company.shares_outstanding` carries its source and date
+  (`shares_outstanding_source` / `_as_of`). The weekly
+  `tasks_share_counts.refresh_share_counts_task` (Saturday 7 AM ET) writes
+  the exchange's own figure from TMX Money's quote for every TSX / TSX-V /
+  CSE issuer (`fetch_share_count`, CSE as `SYM:CNX`, the insider feed's
+  `symbol_override` honoured), Yahoo for ASX / US. Any change is applied;
+  a 2x move is reported, and a drop the exchange's price mirrors is
+  reported as a consolidation to restate with `adjust_price_history`.
+  `manage.py refresh_share_counts [--company ID] [--apply]` is the dry
+  run. Why not Yahoo alone: on 2026-10-14 it had Strikepoint at 102M
+  against the exchange's 7.2M. The index still snapshots counts at each
+  review and flags a 2x move until the admin page accepts it.
 - API (`core/views/indexes.py`, cached 10 min): `indexes/`,
   `indexes/<code>/history/` (`?days`, `?overlay=1` adds the metal),
   `.../constituents/`, `.../events/`, `companies/<id>/benchmark/`;
@@ -651,6 +663,7 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 | `tasks_financials.hunt_financial_documents_task`     | 4:05 AM ET (shares the GPU droplet) |
 | `tasks_financials.finalize_financial_documents_task` | Every 30 min                        |
 | `tasks_insiders.fetch_insider_filings_task`          | 9:30 PM ET (`default` queue)        |
+| `tasks_share_counts.refresh_share_counts_task`       | Saturday 7 AM ET (`default` queue)  |
 | `tasks_management.refresh_management_task`           | 1:30 AM ET (`scrape` queue)         |
 
 ### Celery Workers — three queues, one worker each
