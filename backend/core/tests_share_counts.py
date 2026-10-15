@@ -147,6 +147,26 @@ class RefreshTests(TestCase):
                          ('tmx', date(2026, 10, 18)))
         self.assertEqual(self.genm.shares_outstanding_source, 'tmx')
 
+    def test_a_recent_admin_count_outranks_the_exchange(self):
+        # Strikepoint: TMX lagged the receipt conversion; the hand-set
+        # 102.2M must survive the Saturday refresh, for a month.
+        skp = Company.objects.create(name='Strikepoint', ticker_symbol='SKP', exchange='tsxv', status='public',
+                                     shares_outstanding=102_239_241, shares_outstanding_source='admin',
+                                     shares_outstanding_as_of=date(2026, 10, 15))
+        answers = {'SKP': tmx_quote('SKP', 7_239_241, 1.7)}
+        report, _ = self.run_refresh(apply=True, answers=answers, company_ids=[skp.id])
+        skp.refresh_from_db()
+        self.assertEqual((skp.shares_outstanding, skp.shares_outstanding_source), (102_239_241, 'admin'))
+        self.assertEqual(report['held'], 1)
+        self.assertEqual(report['changes'][0]['kind'], 'held')
+        self.assertIn('held (admin count kept)', format_report(report))
+        # A month on, the exchange's figure resumes.
+        skp.shares_outstanding_as_of = date(2026, 9, 1)
+        skp.save(update_fields=['shares_outstanding_as_of'])
+        report, _ = self.run_refresh(apply=True, answers=answers, company_ids=[skp.id])
+        skp.refresh_from_db()
+        self.assertEqual((skp.shares_outstanding, skp.shares_outstanding_source), (7_239_241, 'tmx'))
+
     def test_the_insider_feeds_symbol_override_is_honoured(self):
         InsiderCoverageState.objects.create(company=self.genm, symbol_override='GENM.A')
         answers = dict(self.answers, **{'GENM.A': tmx_quote('GENM.A', 500, 1.0)})

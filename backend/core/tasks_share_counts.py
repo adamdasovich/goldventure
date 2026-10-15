@@ -147,7 +147,7 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
     session = session or requests.Session()
     yahoo = None
     today = today_et()
-    report = {'checked': 0, 'unchanged': 0, 'updated': 0, 'filled': 0, 'flagged': 0,
+    report = {'checked': 0, 'unchanged': 0, 'updated': 0, 'filled': 0, 'flagged': 0, 'held': 0,
               'no_data': [], 'errors': [], 'changes': [], 'applied': apply, 'stopped': ''}
     consecutive_errors = 0
 
@@ -179,6 +179,13 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
         last_close = (StockPrice.objects.filter(company=company).order_by('-date')
                       .values_list('close_price', flat=True).first())
         kind, note = classify(old, new, obs['price'], last_close)
+        if kind != 'unchanged' and admin_count_holds(company, today):
+            # A count someone set by hand recently outranks the exchange's
+            # for a while: TMX lagged Strikepoint's receipt conversion by
+            # more than a week (7.2M against the real 102.2M), and the
+            # refresh would have undone the correction every Saturday.
+            kind, note = 'held', (f"admin count of {company.shares_outstanding_as_of} kept; "
+                                  f"the exchange says {new:,} ({note})")
         if kind in FLAGGED_KINDS:
             report['flagged'] += 1
         else:
@@ -190,7 +197,7 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
             report['changes'].append(change)
             log(f"  {company.ticker_symbol:6} {kind:13} {old} -> {new} {note}")
 
-        if apply:
+        if apply and kind != 'held':
             fields = ['shares_outstanding_source', 'shares_outstanding_as_of']
             company.shares_outstanding_source = obs['source']
             company.shares_outstanding_as_of = today
@@ -202,12 +209,23 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
     return report
 
 
+ADMIN_HOLD_DAYS = 30
+
+
+def admin_count_holds(company, today) -> bool:
+    """A count set by hand in the last ADMIN_HOLD_DAYS is kept over the
+    exchange's; after that the exchange's figure resumes."""
+    return (company.shares_outstanding_source == 'admin'
+            and company.shares_outstanding_as_of is not None
+            and (today - company.shares_outstanding_as_of).days < ADMIN_HOLD_DAYS)
+
+
 def format_report(report: Dict) -> str:
     lines = [
         f"Share counts checked against the exchange: {report['checked']} companies, "
         f"{report['unchanged']} unchanged, {report['updated']} updated, {report['filled']} filled, "
-        f"{report['flagged']} flagged, {len(report['no_data'])} without data, "
-        f"{len(report['errors'])} errors"
+        f"{report['flagged']} flagged, {report['held']} held (admin count kept), "
+        f"{len(report['no_data'])} without data, {len(report['errors'])} errors"
         + ("" if report['applied'] else " (dry run, nothing written)"),
     ]
     flagged = [c for c in report['changes'] if c['kind'] in FLAGGED_KINDS]
