@@ -491,9 +491,11 @@ def basket_on(index: IndexDefinition, day: date):
 
 
 def market_value(rows, closes: Dict[int, Tuple[Decimal, date, str]],
-                 prices: Optional[Dict[int, Decimal]] = None) -> Decimal:
+                 prices: Optional[Dict[int, Decimal]] = None,
+                 shares: Optional[Dict[int, Decimal]] = None) -> Decimal:
     """Sum of price x shares x cap factor. A frozen spell is priced at its
-    held price; `prices` overrides either."""
+    held price; `prices` overrides either, `shares` the spell's count (a
+    correction replay)."""
     total = ZERO
     for r in rows:
         p = (prices or {}).get(r.company_id)
@@ -503,7 +505,8 @@ def market_value(rows, closes: Dict[int, Tuple[Decimal, date, str]],
             p = closes.get(r.company_id, (None,))[0]
         if p is None:
             continue
-        total += Decimal(p) * Decimal(r.shares) * Decimal(r.cap_factor)
+        n = (shares or {}).get(r.company_id, r.shares)
+        total += Decimal(p) * Decimal(n) * Decimal(r.cap_factor)
     return total
 
 
@@ -933,7 +936,8 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         # tomorrow is priced the same way, so divisor_after absorbs the
         # switch only where the accept did.
         accepted: Dict[int, dict] = {}
-        for e in IndexEvent.objects.filter(index=index, date__gte=day, kind='accept').order_by('date'):
+        for e in IndexEvent.objects.filter(index=index, date__gte=day,
+                                           kind__in=['accept', 'correction']).order_by('date'):
             d = e.detail or {}
             since = date.fromisoformat(d['since']) if d.get('since') else None
             if (d.get('company_id') is not None and d.get('held_price') is not None
@@ -995,12 +999,13 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
                 pp = pp_actual
                 if pd != day:
                     carried += 1
-            v = price * Decimal(r.shares) * Decimal(r.cap_factor)
+            shares = _shares_on(r, corrections, day)
+            v = price * shares * Decimal(r.cap_factor)
             mv += v
             if pd == day:
                 fresh_mv += v
             if pp:
-                pv = pp * Decimal(r.shares) * Decimal(r.cap_factor)
+                pv = pp * shares * Decimal(r.cap_factor)
                 prev_mv += pv
                 recon += pv * (price / pp - ONE)
             priced.append(r)
@@ -1031,10 +1036,18 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         missing = {r.company_id for r in tomorrow_rows} - set(closes_next)
         if missing:
             closes_next.update(closes_as_of(missing, day))
+        shares_next = {}
         for cid, corr in corrections.items():
-            if corr['event_date'] == day and cid in actual_closes:
-                closes_next[cid] = actual_closes[cid]
-        mv_next = market_value(tomorrow_rows, closes_next, prices=replay_prices)
+            if corr['event_date'] == day:
+                # The correction's own day: the basket in force tomorrow is
+                # priced at the new close x the new count.
+                if cid in actual_closes:
+                    closes_next[cid] = actual_closes[cid]
+            else:
+                for r in tomorrow_rows:
+                    if r.company_id == cid:
+                        shares_next[cid] = _shares_on(r, corrections, day)
+        mv_next = market_value(tomorrow_rows, closes_next, prices=replay_prices, shares=shares_next)
         divisor_after = _q10(divisor * mv_next / mv) if mv_next > 0 else divisor
         if (existing and existing.divisor_after != existing.divisor
                 and Decimal(existing.divisor_after) != divisor_after):
@@ -1123,21 +1136,28 @@ def accept_price(company_id: int, note: str = '') -> List[dict]:
     return out
 
 
-def correct_price(company_id: int, old_closes: Dict[date, Decimal], note: str = '') -> List[dict]:
+def correct_price(company_id: int, old_closes: Dict[date, Decimal], note: str = '',
+                  shares: Optional[int] = None) -> List[dict]:
     """Operator: a constituent's price history was replaced, because the
     rows were another listing's prints (Power Metallic carried Critical
-    Elements' closes under the wrong ticker, 2026-10-15). Every open spell
-    switches from the old close in use on the latest published day to the
-    actual close now stored for that day, the switch absorbed by the
-    divisor in force, so the level does not move on a data fix; a freeze
-    ends. `old_closes` is the replaced series ({date: close}); the event
-    keeps it so a forced recompute or `verify` of an earlier day prices
-    the name as it was published (calculate_day and verify replay it).
+    Elements' closes under the wrong ticker, 2026-10-15), and with `shares`
+    its count too (the spell had snapshotted the other issuer's). Every open
+    spell switches from the value in use on the latest published day (old
+    close x old count, a frozen name at its held price) to the actual close
+    now stored x the new count, the switch absorbed by the divisor in force,
+    so the level does not move on a data fix; a freeze ends. `old_closes`
+    is the replaced series ({date: close}, empty for a count-only fix); the
+    event keeps it with the old count and, for a frozen name, the held
+    price, so a forced recompute or `verify` of an earlier day prices the
+    name as it was published (calculate_day and verify replay it).
 
-    Dated, like an accept, to the day whose divisor_after it adjusted."""
+    Raises ValueError when an open spell cannot be switched (no close on
+    the latest published day: the new history must reach it). Dated, like
+    an accept, to the day whose divisor_after it adjusted."""
     out = []
     today = today_et()
-    series = {d: Decimal(str(p)) for d, p in old_closes.items() if d not in TSX_HOLIDAYS}
+    series = {d: Decimal(str(p)) for d, p in old_closes.items()
+              if d not in TSX_HOLIDAYS and Decimal(str(p)) > 0}
     old_closes_detail = {d.isoformat(): str(p) for d, p in sorted(series.items())}
     with transaction.atomic():
         # Every index the company was ever in: a closed spell's days were
@@ -1166,48 +1186,88 @@ def correct_price(company_id: int, old_closes: Dict[date, Decimal], note: str = 
                 continue
             new = closes_as_of([company_id], latest.date).get(company_id)
             if new is None:
-                continue
+                raise ValueError(f"{r.index.code}: {r.company.name} has no close on or before "
+                                 f"{latest.date}; the new history must reach the latest published day")
             if r.held_price is not None:
                 old = Decimal(r.held_price)
-            else:
+            elif series:
                 dates = [d for d in series if d <= latest.date]
                 if not dates:
-                    continue
+                    raise ValueError(f"{r.index.code}: the replaced series has no close on or before "
+                                     f"{latest.date} to switch from")
                 old = series[max(dates)]
+            else:
+                old = Decimal(new[0])      # a count-only correction: the price stands
+            shares_before = int(r.shares)
+            shares_after = int(shares) if shares else shares_before
             f = Decimal(r.cap_factor)
-            delta = (Decimal(new[0]) - old) * Decimal(r.shares) * f
+            delta = (Decimal(new[0]) * shares_after - old * shares_before) * f
             mv_prev = Decimal(latest.level) * d_old
             d_new = _q10(d_old * (mv_prev + delta) / mv_prev) if mv_prev > 0 else d_old
             latest.divisor_after = d_new
             latest.save(update_fields=['divisor_after', 'updated_at'])
-            detail.update({'old_close': str(old), 'new_close': str(new[0]), 'close_date': new[1].isoformat()})
+            detail.update({'old_close': str(old), 'new_close': str(new[0]), 'close_date': new[1].isoformat(),
+                           'shares_before': shares_before, 'shares_after': shares_after,
+                           'spell_from': r.effective_from.isoformat() if r.effective_from else None})
+            if r.held_price is not None:
+                # Replayed like an accept: the day was published at the held price.
+                detail.update({'held_price': str(r.held_price),
+                               'since': r.held_since.isoformat() if r.held_since else None})
             IndexEvent.objects.create(index=r.index, date=latest.date, kind='correction',
                                       divisor_before=d_old, divisor_after=d_new, level=latest.level,
                                       detail=detail)
+            fields = []
             if r.held_price is not None:
                 r.held_price = None
                 r.held_since = None
-                r.save(update_fields=['held_price', 'held_since'])
+                fields += ['held_price', 'held_since']
+            if shares_after != shares_before:
+                r.shares = shares_after
+                fields.append('shares')
+            if fields:
+                r.save(update_fields=fields)
             out.append({'index': r.index.code, 'date': latest.date.isoformat(), 'old_close': str(old),
-                        'new_close': str(new[0]), 'divisor_before': str(d_old), 'divisor_after': str(d_new)})
+                        'new_close': str(new[0]), 'shares_before': shares_before, 'shares_after': shares_after,
+                        'divisor_before': str(d_old), 'divisor_after': str(d_new)})
+    _CORRECTIONS_CACHE.clear()
     bump_index_cache()
     return out
 
 
+# Parsed correction events per index: {index_id: (event count, [entries])}.
+# The replaced series is parsed once per process, not on every recomputed
+# day of a backfill or verify.
+_CORRECTIONS_CACHE: Dict[int, Tuple[int, List[dict]]] = {}
+
+
 def _corrections_for(index: IndexDefinition, day: date) -> Dict[int, dict]:
-    """The replaced closes of names whose history was corrected on or after
-    `day` ({company_id: {'closes': {date: close}, 'event_date': date}}):
-    on those days the index was published on the old series, and a
-    recompute must see it. The basket in force after the event's own day
-    is priced at the new close, which is the switch its divisor absorbed."""
+    """The replaced closes (and old count) of names whose history was
+    corrected on or after `day`, first event per company: on those days
+    the index was published on the old series and the old count, and a
+    recompute must see them. The basket in force after the event's own
+    day is priced at the new close x new count, which is the switch its
+    divisor absorbed."""
+    qs = IndexEvent.objects.filter(index=index, kind='correction')
+    n = qs.count()
+    cached = _CORRECTIONS_CACHE.get(index.id)
+    if cached is None or cached[0] != n:
+        entries = []
+        for e in qs.order_by('date', 'id'):
+            d = e.detail or {}
+            if d.get('company_id') is None:
+                continue
+            entries.append({
+                'company_id': d['company_id'], 'event_date': e.date,
+                'closes': {date.fromisoformat(k): Decimal(v) for k, v in (d.get('old_closes') or {}).items()},
+                'shares_before': d.get('shares_before'), 'shares_after': d.get('shares_after'),
+                'spell_from': date.fromisoformat(d['spell_from']) if d.get('spell_from') else None,
+            })
+        cached = (n, entries)
+        _CORRECTIONS_CACHE[index.id] = cached
     out: Dict[int, dict] = {}
-    for e in IndexEvent.objects.filter(index=index, date__gte=day, kind='correction').order_by('date'):
-        d = e.detail or {}
-        cid = d.get('company_id')
-        if cid is None or cid in out or not d.get('old_closes'):
-            continue
-        out[cid] = {'closes': {date.fromisoformat(k): Decimal(v) for k, v in d['old_closes'].items()},
-                    'event_date': e.date}
+    for entry in cached[1]:
+        if entry['event_date'] >= day and entry['company_id'] not in out:
+            out[entry['company_id']] = entry
     return out
 
 
@@ -1219,6 +1279,18 @@ def _overlay_old_closes(closes: dict, corrections: Dict[int, dict], day: date) -
         if dates:
             d = max(dates)
             closes[cid] = (series[d], d, 'correction replay')
+
+
+def _shares_on(r, corrections: Dict[int, dict], day: date) -> Decimal:
+    """The count the spell carried on `day`: the old one until a correction
+    restated it (its event is dated on or after `day`), for the spell the
+    correction touched."""
+    corr = corrections.get(r.company_id)
+    if (corr and corr['shares_before'] and corr['shares_before'] != corr['shares_after']
+            and r.effective_to is None
+            and (corr['spell_from'] is None or (r.effective_from or day) >= corr['spell_from'])):
+        return Decimal(corr['shares_before'])
+    return Decimal(r.shares)
 
 
 def pending_reference_date(master: IndexDefinition) -> Optional[date]:
@@ -1425,7 +1497,8 @@ def verify(index: IndexDefinition) -> List[dict]:
                              'stored': str(v.divisor), 'expected': str(prev.divisor_after)})
         rows = list(basket_on(index, v.date))
         closes = closes_as_of([r.company_id for r in rows], v.date)
-        _overlay_old_closes(closes, _corrections_for(index, v.date), v.date)
+        corrections = _corrections_for(index, v.date)
+        _overlay_old_closes(closes, corrections, v.date)
         held = {h['company_id']: Decimal(str(h['previous'])) for h in (v.held_names or [])}
         # A restatement applied after this day rewrote the closes up to its
         # `through` date and the spell's count together. A day on or before
@@ -1448,7 +1521,7 @@ def verify(index: IndexDefinition) -> List[dict]:
                 p = closes.get(r.company_id, (None,))[0]
             if p is None:
                 continue
-            shares = shares_then.get(r.company_id, r.shares)
+            shares = shares_then.get(r.company_id) or _shares_on(r, corrections, v.date)
             mv += Decimal(p) * Decimal(shares) * Decimal(r.cap_factor)
         level = _q6(mv / Decimal(v.divisor)) if v.divisor else None
         if level is not None and abs(level - Decimal(v.level)) > Decimal('0.01'):

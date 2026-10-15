@@ -1,6 +1,6 @@
 """
 Move a company to the ticker it actually trades under, replacing the price
-history that the wrong symbol collected.
+history and share count that the wrong symbol collected.
 
 Why this exists
 ---------------
@@ -15,7 +15,12 @@ What it does, in order (dry run prints each step and writes nothing)
 1. Asks TMX what trades under the new symbol and checks the issuer's name
    against ours (`names_agree`); a mismatch stops it.
 2. Fetches the new symbol's daily history from Yahoo (`--range`, days
-   before today). No bars, no change.
+   before today, from `--since` if given). No bars, no change. A one-day
+   move beyond the feed's band between two bars is a consolidation Yahoo
+   did not adjust: refused, as backfill_price_history refuses it; re-run
+   with `--since` the day after. For an open index constituent the
+   history must reach the latest published day, else the correction
+   below could not switch the value in use.
 3. Backs up every StockPrice / MarketData row of the company to
    backend/data_backups/fix_listing-<timestamp>.json, then deletes them.
 4. Sets ticker (and exchange), and the share count: `--shares N` as a
@@ -23,31 +28,31 @@ What it does, in order (dry run prints each step and writes nothing)
    else the exchange's count (source 'tmx').
 5. Writes the new history the way backfill_price_history does, sets
    current_price to the last close, clears the price-problem record.
-6. If the company is an open index constituent, `correct_price` switches
-   every spell to the new close with the divisor absorbing it and records
-   the replaced closes, so published levels still reproduce.
+6. If the company has index spells, `correct_price` switches every open
+   spell from the old value in use (old close x the count the spell
+   carried, which was the other issuer's) to the new close x the new
+   count, the divisor absorbing it, and records the replaced closes and
+   count so published levels still reproduce.
 
     python manage.py fix_listing --company 304 --ticker PNPN
     python manage.py fix_listing --company 304 --ticker PNPN --shares 236945816 --apply
 """
 
-import json
 from datetime import date
-from pathlib import Path
 
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.forms.models import model_to_dict
-from django.utils import timezone
 
 from core.index_calc import correct_price
-from core.management.commands.backfill_price_history import Command as Backfill
-from core.models import Company, IndexConstituent, MarketData, StockPrice
+from core.management.commands.backfill_price_history import Command as Backfill, internal_jump
+from core.models import Company, IndexConstituent, IndexValue, MarketData, StockPrice
 from core.tasks_share_counts import company_names, names_agree
 from core.trading_calendar import today_et
 from mcp_servers.stock_price_scraper import StockPriceScraper, clear_price_problem
 from mcp_servers.tmx_insider_client import TMX_EXCHANGES, fetch_share_count, tmx_symbol_candidates
+
+from ._release_backup import write_backup
 
 
 class Command(BaseCommand):
@@ -60,6 +65,8 @@ class Command(BaseCommand):
         parser.add_argument('--shares', type=int, default=None,
                             help='Share count to set by hand (else the exchange\'s)')
         parser.add_argument('--range', default='1y', help='Yahoo history range (default 1y)')
+        parser.add_argument('--since', type=date.fromisoformat, default=None,
+                            help='Ignore bars before this date (YYYY-MM-DD), e.g. the day after a consolidation')
         parser.add_argument('--note', default='', help='Why, for the index event')
         parser.add_argument('--apply', action='store_true', help='Write, after a JSON backup')
 
@@ -89,18 +96,22 @@ class Command(BaseCommand):
 
         # 2. The new history.
         today = today_et().isoformat()
+        since = opts['since'].isoformat() if opts['since'] else ''
         bars = [b for b in StockPriceScraper().fetch_yahoo_bars(ticker, exchange, range_=opts['range'])
-                if b['date'] < today]
+                if since <= b['date'] < today]
         if not bars:
             raise CommandError(f"Yahoo has no bars for {ticker} on {exchange}; nothing changed")
+        jump = internal_jump(bars)
+        if jump:
+            a, b = jump
+            raise CommandError(f"{a['close']} on {a['date']} -> {b['close']} on {b['date']}: a consolidation "
+                               f"or split Yahoo does not adjust; re-run with --since {b['date']}")
         w(f"  Yahoo: {len(bars)} bars {bars[0]['date']}..{bars[-1]['date']}, last close {bars[-1]['close']}")
 
-        # 3. What goes.
+        # 3. What goes, and what the index holds.
         old_prices = list(StockPrice.objects.filter(company=company).order_by('date'))
         old_market = list(MarketData.objects.filter(company=company).order_by('date'))
-        old_closes = {sp.date: sp.close_price for sp in old_prices}
-        # Any spell, open or closed: a closed one's days were published on
-        # the old series and need the correction event to replay them.
+        old_closes = {sp.date: sp.close_price for sp in old_prices if sp.close_price and sp.close_price > 0}
         spells = list(IndexConstituent.objects.filter(company=company).select_related('index'))
         w(f"  replacing {len(old_prices)} StockPrice and {len(old_market)} MarketData rows"
           + (f" ({old_prices[0].date}..{old_prices[-1].date}, last close {old_prices[-1].close_price})"
@@ -108,21 +119,32 @@ class Command(BaseCommand):
         shares = opts['shares'] or quote['shares']
         w(f"  share count: {company.shares_outstanding} -> {shares:,} "
           f"({'hand count' if opts['shares'] else 'the exchange'})")
-        if spells:
-            open_codes = sorted({r.index.code for r in spells if r.effective_to is None})
-            past_codes = sorted({r.index.code for r in spells if r.effective_to is not None} - set(open_codes))
-            if open_codes:
-                w(f"  open index spells: {', '.join(open_codes)}; the switch from the old close in use "
-                  f"to the new one is absorbed by the divisor (correct_price)")
-            if past_codes:
-                w(f"  past index spells: {', '.join(past_codes)}; the replaced closes are kept on a "
-                  f"correction event so those days still reproduce")
+        open_spells = [r for r in spells if r.effective_to is None]
+        past_codes = sorted({r.index.code for r in spells if r.effective_to is not None}
+                            - {r.index.code for r in open_spells})
+        for r in open_spells:
+            latest = IndexValue.objects.filter(index=r.index).order_by('-date').first()
+            if latest and bars[-1]['date'] < latest.date.isoformat():
+                raise CommandError(f"{r.index.code}: the new history ends {bars[-1]['date']}, before the "
+                                   f"latest published day {latest.date}; widen --range")
+            w(f"  open spell in {r.index.code}: count carried {r.shares:,} -> {shares:,}; the switch from "
+              f"the old value in use to the new close x count is absorbed by the divisor (correct_price)")
+        if past_codes:
+            w(f"  past index spells: {', '.join(past_codes)}; the replaced closes are kept on a "
+              f"correction event so those days still reproduce")
         if not opts['apply']:
             w(self.style.NOTICE("Dry run. Re-run with --apply to write."))
             return
 
         # 4-6. Write.
-        backup = self._backup(company, old_prices, old_market)
+        backup = write_backup('fix_listing', {
+            'company': model_to_dict(company, fields=['id', 'name', 'ticker_symbol', 'exchange',
+                                                      'shares_outstanding', 'shares_outstanding_source',
+                                                      'shares_outstanding_as_of', 'current_price']),
+            'stock_prices': [model_to_dict(r) for r in old_prices],
+            'market_data': [model_to_dict(r) for r in old_market],
+            'spells': [model_to_dict(r) for r in spells],
+        })
         w(f"  backup: {backup}")
         with transaction.atomic():
             StockPrice.objects.filter(company=company).delete()
@@ -139,27 +161,14 @@ class Command(BaseCommand):
             written = Backfill._write(company, bars, {})
             w(f"  wrote {written} days of {ticker} history")
             if spells:
-                for ev in correct_price(company.id, old_closes, opts['note'] or 'stored under the wrong symbol'):
+                events = correct_price(company.id, old_closes, opts['note'] or 'stored under the wrong symbol',
+                                       shares=shares)
+                for ev in events:
                     if ev['old_close'] is None:
                         w(f"  {ev['index']}: past spell; replaced closes recorded for the replay")
                     else:
                         w(f"  {ev['index']}: {ev['date']} close in use {ev['old_close']} -> {ev['new_close']}, "
+                          f"count {ev['shares_before']:,} -> {ev['shares_after']:,}, "
                           f"divisor {ev['divisor_before']} -> {ev['divisor_after']}")
         clear_price_problem(company.id)
         w(self.style.SUCCESS("Written."))
-
-    @staticmethod
-    def _backup(company, prices, market) -> Path:
-        folder = Path(settings.BASE_DIR) / 'data_backups'
-        folder.mkdir(exist_ok=True)
-        stamp = timezone.now().strftime('%Y%m%dT%H%M%S')
-        path = folder / f'fix_listing-{stamp}.json'
-        payload = {
-            'company': model_to_dict(company, fields=['id', 'name', 'ticker_symbol', 'exchange',
-                                                      'shares_outstanding', 'shares_outstanding_source',
-                                                      'shares_outstanding_as_of', 'current_price']),
-            'stock_prices': [model_to_dict(r) for r in prices],
-            'market_data': [model_to_dict(r) for r in market],
-        }
-        path.write_text(json.dumps(payload, indent=1, default=str, ensure_ascii=False), encoding='utf-8')
-        return path

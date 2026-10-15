@@ -449,13 +449,17 @@ class DailyChainTests(TestCase):
         for d in sorted(old):
             StockPrice.objects.create(company=c, date=d, close_price=Decimal('0.40'), volume=10000)
         self.close('C', d3, '0.40')
-        out = ic.correct_price(c.id, old, 'wrong listing')
+        # The spell had snapshotted the other issuer's count too: 50M -> 60M.
+        out = ic.correct_price(c.id, old, 'wrong listing', shares=60_000_000)
         self.assertEqual([o['index'] for o in out], ['jmi', 'jmi-gold'])
         v2 = IndexValue.objects.get(index__code='jmi', date=d2)
         ev = IndexEvent.objects.get(index__code='jmi', kind='correction')
         self.assertEqual((ev.date, ev.detail['old_close'], ev.detail['new_close']), (d2, '0.1200', '0.4000'))
+        self.assertEqual((ev.detail['shares_before'], ev.detail['shares_after']), (50_000_000, 60_000_000))
         self.assertNotEqual(ev.divisor_before, ev.divisor_after)
         self.assertEqual(v2.divisor_after, ev.divisor_after)
+        self.assertEqual(IndexConstituent.objects.get(company=c, index__code='jmi', effective_to__isnull=True).shares,
+                         60_000_000)
         divisor_after_fix = v2.divisor_after
         # A forced recompute of d2 prices C on the old series and keeps the level.
         v2b = ic.run_day(d2, force=True)['jmi']
@@ -467,6 +471,61 @@ class DailyChainTests(TestCase):
         self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
         self.assertEqual(ic.verify(v3.index), [])
         self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi-gold', date=d3).index), [])
+        # A day later the name moves for real: the move counts at the new count.
+        d4 = ic.next_trading_day(d3)
+        for t, p in flat:
+            self.close(t, d4, p)
+        self.close('C', d4, '0.44')
+        v4 = ic.run_day(d4)['jmi']
+        expected = float(v3.level) * (1 + 0.04 * 60_000_000 / float(Decimal(v3.level) * Decimal(v3.divisor_after)))
+        self.assertAlmostEqual(float(v4.level), expected, places=2)
+        self.assertEqual(ic.verify(v4.index), [])
+
+    def test_a_frozen_name_corrected_survives_a_forced_recompute(self):
+        """The 6 PM retry recomputes with force. A correction on a frozen
+        name must replay like an accept: the day keeps its level and the
+        divisor the correction set."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        self.close('C', d2, '1.20')      # 10x: frozen at 0.12
+        v2 = ic.run_day(d2)['jmi']
+        self.assertEqual(len(v2.held_names), 1)
+        c = self.companies['C']
+        old = {sp.date: sp.close_price for sp in StockPrice.objects.filter(company=c)}
+        StockPrice.objects.filter(company=c).delete()
+        for d in sorted(old):
+            StockPrice.objects.create(company=c, date=d, close_price=Decimal('0.40'), volume=10000)
+        self.close('C', d3, '0.40')
+        out = ic.correct_price(c.id, old, 'wrong listing')
+        self.assertEqual(out[0]['old_close'], '0.1200')          # from the held price
+        self.assertFalse(IndexConstituent.objects.filter(company=c, held_price__isnull=False).exists())
+        fixed = IndexValue.objects.get(index__code='jmi', date=d2)
+        v2b = ic.run_day(d2, force=True)['jmi']
+        self.assertEqual(v2b.level, v2.level)
+        self.assertAlmostEqual(float(v2b.divisor_after), float(fixed.divisor_after), places=6)
+        self.assertFalse(IndexConstituent.objects.filter(company=c, held_price__isnull=False).exists())
+        v3 = ic.run_day(d3)['jmi']
+        self.assertEqual(v3.status, 'published')
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
+        self.assertEqual(ic.verify(v3.index), [])
+
+    def test_a_correction_refuses_a_history_that_stops_short(self):
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        for t, p in [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d2, p)
+        ic.run_day(d2)
+        c = self.companies['C']
+        old = {sp.date: sp.close_price for sp in StockPrice.objects.filter(company=c)}
+        StockPrice.objects.filter(company=c).delete()      # no new close on d2 at all
+        with self.assertRaises(ValueError):
+            ic.correct_price(c.id, old, 'wrong listing')
+        self.assertFalse(IndexEvent.objects.filter(kind='correction').exists())
 
     def test_accept_count_clears_the_flag_where_the_review_looks(self):
         """A count flagged at the second Friday and accepted three days

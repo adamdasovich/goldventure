@@ -25,31 +25,25 @@ carrying that marker is skipped, so a second run does not multiply twice.
 --apply writes backend/data_backups/adjust_price_history-<timestamp>.json
 with every row it will change or delete, first.
 """
-import json
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.forms.models import model_to_dict
-from django.utils import timezone
 
 from core.models import Company, MarketData, StockPrice
+
+from ._release_backup import write_backup as _write_backup
 
 PRICE_FIELDS = ('open_price', 'high_price', 'low_price', 'close_price', 'change_amount')
 _MARKER_RE = re.compile(r'\s*\(split-adj[^)]*\)')
 SOURCE_MAX = 50
 
 
-def write_backup(payload) -> Path:
-    folder = Path(settings.BASE_DIR) / 'data_backups'
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f'adjust_price_history-{timezone.now():%Y%m%dT%H%M%S}.json'
-    path.write_text(json.dumps(payload, indent=1, default=str, ensure_ascii=False), encoding='utf-8')
-    return path
+def write_backup(payload) -> str:
+    return _write_backup('adjust_price_history', payload)
 
 
 def ratio_label(ratio: Decimal) -> str:

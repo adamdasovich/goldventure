@@ -13,8 +13,9 @@ Since 2026-10-14 the weekly `refresh_share_counts` keeps the share count
 current from the exchange's own figure (TMX) and the daily price save
 stamps the market cap, so this is the one-off filler for a name neither
 covers yet. A count it writes is marked source 'yahoo' with today's date;
-a count the exchange or an admin wrote ('tmx', 'admin') is left alone and
-only the market cap and price are refreshed.
+a count the exchange or an admin wrote ('tmx', 'admin') is left alone,
+and so is the market cap (Yahoo's is its own count x price; the daily
+save computes ours from the count on file); only the price is refreshed.
 
 Source
 ------
@@ -114,7 +115,13 @@ class Command(BaseCommand):
     @classmethod
     def _save(cls, company, shares, mcap_usd, price):
         fields = []
-        if shares and company.shares_outstanding_source not in cls.PROTECTED_SOURCES:
+        protected = company.shares_outstanding_source in cls.PROTECTED_SOURCES
+        if protected:
+            # Yahoo's cap is its count x its price; with its count refused
+            # the cap would disagree with the count on file. The daily
+            # price save computes the cap from the stored count instead.
+            mcap_usd = None
+        if shares and not protected:
             company.shares_outstanding = int(shares)
             company.shares_outstanding_source = 'yahoo'
             company.shares_outstanding_as_of = today_et()

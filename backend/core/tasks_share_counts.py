@@ -87,13 +87,15 @@ LOCK_TTL = 3600
 
 FLAGGED_KINDS = ('consolidation', 'large_drop', 'large_rise')
 
-# Words that say nothing about which issuer a name belongs to.
-_GENERIC = {
-    'inc', 'corp', 'corporation', 'ltd', 'limited', 'co', 'company', 'the', 'group', 'holdings',
-    'international', 'mining', 'mines', 'minerals', 'metals', 'metal', 'resources', 'resource',
-    'exploration', 'explorations', 'gold', 'silver', 'copper', 'lithium', 'uranium', 'nickel',
-    'energy', 'ventures', 'capital', 'com', 'cl', 'class', 'a', 'b', 'j', 'sv', 'nv',
+# Corporate suffixes, and words that say nothing about which issuer a name
+# belongs to. (Single letters never reach here: _name_tokens drops them.)
+_SUFFIXES = {'inc', 'corp', 'corporation', 'ltd', 'limited', 'co', 'company', 'com', 'cl', 'class', 'sv', 'nv'}
+_GENERIC = _SUFFIXES | {
+    'the', 'group', 'holdings', 'international', 'mining', 'mines', 'minerals', 'metals', 'metal',
+    'resources', 'resource', 'exploration', 'explorations', 'gold', 'silver', 'copper', 'lithium',
+    'uranium', 'nickel', 'energy', 'ventures', 'capital',
 }
+_PREFIX_MIN = 5     # 'strike' / 'strikepoint' agree; 'west' / 'western' do not
 
 
 def _name_tokens(name: str) -> List[str]:
@@ -103,9 +105,13 @@ def _name_tokens(name: str) -> List[str]:
 def names_agree(ours: str, theirs: str) -> bool:
     """
     Whether the exchange's issuer name is the same company as ours. True on
-    a shared distinctive word ('strikepoint', 'bunker'), or when nothing
-    distinctive is left on either side, a shared first word. An empty name
-    from the exchange cannot be judged and passes.
+    a shared distinctive word ('strikepoint', 'bunker') or one that is a
+    prefix of the other's, five letters or more ('strike' / 'strikepoint');
+    when nothing distinctive is left on either side, the shorter name must
+    be the start of the longer, word for word, once the corporate suffixes
+    are dropped ('Metals Group' / 'Metals Group Inc', 'Q-Gold' / 'Q-Gold
+    Resources Ltd.', but not 'Gold Resources' / 'Gold Mining'). An empty
+    name from the exchange cannot be judged and passes.
     """
     a, b = _name_tokens(ours), _name_tokens(theirs)
     if not a or not b:
@@ -113,9 +119,14 @@ def names_agree(ours: str, theirs: str) -> bool:
     da = [t for t in a if t not in _GENERIC]
     db = [t for t in b if t not in _GENERIC]
     if da and db:
-        return bool(set(da) & set(db)) or any(x.startswith(y) or y.startswith(x)
-                                               for x in da for y in db if min(len(x), len(y)) >= 4)
-    return a[0] == b[0]
+        if set(da) & set(db):
+            return True
+        return any((x.startswith(y) or y.startswith(x)) and min(len(x), len(y)) >= _PREFIX_MIN
+                   for x in da for y in db)
+    sa = [t for t in a if t not in _SUFFIXES]
+    sb = [t for t in b if t not in _SUFFIXES]
+    short, long_ = (sa, sb) if len(sa) <= len(sb) else (sb, sa)
+    return bool(short) and long_[:len(short)] == short
 
 
 def company_names(company) -> List[str]:

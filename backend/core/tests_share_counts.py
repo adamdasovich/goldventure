@@ -98,6 +98,8 @@ class NamesAgreeTests(SimpleTestCase):
             ('Laiva Gold', 'Edgemont Gold Corp.'),
             ('Generation Mining', 'X Corp'),
             ('Silver Spruce Resources', 'Aurora Copper Ltd.'),
+            ('West Mining Corp', 'Western Copper and Gold'),       # a four-letter prefix is not a match
+            ('Gold Resources Corp', 'Gold Mining Inc'),             # all generic: word for word or nothing
         ]:
             self.assertFalse(names_agree(ours, theirs), (ours, theirs))
 
@@ -301,5 +303,8 @@ class BackfillMarketCapTests(TestCase):
         tmx.refresh_from_db()
         fresh.refresh_from_db()
         self.assertEqual((tmx.shares_outstanding, tmx.shares_outstanding_source), (100, 'tmx'))
-        self.assertEqual(tmx.market_cap_usd, Decimal('5000000'))
+        # Yahoo's cap is its own count x price: not written beside a count it did not set.
+        self.assertIsNone(tmx.market_cap_usd)
+        self.assertEqual(tmx.current_price, Decimal('0.5'))
         self.assertEqual((fresh.shares_outstanding, fresh.shares_outstanding_source), (999, 'yahoo'))
+        self.assertEqual(fresh.market_cap_usd, Decimal('5000000'))
