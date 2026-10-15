@@ -59,6 +59,7 @@ Weekly on Saturday morning (`refresh_share_counts_task`, default queue):
 import logging
 import re
 import time
+import unicodedata
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -99,7 +100,9 @@ _PREFIX_MIN = 5     # 'strike' / 'strikepoint' agree; 'west' / 'western' do not
 
 
 def _name_tokens(name: str) -> List[str]:
-    return [t for t in re.findall(r'[a-z0-9]+', (name or '').lower()) if len(t) >= 2]
+    # Accents folded: 'Awalé Resources' is 'Awale Resources Limited' on the exchange.
+    folded = unicodedata.normalize('NFKD', name or '').encode('ascii', 'ignore').decode()
+    return [t for t in re.findall(r'[a-z0-9]+', folded.lower()) if len(t) >= 2]
 
 
 def names_agree(ours: str, theirs: str) -> bool:
