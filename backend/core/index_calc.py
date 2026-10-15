@@ -1138,12 +1138,31 @@ def correct_price(company_id: int, old_closes: Dict[date, Decimal], note: str = 
     out = []
     today = today_et()
     series = {d: Decimal(str(p)) for d, p in old_closes.items() if d not in TSX_HOLIDAYS}
+    old_closes_detail = {d.isoformat(): str(p) for d, p in sorted(series.items())}
     with transaction.atomic():
-        spells = list(IndexConstituent.objects.filter(
-            company_id=company_id, effective_to__isnull=True).select_related('index', 'company'))
+        # Every index the company was ever in: a closed spell's days were
+        # published on the old series too, and need the event to replay
+        # them; only an open spell has a value in use to switch.
+        spells = list(IndexConstituent.objects.filter(company_id=company_id)
+                      .select_related('index', 'company').order_by('index_id', '-effective_from'))
+        seen = set()
         for r in spells:
+            if r.index_id in seen:
+                continue
+            seen.add(r.index_id)
             latest = IndexValue.objects.filter(index=r.index).order_by('-date').first()
             if latest is None:
+                continue
+            d_old = Decimal(latest.divisor_after)
+            detail = {'company_id': company_id, 'name': r.company.name,
+                      'corrected_on': today.isoformat(), 'note': note, 'old_closes': old_closes_detail}
+            if r.effective_to is not None:
+                # No spell in force: nothing to switch, the event is for the replay.
+                IndexEvent.objects.create(index=r.index, date=latest.date, kind='correction',
+                                          divisor_before=d_old, divisor_after=d_old, level=latest.level,
+                                          detail=dict(detail, spell_closed=r.effective_to.isoformat()))
+                out.append({'index': r.index.code, 'date': latest.date.isoformat(), 'old_close': None,
+                            'new_close': None, 'divisor_before': str(d_old), 'divisor_after': str(d_old)})
                 continue
             new = closes_as_of([company_id], latest.date).get(company_id)
             if new is None:
@@ -1157,15 +1176,11 @@ def correct_price(company_id: int, old_closes: Dict[date, Decimal], note: str = 
                 old = series[max(dates)]
             f = Decimal(r.cap_factor)
             delta = (Decimal(new[0]) - old) * Decimal(r.shares) * f
-            d_old = Decimal(latest.divisor_after)
             mv_prev = Decimal(latest.level) * d_old
             d_new = _q10(d_old * (mv_prev + delta) / mv_prev) if mv_prev > 0 else d_old
             latest.divisor_after = d_new
             latest.save(update_fields=['divisor_after', 'updated_at'])
-            detail = {'company_id': company_id, 'name': r.company.name, 'old_close': str(old),
-                      'new_close': str(new[0]), 'close_date': new[1].isoformat(),
-                      'corrected_on': today.isoformat(), 'note': note,
-                      'old_closes': {d.isoformat(): str(p) for d, p in sorted(series.items())}}
+            detail.update({'old_close': str(old), 'new_close': str(new[0]), 'close_date': new[1].isoformat()})
             IndexEvent.objects.create(index=r.index, date=latest.date, kind='correction',
                                       divisor_before=d_old, divisor_after=d_new, level=latest.level,
                                       detail=detail)

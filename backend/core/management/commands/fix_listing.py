@@ -99,8 +99,9 @@ class Command(BaseCommand):
         old_prices = list(StockPrice.objects.filter(company=company).order_by('date'))
         old_market = list(MarketData.objects.filter(company=company).order_by('date'))
         old_closes = {sp.date: sp.close_price for sp in old_prices}
-        spells = list(IndexConstituent.objects.filter(company=company, effective_to__isnull=True)
-                      .select_related('index'))
+        # Any spell, open or closed: a closed one's days were published on
+        # the old series and need the correction event to replay them.
+        spells = list(IndexConstituent.objects.filter(company=company).select_related('index'))
         w(f"  replacing {len(old_prices)} StockPrice and {len(old_market)} MarketData rows"
           + (f" ({old_prices[0].date}..{old_prices[-1].date}, last close {old_prices[-1].close_price})"
              if old_prices else ""))
@@ -108,8 +109,14 @@ class Command(BaseCommand):
         w(f"  share count: {company.shares_outstanding} -> {shares:,} "
           f"({'hand count' if opts['shares'] else 'the exchange'})")
         if spells:
-            w(f"  open index spells: {', '.join(r.index.code for r in spells)}; the switch from the old "
-              f"close in use to the new one is absorbed by the divisor (correct_price)")
+            open_codes = sorted({r.index.code for r in spells if r.effective_to is None})
+            past_codes = sorted({r.index.code for r in spells if r.effective_to is not None} - set(open_codes))
+            if open_codes:
+                w(f"  open index spells: {', '.join(open_codes)}; the switch from the old close in use "
+                  f"to the new one is absorbed by the divisor (correct_price)")
+            if past_codes:
+                w(f"  past index spells: {', '.join(past_codes)}; the replaced closes are kept on a "
+                  f"correction event so those days still reproduce")
         if not opts['apply']:
             w(self.style.NOTICE("Dry run. Re-run with --apply to write."))
             return
@@ -132,9 +139,12 @@ class Command(BaseCommand):
             written = Backfill._write(company, bars, {})
             w(f"  wrote {written} days of {ticker} history")
             if spells:
-                for ev in correct_price(company.id, old_closes, opts['note'] or f"was stored as {old_prices and 'the wrong symbol' or 'no symbol'}"):
-                    w(f"  {ev['index']}: {ev['date']} close in use {ev['old_close']} -> {ev['new_close']}, "
-                      f"divisor {ev['divisor_before']} -> {ev['divisor_after']}")
+                for ev in correct_price(company.id, old_closes, opts['note'] or 'stored under the wrong symbol'):
+                    if ev['old_close'] is None:
+                        w(f"  {ev['index']}: past spell; replaced closes recorded for the replay")
+                    else:
+                        w(f"  {ev['index']}: {ev['date']} close in use {ev['old_close']} -> {ev['new_close']}, "
+                          f"divisor {ev['divisor_before']} -> {ev['divisor_after']}")
         clear_price_problem(company.id)
         w(self.style.SUCCESS("Written."))
 
