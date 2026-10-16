@@ -958,3 +958,106 @@ class DailyChainTests(TestCase):
         v_next = ic.run_day(nxt)['jmi']
         self.assertAlmostEqual(float(v_next.level), float(v.level), places=3)
         self.assertEqual(ic.verify(v.index), [])
+
+
+class IndexBriefingTests(TestCase):
+    """core/index_briefing.py: the strip the daily briefing shows and a
+    company's week against its own index."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from core.models import IndexDefinition
+        from core.models.indexes import ensure_definitions
+        ensure_definitions()
+        cls.master = IndexDefinition.objects.get(code='jmi')
+        cls.master.is_published = True
+        cls.master.live_from = date(2026, 10, 13)
+        cls.master.save()
+        cls.gold = IndexDefinition.objects.get(code='jmi-gold')
+        cls.gold.is_published = True
+        cls.gold.save()
+        cls.company = Company.objects.create(name='Strip Corp', status='public', exchange='tsxv',
+                                             ticker_symbol='STRP', shares_outstanding=10_000_000, is_active=True)
+        # Levels on 2026-10-08 (the week's start), 10-15 and 10-16; the
+        # company sits in the master only.
+        for d, level in [(date(2026, 10, 8), '1000'), (date(2026, 10, 15), '1040'), (date(2026, 10, 16), '1050')]:
+            IndexValue.objects.create(index=cls.master, date=d, level=Decimal(level),
+                                      divisor=Decimal('1'), divisor_after=Decimal('1'))
+        IndexConstituent.objects.create(index=cls.master, company=cls.company, effective_from=date(2026, 3, 2),
+                                        shares=10_000_000, weighting='cap')
+        for d, price in [(date(2026, 10, 8), '1.00'), (date(2026, 10, 16), '1.10')]:
+            StockPrice.objects.create(company=cls.company, date=d, close_price=Decimal(price), volume=1000)
+
+    def test_strip_rows(self):
+        from core.index_briefing import index_strip
+        rows = index_strip(7, today=date(2026, 10, 16))
+        # jmi-gold is published but has no value and no open spell: left out.
+        self.assertEqual([r['code'] for r in rows], ['jmi'])
+        row = rows[0]
+        self.assertEqual(row['short_name'], 'JMI')
+        self.assertEqual(row['date'], '2026-10-16')
+        self.assertEqual(row['level'], 1050.0)
+        self.assertAlmostEqual(row['day_change_pct'], 0.96, places=2)
+        self.assertAlmostEqual(row['week_change_pct'], 5.0, places=2)
+        self.assertAlmostEqual(row['since_base_pct'], 5.0, places=2)
+        self.assertEqual(row['members'], 1)
+        self.assertTrue(row['is_new'])
+
+    def test_new_wears_off(self):
+        from datetime import timedelta
+        from core.index_briefing import NEW_FOR_DAYS, is_new
+        live = date(2026, 10, 13)
+        self.assertTrue(is_new(self.master, live))
+        self.assertTrue(is_new(self.master, live + timedelta(days=NEW_FOR_DAYS)))
+        self.assertFalse(is_new(self.master, live + timedelta(days=NEW_FOR_DAYS + 1)))
+        self.assertFalse(is_new(self.master, live - timedelta(days=1)))   # before it went live
+        self.assertFalse(is_new(self.gold, date(2026, 10, 16)))          # no live_from
+
+    def test_unpublished_index_is_left_out(self):
+        from core.index_briefing import index_strip
+        self.master.is_published = False
+        self.master.save()
+        self.assertEqual(index_strip(7, today=date(2026, 10, 16)), [])
+
+    def test_company_against_its_index(self):
+        from core.index_briefing import company_vs_index
+        vs = company_vs_index(self.company, 7)
+        self.assertEqual(vs['code'], 'jmi')
+        self.assertEqual(vs['short_name'], 'JMI')
+        self.assertEqual(vs['from'], '2026-10-08')
+        self.assertAlmostEqual(vs['company_pct'], 10.0, places=2)
+        self.assertAlmostEqual(vs['index_pct'], 5.0, places=2)
+        other = Company.objects.create(name='Outside Corp', status='public', exchange='tsxv',
+                                       ticker_symbol='OUT', shares_outstanding=1, is_active=True)
+        self.assertIsNone(company_vs_index(other, 7))
+
+
+class BriefingHeadlineTests(SimpleTestCase):
+    """The deterministic headline's index sentence (core/views/dashboard.py)."""
+
+    def test_master_week_and_the_standout_against_its_sub_index(self):
+        from core.views.dashboard import _index_headline
+        stats = {
+            'index_master': {'code': 'jmi', 'week_change_pct': 1.25},
+            'top_gainer': {'company_id': 7, 'ticker': 'ABC.TSXV', 'change_pct': 8.0},
+        }
+        blocks = [{'company_id': 7, 'ticker': 'ABC.TSXV',
+                   'index': {'code': 'jmi-gold', 'short_name': 'JMI Gold', 'company_pct': 8.0, 'index_pct': 0.5}}]
+        self.assertEqual(
+            _index_headline(stats, blocks),
+            'The JMI Junior Mining Index is up 1.2% on the week. '
+            'ABC.TSXV finished 7.5 points ahead of JMI Gold (+0.5%).',
+        )
+
+    def test_master_only_when_the_standout_is_in_the_master(self):
+        from core.views.dashboard import _index_headline
+        stats = {'index_master': {'code': 'jmi', 'week_change_pct': -2.0},
+                 'top_gainer': None, 'top_loser': {'company_id': 1, 'ticker': 'X', 'change_pct': -4.0}}
+        blocks = [{'company_id': 1, 'ticker': 'X',
+                   'index': {'code': 'jmi', 'short_name': 'JMI', 'company_pct': -4.0, 'index_pct': -2.0}}]
+        self.assertEqual(_index_headline(stats, blocks), 'The JMI Junior Mining Index is down 2.0% on the week.')
+
+    def test_nothing_without_a_master_level(self):
+        from core.views.dashboard import _index_headline
+        self.assertIsNone(_index_headline({'index_master': None}, []))
+        self.assertIsNone(_index_headline({'index_master': {'week_change_pct': None}}, []))

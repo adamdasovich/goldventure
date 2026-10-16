@@ -1120,6 +1120,68 @@ class EmailService:
             return False
 
     @staticmethod
+    def _signed_pct(v, digits=1):
+        if v is None:
+            return '—'
+        color = '#34d399' if v > 0 else '#f87171' if v < 0 else '#94a3b8'
+        return f'<span style="color:{color};font-weight:700;">{"+" if v > 0 else ""}{v:.{digits}f}%</span>'
+
+    @staticmethod
+    def _render_briefing_indexes_html(indexes, window_days):
+        """The JMI index strip for the weekly briefing email: one row per
+        index with its level and the week's change, and the one-paragraph
+        introduction while an index is new. Empty when there are no rows."""
+        from django.utils.html import escape
+
+        if not indexes:
+            return ''
+        rows = ''
+        for ix in indexes:
+            label = escape(ix.get('name') or ix.get('code') or '')
+            if ix.get('is_new'):
+                label += (' <span style="color:#d4af37;font-size:10px;letter-spacing:1px;'
+                          'text-transform:uppercase;">new</span>')
+            meta = f'{ix.get("members", 0)} members'
+            if ix.get('small_sample'):
+                meta += ', equal-weighted'
+            rows += (
+                f'<tr>'
+                f'<td style="padding:6px 0;border-bottom:1px solid #1e293b;font-size:13px;">'
+                f'<a href="https://juniorminingintelligence.com/indexes/{escape(ix.get("code", ""))}" '
+                f'style="color:#f8fafc;text-decoration:none;font-weight:600;">{label}</a>'
+                f'<span style="color:#64748b;font-size:11px;">&nbsp;&nbsp;{meta}</span></td>'
+                f'<td align="right" style="padding:6px 0;border-bottom:1px solid #1e293b;'
+                f'font-size:13px;color:#e2e8f0;font-variant-numeric:tabular-nums;">'
+                f'{ix.get("level", 0):,.1f}</td>'
+                f'<td align="right" style="padding:6px 0 6px 14px;border-bottom:1px solid #1e293b;'
+                f'font-size:13px;">{EmailService._signed_pct(ix.get("week_change_pct"))}</td>'
+                f'</tr>'
+            )
+        intro = ''
+        if any(ix.get('is_new') for ix in indexes):
+            intro = (
+                '<p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:8px 0 0;">'
+                'New: the JMI indexes track Canadian junior miners on the TSX, TSX-V and '
+                'CSE by commodity, built from the platform&#39;s own closes and set to '
+                '1,000 on March 2, 2026. Each company above is also measured against '
+                'its own index. '
+                '<a href="https://juniorminingintelligence.com/indexes/methodology" '
+                'style="color:#d4af37;">How they are built</a>.</p>'
+            )
+        return f'''
+        <!-- JMI indexes -->
+        <tr><td style="padding:4px 32px 16px;">
+          <div style="color:#d4af37;font-size:11px;letter-spacing:2px;
+                      text-transform:uppercase;margin-bottom:6px;">
+            JMI indexes · {window_days}-day change
+          </div>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            {rows}
+          </table>
+          {intro}
+        </td></tr>'''
+
+    @staticmethod
     def _render_weekly_briefing_html(user, briefing, unsubscribe_url):
         """Render the weekly briefing email as dark-themed, inline-styled HTML."""
         from django.utils.html import escape
@@ -1169,6 +1231,16 @@ class EmailService:
                 f'<div style="color:#d4af37;font-size:12px;margin-top:5px;">'
                 f'{" · ".join(extras)}</div>' if extras else ''
             )
+            # The company's week against its own JMI index.
+            vs = c.get('index') or {}
+            vs_html = ''
+            if vs.get('index_pct') is not None:
+                vs_html = (
+                    f'<div style="color:#94a3b8;font-size:12px;margin-top:5px;">'
+                    f'vs {escape(vs.get("short_name") or vs.get("name") or "its index")}: '
+                    f'{EmailService._signed_pct(vs.get("company_pct"))} against the index&#39;s '
+                    f'{EmailService._signed_pct(vs.get("index_pct"))}</div>'
+                )
             rows += f'''
             <tr><td style="padding:14px 0;border-bottom:1px solid #1e293b;">
               <div style="font-size:15px;">
@@ -1180,6 +1252,7 @@ class EmailService:
               </div>
               {f'<ul style="margin:6px 0 0;padding-left:20px;">{news_html}</ul>' if news_html else ''}
               {extra_html}
+              {vs_html}
             </td></tr>'''
 
         if not active:
@@ -1188,6 +1261,10 @@ class EmailService:
                 'A quiet week across your watchlist — no major moves or news.'
                 '</td></tr>'
             )
+
+        indexes_html = EmailService._render_briefing_indexes_html(
+            briefing.get('indexes') or [], briefing.get('window_days') or 7,
+        )
 
         return f'''<!doctype html>
 <html><head><meta charset="utf-8"></head>
@@ -1216,6 +1293,7 @@ class EmailService:
             {briefing.get('company_count', 0)} watched companies
           </p>
         </td></tr>
+        {indexes_html}
         <!-- companies -->
         <tr><td style="padding:8px 32px 16px;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">

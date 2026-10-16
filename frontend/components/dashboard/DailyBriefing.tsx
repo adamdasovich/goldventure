@@ -44,13 +44,44 @@ interface InsiderItem {
 }
 interface InsiderBlock {
   items: InsiderItem[];
-  cluster?: { insiders: number; filings: number; value: number | null; first_date: string; last_date: string } | null;
+  cluster?: {
+    insiders: number;
+    filings: number;
+    value: number | null;
+    first_date: string;
+    last_date: string;
+  } | null;
   buy_count: number;
   sell_count: number;
   placement_count: number;
   buy_value: number;
   sell_value: number;
   net_value: number;
+}
+/** The company's week against its own JMI index (core/index_briefing.py). */
+interface VsIndex {
+  code: string;
+  name: string;
+  short_name: string;
+  from: string;
+  company_pct: number;
+  index_pct: number;
+  small_sample: boolean;
+}
+/** One JMI index on the briefing's strip. */
+interface IndexRow {
+  code: string;
+  name: string;
+  short_name: string;
+  date: string;
+  level: number;
+  day_change_pct: number | null;
+  week_change_pct: number | null;
+  since_base_pct: number | null;
+  members: number;
+  small_sample: boolean;
+  status: string;
+  is_new: boolean;
 }
 interface CompanyBlock {
   company_id: number;
@@ -61,6 +92,7 @@ interface CompanyBlock {
   financings: FinancingItem[];
   documents: DocItem[];
   insider?: InsiderBlock;
+  index?: VsIndex | null;
   activity_score: number;
   has_activity: boolean;
 }
@@ -80,7 +112,12 @@ interface Stats {
   insider_sell_count?: number;
   insider_net_value?: number;
   insider_cluster_count?: number;
-  top_insider_buyer?: { ticker: string; name: string; value: number; buy_count: number } | null;
+  top_insider_buyer?: {
+    ticker: string;
+    name: string;
+    value: number;
+    buy_count: number;
+  } | null;
   active_company_count: number;
   top_gainer: Mover | null;
   top_loser: Mover | null;
@@ -97,6 +134,7 @@ interface Briefing {
   headline: string | null;
   stats: Stats;
   companies: CompanyBlock[];
+  indexes?: IndexRow[];
 }
 
 interface SearchCompany {
@@ -283,10 +321,97 @@ function WatchlistManager({
   );
 }
 
+/* ---------- JMI index strip ---------- */
+
+/**
+ * The five JMI indexes over the briefing's window, above the watchlist
+ * cards: the market the watched names sit in. Shown with or without a
+ * watchlist. An index that went live within the last month carries a
+ * "new" tag and the strip gets its one-line introduction.
+ */
+function IndexStrip({
+  indexes,
+  windowDays,
+}: {
+  indexes: IndexRow[];
+  windowDays: number;
+}) {
+  if (indexes.length === 0) return null;
+  const anyNew = indexes.some((ix) => ix.is_new);
+  return (
+    <div className="rounded-lg bg-slate-800/40 border border-slate-700/40 px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="text-xs uppercase tracking-widest text-gold-400/80">
+          JMI indexes · {windowDays}-day change
+          {anyNew && (
+            <span className="ml-2 rounded bg-gold-500/15 px-1.5 py-px text-[10px] font-semibold tracking-widest text-gold-400">
+              NEW
+            </span>
+          )}
+        </p>
+        <Link
+          href="/indexes"
+          className="text-xs text-slate-400 hover:text-gold-400"
+        >
+          All indexes →
+        </Link>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {indexes.map((ix) => (
+          <Link
+            key={ix.code}
+            href={`/indexes/${ix.code}`}
+            title={`${ix.name}, ${ix.date}: ${ix.members} members${
+              ix.small_sample ? ", equal-weighted" : ""
+            }${
+              ix.since_base_pct != null
+                ? ` · ${fmtPct(ix.since_base_pct)} since March 2, 2026`
+                : ""
+            }`}
+            className="group inline-flex items-center gap-2 rounded-full bg-slate-900/60 border border-slate-700/50 px-3 py-1.5 hover:border-gold-500/40"
+          >
+            <span className="text-xs font-semibold text-gold-400 group-hover:text-gold-300">
+              {ix.short_name}
+            </span>
+            <span className="text-sm font-bold tabular-nums text-slate-200">
+              {ix.level.toLocaleString("en-US", {
+                minimumFractionDigits: 1,
+                maximumFractionDigits: 1,
+              })}
+            </span>
+            <span
+              className={`text-xs font-medium tabular-nums ${pctClass(ix.week_change_pct)}`}
+            >
+              {fmtPct(ix.week_change_pct)}
+            </span>
+          </Link>
+        ))}
+      </div>
+      {anyNew && (
+        <p className="mt-2.5 text-xs text-slate-400 leading-relaxed max-w-2xl">
+          New on the platform: the JMI indexes track Canadian junior miners on
+          the TSX, TSX-V and CSE, one for the whole universe and one per
+          commodity, built from our own closes and set to 1,000 on March 2,
+          2026. Each watched company below is also measured against its own
+          index.{" "}
+          <Link
+            href="/indexes/methodology"
+            className="text-gold-400 hover:underline"
+          >
+            How they are built
+          </Link>
+          .
+        </p>
+      )}
+    </div>
+  );
+}
+
 /* ---------- company activity card ---------- */
 
 function CompanyCard({ company }: { company: CompanyBlock }) {
   const change = company.price?.change_pct;
+  const vs = company.index;
   return (
     <div className="rounded-lg bg-slate-800/40 border border-slate-700/40 p-4">
       <div className="flex items-start justify-between gap-3">
@@ -310,6 +435,29 @@ function CompanyCard({ company }: { company: CompanyBlock }) {
           </div>
         )}
       </div>
+
+      {/* the company's week against its own JMI index */}
+      {vs && (
+        <p
+          className="mt-2 text-[11px] text-slate-500"
+          title={`${company.ticker} ${fmtPct(vs.company_pct)} against ${vs.name} ${fmtPct(vs.index_pct)} since the close of ${vs.from}`}
+        >
+          vs{" "}
+          <Link
+            href={`/indexes/${vs.code}`}
+            className="text-gold-400/90 hover:text-gold-300"
+          >
+            {vs.short_name}
+          </Link>
+          :{" "}
+          <span className={pctClass(vs.company_pct)}>
+            {fmtPct(vs.company_pct)}
+          </span>{" "}
+          against the index&apos;s{" "}
+          <span className={pctClass(vs.index_pct)}>{fmtPct(vs.index_pct)}</span>
+          {vs.small_sample ? " · equal-weighted" : ""}
+        </p>
+      )}
 
       {/* news */}
       {company.news.length > 0 && (
@@ -356,7 +504,9 @@ function CompanyCard({ company }: { company: CompanyBlock }) {
               title={`${company.insider.cluster.filings} open-market buys between ${company.insider.cluster.first_date} and ${company.insider.cluster.last_date}`}
             >
               Cluster buy · {company.insider.cluster.insiders} insiders
-              {company.insider.cluster.value ? ` · ${fmtMoney(company.insider.cluster.value)}` : ""}
+              {company.insider.cluster.value
+                ? ` · ${fmtMoney(company.insider.cluster.value)}`
+                : ""}
             </span>
           )}
           {(company.insider?.items ?? []).slice(0, 3).map((t, i) => (
@@ -371,7 +521,11 @@ function CompanyCard({ company }: { company: CompanyBlock }) {
               }`}
               title={`${t.insider} · ${t.relationship}${t.date ? ` · ${t.date}` : ""}`}
             >
-              {t.category === "private" ? "Insider placement" : t.is_buy ? "Insider buy" : "Insider sell"}
+              {t.category === "private"
+                ? "Insider placement"
+                : t.is_buy
+                  ? "Insider buy"
+                  : "Insider sell"}
               {t.value ? ` · ${fmtMoney(t.value)}` : ""}
             </span>
           ))}
@@ -555,6 +709,14 @@ export default function DailyBriefing() {
             <span className="text-gold-400">☆ Watch</span> button on any company
             page.
           </p>
+          {(briefing.indexes?.length ?? 0) > 0 && (
+            <div className="mt-4">
+              <IndexStrip
+                indexes={briefing.indexes!}
+                windowDays={briefing.window_days}
+              />
+            </div>
+          )}
         </div>
       ) : (
         /* ===== BRIEFING STATE ===== */
@@ -616,6 +778,14 @@ export default function DailyBriefing() {
               {briefing.company_count === 1 ? "company" : "companies"}
             </span>
           </div>
+
+          {/* JMI indexes over the same window */}
+          {(briefing.indexes?.length ?? 0) > 0 && (
+            <IndexStrip
+              indexes={briefing.indexes!}
+              windowDays={briefing.window_days}
+            />
+          )}
 
           {/* standout mover */}
           {standout && (

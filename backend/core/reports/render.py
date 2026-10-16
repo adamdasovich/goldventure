@@ -184,6 +184,20 @@ def _render_indexes_rows_html(indexes: list[dict]) -> str:
     return ''.join(rows)
 
 
+def _render_indexes_intro_html(indexes: list[dict]) -> str:
+    """The one-paragraph introduction under the index table while an index
+    is new (is_new from get_index_week); '' once they are a month old."""
+    if not any(ix.get('is_new') for ix in indexes):
+        return ''
+    return (
+        '<div class="theme">New this month: the JMI indexes are price indexes of '
+        'Canadian junior miners on the TSX, TSX-V and CSE, one for the whole '
+        'universe and one per commodity, built from the platform&#39;s own closes '
+        'and set to 1,000 on March 2, 2026. Levels, members and the rules are at '
+        'juniorminingintelligence.com/indexes.</div>'
+    )
+
+
 def _render_financings_html(financings: dict) -> str:
     total_m = round((financings.get('total_amount_usd') or 0) / 1e6, 1)
     count = financings.get('count', 0)
@@ -320,6 +334,7 @@ def _prepare_template_context(data: dict[str, Any]) -> dict[str, Any]:
         ),
         'metals_rows_html': _render_metals_rows_html(data.get('metals', []) or []),
         'indexes_rows_html': _render_indexes_rows_html(data.get('indexes', []) or []),
+        'indexes_intro_html': _render_indexes_intro_html(data.get('indexes', []) or []),
         'financings_html': _render_financings_html(data.get('financings', {}) or {}),
         'insiders_html': _render_insiders_html(data.get('insider_activity', {}) or {}),
         'theme_html': (

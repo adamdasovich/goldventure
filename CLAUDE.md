@@ -471,7 +471,17 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   `indexes_company_benchmark` (`mcp_servers/indexes_tools.py`, prefix
   `indexes_`). Weekly report snapshot key `indexes` from
   `get_index_week` in `core/reports/weekly_industry.py`, rendered as the
-  "JMI indexes" section in `WeeklyReport.tsx` (absent on older reports).
+  "JMI indexes" section in `WeeklyReport.tsx` (absent on older reports),
+  in the emailed HTML / PDF (`_render_indexes_rows_html`) and passed to
+  the narrative prompt as `jmi_indexes` so the executive summary can
+  cite the master's week. Daily briefing (`core/views/dashboard.py`):
+  `core/index_briefing.py` gives the response an `indexes` strip (level,
+  day / 7-day / since-base change per published index with an open
+  basket) and each watched company an `index` block (its week against
+  its own index, via `index_calc.benchmark`); the headline writers, the
+  dashboard card and the Monday briefing email all read them. An index
+  is `is_new` for `NEW_FOR_DAYS` (30) after `live_from`: both surfaces
+  then carry a "new" tag and a one-paragraph introduction.
 - The price fetch skips TSX holidays and weekends
   (`fetch_all_company_prices`), so holiday-stamped rows stop accruing, and
   every date in it is Toronto's (`today_et`). One fetch at a time

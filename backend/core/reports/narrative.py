@@ -83,6 +83,32 @@ def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
                 for c in data.get('financings', {}).get('by_commodity', [])
             ],
         },
+        # The JMI indexes: the platform's own price indexes of the juniors,
+        # so the summary can put the week's breadth on a level.
+        'jmi_indexes': [
+            {
+                'name': ix.get('name'),
+                'level': ix.get('level'),
+                'wow_change_pct': ix.get('wow_change_pct'),
+                'since_base_pct': ix.get('since_base_pct'),
+                'members': ix.get('members'),
+                'equal_weighted_small_sample': bool(ix.get('small_sample')),
+                'new_this_month': bool(ix.get('is_new')),
+                'best_member': (
+                    {'name': ix['best'].get('name'), 'ticker': ix['best'].get('ticker'),
+                     'weekly_return_pct': ix['best'].get('ret_pct')}
+                    if ix.get('best') else None
+                ),
+                'worst_member': (
+                    {'name': ix['worst'].get('name'), 'ticker': ix['worst'].get('ticker'),
+                     'weekly_return_pct': ix['worst'].get('ret_pct')}
+                    if ix.get('worst') else None
+                ),
+                'added': ix.get('added') or [],
+                'removed': ix.get('removed') or [],
+            }
+            for ix in data.get('indexes', []) or []
+        ],
         'technical_reports_count': len(data.get('technical_reports', [])),
         'financial_filings': {
             'count': (data.get('financial_filings') or {}).get('count', 0),
@@ -161,7 +187,7 @@ USER_PROMPT_TEMPLATE = """Below is the structured data for this week's mining in
 
 Generate a JSON response with EXACTLY this shape:
 {{
-  "executive_summary": "<2-3 sentence overview covering the dominant metal move, broad junior performance (use the breadth numbers: share of companies up, median move, and how that compares with the prior week; name the strongest and weakest commodity cohort), and most notable catalyst class. Reference specific numbers from the data only.>",
+  "executive_summary": "<2-3 sentence overview covering the dominant metal move, broad junior performance (use the breadth numbers: share of companies up, median move, and how that compares with the prior week; name the strongest and weakest commodity cohort), the JMI Junior Mining Index's level and week change when jmi_indexes is given (one clause; a sub-index only where its move differs from the master's), and most notable catalyst class. Reference specific numbers from the data only.>",
   "development_glosses": [
     {{"rank": 1, "gloss": "<one sentence on what the company published during its move: name the release(s) or catalyst by title and date, with the share-price change that followed (day_return_pct / next_day_return_pct). State timing only, never cause.>"}},
     ...
@@ -178,6 +204,7 @@ Rules:
 - Refer to releases by their titles. Never mention data fields, types or classifications (no "classified as", no labels such as drill_results).
 - "LIFE" in a financing means the Listed Issuer Financing Exemption, a Canadian prospectus exemption; it has nothing to do with life of mine.
 - Financing amounts are in the stated currency: write C$ for CAD, never a bare $ or US$ for them.
+- jmi_indexes are this platform's own price indexes of TSX, TSX-V and CSE junior miners (the JMI Junior Mining Index and its commodity sub-indexes), in Canadian dollars, set to 1,000 on March 2, 2026. Call each by its name exactly; never call one an ETF, a fund or a third party's index. Where new_this_month is true, one phrase may say the index is new. A sub-index marked equal_weighted_small_sample has too few members to be capitalisation-weighted; do not read a sector call into it.
 - The executive_summary must NOT use generic phrases like "the mining sector saw mixed action".
 - Reply with JSON only, no markdown fences, no prose before or after.
 

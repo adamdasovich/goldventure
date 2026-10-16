@@ -219,6 +219,9 @@ export interface IndexWeek {
   added: string[];
   removed: string[];
   series: { d: string; p: number }[];
+  live_from?: string | null;
+  /** Went live within a month of the week: the section introduces it. */
+  is_new?: boolean;
 }
 
 export interface WeeklyData {
@@ -859,17 +862,21 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             ["corporate", "Corporate"],
             ["themes", "Themes"],
           ]
-            .concat((data.indexes?.length ?? 0) > 0 ? [["indexes", "JMI indexes"]] : [])
+            .concat(
+              (data.indexes?.length ?? 0) > 0
+                ? [["indexes", "JMI indexes"]]
+                : [],
+            )
             .map(([id, t]) => (
-            <li key={id}>
-              <a
-                href={`#${id}`}
-                className="inline-block rounded-md px-2.5 py-1 text-[13px] text-slate-600 hover:bg-slate-100"
-              >
-                {t}
-              </a>
-            </li>
-          ))}
+              <li key={id}>
+                <a
+                  href={`#${id}`}
+                  className="inline-block rounded-md px-2.5 py-1 text-[13px] text-slate-600 hover:bg-slate-100"
+                >
+                  {t}
+                </a>
+              </li>
+            ))}
         </ul>
       </nav>
 
@@ -1214,7 +1221,22 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
           <SectionHead
             title="JMI indexes"
             sub="Market-cap weighted, 1,000 on March 2, 2026 · week change · best and worst member"
+            isNew={data.indexes!.some((ix) => ix.is_new)}
           />
+          {data.indexes!.some((ix) => ix.is_new) && (
+            <p className="font-display mb-3 max-w-[80ch] text-base text-slate-800">
+              New this month: the JMI indexes are price indexes of Canadian
+              junior miners on the TSX, TSX-V and CSE, one for the whole
+              universe and one per commodity, built from the platform&apos;s own
+              closes and set to 1,000 on March 2, 2026. Membership is reviewed
+              each quarter; a company&apos;s profile now shows its return
+              against its own index.{" "}
+              <Link href="/indexes" className="text-gold-700 hover:underline">
+                Levels, members and changes
+              </Link>
+              .
+            </p>
+          )}
           <div className="rounded-lg border border-slate-200 bg-white">
             {data.indexes!.map((ix) => (
               <div

@@ -1071,7 +1071,10 @@ def get_previous_week(week_ending: date) -> dict[str, Any]:
 def get_index_week(week_ending: date) -> list[dict[str, Any]]:
     """The JMI indexes over the week: level, week change, best and worst
     member, names added or removed, and a 22-day series for the sparkline.
-    Empty until the indexes have values (core/index_calc.py)."""
+    `is_new` marks an index that went live within the last month of the
+    week, so the page and the email introduce it. Empty until the indexes
+    have values (core/index_calc.py)."""
+    from core.index_briefing import is_new
     from core.index_calc import basket_on, basket_weighting, closes_as_of, last_trading_days
     from core.models import IndexDefinition, IndexEvent, IndexValue
 
@@ -1119,6 +1122,8 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
             'best': member(max(rets, key=lambda x: x[0])) if rets else None,
             'worst': member(min(rets, key=lambda x: x[0])) if rets else None,
             'added': added[:8], 'removed': removed[:8], 'series': series,
+            'live_from': idx.live_from.isoformat() if idx.live_from else None,
+            'is_new': is_new(idx, week_ending),
         })
     return out
 
