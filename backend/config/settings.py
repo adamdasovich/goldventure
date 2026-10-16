@@ -940,10 +940,14 @@ CELERY_BEAT_SCHEDULE = {
     # the safety net for broker hiccups and retryable outcomes, and the
     # embed run below mostly reads stored text, which is why its caps went
     # from 70 companies / 14 days to every company / 30 days.
+    # A year, not 30 days: the 12-month backfill of 2026-10-14 left ~740
+    # retryable rows (transient errors, empty shells, challenge pages) older
+    # than a month that a 30-day window would never have revisited. Newest
+    # first, 300 a night, so new releases always go before old retries.
     'fetch-missing-release-bodies': {
         'task': 'core.tasks_news_bodies.fetch_missing_release_bodies_task',
         'schedule': crontab(hour=2, minute=15),  # 2:15 AM ET
-        'kwargs': {'days': 30, 'limit': 300},
+        'kwargs': {'days': 365, 'limit': 300},
     },
     'embed-recent-news-daily': {
         'task': 'core.tasks.embed_recent_news_for_rag_task',

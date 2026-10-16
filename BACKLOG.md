@@ -22,6 +22,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [?] scraping -- Strikepoint's hand-set count (102,239,241 = 7.2M post-consolidation + 95M receipts converted 2026-10-06) is held over TMX's stale 7,239,241 until 2026-11-14; check `refresh_share_counts` shows TMX caught up before then, else set it again in the admin <!-- 2026-10-15 -->
 - [?] scraping -- Laiva Gold (182) is stored as CSE:EDGM, the halted Edgemont shell it is reverse-taking-over; when the RTO closes set the ticker (planned SISU) and name, then `backfill_price_history --company 182` <!-- 2026-10-15 -->
 - [?] scraping -- pre-IPO rows to watch for a listing bulletin: BG Gold (265, prospectus filed, TSX target), Vulcan Resources (244, go-public financing), Treasure Oakes (409, CSE intended); CaNickel (320) delisted from TSX-V in 2025 and stays private <!-- 2026-10-15 -->
+- [?] financings -- the nightly hygiene run of 2026-10-14 reopened 21 flags that had been confirmed as financings with no record behind them; they sit in the review queue as 'pending' with a 'Reopened' note and need a verdict each (record the round, or dismiss with a reason) <!-- 2026-10-16 -->
 
 ## Next up
 
@@ -52,6 +53,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [ ] financings -- on `/open-financings` Scottie Resources Corp. shows three financings open; reconcile them (one round with upsizes / tranches, or separate rounds already closed) <!-- 2026-10-15 -->
 - [ ] indexes -- publish `correction` events on `/indexes/<code>`'s changes list (PUBLIC_EVENT_KINDS, a `_public_detail` subset without the old_closes series, a page label): the page promises every restatement, and Power Metallic's 2026-10-14 price and count corrections are the first <!-- 2026-10-15 -->
 - [ ] indexes -- ATEX's share-count sanity flag on /admin/indexes (376.5M against the 345,074 snapshot): accept the count when convenient; it sits above the C$500M ceiling either way <!-- 2026-10-15 -->
+- [ ] financings -- `rounds_with_gaps` (core/tasks_financing_hygiene.py) counts 425 closed rounds without a close amendment, almost all historical rounds created directly as closed before the 2026-09-24 lifecycle refactor; scope it to rounds closed since then (or to rounds with a source flag) so the weekly mail's number means something, and look at the 17 with no source flag <!-- 2026-10-16 -->
+- [ ] financials -- 9 of the 707 filings queued on 2026-10-14 failed at download: Globex's files sit on a dead host (globexmining.phh1.lebleu.co), Golden Arrow's Q4 2023 statements 404, one site answers with a .docx instead of the PDF; re-point or mark them on the financial review queue <!-- 2026-10-16 -->
 
 ## Someday
 - [ ] Indexes: stamp price rows with Stockwatch's own last-trade date (the parser already reads it) so holidays, no-trade days and the continuity test are right at the source; re-tune the coverage test and stale alarm with it (docs/INDEX_REVIEW_3.md C29) <!-- 2026-10-12 -->
