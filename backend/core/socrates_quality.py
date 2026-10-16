@@ -114,6 +114,11 @@ def render_report(stats: Dict[str, Any]) -> str:
             lines.append(f"  {x['when'][:16]} Q: {x['question']}")
             lines.append(f"      tools: {', '.join(x['tools'] or []) or 'none'}")
             lines.append(f"      A: {x['answer']}")
+    accounts = privileged_accounts()
+    lines += ['', f"Privileged accounts: {len(accounts)}"]
+    for a in accounts:
+        lines.append(f"  {a['username']:<16} {a['email']:<40} su={int(a['is_superuser'])} staff={int(a['is_staff'])} "
+                     f"last login {a['last_login'] or 'never'}" + (f"  <- {', '.join(a['flags'])}" if a['flags'] else ''))
     try:
         from core.tasks_financing_hygiene import rounds_with_gaps
         gaps = rounds_with_gaps()
@@ -122,6 +127,40 @@ def render_report(stats: Dict[str, Any]) -> str:
     except Exception:  # noqa: BLE001
         pass
     return '\n'.join(lines)
+
+
+def privileged_accounts() -> List[Dict[str, Any]]:
+    """Every superuser or staff account with the reasons it looks wrong.
+    On 2026-10-14 production had three superusers: the owner, a placeholder
+    'admin' at example.com, and a customer's CEO, superuser without staff
+    and unused for ten months. Printed by `manage.py audit_superusers` and
+    in the Monday quality mail so it cannot sit unnoticed again."""
+    import os
+    from django.contrib.auth import get_user_model
+    from django.db.models import Q
+    domains = [d.strip().lower() for d in os.getenv('OWNER_EMAIL_DOMAINS', '').split(',') if d.strip()]
+    rows = []
+    qs = get_user_model().objects.filter(Q(is_superuser=True) | Q(is_staff=True)).order_by('id')
+    for u in qs:
+        flags = []
+        email = (u.email or '').lower()
+        if not email or 'example.com' in email:
+            flags.append('placeholder email')
+        if u.last_login is None:
+            flags.append('never logged in')
+        if domains and email and email.split('@')[-1] not in domains:
+            flags.append('outside owner domains')
+        if u.is_superuser and not u.is_staff:
+            flags.append('superuser without staff')
+        if not u.is_active:
+            flags.append('inactive')
+        rows.append({
+            'id': u.id, 'username': u.username, 'email': u.email,
+            'is_superuser': u.is_superuser, 'is_staff': u.is_staff, 'is_active': u.is_active,
+            'last_login': u.last_login.date().isoformat() if u.last_login else None,
+            'flags': flags,
+        })
+    return rows
 
 
 def report_recipients() -> List[str]:

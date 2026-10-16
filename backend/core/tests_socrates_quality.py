@@ -6,6 +6,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils.timezone import now as timezone_now
 
 from core.models import Company, Financing, FinancingAmendment, NewsRelease, NewsReleaseFlag
 from core.models.socrates import SocratesTurn
@@ -114,3 +115,30 @@ class HygieneTests(TestCase):
         self.assertEqual(cmd.call_args_list[1].args[1:], ('--apply', '--limit', '5'))
         self.assertEqual(out['reopened_flags'], [])
         self.assertEqual(out['rounds_with_gaps'], {'no_close_amendment': 0, 'no_source_flag': 0})
+
+
+class PrivilegedAccountTests(TestCase):
+    def test_flags_and_the_report_section(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from core.socrates_quality import privileged_accounts
+        U = get_user_model()
+        owner = U.objects.create_superuser(username="owner", email="owner@jmi.com", password="x" * 12)
+        owner.last_login = timezone_now()
+        owner.save(update_fields=["last_login"])
+        U.objects.create_superuser(username="admin", email="admin@example.com", password="x" * 12)
+        ceo = U.objects.create_user(username="ceo", email="ceo@issuer.com", password="x" * 12)
+        ceo.is_superuser = True
+        ceo.save(update_fields=["is_superuser"])
+        with mock.patch.dict("os.environ", {"OWNER_EMAIL_DOMAINS": "jmi.com"}):
+            rows = {r["username"]: r["flags"] for r in privileged_accounts()}
+        self.assertEqual(rows["owner"], [])
+        self.assertEqual(rows["admin"], ["placeholder email", "never logged in", "outside owner domains"])
+        self.assertEqual(rows["ceo"], ["never logged in", "outside owner domains", "superuser without staff"])
+        text = render_report(quality_stats(days=1))
+        self.assertIn("Privileged accounts: 3", text)
+        self.assertIn("<- never logged in", text)
+        out = StringIO()
+        with self.assertRaises(SystemExit):
+            call_command("audit_superusers", "--strict", stdout=out)
+        self.assertIn("2 flagged", out.getvalue())
