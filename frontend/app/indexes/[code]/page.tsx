@@ -65,6 +65,13 @@ function eventLine(e: IndexEventRow): string {
     weighting?: string;
     name?: string;
     marker?: string;
+    note?: string;
+    old_close?: string;
+    new_close?: string;
+    close_date?: string;
+    shares_before?: number;
+    shares_after?: number;
+    accepted_close?: string;
   };
   if (e.kind === "base") return `Base: ${d.members ?? ""} members at 1,000.`;
   if (e.kind === "reconstitution") {
@@ -81,6 +88,23 @@ function eventLine(e: IndexEventRow): string {
   if (e.kind === "share_change")
     return `Share count adjusted for ${d.name}: ${d.marker}.`;
   if (e.kind === "restatement") return "Published level restated.";
+  if (e.kind === "correction") {
+    const parts: string[] = [];
+    if (d.old_close && d.new_close && d.old_close !== d.new_close)
+      parts.push(`close ${d.old_close} → ${d.new_close}`);
+    if (
+      d.shares_before !== undefined &&
+      d.shares_after !== undefined &&
+      d.shares_before !== d.shares_after
+    )
+      parts.push(
+        `share count ${d.shares_before.toLocaleString("en-US")} → ${d.shares_after.toLocaleString("en-US")}`,
+      );
+    const what = parts.length ? parts.join(", ") : "data corrected";
+    return `Correction for ${d.name ?? "a member"}: ${what}${d.note ? ` (${d.note})` : ""}. Absorbed by the divisor; published levels unchanged.`;
+  }
+  if (e.kind === "accept")
+    return `Frozen print accepted for ${d.name ?? "a member"}${d.accepted_close ? ` at ${d.accepted_close}` : ""}.`;
   return e.kind;
 }
 
@@ -276,7 +300,8 @@ export default async function IndexDetailPage({ params }: Params) {
         <section className="mt-10">
           <h2 className="mb-1 text-2xl font-bold text-gold-400">Changes</h2>
           <p className="mb-4 text-sm text-slate-400">
-            Every reconstitution, removal and restatement, newest first.
+            Every reconstitution, removal, restatement and correction, newest
+            first.
           </p>
           <ul className="space-y-2 text-sm">
             {(events?.events ?? []).map((e, i) => (

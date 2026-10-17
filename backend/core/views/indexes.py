@@ -35,7 +35,8 @@ from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPric
 logger = logging.getLogger(__name__)
 
 CACHE_TTL = 600
-PUBLIC_EVENT_KINDS = ('base', 'proposal', 'reconstitution', 'deletion', 'restatement', 'share_change', 'accept')
+PUBLIC_EVENT_KINDS = ('base', 'proposal', 'reconstitution', 'deletion', 'restatement', 'share_change', 'accept',
+                      'correction')
 HISTORY_MAX_DAYS = 3660
 
 
@@ -180,6 +181,13 @@ def _public_detail(e: IndexEvent) -> dict:
         return {'removed': d.get('removed', [])}
     if e.kind == 'share_change':
         return {k: d.get(k) for k in ('name', 'marker', 'shares_before', 'shares_after') if k in d}
+    if e.kind == 'correction':
+        # The page promises every restatement, and a price or count
+        # correction (index_calc.correct_price) is one. The replaced
+        # closes series (old_closes, one entry a day) is the replay's
+        # business, not the reader's; the rest says what changed and why.
+        return {k: d.get(k) for k in ('name', 'corrected_on', 'note', 'old_close', 'new_close', 'close_date',
+                                      'shares_before', 'shares_after', 'spell_from', 'spell_closed') if k in d}
     return d
 
 

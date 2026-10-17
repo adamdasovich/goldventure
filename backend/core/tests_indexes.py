@@ -1194,3 +1194,33 @@ class BriefingHeadlineTests(SimpleTestCase):
         self.assertIsNone(_index_headline([], {}, []))
         self.assertIsNone(_index_headline([{'code': 'jmi-gold', 'week_change_pct': 1.0}], {}, []))
         self.assertIsNone(_index_headline([{'code': 'jmi', 'week_change_pct': None}], {}, []))
+
+
+class PublicEventsEndpointTests(TestCase):
+    """/indexes/<code>/events/ publishes corrections without the replay series."""
+
+    def test_correction_is_public_without_old_closes(self):
+        from rest_framework.test import APIClient
+        ic.ensure_definitions()
+        from core.models import IndexDefinition
+        idx = IndexDefinition.objects.get(code='jmi')
+        idx.is_published = True  # new definitions are hidden until the admin publishes them
+        idx.save(update_fields=['is_published'])
+        IndexEvent.objects.create(
+            index=idx, date=date(2026, 10, 14), kind='correction',
+            divisor_before=Decimal('1'), divisor_after=Decimal('1.01'), level=Decimal('700'),
+            detail={'company_id': 304, 'name': 'Power Metallic', 'corrected_on': '2026-10-15',
+                    'note': 'wrong listing', 'old_close': '0.3100', 'new_close': '0.9700',
+                    'close_date': '2026-10-14', 'shares_before': 232039672, 'shares_after': 236945816,
+                    'old_closes': {'2026-10-13': '0.30', '2026-10-14': '0.31'}},
+        )
+        r = APIClient().get('/api/indexes/jmi/events/')
+        self.assertEqual(r.status_code, 200)
+        ev = [e for e in r.data['events'] if e['kind'] == 'correction']
+        self.assertEqual(len(ev), 1)
+        d = ev[0]['detail']
+        self.assertEqual((d['name'], d['old_close'], d['new_close'], d['shares_after']),
+                         ('Power Metallic', '0.3100', '0.9700', 236945816))
+        self.assertNotIn('old_closes', d)
+        self.assertNotIn('company_id', d)
+
