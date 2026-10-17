@@ -250,6 +250,22 @@ class EmbedBodyGateTests(TestCase):
         self.assertIsNone(self.proc._body_rejection("news_release", r.id, self.company, r.title,
                                                     RELEASE_BODY))
 
+    def test_binary_and_mojibake_bodies_rejected(self):
+        r = _release(self.company, "A release")
+        pdf_bytes = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /Catalog >>\nendobj\n" + \
+            "".join(chr(b) for b in range(0, 256)) * 6
+        self.assertEqual(self.proc._body_rejection("news_release", r.id, self.company, r.title, pdf_bytes),
+                         "binary, not text")
+        # A page decoded as Latin-1: every curly quote becomes three
+        # characters, two of them in the C1 range.
+        mojibake = ("Forward-looking statements such as â\u0080\u009cbelievesâ\u0080\u009d, "
+                    "â\u0080\u009ccan beâ\u0080\u009d, â\u0080\u009cconceptualâ\u0080\u009d, ") * 20
+        self.assertEqual(self.proc._body_rejection("news_release", r.id, self.company, r.title, mojibake),
+                         "binary, not text")
+        # Numbers-heavy but real text (a results table) passes.
+        table = RELEASE_BODY + " Hole DDH-26-01: 12.5 m at 3.2 g/t Au from 41.0 m; 1,250 m planned. " * 20
+        self.assertIsNone(self.proc._body_rejection("news_release", r.id, self.company, r.title, table))
+
     def test_body_already_stored_for_another_headline_rejected(self):
         template = "Goldgroup newsroom. " + "Latest releases and archive listing. " * 120
         _release(self.company, "Goldgroup closes placement", full_text=template)

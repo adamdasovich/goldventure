@@ -588,6 +588,25 @@ class NewsContentProcessor(BaseMCPServer):
 
         return chunks
 
+    @staticmethod
+    def looks_binary(text: str, sample: int = 4000) -> bool:
+        """True when `text` is bytes wearing a str: a PDF or image body read
+        as text, or a page decoded with the wrong charset. Judged on the
+        first `sample` characters: more than 5% control / C1 / replacement
+        characters, or fewer than one character in five a letter. A
+        Lahontan Gold chunk of 2025-01-06 was raw PDF bytes until the
+        2026-10-14 audit removed it; this keeps the next one out.
+        """
+        s = (text or '')[:sample]
+        if not s:
+            return False
+        bad = sum(
+            1 for ch in s
+            if (ord(ch) < 32 and ch not in '\n\t\r') or ch == '�' or 0x7F <= ord(ch) <= 0x9F
+        )
+        letters = sum(1 for ch in s if ch.isalpha())
+        return bad / len(s) > 0.05 or letters / len(s) < 0.2
+
     # Where each content type keeps its body, for the duplicate check.
     _BODY_FIELDS = {
         'news_release': (NewsRelease, 'full_text'),
@@ -613,6 +632,8 @@ class NewsContentProcessor(BaseMCPServer):
             return 'challenge page'
         if looks_like_not_found(stripped):
             return 'not-found page'
+        if self.looks_binary(stripped):
+            return 'binary, not text'
 
         spec = self._BODY_FIELDS.get(content_type)
         if spec and company is not None:
