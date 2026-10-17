@@ -22,6 +22,7 @@ listing links. Newswire search pages are not an option: GlobeNewswire and
 ACCESS Newswire answer the droplet with 403 even for release pages, and the
 others' searches are empty for an exact title (probed 2026-10-17).
 """
+import re
 from collections import Counter
 
 from django.core.management.base import BaseCommand
@@ -122,23 +123,8 @@ class Command(BaseCommand):
                     index[key].append(it)
             self.stdout.write(f"  crawl returned {len(items or [])} items ({len(index)} titles)")
             for r in its:
-                key = _title_key(r.title)
-                hits = list(index.get(key, []))
-                if not hits:
-                    for k, v in index.items():
-                        if len(key) >= 25 and (k.endswith(key) or key.endswith(k)):
-                            hits.extend(v)
-                hit = None
-                for it in hits:
-                    d = it.get('date')
-                    try:
-                        close = abs((date.fromisoformat(d) - r.release_date).days) <= 3 if d else True
-                    except ValueError:
-                        close = True
-                    if close and it.get('url') and it['url'] != r.url:
-                        hit = it['url']
-                        break
-                self.stdout.write(f"  {r.release_date} {r.title[:56]:<56} -> {hit or 'no match'}")
+                hit, how = self.match(r, index, items or [])
+                self.stdout.write(f"  {r.release_date} {r.title[:56]:<56} -> {hit or 'no match'}{(' (' + how + ')') if hit else ''}")
                 if not hit:
                     outcomes['no match'] += 1
                     continue
@@ -152,4 +138,59 @@ class Command(BaseCommand):
         else:
             self.stdout.write(f'Dry run: {matched_total} of {len(rows)} rows match a crawled item. '
                               'Re-run with --recrawl --apply to store.')
+
+    @staticmethod
+    def match(release, index, items):
+        """(url, how) of the crawled item that is this release, or (None, '').
+
+        Three readings, strictest first. An exact normalised title wins
+        whatever the dates say: the stored date is often the crawl's own
+        mistake (NexGold's six rows all carried 2026-03-31 while the site
+        dates them March to July), and a headline of 25+ characters is
+        specific enough on one company's site; the item dated nearest the
+        row is taken. A title that ends with the other (a glued label) needs
+        the date within three days. Last, a paraphrased headline (Honey
+        Badger's rows read "closes $11.5-million financing" where the site
+        says "announces closing of CAD $11.5 million financing") needs the
+        date within three days and three words in five shared.
+        """
+        from datetime import date
+        from mcp_servers.news_release_storage import _title_key
+
+        def days_off(it):
+            d = it.get('date')
+            try:
+                return abs((date.fromisoformat(d) - release.release_date).days) if d else 99
+            except ValueError:
+                return 99
+
+        def usable(it):
+            return it.get('url') and it['url'] != release.url
+
+        key = _title_key(release.title)
+        exact = [it for it in index.get(key, []) if usable(it)]
+        if exact:
+            return min(exact, key=days_off)['url'], 'exact title'
+        if len(key) >= 25:
+            glued = [it for k, v in index.items() if k != key and (k.endswith(key) or key.endswith(k))
+                     for it in v if usable(it) and days_off(it) <= 3]
+            if glued:
+                return min(glued, key=days_off)['url'], 'glued label'
+        stop = {'the', 'of', 'and', 'a', 'an', 'to', 'at', 'in', 'on', 'for', 'its', 'with', 'from', 'by', 'cad', 'c'}
+        words = {w for w in re.findall(r'[a-z0-9]+', (release.title or '').lower()) if w not in stop}
+        if len(words) < 4:
+            return None, ''
+        best, best_score = None, 0.0
+        for it in items:
+            if not usable(it) or days_off(it) > 3:
+                continue
+            other = {w for w in re.findall(r'[a-z0-9]+', (it.get('title') or '').lower()) if w not in stop}
+            if not other:
+                continue
+            score = len(words & other) / len(words | other)
+            if score > best_score:
+                best, best_score = it, score
+        if best is not None and best_score >= 0.6:
+            return best['url'], f'paraphrase {best_score:.2f}'
+        return None, ''
 
