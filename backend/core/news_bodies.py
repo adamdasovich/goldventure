@@ -266,6 +266,43 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
     return 'stored'
 
 
+def store_pasted_body(release, text: str, url: str = '') -> str:
+    """Store a body a superuser pasted on /admin/news-bodies, chunk and
+    embed it, and record the outcome as 'stored'. Returns the rejection
+    reason when the text is not a release (short, a challenge page, the
+    same body as another release), and nothing is written then.
+
+    For the rows no fetch can reach: a feed's paraphrased headline the site
+    does not carry, a release the site no longer lists, a Q4-hosted site
+    that refuses the droplet. The admin reads the release in a browser and
+    pastes it; the URL may be corrected at the same time.
+    """
+    from mcp_servers.news_content_processor import NewsContentProcessor
+    processor = NewsContentProcessor()
+    text = (text or '').strip()
+    reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
+    if reason:
+        return reason
+    from core.models import NewsRelease
+    if url and url != release.url:
+        NewsRelease.objects.filter(id=release.id).update(url=url)
+        release.url = url
+    stored = False
+    try:
+        stored = processor._process_news_item(
+            'news_release', release.id, release.company, release.title,
+            release.url, release.release_date, existing_text=text,
+        ) > 0
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('[NEWS BODY] embed failed for pasted release %s: %s', release.id, exc)
+    if not stored:
+        NewsRelease.objects.filter(id=release.id).update(full_text=processor._sanitize_text(text))
+    release.full_text = text
+    _record(release, 'stored', f'{len(text)} chars pasted by an admin' + ('' if stored else ', not embedded'),
+            count_attempt=False)
+    return ''
+
+
 def missing_body_queryset(days: int = 30, company_id: Optional[int] = None, include_final: bool = False):
     """Releases inside the window with no stored text that may still be
     fetched: not tried, or a retryable outcome under the attempt cap."""

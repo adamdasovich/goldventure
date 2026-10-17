@@ -259,3 +259,49 @@ class UrlRepairTests(TestCase):
         self.assertEqual(status, "not_found")
         self.assertEqual(self.release.url, "https://www.silvercomining.com/silverco-intercepts-silver")
 
+
+class PasteBoxTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+        self.company = Company.objects.create(name="Discovery Silver Corp.", is_active=True, status="public")
+        self.release = _release(self.company, title="Discovery Silver Reports Drill Results",
+                                body_status="error", body_attempts=MAX_ATTEMPTS)
+        self.admin = get_user_model().objects.create_user(username="adm", email="adm@x.test",
+                                                           password="x" * 16, is_superuser=True)
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+
+    def test_a_pasted_body_is_stored_and_embedded(self):
+        with mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
+                        return_value=3) as p:
+            r = self.api.post("/api/admin/news-bodies/paste/",
+                              {"release_id": self.release.id, "text": LONG,
+                               "url": "https://discoverysilver.com/news/drill-results/default.aspx"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(r.data["stored"])
+        self.release.refresh_from_db()
+        self.assertEqual(self.release.body_status, "stored")
+        self.assertEqual(self.release.url, "https://discoverysilver.com/news/drill-results/default.aspx")
+        self.assertEqual(self.release.body_attempts, MAX_ATTEMPTS)  # a paste is not an attempt
+        self.assertEqual(p.call_args.kwargs["existing_text"], LONG)
+
+    def test_junk_is_refused_and_nothing_written(self):
+        r = self.api.post("/api/admin/news-bodies/paste/",
+                          {"release_id": self.release.id, "text": "Just a moment... Checking your browser before accessing." + " x" * 300},
+                          format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("challenge page", r.data["error"])
+        self.release.refresh_from_db()
+        self.assertEqual(self.release.body_status, "error")
+        self.assertEqual(self.release.full_text, "")
+
+    def test_only_superusers(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+        user = get_user_model().objects.create_user(username="u", email="u@x.test", password="x" * 16)
+        api = APIClient()
+        api.force_authenticate(user)
+        r = api.post("/api/admin/news-bodies/paste/", {"release_id": self.release.id, "text": LONG}, format="json")
+        self.assertEqual(r.status_code, 403)
+

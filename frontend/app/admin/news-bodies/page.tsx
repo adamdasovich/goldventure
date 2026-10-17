@@ -68,6 +68,13 @@ export default function NewsBodiesAdminPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [companyFilter, setCompanyFilter] = useState<number | null>(null);
   const [days, setDays] = useState(30);
+  /* The paste box: a release no fetch can reach (a Q4-hosted site that
+     refuses the server, a feed's paraphrased headline the site does not
+     carry). The admin reads it in a browser and pastes the text here; the
+     URL can be corrected at the same time. */
+  const [pasteFor, setPasteFor] = useState<ReleaseRow | null>(null);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteUrl, setPasteUrl] = useState("");
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
   const load = useCallback(async () => {
@@ -109,8 +116,16 @@ export default function NewsBodiesAdminPage() {
       setNotice(
         data.enqueued !== undefined
           ? `${data.enqueued} fetch${data.enqueued === 1 ? "" : "es"} enqueued on the scrape queue; reload in a minute.`
-          : `Sweep started for ${data.days} days.`,
+          : data.stored
+            ? `Stored ${data.chars.toLocaleString("en-US")} characters for release ${data.release_id}, chunked and embedded.`
+            : `Sweep started for ${data.days} days.`,
       );
+      if (data.stored) {
+        setPasteFor(null);
+        setPasteText("");
+        setPasteUrl("");
+        load();
+      }
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Request failed");
     } finally {
@@ -151,7 +166,12 @@ export default function NewsBodiesAdminPage() {
               </option>
             ))}
           </select>
-          <Button size="sm" variant="secondary" onClick={load} disabled={loading}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={load}
+            disabled={loading}
+          >
             Reload
           </Button>
           <Button
@@ -329,7 +349,7 @@ export default function NewsBodiesAdminPage() {
                         {r.label || r.status}
                       </td>
                       <td>{r.attempts}</td>
-                      <td className="pr-2 text-right">
+                      <td className="whitespace-nowrap pr-2 text-right">
                         <Button
                           size="sm"
                           variant="secondary"
@@ -339,6 +359,18 @@ export default function NewsBodiesAdminPage() {
                           }
                         >
                           {busy === `r${r.id}` ? "…" : "Fetch"}
+                        </Button>{" "}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy !== null}
+                          onClick={() => {
+                            setPasteFor(r);
+                            setPasteText("");
+                            setPasteUrl(r.url);
+                          }}
+                        >
+                          Paste
                         </Button>
                       </td>
                     </tr>
@@ -347,6 +379,68 @@ export default function NewsBodiesAdminPage() {
               </table>
             </div>
           </section>
+
+          {pasteFor && (
+            <section className="rounded border bg-white p-4">
+              <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-gray-500">
+                Paste the body of a release
+              </h2>
+              <p className="mb-3 text-sm text-gray-600">
+                {pasteFor.company} · {pasteFor.date} ·{" "}
+                <span className="font-medium">{pasteFor.title}</span>
+                <br />
+                For a page the server cannot read: open it in your browser, copy
+                the release text, paste it here. It is stored, chunked and
+                embedded like a fetched body. Correct the URL if the stored one
+                is wrong.
+              </p>
+              <label className="mb-2 block text-xs text-gray-500">
+                URL
+                <input
+                  type="url"
+                  value={pasteUrl}
+                  onChange={(e) => setPasteUrl(e.target.value)}
+                  className="mt-1 w-full rounded border px-2 py-1 text-sm"
+                />
+              </label>
+              <textarea
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                rows={12}
+                placeholder="The release text, at least 200 characters"
+                className="w-full rounded border px-2 py-1 font-mono text-xs"
+              />
+              <div className="mt-2 flex items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={busy !== null || pasteText.trim().length < 200}
+                  onClick={() =>
+                    post(
+                      "paste/",
+                      {
+                        release_id: pasteFor.id,
+                        text: pasteText,
+                        url: pasteUrl.trim() || undefined,
+                      },
+                      `p${pasteFor.id}`,
+                    )
+                  }
+                >
+                  {busy === `p${pasteFor.id}` ? "Storing…" : "Store this body"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setPasteFor(null)}
+                >
+                  Cancel
+                </Button>
+                <span className="text-xs text-gray-500">
+                  {pasteText.trim().length.toLocaleString("en-US")} characters
+                </span>
+              </div>
+            </section>
+          )}
         </>
       )}
     </div>

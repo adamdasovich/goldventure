@@ -108,6 +108,30 @@ class NewsBodiesViewSet(viewsets.ViewSet):
         return Response({'error': 'release_id or company_id required'}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=False, methods=['post'])
+    def paste(self, request):
+        """{release_id, text, url?}: store a body the admin read in a browser."""
+        if not request.user.is_superuser:
+            return self._denied()
+        from core.news_bodies import store_pasted_body
+        release = NewsRelease.objects.filter(id=request.data.get('release_id')).select_related('company').first()
+        if release is None:
+            return Response({'error': 'No such release'}, status=status.HTTP_404_NOT_FOUND)
+        text = (request.data.get('text') or '').strip()
+        if len(text) < 200:
+            return Response({'error': 'Paste the release text (at least 200 characters)'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        url = (request.data.get('url') or '').strip()
+        if url:
+            from core.security_utils import is_safe_url
+            ok, why = is_safe_url(url)
+            if not ok:
+                return Response({'error': f'URL refused: {why}'}, status=status.HTTP_400_BAD_REQUEST)
+        reason = store_pasted_body(release, text, url)
+        if reason:
+            return Response({'error': f'Not stored: {reason}'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'stored': True, 'release_id': release.id, 'chars': len(text)})
+
+    @action(detail=False, methods=['post'])
     def sweep(self, request):
         if not request.user.is_superuser:
             return self._denied()
