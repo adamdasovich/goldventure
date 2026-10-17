@@ -225,9 +225,10 @@ export default function IndexChart({
               className="text-gold-400"
               strokeWidth="1.5"
             >
-              <title>
-                {p.v.date}: {p.v.status}
-              </title>
+              {/* One string child: React 19 renders a <title> with several
+                  children differently on the server and the client, which
+                  was the hydration mismatch (#418) on every /indexes load. */}
+              <title>{`${p.v.date}: ${p.v.status}`}</title>
             </circle>
           ))}
         {model.events.map((e) => (
@@ -240,7 +241,7 @@ export default function IndexChart({
               stroke="#94a3b8"
               strokeWidth="1.5"
             />
-            <title>Reconstitution {e.date}</title>
+            <title>{`Reconstitution ${e.date}`}</title>
           </g>
         ))}
         <line
