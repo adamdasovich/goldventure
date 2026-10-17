@@ -462,7 +462,7 @@ class UsageLimitSyncTests(TestCase):
         admin = User.objects.create_user(username="a", email="a@x.test", password="x" * 16,
                                          is_superuser=True)
         with override_settings(BETA_FREE_ACCESS=False):
-            for user, messages in ((explorer, 5), (admin, 50)):
+            for user, messages in ((explorer, 3), (admin, 50)):
                 usage = ai_chat.get_or_create_ai_usage(user)
                 self.assertEqual((usage.daily_message_limit, usage.daily_token_limit), (messages, 0),
                                  user.username)

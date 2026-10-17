@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -152,6 +153,26 @@ const SECTIONS = [
   },
   { id: "where-jmi-fits", label: "Where our free tools fit" },
   { id: "faq", label: "Frequently asked questions" },
+];
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Biggest movers this week, and why",
+    prompt:
+      "What were the biggest movers among junior miners this week, and what news was behind each move?",
+  },
+  {
+    label: "Check Aftermath Silver's record",
+    prompt:
+      "What does the record show on Aftermath Silver: its resource, its financings, its insider trades and its latest releases?",
+  },
+  {
+    label: "Who is putting out the most news?",
+    prompt:
+      "Which juniors have issued the most news releases in the last 30 days?",
+  },
 ];
 
 export default function JuniorMiningNewslettersGuide() {
@@ -309,6 +330,13 @@ export default function JuniorMiningNewslettersGuide() {
                 the four it is behaving as right now.
               </p>
             </section>
+
+            <AskSocratesBlock
+              guide="junior-mining-newsletters"
+              heading="Check a newsletter pick against the record"
+              intro="A newsletter gives you a name and a story. Socrates gives you what the company has filed and announced, and what its insiders did."
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 — Who pays */}
             <section id="who-pays" className="mb-16">
@@ -919,6 +947,12 @@ export default function JuniorMiningNewslettersGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="junior-mining-newsletters"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={[

@@ -20,6 +20,10 @@ export interface SignupOffer {
   free_trial_unlimited_chat: boolean;
   fallback_tier: string;
   fallback_chat_limit: number;
+  /** Socrates questions a day a brand-new account gets today. 0 = unlimited.
+   *  During the beta this is the free tier's cap whatever the comp grant
+   *  says (backend entitlements.chat_limit_for). */
+  signup_chat_limit: number;
 }
 
 /**
@@ -34,7 +38,8 @@ export const SIGNUP_OFFER_FALLBACK: SignupOffer = {
   free_trial_tier: "explorer",
   free_trial_unlimited_chat: false,
   fallback_tier: "explorer",
-  fallback_chat_limit: 5,
+  fallback_chat_limit: 3,
+  signup_chat_limit: 3,
 };
 
 const API_BASE_URL =

@@ -18,7 +18,7 @@ from rest_framework import viewsets, status, permissions
 logger = logging.getLogger(__name__)
 
 from ..constants import CacheTTL, Timeouts
-from ..entitlements import TOKEN_LIMITS
+from ..entitlements import TOKEN_LIMITS, chat_limit_for
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
@@ -158,25 +158,15 @@ def get_or_create_ai_usage(user):
         if update_fields:
             usage.save(update_fields=update_fields)
     except PlatformSubscription.DoesNotExist:
-        # No subscription = explorer = 5 messages/day. During the free beta a
-        # row-less user is still Prospector (unlimited), matching the override
-        # in resolve_effective_tier — without this branch they'd be the one
-        # class of user still capped.
-        from django.conf import settings
-        if getattr(settings, 'BETA_FREE_ACCESS', False):
+        # No subscription = explorer = CHAT_LIMITS['explorer'] messages a day,
+        # beta or not: the free beta's Prospector override covers the tools
+        # and the financings, never the chat cap (entitlements.chat_limit_for).
+        # Until 2026-10-17 a row-less beta user was synced to unlimited here.
+        if not user.is_superuser:
+            message_limit = chat_limit_for(user)
             update_fields = []
-            if usage.daily_message_limit != 0:
-                usage.daily_message_limit = 0
-                update_fields.append('daily_message_limit')
-            if usage.daily_token_limit != 0:
-                usage.daily_token_limit = 0
-                update_fields.append('daily_token_limit')
-            if update_fields:
-                usage.save(update_fields=update_fields)
-        elif not user.is_superuser:
-            update_fields = []
-            if usage.daily_message_limit != 5:
-                usage.daily_message_limit = 5
+            if usage.daily_message_limit != message_limit:
+                usage.daily_message_limit = message_limit
                 update_fields.append('daily_message_limit')
             # Row-less explorers otherwise keep whatever token limit the model
             # default gave them at creation; sync it like the subscription path.

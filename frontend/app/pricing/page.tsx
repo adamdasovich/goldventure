@@ -51,8 +51,8 @@ const COMPANY_FALLBACK = {
 // rights on one company's own page, which is a different axis entirely.
 const FEATURE_ROWS = [
   {
-    label: "AI Chat (Claude)",
-    explorer: "5 messages/day",
+    label: "Ask Socrates (AI research)",
+    explorer: "3 questions/day",
     prospector: "Unlimited",
   },
   {
@@ -381,8 +381,8 @@ export default function PricingPage() {
             Everything is free right now
           </h1>
           <p className="text-lg text-slate-300 mb-3">
-            The platform is in open beta: unlimited AI chat, all{" "}
-            {AVAILABLE_COUNT} investor tools, every open financing round and
+            The platform is in open beta: three Ask Socrates questions a day,
+            all {AVAILABLE_COUNT} investor tools, every open financing round and
             full company profiles — free for everyone, no card required.
           </p>
           <p className="text-sm text-slate-400 mb-10">

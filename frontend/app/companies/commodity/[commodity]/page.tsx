@@ -12,6 +12,7 @@ import {
   getFacet,
 } from "@/lib/commodityFacets";
 import SiteHeader from "@/components/SiteHeader";
+import IndexContextCard from "@/components/indexes/IndexContextCard";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -26,6 +27,15 @@ const FACET_GUIDES: Record<string, { href: string; label: string }> = {
     href: "/guides/junior-gold-mining-companies-guide",
     label: "guide to junior gold mining companies",
   },
+};
+
+// The JMI sub-index for a facet, beside the master; facets with no
+// sub-index show the master alone.
+const FACET_INDEXES: Record<string, string[]> = {
+  gold: ["jmi-gold", "jmi"],
+  silver: ["jmi-silver", "jmi"],
+  copper: ["jmi-copper", "jmi"],
+  lithium: ["jmi-lithium", "jmi"],
 };
 
 export const revalidate = 3600;
@@ -194,6 +204,21 @@ export default async function CommodityFacetPage({ params }: Props) {
               {companies.length === 1 ? " company" : " companies"} in our
               database.
             </p>
+            <IndexContextCard
+              codes={FACET_INDEXES[facet.slug] ?? ["jmi"]}
+              placement={`commodity-${facet.slug}`}
+              heading={
+                FACET_INDEXES[facet.slug]
+                  ? `How ${facet.label.toLowerCase()} juniors are doing`
+                  : "How the junior sector is doing"
+              }
+              intro={
+                FACET_INDEXES[facet.slug]
+                  ? `The ${facet.label.toLowerCase()} juniors in this list, as one price: the JMI sub-index, capped by market value, beside the master index of every commodity. Both were 1,000 on March 2, 2026.`
+                  : `There is no ${facet.label.toLowerCase()} sub-index yet (fewer than five eligible members). The master JMI index tracks every listed junior in the database, from 1,000 on March 2, 2026.`
+              }
+              className="mt-6 max-w-3xl"
+            />
           </div>
         </div>
 

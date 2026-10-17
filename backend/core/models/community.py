@@ -1204,9 +1204,15 @@ class PlatformSubscription(models.Model):
 
     @property
     def daily_chat_limit(self):
-        """Messages per day for this tier. 0 = unlimited."""
-        from ..entitlements import CHAT_LIMITS
-        return CHAT_LIMITS.get(self.effective_tier, CHAT_LIMITS['explorer'])
+        """Messages per day for this user. 0 = unlimited.
+
+        Not simply CHAT_LIMITS[effective_tier]: during the free beta the
+        Prospector override above unlocks the tools and the financings but
+        the chat keeps the free tier's cap unless the row is Stripe-backed.
+        entitlements.chat_limit_for() is the one place that rule lives.
+        """
+        from ..entitlements import chat_limit_for
+        return chat_limit_for(self.user)
 
     @property
     def allowed_tools(self):

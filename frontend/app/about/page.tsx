@@ -156,8 +156,9 @@ export default async function AboutPage() {
                       <strong className="text-white">
                         Ask the AI anything:
                       </strong>{" "}
-                      unlimited Claude-powered research across any company in
-                      the database, grounded in its own filings and news.
+                      Ask Socrates reads the filings, releases, financings and
+                      insider trades of any company in the database and answers
+                      with citations. Three questions a day on the free plan.
                     </span>
                   </li>
                   <li className="flex items-start">

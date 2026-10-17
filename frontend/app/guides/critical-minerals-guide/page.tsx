@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -80,6 +81,25 @@ const faqSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Lithium juniors with a resource",
+    prompt:
+      "Which juniors explore for lithium, and which of them have a published resource?",
+  },
+  {
+    label: "Copper news this month",
+    prompt: "What have copper juniors announced in the last 30 days?",
+  },
+  {
+    label: "Copper and lithium against gold",
+    prompt:
+      "How have the JMI Copper and JMI Lithium indexes done against JMI Gold over the last three months?",
+  },
+];
 
 export default function CriticalMineralsGuide() {
   return (
@@ -232,6 +252,12 @@ export default function CriticalMineralsGuide() {
                 </div>
               </div>
             </section>
+
+            <AskSocratesBlock
+              guide="critical-minerals-guide"
+              heading="Ask Socrates about critical-minerals juniors"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             <section id="why-invest" className="mb-16">
               <h2 className="text-3xl font-bold text-gold-400 mb-6">
@@ -951,6 +977,12 @@ export default function CriticalMineralsGuide() {
               </p>
               <p>Last updated: January 2026</p>
             </section>
+
+            <AskSocratesBlock
+              guide="critical-minerals-guide"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["sector-pulse", "metal-correlation", "peer-comparison"]}

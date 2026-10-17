@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -151,6 +152,26 @@ const faqSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Highest-grade gold resources",
+    prompt:
+      "Which gold juniors report the highest grades in their resource estimates?",
+  },
+  {
+    label: "Low-grade deposits that still work",
+    prompt:
+      "Which juniors have gold resources below 1 g/t, and what makes those deposits viable?",
+  },
+  {
+    label: "What did Radisson report at O'Brien?",
+    prompt:
+      "What grades and widths did Radisson Mining report in its most recent drill results at O'Brien?",
+  },
+];
 
 export default function GoldGradeExplainedGuide() {
   return (
@@ -397,6 +418,12 @@ export default function GoldGradeExplainedGuide() {
                 </p>
               </div>
             </section>
+
+            <AskSocratesBlock
+              guide="gold-grade-explained"
+              heading="Compare grades across real deposits"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 — Grade by Mining Method */}
             <section id="grade-by-method" className="mb-16">
@@ -753,6 +780,12 @@ export default function GoldGradeExplainedGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="gold-grade-explained"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["grade-ranker", "peer-comparison", "ni43-101-analyzer"]}

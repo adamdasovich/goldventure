@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import IndexContextCard from "@/components/indexes/IndexContextCard";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -143,6 +145,26 @@ const faqSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Run the checklist on 1911 Gold",
+    prompt:
+      "Run a junior mining due-diligence checklist on 1911 Gold: management, share structure, cash position and runway, stage, latest drill results, resource, insider trading over 90 days, financing history and how the stock has done against its JMI index.",
+  },
+  {
+    label: "Find small golds with insider buying",
+    prompt:
+      "Which gold juniors with a market cap under C$50 million had net insider buying in the last 90 days?",
+  },
+  {
+    label: "Who runs Aston Bay?",
+    prompt:
+      "Who is on the management team and board of Aston Bay Holdings, and what have they done before?",
+  },
+];
 
 export default function HowToEvaluateJuniorMiningStocksGuide() {
   return (
@@ -321,6 +343,19 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
             </ul>
           </div>
 
+          <IndexContextCard
+            codes={[
+              "jmi",
+              "jmi-gold",
+              "jmi-silver",
+              "jmi-copper",
+              "jmi-lithium",
+            ]}
+            placement="guide-how-to-evaluate-junior-mining-stocks"
+            intro="Before you pick one, know what the group is doing. These are the JMI indexes of Canada's listed juniors, by commodity."
+            className="mb-12"
+          />
+
           <article className="prose prose-invert prose-slate max-w-none">
             {/* Why a checklist */}
             <section id="why-a-checklist" className="mb-16">
@@ -366,6 +401,13 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
                 sources, treat the missing answer as the answer.
               </p>
             </section>
+
+            <AskSocratesBlock
+              guide="how-to-evaluate-junior-mining-stocks"
+              heading="Run the checklist on a real company"
+              intro="Every point above is a question Socrates can answer from the record: the share structure, the cash, who runs it, what the insiders did, and how the stock has done against its index."
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* 1 */}
             <section id="management" className="mb-16">
@@ -1279,6 +1321,12 @@ export default function HowToEvaluateJuniorMiningStocksGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="how-to-evaluate-junior-mining-stocks"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["due-diligence", "dilution-tracker", "peer-comparison"]}

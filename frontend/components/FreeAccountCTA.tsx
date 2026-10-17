@@ -46,7 +46,7 @@ function copyFor(offer: SignupOffer) {
       heading: "Everything is free during the beta",
       sub: "Create a free account and the whole platform is yours while we're in beta — no credit card, no trial clock, nothing to cancel.",
       benefits: [
-        "Unlimited AI research on any company",
+        `Ask Socrates about any company, ${offer.signup_chat_limit > 0 ? `${offer.signup_chat_limit} questions a day` : "unlimited"}`,
         "Every open financing round, and the ability to participate",
         "All 19 investor tools, and the database as CSV",
         "A live discussion board on every company",

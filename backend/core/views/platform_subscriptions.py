@@ -452,5 +452,15 @@ def platform_signup_offer(request):
         # Where they land when the grant lapses -- is_active checks trial_end at
         # read time, so this happens on its own with no job involved.
         'fallback_tier': 'explorer',
-        'fallback_chat_limit': CHAT_LIMITS.get('explorer', 5),
+        'fallback_chat_limit': CHAT_LIMITS.get('explorer', 3),
+        # What a brand-new account can ask Socrates today, so the copy on the
+        # sign-in card and the landing pages states the cap instead of a
+        # promise. During the beta the cap is the free tier's whatever the
+        # comp grant says (entitlements.chat_limit_for); otherwise it is the
+        # grant's tier while the grant runs.
+        'signup_chat_limit': (
+            CHAT_LIMITS['explorer']
+            if getattr(settings, 'BETA_FREE_ACCESS', False)
+            else CHAT_LIMITS['prospector'] if enabled else CHAT_LIMITS['explorer']
+        ),
     })

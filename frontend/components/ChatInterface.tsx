@@ -55,9 +55,20 @@ export default function ChatInterface({
             </p>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-auto">
-            {!BETA_FREE_ACCESS &&
+            {chat.isSignedIn &&
               chat.dailyLimit > 0 &&
-              chat.tier === "explorer" && (
+              (chat.tier === "explorer" || BETA_FREE_ACCESS) &&
+              (BETA_FREE_ACCESS ? (
+                <Badge
+                  variant="slate"
+                  className="whitespace-nowrap"
+                  title="Three questions a day on the free tier. The count resets after midnight."
+                >
+                  {chat.usageRemaining
+                    ? `${Math.max(0, chat.usageRemaining.message_limit - chat.usageRemaining.messages_today)} of ${chat.usageRemaining.message_limit} left today`
+                    : `${chat.dailyLimit} a day`}
+                </Badge>
+              ) : (
                 <Link
                   href="/pricing"
                   className="inline-flex min-h-11 shrink-0 items-center self-start"
@@ -66,10 +77,10 @@ export default function ChatInterface({
                     variant="slate"
                     className="cursor-pointer whitespace-nowrap transition-colors hover:border-gold-400/50"
                   >
-                    {chat.dailyLimit} msgs/day &middot; Upgrade
+                    {chat.dailyLimit} a day &middot; Upgrade
                   </Badge>
                 </Link>
-              )}
+              ))}
             <Link
               href={fullPage}
               onClick={onClose}

@@ -1,9 +1,7 @@
 import { MetadataRoute } from "next";
 import { companyHref } from "@/lib/companyUrl";
 import { newsPageIndexable } from "@/lib/companyNewsIndexing";
-import {
-  ALL_FACETS,
-} from "@/lib/commodityFacets";
+import { ALL_FACETS } from "@/lib/commodityFacets";
 import {
   COMMODITY_FEED_DAYS,
   FEED_DAYS,
@@ -98,9 +96,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // only until the API that emits it is deployed.
   let insiders: { insider_number: string; last_date: string }[] = [];
   try {
-    const response = await fetch(`${API_BASE_URL}/insiders/people/sitemap/?limit=2000`, {
-      next: { revalidate: 3600 },
-    });
+    const response = await fetch(
+      `${API_BASE_URL}/insiders/people/sitemap/?limit=2000`,
+      {
+        next: { revalidate: 3600 },
+      },
+    );
     if (response.ok) {
       const data = await response.json();
       insiders = (data.people || []).filter(
@@ -137,7 +138,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       publicAnswers = data.results || [];
     }
   } catch (error) {
-    console.error("Failed to fetch published Socrates answers for sitemap:", error);
+    console.error(
+      "Failed to fetch published Socrates answers for sitemap:",
+      error,
+    );
   }
 
   // Fetch ALL property listings using pagination
@@ -385,6 +389,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       "flow-through-shares-explained",
       "junior-uranium-stocks",
       "junior-mining-newsletters",
+      "junior-mining-index",
     ].map((slug) => ({
       url: `${baseUrl}/guides/${slug}`,
       lastModified: lastModifiedFor(`/guides/${slug}`),
@@ -512,7 +517,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ]);
   const newestOf = (releases: { release_date: string | null }[]) =>
     releases.reduce<string | null>(
-      (best, r) => (r.release_date && (!best || r.release_date > best) ? r.release_date : best),
+      (best, r) =>
+        r.release_date && (!best || r.release_date > best)
+          ? r.release_date
+          : best,
       null,
     );
   const newsFeedRoutes: MetadataRoute.Sitemap = [

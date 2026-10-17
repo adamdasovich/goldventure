@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -210,6 +211,26 @@ const howToSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "What does Discovery Silver's Cordero report assume?",
+    prompt:
+      "What does Discovery Silver's most recent technical report on Cordero assume for metal prices, cut-off grade and recovery?",
+  },
+  {
+    label: "Who filed a new technical report this month?",
+    prompt:
+      "Which junior miners filed a new NI 43-101 technical report in the last 30 days?",
+  },
+  {
+    label: "Find a cut-off grade",
+    prompt:
+      "What cut-off grade does Aston Bay's most recent technical report use, and how is it justified?",
+  },
+];
 
 export default function HowToReadNI43101Guide() {
   return (
@@ -450,6 +471,13 @@ export default function HowToReadNI43101Guide() {
                 </p>
               </div>
             </section>
+
+            <AskSocratesBlock
+              guide="how-to-read-ni-43-101-report"
+              heading="Ask Socrates to read a report"
+              intro="Socrates has the technical reports on file. He can pull the assumptions, the cut-off grade and the resource table from one, or tell you who filed a new one."
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 — Structure */}
             <section id="structure" className="mb-16">
@@ -1663,6 +1691,12 @@ export default function HowToReadNI43101Guide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="how-to-read-ni-43-101-report"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["ni43-101-analyzer", "resource-growth", "grade-ranker"]}

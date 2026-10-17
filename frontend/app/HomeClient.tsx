@@ -131,12 +131,20 @@ export default function HomeClient({
       <div className="bg-slate-900/80 border-b border-slate-700/30 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto py-2">
           <IndexTicker />
-          <div className="-mt-0.5 flex justify-end">
+          {/* 44px tall and 14px: the 11px / 21px link failed the mobile
+              suite's WCAG 2.5.8 floor on 2026-10-17, and it was the only
+              place the homepage explained the strip above it. */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <p className="text-sm text-slate-400">
+              <span className="font-semibold text-gold-400">JMI</span> is the
+              Junior Mining Index: the price of Canada&apos;s listed juniors,
+              1,000 on March 2, 2026.
+            </p>
             <Link
-              href="/indexes/methodology"
-              className="inline-flex items-center gap-1 py-0.5 text-[11px] text-slate-500 transition-colors hover:text-gold-300"
+              href="/guides/junior-mining-index"
+              className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-300 transition-colors hover:text-gold-300"
             >
-              How the JMI indexes work
+              What the JMI indexes measure
               <span aria-hidden="true">&rarr;</span>
             </Link>
           </div>

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import IndexContextCard from "@/components/indexes/IndexContextCard";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -144,6 +146,26 @@ const faqSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "How did TSX-V juniors do this quarter?",
+    prompt:
+      "How has the JMI Junior Mining Index moved over the last three months, and which members drove it?",
+  },
+  {
+    label: "Who graduated to the TSX this year?",
+    prompt:
+      "Which junior miners announced a graduation from the TSX Venture Exchange to the TSX this year?",
+  },
+  {
+    label: "Which gold juniors trade thinnest?",
+    prompt:
+      "Which TSX-V gold juniors have the thinnest trading liquidity right now?",
+  },
+];
 
 export default function TsxvMiningStocksGuide() {
   return (
@@ -311,6 +333,13 @@ export default function TsxvMiningStocksGuide() {
             </ol>
           </div>
 
+          <IndexContextCard
+            codes={["jmi"]}
+            placement="guide-tsxv-mining-stocks"
+            intro="The Venture board's juniors, as one number: the JMI Junior Mining Index tracks their share prices, capped by market value, from 1,000 on March 2, 2026."
+            className="mb-12"
+          />
+
           <article className="prose prose-invert prose-slate max-w-none">
             {/* Section 1 — What is the TSXV */}
             <section id="what-is-tsxv" className="mb-16">
@@ -422,6 +451,12 @@ export default function TsxvMiningStocksGuide() {
                 </table>
               </div>
             </section>
+
+            <AskSocratesBlock
+              guide="tsxv-mining-stocks"
+              heading="Ask Socrates about the Venture board"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 — Why Canada */}
             <section id="why-canada" className="mb-16">
@@ -1102,6 +1137,12 @@ export default function TsxvMiningStocksGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="tsxv-mining-stocks"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={[

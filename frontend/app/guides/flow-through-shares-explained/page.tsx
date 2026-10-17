@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -153,6 +154,26 @@ const faqSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Flow-through raises closed this month",
+    prompt:
+      "Which junior miners closed flow-through financings in the last 30 days, and at what premium to the market price?",
+  },
+  {
+    label: "Open financings with a flow-through tranche",
+    prompt:
+      "Which open financings right now include a flow-through tranche, and on what terms?",
+  },
+  {
+    label: "Flow-through units with warrants",
+    prompt:
+      "Show me recent flow-through private placements that came with warrants, with the exercise price and term.",
+  },
+];
 
 export default function FlowThroughSharesExplainedGuide() {
   return (
@@ -403,6 +424,12 @@ export default function FlowThroughSharesExplainedGuide() {
                 TSX Venture Exchange every year are flow-through dollars.
               </p>
             </section>
+
+            <AskSocratesBlock
+              guide="flow-through-shares-explained"
+              heading="See flow-through deals in the record"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 */}
             <section id="how-flow-through-shares-work" className="mb-16">
@@ -1316,6 +1343,12 @@ export default function FlowThroughSharesExplainedGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="flow-through-shares-explained"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["financing-flow", "dilution-tracker", "warrant-radar"]}

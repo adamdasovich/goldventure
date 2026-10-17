@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -142,6 +143,26 @@ const faqSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Has Aston Bay's resource moved up a category?",
+    prompt:
+      "Has Aston Bay Holdings' resource moved from inferred to indicated over time, and by how much?",
+  },
+  {
+    label: "Who upgraded inferred to indicated this year?",
+    prompt:
+      "Which juniors announced a resource upgrade from inferred to indicated or measured this year?",
+  },
+  {
+    label: "Which golds report measured ounces?",
+    prompt:
+      "Which gold juniors report measured and indicated ounces, and how many?",
+  },
+];
 
 export default function InferredIndicatedMeasuredGuide() {
   return (
@@ -335,6 +356,13 @@ export default function InferredIndicatedMeasuredGuide() {
                 disseminated systems.
               </p>
             </section>
+
+            <AskSocratesBlock
+              guide="inferred-vs-indicated-vs-measured-resources"
+              heading="See the categories move on real companies"
+              intro="The categories only mean something when you watch ounces move between them from one estimate to the next. Socrates has the estimates."
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 */}
             <section id="why-drill-spacing" className="mb-16">
@@ -786,6 +814,12 @@ Measured Resource ──── (economic study) ────► Proven Reserve`}
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="inferred-vs-indicated-vs-measured-resources"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["ni43-101-analyzer", "resource-growth", "grade-ranker"]}

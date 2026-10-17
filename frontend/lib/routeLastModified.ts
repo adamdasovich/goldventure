@@ -64,6 +64,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/guides/flow-through-shares-explained": "2026-09-10",
   "/guides/junior-uranium-stocks": "2026-09-10",
   "/guides/junior-mining-newsletters": "2026-09-10",
+  "/guides/junior-mining-index": "2026-10-17",
 
   // Reports
   "/reports/weekly": "2026-05-29",

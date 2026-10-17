@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
+import IndexContextCard from "@/components/indexes/IndexContextCard";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -150,6 +152,25 @@ const howToSchema = {
   ],
 };
 
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "How is JMI Gold doing this month?",
+    prompt:
+      "How is the JMI Gold index doing this month, and which members moved it most?",
+  },
+  {
+    label: "Largest gold resources in the database",
+    prompt:
+      "Which gold juniors in the database have the largest gold resources?",
+  },
+  {
+    label: "Insider buying in gold juniors",
+    prompt: "Which gold juniors had insider buying in the last 90 days?",
+  },
+];
+
 export default function JuniorGoldMiningCompaniesGuide() {
   return (
     <>
@@ -267,6 +288,13 @@ export default function JuniorGoldMiningCompaniesGuide() {
           </div>
 
           {/* Article Content */}
+          <IndexContextCard
+            codes={["jmi-gold", "jmi"]}
+            placement="guide-junior-gold-mining-companies-guide"
+            intro="JMI Gold is the gold juniors in this database as one price, beside the master index of every commodity."
+            className="mb-12"
+          />
+
           <article className="prose prose-invert prose-slate max-w-none">
             {/* Section 1: Introduction */}
             <section id="introduction" className="mb-12">
@@ -315,6 +343,12 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 </p>
               </div>
             </section>
+
+            <AskSocratesBlock
+              guide="junior-gold-mining-companies-guide"
+              heading="Ask Socrates about gold juniors"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2: Understanding Junior Mining Companies */}
             <section id="understanding" className="mb-12">
@@ -1790,6 +1824,12 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 </Link>
               </div>
             </section>
+
+            <AskSocratesBlock
+              guide="junior-gold-mining-companies-guide"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["grade-ranker", "peer-comparison", "dilution-tracker"]}

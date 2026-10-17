@@ -59,6 +59,7 @@ export type SocratesEvent =
   | "dialogue_open"
   | "qotd"
   | "agora_pick"
+  | "guide_prompt"
   | "fart";
 
 export function trackSocrates(
@@ -66,6 +67,16 @@ export function trackSocrates(
   params: GtagParams = {},
 ): void {
   track(`socrates_${name}`, params);
+}
+
+/** The JMI index cards on guides and commodity pages: `indexes_<name>`. */
+export type IndexesEvent = "card_click" | "card_impression";
+
+export function trackIndexes(
+  name: IndexesEvent,
+  params: GtagParams = {},
+): void {
+  track(`indexes_${name}`, params);
 }
 
 /** The Core Shack (the paid featured-company card): `core_shack_<name>`. */

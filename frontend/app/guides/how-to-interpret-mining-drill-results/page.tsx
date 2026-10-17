@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -204,6 +205,25 @@ const howToSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Best intercepts this month",
+    prompt:
+      "What were the most notable drill results announced by junior miners in the last 30 days?",
+  },
+  {
+    label: "Read 1911 Gold's latest holes",
+    prompt:
+      "What did 1911 Gold's latest drill release report, and how do the intercepts compare with its earlier holes?",
+  },
+  {
+    label: "Who is drilling right now?",
+    prompt: "Which junior miners have a drill program running right now?",
+  },
+];
 
 export default function DrillResultsGuide() {
   return (
@@ -432,6 +452,12 @@ export default function DrillResultsGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="how-to-interpret-mining-drill-results"
+              heading="Ask Socrates about real drill results"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 */}
             <section id="grade-units" className="mb-16">
@@ -1495,6 +1521,12 @@ export default function DrillResultsGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="how-to-interpret-mining-drill-results"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               heading="Where drill news leads"

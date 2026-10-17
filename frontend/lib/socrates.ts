@@ -52,7 +52,14 @@ export const THINKING_LINES: string[] = [
 ];
 
 export const LIMIT_REACHED_LINE =
-  "Socrates has said enough for today. Prospectors may continue the dialogue.";
+  "Socrates has answered your three for today. He returns after midnight.";
+
+/** "3 questions a day" / "Unlimited questions", from the offer payload. */
+export function questionsADay(limit: number): string {
+  return limit > 0
+    ? `${limit} question${limit === 1 ? "" : "s"} a day`
+    : "Unlimited questions";
+}
 
 export const ERROR_LINE =
   "Socrates has been handed the hemlock. Try again in a moment.";

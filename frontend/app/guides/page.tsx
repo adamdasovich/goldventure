@@ -28,6 +28,15 @@ export const metadata: Metadata = {
 
 const guides = [
   {
+    title: "The Junior Mining Index (JMI): What It Measures",
+    slug: "junior-mining-index",
+    description:
+      "The five JMI indexes of Canada's listed juniors: what a level of 726 means, how members are chosen and capped, the quarterly reviews, and how to use the index to judge a stock, a commodity and the sector's mood.",
+    readTime: "9 min read",
+    category: "Investing",
+    featured: true,
+  },
+  {
     title: "How to Evaluate a Junior Mining Stock",
     slug: "how-to-evaluate-junior-mining-stocks",
     description:

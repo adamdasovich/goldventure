@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -131,6 +132,26 @@ const faqSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Open placements with a full warrant",
+    prompt:
+      "Which open private placements right now come with a full warrant, and at what exercise price?",
+  },
+  {
+    label: "Largest warrant overhangs",
+    prompt:
+      "Which junior miners have the largest warrant overhang relative to their shares outstanding?",
+  },
+  {
+    label: "Aston Bay's last warrant terms",
+    prompt:
+      "What warrant terms did Aston Bay Holdings' last financing carry, and when do they expire?",
+  },
+];
 
 export default function PrivatePlacementsWarrantsGuide() {
   return (
@@ -269,6 +290,12 @@ export default function PrivatePlacementsWarrantsGuide() {
                 money.
               </p>
             </section>
+
+            <AskSocratesBlock
+              guide="private-placements-and-warrants"
+              heading="Find placements and warrants in the record"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 */}
             <section id="how-warrants-work" className="mb-16">
@@ -521,6 +548,12 @@ export default function PrivatePlacementsWarrantsGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="private-placements-and-warrants"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["warrant-radar", "dilution-tracker", "financing-flow"]}

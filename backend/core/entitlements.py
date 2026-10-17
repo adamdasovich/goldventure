@@ -33,7 +33,12 @@ MINER_TOOLS = ()
 
 # Chat messages per day. 0 means unlimited.
 # The early-access email of 2026-08-04 promised 'Unlimited on Prospector'.
-CHAT_LIMITS = {'explorer': 5, 'prospector': 0, 'miner': 0}
+# Explorer went 5 -> 3 on 2026-10-17: the owner's standing offer is a free
+# tier of three Socrates questions a day for anyone who registers, with the
+# paid tier switched on only when demand for more shows up. During the free
+# beta the cap applies to every account that is not Stripe-backed or a
+# superuser -- see chat_limit_for().
+CHAT_LIMITS = {'explorer': 3, 'prospector': 0, 'miner': 0}
 
 # Daily AI token cap per tier. 0 means unlimited — every tier, since
 # 2026-10-09. The explorer cap (300k) was an anti-abuse backstop behind the
@@ -93,6 +98,41 @@ def resolve_effective_tier(user) -> str:
         return user.platform_subscription.effective_tier
     except PlatformSubscription.DoesNotExist:
         return 'explorer'
+
+
+def chat_limit_for(user) -> int:
+    """Messages a day for `user`'s Socrates chat. 0 means unlimited.
+
+    Outside the beta this is CHAT_LIMITS by effective tier, comp grants
+    included. During the free beta (settings.BETA_FREE_ACCESS) every account
+    resolves to Prospector for the tools and the financings, but the chat cap
+    does NOT follow that override: the free tier is three questions a day
+    whoever you are, and only a Stripe-backed paid plan (the one live
+    subscription) or a superuser gets its tier's limit. That is the owner's
+    decision of 2026-10-17 -- registration stays the gate, the free tier
+    stays free, and the paid tier is switched on when demand for more than
+    three a day appears.
+    """
+    from django.conf import settings
+
+    from .models import PlatformSubscription
+
+    if not user or not getattr(user, 'is_authenticated', False):
+        return CHAT_LIMITS['explorer']
+    if getattr(user, 'is_superuser', False):
+        return 0
+    try:
+        sub = user.platform_subscription
+    except PlatformSubscription.DoesNotExist:
+        sub = None
+    if getattr(settings, 'BETA_FREE_ACCESS', False):
+        if sub is not None and sub.stripe_subscription_id and sub.is_active:
+            tier = 'prospector' if sub.tier == 'miner' else sub.tier
+            return CHAT_LIMITS.get(tier, CHAT_LIMITS['explorer'])
+        return CHAT_LIMITS['explorer']
+    if sub is None:
+        return CHAT_LIMITS['explorer']
+    return CHAT_LIMITS.get(sub.effective_tier, CHAT_LIMITS['explorer'])
 
 
 def is_paid(user) -> bool:

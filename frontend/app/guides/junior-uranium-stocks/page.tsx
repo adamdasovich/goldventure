@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -151,6 +152,24 @@ const faqSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Uranium juniors with a resource",
+    prompt:
+      "Which uranium juniors are in the database, and which of them have a published resource estimate?",
+  },
+  {
+    label: "Insider buying in uranium",
+    prompt: "Which uranium juniors had insider buying in the last 90 days?",
+  },
+  {
+    label: "Uranium news this fortnight",
+    prompt: "What have uranium juniors announced in the last two weeks?",
+  },
+];
 
 export default function JuniorUraniumStocksGuide() {
   return (
@@ -398,6 +417,12 @@ export default function JuniorUraniumStocksGuide() {
                 in a press release.
               </p>
             </section>
+
+            <AskSocratesBlock
+              guide="junior-uranium-stocks"
+              heading="Ask Socrates about uranium juniors"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 — What is U3O8 */}
             <section id="what-is-u3o8" className="mb-16">
@@ -1099,6 +1124,12 @@ export default function JuniorUraniumStocksGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="junior-uranium-stocks"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={[

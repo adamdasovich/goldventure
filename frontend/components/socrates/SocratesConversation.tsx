@@ -20,6 +20,7 @@ import {
   SIGN_IN_LINE,
   THINKING_LINES,
   pickOne,
+  questionsADay,
   receiptLine,
   type SocratesMessage,
 } from "@/lib/socrates";
@@ -373,10 +374,10 @@ export default function SocratesConversation({
                 <p className="mb-1 font-semibold text-white">{SIGN_IN_LINE}</p>
                 <p className="mb-4 text-sm leading-relaxed text-slate-300">
                   {offer.beta_free_access
-                    ? "Everything is free during the open beta — unlimited research across every company, every investor tool, and every open financing. No credit card."
+                    ? `Free during the open beta: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, plus every company, every investor tool and every open financing. No credit card.`
                     : offer.free_trial_enabled
-                      ? `It also starts a ${offer.free_trial_days}-day trial with unlimited research across every company, every investor tool, and every open financing. No credit card.`
-                      : `You get ${offer.fallback_chat_limit} research questions a day, free. No credit card.`}
+                      ? `It also starts a ${offer.free_trial_days}-day trial: ${questionsADay(offer.signup_chat_limit).toLowerCase()} for Socrates, every company, every investor tool and every open financing. No credit card.`
+                      : `You get ${questionsADay(offer.fallback_chat_limit).toLowerCase()}, free. No credit card.`}
                 </p>
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <Button variant="primary" onClick={openRegister}>
@@ -401,7 +402,7 @@ export default function SocratesConversation({
       </div>
 
       {/* ── Quota ── */}
-      {limitReached && tier === "explorer" && (
+      {limitReached && (tier === "explorer" || BETA_FREE_ACCESS) && (
         <div className="border-t border-gold-500/20 bg-gold-500/10 px-4 py-3">
           <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center">
             <p className="text-sm text-gold-300">{LIMIT_REACHED_LINE}</p>

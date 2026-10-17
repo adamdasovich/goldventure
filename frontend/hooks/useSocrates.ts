@@ -91,7 +91,7 @@ export function useSocrates(options: UseSocratesOptions) {
   }, [options.scope]);
 
   const tier = subscription?.effective_tier || "explorer";
-  const dailyLimit = subscription?.features?.daily_chat_limit ?? 5;
+  const dailyLimit = subscription?.features?.daily_chat_limit ?? 3;
 
   const history = useCallback(
     (upTo: SocratesMessage[]): ChatMessage[] =>
@@ -294,7 +294,10 @@ export function useSocrates(options: UseSocratesOptions) {
   );
 
   /** The rail refetches its list on the next bump (a rename, a publish). */
-  const bumpDialogues = useCallback(() => setDialoguesVersion((v) => v + 1), []);
+  const bumpDialogues = useCallback(
+    () => setDialoguesVersion((v) => v + 1),
+    [],
+  );
 
   const setCompanyScope = useCallback(
     (company: SocratesCompanyBrief | null) => {

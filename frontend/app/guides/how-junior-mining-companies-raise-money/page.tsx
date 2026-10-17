@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { AskSocratesBlock } from "@/components/guides/AskSocratesBlock";
 import {
   RelatedResources,
   OPEN_FINANCINGS,
@@ -206,6 +207,26 @@ const howToSchema = {
     },
   ],
 };
+
+/* Questions Socrates answers well from this guide's subject, written for
+   the consolidated tools (one company's dossier, the screener, a release). */
+const SOCRATES_PROMPTS = [
+  {
+    label: "Who is raising right now?",
+    prompt:
+      "Which junior miners are raising money right now, and at what discount to the market price?",
+  },
+  {
+    label: "Most dilution this year",
+    prompt:
+      "Which junior miners have increased their share count the most this year?",
+  },
+  {
+    label: "55 North's last financing",
+    prompt:
+      "What did 55 North Mining's last financing look like: price, warrants, size and who participated?",
+  },
+];
 
 export default function FinancingPillarGuide() {
   return (
@@ -459,6 +480,12 @@ export default function FinancingPillarGuide() {
                 business model.
               </p>
             </section>
+
+            <AskSocratesBlock
+              guide="how-junior-mining-companies-raise-money"
+              heading="See who is raising, and at what price"
+              prompts={SOCRATES_PROMPTS}
+            />
 
             {/* Section 2 — Private Placements */}
             <section id="private-placements" className="mb-16">
@@ -1442,6 +1469,12 @@ export default function FinancingPillarGuide() {
                 </li>
               </ul>
             </section>
+
+            <AskSocratesBlock
+              guide="how-junior-mining-companies-raise-money"
+              prompts={SOCRATES_PROMPTS}
+              compact
+            />
 
             <RelatedResources
               slugs={["financing-flow", "dilution-tracker", "warrant-radar"]}
