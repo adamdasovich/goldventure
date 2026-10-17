@@ -64,6 +64,7 @@ interface VsIndex {
   name: string;
   short_name: string;
   from: string;
+  to: string;
   company_pct: number;
   index_pct: number;
   small_sample: boolean;
@@ -78,6 +79,8 @@ interface IndexRow {
   day_change_pct: number | null;
   week_change_pct: number | null;
   since_base_pct: number | null;
+  /** "1,000 on March 2, 2026", from the index's own base fields. */
+  base_label: string;
   members: number;
   small_sample: boolean;
   status: string;
@@ -365,7 +368,7 @@ function IndexStrip({
               ix.small_sample ? ", equal-weighted" : ""
             }${
               ix.since_base_pct != null
-                ? ` · ${fmtPct(ix.since_base_pct)} since March 2, 2026`
+                ? ` · ${fmtPct(ix.since_base_pct)} since its base (${ix.base_label})`
                 : ""
             }`}
             className="group inline-flex items-center gap-2 rounded-full bg-slate-900/60 border border-slate-700/50 px-3 py-1.5 hover:border-gold-500/40"
@@ -391,9 +394,9 @@ function IndexStrip({
         <p className="mt-2.5 text-xs text-slate-400 leading-relaxed max-w-2xl">
           New on the platform: the JMI indexes track Canadian junior miners on
           the TSX, TSX-V and CSE, one for the whole universe and one per
-          commodity, built from our own closes and set to 1,000 on March 2,
-          2026. Each watched company below is also measured against its own
-          index.{" "}
+          commodity, built from our own closes and set to{" "}
+          {(indexes.find((ix) => ix.code === "jmi") ?? indexes[0]).base_label}.
+          Each watched company below is also measured against its own index.{" "}
           <Link
             href="/indexes/methodology"
             className="text-gold-400 hover:underline"

@@ -25,6 +25,7 @@ from ..index_briefing import company_vs_index, index_strip
 from ..models import (
     Company, Watchlist, StockPrice, NewsRelease, Financing, Document, User,
 )
+from ..models.indexes import ensure_definitions
 
 logger = logging.getLogger(__name__)
 
@@ -92,10 +93,11 @@ def _redact_insider_money(blocks, stats):
             stats[key]['value'] = None
 
 
-def _build_headline(blocks, stats, company_count):
+def _build_headline(blocks, stats, company_count, indexes=()):
     """
     Compose a short, human briefing headline from the aggregated data.
     Deterministic (no LLM) but varies with what actually happened.
+    `indexes` is the JMI strip (core/index_briefing.py).
     """
     label = 'company' if company_count == 1 else 'companies'
     top_gainer = stats.get('top_gainer')
@@ -154,7 +156,7 @@ def _build_headline(blocks, stats, company_count):
             f"no major news or financings. Markets don't always move; "
             f"this is a good time to scan for new ideas."
         )
-        index_line = _index_headline(stats, blocks)
+        index_line = _index_headline(indexes, stats, blocks)
         return f"{quiet} {index_line}" if index_line else quiet
     else:
         parts.append("A steady week across your watchlist.")
@@ -176,17 +178,22 @@ def _build_headline(blocks, stats, company_count):
     if material:
         parts.append(f"Notably — {material[0]}: “{material[1]}”.")
 
-    index_line = _index_headline(stats, blocks)
+    index_line = _index_headline(indexes, stats, blocks)
     if index_line:
         parts.append(index_line)
 
     return ' '.join(parts)
 
 
-def _index_headline(stats, blocks):
+# A standout within this many points of its index is "in line with" it;
+# narrower gaps printed as "0.0 points behind".
+IN_LINE_POINTS = 0.05
+
+
+def _index_headline(indexes, stats, blocks):
     """One sentence on the JMI Junior Mining Index's week, and how the
     watchlist's standout did against its own index when both are known."""
-    master = stats.get('index_master')
+    master = next((ix for ix in indexes or () if ix.get('code') == 'jmi'), None)
     if not master or master.get('week_change_pct') is None:
         return None
     chg = master['week_change_pct']
@@ -203,15 +210,18 @@ def _index_headline(stats, blocks):
         vs = (block or {}).get('index')
         if vs and vs['code'] != 'jmi':
             gap = vs['company_pct'] - vs['index_pct']
-            rel = 'ahead of' if gap > 0 else 'behind'
+            if abs(gap) < IN_LINE_POINTS:
+                how = 'in line with'
+            else:
+                how = f"{abs(gap):.1f} points {'ahead of' if gap > 0 else 'behind'}"
             sentence += (
-                f" {standout['ticker']} finished {abs(gap):.1f} points {rel} "
+                f" {standout['ticker']} finished {how} "
                 f"{vs['short_name']} ({vs['index_pct']:+.1f}%)."
             )
     return sentence
 
 
-def _generate_ai_briefing(blocks, stats, company_count):
+def _generate_ai_briefing(blocks, stats, company_count, indexes=()):
     """
     Write a short, engaging briefing narrative with Claude (Haiku — fast and
     cheap). Returns None on any failure so the caller falls back to the
@@ -269,18 +279,18 @@ def _generate_ai_briefing(blocks, stats, company_count):
     # The JMI indexes: the market the watchlist sits in, and each mover
     # against its own index. The model is told what the indexes are so it
     # does not guess at a provider.
-    indexes = stats.get('indexes') or []
     if indexes:
         facts.append(
             "JMI indexes (the platform's own price indexes of TSX, TSX-V and CSE "
-            "junior miners, in Canadian dollars, 1,000 on March 2, 2026; "
+            "junior miners, in Canadian dollars; each was set to the base given; "
             "changes are over the same week):"
         )
         for ix in indexes:
             chg = ix.get('week_change_pct')
             chg_text = f"{chg:+.1f}% on the week" if chg is not None else 'no week change yet'
             new_tag = ' [new this month]' if ix.get('is_new') else ''
-            facts.append(f"- {ix['name']}: {ix['level']:,.1f}, {chg_text}{new_tag}.")
+            facts.append(f"- {ix['name']}: {ix['level']:,.1f}, {chg_text} "
+                         f"(base {ix['base_label']}){new_tag}.")
         for key in ('top_gainer', 'top_loser'):
             mover = stats.get(key)
             block = next((b for b in blocks if mover and b['company_id'] == mover['company_id']), None)
@@ -387,10 +397,12 @@ def build_briefing(user):
     # Public data, so an empty watchlist still gets the strip: it is the
     # market the reader is about to pick names from.
     try:
-        indexes = index_strip(BRIEFING_WINDOW_DAYS)
+        index_defs = ensure_definitions()
+        indexes = index_strip(BRIEFING_WINDOW_DAYS, defs=index_defs)
     except Exception as e:
         logger.warning("Briefing index strip failed (%s) — briefing goes out without it.", e)
-        indexes = []
+        index_defs, indexes = [], []
+    strip_by_code = {ix['code']: ix for ix in indexes}
 
     if not companies:
         return {
@@ -438,6 +450,7 @@ def build_briefing(user):
             StockPrice.get_company_history(company, days=BRIEFING_WINDOW_DAYS)
         )
         price = None
+        latest = first = None
         if history:
             latest, first = history[-1], history[0]
             change_pct = None
@@ -537,11 +550,12 @@ def build_briefing(user):
             + min(abs(move), 30)
         )
 
-        # --- the company's week against its own JMI index ---
+        # --- the company's week against its own JMI index, over the same
+        # two closes the card's change is read from ---
         vs_index = None
-        if indexes:
+        if indexes and first is not None and latest is not first:
             try:
-                vs_index = company_vs_index(company, BRIEFING_WINDOW_DAYS)
+                vs_index = company_vs_index(company, first, latest, defs=index_defs, strip=strip_by_code)
             except Exception as e:
                 logger.warning("Index benchmark failed for company %s (%s).", company.id, e)
 
@@ -621,10 +635,6 @@ def build_briefing(user):
             _mover(top_loser)
             if top_loser and top_loser['price']['change_pct'] < 0 else None
         ),
-        # The strip itself rides on the response's top level; the headline
-        # writers read the master from here.
-        'indexes': indexes,
-        'index_master': next((ix for ix in indexes if ix['code'] == 'jmi'), None),
     }
 
     # Before the headline is written, so a withheld figure cannot reach the
@@ -634,12 +644,12 @@ def build_briefing(user):
 
     # Prefer an AI-written narrative; fall back to the deterministic template.
     try:
-        headline = _generate_ai_briefing(blocks, stats, len(companies))
+        headline = _generate_ai_briefing(blocks, stats, len(companies), indexes)
     except Exception as e:
         logger.warning("AI briefing generation failed (%s) — using template.", e)
         headline = None
     if not headline:
-        headline = _build_headline(blocks, stats, len(companies))
+        headline = _build_headline(blocks, stats, len(companies), indexes)
 
     return {
         'has_watchlist': True,

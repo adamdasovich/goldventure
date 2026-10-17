@@ -189,11 +189,13 @@ def _render_indexes_intro_html(indexes: list[dict]) -> str:
     is new (is_new from get_index_week); '' once they are a month old."""
     if not any(ix.get('is_new') for ix in indexes):
         return ''
+    base = next((ix.get('base_label') for ix in indexes if ix.get('code') == 'jmi'), None) \
+        or indexes[0].get('base_label') or ''
     return (
         '<div class="theme">New this month: the JMI indexes are price indexes of '
         'Canadian junior miners on the TSX, TSX-V and CSE, one for the whole '
         'universe and one per commodity, built from the platform&#39;s own closes '
-        'and set to 1,000 on March 2, 2026. Levels, members and the rules are at '
+        f'and set to {escape(base)}. Levels, members and the rules are at '
         'juniorminingintelligence.com/indexes.</div>'
     )
 

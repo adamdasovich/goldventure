@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from .index_calc import benchmark, index_summary, level_on_or_before, today_et
+from .index_calc import _ratio, company_index, index_summary, level_on_or_before, today_et
 from .models import IndexDefinition
 from .models.indexes import ensure_definitions
 
@@ -19,19 +19,22 @@ from .models.indexes import ensure_definitions
 # briefings carry a "new" tag and a one-line explainer until then.
 NEW_FOR_DAYS = 30
 
-SHORT_NAMES = {
-    'jmi': 'JMI',
-    'jmi-gold': 'JMI Gold',
-    'jmi-silver': 'JMI Silver',
-    'jmi-copper': 'JMI Copper',
-    'jmi-lithium': 'JMI Lithium',
-}
+
+def _pct(ratio: Optional[float]) -> Optional[float]:
+    """index_calc's ratio (0.0125) as the percent the briefings print (1.25)."""
+    return None if ratio is None else round(ratio * 100.0, 2)
 
 
-def _pct(a, b) -> Optional[float]:
-    if a is None or b is None or not b:
-        return None
-    return round(float(Decimal(a) / Decimal(b) - Decimal(1)) * 100.0, 2)
+def short_name(index: IndexDefinition) -> str:
+    """'JMI' for the master; a sub-index's own name is already short."""
+    return 'JMI' if index.is_master else index.name
+
+
+def base_label(index: IndexDefinition) -> str:
+    """'1,000 on March 2, 2026': the one sentence every surface uses for
+    the base, read from the row so a rebased index is described right."""
+    d = index.base_date
+    return f"{index.base_value:,.0f} on {d.strftime('%B')} {d.day}, {d.year}"
 
 
 def is_new(index: IndexDefinition, on: Optional[date] = None) -> bool:
@@ -42,14 +45,14 @@ def is_new(index: IndexDefinition, on: Optional[date] = None) -> bool:
     return on >= index.live_from and (on - index.live_from).days <= NEW_FOR_DAYS
 
 
-def index_strip(window_days: int = 7, today: Optional[date] = None) -> list[dict]:
+def index_strip(window_days: int = 7, today: Optional[date] = None, defs=None) -> list[dict]:
     """The published indexes with a level today: level, day change, change
     over `window_days` (the briefing's window), change since the base, and
     whether the index is still new. An index with no open spells (too small
     since its last review) is left out: its latest level is not today's."""
     today = today or today_et()
     out = []
-    for idx in ensure_definitions():
+    for idx in defs or ensure_definitions():
         if not idx.is_published:
             continue
         s = index_summary(idx)
@@ -57,16 +60,18 @@ def index_strip(window_days: int = 7, today: Optional[date] = None) -> list[dict
         if latest is None or not s['active']:
             continue
         week = level_on_or_before(idx, latest.date - timedelta(days=window_days))
-        prev = level_on_or_before(idx, latest.date - timedelta(days=1))
+        if week is not None and week.date < idx.base_date:
+            week = None
         out.append({
             'code': idx.code,
             'name': idx.name,
-            'short_name': SHORT_NAMES.get(idx.code, idx.name),
+            'short_name': short_name(idx),
+            'base_label': base_label(idx),
             'date': latest.date.isoformat(),
             'level': round(float(latest.level), 2),
-            'day_change_pct': _pct(latest.level, prev.level if prev else None),
-            'week_change_pct': _pct(latest.level, week.level if week and week.date >= idx.base_date else None),
-            'since_base_pct': _pct(latest.level, idx.base_value),
+            'day_change_pct': _pct(s['day_change']),
+            'week_change_pct': _pct(_ratio(latest.level, week.level if week else None)),
+            'since_base_pct': _pct(s['since_base']),
             'members': s['members'],
             'small_sample': s['small_sample'],
             'status': latest.status,
@@ -75,22 +80,31 @@ def index_strip(window_days: int = 7, today: Optional[date] = None) -> list[dict
     return out
 
 
-def company_vs_index(company, window_days: int = 7) -> Optional[dict]:
-    """The company's price change against its own index over the window:
-    {code, name, from, company_pct, index_pct}. None when the company is in
-    no index or either side has no close at the window's start."""
-    b = benchmark(company, windows=((window_days, 'window'),))
-    if not b:
+def company_vs_index(company, first_close, last_close, defs=None, strip=None) -> Optional[dict]:
+    """The company's move between two of its closes against its own index
+    over the same dates: {code, name, short_name, from, to, company_pct,
+    index_pct, small_sample}. `first_close` / `last_close` are the
+    StockPrice rows the card's own change is read from, so the two numbers
+    on a card agree. `strip` (index_strip's rows, by code) supplies the
+    small-sample flag; None when the company is in no index, or the index
+    has no level on or before either date."""
+    if not first_close or not last_close or not first_close.close_price:
         return None
-    win = next((w for w in b['windows'] if w['label'] == 'window'), None)
-    if win is None:
+    idx = company_index(company.id, defs or ensure_definitions())
+    if idx is None:
         return None
+    start = level_on_or_before(idx, first_close.date)
+    end = level_on_or_before(idx, last_close.date)
+    if start is None or end is None or start.date < idx.base_date or end.date <= start.date:
+        return None
+    row = (strip or {}).get(idx.code) or {}
     return {
-        'code': b['index_code'],
-        'name': b['index_name'],
-        'short_name': SHORT_NAMES.get(b['index_code'], b['index_name']),
-        'from': win['from'],
-        'company_pct': round(win['company'] * 100.0, 2),
-        'index_pct': round(win['index'] * 100.0, 2),
-        'small_sample': b.get('small_sample', False),
+        'code': idx.code,
+        'name': idx.name,
+        'short_name': short_name(idx),
+        'from': start.date.isoformat(),
+        'to': end.date.isoformat(),
+        'company_pct': _pct(_ratio(Decimal(last_close.close_price), Decimal(first_close.close_price))),
+        'index_pct': _pct(_ratio(end.level, start.level)),
+        'small_sample': bool(row.get('small_sample', False)),
     }

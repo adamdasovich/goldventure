@@ -91,6 +91,7 @@ def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
                 'level': ix.get('level'),
                 'wow_change_pct': ix.get('wow_change_pct'),
                 'since_base_pct': ix.get('since_base_pct'),
+                'base': ix.get('base_label'),
                 'members': ix.get('members'),
                 'equal_weighted_small_sample': bool(ix.get('small_sample')),
                 'new_this_month': bool(ix.get('is_new')),
@@ -204,7 +205,7 @@ Rules:
 - Refer to releases by their titles. Never mention data fields, types or classifications (no "classified as", no labels such as drill_results).
 - "LIFE" in a financing means the Listed Issuer Financing Exemption, a Canadian prospectus exemption; it has nothing to do with life of mine.
 - Financing amounts are in the stated currency: write C$ for CAD, never a bare $ or US$ for them.
-- jmi_indexes are this platform's own price indexes of TSX, TSX-V and CSE junior miners (the JMI Junior Mining Index and its commodity sub-indexes), in Canadian dollars, set to 1,000 on March 2, 2026. Call each by its name exactly; never call one an ETF, a fund or a third party's index. Where new_this_month is true, one phrase may say the index is new. A sub-index marked equal_weighted_small_sample has too few members to be capitalisation-weighted; do not read a sector call into it.
+- jmi_indexes are this platform's own price indexes of TSX, TSX-V and CSE junior miners (the JMI Junior Mining Index and its commodity sub-indexes), in Canadian dollars; each row's `base` says the level it was set to and when. Call each by its name exactly; never call one an ETF, a fund or a third party's index. Where new_this_month is true, one phrase may say the index is new. A sub-index marked equal_weighted_small_sample has too few members to be capitalisation-weighted; do not read a sector call into it.
 - The executive_summary must NOT use generic phrases like "the mining sector saw mixed action".
 - Reply with JSON only, no markdown fences, no prose before or after.
 

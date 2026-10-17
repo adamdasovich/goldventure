@@ -1000,6 +1000,7 @@ class IndexNarrativeTests(SimpleTestCase):
     ROW = {
         'code': 'jmi', 'name': 'JMI Junior Mining Index', 'level': 1042.5, 'wow_change_pct': 1.3,
         'since_base_pct': 4.25, 'members': 220, 'small_sample': False, 'is_new': True,
+        'base_label': '1,000 on March 2, 2026',
         'best': {'name': 'Best Corp', 'ticker': 'BST', 'ret_pct': 40.0}, 'worst': None,
         'added': [], 'removed': ['Gone Corp'],
     }
@@ -1012,6 +1013,7 @@ class IndexNarrativeTests(SimpleTestCase):
         self.assertEqual(ix['name'], 'JMI Junior Mining Index')
         self.assertEqual(ix['wow_change_pct'], 1.3)
         self.assertTrue(ix['new_this_month'])
+        self.assertEqual(ix['base'], '1,000 on March 2, 2026')
         self.assertEqual(ix['best_member']['ticker'], 'BST')
         self.assertIsNone(ix['worst_member'])
         self.assertEqual(ix['removed'], ['Gone Corp'])
@@ -1019,6 +1021,10 @@ class IndexNarrativeTests(SimpleTestCase):
 
     def test_intro_only_while_new(self):
         from core.reports.render import _render_indexes_intro_html
-        self.assertIn('New this month', _render_indexes_intro_html([self.ROW]))
+        html = _render_indexes_intro_html([self.ROW])
+        self.assertIn('New this month', html)
+        self.assertIn('set to 1,000 on March 2, 2026', html)
+        self.assertIn('set to 500 on April 1, 2027',
+                      _render_indexes_intro_html([{**self.ROW, 'base_label': '500 on April 1, 2027'}]))
         self.assertEqual(_render_indexes_intro_html([{**self.ROW, 'is_new': False}]), '')
         self.assertEqual(_render_indexes_intro_html([]), '')

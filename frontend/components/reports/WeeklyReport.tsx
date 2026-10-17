@@ -220,6 +220,8 @@ export interface IndexWeek {
   removed: string[];
   series: { d: string; p: number }[];
   live_from?: string | null;
+  /** "1,000 on March 2, 2026", from the index's own base fields. */
+  base_label?: string;
   /** Went live within a month of the week: the section introduces it. */
   is_new?: boolean;
 }
@@ -1220,7 +1222,12 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
         <section id="indexes" className="mt-9 scroll-mt-14">
           <SectionHead
             title="JMI indexes"
-            sub="Market-cap weighted, 1,000 on March 2, 2026 · week change · best and worst member"
+            sub={`Market-cap weighted, ${
+              (
+                data.indexes!.find((ix) => ix.code === "jmi") ??
+                data.indexes![0]
+              ).base_label ?? "1,000 on March 2, 2026"
+            } · week change · best and worst member`}
             isNew={data.indexes!.some((ix) => ix.is_new)}
           />
           {data.indexes!.some((ix) => ix.is_new) && (
@@ -1228,9 +1235,13 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
               New this month: the JMI indexes are price indexes of Canadian
               junior miners on the TSX, TSX-V and CSE, one for the whole
               universe and one per commodity, built from the platform&apos;s own
-              closes and set to 1,000 on March 2, 2026. Membership is reviewed
-              each quarter; a company&apos;s profile now shows its return
-              against its own index.{" "}
+              closes and set to{" "}
+              {(
+                data.indexes!.find((ix) => ix.code === "jmi") ??
+                data.indexes![0]
+              ).base_label ?? "1,000 on March 2, 2026"}
+              . Membership is reviewed each quarter; a company&apos;s profile
+              now shows its return against its own index.{" "}
               <Link href="/indexes" className="text-gold-700 hover:underline">
                 Levels, members and changes
               </Link>

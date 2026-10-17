@@ -1102,6 +1102,7 @@ class IndexBriefingTests(TestCase):
         self.assertEqual([r['code'] for r in rows], ['jmi'])
         row = rows[0]
         self.assertEqual(row['short_name'], 'JMI')
+        self.assertEqual(row['base_label'], '1,000 on March 2, 2026')
         self.assertEqual(row['date'], '2026-10-16')
         self.assertEqual(row['level'], 1050.0)
         self.assertAlmostEqual(row['day_change_pct'], 0.96, places=2)
@@ -1127,16 +1128,29 @@ class IndexBriefingTests(TestCase):
         self.assertEqual(index_strip(7, today=date(2026, 10, 16)), [])
 
     def test_company_against_its_index(self):
-        from core.index_briefing import company_vs_index
-        vs = company_vs_index(self.company, 7)
+        from core.index_briefing import company_vs_index, index_strip, short_name
+        first = StockPrice.objects.get(company=self.company, date=date(2026, 10, 8))
+        last = StockPrice.objects.get(company=self.company, date=date(2026, 10, 16))
+        strip = {r['code']: r for r in index_strip(7, today=date(2026, 10, 16))}
+        vs = company_vs_index(self.company, first, last, strip=strip)
         self.assertEqual(vs['code'], 'jmi')
         self.assertEqual(vs['short_name'], 'JMI')
-        self.assertEqual(vs['from'], '2026-10-08')
+        self.assertEqual((vs['from'], vs['to']), ('2026-10-08', '2026-10-16'))
         self.assertAlmostEqual(vs['company_pct'], 10.0, places=2)
         self.assertAlmostEqual(vs['index_pct'], 5.0, places=2)
+        self.assertFalse(vs['small_sample'])
+        # The index's side follows the card's two closes: a close on the 15th
+        # against the 16th measures the index from 1040, not from the week's start.
+        mid = StockPrice.objects.create(company=self.company, date=date(2026, 10, 15),
+                                        close_price=Decimal('1.05'), volume=1000)
+        vs = company_vs_index(self.company, mid, last)
+        self.assertEqual(vs['from'], '2026-10-15')
+        self.assertAlmostEqual(vs['index_pct'], 100 * (1050 / 1040 - 1), places=2)
+        self.assertIsNone(company_vs_index(self.company, last, last))   # no span
         other = Company.objects.create(name='Outside Corp', status='public', exchange='tsxv',
                                        ticker_symbol='OUT', shares_outstanding=1, is_active=True)
-        self.assertIsNone(company_vs_index(other, 7))
+        self.assertIsNone(company_vs_index(other, first, last))
+        self.assertEqual(short_name(self.gold), 'JMI Gold')
 
 
 class BriefingHeadlineTests(SimpleTestCase):
@@ -1144,27 +1158,39 @@ class BriefingHeadlineTests(SimpleTestCase):
 
     def test_master_week_and_the_standout_against_its_sub_index(self):
         from core.views.dashboard import _index_headline
-        stats = {
-            'index_master': {'code': 'jmi', 'week_change_pct': 1.25},
-            'top_gainer': {'company_id': 7, 'ticker': 'ABC.TSXV', 'change_pct': 8.0},
-        }
+        indexes = [{'code': 'jmi-gold', 'week_change_pct': 0.5}, {'code': 'jmi', 'week_change_pct': 1.25}]
+        stats = {'top_gainer': {'company_id': 7, 'ticker': 'ABC.TSXV', 'change_pct': 8.0}}
         blocks = [{'company_id': 7, 'ticker': 'ABC.TSXV',
                    'index': {'code': 'jmi-gold', 'short_name': 'JMI Gold', 'company_pct': 8.0, 'index_pct': 0.5}}]
         self.assertEqual(
-            _index_headline(stats, blocks),
+            _index_headline(indexes, stats, blocks),
             'The JMI Junior Mining Index is up 1.2% on the week. '
             'ABC.TSXV finished 7.5 points ahead of JMI Gold (+0.5%).',
         )
 
+    def test_a_standout_in_line_with_its_index(self):
+        from core.views.dashboard import _index_headline
+        indexes = [{'code': 'jmi', 'week_change_pct': 3.0}]
+        stats = {'top_gainer': {'company_id': 7, 'ticker': 'ABC', 'change_pct': 3.14}}
+        blocks = [{'company_id': 7, 'ticker': 'ABC',
+                   'index': {'code': 'jmi-gold', 'short_name': 'JMI Gold', 'company_pct': 3.14, 'index_pct': 3.12}}]
+        self.assertEqual(
+            _index_headline(indexes, stats, blocks),
+            'The JMI Junior Mining Index is up 3.0% on the week. ABC finished in line with JMI Gold (+3.1%).',
+        )
+        blocks[0]['index']['index_pct'] = 3.3
+        self.assertTrue(_index_headline(indexes, stats, blocks).endswith('0.2 points behind JMI Gold (+3.3%).'))
+
     def test_master_only_when_the_standout_is_in_the_master(self):
         from core.views.dashboard import _index_headline
-        stats = {'index_master': {'code': 'jmi', 'week_change_pct': -2.0},
-                 'top_gainer': None, 'top_loser': {'company_id': 1, 'ticker': 'X', 'change_pct': -4.0}}
+        indexes = [{'code': 'jmi', 'week_change_pct': -2.0}]
+        stats = {'top_gainer': None, 'top_loser': {'company_id': 1, 'ticker': 'X', 'change_pct': -4.0}}
         blocks = [{'company_id': 1, 'ticker': 'X',
                    'index': {'code': 'jmi', 'short_name': 'JMI', 'company_pct': -4.0, 'index_pct': -2.0}}]
-        self.assertEqual(_index_headline(stats, blocks), 'The JMI Junior Mining Index is down 2.0% on the week.')
+        self.assertEqual(_index_headline(indexes, stats, blocks), 'The JMI Junior Mining Index is down 2.0% on the week.')
 
     def test_nothing_without_a_master_level(self):
         from core.views.dashboard import _index_headline
-        self.assertIsNone(_index_headline({'index_master': None}, []))
-        self.assertIsNone(_index_headline({'index_master': {'week_change_pct': None}}, []))
+        self.assertIsNone(_index_headline([], {}, []))
+        self.assertIsNone(_index_headline([{'code': 'jmi-gold', 'week_change_pct': 1.0}], {}, []))
+        self.assertIsNone(_index_headline([{'code': 'jmi', 'week_change_pct': None}], {}, []))

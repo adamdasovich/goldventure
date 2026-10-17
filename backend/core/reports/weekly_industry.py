@@ -1074,7 +1074,7 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
     `is_new` marks an index that went live within the last month of the
     week, so the page and the email introduce it. Empty until the indexes
     have values (core/index_calc.py)."""
-    from core.index_briefing import is_new
+    from core.index_briefing import base_label, is_new
     from core.index_calc import basket_on, basket_weighting, closes_as_of, last_trading_days
     from core.models import IndexDefinition, IndexEvent, IndexValue
 
@@ -1123,6 +1123,7 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
             'worst': member(min(rets, key=lambda x: x[0])) if rets else None,
             'added': added[:8], 'removed': removed[:8], 'series': series,
             'live_from': idx.live_from.isoformat() if idx.live_from else None,
+            'base_label': base_label(idx),
             'is_new': is_new(idx, week_ending),
         })
     return out

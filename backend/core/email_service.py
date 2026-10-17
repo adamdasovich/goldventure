@@ -1120,11 +1120,14 @@ class EmailService:
             return False
 
     @staticmethod
-    def _signed_pct(v, digits=1):
+    def _signed_pct(v):
+        """The report renderer's signed percent, one decimal, in the
+        briefing email's colour span."""
+        from core.reports.render import _fmt_pct
         if v is None:
             return '—'
         color = '#34d399' if v > 0 else '#f87171' if v < 0 else '#94a3b8'
-        return f'<span style="color:{color};font-weight:700;">{"+" if v > 0 else ""}{v:.{digits}f}%</span>'
+        return f'<span style="color:{color};font-weight:700;">{_fmt_pct(round(v, 1))}</span>'
 
     @staticmethod
     def _render_briefing_indexes_html(indexes, window_days):
@@ -1159,11 +1162,13 @@ class EmailService:
             )
         intro = ''
         if any(ix.get('is_new') for ix in indexes):
+            base = next((ix.get('base_label') for ix in indexes if ix.get('code') == 'jmi'), None) \
+                or indexes[0].get('base_label') or ''
             intro = (
                 '<p style="color:#94a3b8;font-size:12px;line-height:1.6;margin:8px 0 0;">'
                 'New: the JMI indexes track Canadian junior miners on the TSX, TSX-V and '
                 'CSE by commodity, built from the platform&#39;s own closes and set to '
-                '1,000 on March 2, 2026. Each company above is also measured against '
+                f'{escape(base)}. Each company above is also measured against '
                 'its own index. '
                 '<a href="https://juniorminingintelligence.com/indexes/methodology" '
                 'style="color:#d4af37;">How they are built</a>.</p>'
