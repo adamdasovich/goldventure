@@ -286,7 +286,7 @@ export default async function CommodityFacetPage({ params }: Props) {
               ))}
               <Link
                 href="/companies"
-                className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+                className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
                 All companies →
               </Link>

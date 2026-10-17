@@ -275,7 +275,7 @@ export default function PlatformMap({
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-controls="engine-details"
-          className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-gold-500/40 px-3.5 py-1.5 text-xs font-medium text-gold-400 transition-colors hover:border-gold-400 hover:bg-gold-500/10"
+          className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gold-500/40 px-4 py-2 text-sm font-medium text-gold-400 transition-colors hover:border-gold-400 hover:bg-gold-500/10"
         >
           {expanded ? "Show less" : "See how it works"}
           <span

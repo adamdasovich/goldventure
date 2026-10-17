@@ -229,31 +229,31 @@ export default async function NewsPage() {
             <div className="flex flex-wrap gap-3">
               <Link
                 href="/companies"
-                className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+                className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
                 Company directory &rarr;
               </Link>
               <Link
                 href="/open-financings"
-                className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+                className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
                 Open financings &rarr;
               </Link>
               <Link
                 href="/reports/weekly"
-                className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+                className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
                 Weekly report &rarr;
               </Link>
               <Link
                 href="/guides/how-to-interpret-mining-drill-results"
-                className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+                className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
                 Reading drill results &rarr;
               </Link>
               <Link
                 href="/daily-briefing"
-                className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+                className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
               >
                 Daily briefing for your watchlist &rarr;
               </Link>

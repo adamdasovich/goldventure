@@ -150,25 +150,25 @@ export default function PropertyExchangeContent({
           <div className="flex flex-wrap gap-3">
             <Link
               href="/guides/how-to-interpret-mining-drill-results"
-              className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+              className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
             >
               How to read drill results →
             </Link>
             <Link
               href="/guides/inferred-vs-indicated-vs-measured-resources"
-              className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+              className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
             >
               Inferred vs indicated vs measured →
             </Link>
             <Link
               href="/glossary/category/geology"
-              className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+              className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
             >
               Geology terms →
             </Link>
             <Link
               href="/companies"
-              className="px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
+              className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
             >
               Junior mining companies →
             </Link>
