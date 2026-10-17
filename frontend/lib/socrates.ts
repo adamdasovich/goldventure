@@ -71,31 +71,41 @@ export const CITES_NOT_RECOMMENDS = "Socrates cites. He does not recommend.";
 
 export const MASCOT_TOOLTIP = "Ask Socrates. (Right-click at your own risk.)";
 
-/** Short label on the chip, full question sent. */
+/** Short label on the chip, full question sent.
+ *  One chip per thing the consolidated tools (2026-10-14) answer in one
+ *  call: a company's dossier, the screener, a named person, a release
+ *  read in full, the index. The old chips ("unusual volume", "sector
+ *  capital raised") leaned on tools that were retired. */
 export const EXAMPLE_PROMPTS: { label: string; prompt: string }[] = [
   {
-    label: "Compare two companies",
-    prompt: "Compare Aftermath Silver and Aston Bay stock over 6 months",
+    label: "Dossier on a company",
+    prompt:
+      "Give me the dossier on Aston Bay Holdings: projects, resource, cash, financings, insider trades and latest news.",
   },
   {
-    label: "Sector capital raised",
-    prompt: "How much capital has the mining sector raised this year?",
-  },
-  {
-    label: "Resource growth",
-    prompt: "Has Aston Bay's gold resource grown over time?",
+    label: "Screen: copper juniors under C$50M",
+    prompt:
+      "Which copper juniors in British Columbia have a market cap under C$50 million?",
   },
   {
     label: "Who is buying their own stock?",
-    prompt: "Which companies had the most insider buying in the last 90 days?",
+    prompt:
+      "Which companies had the most net insider buying in the last 90 days?",
   },
   {
-    label: "Unusual volume",
-    prompt: "Find unusual trading volume in Aftermath Silver",
+    label: "Who is this person?",
+    prompt:
+      "Who is David Harquail, and which junior mining companies has he backed?",
   },
   {
-    label: "Who explores lithium?",
-    prompt: "What companies are exploring lithium?",
+    label: "Read a release",
+    prompt:
+      "What did Discovery Silver's most recent news release actually say?",
+  },
+  {
+    label: "How are gold juniors doing?",
+    prompt:
+      "How is the JMI Gold index doing this month, and which members moved it?",
   },
 ];
 

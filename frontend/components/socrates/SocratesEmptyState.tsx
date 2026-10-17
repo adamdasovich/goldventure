@@ -21,6 +21,10 @@ interface SocratesEmptyStateProps {
 function companyPrompts(name: string) {
   return [
     {
+      label: "Full dossier",
+      prompt: `Give me the dossier on ${name}: projects, resource, cash, financings, insider trades and latest news.`,
+    },
+    {
       label: "Latest releases",
       prompt: `What has ${name} announced in its last five press releases?`,
     },
@@ -36,10 +40,13 @@ function companyPrompts(name: string) {
       label: "Resource over time",
       prompt: `Has ${name}'s resource grown over time, and in which category?`,
     },
-    { label: "Dilution", prompt: `What is ${name}'s dilution history?` },
     {
       label: "Technical report",
       prompt: `What does ${name}'s most recent technical report assume?`,
+    },
+    {
+      label: "Against its index",
+      prompt: `How has ${name} done against its JMI index?`,
     },
   ];
 }
