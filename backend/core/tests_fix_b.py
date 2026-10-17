@@ -479,6 +479,46 @@ class CrawlerFilterTests(TestCase):
             'https://www.vivagoldcorp.com/news/viva-gold-to-host-interactive-webinar-with-jim-hesketh/'))
 
 
+class LinkHeadlineTests(TestCase):
+    def test_chip_inside_the_row_link_is_not_the_title(self):
+        from mcp_servers.website_crawler import link_headline, strip_title_furniture
+        html = ('<a class="release-row" href="/news/164011"><span class="release-date">October 9, 2026</span>'
+                '<span class="n-chip static">Milestone</span><h3>Scottie Resources Announces Closing of '
+                'Brokered Private Placement</h3></a>')
+        link = BeautifulSoup(html, 'html.parser').find('a')
+        self.assertEqual(link_headline(link), 'Scottie Resources Announces Closing of Brokered Private Placement')
+        # No heading: the chip span is left out of the anchor text.
+        html = ('<a href="/news/1"><span class="badge">Partnership</span> Scottie Resources Engages '
+                'Dino Ghoussias as Project Financing Advisor</a>')
+        link = BeautifulSoup(html, 'html.parser').find('a')
+        self.assertEqual(link_headline(link), 'Scottie Resources Engages Dino Ghoussias as Project Financing Advisor')
+        # A plain link is unchanged.
+        link = BeautifulSoup('<a href="/n/2">Scottie Announces $27 Million Non-Brokered Financing</a>',
+                             'html.parser').find('a')
+        self.assertEqual(link_headline(link), 'Scottie Announces $27 Million Non-Brokered Financing')
+        # And the furniture pass catches the glued label if it ever gets through.
+        for raw, want in (('MilestoneScottie Resources Reports 27.9 g/t Gold over 4.15 m',
+                           'Scottie Resources Reports 27.9 g/t Gold over 4.15 m'),
+                          ('NewsScottie Announces $27 Million Non-Brokered Financing',
+                           'Scottie Announces $27 Million Non-Brokered Financing'),
+                          ('PartnershipScottie Resources Engages Dino Ghoussias',
+                           'Scottie Resources Engages Dino Ghoussias')):
+            self.assertEqual(strip_title_furniture(raw)[0], want)
+
+    def test_storage_sees_a_prefixed_twin_as_the_same_release(self):
+        from mcp_servers.news_release_storage import same_release_other_title
+        company = Company.objects.create(name='Scottie Resources Corp.', website='https://scottieresources.com/')
+        original = NewsRelease.objects.create(
+            company=company, title='Scottie Announces $27 Million Non-Brokered Financing',
+            url='https://scottieresources.com/news/2026/scottie-announces-27-million-non-brokered-financing/',
+            release_date=date(2026, 9, 11))
+        self.assertEqual(same_release_other_title(company, 'NewsScottie Announces $27 Million Non-Brokered Financing',
+                                                  date(2026, 9, 11)), original)
+        self.assertIsNone(same_release_other_title(company, 'Scottie Announces Drill Results', date(2026, 9, 11)))
+        self.assertIsNone(same_release_other_title(company, 'NewsScottie Announces $27 Million Non-Brokered Financing',
+                                                   date(2026, 9, 12)))
+
+
 class TitleFurnitureTests(TestCase):
     def test_strips_furniture_and_keeps_date(self):
         from mcp_servers.website_crawler import strip_title_furniture as strip

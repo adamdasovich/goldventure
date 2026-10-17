@@ -1,3 +1,4 @@
+import re
 """
 News Release Storage
 Handles storing crawled news releases into the database
@@ -21,6 +22,33 @@ from core.news_classification import classify_release_type, is_material_release_
 from core.project_linking import match_project
 from core.release_type_decisions import classify_created_release
 from django.db import transaction
+
+
+def _title_key(title: str) -> str:
+    return re.sub(r'[^a-z0-9]', '', (title or '').lower())
+
+
+def same_release_other_title(company, title: str, release_date):
+    """A release of `company` on `release_date` whose title is `title` with
+    a label glued on, or the reverse: the same headline under a new URL.
+
+    Scottie Resources' redesign (2026-10) moved every release from
+    /news/2026/<slug>/ to /news/<id> and printed the category chip inside
+    the row's link, so the crawl of 2026-10-16 stored eight twins
+    ("MilestoneScottie Resources Announces...") beside the rows already on
+    file. The URL check cannot see that; this does: one normalised title
+    ending with the other, the shorter at least 25 characters long.
+    """
+    key = _title_key(title)
+    if len(key) < 25:
+        return None
+    for other in NewsRelease.objects.filter(company=company, release_date=release_date).only('id', 'title'):
+        other_key = _title_key(other.title)
+        if len(other_key) < 25 or other_key == key:
+            continue
+        if key.endswith(other_key) or other_key.endswith(key):
+            return other
+    return None
 
 
 def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_duplicates: bool = False) -> Dict:
@@ -89,6 +117,8 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
                     title=title,
                     release_date=release_date
                 ).first()
+            if not existing:
+                existing = same_release_other_title(company, title, release_date)
 
             if existing:
                 if overwrite_duplicates:

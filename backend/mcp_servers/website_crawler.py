@@ -759,7 +759,8 @@ GENERIC_HEADLINE_RE = re.compile(
 # the glue is the only thing that tells a label from a headline's first word.
 _LEADING_CATEGORY_RE = re.compile(
     r'^\d{0,2}(?:Financing|Exploration|Drill Results|Corporate|Company News|News Releases?|'
-    r'Press Releases?|Operations|Development|Announcements?|Events?|Media)(?=[A-Z0-9])'
+    r'Press Releases?|Operations|Development|Announcements?|Events?|Media|Milestone|Partnership|'
+    r'News)(?=[A-Z0-9])'
 )
 _LEADING_DATE_RE = re.compile(
     r'^(?:(' + _MONTH_NAMES + r')\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})'
@@ -777,6 +778,43 @@ def _month_day_year(month: str, day: str, year: str) -> Optional[str]:
         return datetime(int(year), int(month_num), int(day)).strftime('%Y-%m-%d')
     except ValueError:
         return None
+
+
+# Class fragments a theme gives the badge it prints inside a list row's link:
+# Scottie's <span class="n-chip static">Milestone</span> before the <h3>.
+_CHIP_CLASS_RE = re.compile(r'chip|badge|pill|tag\b|label|category|kicker', re.IGNORECASE)
+
+
+def link_headline(link) -> str:
+    """The headline text of a list-row anchor.
+
+    A theme that wraps the whole row in one <a> (Scottie Resources since
+    2026-10: date span, category chip, <h3>) gives get_text() the chip glued
+    to the headline ("MilestoneScottie Resources Announces..."), which stored
+    eight twins of releases already on file under their old URLs on
+    2026-10-16. Prefer a heading inside the anchor; failing that, the anchor's
+    text with any chip / badge / tag span left out.
+    """
+    heading = link.find(['h1', 'h2', 'h3', 'h4', 'h5'])
+    if heading is not None:
+        text = heading.get_text(' ', strip=True)
+        if len(text) >= 15:
+            return re.sub(r'\s+', ' ', text)
+    parts = []
+    for node in link.descendants:
+        if isinstance(node, str):
+            parent = node.parent
+            skip = False
+            while parent is not None and parent is not link:
+                classes = parent.get('class') if hasattr(parent, 'get') else None
+                if classes and _CHIP_CLASS_RE.search(' '.join(classes)):
+                    skip = True
+                    break
+                parent = parent.parent
+            if not skip:
+                parts.append(node)
+    text = ''.join(parts)
+    return re.sub(r'\s+', ' ', text).strip() or link.get_text(strip=True)
 
 
 def strip_title_furniture(title: str, listing_date=None) -> Tuple[str, Optional[str]]:
@@ -6408,7 +6446,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # ============================================================
                 for link in soup.find_all('a', href=True):
                     href = link.get('href', '')
-                    text = link.get_text(strip=True)
+                    text = link_headline(link)
 
                     if not text or len(text) < 15 or len(text) > 300:
                         continue
