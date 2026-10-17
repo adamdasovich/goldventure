@@ -254,6 +254,113 @@ class DailyChainTests(TestCase):
         self.assertEqual(ic.apply_split_adjustments(row.index, [row], d2), [])
         self.assertTrue(IndexEvent.objects.filter(index__code='jmi', kind='share_change', date=d2).exists())
 
+    def test_restatement_after_a_spell_closed_restates_its_count(self):
+        """Strike Point 2026-10-15: the feed restated the history the
+        reconstructed spells were published on, after they had closed.
+        Their counts follow, every day reproduces, no divisor moves."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        d4 = ic.next_trading_day(d3)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3, d4):
+            for t, p in flat:
+                self.close(t, d, p)
+        ic.run_day(d2)
+        c = self.companies['C']
+        c.is_active = False
+        c.save(update_fields=['is_active'])
+        v3 = ic.run_day(d3)['jmi']          # C leaves after d3's close
+        row = IndexConstituent.objects.get(index__code='jmi', company=c)
+        self.assertEqual(row.effective_to, d4)
+        # A 3:1 consolidation restated through d2, after the spell closed.
+        StockPrice.objects.filter(company=c, date__lte=d2).update(
+            close_price=Decimal('0.36'), source=f'Stockwatch (split-adj 3:1 to {d2.isoformat()})')
+        v4 = ic.run_day(d4)['jmi']
+        row.refresh_from_db()
+        self.assertEqual(row.shares, 16_666_667)
+        self.assertEqual(row.split_marker, f'split-adj 3:1 to {d2.isoformat()}')
+        ev = IndexEvent.objects.get(index__code='jmi', kind='share_change', detail__company_id=c.id)
+        self.assertEqual(ev.date, d4)
+        self.assertEqual(ev.detail['spell_from'], BASE.isoformat())
+        self.assertEqual(ev.detail['spell_to'], d4.isoformat())
+        self.assertEqual(ev.detail['shares_before'], 50_000_000)
+        self.assertEqual(v4.divisor, v3.divisor_after)      # nothing to absorb
+        # BASE and d2 recompute on the restated close and count, d3 (its
+        # close past `through`, in new-share terms) on the count of the time.
+        self.assertEqual(ic.verify(v4.index), [])
+        self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi-gold', date=d4).index), [])
+        self.assertEqual(ic.restate_closed_spells(v4.index, d4), [])
+
+    def test_a_spell_opened_after_the_restated_period_keeps_its_count(self):
+        """A closed spell whose every day was priced in new-share terms
+        (it opened after `through`) carries the count of its time already;
+        restating it would halve a value that was right."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['C'])
+        row.effective_from = d2
+        row.effective_to = ic.next_trading_day(d2)
+        row.save(update_fields=['effective_from', 'effective_to'])
+        StockPrice.objects.filter(company=self.companies['C'], date__lte=BASE).update(
+            source=f'Stockwatch (split-adj 3:1 to {BASE.isoformat()})')
+        self.assertEqual(ic.restate_closed_spells(row.index, d2), [])
+        self.assertEqual(IndexConstituent.objects.get(pk=row.pk).shares, 50_000_000)
+
+    def test_verify_pairs_a_stale_restated_close_with_the_restated_count(self):
+        """Strike Point 2026-10-06..14: no print between the restatement's
+        `through` date and the run that applied it. Those days were priced
+        on the last close, which the restatement rewrote, so they recompute
+        on the restated count, not on the count of the time."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        d4 = ic.next_trading_day(d3)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3, d4):
+            for t, p in flat:
+                self.close(t, d, p)
+        self.close('C', d2, '0.12')         # C's last print before the change
+        ic.run_day(d2)
+        v3 = ic.run_day(d3)['jmi']          # C carried on its d2 close
+        self.assertEqual(v3.carried, 1)
+        StockPrice.objects.filter(company=self.companies['C'], date__lte=d2).update(
+            close_price=Decimal('0.36'), source=f'Stockwatch (split-adj 3:1 to {d2.isoformat()})')
+        v4 = ic.run_day(d4)['jmi']
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['C'])
+        self.assertEqual(row.shares, 16_666_667)
+        self.assertAlmostEqual(float(v4.level), float(v3.level), places=3)   # the value is unchanged
+        self.assertEqual(ic.verify(v4.index), [])
+
+    def test_an_older_price_fix_takes_the_count_from_the_count_fix(self):
+        """Power Metallic 2026-10-14: the price fix was written before a
+        price-only correction recorded the count, and the count fix of the
+        same day is the only record of the count the days were published on."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3):
+            for t, p in flat:
+                self.close(t, d, p)
+        v2 = ic.run_day(d2)['jmi']
+        c = self.companies['C']
+        old = {sp.date: sp.close_price for sp in StockPrice.objects.filter(company=c)}
+        StockPrice.objects.filter(company=c).delete()
+        for d in sorted(old):
+            StockPrice.objects.create(company=c, date=d, close_price=Decimal('0.40'), volume=10000)
+        self.close('C', d3, '0.40')
+        ic.correct_price(c.id, old, 'wrong listing')
+        for ev in IndexEvent.objects.filter(kind='correction'):
+            for key in ('shares_before', 'shares_after', 'spell_from'):
+                ev.detail.pop(key, None)
+            ev.save(update_fields=['detail'])
+        ic._CORRECTIONS_CACHE.clear()
+        ic.correct_price(c.id, {}, 'wrong count', shares=60_000_000)
+        v3 = ic.run_day(d3)['jmi']
+        self.assertAlmostEqual(float(v3.level), float(v2.level), places=3)
+        self.assertEqual(ic.verify(v3.index), [])
+
     def test_unrestated_consolidation_is_frozen(self):
         ic.set_base(BASE)
         d2 = ic.next_trading_day(BASE)

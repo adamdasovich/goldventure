@@ -885,7 +885,42 @@ def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dic
         r.split_marker = marker
         r.save(update_fields=['shares', 'split_marker'])
         detail = {'company_id': r.company_id, 'name': r.company.name, 'marker': marker,
-                  'shares_before': before, 'shares_after': r.shares, 'through': through.isoformat()}
+                  'shares_before': before, 'shares_after': r.shares, 'through': through.isoformat(),
+                  'spell_from': r.effective_from.isoformat()}
+        IndexEvent.objects.create(index=index, date=day, kind='share_change', detail=detail)
+        changed.append(detail)
+    return changed
+
+
+def restate_closed_spells(index: IndexDefinition, day: date) -> List[dict]:
+    """A restatement made after a spell closed (Strike Point's three
+    reconstructed spells, restated 2026-10-15): the spell's days were
+    published on the series the feed has now rewritten and on its count,
+    so the count is restated by the same ratio. Each day's value is
+    unchanged by that, so no divisor moves; the share_change event keeps
+    the count of the time for the spell's days past `through`, which were
+    priced in new-share terms. A spell that opened after `through` was
+    published in new-share terms throughout and keeps its count. Runs
+    every day and finds nothing the second time."""
+    closed = list(IndexConstituent.objects.filter(index=index, effective_to__isnull=False)
+                  .select_related('company').order_by('effective_from', 'id'))
+    markers = split_markers({r.company_id for r in closed}) if closed else {}
+    changed = []
+    for r in closed:
+        m = markers.get(r.company_id)
+        if not m:
+            continue
+        marker, a, b, through = m
+        if r.split_marker == marker or a <= 0 or b <= 0 or r.effective_from > through:
+            continue
+        before = r.shares
+        r.shares = int(round(float(Decimal(before) * b / a)))
+        r.split_marker = marker
+        r.save(update_fields=['shares', 'split_marker'])
+        detail = {'company_id': r.company_id, 'name': r.company.name, 'marker': marker,
+                  'shares_before': before, 'shares_after': r.shares, 'through': through.isoformat(),
+                  'spell_from': r.effective_from.isoformat(), 'spell_to': r.effective_to.isoformat(),
+                  'spell_closed': True}
         IndexEvent.objects.create(index=index, date=day, kind='share_change', detail=detail)
         changed.append(detail)
     return changed
@@ -946,6 +981,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
                                              'event_date': e.date}
         replay_prices = {cid: a['held_price'] for cid, a in accepted.items() if a['event_date'] > day}
         adjustments = {c['company_id']: c for c in apply_split_adjustments(index, rows, day)}
+        restate_closed_spells(index, day)
         _absorb_restatements(index, prev, rows, prev_closes, adjustments, day)
         prev.refresh_from_db(fields=['divisor_after'])
         divisor = Decimal(prev.divisor_after)
@@ -1295,6 +1331,13 @@ def _corrections_for(index: IndexDefinition, day: date) -> Dict[int, dict]:
                     first[key] = entry[key]
             if entry.get('shares_after'):
                 first['shares_after'] = entry['shares_after']
+            if not first.get('shares_before') and entry.get('shares_before'):
+                # A price fix written before price-only corrections recorded
+                # the count (Power Metallic's, 2026-10-14): the count fix of
+                # the same day knows the count the days were published on.
+                first['shares_before'] = entry['shares_before']
+                if first.get('spell_from') is None:
+                    first['spell_from'] = entry['spell_from']
     return out
 
 
@@ -1322,6 +1365,24 @@ def _shares_on(r, corrections: Dict[int, dict]) -> Optional[Decimal]:
     if corr['spell_from'] is not None and r.effective_from != corr['spell_from']:
         return None
     return Decimal(corr['shares_before'])
+
+
+def _split_count_then(r, events: List[tuple], close_date: Optional[date],
+                      held: bool) -> Optional[Tuple[date, Decimal]]:
+    """(event date, count of the time) from the first share_change event
+    after the day that belongs to the spell (matched by spell_from when the
+    event names one; the events before the naming are the open spell's),
+    when the day's price was not restated with the count: a close past
+    `through`, or a held price. None when the day's close was restated
+    too, or no event follows."""
+    own = ([e for e in events if e[3] == r.effective_from]
+           or [e for e in events if e[3] is None])
+    if not own:
+        return None
+    ev_date, before, through, _ = own[0]
+    if held or through is None or close_date is None or close_date > through:
+        return (ev_date, before)
+    return None
 
 
 def _count_in_force(spell_shares, correction: Optional[Tuple[date, Decimal]],
@@ -1572,26 +1633,32 @@ def verify(index: IndexDefinition) -> List[dict]:
         _overlay_old_closes(closes, corrections, v.date)
         held = {h['company_id']: Decimal(str(h['previous'])) for h in (v.held_names or [])}
         # A restatement applied after this day rewrote the closes up to its
-        # `through` date and the spell's count together. A day on or before
-        # `through` recomputes with both as they stand; a day after it (the
-        # prints were already in new-share terms, or the name was frozen
-        # at an old-terms price) used the count of the time, which the
-        # share_change event keeps.
-        shares_then = {}
-        for e in IndexEvent.objects.filter(index=index, kind='share_change', date__gt=v.date).order_by('date'):
+        # `through` date and the spell's count together, and the
+        # share_change event keeps the count of the time. The count a day
+        # was published on goes with the close it was priced on: a close
+        # dated on or before `through` was restated, so the restated count
+        # pairs with it, on a day past `through` that still carried that
+        # close too (Strike Point 2026-10-06..14, no print until the 15th);
+        # a later print was already in new-share terms, and a held price
+        # is in old terms, so both pair with the count of the time.
+        split_events: Dict[int, List[tuple]] = {}
+        for e in IndexEvent.objects.filter(index=index, kind='share_change', date__gt=v.date).order_by('date', 'id'):
             d = e.detail or {}
-            through = date.fromisoformat(d['through']) if d.get('through') else None
-            if d.get('company_id') is None or d['company_id'] in shares_then or not d.get('shares_before'):
+            if d.get('company_id') is None or not d.get('shares_before'):
                 continue
-            if through is None or v.date > through:
-                shares_then[d['company_id']] = (e.date, Decimal(d['shares_before']))
+            through = date.fromisoformat(d['through']) if d.get('through') else None
+            spell_from = date.fromisoformat(d['spell_from']) if d.get('spell_from') else None
+            split_events.setdefault(d['company_id'], []).append(
+                (e.date, Decimal(d['shares_before']), through, spell_from))
         mv = ZERO
         for r in rows:
-            p = held.get(r.company_id)
-            if p is None:
-                p = closes.get(r.company_id, (None,))[0]
+            held_p = held.get(r.company_id)
+            close = closes.get(r.company_id)
+            p = held_p if held_p is not None else (close[0] if close else None)
             if p is None:
                 continue
+            split = _split_count_then(r, split_events.get(r.company_id, []),
+                                      close[1] if close else None, held_p is not None)
             # The count this day was published on: whichever later event
             # (a correction, a split restatement) first recorded the count
             # it found. A correction after a split must not undo the
@@ -1599,7 +1666,7 @@ def verify(index: IndexDefinition) -> List[dict]:
             corr_count = _shares_on(r, corrections)
             corr = corrections.get(r.company_id)
             correction = (corr['event_date'], corr_count) if corr_count is not None and corr else None
-            shares = _count_in_force(r.shares, correction, shares_then.get(r.company_id))
+            shares = _count_in_force(r.shares, correction, split)
             mv += Decimal(p) * shares * Decimal(r.cap_factor)
         level = _q6(mv / Decimal(v.divisor)) if v.divisor else None
         if level is not None and abs(level - Decimal(v.level)) > Decimal('0.01'):

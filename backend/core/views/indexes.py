@@ -247,8 +247,18 @@ def admin_index_review(request):
     today = today_et()
     defs = ensure_definitions()
     recompute = request.query_params.get('recompute') in ('1', 'true')
-    overrides = [{'company_id': c.id, 'name': c.name, 'index_commodity': c.index_commodity}
-                 for c in Company.objects.filter(is_deleted=False).exclude(index_commodity='').order_by('name')]
+    # An override is permanent: it wins over any flagship project added
+    # later, so each one is shown with the flagship's own commodity when
+    # the two disagree (a pivot the override would otherwise mask).
+    overrides = []
+    for c in Company.objects.filter(is_deleted=False).exclude(index_commodity='').order_by('name'):
+        flagship = (c.projects.filter(is_active=True, is_flagship=True)
+                    .exclude(primary_commodity='').order_by('id').first())
+        row = {'company_id': c.id, 'name': c.name, 'index_commodity': c.index_commodity,
+               'flagship': flagship.name if flagship else None,
+               'flagship_commodity': flagship.primary_commodity if flagship else None}
+        row['disagrees'] = bool(flagship and flagship.primary_commodity != c.index_commodity)
+        overrides.append(row)
     frozen = [{'index': r.index.code, 'company_id': r.company_id, 'name': r.company.name,
                'ticker': r.company.ticker_symbol, 'held_price': float(r.held_price),
                'held_since': r.held_since.isoformat() if r.held_since else None}

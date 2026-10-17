@@ -261,7 +261,14 @@ export interface AdminReview {
     commodity_how: string;
     cap: number | null;
   }[];
-  overrides: { company_id: number; name: string; index_commodity: string }[];
+  overrides: {
+    company_id: number;
+    name: string;
+    index_commodity: string;
+    flagship: string | null;
+    flagship_commodity: string | null;
+    disagrees: boolean;
+  }[];
   frozen: {
     index: string;
     company_id: number;

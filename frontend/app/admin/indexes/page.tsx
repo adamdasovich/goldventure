@@ -479,6 +479,11 @@ export default function IndexesAdminPage() {
                   >
                     <span className="text-slate-100">{o.name}</span>
                     <span className={changeClass(1)}>{o.index_commodity}</span>
+                    {o.disagrees && (
+                      <span className="text-xs text-amber-300">
+                        flagship {o.flagship} is {o.flagship_commodity}
+                      </span>
+                    )}
                     <button
                       type="button"
                       className="text-xs text-slate-400 hover:text-red-300"

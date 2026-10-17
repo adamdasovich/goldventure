@@ -495,7 +495,11 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   `IndexConstituent.held_price` prices it every day until
   `adjust_price_history` restates the history or the admin page accepts
   the print; both releases are divisor-neutral (`restatement` / `accept`
-  events). An accept is dated to the day whose divisor it adjusted and a
+  events). A restatement made after a spell closed restates that spell's
+  count too (`restate_closed_spells`, every daily run, divisor-neutral);
+  `verify` pairs each day's count with the close it was priced on, so a
+  day past `through` still carried on a restated close recomputes on the
+  restated count. An accept is dated to the day whose divisor it adjusted and a
   forced recompute of that day replays it. An accepted share count is
   snapshotted at the pending review's reference date and is the baseline
   there. Moves inside 5x flow. A share-count sanity flag excludes the
