@@ -95,7 +95,8 @@ export const STRUCTURE_KINDS = [
     value: "ft_shares_s2",
     label: "Flow-Through Shares - Series II",
     short: "FT Shares II",
-    description: "Second flow-through series at its own price",
+    description:
+      "Second flow-through series at its own price (a charity or premium flow-through tranche)",
     units: false,
     flowThrough: true,
   },
@@ -103,7 +104,8 @@ export const STRUCTURE_KINDS = [
     value: "ft_units_s2",
     label: "Flow-Through Units - Series II",
     short: "FT Units II",
-    description: "Second flow-through unit series at its own price",
+    description:
+      "Second flow-through unit series at its own price (a charity or premium flow-through tranche)",
     units: true,
     flowThrough: true,
   },
