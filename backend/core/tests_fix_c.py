@@ -731,3 +731,28 @@ class ToolResultFilterTests(TestCase):
         self.assertIsInstance(kept, list)
         self.assertEqual(len([r for r in kept if "company" in r]), 30)
         self.assertEqual(kept[-1], {"_truncated": True, "omitted_count": 19})
+
+
+class MojibakeRepairTests(TestCase):
+    def test_wrong_charset_is_undone_and_clean_text_untouched(self):
+        from mcp_servers.news_content_processor import NewsContentProcessor as P
+        good = "STLLR Gold Intersects 13.00 g/t Au over 22.75 m — “the best hole yet”, said the CEO. Café naïve."
+        broken = good.encode("utf-8").decode("latin-1")
+        self.assertIn("â\u0080\u009c", broken)
+        self.assertEqual(P.fix_mojibake(broken), good)
+        self.assertEqual(P.fix_mojibake(good), good)
+        # cp1252-read pages carry euro-range characters in the pairs. (A
+        # closing curly quote is byte 0x9D, which cp1252 has no character
+        # for, so the fixture uses marks that round-trip.)
+        good_cp = "Au over 22.75 m \u2014 \u201cbest\u2019 hole, Caf\u00e9 \u2022 2026"
+        broken_cp = good_cp.encode("utf-8").decode("cp1252")
+        self.assertIn("\u00e2\u20ac", broken_cp)
+        self.assertEqual(P.fix_mojibake(broken_cp), good_cp)
+        # The sanitiser applies it, so a stored body and its chunks are clean,
+        # and the binary gate no longer sees C1 characters.
+        proc = P()
+        self.assertEqual(proc._sanitize_text(broken), good)
+        self.assertFalse(P.looks_binary(proc._sanitize_text(broken * 40)))
+        # A French accent that is real, not mojibake, survives.
+        self.assertEqual(P.fix_mojibake("Québec, Val-d'Or"), "Québec, Val-d'Or")
+

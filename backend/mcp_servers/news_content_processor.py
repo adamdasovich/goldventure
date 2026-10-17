@@ -557,12 +557,46 @@ class NewsContentProcessor(BaseMCPServer):
                     pass
 
     def _sanitize_text(self, text: str) -> str:
-        """Remove NUL characters and other problematic bytes"""
+        """Remove NUL characters and other problematic bytes, and undo a
+        page decoded with the wrong charset (see fix_mojibake)."""
         if not text:
             return ""
+        text = self.fix_mojibake(text)
         # Remove NUL bytes and other control characters except newlines/tabs
         cleaned = ''.join(char for char in text if char == '\n' or char == '\t' or (ord(char) >= 32 and ord(char) != 127))
         return cleaned
+
+    # UTF-8 read as Latin-1 / cp1252: every curly quote, dash and
+    # non-breaking space becomes two or three characters starting with
+    # U+00E2 or U+00C2. STLLR Gold's, Quartz Mountain's and Uranium Energy's
+    # pages were stored that way (12 bodies, 209 chunks on 2026-10-17).
+    _MOJIBAKE_RE = re.compile('[ÂÃâ][\u0080-¿€‘’“”•–—˜œžŸ -¿]')
+
+    @classmethod
+    def fix_mojibake(cls, text: str) -> str:
+        """Re-decode `text` when it is UTF-8 that was read as a one-byte
+        charset. Tries cp1252 then Latin-1 round trips and keeps the result
+        only when it removes the tell-tale pairs without creating any;
+        text that is not mojibake comes back unchanged."""
+        if not text or not cls._MOJIBAKE_RE.search(text):
+            return text
+        before = len(cls._MOJIBAKE_RE.findall(text))
+        best = text
+        for charset in ('cp1252', 'latin-1'):
+            try:
+                candidate = text.encode(charset).decode('utf-8')
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                # Mixed pages: re-decode what can be, leave the rest.
+                try:
+                    candidate = text.encode(charset, errors='ignore').decode('utf-8', errors='replace')
+                except (UnicodeEncodeError, UnicodeDecodeError):
+                    continue
+            after = len(cls._MOJIBAKE_RE.findall(candidate))
+            if after < before and candidate.count('�') <= text.count('�') + before // 10:
+                best, before = candidate, after
+                if after == 0:
+                    break
+        return best
 
     def _chunk_text(self, text: str, max_tokens: int = 400, overlap_tokens: int = 50) -> List[Dict]:
         """Split text into overlapping chunks"""
