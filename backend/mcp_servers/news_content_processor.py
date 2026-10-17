@@ -568,68 +568,45 @@ class NewsContentProcessor(BaseMCPServer):
 
     # UTF-8 read as Latin-1 / cp1252: every curly quote, dash and
     # non-breaking space becomes two or three characters starting with
-    # U+00E2 or U+00C2. STLLR Gold's, Quartz Mountain's and Uranium Energy's
-    # pages were stored that way (12 bodies, 209 chunks on 2026-10-17).
-    _MOJIBAKE_RE = re.compile('[ÂÃâ][\u0080-¿€‘’“”•–—˜œžŸ -¿]')
+    # U+00C2..U+00F4. STLLR Gold's, Quartz Mountain's and Uranium Energy's
+    # pages were stored that way (12 bodies, 209 chunks on 2026-10-17). A
+    # cp1252 reading shows the 0x80-0x9F bytes as the characters cp1252 maps
+    # them to (euro sign, curly quotes, dashes), hence the second class.
+    _CP1252_SPECIALS = ('€‚ƒ„…†‡ˆ‰Š‹ŒŽ'
+                        '‘’“”•–—˜™š›œžŸ')
+    _MOJIBAKE_RE = re.compile('[Â-ô](?:[\u0080-¿]|[' + _CP1252_SPECIALS + ']){1,3}')
 
     @classmethod
     def fix_mojibake(cls, text: str) -> str:
-        """Re-decode `text` when it is UTF-8 that was read as a one-byte
-        charset. Tries cp1252 then Latin-1 round trips and keeps the result
-        only when it removes the tell-tale pairs without creating any;
-        text that is not mojibake comes back unchanged."""
-        if not text or not cls._MOJIBAKE_RE.search(text):
+        """Re-decode each run of `text` that is UTF-8 read as a one-byte
+        charset, and leave everything else as it is. Whole-text round trips
+        fail on mixed pages (Quartz Mountain's carried real Latin-1
+        non-breaking spaces beside the mis-decoded quotes), so each run is
+        tried on its own: cp1252 then Latin-1 back to bytes, then UTF-8,
+        both strict; a run that does not decode stays."""
+        if not text:
             return text
-        before = len(cls._MOJIBAKE_RE.findall(text))
-        best = text
-        for charset in ('cp1252', 'latin-1'):
-            try:
-                candidate = text.encode(charset).decode('utf-8')
-            except (UnicodeEncodeError, UnicodeDecodeError):
-                # Mixed pages: re-decode what can be, leave the rest.
+
+        def repair(m):
+            run = m.group(0)
+            for charset in ('cp1252', 'latin-1'):
                 try:
-                    candidate = text.encode(charset, errors='ignore').decode('utf-8', errors='replace')
+                    return run.encode(charset).decode('utf-8')
                 except (UnicodeEncodeError, UnicodeDecodeError):
                     continue
-            after = len(cls._MOJIBAKE_RE.findall(candidate))
-            if after < before and candidate.count('�') <= text.count('�') + before // 10:
-                best, before = candidate, after
-                if after == 0:
-                    break
-        return best
+            return run
 
-    def _chunk_text(self, text: str, max_tokens: int = 400, overlap_tokens: int = 50) -> List[Dict]:
-        """Split text into overlapping chunks"""
-        # Sanitize text first
-        text = self._sanitize_text(text)
-        tokens = self.tokenizer.encode(text)
-        chunks = []
-        start_idx = 0
-
-        while start_idx < len(tokens):
-            end_idx = min(start_idx + max_tokens, len(tokens))
-            chunk_tokens = tokens[start_idx:end_idx]
-            chunk_text = self.tokenizer.decode(chunk_tokens)
-
-            chunks.append({
-                'text': chunk_text,
-                'token_count': len(chunk_tokens)
-            })
-
-            start_idx = end_idx - overlap_tokens
-            if end_idx >= len(tokens):
-                break
-
-        return chunks
+        return cls._MOJIBAKE_RE.sub(repair, text)
 
     @staticmethod
     def looks_binary(text: str, sample: int = 4000) -> bool:
         """True when `text` is bytes wearing a str: a PDF or image body read
-        as text, or a page decoded with the wrong charset. Judged on the
-        first `sample` characters: more than 5% control / C1 / replacement
-        characters, or fewer than one character in five a letter. A
-        Lahontan Gold chunk of 2025-01-06 was raw PDF bytes until the
-        2026-10-14 audit removed it; this keeps the next one out.
+        as text, or a page decoded with the wrong charset that fix_mojibake
+        could not undo. Judged on the first `sample` characters: more than
+        5% control / C1 / replacement characters, or fewer than one
+        character in five a letter. A Lahontan Gold chunk of 2025-01-06 was
+        raw PDF bytes until the 2026-10-14 audit removed it; this keeps the
+        next one out.
         """
         s = (text or '')[:sample]
         if not s:
