@@ -212,3 +212,50 @@ class HttpErrorMappingTests(TestCase):
                         side_effect=requests.HTTPError("404 Client Error: Not Found for url: x")):
             status = fetch_and_store_body(release, allow_browser=False)
         self.assertEqual(status, "not_found")
+
+
+class UrlRepairTests(TestCase):
+    def setUp(self):
+        self.company = Company.objects.create(name="Silverco Mining", is_active=True, status="public",
+                                              last_working_news_url="https://www.silvercomining.com/news")
+        self.release = _release(self.company, title="Silverco Intercepts Silver")
+        self.release.url = "https://www.silvercomining.com/silverco-intercepts-silver"
+        self.release.save(update_fields=["url"])
+
+    def test_alternates_prefer_the_cached_listing_and_stay_on_the_host(self):
+        from core.news_bodies import alternate_urls
+        alts = alternate_urls(self.release)
+        self.assertEqual(alts[0], "https://www.silvercomining.com/news/silverco-intercepts-silver")
+        self.assertIn("https://silvercomining.com/news/silverco-intercepts-silver", alts)
+        self.assertIn("https://www.silvercomining.com/news-releases/silverco-intercepts-silver", alts)
+        self.assertTrue(all("silvercomining.com" in a for a in alts))
+        self.assertNotIn(self.release.url, alts)
+        self.assertLessEqual(len(alts), 6)
+
+    def test_a_not_found_page_is_repaired_from_an_alternate(self):
+        good = "https://www.silvercomining.com/news/silverco-intercepts-silver"
+
+        def fetch(url):
+            if url == good:
+                return LONG
+            raise Exception("404 Client Error: Not Found for url: " + url)
+
+        with mock.patch("core.financing_extraction.fetch_release_text", side_effect=fetch), \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
+                        return_value=1):
+            status = fetch_and_store_body(self.release, allow_browser=False)
+        self.release.refresh_from_db()
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, good)
+        self.assertEqual(self.release.body_status, "stored")
+
+    def test_no_alternate_answers_stays_not_found(self):
+        with mock.patch("core.financing_extraction.fetch_release_text",
+                        side_effect=Exception("404 Client Error: Not Found")), \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
+                        return_value=1):
+            status = fetch_and_store_body(self.release, allow_browser=False)
+        self.release.refresh_from_db()
+        self.assertEqual(status, "not_found")
+        self.assertEqual(self.release.url, "https://www.silvercomining.com/silverco-intercepts-silver")
+

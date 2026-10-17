@@ -29,7 +29,7 @@ page is not the release) map to 'rejected'.
 from __future__ import annotations
 
 import logging
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 from django.utils import timezone
 
@@ -120,6 +120,79 @@ def fetch_release_body(url: str, allow_browser: bool) -> Tuple[Optional[str], st
     return text, note or 'plain'
 
 
+# Listing paths a theme serves releases under when the crawl stored the slug
+# at the root (a path-relative href resolved against the homepage): Silverco,
+# Canstar, Skyharbour and most of the 279 'not found' rows of April-October
+# 2026 were /news/<slug> stored as /<slug>.
+_LISTING_PREFIXES = ('/news/', '/news-releases/', '/press-releases/', '/investors/news/',
+                     '/investors/news-releases/', '/media/news/', '/newsroom/')
+MAX_ALTERNATES = 6
+
+
+def alternate_urls(release) -> List[str]:
+    """Other URLs the same release may live at, most likely first.
+
+    (1) The company's cached news listing (last_working_news_url) with the
+    stored URL's last path segment under it; (2) the common listing prefixes
+    on the same host; (3) the www / bare-host twin of each. Only the stored
+    URL's host (and its www twin) are tried: this repairs a mis-resolved
+    link, it does not go looking on other sites.
+    """
+    from urllib.parse import urlparse, urlunparse
+    url = (release.url or '').strip()
+    if not url:
+        return []
+    p = urlparse(url)
+    if p.scheme not in ('http', 'https') or not p.netloc:
+        return []
+    slug_only = p.path.rstrip('/').rsplit('/', 1)[-1]
+    if not slug_only:
+        return []
+    hosts = [p.netloc]
+    twin = p.netloc[4:] if p.netloc.lower().startswith('www.') else 'www.' + p.netloc
+    hosts.append(twin)
+    out: List[str] = []
+
+    def add(u):
+        if u != url and u not in out:
+            out.append(u)
+
+    listing = (getattr(release.company, 'last_working_news_url', '') or '').strip()
+    if listing:
+        lp = urlparse(listing)
+        if lp.netloc and lp.netloc.lower().lstrip('www.') == p.netloc.lower().lstrip('www.'):
+            base = lp.path if lp.path.endswith('/') else lp.path + '/'
+            for h in hosts:
+                add(urlunparse((p.scheme, h, base + slug_only, '', '', '')))
+    for prefix in _LISTING_PREFIXES:
+        if p.path.startswith(prefix):
+            continue
+        for h in hosts:
+            add(urlunparse((p.scheme, h, prefix + slug_only, '', '', '')))
+    add(urlunparse((p.scheme, twin, p.path, '', p.query, '')))
+    return out[:MAX_ALTERNATES]
+
+
+def _try_alternates(release, processor) -> Tuple[Optional[str], Optional[str], str]:
+    """(text, url, note) for the first alternate URL that serves the release,
+    or (None, None, note) listing what was tried."""
+    from core.financing_extraction import ExtractionError, fetch_release_text
+    tried = []
+    for alt in alternate_urls(release):
+        try:
+            text = fetch_release_text(alt)
+        except ExtractionError as exc:
+            tried.append(f'{alt}: {str(exc)[:60]}')
+            continue
+        except Exception as exc:
+            tried.append(f'{alt}: {type(exc).__name__}')
+            continue
+        if processor._body_rejection('news_release', release.id, release.company, release.title, text) is None:
+            return text, alt, f'repaired url from {release.url}'
+        tried.append(f'{alt}: unusable')
+    return None, None, '; '.join(tried)
+
+
 def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = True,
                          count_attempt: bool = True) -> str:
     """Fetch one release's body, store it, chunk and embed it. Returns the
@@ -155,8 +228,23 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
                 status = 'challenge'
             elif note not in ('plain', 'browser'):
                 status = 'error'
-        _record(release, status, f'{reason}; {note}', count_attempt)
-        return status
+        if status == 'not_found':
+            # The page is gone at this URL. Most such rows are the crawl's
+            # own doing: a path-relative link resolved against the homepage
+            # (/<slug> for /news/<slug>) or a bare host that now redirects
+            # to www. Try the same slug where the site keeps its releases
+            # before calling the release lost.
+            alt_text, alt_url, alt_note = _try_alternates(release, processor)
+            if alt_text is not None:
+                from core.models import NewsRelease
+                NewsRelease.objects.filter(id=release.id).update(url=alt_url)
+                release.url = alt_url
+                text, note, reason = alt_text, alt_note, None
+            else:
+                note = f'{note}; alternates: {alt_note}' if alt_note else note
+        if reason:
+            _record(release, status, f'{reason}; {note}', count_attempt)
+            return status
 
     stored_by_processor = False
     if embed:
