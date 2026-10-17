@@ -85,7 +85,10 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: https: blob:",
               "font-src 'self' data:",
-              "connect-src 'self' https://juniorminingintelligence.com https://api.juniorminingintelligence.com wss://juniorminingintelligence.com wss://api.juniorminingintelligence.com https://www.google-analytics.com https://analytics.google.com",
+              // stats.g.doubleclick.net and www.google.com are GA4's Google Signals /
+              // Ads-link beacons; the console showed them blocked on every page
+              // on 2026-10-17, which undercounts Ads conversions and audiences.
+              "connect-src 'self' https://juniorminingintelligence.com https://api.juniorminingintelligence.com wss://juniorminingintelligence.com wss://api.juniorminingintelligence.com https://www.google-analytics.com https://analytics.google.com https://stats.g.doubleclick.net https://www.google.com",
               "frame-ancestors 'none'",
               "base-uri 'self'",
               "form-action 'self'",
