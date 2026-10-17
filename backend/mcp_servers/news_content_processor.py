@@ -589,11 +589,17 @@ class NewsContentProcessor(BaseMCPServer):
 
         def repair(m):
             run = m.group(0)
-            for charset in ('cp1252', 'latin-1'):
-                try:
-                    return run.encode(charset).decode('utf-8')
-                except (UnicodeEncodeError, UnicodeDecodeError):
-                    continue
+            # The run is greedy: a real Latin-1 character right after a
+            # pair (STLLR Gold's closing quote then a non-breaking space,
+            # "â ") joins it and makes the bytes
+            # invalid. Try the longest prefix that decodes and keep the rest.
+            for n in range(len(run), 1, -1):
+                head, tail = run[:n], run[n:]
+                for charset in ('cp1252', 'latin-1'):
+                    try:
+                        return head.encode(charset).decode('utf-8') + tail
+                    except (UnicodeEncodeError, UnicodeDecodeError):
+                        continue
             return run
 
         return cls._MOJIBAKE_RE.sub(repair, text)
