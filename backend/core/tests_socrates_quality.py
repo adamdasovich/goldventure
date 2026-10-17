@@ -94,9 +94,29 @@ class HygieneTests(TestCase):
         self.assertEqual(linked.status, "reviewed_financing")
 
     def test_rounds_with_gaps_are_counted(self):
-        fin = Financing.objects.create(company=self.c, financing_type="private_placement", status="closed", is_closed=True,
+        from datetime import timedelta
+        from django.utils import timezone
+        # A round closed before the lifecycle refactor is out of scope.
+        old = Financing.objects.create(company=self.c, financing_type="private_placement", status="closed", is_closed=True,
                                        announced_date=date(2026, 7, 6), closing_date=date(2026, 7, 24),
                                        amount_raised_usd=Decimal("10000000"))
+        self.assertEqual(rounds_with_gaps(), {'no_close_amendment': [], 'no_source_flag': []})
+        # A round entered already closed from its closing release (created on
+        # or after the closing date) carries no close amendment by design.
+        closing = timezone.localdate() - timedelta(days=1)
+        historical = Financing.objects.create(company=self.c, financing_type="private_placement", status="closed",
+                                              is_closed=True, announced_date=closing, closing_date=closing,
+                                              amount_raised_usd=Decimal("1000000"))
+        self.assertEqual(rounds_with_gaps()['no_close_amendment'], [])
+        self.assertEqual(sorted(rounds_with_gaps()['no_source_flag']), [historical.id])
+        historical.delete()
+        old.delete()
+        # A round on file while open, closed since the refactor, with no
+        # close amendment: the gap the count is for.
+        fin = Financing.objects.create(company=self.c, financing_type="private_placement", status="closed", is_closed=True,
+                                       announced_date=closing - timedelta(days=20), closing_date=closing,
+                                       amount_raised_usd=Decimal("10000000"))
+        Financing.objects.filter(pk=fin.pk).update(created_at=timezone.now() - timedelta(days=15))
         gaps = rounds_with_gaps()
         self.assertEqual(gaps, {'no_close_amendment': [fin.id], 'no_source_flag': [fin.id]})
         flag = NewsReleaseFlag.objects.create(news_release=self.rel, status="reviewed_financing", detected_keywords=[],

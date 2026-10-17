@@ -120,9 +120,10 @@ def render_report(stats: Dict[str, Any]) -> str:
         lines.append(f"  {a['username']:<16} {a['email']:<40} su={int(a['is_superuser'])} staff={int(a['is_staff'])} "
                      f"last login {a['last_login'] or 'never'}" + (f"  <- {', '.join(a['flags'])}" if a['flags'] else ''))
     try:
-        from core.tasks_financing_hygiene import rounds_with_gaps
+        from core.tasks_financing_hygiene import LIFECYCLE_SINCE, rounds_with_gaps
         gaps = rounds_with_gaps()
-        lines += ['', f"Financing rounds with gaps: {len(gaps['no_close_amendment'])} closed without a close amendment, "
+        lines += ['', f"Financing rounds with gaps (closed since {LIFECYCLE_SINCE.isoformat()}): "
+                      f"{len(gaps['no_close_amendment'])} tracked open and closed without a close amendment, "
                       f"{len(gaps['no_source_flag'])} without a source flag"]
     except Exception:  # noqa: BLE001
         pass

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import io
 import logging
+from datetime import date
 from typing import Dict, List
 
 from celery import shared_task
@@ -56,11 +57,32 @@ def reopen_recordless_confirmed_flags(apply: bool = True) -> List[int]:
     return ids
 
 
-def rounds_with_gaps() -> Dict[str, List[int]]:
-    """Closed rounds whose history is incomplete."""
+# The lifecycle refactor (announce -> upsize -> tranche -> close, one
+# amendment each) went live on 2026-09-24. Rounds closed before it were
+# created directly as closed and never had an amendment to lose, so the
+# gap counts only mean something from here on.
+LIFECYCLE_SINCE = date(2026, 9, 24)
+
+
+def rounds_with_gaps(since: date = LIFECYCLE_SINCE) -> Dict[str, List[int]]:
+    """Closed rounds whose history is incomplete, among rounds closed since `since`.
+
+    `no_close_amendment`: rounds that were on file while open (created
+    before their closing date) and closed without a 'close' amendment.
+    A round entered already closed from its closing release (the
+    lifecycle's historical path) carries no close amendment by design and
+    is not a gap; on 2026-10-17 all 16 such rounds since the refactor were
+    of that kind, which is why the old count (425, almost all pre-refactor
+    rows) said nothing.
+    `no_source_flag`: rounds closed since `since` with no flag behind them.
+    """
+    from django.db.models import F
     from core.models import Financing
-    closed = Financing.objects.filter(is_deleted=False, is_closed=True)
-    no_close = list(closed.exclude(amendments__kind='close').values_list('id', flat=True))
+    closed = Financing.objects.filter(is_deleted=False, is_closed=True, closing_date__gte=since)
+    no_close = list(
+        closed.filter(created_at__date__lt=F('closing_date'))
+        .exclude(amendments__kind='close').values_list('id', flat=True)
+    )
     no_source = list(closed.filter(source_news_flag__isnull=True).values_list('id', flat=True))
     return {'no_close_amendment': no_close, 'no_source_flag': no_source}
 
