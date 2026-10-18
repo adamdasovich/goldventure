@@ -129,12 +129,15 @@ export default function HomeClient({
 
       {/* ════════ Indexes and metals ticker ════════ */}
       <div className="bg-slate-900/80 border-b border-slate-700/30 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto py-2">
+        <div className="max-w-7xl mx-auto md:py-1.5">
           <IndexTicker />
           {/* 44px tall and 14px: the 11px / 21px link failed the mobile
               suite's WCAG 2.5.8 floor on 2026-10-17, and it was the only
-              place the homepage explained the strip above it. */}
-          <div className="flex flex-wrap items-center justify-between gap-x-4">
+              place the homepage explained the strip above it. The 44px rows
+              are the band's only vertical padding on a phone; from md the
+              floor comes off (the mobile suite's widest viewport is 667px)
+              and the band is two text lines with 6px around them and 4px between. */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 md:mt-1">
             <p className="text-sm text-slate-400">
               <span className="font-semibold text-gold-400">JMI</span> is the
               Junior Mining Index: the price of Canada&apos;s listed juniors,
@@ -142,7 +145,7 @@ export default function HomeClient({
             </p>
             <Link
               href="/guides/junior-mining-index"
-              className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-300 transition-colors hover:text-gold-300"
+              className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-300 transition-colors hover:text-gold-300 md:min-h-0"
             >
               What the JMI indexes measure
               <span aria-hidden="true">&rarr;</span>

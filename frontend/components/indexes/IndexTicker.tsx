@@ -104,9 +104,9 @@ export default function IndexTicker() {
             key={`${item.key}-${i}`}
             href={item.href}
             title={item.title}
-            className="group inline-flex min-h-11 shrink-0 items-center"
+            className="group inline-flex min-h-11 shrink-0 items-center md:min-h-0"
           >
-            <span className="flex shrink-0 items-center gap-2 py-2">
+            <span className="flex shrink-0 items-center gap-2">
               <span
                 className={`rounded px-1 py-px font-mono text-[9px] uppercase tracking-widest ${
                   item.kind === "index"
