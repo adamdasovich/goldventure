@@ -990,6 +990,25 @@ export default function DashboardPage() {
                   </Button>
                   <Button
                     variant="secondary"
+                    onClick={() => router.push("/admin/socrates-quality")}
+                  >
+                    <svg
+                      className="w-4 h-4 mr-2 inline"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M8 10h8M8 14h5M21 12c0 4.418-4.03 8-9 8a9.86 9.86 0 01-4-.84L3 20l1.3-3.9A7.6 7.6 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+                      />
+                    </svg>
+                    Socrates quality
+                  </Button>
+                  <Button
+                    variant="secondary"
                     onClick={() =>
                       router.push("/guides/private-placements-and-warrants")
                     }
