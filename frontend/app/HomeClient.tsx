@@ -140,8 +140,8 @@ export default function HomeClient({
           <div className="flex flex-wrap items-center justify-between gap-x-4 md:mt-1">
             <p className="text-sm text-slate-400">
               <span className="font-semibold text-gold-400">JMI</span> is the
-              Junior Mining Index: the price of Canada&apos;s listed juniors,
-              1,000 on March 2, 2026.
+              Junior Mining Intelligence Index: the price of Canada&apos;s
+              listed juniors, 1,000 on March 2, 2026.
             </p>
             <Link
               href="/guides/junior-mining-index"
