@@ -368,8 +368,8 @@ def build_candidates(as_of: date, incumbent_ids: Iterable[int] = (),
                 # Explained when the feed's latest restatement for the name
                 # has the same ratio (new per old = B/A): a consolidation
                 # whose history was adjusted is not an error.
-                m = markers.get(c.id)
-                explained = m is not None and abs(ratio * m[1] / m[2] - ONE) < Decimal('0.1')
+                explained = any(abs(ratio * a / b - ONE) < Decimal('0.1')
+                                for _, a, b, _ in markers.get(c.id, []))
                 if not explained:
                     cand.flags.append(
                         f"share count {ratio:.2f}x the {prev[1].isoformat()} snapshot with no "
@@ -745,7 +745,7 @@ def apply_reconstitution(proposals: Dict[str, Proposal], effective_date: date,
                         shares=m['shares'], cap_factor=_q10(Decimal(m['factor'])),
                         weight=_q6(Decimal(m['weight'])), commodity=m['commodity'],
                         commodity_how=m['commodity_how'], entry_reason='reconstitution',
-                        split_marker=markers.get(m['company_id'], ('',))[0],
+                        split_markers=[t[0] for t in markers.get(m['company_id'], [])],
                         held_price=held_price, held_since=held_since, weighting=p.weighting,
                     ))
                 IndexConstituent.objects.bulk_create(new_rows)
@@ -814,7 +814,7 @@ def set_base(base_date: Optional[date] = None, snapshot_source: str = 'reconstru
                 shares=m['shares'], cap_factor=_q10(Decimal(m['factor'])),
                 weight=_q6(Decimal(m['weight'])), commodity=m['commodity'],
                 commodity_how=m['commodity_how'], entry_reason='base',
-                split_marker=markers.get(m['company_id'], ('',))[0], weighting=p.weighting,
+                split_markers=[t[0] for t in markers.get(m['company_id'], [])], weighting=p.weighting,
             ) for m in p.members]
             IndexConstituent.objects.bulk_create(rows)
             if idx.is_master:
@@ -846,20 +846,25 @@ def set_base(base_date: Optional[date] = None, snapshot_source: str = 'reconstru
 
 
 
-def split_markers(company_ids: Iterable[int]) -> Dict[int, Tuple[str, Decimal, Decimal, date]]:
-    """The latest split-adjust marker the feed wrote on each company's
-    price rows: {id: (marker, A, B, through_date)}, A old shares per B new."""
-    out: Dict[int, Tuple[str, Decimal, Decimal, date]] = {}
+SplitMarker = Tuple[str, Decimal, Decimal, date]
+
+
+def split_markers(company_ids: Iterable[int]) -> Dict[int, List[SplitMarker]]:
+    """Every split-adjust marker the feed wrote on each company's price
+    rows, earliest `through` first: {id: [(marker, A, B, through_date)]},
+    A old shares per B new. adjust_price_history replaces the marker on
+    the rows it touches, so a company carries more than one only when
+    a later restatement reached fewer days than an earlier one."""
+    out: Dict[int, Dict[str, SplitMarker]] = {}
     rows = (StockPrice.objects.filter(company_id__in=list(company_ids), source__contains='split-adj')
             .values_list('company_id', 'source').distinct())
     for cid, src in rows:
         m = _SPLIT_RE.search(src or '')
         if not m:
             continue
-        through = date.fromisoformat(m.group(3))
-        if cid not in out or through > out[cid][3]:
-            out[cid] = (m.group(0), Decimal(m.group(1)), Decimal(m.group(2)), through)
-    return out
+        out.setdefault(cid, {})[m.group(0)] = (
+            m.group(0), Decimal(m.group(1)), Decimal(m.group(2)), date.fromisoformat(m.group(3)))
+    return {cid: sorted(ms.values(), key=lambda t: (t[3], t[0])) for cid, ms in out.items()}
 
 
 def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dict]:
@@ -874,21 +879,18 @@ def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dic
     changed = []
     markers = split_markers([r.company_id for r in rows])
     for r in rows:
-        m = markers.get(r.company_id)
-        if not m:
-            continue
-        marker, a, b, through = m
-        if r.split_marker == marker or a <= 0 or b <= 0:
-            continue
-        before = r.shares
-        r.shares = int(round(float(Decimal(before) * b / a)))
-        r.split_marker = marker
-        r.save(update_fields=['shares', 'split_marker'])
-        detail = {'company_id': r.company_id, 'name': r.company.name, 'marker': marker,
-                  'shares_before': before, 'shares_after': r.shares, 'through': through.isoformat(),
-                  'spell_from': r.effective_from.isoformat()}
-        IndexEvent.objects.create(index=index, date=day, kind='share_change', detail=detail)
-        changed.append(detail)
+        for marker, a, b, through in markers.get(r.company_id, []):
+            if marker in (r.split_markers or []) or a <= 0 or b <= 0:
+                continue
+            before = r.shares
+            r.shares = int(round(float(Decimal(before) * b / a)))
+            r.split_markers = list(r.split_markers or []) + [marker]
+            r.save(update_fields=['shares', 'split_markers'])
+            detail = {'company_id': r.company_id, 'name': r.company.name, 'marker': marker,
+                      'shares_before': before, 'shares_after': r.shares, 'through': through.isoformat(),
+                      'spell_from': r.effective_from.isoformat()}
+            IndexEvent.objects.create(index=index, date=day, kind='share_change', detail=detail)
+            changed.append(detail)
     return changed
 
 
@@ -907,22 +909,19 @@ def restate_closed_spells(index: IndexDefinition, day: date) -> List[dict]:
     markers = split_markers({r.company_id for r in closed}) if closed else {}
     changed = []
     for r in closed:
-        m = markers.get(r.company_id)
-        if not m:
-            continue
-        marker, a, b, through = m
-        if r.split_marker == marker or a <= 0 or b <= 0 or r.effective_from > through:
-            continue
-        before = r.shares
-        r.shares = int(round(float(Decimal(before) * b / a)))
-        r.split_marker = marker
-        r.save(update_fields=['shares', 'split_marker'])
-        detail = {'company_id': r.company_id, 'name': r.company.name, 'marker': marker,
-                  'shares_before': before, 'shares_after': r.shares, 'through': through.isoformat(),
-                  'spell_from': r.effective_from.isoformat(), 'spell_to': r.effective_to.isoformat(),
-                  'spell_closed': True}
-        IndexEvent.objects.create(index=index, date=day, kind='share_change', detail=detail)
-        changed.append(detail)
+        for marker, a, b, through in markers.get(r.company_id, []):
+            if marker in (r.split_markers or []) or a <= 0 or b <= 0 or r.effective_from > through:
+                continue
+            before = r.shares
+            r.shares = int(round(float(Decimal(before) * b / a)))
+            r.split_markers = list(r.split_markers or []) + [marker]
+            r.save(update_fields=['shares', 'split_markers'])
+            detail = {'company_id': r.company_id, 'name': r.company.name, 'marker': marker,
+                      'shares_before': before, 'shares_after': r.shares, 'through': through.isoformat(),
+                      'spell_from': r.effective_from.isoformat(), 'spell_to': r.effective_to.isoformat(),
+                      'spell_closed': True}
+            IndexEvent.objects.create(index=index, date=day, kind='share_change', detail=detail)
+            changed.append(detail)
     return changed
 
 
@@ -980,7 +979,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
                 accepted[d['company_id']] = {'held_price': Decimal(d['held_price']), 'since': since,
                                              'event_date': e.date}
         replay_prices = {cid: a['held_price'] for cid, a in accepted.items() if a['event_date'] > day}
-        adjustments = {c['company_id']: c for c in apply_split_adjustments(index, rows, day)}
+        adjustments = apply_split_adjustments(index, rows, day)
         restate_closed_spells(index, day)
         _absorb_restatements(index, prev, rows, prev_closes, adjustments, day)
         prev.refresh_from_db(fields=['divisor_after'])
@@ -1369,19 +1368,19 @@ def _shares_on(r, corrections: Dict[int, dict]) -> Optional[Decimal]:
 
 def _split_count_then(r, events: List[tuple], close_date: Optional[date],
                       held: bool) -> Optional[Tuple[date, Decimal]]:
-    """(event date, count of the time) from the first share_change event
-    after the day that belongs to the spell (matched by spell_from when the
-    event names one; the events before the naming are the open spell's),
-    when the day's price was not restated with the count: a close past
-    `through`, or a held price. None when the day's close was restated
-    too, or no event follows."""
+    """(event date, count of the time) from the share_change events after
+    the day that belong to the spell (matched by spell_from when the
+    event names one; the events before the naming are the open spell's).
+    Walked in order: the first event whose restatement did not reach the
+    day's price (a close past its `through`, or a held price) recorded
+    the count the day was published on; an event that restated the
+    close too changed nothing about that day, so the next one decides.
+    None when every event restated the day's close, or none follows."""
     own = ([e for e in events if e[3] == r.effective_from]
            or [e for e in events if e[3] is None])
-    if not own:
-        return None
-    ev_date, before, through, _ = own[0]
-    if held or through is None or close_date is None or close_date > through:
-        return (ev_date, before)
+    for ev_date, before, through, _ in own:
+        if held or through is None or close_date is None or close_date > through:
+            return (ev_date, before)
     return None
 
 
@@ -1468,7 +1467,7 @@ def accept_count(company_id: int, note: str = '') -> Optional[dict]:
     return {'company_id': company_id, 'name': company.name, 'shares': snap.shares, 'date': snap.date.isoformat()}
 
 
-def _absorb_restatements(index, prev, rows, prev_closes, adjustments: Dict[int, dict], day: date) -> None:
+def _absorb_restatements(index, prev, rows, prev_closes, adjustments: List[dict], day: date) -> None:
     """A restated share count changes a name's value in use unless the
     previous close in use was restated with it. Two cases need the divisor
     in force after yesterday's close to absorb the difference, so the level
@@ -1479,9 +1478,12 @@ def _absorb_restatements(index, prev, rows, prev_closes, adjustments: Dict[int, 
     delta = ZERO
     released = []
     absorbed = []
-    for r in rows:
-        adj = adjustments.get(r.company_id)
-        if not adj:
+    by_id = {r.company_id: r for r in rows}
+    # In the order applied: a second marker on the same name the same
+    # day starts from the count the first left (its shares_before).
+    for adj in adjustments:
+        r = by_id.get(adj['company_id'])
+        if r is None:
             continue
         pp, pd, _ = prev_closes.get(r.company_id, (None, None, ''))
         if pp is None:

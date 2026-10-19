@@ -104,10 +104,15 @@ class IndexConstituent(models.Model):
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
     # Fixed at reconstitution; changed in between only by a split or
-    # consolidation (split_marker records which one was applied).
+    # consolidation. split_markers is the ledger of every 'split-adj A:B
+    # to DATE' marker the count accounts for: those the history carried
+    # when the spell opened and those applied since. A marker the feed
+    # writes later is applied whatever its `through` date, so a
+    # restatement run after one with a later `through` is not missed
+    # (the single latest-marker field it replaced missed exactly that).
     shares = models.BigIntegerField()
     cap_factor = models.DecimalField(max_digits=16, decimal_places=10, default=Decimal('1'))
-    split_marker = models.CharField(max_length=60, blank=True, default='')
+    split_markers = models.JSONField(default=list, blank=True)
     # A close 5x from the previous close in use freezes the name: it is
     # priced at held_price (the previous close) every day, fresh close or
     # not, until a restatement of its history or an admin acceptance clears

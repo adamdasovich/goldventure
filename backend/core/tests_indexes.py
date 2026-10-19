@@ -243,7 +243,7 @@ class DailyChainTests(TestCase):
             source='Stockwatch (split-adj 10:1 to 2026-02-20)')
         ic.set_base(BASE)
         row = IndexConstituent.objects.get(index__code='jmi', company=a)
-        self.assertEqual(row.split_marker, 'split-adj 10:1 to 2026-02-20')
+        self.assertEqual(row.split_markers, ['split-adj 10:1 to 2026-02-20'])
         self.assertEqual(ic.apply_split_adjustments(row.index, [row], BASE), [])
         self.assertEqual(IndexConstituent.objects.get(pk=row.pk).shares, 50_000_000)
         # A new restatement during the spell: the count is divided once.
@@ -253,6 +253,54 @@ class DailyChainTests(TestCase):
         self.assertEqual(changed[0]['shares_after'], 5_000_000)
         self.assertEqual(ic.apply_split_adjustments(row.index, [row], d2), [])
         self.assertTrue(IndexEvent.objects.filter(index__code='jmi', kind='share_change', date=d2).exists())
+
+    def test_a_restatement_with_an_earlier_through_than_one_applied_is_applied(self):
+        """Two consolidations found out of order: a 10:1 restated through
+        d2 and applied, then a 2:1 restated through BASE (an earlier
+        day) run later. adjust_price_history replaces the marker on the
+        rows it touches, so the rows carry one marker each; the spell's
+        ledger has the first, the second is new and is applied, and
+        every published day still reproduces."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        d4 = ic.next_trading_day(d3)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in (d2, d3, d4):
+            for t, p in flat:
+                self.close(t, d, p)
+        a = self.companies['A']
+        ic.run_day(d2)
+        # 10:1 through d2, applied on d3.
+        StockPrice.objects.filter(company=a, date__lte=d2).update(
+            close_price=Decimal('10.00'), source=f'Stockwatch (split-adj 10:1 to {d2.isoformat()})')
+        v3 = ic.run_day(d3)['jmi']
+        row = IndexConstituent.objects.get(index__code='jmi', company=a)
+        self.assertEqual(row.shares, 5_000_000)
+        self.assertEqual(row.split_markers, [f'split-adj 10:1 to {d2.isoformat()}'])
+        # 2:1 through BASE, run later: the BASE row's marker is replaced,
+        # d2 keeps the 10:1 one.
+        StockPrice.objects.filter(company=a, date__lte=BASE).update(
+            close_price=Decimal('20.00'), source=f'Stockwatch (split-adj 2:1 to {BASE.isoformat()})')
+        markers = ic.split_markers([a.id])[a.id]
+        self.assertEqual([m[0] for m in markers],
+                         [f'split-adj 2:1 to {BASE.isoformat()}', f'split-adj 10:1 to {d2.isoformat()}'])
+        v4 = ic.run_day(d4)['jmi']
+        row.refresh_from_db()
+        self.assertEqual(row.shares, 2_500_000)
+        self.assertEqual(row.split_markers, [f'split-adj 10:1 to {d2.isoformat()}',
+                                             f'split-adj 2:1 to {BASE.isoformat()}'])
+        events = list(IndexEvent.objects.filter(index__code='jmi', kind='share_change',
+                                                detail__company_id=a.id).order_by('date', 'id'))
+        self.assertEqual([(e.date, e.detail['shares_before'], e.detail['shares_after']) for e in events],
+                         [(d3, 50_000_000, 5_000_000), (d4, 5_000_000, 2_500_000)])
+        # BASE and d2 recompute on the restated closes and the count that
+        # goes with each (d2's close is past the 2:1's `through`, so on
+        # the 5M the second event recorded); d3's close, past both, on
+        # the count of the time; the divisor absorbed the second change.
+        self.assertEqual(ic.verify(v4.index), [])
+        self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi-gold', date=d4).index), [])
+        self.assertEqual(ic.apply_split_adjustments(row.index, [row], d4), [])
 
     def test_restatement_after_a_spell_closed_restates_its_count(self):
         """Strike Point 2026-10-15: the feed restated the history the
@@ -279,7 +327,7 @@ class DailyChainTests(TestCase):
         v4 = ic.run_day(d4)['jmi']
         row.refresh_from_db()
         self.assertEqual(row.shares, 16_666_667)
-        self.assertEqual(row.split_marker, f'split-adj 3:1 to {d2.isoformat()}')
+        self.assertEqual(row.split_markers, [f'split-adj 3:1 to {d2.isoformat()}'])
         ev = IndexEvent.objects.get(index__code='jmi', kind='share_change', detail__company_id=c.id)
         self.assertEqual(ev.date, d4)
         self.assertEqual(ev.detail['spell_from'], BASE.isoformat())
