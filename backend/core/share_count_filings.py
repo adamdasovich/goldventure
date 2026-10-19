@@ -51,11 +51,25 @@ MIN_COUNT = 1_000_000
 MAX_COUNT = 20_000_000_000
 # The exchange's count and the filing's differ by more than this: reported.
 FILING_TOLERANCE = Decimal('0.25')
+# A filing older than this says nothing about today's count.
+MAX_FILING_AGE_DAYS = 270
 
 _NUMBER = r'\d{1,3}(?:,\d{3}){2,}'
 _SHARES_AFTER = re.compile(
     rf'(?<![\d,.$])(?P<n>{_NUMBER})(?!,\d)\s+(?:issued\s+and\s+outstanding\s+|outstanding\s+|issued\s+)?'
-    r'(?:common\s+|ordinary\s+)?shares?\b', re.IGNORECASE)
+    r'(?:common\s+|ordinary\s+)?shares?\b(?!\s+(?:options?|purchase|units?|rights?|warrants?|capital))',
+    re.IGNORECASE)
+# A figure introduced by an issuance, a grant or an instrument is not the
+# count: "granted options exercisable to acquire 3,100,000 common shares",
+# "issued 3,622,500 common shares", "options to purchase an aggregate of
+# 3,200,000 common shares" (Aston Bay, Nuvau, Metals Creek 2026-10-19).
+# "issued and outstanding" is the count's own phrase and is removed first.
+_ISSUED_AND_OUTSTANDING = re.compile(r'issued\s+and\s+outstanding', re.IGNORECASE)
+_NOT_A_COUNT = re.compile(
+    r'\b(?:issued?|issuance|issuing|grant(?:ed|s)?|acquire|purchase|exercis\w*|receive|convert\w*|'
+    r'cancel\w*|settle\w*|subscri\w*|options?|warrants?|units?|rsus?|dsus?|psus?|debentures?)\b',
+    re.IGNORECASE)
+_OUTSTANDING = re.compile(r'outstanding', re.IGNORECASE)
 _SHARES_BEFORE = re.compile(
     rf'(?:common\s+|ordinary\s+)?shares?\s+(?:issued\s+and\s+)?outstanding\s*(?:of|was|were|is|:|totall?ed)?\s*'
     rf'(?P<n>{_NUMBER})(?!,\d)', re.IGNORECASE)
@@ -144,13 +158,18 @@ def extract_share_count(text: str, heading: str = '') -> List[Dict]:
 
     # Sentences.
     for sentence in _SENTENCE_SPLIT.split(text):
-        if sentence.lstrip().startswith('|'):
+        if sentence.lstrip().startswith('|') or not _OUTSTANDING.search(sentence):
             continue
         m = _SHARES_AFTER.search(sentence) or _SHARES_BEFORE.search(sentence)
         if not m:
             continue
         n = _to_int(m.group('n'))
-        if n is None:
+        # The 45 characters before the figure: "granted ... exercisable to
+        # acquire N" and "issued N" are in them; a clause earlier in a long
+        # sentence ("warrant exercise activity ... since the year end, the
+        # Company has N shares", Lode Gold) is not.
+        lead = _ISSUED_AND_OUTSTANDING.sub('', sentence[max(0, m.start() - 45):m.start()])
+        if n is None or _NOT_A_COUNT.search(lead):
             continue
         dates = [(p, d) for p, d in dates_with_pos(sentence) if d]
         # "since the December 31, 2025 year end, the Company has N shares":
@@ -250,9 +269,44 @@ def filing_share_count(company) -> Optional[Dict]:
             'doc_kind': fd.doc_kind, 'period_end': fd.period_end, 'period_label': fd.period_label}
 
 
-def filing_disagreements(companies, tolerance: Decimal = FILING_TOLERANCE) -> List[Dict]:
+def judge(company, f: Dict, tolerance: Decimal, today: date) -> Tuple[str, Optional[Decimal], str]:
+    """(verdict, ratio, why) for a filing's figure against the count on
+    file: 'ok' within tolerance; 'old' when the filing is past
+    MAX_FILING_AGE_DAYS (the count has had time to move; Prospector
+    Metals' latest processed MD&A is Q2 2021); 'consolidation' when a
+    restatement of the price history with the same ratio, reaching the
+    filing's date, explains it (CopperEx 10:1, 2026-09-17); else
+    'disagrees'."""
+    if not company.shares_outstanding:
+        return 'no_count', None, 'no count on file'
+    ratio = Decimal(f['count']) / Decimal(company.shares_outstanding)
+    if 1 - tolerance < ratio < 1 + tolerance:
+        return 'ok', ratio, ''
+    effective = f['as_of'] or f['period_end']
+    if effective and (today - effective).days > MAX_FILING_AGE_DAYS:
+        return 'old', ratio, f"the filing is {(today - effective).days} days old"
+    from .index_calc import split_markers
+    for marker, a, b, through in split_markers([company.id]).get(company.id, []):
+        if a > 0 and b > 0 and (effective is None or effective <= through) \
+                and abs(ratio * b / a - 1) < Decimal('0.1'):
+            return 'consolidation', ratio, f"the {marker} restatement explains it"
+    return 'disagrees', ratio, ''
+
+
+def filing_row(company, f: Dict, verdict: str, ratio: Optional[Decimal], why: str) -> Dict:
+    return {'company_id': company.id, 'name': company.name, 'ticker': company.ticker_symbol,
+            'exchange': company.exchange, 'ours': company.shares_outstanding or 0,
+            'ours_source': company.shares_outstanding_source, 'ours_as_of': company.shares_outstanding_as_of,
+            'filing': f['count'], 'as_of': f['as_of'], 'period_label': f['period_label'],
+            'period_end': f['period_end'], 'document_id': f['document_id'], 'how': f['how'],
+            'ratio': ratio if ratio is not None else Decimal(0), 'verdict': verdict, 'why': why}
+
+
+def filing_disagreements(companies, tolerance: Decimal = FILING_TOLERANCE, today: Optional[date] = None) -> List[Dict]:
     """Companies whose latest filing states a count more than `tolerance`
-    away from the one on file. Reads only."""
+    away from the one on file, the filing recent and the gap not a
+    restated consolidation. Reads only."""
+    today = today or date.today()
     out: List[Dict] = []
     for c in companies:
         if not c.shares_outstanding:
@@ -260,14 +314,9 @@ def filing_disagreements(companies, tolerance: Decimal = FILING_TOLERANCE) -> Li
         f = filing_share_count(c)
         if f is None:
             continue
-        ratio = Decimal(f['count']) / Decimal(c.shares_outstanding)
-        if 1 - tolerance < ratio < 1 + tolerance:
-            continue
-        out.append({'company_id': c.id, 'name': c.name, 'ticker': c.ticker_symbol, 'exchange': c.exchange,
-                    'ours': c.shares_outstanding, 'ours_source': c.shares_outstanding_source,
-                    'ours_as_of': c.shares_outstanding_as_of, 'filing': f['count'], 'as_of': f['as_of'],
-                    'period_label': f['period_label'], 'period_end': f['period_end'],
-                    'document_id': f['document_id'], 'how': f['how'], 'ratio': ratio})
+        verdict, ratio, why = judge(c, f, tolerance, today)
+        if verdict == 'disagrees':
+            out.append(filing_row(c, f, verdict, ratio, why))
     return out
 
 
@@ -276,6 +325,7 @@ def format_disagreement(d: Dict) -> str:
     stale = ''
     if d['as_of'] and d['ours_as_of'] and d['as_of'] < d['ours_as_of']:
         stale = f"; the filing's date is {(d['ours_as_of'] - d['as_of']).days} days before the exchange's"
+    why = f"; {d['why']}" if d.get('why') else ''
     return (f"{d['name']} ({d['exchange'].upper()}:{d['ticker']}, id {d['company_id']}): on file "
             f"{d['ours']:,} ({d['ours_source'] or 'unknown'} {d['ours_as_of'] or ''}); filing says "
-            f"{d['filing']:,} as at {when} ({d['ratio']:.2f}x, document {d['document_id']}, {d['how']}){stale}")
+            f"{d['filing']:,} as at {when} ({d['ratio']:.2f}x, document {d['document_id']}, {d['how']}){stale}{why}")

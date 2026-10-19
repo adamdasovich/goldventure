@@ -9,9 +9,9 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase, TestCase
 
-from core.models import Company, Document, DocumentChunk, FinancialDocument, FinancialDocumentSection
-from core.share_count_filings import (choose, extract_share_count, filing_disagreements, filing_share_count,
-                                      format_disagreement)
+from core.models import Company, Document, DocumentChunk, FinancialDocument, FinancialDocumentSection, StockPrice
+from core.share_count_filings import (FILING_TOLERANCE, choose, extract_share_count, filing_disagreements,
+                                      filing_share_count, format_disagreement, judge)
 from core.tasks_share_counts import format_report, _empty_report
 
 
@@ -66,6 +66,34 @@ class SentenceTests(SimpleTestCase):
     def test_shares_outstanding_before_the_number(self):
         r = one("Common shares outstanding: 147,961,825 as at August 28, 2026.")
         self.assertEqual((r['count'], r['as_of']), (147_961_825, date(2026, 8, 28)))
+
+    def test_issuances_grants_and_instruments_are_not_counts(self):
+        # Aston Bay, Nuvau, Metals Creek, Tectonic, Fury (prod 2026-10-19).
+        for text in (
+            "On July 22, 2026, the Company granted incentive stock options exercisable to acquire 3,100,000 "
+            "common shares of the Company to certain officers at an exercise price of $0.05 per share; "
+            "options outstanding.",
+            "(c) During the three month period ended March 31, 2026, the Company issued 3,622,500 common shares "
+            "at a price of $0.75 in respect of the exercise of share purchase warrants outstanding.",
+            "The common shares were issued at a price of $0.7904 per share, resulting in the issuance of "
+            "6,325,910 common shares outstanding.",
+            "- stock options to purchase an aggregate of 3,200,000 common shares expiring at various dates "
+            "between June 10, 2026 and July 2026, outstanding",
+            "Subsequent to June 30, 2026, the Company issued 1,782,110 common shares pursuant to the exercise "
+            "of warrants outstanding at an exercise price of $1.00 per share",
+            "As at March 31, 2026, there were 6,427,274 and 13,029,435 share options and warrants outstanding, "
+            "respectively, with a weighted average exercise price of $0.94 and $1.00, respectively.",
+            "(c) As at the date of the MDA the Company has 10,150,086 share purchase warrants outstanding.",
+        ):
+            self.assertEqual(extract_share_count(text), [], text[:60])
+        # The count's own sentence in the same section still reads.
+        r = one("As at April 9, 2026 the Company has 215,966,866 common shares issued and outstanding as well as:\n"
+                "- stock options to purchase an aggregate of 3,200,000 common shares expiring between June 10, "
+                "2026 and July 2026")
+        self.assertEqual((r['count'], r['as_of']), (215_966_866, date(2026, 4, 9)))
+
+    def test_a_sentence_without_outstanding_is_not_a_count(self):
+        self.assertEqual(extract_share_count("As at May 20, 2026, the Company had 7,239,241 common shares."), [])
 
     def test_small_numbers_options_and_warrants_are_not_counts(self):
         self.assertEqual(extract_share_count(
@@ -188,10 +216,35 @@ class FilingCountTests(TestCase):
         self.assertEqual((f['count'], f['as_of'], f['financial_document_id']), (102_239_241, date(2026, 10, 8), fd.id))
         self.assertEqual(f['period_label'], 'Q2 2026')
 
+    def test_old_filings_and_restated_consolidations_are_not_disagreements(self):
+        today = date(2026, 10, 19)
+        # Prospector Metals: the latest processed MD&A is years old.
+        self.add_filing(date(2021, 6, 30), "As at August 20, 2021, the Company had 134,444,203 common shares outstanding.")
+        f = filing_share_count(self.company)
+        self.assertEqual(judge(self.company, f, FILING_TOLERANCE, today)[0], 'old')
+        self.assertEqual(filing_disagreements([self.company], today=today), [])
+        # CopperEx: the filing is pre-consolidation, the history restated 10:1 after it.
+        self.company.shares_outstanding = 3_183_301
+        self.company.save()
+        self.add_filing(date(2026, 6, 30), "As at August 25, 2026, the Company had 31,833,014 common shares outstanding.")
+        f = filing_share_count(self.company)
+        self.assertEqual(f['count'], 31_833_014)
+        self.assertEqual(judge(self.company, f, FILING_TOLERANCE, today)[0], 'disagrees')
+        StockPrice.objects.create(company=self.company, date=date(2026, 9, 17), close_price=Decimal('0.55'),
+                                  volume=1000, source='Stockwatch (split-adj 10:1 to 2026-09-17)')
+        verdict, ratio, why = judge(self.company, f, FILING_TOLERANCE, today)
+        self.assertEqual(verdict, 'consolidation')
+        self.assertIn('split-adj 10:1 to 2026-09-17', why)
+        self.assertEqual(filing_disagreements([self.company], today=today), [])
+        # A filing dated after the restatement is not explained by it.
+        self.add_filing(date(2026, 9, 30), "As at October 8, 2026, the Company had 31,833,014 common shares outstanding.")
+        f = filing_share_count(self.company)
+        self.assertEqual(judge(self.company, f, FILING_TOLERANCE, today)[0], 'disagrees')
+
     def test_disagreement_is_reported_and_agreement_is_not(self):
         self.add_filing(date(2026, 6, 30),
                         "As at October 8, 2026, the Company had 102,239,241 common shares issued and outstanding.")
-        rows = filing_disagreements([self.company])
+        rows = filing_disagreements([self.company], today=date(2026, 10, 19))
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]['ours'], rows[0]['filing']), (7_239_241, 102_239_241))
         self.assertEqual(rows[0]['ratio'].quantize(Decimal('0.01')), Decimal('14.12'))
@@ -202,11 +255,11 @@ class FilingCountTests(TestCase):
         # Within tolerance: nothing.
         self.company.shares_outstanding = 100_000_000
         self.company.save()
-        self.assertEqual(filing_disagreements([self.company]), [])
+        self.assertEqual(filing_disagreements([self.company], today=date(2026, 10, 19)), [])
         # A company with no filing on file: nothing.
         other = Company.objects.create(name='Other', status='public', exchange='tsxv', ticker_symbol='OTH',
                                        shares_outstanding=1_000_000, is_active=True)
-        self.assertEqual(filing_disagreements([other]), [])
+        self.assertEqual(filing_disagreements([other], today=date(2026, 10, 19)), [])
 
     def test_unprocessed_filings_are_not_read(self):
         self.add_filing(date(2026, 6, 30), "As at October 8, 2026, the Company had 102,239,241 common shares.",
@@ -217,7 +270,7 @@ class FilingCountTests(TestCase):
         self.add_filing(date(2026, 6, 30),
                         "As at October 8, 2026, the Company had 102,239,241 common shares issued and outstanding.")
         report = _empty_report(apply=False)
-        report['filing_disagrees'] = filing_disagreements([self.company])
+        report['filing_disagrees'] = filing_disagreements([self.company], today=date(2026, 10, 19))
         text = format_report(report)
         self.assertIn('Filings disagree', text)
         self.assertIn('Strike Point Gold', text)
