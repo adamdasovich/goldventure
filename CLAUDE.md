@@ -330,7 +330,13 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
   `read_financial_covers` (pypdf, first two pages). Batch verdicts:
   `apply_financial_decisions FILE`. A wrong learned year-end:
   `fiscal_year_end_locked`. A changed year-end: `previous_fiscal_year_end_*` +
-  `fiscal_year_end_changed_after` on the hunt state (`FiscalCalendar`). Doc §9.
+  `fiscal_year_end_changed_after` on the hunt state (`FiscalCalendar`);
+  since 2026-10-19 finalize's cover read fills them itself from a
+  transition cover ("fifteen months ended", "nine months ended ... and
+  the year ended", "changed its year end from ... to ...";
+  `core/year_end_change.py`), writes a dated note on the state, reads the
+  transition period as annual, and flags the row `year_end_changed` (a
+  locked year-end is only flagged). Doc §9.
 
 ---
 

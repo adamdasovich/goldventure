@@ -563,8 +563,20 @@ annual is no conflict. Quarters inside the transition period take the new
 calendar's numbering. Recorded so far: Tudor and Heliostar (March 31 ->
 December 31 after 2025-03-31), ATEX (September 30 -> December 31 after
 2024-09-30), South Pacific (December 31 -> March 31 after 2023-12-31).
-Detecting the change from a transition cover ("fifteen months ended") is
-on the backlog; until then it is entered by hand.
+Since 2026-10-19 finalize's cover read detects the change itself
+(`core/year_end_change.py`): "fifteen months ended March 31, 2025" (13 to
+18 months: the old year-end is the date less the length), "nine months
+ended December 31, 2025 and the year ended March 31, 2025" (9 to 11 months
+named with the comparative year, which must be that many months earlier),
+or "changed its fiscal year end from September 30 to December 31" (dated
+by the period the cover states). The change is written to the hunt state
+with a dated note before the period is read, so the transition period
+reads on the new calendar as an annual (Q4) period whatever its length,
+and the row is flagged `year_end_changed` (hard; kept by every recompute)
+so a human looks at it. A locked year-end is not changed, only flagged;
+the same change already on record is left alone. No processed filing on
+file carried any of these phrasings when the detector was written, so the
+first real case should be checked against its cover.
 
 ---
 

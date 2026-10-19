@@ -44,6 +44,11 @@ FLAG_DESCRIPTIONS: Dict[str, Tuple[bool, str]] = {
     'content_audit_failed': (True, 'the content audit found no statement or MD&A headings; held at finalize '
                                    '(Document kept), only flagged by a relabel'),
     'content_kind_mismatch': (True, 'the text reads as the other filing kind than the row claims'),
+    # Set by finalize's cover read (core/year_end_change.py). Hard, and kept
+    # by every recompute: the hunt state was changed on the strength of one
+    # cover, or a locked year-end stopped it, and a human should look.
+    'year_end_changed': (True, "this filing's cover names a change of fiscal year-end; recorded on the hunt state "
+                               "(or refused by a locked year-end), review it"),
 }
 HARD_FLAGS = frozenset(f for f, (hard, _) in FLAG_DESCRIPTIONS.items() if hard)
 

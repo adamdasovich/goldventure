@@ -828,6 +828,9 @@ def _revert_document(fd, reason: str, collection=None):
 # FLAG_DESCRIPTIONS; this tuple is the list of flags a section or catalogue
 # replay must carry over, because neither can recompute them.
 CONTENT_REVIEW_FLAGS = ('content_audit_failed', 'content_kind_mismatch')
+# Set by the cover read in _learn_period_from_text; kept by every recompute
+# (core/year_end_change.py).
+COVER_FLAGS = ('year_end_changed',)
 
 
 def _needs_review(flags, reviewed=()) -> bool:
@@ -881,12 +884,35 @@ def _learn_period_from_text(fd, chunks) -> bool:
     """
     from .financial_quirks import candidate_flags, merge_flags, row_as_verdict
     from .models import FinancialHuntState
+    from .year_end_change import apply_year_end_change, detect_year_end_change
     from mcp_servers.financial_hunter import parse_period_era
 
     cover = ' '.join((c[2] or '') for c in chunks[:3])[:4000]
     state = FinancialHuntState.objects.filter(company_id=fd.company_id).first()
+    # A transition filing's cover names a change of year-end ("fifteen
+    # months ended March 31, 2025"): recorded on the hunt state first, so
+    # the period below reads on the new calendar, and the row is flagged
+    # for a look. A locked year-end is not changed, only flagged.
+    extra_flags = []
+    change = detect_year_end_change(cover) if state is not None else None
+    if change:
+        outcome = apply_year_end_change(state, fd, change)
+        if outcome in ('applied', 'locked'):
+            extra_flags = list(COVER_FLAGS)
+            logger.warning(f"[FIN-FINALIZE] {fd.company.name}: the cover of document {fd.document_id} names a "
+                           f"change of year-end to {change['month']}/{change['day']} from "
+                           f"{change['previous_month']}/{change['previous_day']} after {change['changed_after']} "
+                           f"({change['how']}: {change['phrase']!r}); {outcome}")
     p = parse_period_era(cover, state.fiscal_calendar() if state else None)
+    if change and p['period_end'] and (p['period_end'].month, p['period_end'].day) == (change['month'], change['day']):
+        # The transition period ends on the new year-end: an annual period,
+        # whatever its length ("nine months ended" reads as Q3 otherwise).
+        p['fiscal_quarter'] = 4
     if not p['period_end'] or p['inferred']:
+        if extra_flags:
+            fd.review_flags = merge_flags(list(fd.review_flags or []), extra_flags)
+            fd.needs_review = _needs_review(fd.review_flags, fd.reviewed_flags)
+            fd.save(update_fields=['review_flags', 'needs_review', 'updated_at'])
         return False
     changed = []
     if fd.period_end != p['period_end']:
@@ -903,11 +929,11 @@ def _learn_period_from_text(fd, chunks) -> bool:
     if p['fiscal_year'] and fd.fiscal_year != p['fiscal_year']:
         fd.fiscal_year = p['fiscal_year']
         changed.append('fiscal_year')
-    if changed:
+    if changed or extra_flags:
         kept = [f for f in (fd.review_flags or []) if f in ('sections_incomplete', 'mostly_unclassified',
                                                             'duplicate_period', 'year_end_conflict')
-                + CONTENT_REVIEW_FLAGS]
-        fd.review_flags = merge_flags(candidate_flags(row_as_verdict(fd)), kept)
+                + CONTENT_REVIEW_FLAGS + COVER_FLAGS]
+        fd.review_flags = merge_flags(candidate_flags(row_as_verdict(fd)), kept, extra_flags)
         fd.needs_review = _needs_review(fd.review_flags, fd.reviewed_flags)
         fd.save(update_fields=changed + ['review_flags', 'needs_review', 'updated_at'])
         logger.info(f"[FIN-FINALIZE] Document {fd.document_id}: period read from the text "

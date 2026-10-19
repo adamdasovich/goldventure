@@ -69,7 +69,7 @@ from core.financial_quirks import (
 )
 from core.models import Company, FinancialDocument, FinancialHuntState
 from core.tasks_financials import (
-    ANNUAL_CALENDAR_KINDS, AUTO_ARCHIVE_PREFIXES, CONTENT_REVIEW_FLAGS, KIND_TO_DOCUMENT_TYPE,
+    ANNUAL_CALENDAR_KINDS, AUTO_ARCHIVE_PREFIXES, CONTENT_REVIEW_FLAGS, COVER_FLAGS, KIND_TO_DOCUMENT_TYPE,
     _needs_review, archive_reason, archive_same_documents, backfill_cutoff_for, pipeline_config,
 )
 from django.db.models import Count
@@ -85,7 +85,7 @@ SECTION_FLAGS = ('sections_incomplete', 'mostly_unclassified')
 # Flags a replay cannot recompute from the link, so it keeps them: the
 # section flags, and finalize's content audit (content_kind_mismatch,
 # content_audit_failed), which a replay used to drop, clearing needs_review.
-KEPT_FLAGS = SECTION_FLAGS + CONTENT_REVIEW_FLAGS
+KEPT_FLAGS = SECTION_FLAGS + CONTENT_REVIEW_FLAGS + COVER_FLAGS
 # Fields duplicate_period_flags / year_end_conflict_flags read, loaded for the
 # company rows a run does not replay.
 FLAG_FIELDS = ('id', 'company', 'doc_kind', 'fiscal_year', 'fiscal_quarter', 'period_end',
