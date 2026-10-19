@@ -83,7 +83,7 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
         'negative_answers': turns.filter(negative=True).count(),
         'avg_duration_ms': round(agg['duration'] or 0), 'avg_rounds': round(agg['rounds'] or 0, 1),
         'avg_input_tokens': round(agg['tokens_in'] or 0), 'avg_output_tokens': round(agg['tokens_out'] or 0),
-        'rounds_histogram': dict(Counter(turns.values_list('rounds', flat=True))),
+        'rounds_histogram': dict(Counter(r for r in turns.values_list('rounds', flat=True) if r is not None)),
         'tools': [{
             'tool': name, 'calls': calls, 'empty': tool_empty[name], 'errors': tool_errors[name],
             'avg_seconds': round(sum(tool_seconds.get(name, [])) / max(len(tool_seconds.get(name, [])), 1), 2),

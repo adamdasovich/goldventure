@@ -91,12 +91,13 @@ export default function SocratesQualityAdminPage() {
 
   if (!user?.is_superuser) {
     return (
-      <p className="p-6 text-sm text-gray-500">Superuser access required.</p>
+      <p className="p-6 text-sm text-slate-400">Superuser access required.</p>
     );
   }
 
   const histogram = Object.entries(stats?.rounds_histogram ?? {})
     .map(([k, v]) => [Number(k), v] as const)
+    .filter(([k]) => Number.isFinite(k))
     .sort((a, b) => a[0] - b[0]);
   const maxRounds = Math.max(1, ...histogram.map(([, v]) => v));
 
@@ -105,7 +106,7 @@ export default function SocratesQualityAdminPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Ask Socrates quality</h1>
-          <p className="text-sm text-gray-500">
+          <p className="text-sm text-slate-400">
             Every answer stores its duration, tool rounds, tokens and whether it
             came back empty-handed. These are the Monday mail&apos;s numbers on
             demand.
@@ -113,7 +114,7 @@ export default function SocratesQualityAdminPage() {
         </div>
         <div className="flex items-center gap-2">
           <select
-            className="rounded border px-2 py-1 text-sm"
+            className="rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100 focus:border-gold-500 focus:outline-none"
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
           >
@@ -134,8 +135,8 @@ export default function SocratesQualityAdminPage() {
         </div>
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {loading && !stats && <p className="text-sm text-gray-500">Loading…</p>}
+      {error && <p className="text-sm text-red-400">{error}</p>}
+      {loading && !stats && <p className="text-sm text-slate-400">Loading…</p>}
 
       {stats && (
         <>
@@ -159,19 +160,19 @@ export default function SocratesQualityAdminPage() {
           </div>
 
           <section className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded border bg-white p-4">
+            <div className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-4">
               <h2 className="mb-2 font-semibold">Tools</h2>
-              <p className="mb-3 text-xs text-gray-500">
+              <p className="mb-3 text-xs text-slate-400">
                 Calls in the window, how many found nothing, how many errored,
                 and the average seconds a call took. A tool that is often empty
                 is being asked the wrong question or holds no data.
               </p>
               {stats.tools.length === 0 ? (
-                <p className="text-sm text-gray-500">No tool calls yet.</p>
+                <p className="text-sm text-slate-400">No tool calls yet.</p>
               ) : (
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="text-left text-xs uppercase text-gray-500">
+                    <tr className="text-left text-xs uppercase text-slate-400">
                       <th className="py-1 pr-2">Tool</th>
                       <th className="py-1 pr-2 text-right">Calls</th>
                       <th className="py-1 pr-2 text-right">Empty</th>
@@ -181,7 +182,7 @@ export default function SocratesQualityAdminPage() {
                   </thead>
                   <tbody>
                     {stats.tools.map((t) => (
-                      <tr key={t.tool} className="border-t">
+                      <tr key={t.tool} className="border-t border-slate-700/60">
                         <td className="py-1 pr-2 font-mono text-xs">
                           {t.tool}
                         </td>
@@ -189,12 +190,12 @@ export default function SocratesQualityAdminPage() {
                           {t.calls}
                         </td>
                         <td
-                          className={`py-1 pr-2 text-right tabular-nums ${t.empty ? "text-amber-700" : ""}`}
+                          className={`py-1 pr-2 text-right tabular-nums ${t.empty ? "text-amber-400" : ""}`}
                         >
                           {t.empty}
                         </td>
                         <td
-                          className={`py-1 pr-2 text-right tabular-nums ${t.errors ? "text-red-600" : ""}`}
+                          className={`py-1 pr-2 text-right tabular-nums ${t.errors ? "text-red-400" : ""}`}
                         >
                           {t.errors}
                         </td>
@@ -208,29 +209,29 @@ export default function SocratesQualityAdminPage() {
               )}
             </div>
 
-            <div className="rounded border bg-white p-4">
+            <div className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-4">
               <h2 className="mb-2 font-semibold">Tool rounds per answer</h2>
-              <p className="mb-3 text-xs text-gray-500">
+              <p className="mb-3 text-xs text-slate-400">
                 The cap is 8 with a nudge at 6. Answers at the cap were cut
                 short.
               </p>
               {histogram.length === 0 ? (
-                <p className="text-sm text-gray-500">No answers yet.</p>
+                <p className="text-sm text-slate-400">No answers yet.</p>
               ) : (
                 <ul className="space-y-1 text-sm">
                   {histogram.map(([rounds, count]) => (
                     <li key={rounds} className="flex items-center gap-2">
-                      <span className="w-16 shrink-0 tabular-nums text-gray-600">
+                      <span className="w-16 shrink-0 tabular-nums text-slate-300">
                         {rounds} round{rounds === 1 ? "" : "s"}
                       </span>
                       <span
-                        className={`h-3 rounded ${rounds >= 8 ? "bg-red-400" : rounds >= 6 ? "bg-amber-400" : "bg-slate-400"}`}
+                        className={`h-3 rounded ${rounds >= 8 ? "bg-red-400" : rounds >= 6 ? "bg-amber-400" : "bg-slate-500"}`}
                         style={{
                           width: `${Math.max(4, (100 * count) / maxRounds)}%`,
                         }}
                         aria-hidden="true"
                       />
-                      <span className="tabular-nums text-gray-600">
+                      <span className="tabular-nums text-slate-300">
                         {count}
                       </span>
                     </li>
@@ -241,9 +242,9 @@ export default function SocratesQualityAdminPage() {
                 Slowest answers
               </h3>
               {stats.slowest.length === 0 ? (
-                <p className="text-sm text-gray-500">None.</p>
+                <p className="text-sm text-slate-400">None.</p>
               ) : (
-                <ul className="space-y-1 text-xs text-gray-700">
+                <ul className="space-y-1 text-xs text-slate-300">
                   {stats.slowest.map((s) => (
                     <li key={s.id}>
                       <span className="tabular-nums">
@@ -262,22 +263,22 @@ export default function SocratesQualityAdminPage() {
             </div>
           </section>
 
-          <section className="rounded border bg-white p-4">
+          <section className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-4">
             <h2 className="mb-2 font-semibold">
               Answers that came back empty-handed ({stats.negatives.length})
             </h2>
-            <p className="mb-3 text-xs text-gray-500">
+            <p className="mb-3 text-xs text-slate-400">
               Answers that say they could not find something. Each one is either
               a data gap (the release has no body, the filing is not on file) or
               a tool asked the wrong way.
             </p>
             {stats.negatives.length === 0 ? (
-              <p className="text-sm text-gray-500">None in the window.</p>
+              <p className="text-sm text-slate-400">None in the window.</p>
             ) : (
-              <ul className="divide-y">
+              <ul className="divide-y divide-slate-700/60">
                 {stats.negatives.map((n, i) => (
                   <li key={`${n.when}-${i}`} className="py-2 text-sm">
-                    <div className="flex flex-wrap items-baseline gap-x-3 text-xs text-gray-500">
+                    <div className="flex flex-wrap items-baseline gap-x-3 text-xs text-slate-400">
                       <span>{n.when.slice(0, 16).replace("T", " ")}</span>
                       <span>{secs(n.duration_ms)}</span>
                       <span>{n.rounds ?? "?"} rounds</span>
@@ -288,24 +289,24 @@ export default function SocratesQualityAdminPage() {
                     <div className="font-medium">
                       {n.question || "(no question stored)"}
                     </div>
-                    <div className="text-gray-600">{n.answer}</div>
+                    <div className="text-slate-300">{n.answer}</div>
                   </li>
                 ))}
               </ul>
             )}
           </section>
 
-          <section className="rounded border bg-white p-4">
+          <section className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-4">
             <h2 className="mb-2 font-semibold">
               Questions asked more than once
             </h2>
             {stats.repeated_questions.length === 0 ? (
-              <p className="text-sm text-gray-500">None in the window.</p>
+              <p className="text-sm text-slate-400">None in the window.</p>
             ) : (
               <ul className="space-y-1 text-sm">
                 {stats.repeated_questions.map((r) => (
                   <li key={r.question} className="flex gap-3">
-                    <span className="w-10 shrink-0 tabular-nums text-gray-500">
+                    <span className="w-10 shrink-0 tabular-nums text-slate-400">
                       {r.times}×
                     </span>
                     <span>{r.question}</span>
@@ -315,17 +316,17 @@ export default function SocratesQualityAdminPage() {
             )}
           </section>
 
-          <section className="rounded border bg-white p-4">
+          <section className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-4">
             <button
               type="button"
-              className="text-sm text-blue-700 hover:underline"
+              className="text-sm text-gold-400 hover:underline"
               onClick={() => setShowText((v) => !v)}
             >
               {showText ? "Hide" : "Show"} the report as the Monday mail renders
               it
             </button>
             {showText && (
-              <pre className="mt-3 overflow-x-auto whitespace-pre-wrap text-xs text-gray-700">
+              <pre className="mt-3 overflow-x-auto whitespace-pre-wrap text-xs text-slate-300">
                 {stats.text}
               </pre>
             )}
@@ -338,8 +339,8 @@ export default function SocratesQualityAdminPage() {
 
 function Tile({ label, value }: { label: string; value: number | string }) {
   return (
-    <div className="rounded border bg-white p-3">
-      <div className="text-xs uppercase tracking-wide text-gray-500">
+    <div className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-3">
+      <div className="text-xs uppercase tracking-wide text-slate-400">
         {label}
       </div>
       <div className="text-xl font-semibold">{value}</div>

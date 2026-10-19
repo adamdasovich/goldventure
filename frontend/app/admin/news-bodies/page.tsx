@@ -135,7 +135,7 @@ export default function NewsBodiesAdminPage() {
 
   if (!user?.is_superuser) {
     return (
-      <p className="p-6 text-sm text-gray-500">Superuser access required.</p>
+      <p className="p-6 text-sm text-slate-400">Superuser access required.</p>
     );
   }
 
@@ -148,7 +148,7 @@ export default function NewsBodiesAdminPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Release bodies</h1>
-          <p className="text-sm text-gray-500">
+          <p className="text-sm text-slate-400">
             Releases are stored with a title and a link; the body is fetched the
             moment the row exists, with a browser for pages a plain request
             cannot read. This board shows what is still missing and why.
@@ -156,7 +156,7 @@ export default function NewsBodiesAdminPage() {
         </div>
         <div className="flex items-center gap-2">
           <select
-            className="rounded border px-2 py-1 text-sm"
+            className="rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100 focus:border-gold-500 focus:outline-none"
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
           >
@@ -184,8 +184,8 @@ export default function NewsBodiesAdminPage() {
         </div>
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {notice && <p className="text-sm text-amber-700">{notice}</p>}
+      {error && <p className="text-sm text-red-400">{error}</p>}
+      {notice && <p className="text-sm text-amber-400">{notice}</p>}
 
       {board && (
         <>
@@ -204,12 +204,12 @@ export default function NewsBodiesAdminPage() {
 
           <section className="grid gap-6 md:grid-cols-2">
             <div>
-              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
+              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">
                 Coverage by age
               </h2>
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-left text-gray-500">
+                  <tr className="text-left text-slate-400">
                     <th className="py-1">Age</th>
                     <th>Releases</th>
                     <th>Text</th>
@@ -219,7 +219,7 @@ export default function NewsBodiesAdminPage() {
                 </thead>
                 <tbody>
                   {board.coverage.map((c) => (
-                    <tr key={c.bucket} className="border-t">
+                    <tr key={c.bucket} className="border-t border-slate-700/60">
                       <td className="py-1">{c.bucket}</td>
                       <td>{c.releases}</td>
                       <td>{pct(c.with_text, c.releases)}</td>
@@ -231,13 +231,13 @@ export default function NewsBodiesAdminPage() {
               </table>
             </div>
             <div>
-              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
+              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">
                 Outcomes in the window
               </h2>
               <table className="w-full text-sm">
                 <tbody>
                   {board.by_status.map((s) => (
-                    <tr key={s.status} className="border-t">
+                    <tr key={s.status} className="border-t border-slate-700/60">
                       <td className="py-1">{s.label || s.status}</td>
                       <td className="text-right">{s.count}</td>
                     </tr>
@@ -248,21 +248,21 @@ export default function NewsBodiesAdminPage() {
           </section>
 
           <section>
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">
               Companies with text-less releases
               {companyFilter && (
                 <button
-                  className="ml-3 text-xs font-normal text-blue-600"
+                  className="ml-3 text-xs font-normal text-gold-400"
                   onClick={() => setCompanyFilter(null)}
                 >
                   clear filter
                 </button>
               )}
             </h2>
-            <div className="max-h-80 overflow-auto rounded border">
+            <div className="max-h-80 overflow-auto rounded-lg border border-slate-700/60">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-white">
-                  <tr className="text-left text-gray-500">
+                <thead className="sticky top-0 bg-slate-800">
+                  <tr className="text-left text-slate-400">
                     <th className="px-2 py-1">Company</th>
                     <th>Missing</th>
                     <th>Final</th>
@@ -274,7 +274,7 @@ export default function NewsBodiesAdminPage() {
                   {board.companies.map((c) => (
                     <tr
                       key={c.company_id}
-                      className="border-t hover:bg-gray-50"
+                      className="border-t border-slate-700/60 hover:bg-slate-700/40"
                     >
                       <td className="px-2 py-1">
                         <button
@@ -316,13 +316,13 @@ export default function NewsBodiesAdminPage() {
           </section>
 
           <section>
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">
               Releases without text ({releases.length})
             </h2>
-            <div className="max-h-[32rem] overflow-auto rounded border">
+            <div className="max-h-[32rem] overflow-auto rounded-lg border border-slate-700/60">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-white">
-                  <tr className="text-left text-gray-500">
+                <thead className="sticky top-0 bg-slate-800">
+                  <tr className="text-left text-slate-400">
                     <th className="px-2 py-1">Date</th>
                     <th>Company</th>
                     <th>Title</th>
@@ -333,7 +333,7 @@ export default function NewsBodiesAdminPage() {
                 </thead>
                 <tbody>
                   {releases.map((r) => (
-                    <tr key={r.id} className="border-t hover:bg-gray-50">
+                    <tr key={r.id} className="border-t border-slate-700/60 hover:bg-slate-700/40">
                       <td className="whitespace-nowrap px-2 py-1">{r.date}</td>
                       <td className="whitespace-nowrap">{r.company}</td>
                       <td>
@@ -381,11 +381,11 @@ export default function NewsBodiesAdminPage() {
           </section>
 
           {pasteFor && (
-            <section className="rounded border bg-white p-4">
-              <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-gray-500">
+            <section className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-4">
+              <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-400">
                 Paste the body of a release
               </h2>
-              <p className="mb-3 text-sm text-gray-600">
+              <p className="mb-3 text-sm text-slate-300">
                 {pasteFor.company} · {pasteFor.date} ·{" "}
                 <span className="font-medium">{pasteFor.title}</span>
                 <br />
@@ -394,13 +394,13 @@ export default function NewsBodiesAdminPage() {
                 embedded like a fetched body. Correct the URL if the stored one
                 is wrong.
               </p>
-              <label className="mb-2 block text-xs text-gray-500">
+              <label className="mb-2 block text-xs text-slate-400">
                 URL
                 <input
                   type="url"
                   value={pasteUrl}
                   onChange={(e) => setPasteUrl(e.target.value)}
-                  className="mt-1 w-full rounded border px-2 py-1 text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100 focus:border-gold-500 focus:outline-none"
                 />
               </label>
               <textarea
@@ -408,7 +408,7 @@ export default function NewsBodiesAdminPage() {
                 onChange={(e) => setPasteText(e.target.value)}
                 rows={12}
                 placeholder="The release text, at least 200 characters"
-                className="w-full rounded border px-2 py-1 font-mono text-xs"
+                className="w-full rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100 focus:border-gold-500 focus:outline-none"
               />
               <div className="mt-2 flex items-center gap-2">
                 <Button
@@ -435,7 +435,7 @@ export default function NewsBodiesAdminPage() {
                 >
                   Cancel
                 </Button>
-                <span className="text-xs text-gray-500">
+                <span className="text-xs text-slate-400">
                   {pasteText.trim().length.toLocaleString("en-US")} characters
                 </span>
               </div>
@@ -449,8 +449,8 @@ export default function NewsBodiesAdminPage() {
 
 function Tile({ label, value }: { label: string; value: number | string }) {
   return (
-    <div className="rounded border bg-white p-3">
-      <div className="text-xs uppercase tracking-wide text-gray-500">
+    <div className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-3">
+      <div className="text-xs uppercase tracking-wide text-slate-400">
         {label}
       </div>
       <div className="text-xl font-semibold">{value}</div>
