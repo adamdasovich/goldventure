@@ -51,7 +51,7 @@ interface FeaturedProperty {
   is_manual_selection: boolean;
 }
 
-interface HeroData {
+export interface HeroData {
   upcoming_events: UpcomingEvent[];
   active_financings: ActiveFinancing[];
   total_open_financings?: number;
@@ -61,19 +61,28 @@ interface HeroData {
 interface HeroCardsProps {
   onLoginClick: () => void;
   onRegisterClick: () => void;
+  /** The hero data the page fetched on the server. With it the section
+   *  is in the first HTML and never inserts itself later; without it
+   *  (the server fetch failed) the component fetches on the client. */
+  initialData?: HeroData;
 }
 
 type LiveTab = "Events" | "Financings" | "Property";
 
-export function HeroCards({ onLoginClick }: HeroCardsProps) {
+export function HeroCards({ onLoginClick, initialData }: HeroCardsProps) {
   const { user } = useAuth();
-  const [data, setData] = useState<HeroData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<HeroData | null>(initialData ?? null);
+  const [loading, setLoading] = useState(initialData === undefined);
+  // Event times are shown in the visitor's zone and the countdown reads
+  // the clock, so they are rendered after mount: the server's values
+  // (UTC, a different minute) would not match and would fail hydration.
+  const [mounted, setMounted] = useState(false);
   const [tab, setTab] = useState<LiveTab | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchHeroData();
+    setMounted(true);
+    if (initialData === undefined) fetchHeroData();
   }, []);
 
   const fetchHeroData = async () => {
@@ -262,9 +271,13 @@ export function HeroCards({ onLoginClick }: HeroCardsProps) {
                             {event.title}
                           </span>
                           <span className="mt-1 block text-sm text-slate-400">
-                            {event.company_name} &middot;{" "}
-                            {formatDate(event.scheduled_start)}{" "}
-                            {formatTime(event.scheduled_start)}
+                            {event.company_name}
+                            {mounted && (
+                              <>
+                                {" "}&middot; {formatDate(event.scheduled_start)}{" "}
+                                {formatTime(event.scheduled_start)}
+                              </>
+                            )}
                           </span>
                         </span>
                         {event.status === "live" ? (
@@ -273,7 +286,7 @@ export function HeroCards({ onLoginClick }: HeroCardsProps) {
                           </span>
                         ) : (
                           <span className="shrink-0 font-mono text-xs tabular-nums text-gold-400">
-                            {getTimeUntil(event.scheduled_start)}
+                            {mounted ? getTimeUntil(event.scheduled_start) : ""}
                           </span>
                         )}
                       </Link>

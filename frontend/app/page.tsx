@@ -1,6 +1,7 @@
 import HomeClient from "./HomeClient";
 import { isCard, type CoreShackCard } from "@/lib/coreShack";
 import { fetchPlatformStats } from "@/lib/platformStats";
+import type { HeroData } from "@/components/HeroCards";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -67,6 +68,23 @@ async function fetchCoreShack(): Promise<CoreShackCard | null> {
   }
 }
 
+/* The Live Now section (events, open financings, the featured property).
+   Fetched here so the section is in the first HTML instead of inserting
+   ~800px once a client fetch returned, which every visitor saw as a
+   jump. Two-minute ISR matches the endpoint's own cache; undefined on a
+   failure, and HeroCards then fetches on the client as before. */
+async function fetchHeroData(): Promise<HeroData | undefined> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/hero-section/`, {
+      next: { revalidate: 120 },
+    });
+    if (!res.ok) return undefined;
+    return (await res.json()) as HeroData;
+  } catch {
+    return undefined;
+  }
+}
+
 export default async function Home() {
   let initialArticles: any[] = [];
   let initialArticlesTotal = 0;
@@ -75,6 +93,7 @@ export default async function Home() {
   // The Core Shack: today's paid featured company, or nothing. Ten-minute
   // ISR matches the backend cache; the card itself is the platform's data.
   const coreShack = await fetchCoreShack();
+  const hero = await fetchHeroData();
 
   try {
     const res = await fetch(
@@ -101,6 +120,7 @@ export default async function Home() {
       <HomeClient
         initialArticles={initialArticles}
         coreShack={coreShack}
+        hero={hero}
         initialArticlesTotal={initialArticlesTotal}
         stats={stats}
       />

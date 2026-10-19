@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
@@ -9,7 +9,7 @@ import type { CoreShackCard as CoreShackCardData } from "@/lib/coreShack";
 import NewsArticles from "@/components/NewsArticles";
 import LogoMono from "@/components/LogoMono";
 import SiteHeader, { PRIMARY_NAV, TOOLS_MENU } from "@/components/SiteHeader";
-import HeroCards from "@/components/HeroCards";
+import HeroCards, { type HeroData } from "@/components/HeroCards";
 import SectionHeading from "@/components/SectionHeading";
 import { FreeAccountCTA } from "@/components/FreeAccountCTA";
 import { LoginModal, RegisterModal } from "@/components/auth";
@@ -26,6 +26,9 @@ interface HomeClientProps {
   stats?: PlatformStats;
   /** Today's Core Shack feature (server-fetched), null when the shack is empty. */
   coreShack?: CoreShackCardData | null;
+  /** The Live Now section's data (server-fetched); HeroCards fetches it
+   *  itself when absent. */
+  hero?: HeroData;
 }
 
 export default function HomeClient({
@@ -33,50 +36,11 @@ export default function HomeClient({
   initialArticlesTotal,
   stats,
   coreShack,
+  hero,
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
-  /* Arriving with a section hash from another page (the Live Now and Media
-     nav items, the platform map, /news): the browser scrolls to the section
-     on commit, then HeroCards finishes its fetch and inserts ~800px, leaving
-     the visitor mid-page; and #happening-now IS HeroCards, which does not
-     exist until that fetch returns. Re-align on each growth until the
-     visitor scrolls themselves or the page has had 5 s to settle. */
-  useEffect(() => {
-    const id = window.location.hash.slice(1);
-    if (!id) return;
-    // Where the last re-alignment left the page. A scroll that moves away
-    // from it is the visitor's (a scrollbar drag, a window resize) and
-    // ends the re-alignment; wheel, touch and keys end it before they
-    // move anything.
-    let placed: number | null = null;
-    const observer = new ResizeObserver(() => {
-      const target = document.getElementById(id);
-      if (!target) return;
-      target.scrollIntoView({ block: "start" });
-      placed = window.scrollY;
-    });
-    const onScroll = () => {
-      if (placed !== null && Math.abs(window.scrollY - placed) > 2) stop();
-    };
-    const stop = () => {
-      observer.disconnect();
-      window.clearTimeout(timer);
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("wheel", stop);
-      window.removeEventListener("touchstart", stop);
-      window.removeEventListener("keydown", stop);
-    };
-    const timer = window.setTimeout(stop, 5000);
-    observer.observe(document.body);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("wheel", stop, { passive: true });
-    window.addEventListener("touchstart", stop, { passive: true });
-    window.addEventListener("keydown", stop);
-    return stop;
-  }, []);
-
   /* "Live Now" and "Media" are this page's own sections, so the nav items
      scroll to them rather than routing. The hash href is the no-JS fallback,
      and what a click falls back to while the section has not rendered yet. */
@@ -245,6 +209,7 @@ export default function HomeClient({
 
       {/* ════════ Live Platform Data (events / financings / property) ════════ */}
       <HeroCards
+        initialData={hero}
         onLoginClick={() => setShowLogin(true)}
         onRegisterClick={() => setShowRegister(true)}
       />
