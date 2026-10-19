@@ -236,8 +236,8 @@ def admin_count_holds(company, today) -> bool:
 
 def _empty_report(apply: bool) -> Dict:
     return {'checked': 0, 'unchanged': 0, 'updated': 0, 'filled': 0, 'flagged': 0, 'held': 0,
-            'mismatch': [], 'no_data': [], 'errors': [], 'changes': [], 'applied': apply,
-            'stopped': '', 'locked': False}
+            'mismatch': [], 'no_data': [], 'errors': [], 'changes': [], 'filing_disagrees': [],
+            'applied': apply, 'stopped': '', 'locked': False}
 
 
 def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = False,
@@ -258,6 +258,12 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
         return report
     try:
         _walk(report, company_ids, apply, delay, session or requests.Session(), log)
+        # The issuer's own filing against the count now on file (the
+        # exchange's, after the writes above): reads only, reported.
+        from .share_count_filings import filing_disagreements
+        report['filing_disagrees'] = filing_disagreements(listed_companies(company_ids))
+        for d in report['filing_disagrees']:
+            log(f"  {d['ticker']:6} filing says {d['filing']:,} vs {d['ours']:,} on file ({d['ratio']:.2f}x)")
     except SoftTimeLimitExceeded:
         report['stopped'] = f"time limit reached after {report['checked']} companies"
         log(report['stopped'])
@@ -370,6 +376,13 @@ def format_report(report: Dict) -> str:
         for c in plain:
             old = f"{c['old']:,}" if c['old'] else "none"
             lines.append(f"  {c['ticker']:6} {old} -> {c['new']:,} {c['note']}")
+    filings = report.get('filing_disagrees') or []
+    if filings:
+        from .share_count_filings import format_disagreement
+        lines.append("\nFilings disagree with the count on file (the issuer's own MD&A; the exchange may lag it, "
+                     "or the count moved since the filing):")
+        for d in filings:
+            lines.append("  " + format_disagreement(d))
     if report['no_data']:
         lines.append("\nNo count from any source: " + ", ".join(report['no_data']))
     if report['errors']:
@@ -388,11 +401,12 @@ def refresh_share_counts_task(self, company_ids=None, dry_run=False):
     text = format_report(report)
     logger.info(text)
     emailed = False
-    noteworthy = report['changes'] or report['mismatch'] or report['errors'] or report['stopped']
+    noteworthy = (report['changes'] or report['mismatch'] or report['errors'] or report['stopped']
+                  or report['filing_disagrees'])
     if not dry_run and not report['locked'] and noteworthy:
         emailed = _email_admin(
             f"Share counts: {report['updated'] + report['filled']} updated, {report['flagged']} flagged, "
-            f"{len(report['mismatch'])} mismatches", text)
+            f"{len(report['mismatch'])} mismatches, {len(report['filing_disagrees'])} filings disagree", text)
     return {'checked': report['checked'], 'updated': report['updated'], 'filled': report['filled'],
             'flagged': report['flagged'], 'held': report['held'], 'mismatch': len(report['mismatch']),
             'no_data': len(report['no_data']), 'errors': len(report['errors']), 'emailed': emailed,
