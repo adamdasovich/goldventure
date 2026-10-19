@@ -144,10 +144,6 @@ class ToolRegistry:
             "Get complete financing history for a company",
             ["financing", "history", "capital", "raised", "company"])
 
-        self._register_metadata("financial_list_investors", ToolCategory.FINANCIAL,
-            "List institutional and major investors",
-            ["investors", "institutional", "ownership", "shareholders"])
-
         self._register_metadata("financial_compare_market_caps", ToolCategory.FINANCIAL,
             "Compare market caps and valuations across companies",
             ["compare", "market cap", "valuation", "ranking"])

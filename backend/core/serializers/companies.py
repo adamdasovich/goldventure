@@ -8,7 +8,7 @@ from rest_framework import serializers
 from ..models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
     Financing, FinancingStructure, FinancingAmendment,
-    Investor, MarketData, NewsRelease, Document,
+    MarketData, NewsRelease, Document,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Financial Hub models
     EducationalModule, ModuleCompletion, AccreditedInvestorQualification,
@@ -423,24 +423,6 @@ class FinancingRowSerializer(FinancingSerializer):
 
 
 
-
-
-class InvestorSerializer(serializers.ModelSerializer):
-    """Serializer for Investor model"""
-
-    class Meta:
-        model = Investor
-        fields = [
-            'id', 'investor_type',
-            'first_name', 'last_name', 'company_name',
-            'email', 'phone', 'linkedin_url',
-            'city', 'country',
-            'focus_regions', 'focus_commodities', 'preferred_project_stages',
-            'typical_check_size_min_usd', 'typical_check_size_max_usd',
-            'relationship_strength', 'notes', 'tags',
-            'user', 'created_at', 'updated_at',
-        ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
 
 
 

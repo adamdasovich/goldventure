@@ -17,7 +17,6 @@ from .companies import (  # noqa: F401
     FinancingStructureSerializer,
     FinancingAmendmentSerializer,
     FinancingRowSerializer,
-    InvestorSerializer,
     MarketDataSerializer,
     NewsReleaseSerializer,
     DocumentSerializer,

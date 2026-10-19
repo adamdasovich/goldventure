@@ -20,7 +20,7 @@ from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
 from ..models import (
     Company, Project, ResourceEstimate, EconomicStudy,
-    Financing, Investor, MarketData, NewsRelease, Document,
+    Financing, MarketData, NewsRelease, Document,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
@@ -49,7 +49,7 @@ from ..serializers import (
     CompanySerializer, CompanyDetailSerializer,
     ProjectSerializer, ProjectDetailSerializer,
     ResourceEstimateSerializer, EconomicStudySerializer,
-    FinancingSerializer, InvestorSerializer,
+    FinancingSerializer,
     MarketDataSerializer, NewsReleaseSerializer, DocumentSerializer,
     SpeakerEventListSerializer, SpeakerEventDetailSerializer,
     SpeakerEventCreateSerializer, EventQuestionSerializer, EventReactionSerializer,
@@ -131,7 +131,7 @@ def register_user(request):
     valid_user_types = ['investor', 'mining_company', 'prospector', 'student']
     if not user_type:
         return Response(
-            {'error': 'User type is required. Please select: Investor, Mining Company, Prospector, or Student'},
+            {'error': 'User type is required. Please select: Mining Company, Prospector, or Student'},
             status=status.HTTP_400_BAD_REQUEST
         )
     if user_type not in valid_user_types:

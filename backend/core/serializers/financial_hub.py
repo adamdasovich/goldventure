@@ -8,7 +8,7 @@ from .users import UserSerializer
 from .companies import CompanySerializer, FinancingSerializer
 from ..models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
-    Financing, Investor, MarketData, NewsRelease, Document,
+    Financing, MarketData, NewsRelease, Document,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Financial Hub models
     EducationalModule, ModuleCompletion, AccreditedInvestorQualification,

@@ -16,8 +16,6 @@ from .mining import (  # noqa: F401
     Financing,
     FinancingStructure,
     FinancingAmendment,
-    Investor,
-    InvestorPosition,
 )
 from .market import (  # noqa: F401
     MarketData,
@@ -68,7 +66,6 @@ from .insiders import (  # noqa: F401
 )
 from .management import ManagementScrapeState  # noqa: F401
 from .community import (  # noqa: F401
-    InvestorCommunication,
     CompanyMetrics,
     Watchlist,
     Alert,

@@ -8,7 +8,7 @@ from rest_framework import viewsets, status, permissions
 
 from ..models import (
     Company, Project, ResourceEstimate, EconomicStudy,
-    Financing, Investor, MarketData, NewsRelease, Document,
+    Financing, MarketData, NewsRelease, Document,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
@@ -37,7 +37,7 @@ from ..serializers import (
     CompanySerializer, CompanyDetailSerializer,
     ProjectSerializer, ProjectDetailSerializer,
     ResourceEstimateSerializer, EconomicStudySerializer,
-    FinancingSerializer, FinancingAmendmentSerializer, InvestorSerializer,
+    FinancingSerializer, FinancingAmendmentSerializer,
     MarketDataSerializer, NewsReleaseSerializer, DocumentSerializer,
     SpeakerEventListSerializer, SpeakerEventDetailSerializer,
     SpeakerEventCreateSerializer, EventQuestionSerializer, EventReactionSerializer,

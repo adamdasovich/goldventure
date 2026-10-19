@@ -461,7 +461,7 @@ from django.contrib.auth import authenticate
 
 from ..models import (
     Company, Project, ResourceEstimate, EconomicStudy,
-    Financing, Investor, MarketData, NewsRelease, Document,
+    Financing, MarketData, NewsRelease, Document,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
@@ -487,7 +487,7 @@ from ..serializers import (
     CompanySerializer, CompanyDetailSerializer,
     ProjectSerializer, ProjectDetailSerializer,
     ResourceEstimateSerializer, EconomicStudySerializer,
-    FinancingSerializer, InvestorSerializer,
+    FinancingSerializer,
     MarketDataSerializer, NewsReleaseSerializer, DocumentSerializer,
     SpeakerEventListSerializer, SpeakerEventDetailSerializer,
     SpeakerEventCreateSerializer, EventQuestionSerializer, EventReactionSerializer,

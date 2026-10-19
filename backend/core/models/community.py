@@ -2,43 +2,8 @@ from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
 from .users import User, Company
-from .mining import Investor
 
 
-
-
-class InvestorCommunication(models.Model):
-    """Track communications with investors"""
-    COMMUNICATION_TYPES = [
-        ('email', 'Email'),
-        ('phone', 'Phone Call'),
-        ('meeting', 'In-Person Meeting'),
-        ('video_call', 'Video Call'),
-        ('conference', 'Conference Meeting'),
-        ('site_visit', 'Site Visit'),
-    ]
-
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='investor_comms')
-    investor = models.ForeignKey(Investor, on_delete=models.CASCADE, related_name='communications')
-    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, help_text="Company user who logged this")
-
-    communication_type = models.CharField(max_length=20, choices=COMMUNICATION_TYPES)
-    communication_date = models.DateTimeField()
-
-    subject = models.CharField(max_length=300, blank=True)
-    notes = models.TextField(blank=True)
-
-    # Follow-up
-    requires_followup = models.BooleanField(default=False)
-    followup_date = models.DateField(null=True, blank=True)
-    followup_completed = models.BooleanField(default=False)
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'investor_communications'
-        ordering = ['-communication_date']
 
 
 # ============================================================================

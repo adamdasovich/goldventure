@@ -10,8 +10,8 @@ from .security_utils import is_safe_document_url
 from .models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
     Financing, FinancingStructure, FinancingAmendment,
-    Investor, InvestorPosition, MarketData, CommodityPrice,
-    NewsRelease, Document, InvestorCommunication, CompanyMetrics,
+    MarketData, CommodityPrice,
+    NewsRelease, Document, CompanyMetrics,
     Watchlist, Alert, DocumentProcessingJob,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Financial Hub models
@@ -116,21 +116,6 @@ class FinancingAdmin(admin.ModelAdmin):
         form.instance.sync_legacy_columns(save=True)
 
 
-@admin.register(Investor)
-class InvestorAdmin(admin.ModelAdmin):
-    list_display = ['__str__', 'investor_type', 'city', 'country', 'relationship_strength']
-    list_filter = ['investor_type', 'country']
-    search_fields = ['first_name', 'last_name', 'company_name', 'email']
-
-
-@admin.register(InvestorPosition)
-class InvestorPositionAdmin(admin.ModelAdmin):
-    list_display = ['investor', 'company', 'shares_held', 'percentage_ownership', 'position_date']
-    list_select_related = ['investor', 'company']
-    list_filter = ['is_insider']
-    search_fields = ['investor__company_name', 'company__name']
-
-
 @admin.register(MarketData)
 class MarketDataAdmin(admin.ModelAdmin):
     list_display = ['company', 'date', 'close_price', 'volume']
@@ -175,14 +160,6 @@ class DocumentAdmin(admin.ModelAdmin):
     list_select_related = ['company']
     list_filter = ['document_type', 'is_public']
     search_fields = ['title', 'company__name']
-
-
-@admin.register(InvestorCommunication)
-class InvestorCommunicationAdmin(admin.ModelAdmin):
-    list_display = ['investor', 'company', 'communication_type', 'communication_date', 'requires_followup']
-    list_select_related = ['investor', 'company']
-    list_filter = ['communication_type', 'requires_followup', 'followup_completed']
-    search_fields = ['investor__company_name', 'company__name', 'subject']
 
 
 @admin.register(CompanyMetrics)

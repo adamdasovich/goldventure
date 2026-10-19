@@ -8,7 +8,7 @@ from typing import Dict, List, Any
 from .base import BaseMCPServer
 from django.db.models import Sum, Avg, Max, Min, Q, F, Count
 from django.db.models.functions import TruncDate
-from core.models import Company, Financing, Investor, MarketData, StockPrice
+from core.models import Company, Financing, MarketData, StockPrice
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -100,30 +100,6 @@ class FinancialDataServer(BaseMCPServer):
                 "required": ["company_name"]
             },
             handler=self._get_company_financings
-        )
-
-        # Tool 4: List investors
-        self.register_tool(
-            name="financial_list_investors",
-            description=(
-                "List institutional and major investors in junior mining companies. "
-                "Can filter by investor type or minimum investment."
-            ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "investor_type": {
-                        "type": "string",
-                        "description": "Filter by type: institutional, retail, strategic, insider"
-                    },
-                    "min_ownership": {
-                        "type": "number",
-                        "description": "Minimum ownership percentage"
-                    }
-                },
-                "required": []
-            },
-            handler=self._list_investors
         )
 
         # Tool 5: Market analytics - compare companies
@@ -413,37 +389,6 @@ class FinancialDataServer(BaseMCPServer):
                         "status": f.status,
                     }
                     for f in financings
-                ]
-            }
-
-        except Exception as e:
-            logger.error(f"Financial data error: {str(e)}")
-            return {"error": "Failed to retrieve financial data. Please try again."}
-
-    def _list_investors(self, investor_type: str = None, min_ownership: float = None) -> Dict:
-        """List investors with optional filters"""
-        try:
-            queryset = Investor.objects.all()
-
-            if investor_type:
-                queryset = queryset.filter(investor_type=investor_type)
-
-            if min_ownership:
-                queryset = queryset.filter(ownership_percent__gte=min_ownership)
-
-            investors = queryset.order_by('-ownership_percent')
-
-            return {
-                "total_count": investors.count(),
-                "investors": [
-                    {
-                        "name": inv.name,
-                        "type": inv.investor_type,
-                        "ownership_percent": float(inv.ownership_percent) if inv.ownership_percent else None,
-                        "shares_held": inv.shares_held,
-                        "contact": inv.contact_email if inv.contact_email else None
-                    }
-                    for inv in investors[:50]  # Limit to 50
                 ]
             }
 

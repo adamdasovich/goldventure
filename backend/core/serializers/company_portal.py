@@ -6,7 +6,7 @@ Convert Django models to/from JSON
 from rest_framework import serializers
 from ..models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
-    Financing, Investor, MarketData, NewsRelease, Document,
+    Financing, MarketData, NewsRelease, Document,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Financial Hub models
     EducationalModule, ModuleCompletion, AccreditedInvestorQualification,
