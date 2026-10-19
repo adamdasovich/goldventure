@@ -223,6 +223,10 @@ class FilingCountTests(TestCase):
         f = filing_share_count(self.company)
         self.assertEqual(judge(self.company, f, FILING_TOLERANCE, today)[0], 'old')
         self.assertEqual(filing_disagreements([self.company], today=today), [])
+        # A row with no period end is aged by its fiscal year.
+        FinancialDocument.objects.filter(company=self.company).update(period_end=None, fiscal_year=2024)
+        f = filing_share_count(self.company)
+        self.assertEqual(judge(self.company, f, FILING_TOLERANCE, today)[0], 'old')
         # CopperEx: the filing is pre-consolidation, the history restated 10:1 after it.
         self.company.shares_outstanding = 3_183_301
         self.company.save()
@@ -252,6 +256,7 @@ class FilingCountTests(TestCase):
         self.assertIn('102,239,241 as at 2026-10-08', line)
         self.assertIn('14.12x', line)
         self.assertIn("9 days before the exchange's", line)
+        self.assertIn('may lag the filing', line)
         # Within tolerance: nothing.
         self.company.shares_outstanding = 100_000_000
         self.company.save()

@@ -247,11 +247,13 @@ def choose(candidates: Iterable[Dict], period_end: Optional[date]) -> Optional[D
 
 def filing_share_count(company) -> Optional[Dict]:
     """The latest processed filing's stated count for a company, or None."""
+    from django.db.models import F
     from .models import DocumentChunk, FinancialDocument, FinancialDocumentSection
+    # nulls_last: a row with no period end would sort first on Postgres.
     fd = (FinancialDocument.objects
           .filter(company=company, status='processed', document__isnull=False,
                   sections__section_type='mda_share_data')
-          .order_by('-period_end', '-id').first())
+          .order_by(F('period_end').desc(nulls_last=True), '-id').first())
     if fd is None:
         return None
     candidates: List[Dict] = []
@@ -266,7 +268,8 @@ def filing_share_count(company) -> Optional[Dict]:
         return None
     return {'count': best['count'], 'as_of': best['as_of'], 'how': best['how'],
             'document_id': fd.document_id, 'financial_document_id': fd.id,
-            'doc_kind': fd.doc_kind, 'period_end': fd.period_end, 'period_label': fd.period_label}
+            'doc_kind': fd.doc_kind, 'period_end': fd.period_end, 'fiscal_year': fd.fiscal_year,
+            'period_label': fd.period_label}
 
 
 def judge(company, f: Dict, tolerance: Decimal, today: date) -> Tuple[str, Optional[Decimal], str]:
@@ -282,7 +285,9 @@ def judge(company, f: Dict, tolerance: Decimal, today: date) -> Tuple[str, Optio
     ratio = Decimal(f['count']) / Decimal(company.shares_outstanding)
     if 1 - tolerance < ratio < 1 + tolerance:
         return 'ok', ratio, ''
-    effective = f['as_of'] or f['period_end']
+    # A row with no period end (Faraday's Q2 2024 MD&A) is dated by its
+    # fiscal year's end at the latest.
+    effective = f['as_of'] or f['period_end'] or (date(f['fiscal_year'], 12, 31) if f.get('fiscal_year') else None)
     if effective and (today - effective).days > MAX_FILING_AGE_DAYS:
         return 'old', ratio, f"the filing is {(today - effective).days} days old"
     from .index_calc import split_markers
@@ -326,6 +331,9 @@ def format_disagreement(d: Dict) -> str:
     if d['as_of'] and d['ours_as_of'] and d['as_of'] < d['ours_as_of']:
         stale = f"; the filing's date is {(d['ours_as_of'] - d['as_of']).days} days before the exchange's"
     why = f"; {d['why']}" if d.get('why') else ''
+    if d.get('verdict') == 'disagrees':
+        why += ("; the exchange is below the filing: it may lag the filing" if d['ratio'] > 1 else
+                "; the exchange is above the filing: shares issued since, or the wrong issuer's count")
     return (f"{d['name']} ({d['exchange'].upper()}:{d['ticker']}, id {d['company_id']}): on file "
             f"{d['ours']:,} ({d['ours_source'] or 'unknown'} {d['ours_as_of'] or ''}); filing says "
             f"{d['filing']:,} as at {when} ({d['ratio']:.2f}x, document {d['document_id']}, {d['how']}){stale}{why}")
