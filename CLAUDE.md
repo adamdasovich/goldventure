@@ -395,8 +395,8 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   Mar/Jun/Sep/Dec (`propose_reconstitution_task`), applied after the third
   Friday's close (`apply_reconstitution_task`); nothing is added between.
 - Commands: `index_backfill [--reset]`, `index_calculate [--date]
-  [--force] [--status]`, `index_reconstitute [--reference-date]
-  [--effective-date] [--apply]` (dry run by default), `index_verify`
+[--force] [--status]`, `index_reconstitute [--reference-date]
+[--effective-date] [--apply]` (dry run by default), `index_verify`
   (recompute, never writes).
 - A company onboarded without its ticker has no feed history, and the
   entry rule wants 60 closes: `backfill_price_history` (dry run by
@@ -431,11 +431,19 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   `manage.py refresh_share_counts [--company ID] [--apply]` is the dry
   run. Why not Yahoo alone: on 2026-10-14 it had Strikepoint at 102M
   against the exchange's 7.2M. The index still snapshots counts at each
-  review and flags a 2x move until the admin page accepts it.
+  review and flags a 2x move until the admin page accepts it. After the
+  walk, `core/share_count_filings.py` reads the count the company's own
+  latest processed MD&A states (its `mda_share_data` section: a dated
+  sentence, a table under a "date of this MD&A" header, or a share
+  roll-forward) and the mail lists every filing more than 25% from the
+  count on file, unless the filing is over 270 days old or a restated
+  consolidation explains the gap; nothing is applied from a filing.
+  `manage.py share_count_filings [--all] [--company ID]` lists the
+  figures with their verdict (103 companies had one on 2026-10-19).
 - A company stored under another issuer's symbol collects that issuer's
   closes (Power Metallic under CRE, Mogotes under ISO, found 2026-10-15 by
   the refresh's issuer-name guard). `manage.py fix_listing --company ID
-  --ticker SYM [--shares N] [--apply]` checks the name with TMX, backs up
+--ticker SYM [--shares N] [--apply]` checks the name with TMX, backs up
   and deletes the wrong history, sets the ticker and count, writes the
   real history from Yahoo, and for an open constituent calls
   `index_calc.correct_price`: the switch from the old close in use to the
