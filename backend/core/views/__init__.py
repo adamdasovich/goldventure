@@ -251,7 +251,7 @@ from .dashboard import (  # noqa: F401
     weekly_report_email_toggle,
     weekly_report_email_unsubscribe,
 )
-from .social import linkedin_oauth_callback, admin_bullboard_snippets, admin_reddit_post  # noqa: F401
+from .social import admin_bullboard_snippets, admin_reddit_post  # noqa: F401
 from .reports import (  # noqa: F401
     weekly_report_list,
     weekly_report_detail,

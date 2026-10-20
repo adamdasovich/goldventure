@@ -60,28 +60,6 @@ def _gold_move(metals: list) -> str:
     return ""
 
 
-def linkedin_commentary(week_ending: date, snapshot: dict) -> str:
-    """The X text without the trailing link: on LinkedIn the article card
-    carries the link, and a raw URL in the commentary would show twice."""
-    text = compose_weekly_post(week_ending, snapshot)
-    marker = " Full report: "
-    return text.split(marker)[0] if marker in text else text
-
-
-def linkedin_article(report) -> dict:
-    """Title, description and URL for the article card."""
-    wk = report.week_ending
-    title = f"Weekly Mining Industry Report: week ending {wk.strftime('%B')} {wk.day}, {wk.year}"
-    summary = (report.executive_summary or "").strip()
-    if not summary or summary.startswith("("):
-        summary = ("Top movers with catalysts, new NI 43-101 reports, financings, "
-                   "metal price changes and emerging themes across the juniors.")
-    if len(summary) > 250:
-        cut = summary[:249]
-        summary = cut[: cut.rfind(" ")] + "…"
-    return {"title": title, "description": summary, "url": report_url(wk)}
-
-
 def compose_weekly_post(week_ending: date, snapshot: dict) -> str:
     """One post, under 280 characters, ending with the report link."""
     snapshot = snapshot or {}

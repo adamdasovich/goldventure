@@ -3220,8 +3220,6 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
     from django.conf import settings
     if report.status == 'completed' and getattr(settings, 'X_AUTOPOST_ENABLED', False):
         post_weekly_report_to_x_task.delay(wk.isoformat())
-    if report.status == 'completed' and getattr(settings, 'LINKEDIN_AUTOPOST_ENABLED', False):
-        post_weekly_report_to_linkedin_task.delay(wk.isoformat())
     if report.status == 'completed':
         # Tell Bing the new report and roundup pages exist, plus their indexes.
         indexnow_submit_task.delay([
@@ -3253,98 +3251,6 @@ def indexnow_submit_task(self, urls: list):
             raise self.retry(exc=exc)
         logger.error("IndexNow submission failed: %s", text)
         return {'status': 'failed', 'error': text}
-
-
-@shared_task(bind=True, max_retries=2, default_retry_delay=900, on_failure=log_task_failure)
-def post_weekly_report_to_linkedin_task(self, week_ending: str, force: bool = False):
-    """Post one week's industry report to the LinkedIn company page, once.
-
-    Same idempotency rule as the X task: the post id on the report row is the
-    guard. A missing or expired token returns a reason instead of raising, so
-    the weekly report's own success is never marked as a failure by it.
-    """
-    from datetime import date as date_cls
-
-    from core.models import WeeklyIndustryReport
-    from core.social import linkedin_client
-    from core.social.weekly_post import linkedin_article, linkedin_commentary
-
-    wk = date_cls.fromisoformat(week_ending)
-    report = WeeklyIndustryReport.objects.filter(week_ending=wk, status='completed').first()
-    if not report:
-        logger.warning("LinkedIn post skipped: no completed weekly report for %s", week_ending)
-        return {'week_ending': week_ending, 'posted': False, 'reason': 'no_report'}
-    if report.linkedin_post_id and not force:
-        return {'week_ending': week_ending, 'posted': False, 'reason': 'already_posted',
-                'linkedin_post_id': report.linkedin_post_id}
-
-    try:
-        cred = linkedin_client.get_valid_credential()
-    except (linkedin_client.LinkedInNotConfigured, linkedin_client.LinkedInNotAuthorized) as exc:
-        logger.error("LinkedIn post skipped for %s: %s", week_ending, exc)
-        return {'week_ending': week_ending, 'posted': False, 'reason': str(exc)}
-
-    commentary = linkedin_commentary(report.week_ending, report.data_snapshot)
-    article = linkedin_article(report)
-    try:
-        thumbnail = linkedin_client.ensure_thumbnail(cred)
-    except linkedin_client.LinkedInError as exc:
-        # A card without a picture is still a card; do not block the post.
-        logger.warning("LinkedIn thumbnail upload failed, posting without it: %s", exc)
-        thumbnail = ''
-    try:
-        post_id = linkedin_client.create_article_post(
-            cred.access_token, commentary, article['url'], article['title'],
-            article['description'], thumbnail,
-        )
-    except linkedin_client.LinkedInError as exc:
-        if str(exc).startswith('HTTP 5'):
-            raise self.retry(exc=exc)
-        raise
-
-    report.linkedin_post_id = post_id
-    report.linkedin_posted_at = timezone.now()
-    report.save(update_fields=['linkedin_post_id', 'linkedin_posted_at', 'updated_at'])
-    logger.info("Weekly report %s posted to LinkedIn as %s", week_ending, post_id)
-    return {'week_ending': week_ending, 'posted': True, 'linkedin_post_id': post_id,
-            'commentary': commentary}
-
-
-@shared_task(on_failure=log_task_failure)
-def linkedin_token_health_task():
-    """Refresh the LinkedIn token if it can be, else warn the admin in time.
-
-    Runs Monday mornings. Warns when under ten days remain and no refresh is
-    possible, and again once expired, so the Friday post never fails unseen.
-    """
-    from core.models import LinkedInCredential
-    from core.social import linkedin_client
-    from core.email_service import EmailService
-
-    if not linkedin_client.is_configured():
-        return {'status': 'not_configured'}
-    cred = LinkedInCredential.current()
-    if cred is None:
-        return {'status': 'not_authorised'}
-    days_left = cred.seconds_left / 86400
-    if days_left < 10 and cred.can_refresh:
-        try:
-            cred = linkedin_client.refresh(cred)
-            return {'status': 'refreshed', 'expires_at': cred.expires_at.isoformat()}
-        except linkedin_client.LinkedInError as exc:
-            logger.warning("LinkedIn refresh failed: %s", exc)
-    if days_left < 10:
-        state = 'expired' if cred.is_expired else f'expires in {days_left:.0f} days'
-        EmailService.send_admin_notice(
-            f"LinkedIn posting token {state}",
-            "The token that lets the site post the weekly report to the LinkedIn "
-            f"company page {state} ({cred.expires_at:%Y-%m-%d}). To renew it, run on "
-            "the server:\n\n  cd /var/www/goldventure/backend && source venv/bin/activate && "
-            "python manage.py linkedin_auth --url\n\nthen open the printed link while "
-            "signed in to LinkedIn as a page admin.",
-        )
-        return {'status': 'warned', 'days_left': round(days_left, 1)}
-    return {'status': 'ok', 'days_left': round(days_left, 1)}
 
 
 @shared_task(bind=True, max_retries=2, default_retry_delay=900, on_failure=log_task_failure)

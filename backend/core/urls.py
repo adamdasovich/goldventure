@@ -266,8 +266,6 @@ urlpatterns = [
     path('open-financings/', views.open_financings_list, name='open_financings_list'),
 
     # Weekly Industry Report (public archive)
-    # LinkedIn OAuth return leg for company-page posting (see core/views/social.py)
-    path('social/linkedin/callback/', views.linkedin_oauth_callback, name='linkedin_oauth_callback'),
     # Superuser: per-company Stockhouse Bullboard snippets for a week (posts nothing)
     path('admin/bullboard-snippets/', views.admin_bullboard_snippets, name='admin_bullboard_snippets'),
     # Superuser: the week's Reddit text post, for pasting by hand (posts nothing)
