@@ -15,7 +15,6 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Waiting on someone else
 
-- [?] social -- LinkedIn weekly autopost: Community Management API stuck on "Review in progress". On approval: `linkedin_auth --url`, approve, dry-run `post_weekly_to_linkedin`, post one with `--post`, set `LINKEDIN_AUTOPOST_ENABLED=true`, restart celery <!-- 2026-09-27, pending since 2026-09-13 -->
 - [?] financials -- 707 eligible filings were queued to the GPU on 2026-10-14 evening ($4.32 estimated); ~10,000 catalogued rows sit outside `queue_financial_documents`' default fiscal-year / period window; decide whether older filings are worth the GPU time <!-- 2026-10-14 -->
 - [?] scraping -- Strikepoint's hand-set count (102,239,241 = 7.2M post-consolidation + 95M receipts converted 2026-10-06) is held over TMX's stale 7,239,241 until 2026-11-14; check `refresh_share_counts` shows TMX caught up before then, else set it again in the admin <!-- 2026-10-15 -->
 - [?] scraping -- Laiva Gold (182) is stored as CSE:EDGM, the halted Edgemont shell it is reverse-taking-over; when the RTO closes set the ticker (planned SISU) and name, then `backfill_price_history --company 182` <!-- 2026-10-15 -->
@@ -60,6 +59,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ### 2026-10
 
+- [x] social -- LinkedIn weekly autopost: dropped. The owner cancelled the LinkedIn account on 2026-10-20 and wants nothing further with them; the Community Management API approval never came. The code (`core/social/linkedin_client.py`, `LinkedInCredential`, the two commands, `LINKEDIN_*` settings) stays dormant with `LINKEDIN_AUTOPOST_ENABLED` unset and no token in the DB; remove it in a quiet deploy if wanted <!-- 2026-09-27, pending since 2026-09-13, closed 2026-10-20 -->
 - [x] indexes -- share-count sanity flags accepted on /admin/indexes 2026-10-20 (the page had no button for it; "Accept the count" added, eff4428): ATEX 375,252,085 against a 345,074 mis-scaled reconstruction (stays out on the ceiling), and Mogotes Metals 639,905,773 against ISO's 65,256,428 from before the 2026-10-15 listing fix (C$313M, eligible at the December review). Both dated snapshots are the baseline <!-- 2026-10-15, done 2026-10-20 -->
 - [x] indexes -- Gold X2 Mining (AUXX), frozen at C$1.10 from 2026-07-29: the print was real. TMX still reports 101.18M shares (refreshed 2026-10-17), so no consolidation to restate; the stock has stayed C$6-9 since and closed C$6.00 on 2026-10-19, a C$600M cap above the ceiling, and it left both indexes at the 2026-09-21 review on that cap. Its frozen spells closed then; nothing to press or restate <!-- 2026-10-14, closed 2026-10-20 -->
 - [x] indexes -- 2026-10-19 daily run (the first with da01759, and with the split-marker ledger dfc2d0d): five rows published (jmi-lithium carried, one of eight names without a fresh close), `index_verify` 0 differences on every index, no `share_change` event today. The /admin/indexes override check is the owner's glance <!-- 2026-10-17, done 2026-10-19 -->
