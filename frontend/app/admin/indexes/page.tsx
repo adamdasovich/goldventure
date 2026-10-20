@@ -308,20 +308,29 @@ export default function IndexesAdminPage() {
             ) : (
               <ul className="space-y-1 text-sm">
                 {data.frozen.map((f) => (
-                  <li key={`${f.index}-${f.company_id}`} className="flex flex-wrap items-center gap-3 text-slate-300">
+                  <li
+                    key={`${f.index}-${f.company_id}`}
+                    className="flex flex-wrap items-center gap-3 text-slate-300"
+                  >
                     <span className="text-slate-500">{f.index}</span>
-                    <Link href={`/companies/${f.company_id}`} className="text-slate-100 hover:text-gold-400">
+                    <Link
+                      href={`/companies/${f.company_id}`}
+                      className="text-slate-100 hover:text-gold-400"
+                    >
                       {f.name}
                     </Link>
                     <span className="text-slate-500">
-                      {f.ticker} · held at ${f.held_price} since {f.held_since ?? "?"}
+                      {f.ticker} · held at ${f.held_price} since{" "}
+                      {f.held_since ?? "?"}
                     </span>
                     <Button
                       variant="secondary"
                       disabled={saving === f.company_id}
                       onClick={() =>
-                        act("Price accepted; the name flows from its latest close.", f.company_id, () =>
-                          indexesAdminAPI.acceptPrice(f.company_id),
+                        act(
+                          "Price accepted; the name flows from its latest close.",
+                          f.company_id,
+                          () => indexesAdminAPI.acceptPrice(f.company_id),
                         )
                       }
                     >
@@ -332,9 +341,11 @@ export default function IndexesAdminPage() {
               </ul>
             )}
             <p className="mt-2 text-xs text-slate-500">
-              A close 5× from the previous one is a consolidation the feed never restated, or a
-              different instrument. Restate it with <code>adjust_price_history</code> on the server
-              (the index releases the name on its own), or accept the print if the move is real.
+              A close 5× from the previous one is a consolidation the feed never
+              restated, or a different instrument. Restate it with{" "}
+              <code>adjust_price_history</code> on the server (the index
+              releases the name on its own), or accept the print if the move is
+              real.
             </p>
           </section>
 
@@ -349,29 +360,50 @@ export default function IndexesAdminPage() {
             ) : (
               <ul className="space-y-1 text-sm">
                 {data.flagged_share_counts.map((f) => (
-                  <li key={f.company_id} className="text-slate-300">
+                  <li
+                    key={f.company_id}
+                    className="flex flex-wrap items-center gap-3 text-slate-300"
+                  >
                     <Link
                       href={`/companies/${f.company_id}`}
                       className="text-slate-100 hover:text-gold-400"
                     >
                       {f.name}
-                    </Link>{" "}
+                    </Link>
                     <span className="text-slate-500">
                       {f.exchange}:{f.ticker} ·{" "}
                       {f.shares?.toLocaleString("en-US") ?? "no count"} shares
                       {f.price !== null ? ` at $${f.price}` : ""}
                     </span>
-                    <span className="ml-2 text-amber-300">
-                      {f.flags.join("; ")}
-                    </span>
+                    <span className="text-amber-300">{f.flags.join("; ")}</span>
+                    {f.shares ? (
+                      <Button
+                        variant="secondary"
+                        disabled={saving === f.company_id}
+                        onClick={() =>
+                          act(
+                            "Count accepted; it is the baseline at the next review.",
+                            f.company_id,
+                            () => indexesAdminAPI.acceptCount(f.company_id),
+                          )
+                        }
+                      >
+                        {saving === f.company_id
+                          ? "Saving…"
+                          : "Accept the count"}
+                      </Button>
+                    ) : null}
                   </li>
                 ))}
               </ul>
             )}
             <p className="mt-2 text-xs text-slate-500">
-              Fix the count in the Django admin (Company → shares outstanding);
-              a consolidation also needs <code>adjust_price_history</code> on
-              the server. The name re-enters at the next review.
+              The count on file is the exchange&apos;s (refreshed weekly). If it
+              is right, accept it: a dated snapshot becomes the baseline and the
+              flag clears. If it is wrong, fix it in the Django admin (Company →
+              shares outstanding); a consolidation also needs{" "}
+              <code>adjust_price_history</code> on the server. The name
+              re-enters at the next review.
             </p>
           </section>
 
