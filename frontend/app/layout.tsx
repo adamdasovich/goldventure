@@ -117,7 +117,6 @@ const organizationJsonLd = {
   legalName: "Junior Mining Intelligence",
   url: "https://juniorminingintelligence.com",
   sameAs: [
-    "https://www.linkedin.com/company/juniorminingintelligence",
     "https://twitter.com/JuniorMini82636",
     "https://www.facebook.com/profile.php?id=61586276247045",
     "https://share.google/g3J4e9SJfYf7jR0yp",
