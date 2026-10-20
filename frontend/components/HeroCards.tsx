@@ -274,7 +274,10 @@ export function HeroCards({ onLoginClick, initialData }: HeroCardsProps) {
                             {event.company_name}
                             {mounted && (
                               <>
-                                {" "}&middot; {formatDate(event.scheduled_start)}{" "}
+                                {" "}
+                                &middot; {formatDate(
+                                  event.scheduled_start,
+                                )}{" "}
                                 {formatTime(event.scheduled_start)}
                               </>
                             )}
@@ -403,7 +406,8 @@ export function HeroCards({ onLoginClick, initialData }: HeroCardsProps) {
                       {property.total_hectares && (
                         <>
                           {" "}
-                          &middot; {property.total_hectares.toLocaleString()} ha
+                          &middot;{" "}
+                          {property.total_hectares.toLocaleString("en-US")} ha
                         </>
                       )}
                     </span>

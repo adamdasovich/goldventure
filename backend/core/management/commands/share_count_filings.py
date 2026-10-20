@@ -12,7 +12,6 @@ Verdicts: ok (within tolerance), old (the filing is past MAX_FILING_AGE_DAYS,
 the count has had time to move), consolidation (a restated consolidation
 with the same ratio explains it), disagrees (the mail's list).
 """
-from datetime import date
 from decimal import Decimal
 
 from django.core.management.base import BaseCommand
@@ -20,6 +19,7 @@ from django.core.management.base import BaseCommand
 from core.share_count_filings import (FILING_TOLERANCE, filing_row, filing_share_count, format_disagreement,
                                       judge)
 from core.tasks_share_counts import listed_companies
+from core.trading_calendar import today_et
 
 
 class Command(BaseCommand):
@@ -34,7 +34,7 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         w = self.stdout.write
         show_all = opts['all'] or bool(opts['company'])
-        today = date.today()
+        today = today_et()
         counts = {}
         for c in listed_companies(opts['company'] or None):
             f = filing_share_count(c)

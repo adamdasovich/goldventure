@@ -258,15 +258,22 @@ def refresh_share_counts(company_ids: Optional[List[int]] = None, apply: bool = 
         return report
     try:
         _walk(report, company_ids, apply, delay, session or requests.Session(), log)
-        # The issuer's own filing against the count now on file (the
-        # exchange's, after the writes above): reads only, reported.
-        from .share_count_filings import filing_disagreements
-        report['filing_disagrees'] = filing_disagreements(listed_companies(company_ids))
-        for d in report['filing_disagrees']:
-            log(f"  {d['ticker']:6} filing says {d['filing']:,} vs {d['ours']:,} on file ({d['ratio']:.2f}x)")
     except SoftTimeLimitExceeded:
         report['stopped'] = f"time limit reached after {report['checked']} companies"
         log(report['stopped'])
+    else:
+        # The issuer's own filing against the count now on file (the
+        # exchange's, after the writes above): reads only, reported. Its
+        # own guard, so an overrun here is not reported as a cut walk.
+        try:
+            from .share_count_filings import filing_disagreements
+            report['filing_disagrees'] = filing_disagreements(listed_companies(company_ids))
+            for d in report['filing_disagrees']:
+                log(f"  {d['ticker']:6} filing says {d['filing']:,} vs {d['ours']:,} on file ({d['ratio']:.2f}x)")
+        except SoftTimeLimitExceeded:
+            report['stopped'] = ("time limit reached during the filings cross-check; the refresh itself "
+                                 f"completed ({report['checked']} companies)")
+            log(report['stopped'])
     finally:
         cache.delete(LOCK_KEY)
     return report

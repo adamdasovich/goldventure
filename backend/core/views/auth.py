@@ -131,7 +131,7 @@ def register_user(request):
     valid_user_types = ['investor', 'mining_company', 'prospector', 'student']
     if not user_type:
         return Response(
-            {'error': 'User type is required. Please select: Mining Company, Prospector, or Student'},
+            {'error': 'User type is required. Please select: Investor, Mining Company, Prospector, or Student'},
             status=status.HTTP_400_BAD_REQUEST
         )
     if user_type not in valid_user_types:

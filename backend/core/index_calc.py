@@ -1480,10 +1480,16 @@ def _absorb_restatements(index, prev, rows, prev_closes, adjustments: List[dict]
     absorbed = []
     by_id = {r.company_id: r for r in rows}
     # In the order applied: a second marker on the same name the same
-    # day starts from the count the first left (its shares_before).
+    # day starts from the count the first left (its shares_before). A
+    # frozen name is released once, valued on the day's final count, and
+    # its later adjustments are skipped: the restated previous close is
+    # already in the terms of every marker applied, so pricing the release
+    # on an intermediate count would leave the level off by the rest.
+    final_after = {adj['company_id']: Decimal(adj['shares_after']) for adj in adjustments}
+    released_ids = set()
     for adj in adjustments:
         r = by_id.get(adj['company_id'])
-        if r is None:
+        if r is None or r.company_id in released_ids:
             continue
         pp, pd, _ = prev_closes.get(r.company_id, (None, None, ''))
         if pp is None:
@@ -1491,11 +1497,13 @@ def _absorb_restatements(index, prev, rows, prev_closes, adjustments: List[dict]
         f = Decimal(r.cap_factor)
         s0, s1 = Decimal(adj['shares_before']), Decimal(adj['shares_after'])
         if r.held_price is not None:
+            s_final = final_after[r.company_id]
             before = Decimal(r.held_price) * s0 * f
-            after = Decimal(pp) * s1 * f
+            after = Decimal(pp) * s_final * f
             released.append({'company_id': r.company_id, 'name': r.company.name,
                              'frozen_at': float(r.held_price), 'restated_close': float(pp),
-                             'shares_before': adj['shares_before'], 'shares_after': adj['shares_after']})
+                             'shares_before': adj['shares_before'], 'shares_after': int(s_final)})
+            released_ids.add(r.company_id)
             r.held_price = None
             r.held_since = None
             r.save(update_fields=['held_price', 'held_since'])

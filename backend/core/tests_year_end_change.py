@@ -27,11 +27,11 @@ class DetectTests(SimpleTestCase):
     def test_short_transition_period_with_the_comparative_year(self):
         # Tudor / Heliostar: March 31 -> December 31 after 2025-03-31.
         c = detect_year_end_change("Audited Consolidated Financial Statements for the nine months ended December 31, "
-                                   "2025 and the year ended March 31, 2025")
+                                   "2025 and the year ended March 31, 2025", annual=True)
         self.assertEqual((c['month'], c['day'], c['previous_month'], c['previous_day'], c['changed_after'], c['how']),
                          (12, 31, 3, 31, date(2025, 3, 31), 'short_transition'))
         c = detect_year_end_change("for the three and nine months ended December 31, 2025 and for the twelve months "
-                                   "ended March 31, 2025")
+                                   "ended March 31, 2025", annual=True)
         self.assertEqual((c['month'], c['previous_month'], c['changed_after']), (12, 3, date(2025, 3, 31)))
 
     def test_stated_change(self):
@@ -43,6 +43,19 @@ class DetectTests(SimpleTestCase):
         c = detect_year_end_change("Change of year-end date from December 31 to March 31, 2024. Statements as at "
                                    "March 31, 2024.")
         self.assertEqual((c['month'], c['previous_month'], c['changed_after']), (3, 12, date(2023, 12, 31)))
+
+    def test_short_form_needs_corroboration(self):
+        # An ordinary Q3 interim of a December year-end, phrased with the
+        # comparative year: nine months apart, exactly like a transition.
+        q3 = ("Condensed Interim Consolidated Financial Statements for the nine months ended September 30, "
+              "2026 and the year ended December 31, 2025")
+        self.assertIsNone(detect_year_end_change(q3))
+        # Catalogued as an annual filing, or saying so itself, it reads.
+        self.assertEqual(detect_year_end_change(q3, annual=True)['month'], 9)
+        self.assertEqual(detect_year_end_change(q3 + " (transition period)")['changed_after'], date(2025, 12, 31))
+        self.assertEqual(detect_year_end_change(
+            q3 + ". The Company changed its fiscal year end from December 31 to September 30.")['how'],
+            'short_transition')
 
     def test_ordinary_covers_are_not_a_change(self):
         for text in (
@@ -57,7 +70,7 @@ class DetectTests(SimpleTestCase):
             "for the nine months ended December 31, 2025 and the year ended June 30, 2024",
             "",
         ):
-            self.assertIsNone(detect_year_end_change(text), text[:50])
+            self.assertIsNone(detect_year_end_change(text, annual=True), text[:50])
 
 
 class ApplyTests(TestCase):
@@ -77,7 +90,8 @@ class ApplyTests(TestCase):
         return [(0, '', cover)]
 
     def test_apply_records_the_change_with_a_note(self):
-        change = detect_year_end_change("for the nine months ended December 31, 2025 and the year ended March 31, 2025")
+        change = detect_year_end_change("for the nine months ended December 31, 2025 and the year ended March 31, 2025",
+                                        annual=True)
         self.assertEqual(apply_year_end_change(self.state, self.fd, change, today=date(2026, 10, 19)), 'applied')
         self.state.refresh_from_db()
         self.assertEqual((self.state.fiscal_year_end_month, self.state.fiscal_year_end_day), (12, 31))
@@ -88,11 +102,20 @@ class ApplyTests(TestCase):
         # The same change again is known, not re-applied.
         self.assertEqual(apply_year_end_change(self.state, self.fd, change), 'known')
         self.assertEqual(self.state.notes.count('year-end 12/31'), 1)
+        # A later annual cover repeating the change dates it from its own
+        # period; the recorded change is the same one, so nothing moves.
+        later = detect_year_end_change("Financial statements for the year ended December 31, 2027. The Company "
+                                       "changed its fiscal year end from March 31 to December 31.")
+        self.assertEqual(later['changed_after'], date(2026, 3, 31))
+        self.assertEqual(apply_year_end_change(self.state, self.fd, later), 'known')
+        self.state.refresh_from_db()
+        self.assertEqual(self.state.fiscal_year_end_changed_after, date(2025, 3, 31))
 
     def test_locked_year_end_is_not_changed(self):
         self.state.fiscal_year_end_locked = True
         self.state.save()
-        change = detect_year_end_change("for the nine months ended December 31, 2025 and the year ended March 31, 2025")
+        change = detect_year_end_change("for the nine months ended December 31, 2025 and the year ended March 31, 2025",
+                                        annual=True)
         self.assertEqual(apply_year_end_change(self.state, self.fd, change), 'locked')
         self.state.refresh_from_db()
         self.assertEqual((self.state.fiscal_year_end_month, self.state.previous_fiscal_year_end_month), (3, None))
@@ -124,6 +147,23 @@ class ApplyTests(TestCase):
         self.state.refresh_from_db()
         self.assertIn('year_end_changed', self.fd.review_flags)
         self.assertEqual((self.state.fiscal_year_end_month, self.state.previous_fiscal_year_end_month), (3, None))
+
+    def test_locked_year_end_keeps_the_rows_quarter_too(self):
+        # Locked at December 31; an annual row whose cover reads like a
+        # change to September 30. The state refuses it, and the period is
+        # not forced to annual on the refused calendar: September 30 stays
+        # Q3 of the December year, which the annual kind cannot have.
+        self.state.fiscal_year_end_month, self.state.fiscal_year_end_day = 12, 31
+        self.state.fiscal_year_end_locked = True
+        self.state.save()
+        chunks = self.chunks("Consolidated Financial Statements for the nine months ended September 30, 2026 "
+                             "and the year ended December 31, 2025")
+        self.assertTrue(_learn_period_from_text(self.fd, chunks))     # the quarter was refused
+        self.fd.refresh_from_db()
+        self.state.refresh_from_db()
+        self.assertEqual((self.state.fiscal_year_end_month, self.state.previous_fiscal_year_end_month), (12, None))
+        self.assertNotEqual(self.fd.fiscal_quarter, 4)
+        self.assertIn('year_end_changed', self.fd.review_flags)
 
     def test_an_ordinary_cover_leaves_the_state_alone(self):
         chunks = self.chunks("Consolidated Financial Statements for the years ended March 31, 2026 and 2025")

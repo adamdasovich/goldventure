@@ -45,6 +45,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from core.trading_calendar import today_et
 from mcp_servers.financial_hunter import _dates_with_pos as dates_with_pos
 
 MIN_COUNT = 1_000_000
@@ -311,7 +312,7 @@ def filing_disagreements(companies, tolerance: Decimal = FILING_TOLERANCE, today
     """Companies whose latest filing states a count more than `tolerance`
     away from the one on file, the filing recent and the gap not a
     restated consolidation. Reads only."""
-    today = today or date.today()
+    today = today or today_et()
     out: List[Dict] = []
     for c in companies:
         if not c.shares_outstanding:

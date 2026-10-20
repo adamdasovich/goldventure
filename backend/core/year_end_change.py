@@ -30,6 +30,7 @@ import re
 from datetime import date, timedelta
 from typing import Dict, Optional, Tuple
 
+from core.trading_calendar import today_et
 from mcp_servers.financial_hunter import _MONTH_NAME, _MONTHS, _dates_with_pos, month_end, parse_period_end
 
 _WORDS = {'nine': 9, 'ten': 10, 'eleven': 11, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15,
@@ -86,9 +87,20 @@ def _last_year_end_before(d: date, month: int, day: int) -> date:
         y -= 1
 
 
-def detect_year_end_change(text: str) -> Optional[Dict]:
+_TRANSITION_WORD = re.compile(r'transition', re.IGNORECASE)
+
+
+def detect_year_end_change(text: str, annual: bool = False) -> Optional[Dict]:
     """{'month', 'day', 'previous_month', 'previous_day', 'changed_after',
-    'how', 'phrase'} from a cover, or None."""
+    'how', 'phrase'} from a cover, or None.
+
+    The short form ("nine months ended X and the year ended Y") is also how
+    many juniors phrase an ordinary Q3 interim's comparative ("nine months
+    ended September 30, 2026 and the year ended December 31, 2025"), and
+    the dates sit nine months apart there too. It is read only with
+    corroboration: `annual` (the row is catalogued as an annual filing),
+    the word "transition" on the cover, or a stated change of year-end.
+    The long form (13 to 18 months) is unambiguous."""
     if not text:
         return None
     for m in _LONG.finditer(text):
@@ -101,7 +113,8 @@ def detect_year_end_change(text: str) -> Optional[Dict]:
         return {'month': new.month, 'day': new.day, 'previous_month': old.month, 'previous_day': old.day,
                 'changed_after': old, 'how': 'long_transition',
                 'phrase': text[m.start():m.end() + 20].strip()}
-    for m in _SHORT.finditer(text):
+    corroborated = annual or bool(_TRANSITION_WORD.search(text)) or bool(_FROM_TO.search(text))
+    for m in _SHORT.finditer(text) if corroborated else ():
         found = _date_after(text, m.end())
         if not found:
             continue
@@ -166,15 +179,19 @@ def apply_year_end_change(state, fd, change: Dict, today: Optional[date] = None)
     nothing written) or 'incomplete' (no changed_after could be fixed)."""
     if not change.get('changed_after'):
         return 'incomplete'
+    # The same change of year-end already on record is known whatever its
+    # date: a later annual cover repeating "changed its year end from X to
+    # Y" would otherwise re-date changed_after from its own period and
+    # move every filing in between back under the old calendar.
     same = (state.fiscal_year_end_month == change['month'] and state.fiscal_year_end_day == change['day']
             and state.previous_fiscal_year_end_month == change['previous_month']
             and state.previous_fiscal_year_end_day == change['previous_day']
-            and state.fiscal_year_end_changed_after == change['changed_after'])
+            and state.fiscal_year_end_changed_after is not None)
     if same:
         return 'known'
     if state.fiscal_year_end_locked:
         return 'locked'
-    today = today or date.today()
+    today = today or today_et()
     state.fiscal_year_end_month, state.fiscal_year_end_day = change['month'], change['day']
     state.previous_fiscal_year_end_month = change['previous_month']
     state.previous_fiscal_year_end_day = change['previous_day']

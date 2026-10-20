@@ -894,7 +894,9 @@ def _learn_period_from_text(fd, chunks) -> bool:
     # the period below reads on the new calendar, and the row is flagged
     # for a look. A locked year-end is not changed, only flagged.
     extra_flags = []
-    change = detect_year_end_change(cover) if state is not None else None
+    outcome = None
+    change = (detect_year_end_change(cover, annual=fd.doc_kind in ANNUAL_CALENDAR_KINDS)
+              if state is not None else None)
     if change:
         outcome = apply_year_end_change(state, fd, change)
         if outcome in ('applied', 'locked'):
@@ -904,9 +906,12 @@ def _learn_period_from_text(fd, chunks) -> bool:
                            f"{change['previous_month']}/{change['previous_day']} after {change['changed_after']} "
                            f"({change['how']}: {change['phrase']!r}); {outcome}")
     p = parse_period_era(cover, state.fiscal_calendar() if state else None)
-    if change and p['period_end'] and (p['period_end'].month, p['period_end'].day) == (change['month'], change['day']):
+    if (change and outcome in ('applied', 'known') and p['period_end']
+            and (p['period_end'].month, p['period_end'].day) == (change['month'], change['day'])):
         # The transition period ends on the new year-end: an annual period,
         # whatever its length ("nine months ended" reads as Q3 otherwise).
+        # Only on a change the state carries: a locked year-end that refused
+        # it keeps the row on its calendar too.
         p['fiscal_quarter'] = 4
     if not p['period_end'] or p['inferred']:
         if extra_flags:

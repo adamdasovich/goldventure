@@ -302,6 +302,43 @@ class DailyChainTests(TestCase):
         self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi-gold', date=d4).index), [])
         self.assertEqual(ic.apply_split_adjustments(row.index, [row], d4), [])
 
+    def test_a_frozen_name_with_two_markers_in_one_day_is_released_on_the_final_count(self):
+        """Two restatements applied the same day to a frozen name: the
+        release values it on the day's final count, since the restated
+        previous close is in the terms of both; a release on the first
+        marker's count would leave the level off by the second."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        d3 = ic.next_trading_day(d2)
+        for t, p in [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d2, p)
+        prev = ic.run_day(d2)['jmi']
+        a = self.companies['A']
+        rows = list(ic.basket_on(prev.index, d3))
+        r = next(x for x in rows if x.company_id == a.id)
+        r.held_price, r.held_since = Decimal('1.00'), d2
+        r.save(update_fields=['held_price', 'held_since'])
+        prev_closes = ic.closes_as_of([x.company_id for x in rows], d2)
+        adjustments = [
+            {'company_id': a.id, 'name': a.name, 'shares_before': 50_000_000, 'shares_after': 25_000_000,
+             'through': BASE.isoformat(), 'marker': 'split-adj 2:1'},
+            {'company_id': a.id, 'name': a.name, 'shares_before': 25_000_000, 'shares_after': 2_500_000,
+             'through': d2.isoformat(), 'marker': 'split-adj 10:1'},
+        ]
+        d_old = Decimal(prev.divisor_after)
+        mv_prev = Decimal(prev.level) * d_old
+        f = Decimal(r.cap_factor)
+        pp = Decimal(prev_closes[a.id][0])
+        delta = pp * Decimal(2_500_000) * f - Decimal('1.00') * Decimal(50_000_000) * f
+        ic._absorb_restatements(prev.index, prev, rows, prev_closes, adjustments, d3)
+        prev.refresh_from_db()
+        self.assertEqual(Decimal(prev.divisor_after), ic._q10(d_old * (mv_prev + delta) / mv_prev))
+        self.assertIsNone(IndexConstituent.objects.get(pk=r.pk).held_price)
+        ev = IndexEvent.objects.get(index=prev.index, date=d3, kind='restatement')
+        self.assertEqual(len(ev.detail['released']), 1)
+        self.assertEqual(ev.detail['released'][0]['shares_after'], 2_500_000)
+        self.assertEqual(ev.detail['absorbed'], [])
+
     def test_restatement_after_a_spell_closed_restates_its_count(self):
         """Strike Point 2026-10-15: the feed restated the history the
         reconstructed spells were published on, after they had closed.

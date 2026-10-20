@@ -92,8 +92,11 @@ export default async function Home() {
   const stats = await fetchPlatformStats();
   // The Core Shack: today's paid featured company, or nothing. Ten-minute
   // ISR matches the backend cache; the card itself is the platform's data.
-  const coreShack = await fetchCoreShack();
-  const hero = await fetchHeroData();
+  // Independent of each other: fetched together, one round-trip not two.
+  const [coreShack, hero] = await Promise.all([
+    fetchCoreShack(),
+    fetchHeroData(),
+  ]);
 
   try {
     const res = await fetch(
