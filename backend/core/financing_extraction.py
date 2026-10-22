@@ -28,7 +28,10 @@ logger = logging.getLogger(__name__)
 
 # A press release is a few thousand tokens; the schema below is rigid and
 # the numbers must be right, so this is Opus-tier work at a few cents each.
-EXTRACTION_MODEL = getattr(settings, 'FINANCING_EXTRACTION_MODEL', 'claude-opus-5')
+# Opus 5.5 since the 2026-10-22 cost review: same tier as Opus 5 at $4/$20
+# per MTok instead of $5/$25. It rejects a forced tool_choice (400), so the
+# call below steers with the prompt line and the strict schema instead.
+EXTRACTION_MODEL = getattr(settings, 'FINANCING_EXTRACTION_MODEL', 'claude-opus-5-5')
 MAX_TEXT_CHARS = 40_000
 FETCH_TIMEOUT = 20
 FETCH_MAX_BYTES = 3_000_000
@@ -534,7 +537,15 @@ def _call_claude(text: str, title: str, company_name: str, release_date) -> tupl
             }],
             messages=[{'role': 'user', 'content': user_text}],
             tools=[EXTRACTION_TOOL],
-            tool_choice={'type': 'tool', 'name': EXTRACTION_TOOL['name']},
+            # Opus 5.5 returns 400 for tool_choice 'tool' / 'any'. 'auto' plus
+            # the instruction in user_text and the strict schema give the
+            # same call; the 'No tool call' guard below catches a prose
+            # answer. Thinking cannot be switched off on this model and its
+            # effort default is medium; set explicitly so a later default
+            # change does not move the cost. output_config goes through
+            # extra_body because the pinned SDK has no typed parameter.
+            tool_choice={'type': 'auto', 'disable_parallel_tool_use': True},
+            extra_body={'output_config': {'effort': 'medium'}},
         )
     except anthropic.RateLimitError as exc:
         raise ExtractionError('Claude rate limit; try again in a minute') from exc

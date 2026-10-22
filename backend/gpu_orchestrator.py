@@ -192,6 +192,20 @@ class GPUOrchestrator:
     POLL_INTERVAL = 60  # Check queue every 60 seconds
     GPU_STARTUP_TIMEOUT = 300  # 5 minutes to boot
     GPU_IDLE_TIMEOUT = 300  # Destroy after 5 minutes idle
+
+    # Batching (2026-10-22 cost review). The nightly hunt queued one to
+    # three documents most nights, and each spin-up cost $0.30-0.50 of
+    # which boot plus the idle timeout was most: $46 for 29 h over the 30
+    # days to 2026-10-22. A pending queue now starts the droplet only on
+    # the batch days (Toronto weekdays, Monday = 0), unless the queue has
+    # grown past GPU_BATCH_MIN_PENDING or its oldest job has waited
+    # longer than GPU_BATCH_MAX_WAIT_HOURS. Set GPU_BATCH_DAYS to
+    # 0,1,2,3,4,5,6 to go back to every day.
+    GPU_BATCH_DAYS = {
+        int(d) for d in os.environ.get('GPU_BATCH_DAYS', '0,2,4').split(',') if d.strip()
+    }
+    GPU_BATCH_MIN_PENDING = int(os.environ.get('GPU_BATCH_MIN_PENDING', '10'))
+    GPU_BATCH_MAX_WAIT_HOURS = int(os.environ.get('GPU_BATCH_MAX_WAIT_HOURS', '48'))
     MAX_GPU_RUNTIME = 7200  # Soft cap: destroy after 2h ONLY if no job is processing
     # Absolute ceiling: destroy even mid-job. Exists so a pathological document
     # (or a wedged worker that still counts as 'processing') cannot bill
@@ -627,7 +641,45 @@ class GPUOrchestrator:
             return False  # Already have one
 
         pending = self.get_pending_heavy_jobs()
-        return pending > 0
+        if pending <= 0:
+            return False
+        reason = self._batch_reason(pending)
+        if reason:
+            if self._deferred_pending != pending:
+                logger.info(f"Starting GPU: {reason}")
+            self._deferred_pending = None
+            return True
+        if self._deferred_pending != pending:
+            logger.info(
+                f"{pending} job(s) pending; waiting for a batch day "
+                f"(GPU_BATCH_DAYS={sorted(self.GPU_BATCH_DAYS)}), "
+                f"{self.GPU_BATCH_MIN_PENDING} pending or "
+                f"{self.GPU_BATCH_MAX_WAIT_HOURS}h of waiting"
+            )
+            self._deferred_pending = pending
+        return False
+
+    _deferred_pending = None
+
+    def _batch_reason(self, pending: int):
+        """Why the queue should run now, or None to keep waiting."""
+        from zoneinfo import ZoneInfo
+        from django.utils import timezone as dj_tz
+        today = datetime.now(ZoneInfo('America/Toronto'))
+        if today.weekday() in self.GPU_BATCH_DAYS:
+            return f"batch day ({today:%A}), {pending} pending"
+        if pending >= self.GPU_BATCH_MIN_PENDING:
+            return f"{pending} pending >= {self.GPU_BATCH_MIN_PENDING}"
+        oldest = (
+            DocumentProcessingJob.objects.filter(
+                status='pending', document_type__in=self.HEAVY_JOB_TYPES,
+            ).order_by('created_at').values_list('created_at', flat=True).first()
+        )
+        if oldest is not None:
+            waited = (dj_tz.now() - oldest).total_seconds() / 3600
+            if waited >= self.GPU_BATCH_MAX_WAIT_HOURS:
+                return f"oldest job has waited {waited:.0f}h"
+        return None
 
     def should_destroy_gpu(self) -> bool:
         """Determine if we should destroy the GPU droplet"""

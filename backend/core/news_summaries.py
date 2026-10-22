@@ -24,10 +24,13 @@ is recorded in NewsSummaryBatch so an interrupted run resumes by applying
 results rather than resubmitting. The selection is always "has text, has
 no summary", so failures simply come round again.
 
-Model: claude-opus-5 at low effort. A public-facing paragraph about a
-specific company's specific result is worth the top tier; the task itself
-is short factual compression, so low effort is plenty. Batch pricing makes
-it about $59 for the 6,815 rows that had text on 2026-09-14.
+Model: claude-haiku-5-5 at low effort. The task is short factual
+compression of a text the model is given in full, so the top tier bought
+nothing measurable: the 2026-10-22 cost review found 2,859 summaries in 30
+days at about $23 on claude-opus-5 batch pricing, the largest single
+Anthropic line after the backfills. The same month on Haiku 5.5 is about
+$0.50. (Opus 5 batch was about $59 for the 6,815 rows that had text on
+2026-09-14.)
 """
 import logging
 import re
@@ -40,7 +43,7 @@ from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
-MODEL = "claude-opus-5"
+MODEL = "claude-haiku-5-5"
 EFFORT = "low"
 # Written to summary_model (summary left empty) when the model reports the
 # stored text is not a press release. See candidates() and apply().
@@ -91,9 +94,10 @@ BATCH_SIZE = 1000
 # past this the model has started narrating rather than summarising.
 MAX_SUMMARY_CHARS = 700
 
-# Batch pricing (half of list): claude-opus-5 $5/$25 per MTok.
-PRICE_INPUT_PER_MTOK = 2.50
-PRICE_OUTPUT_PER_MTOK = 12.50
+# Batch pricing (half of list): claude-haiku-5-5 $0.10/$0.50 per MTok for
+# prompts under 100K tokens; a release is a few thousand.
+PRICE_INPUT_PER_MTOK = 0.05
+PRICE_OUTPUT_PER_MTOK = 0.25
 EST_OUTPUT_TOKENS = 150
 
 SYSTEM_PROMPT = """You write summaries of junior mining company press releases for an investor news feed.

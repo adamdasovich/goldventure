@@ -284,6 +284,11 @@ goldventure-platform/
 - GPU Orchestrator polls every 60s, creates GPU droplet when `DocumentProcessingJob` records are pending
 - GPU Worker processes with Docling + GPU, stores chunks in PostgreSQL + ChromaDB
 - Auto-destroyed after 5min idle
+- Batched since 2026-10-22: a pending queue starts the droplet only on
+  Mon/Wed/Fri (Toronto), or any day once 10 jobs are pending or the oldest
+  has waited 48 h (`GPU_BATCH_DAYS` / `GPU_BATCH_MIN_PENDING` /
+  `GPU_BATCH_MAX_WAIT_HOURS` in the orchestrator's environment). A nightly
+  spin-up for one or two reports was mostly boot plus idle time.
 - **NEVER process documents on CPU** — causes 100% CPU, very slow
 - Let GPU orchestrator handle all `DocumentProcessingJob` records
 
