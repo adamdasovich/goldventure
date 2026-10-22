@@ -211,6 +211,7 @@ export function useSocrates(options: UseSocratesOptions) {
               ? `${outcome.partialText}\n\n_[Interrupted: ${outcome.message}]_`
               : outcome.message,
             error: !outcome.partialText,
+            paused: outcome.paused,
           });
         }
       } finally {

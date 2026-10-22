@@ -16,6 +16,7 @@ import type { SocratesGlossaryRow } from "@/lib/api";
 import {
   CITES_NOT_RECOMMENDS,
   ERROR_LINE,
+  RETRY_HINT,
   LIMIT_REACHED_LINE,
   SIGN_IN_LINE,
   THINKING_LINES,
@@ -286,7 +287,7 @@ export default function SocratesConversation({
                     >
                       {m.error ? (
                         <p className="text-sm text-red-200">
-                          {ERROR_LINE}
+                          {m.paused ? ERROR_LINE : `${ERROR_LINE} ${RETRY_HINT}`}
                           <span className="mt-1 block text-xs text-red-300/70">
                             {m.content}
                           </span>

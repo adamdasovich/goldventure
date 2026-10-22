@@ -22,6 +22,9 @@ export interface SocratesMessage {
   toolsCalled?: string[];
   /** The answer could not be completed; rendered with the interruption. */
   error?: boolean;
+  /** The server answered 402: the platform's AI account is out of credit.
+   *  Rendered without the retry hint, since no retry can help. */
+  paused?: boolean;
 }
 
 /** The message the Cross-examine button sends. Mirrors CROSS_EXAMINE_MESSAGE
@@ -61,8 +64,8 @@ export function questionsADay(limit: number): string {
     : "Unlimited questions";
 }
 
-export const ERROR_LINE =
-  "Socrates has been handed the hemlock. Try again in a moment.";
+export const ERROR_LINE = "Socrates has been handed the hemlock.";
+export const RETRY_HINT = "Try again in a moment.";
 
 export const SIGN_IN_LINE =
   "Socrates answers those he can recognise. Create a free account to get your answer.";

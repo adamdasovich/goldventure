@@ -248,21 +248,8 @@ def claude_chat(request):
         return Response(result)
 
     except anthropic.APIStatusError as e:
-        logger.error(f"Claude chat API error for user {request.user.id}: {e.status_code} {str(e)}")
-        if e.status_code == 529:
-            return Response(
-                {'error': 'The AI service is temporarily busy. Please try again in a moment.'},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-        if e.status_code == 429:
-            return Response(
-                {'error': 'AI rate limit reached. Please wait a minute and try again.'},
-                status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
-        return Response(
-            {'error': 'An error occurred processing your request. Please try again.'},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
+        msg, http_status = _provider_error('claude_chat', request.user.id, e)
+        return Response({'error': msg}, status=http_status)
     except Exception as e:
         logger.error(f"Claude chat error for user {request.user.id}: {str(e)}")
         return Response(
@@ -457,6 +444,77 @@ def _log_assistant_turn(tag, user_id, tools_called, usage_dict):
 # reporting. The fallback debit covers the case with no reported total: a
 # streamed chat aborted before its 'done' event. It is the measured cost of a
 # two-step question on 2026-10-05, so an abort is not recorded as nearly free.
+# ---------------------------------------------------------------------------
+# Provider errors
+#
+# On 2026-10-22 the Anthropic account ran out of prepaid credit at 15:00 ET
+# and every chat call came back 400 "Your credit balance is too low".
+# The views treated any non-429/529 status as "An error occurred ... Please
+# try again", so the page told the owner to retry something no retry could
+# fix, and nothing told anyone to top up the account. This classifies the
+# status once for the three views and mails the Socrates report recipients
+# (once every BILLING_ALERT_TTL seconds) when the balance is the cause.
+# ---------------------------------------------------------------------------
+
+BILLING_PAUSE_MESSAGE = (
+    "Socrates is paused: the platform's AI account is out of credit. "
+    "The site owner has been notified; retrying will not help until it is topped up."
+)
+BILLING_ALERT_KEY = 'socrates:billing-alert-sent'
+BILLING_ALERT_TTL = 6 * 3600
+
+
+def _is_billing_error(e) -> bool:
+    return e.status_code == 400 and 'credit balance' in str(e).lower()
+
+
+def _alert_billing(tag, user_id, e):
+    """Mail the report recipients once per BILLING_ALERT_TTL; never raises."""
+    from django.core.cache import cache
+    try:
+        if not cache.add(BILLING_ALERT_KEY, time.time(), BILLING_ALERT_TTL):
+            return
+        from core.notifications import _deliver
+        from core.socrates_quality import report_recipients
+        subject = 'Ask Socrates is down: the Anthropic account is out of credit'
+        text = (
+            f"Every Claude call is being refused by the Anthropic API:\n\n{e}\n\n"
+            f"First seen from {tag} (user {user_id}). Socrates, company chat, financing "
+            "auto-fill, management reads and release typing all share this key.\n\n"
+            "Add credit (or turn on auto-reload) at https://console.anthropic.com/settings/billing\n"
+            f"This alert is sent at most once every {BILLING_ALERT_TTL // 3600} hours."
+        )
+        html = '<pre style="font: 13px/1.4 monospace">' + text.replace('<', '&lt;') + '</pre>'
+        for email in report_recipients():
+            try:
+                _deliver(subject, text, html, email)
+            except Exception:  # noqa: BLE001
+                logger.exception('[SOCRATES BILLING] could not mail %s', email)
+    except Exception:  # noqa: BLE001
+        logger.exception('[SOCRATES BILLING] alert failed')
+
+
+def _provider_error(tag, user_id, e):
+    """(message, http status) for an anthropic.APIStatusError, logged here.
+
+    The status is relayed to the browser (the stream's `code`, the blocking
+    views' response status) so it can react without matching the text; 402
+    marks the billing pause, which the page shows without a retry hint."""
+    if _is_billing_error(e):
+        logger.error(f"[SOCRATES BILLING] {tag} user {user_id}: Anthropic credit exhausted: {e}")
+        _alert_billing(tag, user_id, e)
+        return BILLING_PAUSE_MESSAGE, status.HTTP_402_PAYMENT_REQUIRED
+    logger.error(f"{tag} API error for user {user_id}: {e.status_code} {str(e)}")
+    if e.status_code == 529:
+        return ('The AI service is temporarily busy. Please try again in a moment.',
+                status.HTTP_503_SERVICE_UNAVAILABLE)
+    if e.status_code == 429:
+        return ('AI rate limit reached. Please wait a minute and try again.',
+                status.HTTP_429_TOO_MANY_REQUESTS)
+    return ('An error occurred processing your request. Please try again.',
+            status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
 FALLBACK_TOKENS_PER_MESSAGE = 31_000
 
 
@@ -538,16 +596,10 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 yield f"data: {json.dumps(event, default=str)}\n\n"
                 delivered = True
         except anthropic.APIStatusError as e:
-            logger.error(f"{log_tag} API error for user {user_id}: {e.status_code} {str(e)}")
-            if e.status_code == 529:
-                msg = 'The AI service is temporarily busy. Please try again in a moment.'
-            elif e.status_code == 429:
-                msg = 'AI rate limit reached. Please wait a minute and try again.'
-            else:
-                msg = 'An error occurred processing your request. Please try again.'
-            # 'code' mirrors the upstream HTTP status so the client can react
-            # without string-matching the message text.
-            yield f"data: {json.dumps({'type': 'error', 'error': msg, 'code': e.status_code})}\n\n"
+            # 'code' mirrors the status _provider_error chose so the client
+            # can react without string-matching the message text.
+            msg, code = _provider_error(log_tag, user_id, e)
+            yield f"data: {json.dumps({'type': 'error', 'error': msg, 'code': code})}\n\n"
         except Exception as e:
             logger.error(f"{log_tag} error for user {user_id}: {str(e)}")
             yield f"data: {json.dumps({'type': 'error', 'error': 'An error occurred processing your request. Please try again.', 'code': 500})}\n\n"
@@ -723,21 +775,8 @@ def company_chat(request, company_id):
             status=status.HTTP_404_NOT_FOUND
         )
     except anthropic.APIStatusError as e:
-        logger.error(f"company_chat API error for company {company_id}: {e.status_code} {str(e)}")
-        if e.status_code == 529:
-            return Response(
-                {'error': 'The AI service is temporarily busy. Please try again in a moment.'},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-        if e.status_code == 429:
-            return Response(
-                {'error': 'AI rate limit reached. Please wait a minute and try again.'},
-                status=status.HTTP_429_TOO_MANY_REQUESTS
-            )
-        return Response(
-            {'error': 'An error occurred processing your request. Please try again.'},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
+        msg, http_status = _provider_error(f'company_chat[{company_id}]', request.user.id, e)
+        return Response({'error': msg}, status=http_status)
     except Exception as e:
         logger.error(f"company_chat error for company {company_id}: {str(e)}")
         return Response(

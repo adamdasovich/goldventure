@@ -48,6 +48,8 @@ export type ChatOutcome =
       partialText: string;
       /** True only for the backend's own daily-quota rejection. */
       limitReached: boolean;
+      /** True for the server's 402: the AI account is out of credit. */
+      paused: boolean;
     };
 
 export interface SendChatOptions {
@@ -180,6 +182,7 @@ export async function sendChatMessage(
     message: error instanceof Error ? error.message : "Failed to get response",
     partialText: text,
     limitReached: error instanceof ApiError && error.limitReached,
+    paused: error instanceof ApiError && error.status === 402,
   });
 
   const emptyAnswer = (): ChatOutcome => ({
@@ -187,6 +190,7 @@ export async function sendChatMessage(
     message: "Socrates returned an empty answer — please try again.",
     partialText: "",
     limitReached: false,
+    paused: false,
   });
 
   try {
