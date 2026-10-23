@@ -31,7 +31,9 @@ tiktoken==0.12.0
 # 2026-10-23: sentence-transformers 5.6.0 (CVE-2026-68770), transformers 5.20.2
 # (CVE-2026-1839/-4372/-5241/-9856), torch 2.14.1 (CVE-2025-3000/-3001,
 # CVE-2026-24747). sentence-transformers 5.x accepts transformers <6;
-# docling-ibm-models accepts torch <3 and transformers <6.
+# docling-ibm-models accepts torch <3 and transformers <6; docling and
+# docling-ibm-models want huggingface-hub <2 while transformers 5.20 wants
+# >=1.31, hence the 1.x pin.
 # torch comes from PyTorch's CPU wheel index: this droplet has no GPU, and the
 # default PyPI wheel drags ~5 GB of nvidia-* CUDA libraries into the venv.
 # (The GPU droplet installs its own CUDA torch at boot, gpu_orchestrator.py.)
@@ -39,6 +41,10 @@ tiktoken==0.12.0
 torch==2.14.1
 transformers==5.20.2
 sentence-transformers==5.6.0
+huggingface-hub==1.33.0
+tokenizers==0.23.3
+safetensors==0.8.0
+accelerate==1.15.0
 rank-bm25==0.2.2
 numpy==2.2.6
 
@@ -47,8 +53,8 @@ numpy==2.2.6
 # 0.7.8. 0.9.x fixes 28 published issues; the in-process API this code uses
 # (AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, CacheMode, result.html /
 # .success / .error_message / .status_code / .pdf) is unchanged, the breaking
-# changes in its changelog are all in its Docker server. 0.9 also stopped
-# depending on litellm, so `pip uninstall litellm` after installing.
+# changes in its changelog are all in its Docker server. 0.9 depends on its
+# own litellm fork (unclecode-litellm), so `pip uninstall litellm` afterwards.
 crawl4ai==0.9.5
 # Browser binaries are installed per version (`playwright install chromium`);
 # bump this and run that together.
@@ -62,7 +68,7 @@ boto3==1.34.34
 django-storages==1.14.6
 
 # Market Data APIs
-requests==2.33.0
+requests==2.34.2             # docling-core 2.104 wants >=2.34.2 (fix was 2.33.0)
 yfinance==0.2.36
 
 # PDF Processing (for Phase 1 priority)
@@ -75,6 +81,7 @@ pypdf==6.21.2
 # 0.2.15 has two advisories with no fixed release as of 2026-10-23; the
 # 0.2.27 line changes rendering, so the bump waits for a report check.
 xhtml2pdf==0.2.15
+reportlab==4.0.9           # xhtml2pdf 0.2.15 wants <4.1
 
 # GA4 Data API client (weekly industry report engagement signal).
 # Optional — only activates when GA4_PROPERTY_ID + GA4_CREDENTIALS_PATH are set.
@@ -102,46 +109,56 @@ stripe==7.12.0
 ipython==8.21.0
 
 # ---------------------------------------------------------------------------
-# Security floors for packages this project does not import directly but
-# that pip-audit flagged on the production venv on 2026-10-23 (639 findings
-# in 61 packages). Each floor is the first release that closes every finding
-# for that package; pip keeps whatever newer version the direct pins resolve
-# to. They are floors, not pins, so they never force a downgrade.
+# Transitive packages this project does not import directly, pinned because
+# pip-audit flagged them on the production venv on 2026-10-23 (639 findings
+# in 61 packages). Each pin is at or above the first release that closes
+# every finding for that package. Exact pins, not floors: with floors the
+# resolver backtracked through the docling / chromadb / pyOpenSSL trees until
+# it gave up ("resolution too deep"). Bump them together, re-run pip-audit.
 # ---------------------------------------------------------------------------
-aiohttp>=3.14.4             # crawl4ai; 72 findings in 3.13.2
-urllib3>=2.8.0              # requests; kubernetes 37 wants >=2.8 too
-certifi>=2026.10.19
-cryptography>=50.0.0
-pyOpenSSL>=26.0.0           # 25.3 pinned cryptography<47 and was already in conflict
-PyJWT>=2.15.0               # simplejwt; 22 findings in 2.10.1
-lxml>=6.1.0                 # crawl4ai 0.9 allows <7
-Pillow>=13.0.0              # 69 findings in 11.3.0; needs the docling floor below
+aiohttp==3.14.5             # crawl4ai; 72 findings in 3.13.2
+urllib3==2.8.0              # requests; kubernetes 37 wants >=2.8 too
+certifi==2026.10.19
+cryptography==50.0.2
+pyOpenSSL==26.4.0           # accepts cryptography 49-50; 25.3 pinned <47 and was already in conflict
+service-identity==26.1.0    # twisted[tls]; wants cryptography>=47
+PyJWT==2.15.1               # simplejwt; 22 findings in 2.10.1
+lxml==6.1.3                 # crawl4ai 0.9 allows <7
+Pillow==13.0.0              # 69 findings in 11.3.0; needs the docling pins below
 # docling is installed on the main server only for the CPU fallback in
 # document_processor_hybrid (never used: processing runs on the GPU droplet,
 # which installs its own copy at boot). 2.64.1 pinned pillow<12, which held
-# Pillow at 11.3.0 with its 69 findings; 2.142+ lifts that pin.
-docling>=2.142.1
-Twisted>=26.4.0             # daphne
-autobahn>=26.7.1            # daphne
-kubernetes>=37.0.1          # chromadb client dep; 34.x pinned urllib3<2.4
-h2>=4.4.1
-hpack>=4.2.0
-anyio>=4.14.2
-filelock>=3.20.3
-fsspec>=2026.6.0
-multidict>=6.9.1
-msgpack>=1.2.1              # channels-redis / autobahn
-orjson>=3.11.6
-protobuf>=6.33.5
-pyasn1>=0.6.4
-pydantic-settings>=2.14.2
-Pygments>=2.20.0
-oauthlib>=4.0.0
-soupsieve>=2.9.0            # beautifulsoup4
-sqlparse>=0.6.0             # Django
-ujson>=5.13.0               # autobahn
-Werkzeug>=3.1.9
-cbor2>=5.9.0                # autobahn
-pdfminer.six>=20251230      # pdfplumber
-nltk>=3.10.3                # crawl4ai; 73 findings in 3.9.2
-setuptools>=83.0.0
+# Pillow at 11.3.0 with its 69 findings; 2.142 and its parts allow Pillow 13.
+docling==2.142.1
+docling-core==2.104.0       # docling-slim wants >=2.103.1,<3; 2.104 is the first with pillow<14
+docling-parse==7.23.0
+docling-ibm-models==4.0.4
+Twisted==26.4.0             # daphne
+autobahn==26.10.2           # daphne
+txaio==26.6.1               # autobahn
+kubernetes==37.0.1          # chromadb client dep; 34.x pinned urllib3<2.4
+pydantic==2.14.1            # kubernetes 37 wants >=2.13.5; everything else <3
+h2==4.4.1
+hpack==4.2.0
+httpx==0.28.1               # anthropic <1, docling <1, crawl4ai >=0.27
+httpcore==1.0.9
+anyio==4.15.1
+filelock==4.2.4
+fsspec==2026.9.0
+multidict==7.1.0
+msgpack==1.2.3              # channels-redis wants ~=1.0
+orjson==3.13.0
+protobuf==6.33.6
+pyasn1==0.6.4
+pydantic-settings==2.16.1
+Pygments==2.21.0
+oauthlib==4.0.0
+soupsieve==3.0.4            # beautifulsoup4
+sqlparse==0.6.0             # Django
+ujson==6.0.0                # autobahn
+Werkzeug==3.1.9
+cbor2==6.1.5                # autobahn
+pdfminer.six==20260107      # pdfplumber 0.11.10 pins exactly this (fix was 20251230)
+nltk==3.10.4                # crawl4ai; 73 findings in 3.9.2
+xxhash==3.8.2               # crawl4ai wants ~=3.4
+setuptools==84.2.1
