@@ -56,6 +56,34 @@ systemctl restart celery-worker celery-scrape celery-interactive celery-beat
 systemctl reload gunicorn
 ```
 
+> **Dependency changes (requirements.txt) do not go into the live venv.** A
+> gunicorn worker recycled by `--max-requests` mid-`pip install` imports a
+> half-upgraded tree. Build a fresh venv beside the live one and swap:
+>
+> ```bash
+> cd /var/www/goldventure/backend
+> nohup bash deploy/build_venv_new.sh > /root/build_venv_new.log 2>&1 &   # fresh venv-new from requirements.txt, ~5 min
+> venv-new/bin/python deploy/import_coverage.py    # every module backend/ imports resolves
+> venv-new/bin/python deploy/functional_check.py   # read-only: ORM, DRF, JWT, reranker scores, RAG, crawl4ai, PDFs
+> bash deploy/swap_venv.sh                         # preflight binaries, migrate, swap, fix shebangs, restart, health
+> bash deploy/swap_venv.sh rollback                # if the health block is bad
+> ```
+>
+> Two traps, both hit on 2026-10-23: (1) a renamed venv's console scripts keep
+> the old absolute shebang (`venv-new/bin/python3`), so after the `mv` systemd
+> fails every unit with `203/EXEC ... No such file or directory`; swap_venv.sh
+> rewrites them. (2) `gunicorn` is exec'd by systemd, never imported, so the
+> import scan cannot miss it for you; it must stay pinned in requirements.txt
+> (the swap preflight checks gunicorn/celery/daphne exist). Together they cost
+> a three-minute API outage.
+>
+> `requirements.txt` is **exact pins throughout** (2026-10-23), including the
+> transitive packages pip-audit flagged: floors made pip backtrack through the
+> docling / chromadb / pyOpenSSL trees until it gave up. Verify a change with
+> `pip install --dry-run -r requirements.txt` before pushing it. torch comes
+> from PyTorch's CPU index (the `--extra-index-url` line); the droplet has no GPU,
+> and the CPU wheels took the venv from 8.4 GB to 2.9 GB.
+
 > **NOTE:** `backend/gunicorn.conf.py` (auto-discovered via the unit's
 > WorkingDirectory; holds the RAG-warmup `post_worker_init` hook) is only
 > re-read by a full `systemctl restart gunicorn` — HUP reload keeps the config
@@ -67,6 +95,14 @@ systemctl reload gunicorn
 The Next.js app runs under **pm2** as process `goldventure-frontend` (`next start`).
 A rebuild is required for any frontend change — `next start` serves the built
 output, so editing source without `npm run build` has no effect.
+
+Node is **22 LTS** from the NodeSource apt repo (`/etc/apt/sources.list.d/nodesource.list`,
+moved from `node_20.x` on 2026-10-23 when Node 20 was six months past end-of-life).
+After any Node upgrade run `pm2 update` so the daemon itself runs on the new
+binary, then **check `pm2 ls` and the site at once**: on 2026-10-23 the restarted
+daemon came back with only the `pm2-logrotate` module and the site returned 502
+until `pm2 resurrect` restored the saved process list (~1 min). Do the upgrade
+with `pm2 save` fresh and `pm2 resurrect` ready.
 
 ```bash
 # After git pull on the server:

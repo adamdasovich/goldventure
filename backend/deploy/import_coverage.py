@@ -1,0 +1,60 @@
+"""Every top-level module the backend imports must resolve in the given venv.
+
+A fresh venv built from requirements.txt only has what the file pulls in; the
+old venv had 353 packages, some of them imported directly without a pin. Run
+with the venv under test:
+  cd /var/www/goldventure/backend && venv-new/bin/python /root/import_coverage.py
+Prints modules that do not resolve, with the files that import them.
+"""
+import ast
+import os
+import sys
+import importlib.util
+import collections
+
+ROOT = '/var/www/goldventure/backend'
+SKIP_DIRS = {'venv', 'venv-new', 'venv-old', '__pycache__', 'node_modules', '.git', 'chroma_db', 'media', 'staticfiles'}
+LOCAL_TOP = set()
+for entry in os.listdir(ROOT):
+    p = os.path.join(ROOT, entry)
+    if entry.endswith('.py'):
+        LOCAL_TOP.add(entry[:-3])
+    elif os.path.isdir(p) and entry not in SKIP_DIRS:
+        LOCAL_TOP.add(entry)
+
+imports = collections.defaultdict(set)
+for dirpath, dirnames, filenames in os.walk(ROOT):
+    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    for fn in filenames:
+        if not fn.endswith('.py'):
+            continue
+        path = os.path.join(dirpath, fn)
+        try:
+            tree = ast.parse(open(path, encoding='utf-8', errors='replace').read(), filename=path)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    imports[a.name.split('.')[0]].add(os.path.relpath(path, ROOT))
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                imports[node.module.split('.')[0]].add(os.path.relpath(path, ROOT))
+
+stdlib = set(sys.stdlib_module_names)
+missing = {}
+for mod, files in sorted(imports.items()):
+    if mod in stdlib or mod in LOCAL_TOP or mod in ('__future__',):
+        continue
+    try:
+        found = importlib.util.find_spec(mod) is not None
+    except (ModuleNotFoundError, ValueError):
+        found = False
+    if not found:
+        missing[mod] = sorted(files)
+
+print(f"python {sys.version.split()[0]} at {sys.prefix}")
+print(f"{len(imports)} distinct top-level imports; {len(missing)} unresolved")
+for mod, files in missing.items():
+    tests_only = all('test' in f for f in files)
+    print(f"  {mod:28s} {'(tests/scripts only) ' if tests_only else ''}{', '.join(files[:4])}{' ...' if len(files) > 4 else ''}")
+sys.exit(1 if any(not all('test' in f for f in fs) for fs in missing.values()) else 0)
