@@ -15,6 +15,19 @@
 
 **User Timezone:** EST (UTC-5)
 
+**Cloud Firewall** `goldventure-main` (DigitalOcean, created 2026-10-23, id
+`921636e2-f4bd-46cf-a529-8da52cfc1317`) is attached to the main droplet:
+inbound tcp 22/80/443 and ICMP from anywhere, tcp 5432 only from the tor1
+default VPC `10.118.0.0/20`, everything else dropped at DO's edge (3000, 8000,
+8001, 8002, 6379 are loopback-only behind nginx anyway). The GPU worker reaches
+PostgreSQL over the VPC (`MAIN_SERVER_PRIVATE_IP`, default `10.118.0.3`, in
+`gpu_orchestrator.py`); a GPU droplet created without `vpc_uuid` lands in that
+VPC because it is the region default. A new service port or a new source for
+5432 is a firewall edit in the DO console (Networking → Firewalls), not a
+`pg_hba.conf` line. Script that built it: `backend/deploy/create_firewall.py`
+(needs a token with firewall scope in `/root/.do_firewall_token`; the
+orchestrator's token is droplet-only and gets 403).
+
 ---
 
 ## Backlog
