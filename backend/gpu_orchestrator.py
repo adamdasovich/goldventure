@@ -251,9 +251,10 @@ class GPUOrchestrator:
         # Check for orphaned GPU droplets on startup (uses the hard timeout version)
         self.cleanup_orphaned_droplets()
 
-        # Drop pg_hba.conf lines for droplets that no longer exist (the live
-        # one, if any, is kept). On the first run after 2026-10-23 this
-        # clears the ~300-line backlog the old appender left.
+        # Drop marked pg_hba.conf lines for droplets that no longer exist (the
+        # live one, if any, is kept). The 312 unmarked lines the old appender
+        # left were cleared once, by hand-equivalent code, on 2026-10-23; an
+        # unmarked line now is treated as hand-maintained and left alone.
         self._prune_pg_hba()
 
     def _load_state(self):
@@ -265,6 +266,7 @@ class GPUOrchestrator:
                     state = json.load(f)
                 self.gpu_droplet_id = state.get('droplet_id')
                 self.gpu_droplet_ip = state.get('droplet_ip')
+                self.gpu_droplet_private_ip = state.get('droplet_private_ip')
                 if state.get('created_at'):
                     self.gpu_created_at = datetime.fromisoformat(state['created_at'])
                 logger.info(f"Loaded state: droplet_id={self.gpu_droplet_id}")
@@ -277,6 +279,7 @@ class GPUOrchestrator:
         state = {
             'droplet_id': self.gpu_droplet_id,
             'droplet_ip': self.gpu_droplet_ip,
+            'droplet_private_ip': self.gpu_droplet_private_ip,
             'created_at': self.gpu_created_at.isoformat() if self.gpu_created_at else None
         }
         with open(state_file, 'w') as f:
@@ -400,11 +403,18 @@ class GPUOrchestrator:
                         # not land in that VPC, say so now rather than after
                         # the worker has timed out on every job.
                         if not self._in_vpc(private_ip):
+                            # Not ready: the caller destroys a droplet whose
+                            # id is still set when this returns False, which
+                            # is cheaper than ten minutes of cloud-init, a
+                            # credential transfer and a worker that times out
+                            # on every job.
                             logger.error(
                                 f"GPU droplet private address {private_ip!r} is not in "
-                                f"{self.VPC_RANGE}: the worker will not reach PostgreSQL at "
-                                f"{self.MAIN_SERVER_PRIVATE_IP}. Check the region's default VPC."
+                                f"{self.VPC_RANGE}: the worker could not reach PostgreSQL at "
+                                f"{self.MAIN_SERVER_PRIVATE_IP}. Check the region's default VPC. "
+                                f"Treating the droplet as not ready so it is destroyed."
                             )
+                            return False
                         # No Chroma grant: the worker writes chunks to
                         # Postgres only, and the main server embeds them
                         # with Voyage. The port stays closed to everything
@@ -430,6 +440,7 @@ class GPUOrchestrator:
                     )
                     self.gpu_droplet_id = None
                     self.gpu_droplet_ip = None
+                    self.gpu_droplet_private_ip = None
                     self.gpu_created_at = None
                     self._save_state()
                     return False
@@ -526,13 +537,16 @@ class GPUOrchestrator:
             removed.append(m.group('ip'))
 
         # The old appender wrote "\n<entry>\n", leaving a blank line per
-        # droplet; collapse runs of blank lines the removals leave behind.
-        collapsed = []
-        for line in kept:
-            if line.strip() == '' and collapsed and collapsed[-1].strip() == '':
-                continue
-            collapsed.append(line)
-        kept = collapsed
+        # droplet; collapse runs of blank lines only when a removal left
+        # them, so a file with no orchestrator lines is never rewritten (or
+        # PostgreSQL reloaded) over its own formatting.
+        if removed:
+            collapsed = []
+            for line in kept:
+                if line.strip() == '' and collapsed and collapsed[-1].strip() == '':
+                    continue
+                collapsed.append(line)
+            kept = collapsed
 
         appended = False
         if add and keep_ip and not present:
@@ -733,6 +747,7 @@ class GPUOrchestrator:
 
             self.gpu_droplet_id = None
             self.gpu_droplet_ip = None
+            self.gpu_droplet_private_ip = None
             self.gpu_created_at = None
             self._save_state()
             # The address goes back to DigitalOcean's pool; its database
@@ -748,6 +763,7 @@ class GPUOrchestrator:
                 logger.warning("Droplet not found - clearing state (droplet was likely already destroyed)")
                 self.gpu_droplet_id = None
                 self.gpu_droplet_ip = None
+                self.gpu_droplet_private_ip = None
                 self.gpu_created_at = None
                 self._save_state()
                 self._prune_pg_hba()
@@ -1021,7 +1037,12 @@ touch /opt/goldventure/.ready
         # private address is outside VPC_RANGE; repeat it here so the failure
         # sits next to the credentials that will not work.
         db_host = self.MAIN_SERVER_PRIVATE_IP
-        if not self._in_vpc(self.gpu_droplet_private_ip):
+        if self.gpu_droplet_private_ip is None:
+            # State written by a build before the private address was
+            # recorded; wait_for_droplet_ready checked it when the droplet
+            # came up, so this is not an alarm.
+            logger.info(f"Worker DB_HOST={db_host}; droplet private address not on record")
+        elif not self._in_vpc(self.gpu_droplet_private_ip):
             logger.error(
                 f"Handing the worker DB_HOST={db_host} although its private address "
                 f"{self.gpu_droplet_private_ip!r} is not in {self.VPC_RANGE}"
@@ -1109,6 +1130,7 @@ DB_PASSWORD={db_password}
                     if droplet_id == self.gpu_droplet_id:
                         self.gpu_droplet_id = None
                         self.gpu_droplet_ip = None
+                        self.gpu_droplet_private_ip = None
                         self.gpu_created_at = None
                         self._save_state()
                     continue
@@ -1131,6 +1153,7 @@ DB_PASSWORD={db_password}
                 )
                 self.gpu_droplet_id = None
                 self.gpu_droplet_ip = None
+                self.gpu_droplet_private_ip = None
                 self.gpu_created_at = None
                 self._save_state()
 

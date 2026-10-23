@@ -52,9 +52,19 @@ for mod, files in sorted(imports.items()):
     if not found:
         missing[mod] = sorted(files)
 
+def is_test_file(rel_path: str) -> bool:
+    """A test module, by Django's and pytest's conventions: tests.py,
+    tests_*.py, test_*.py, or anything under a tests/ directory. A substring
+    match would also excuse latest_*.py or contest/."""
+    parts = rel_path.replace('\\', '/').split('/')
+    name = parts[-1]
+    return (name == 'tests.py' or name.startswith('tests_') or name.startswith('test_')
+            or 'tests' in parts[:-1])
+
+
 print(f"python {sys.version.split()[0]} at {sys.prefix}")
 print(f"{len(imports)} distinct top-level imports; {len(missing)} unresolved")
 for mod, files in missing.items():
-    tests_only = all('test' in f for f in files)
-    print(f"  {mod:28s} {'(tests/scripts only) ' if tests_only else ''}{', '.join(files[:4])}{' ...' if len(files) > 4 else ''}")
-sys.exit(1 if any(not all('test' in f for f in fs) for fs in missing.values()) else 0)
+    tests_only = all(is_test_file(f) for f in files)
+    print(f"  {mod:28s} {'(tests only) ' if tests_only else ''}{', '.join(files[:4])}{' ...' if len(files) > 4 else ''}")
+sys.exit(1 if any(not all(is_test_file(f) for f in fs) for fs in missing.values()) else 0)

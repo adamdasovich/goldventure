@@ -62,10 +62,15 @@ git add -A && git commit -m "Description" && git push
 ssh root@137.184.168.166
 cd /var/www/goldventure && git pull
 
-# 3. Restart services (if backend changes) — THREE workers, not one
+# 3. Apply migrations BEFORE any worker sees the new code. A recycled
+#    gunicorn worker imports the pulled tree on its own; if the code expects
+#    a table that does not exist yet, every request touching it 500s.
+cd backend && venv/bin/python manage.py migrate --no-input && cd ..
+
+# 4. Restart services (if backend changes) — THREE workers, not one
 systemctl restart celery-worker celery-scrape celery-interactive celery-beat
 
-# 4. Reload Gunicorn (zero-downtime, picks up new code)
+# 5. Reload Gunicorn (zero-downtime, picks up new code)
 systemctl reload gunicorn
 ```
 
@@ -228,16 +233,13 @@ restarts**. A failed deploy costs a restart rather than an outage.
 > ./deploy.sh
 > ```
 
-> **NOTE:** The `grep -v` filters an unsuppressable build warning
-> (`[baseline-browser-mapping] The data in this module is over two months old`).
-> It comes from `next/dist/compiled/browserslist/index.js` — Next 16.0.10's
-> **vendored** copy, which does a bare `timestamp < twoMonthsAgo && console.warn()`
-> with no env-var guard. `BROWSERSLIST_IGNORE_OLD_DATA` exists only in the
-> standalone `baseline-browser-mapping` package and has no effect here, and no
-> dependency bump silences it. Cosmetic only, no runtime impact; it should go away
-> on a future Next upgrade (currently on 16.0.10). Drop the pipe once it does.
-> Keep `set -o pipefail` — without it the pipeline reports grep's exit status and
-> a broken build would look like it succeeded.
+> **NOTE (historical):** on Next 16.0.x every build printed an unsuppressable
+> `[baseline-browser-mapping] The data in this module is over two months old`
+> warning from Next's vendored browserslist, and `deploy.sh` filtered it with
+> `grep -v`. Next 16.4.2 (2026-10-23) no longer prints it and the filter is
+> gone. If a future Next brings it back, filter the saved log file as the
+> script does now, never pipe `npm run build` itself: the pipeline's status
+> would be the filter's and a broken build would look like it succeeded.
 
 > **NOTE:** `npm run test:mobile` (Playwright, `frontend/tests/mobile/`) guards
 > the mobile layout at 320/375/390 and 667x375 landscape — viewport overflow,

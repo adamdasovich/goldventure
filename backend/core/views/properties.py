@@ -613,7 +613,8 @@ class PropertyMediaViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         unique_filename = f"{uuid.uuid4().hex}{ext}"
 
         # Determine storage path based on media type
-        storage_path = f"properties/{listing_id}/{media_type}s/{unique_filename}"
+        # listing.id, not the request string: int() accepts ' 7', '+7' and '07'.
+        storage_path = f"properties/{listing.id}/{media_type}s/{unique_filename}"
 
         # Save file
         try:

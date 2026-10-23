@@ -70,8 +70,12 @@ def migrate_plan():
     from io import StringIO
     out = StringIO()
     call_command('migrate', '--plan', stdout=out)
-    lines = [l for l in out.getvalue().splitlines() if l.strip()]
-    return f"{len(lines) - 1 if lines else 0} pending: " + '; '.join(l.strip() for l in lines[1:6])
+    # Output is "Planned operations:" then either "  No planned migration
+    # operations." or one "  app.0001_name" line (plus indented operation
+    # lines) per pending migration.
+    lines = [l.strip() for l in out.getvalue().splitlines() if l.strip()]
+    pending = [l for l in lines[1:] if not l.startswith('No planned') and '.' in l.split()[0]]
+    return f"{len(pending)} pending" + (': ' + '; '.join(pending[:5]) if pending else '')
 
 
 check('migrate --plan (nothing applied)', migrate_plan)

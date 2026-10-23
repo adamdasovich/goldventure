@@ -93,11 +93,9 @@ function Skeleton({ className = "" }: { className?: string }) {
   );
 }
 
-// Rolled once per page load: a render must not call Math.random().
-const SKELETON_BAR_HEIGHTS = Array.from(
-  { length: 6 },
-  () => `${30 + Math.random() * 70}%`,
-);
+// Fixed, not random: the page is prerendered, so server and client must
+// agree on these or every cold load logs a style hydration mismatch.
+const SKELETON_BAR_HEIGHTS = ["62%", "45%", "88%", "37%", "71%", "54%"];
 
 function LoadingSkeleton() {
   return (
@@ -162,7 +160,10 @@ export default function FinancingFlowClient() {
       const res = await toolsAPI.financingFlow(params);
       setData(res as FlowData);
     } catch (e) {
-      setError((e as { message?: string } | undefined)?.message || "Failed to load financing data.");
+      setError(
+        (e as { message?: string } | undefined)?.message ||
+          "Failed to load financing data.",
+      );
     } finally {
       setLoading(false);
     }
@@ -353,7 +354,8 @@ export default function FinancingFlowClient() {
                               {formatType(t.type)}
                             </span>
                             <span className="text-slate-400 whitespace-nowrap">
-                              {t.count} deals &middot; {formatMoney(t.total_usd)}
+                              {t.count} deals &middot;{" "}
+                              {formatMoney(t.total_usd)}
                             </span>
                           </div>
                           <div className="w-full h-2 rounded-full bg-slate-800/80">
@@ -385,7 +387,8 @@ export default function FinancingFlowClient() {
                               {c.commodity}
                             </span>
                             <span className="text-slate-400 whitespace-nowrap">
-                              {c.count} deals &middot; {formatMoney(c.total_usd)}
+                              {c.count} deals &middot;{" "}
+                              {formatMoney(c.total_usd)}
                             </span>
                           </div>
                           <div className="w-full h-2 rounded-full bg-slate-800/80">

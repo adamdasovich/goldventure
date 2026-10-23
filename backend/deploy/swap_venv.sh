@@ -48,7 +48,13 @@ echo "[$(date -Is)] migrate under venv-new"
 venv-new/bin/python manage.py migrate --no-input 2>&1 | tail -6 || { echo "migrate failed; venv not swapped"; exit 1; }
 echo "[$(date -Is)] swap"
 [ -d venv-old ] && rm -rf venv-old
-mv venv venv-old && mv venv-new venv || { echo "swap failed"; exit 1; }
+mv venv venv-old || { echo "could not move the live venv aside; nothing changed"; exit 1; }
+if ! mv venv-new venv; then
+  # Never leave the box with no venv at all: the running services survive on
+  # open handles only until the next worker recycle.
+  mv venv-old venv && echo "second mv failed; live venv restored, nothing changed"
+  exit 1
+fi
 fix_shebangs venv venv-new
 echo "[$(date -Is)] restart"
 systemctl reset-failed

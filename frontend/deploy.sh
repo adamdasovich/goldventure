@@ -107,16 +107,17 @@ fi
 log "Building into $BUILD_DIR (live site still served from $LIVE_DIR)"
 rm -rf "$BUILD_DIR"
 
-# Log the build and filter for display afterwards, rather than piping into
-# grep: piped, the pipeline's status is grep's, so a build that printed only
-# filtered lines would look like a failure and a failed build could look fine.
-# This way npm's exit status is npm's alone.
+# Log the build and show the tail afterwards, rather than piping npm into
+# anything: piped, the pipeline's status is the last command's, so a failed
+# build could look fine. This way npm's exit status is npm's alone. (Until
+# Next 16.4 a `grep -v baseline-browser-mapping` sat here to hide a vendored
+# browserslist warning; 16.4 no longer prints it.)
 BUILD_LOG="$(mktemp)"
 if ! NEXT_DIST_DIR="$BUILD_DIR" npm run build >"$BUILD_LOG" 2>&1; then
-  grep -v baseline-browser-mapping "$BUILD_LOG" | tail -40
+  tail -40 "$BUILD_LOG"
   fail "build failed — $LIVE_DIR untouched, site still serving the old build"
 fi
-grep -v baseline-browser-mapping "$BUILD_LOG" | tail -12 || true
+tail -12 "$BUILD_LOG" || true
 
 [ -f "$BUILD_DIR/BUILD_ID" ] || fail "no BUILD_ID in $BUILD_DIR — build produced nothing usable"
 

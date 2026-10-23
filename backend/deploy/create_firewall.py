@@ -85,6 +85,11 @@ if '--apply' not in sys.argv:
 assert any(r['ports'] == '22' for r in body['inbound_rules'] if r['protocol'] == 'tcp')
 
 if have:
+    # PUT replaces the whole firewall: keep every droplet and tag attached
+    # since, or an update to the rules would silently detach them.
+    body['droplet_ids'] = sorted(set(have[0].get('droplet_ids', [])) | {droplet_id})
+    if have[0].get('tags'):
+        body['tags'] = have[0]['tags']
     status, out = api('PUT', f'firewalls/{have[0]["id"]}', body)
 else:
     status, out = api('POST', 'firewalls', body)

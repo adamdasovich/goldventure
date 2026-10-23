@@ -138,6 +138,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           },
         );
 
+        if (response.status >= 500 || response.status === 429) {
+          // The server, not the token, failed. Keep the session; the next
+          // interval tick or 401-driven call retries with the same token.
+          return null;
+        }
         if (!response.ok) {
           // Refresh token is invalid, log out
           throw new Error("Refresh token expired");
@@ -155,20 +160,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         return newAccessToken;
-      } catch {
+      } catch (err) {
+        if (err instanceof TypeError) {
+          // fetch() itself failed (offline, DNS, aborted): nothing is known
+          // about the token, so keep the session and retry later.
+          return null;
+        }
         // Since 2026-10-23 the backend blacklists a refresh token the moment
         // it is rotated, so when two tabs refresh with the same token (both
         // restored at once, both 50-minute timers firing together) the loser
         // gets a 401 for a session that is perfectly alive in the other tab.
-        // Before giving up, wait for the winner to finish writing and adopt
-        // the tokens it stored; only a token nobody replaced means the
+        // Before giving up, give the winner up to ~6 s to finish writing and
+        // adopt the tokens it stored; only a token nobody replaced means the
         // session is really gone.
-        await new Promise((r) => setTimeout(r, 1500));
-        const storedRefresh = localStorage.getItem("refreshToken");
-        const storedAccess = localStorage.getItem("accessToken");
-        if (storedRefresh && storedRefresh !== refreshToken && storedAccess) {
-          setAccessToken(storedAccess);
-          return storedAccess;
+        for (let i = 0; i < 12; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          const storedRefresh = localStorage.getItem("refreshToken");
+          const storedAccess = localStorage.getItem("accessToken");
+          if (storedRefresh && storedRefresh !== refreshToken && storedAccess) {
+            setAccessToken(storedAccess);
+            return storedAccess;
+          }
         }
         // Refresh failed, clear the session — but WITHOUT the hard redirect:
         // this path fires from background refreshes and page-mount checks,

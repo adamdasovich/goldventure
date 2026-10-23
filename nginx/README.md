@@ -67,6 +67,7 @@ ecosystem.config.js` + `pm2 save`, then reload nginx.
 - **`/media/` refuses active content.** Uploads are served from the site's
   own origin, so an `.html`/`.svg`/`.js`/`.xml` file there would be stored
   XSS with the site's cookies in scope. The nested location returns 404 for
-  those extensions and the block sends `nosniff` plus a sandboxing CSP; the
+  those extensions and the block sends `nosniff` (no CSP `sandbox`: Chrome's
+  PDF viewer is a plugin and would not render under it, found the same day); the
   upload views enforce a document/image allowlist with magic-byte checks
   (`core/upload_validation.py`). Both layers are deliberate.
