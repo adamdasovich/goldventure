@@ -7,6 +7,7 @@
  * Usage on company pages, property pages, or anywhere mining terminology appears
  */
 
+import Link from 'next/link';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import GlossaryLink from './GlossaryLink';
 
@@ -46,12 +47,12 @@ export default function GlossaryQuickRef({
         <CardHeader>
           <div className="flex items-center justify-between mb-2">
             <CardTitle className="text-lg">{title}</CardTitle>
-            <a
+            <Link
               href="/glossary"
               className="text-sm text-gold-400 hover:text-gold-300"
             >
               View All →
-            </a>
+            </Link>
           </div>
           <div className="flex flex-wrap gap-2">
             {terms.slice(0, 6).map((item, idx) => (
@@ -77,7 +78,7 @@ export default function GlossaryQuickRef({
               Quick reference guide to common mining and investment terms
             </CardDescription>
           </div>
-          <a
+          <Link
             href="/glossary"
             className="text-gold-400 hover:text-gold-300 flex items-center gap-2 whitespace-nowrap"
           >
@@ -85,7 +86,7 @@ export default function GlossaryQuickRef({
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
             </svg>
-          </a>
+          </Link>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -120,9 +121,9 @@ export default function GlossaryQuickRef({
         <div className="mt-4 pt-4 border-t border-slate-700">
           <p className="text-sm text-slate-400">
             New to junior mining?{' '}
-            <a href="/glossary" className="text-gold-400 hover:text-gold-300">
+            <Link href="/glossary" className="text-gold-400 hover:text-gold-300">
               Browse our complete glossary
-            </a>
+            </Link>
             {' '}of 60+ industry terms, or learn about{' '}
             <a href="/financial-hub" className="text-gold-400 hover:text-gold-300">
               mining investment fundamentals

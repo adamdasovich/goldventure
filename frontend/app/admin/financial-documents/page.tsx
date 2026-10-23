@@ -158,11 +158,6 @@ export default function FinancialDocumentsPage() {
     }`,
   });
 
-  useEffect(() => {
-    fetchRows();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, search]);
-
   const fetchRows = async () => {
     try {
       setLoading(true);
@@ -182,12 +177,18 @@ export default function FinancialDocumentsPage() {
       if (!rowsRes.ok) throw new Error("Failed to load the financial filings");
       setRows(await rowsRes.json());
       if (summaryRes.ok) setSummary(await summaryRes.json());
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchRows shows the spinner before refetching; moving that would change the loading UI
+    fetchRows();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchRows is recreated each render; depending on it would refetch in a loop
+  }, [tab, search]);
 
   const act = async (
     row: FinancialDocument,
@@ -222,8 +223,8 @@ export default function FinancialDocumentsPage() {
             : `Marked ${row.title} for ${row.company_name} reviewed (${(data.cleared || []).join(", ")}).`,
       );
       fetchRows();
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setBusy(null);
     }

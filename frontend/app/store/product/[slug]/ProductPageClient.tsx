@@ -88,7 +88,7 @@ export default function ProductPageClient({ initialProduct = null, initialRelate
           Product Not Found
         </h1>
         <p className="text-slate-400 mb-6">
-          The product you're looking for doesn't exist or has been removed.
+          The product you&apos;re looking for doesn&apos;t exist or has been removed.
         </p>
         <Link
           href="/store"

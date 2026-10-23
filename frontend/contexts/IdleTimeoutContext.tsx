@@ -33,7 +33,7 @@ interface IdleTimeoutProviderProps {
 
 export function IdleTimeoutProvider({ children }: IdleTimeoutProviderProps) {
   const { isAuthenticated, logout } = useAuth();
-  const [lastActivity, setLastActivity] = useState<number>(Date.now());
+  const [lastActivity, setLastActivity] = useState<number>(() => Date.now());
   // Mirror of lastActivity readable synchronously inside effects. The idle
   // check below runs immediately when isAuthenticated flips to true, in the
   // same commit as the login-reset effect — a state value would still be the
@@ -120,6 +120,7 @@ export function IdleTimeoutProvider({ children }: IdleTimeoutProviderProps) {
   // Check for idle state
   useEffect(() => {
     if (!isAuthenticated) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the warning and idle flags are owned by the interval below; they are reset when the session ends, where no timer runs
       setShowWarning(false);
       setIsIdle(false);
       return;

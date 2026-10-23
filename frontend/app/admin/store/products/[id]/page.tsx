@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   storeAdminAPI,
-  type StoreProductAdmin,
   type StoreCategoryAdmin,
   type StoreProductImage,
   type StoreProductVariant,
@@ -57,7 +56,7 @@ export default function ProductEditPage() {
 
   const [images, setImages] = useState<StoreProductImage[]>([]);
   const [variants, setVariants] = useState<StoreProductVariant[]>([]);
-  const [digitalAssets, setDigitalAssets] = useState<StoreDigitalAsset[]>([]);
+  const [, setDigitalAssets] = useState<StoreDigitalAsset[]>([]);
 
   // New image/variant forms
   const [newImageUrl, setNewImageUrl] = useState("");
@@ -583,6 +582,7 @@ export default function ProductEditPage() {
               {images.map((image) => (
                 <div key={image.id} className="relative group">
                   <div className="aspect-square bg-slate-800 rounded-lg overflow-hidden">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns */}
                     <img
                       src={image.image_url}
                       alt={image.alt_text || ""}

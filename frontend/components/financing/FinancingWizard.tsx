@@ -316,6 +316,7 @@ export function FinancingWizard({
   // Keep a terms entry for every selected kind (and keep entries the user
   // un-ticked, so re-ticking restores what was typed).
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- terms is user-edited state keyed by kind; a newly ticked kind needs its entry seeded, and un-ticked entries must survive, so it cannot be derived
     setTerms((prev) => {
       const next = { ...prev };
       for (const k of selectedKinds) if (!next[k]) next[k] = emptyTerms(k);

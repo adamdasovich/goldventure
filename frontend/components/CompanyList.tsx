@@ -12,21 +12,20 @@ export default function CompanyList() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const loadCompanies = async () => {
+      try {
+        setLoading(true);
+        const response = await companyAPI.getAll();
+        setCompanies(response.results || []);
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load companies');
+      } finally {
+        setLoading(false);
+      }
+    };
     loadCompanies();
   }, []);
-
-  const loadCompanies = async () => {
-    try {
-      setLoading(true);
-      const response = await companyAPI.getAll();
-      setCompanies(response.results || []);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load companies');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   if (loading) {
     return (

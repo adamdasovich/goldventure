@@ -152,8 +152,8 @@ export default function UnusualActivityClient() {
     );
     if (!requested || selected || available.length === 0) return;
     const match = available.find((c) => String(c.id) === requested);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_id= once the list has loaded; the picker owns the same state
     if (match) setSelected(match);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [available, selected]);
 
 
@@ -168,8 +168,8 @@ export default function UnusualActivityClient() {
         volume_multiple: String(multiple),
       })) as ActivityData;
       setData(res);
-    } catch (e: any) {
-      setError(e?.message || "Failed to scan for unusual activity.");
+    } catch (e) {
+      setError((e as { message?: string } | undefined)?.message || "Failed to scan for unusual activity.");
     } finally {
       setLoading(false);
     }
@@ -177,6 +177,7 @@ export default function UnusualActivityClient() {
 
   // Re-scan whenever the company or filters change.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- re-run when the company or filters change; the loading flag must flip before the request is awaited
     if (selected) runScan();
   }, [selected, days, multiple, runScan]);
 

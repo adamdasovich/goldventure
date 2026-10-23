@@ -81,7 +81,7 @@ export default function CompanyFinancingPage() {
   const [selectedFinancing, setSelectedFinancing] = useState<Financing | null>(
     null,
   );
-  const [aggregate, setAggregate] = useState<FinancingAggregate | null>(null);
+  const [, setAggregate] = useState<FinancingAggregate | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showLogin, setShowLogin] = useState(false);
@@ -110,16 +110,10 @@ export default function CompanyFinancingPage() {
   useEffect(() => {
     if (!user) {
       // Redirect non-logged-in users to login
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- opens the login modal in answer to the auth state; the modal is the redirect
       setShowLogin(true);
     }
   }, [user]);
-
-  useEffect(() => {
-    if (companyId) {
-      fetchCompanyAndFinancings();
-      fetchStockQuote();
-    }
-  }, [companyId]);
 
   const fetchStockQuote = async () => {
     try {
@@ -133,6 +127,30 @@ export default function CompanyFinancingPage() {
       console.error("Failed to fetch stock quote:", err);
     } finally {
       setStockLoading(false);
+    }
+  };
+
+  const fetchFinancingAggregate = async (financingId: number) => {
+    try {
+      const headers: Record<string, string> = {};
+      if (accessToken) {
+        headers["Authorization"] = `Bearer ${accessToken}`;
+      }
+      const res = await fetch(
+        `${API_URL}/investments/aggregates/?financing=${financingId}`,
+        {
+          headers,
+        },
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const aggregates = data.results || data;
+        if (aggregates.length > 0) {
+          setAggregate(aggregates[0]);
+        }
+      }
+    } catch (err) {
+      console.error("Failed to fetch aggregate:", err);
     }
   };
 
@@ -174,29 +192,14 @@ export default function CompanyFinancingPage() {
     }
   };
 
-  const fetchFinancingAggregate = async (financingId: number) => {
-    try {
-      const headers: Record<string, string> = {};
-      if (accessToken) {
-        headers["Authorization"] = `Bearer ${accessToken}`;
-      }
-      const res = await fetch(
-        `${API_URL}/investments/aggregates/?financing=${financingId}`,
-        {
-          headers,
-        },
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const aggregates = data.results || data;
-        if (aggregates.length > 0) {
-          setAggregate(aggregates[0]);
-        }
-      }
-    } catch (err) {
-      console.error("Failed to fetch aggregate:", err);
+  useEffect(() => {
+    if (companyId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the fetchers show their loading flags before awaiting and set data when the requests resolve
+      fetchCompanyAndFinancings();
+      fetchStockQuote();
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the fetchers are recreated each render; the data is keyed on companyId only
+  }, [companyId]);
 
   const fetchMyInterestStatus = async (financingId: number) => {
     if (!accessToken) return;
@@ -237,6 +240,7 @@ export default function CompanyFinancingPage() {
   // totals stayed on screen attributed to round B.
   useEffect(() => {
     if (selectedFinancing) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the previous round's totals before the new round's fetch (see the comment above)
       setInterestAggregate(null);
       setInterestStatus(null);
       fetchInterestAggregate(selectedFinancing.id);
@@ -244,6 +248,7 @@ export default function CompanyFinancingPage() {
         fetchMyInterestStatus(selectedFinancing.id);
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the fetchers are recreated each render; the data is keyed on the selected round
   }, [selectedFinancing, user, accessToken]);
 
   const handleExpressInterest = async () => {
@@ -477,6 +482,7 @@ export default function CompanyFinancingPage() {
         <div className="max-w-7xl mx-auto">
           <div className="flex items-center gap-4">
             {company?.logo_url ? (
+              // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
               <img
                 src={company.logo_url}
                 alt={company.name}

@@ -46,7 +46,10 @@ function MyListingsContent() {
   const searchParams = useSearchParams();
   const { user, accessToken, isLoading: authLoading } = useAuth();
   const [listings, setListings] = useState<PropertyListingListItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(true);
+  // Nothing is fetched for a signed-out visitor, so the spinner only shows
+  // while a request for the signed-in user is in flight.
+  const loading = fetching && !(!authLoading && !accessToken);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [stats, setStats] = useState({
@@ -62,7 +65,7 @@ function MyListingsContent() {
     const fetchListings = async () => {
       if (!accessToken) return;
 
-      setLoading(true);
+      setFetching(true);
       setError(null);
 
       try {
@@ -107,14 +110,12 @@ function MyListingsContent() {
         console.error("Failed to fetch listings:", err);
         setError("Failed to load your listings. Please try again.");
       } finally {
-        setLoading(false);
+        setFetching(false);
       }
     };
 
     if (!authLoading && accessToken) {
       fetchListings();
-    } else if (!authLoading && !accessToken) {
-      setLoading(false);
     }
   }, [accessToken, authLoading, statusFilter]);
 
@@ -167,7 +168,7 @@ function MyListingsContent() {
             You need to be logged in to view your listings.
           </p>
           <Button variant="primary" onClick={() => router.push("/properties")}>
-            Go to Prospector's Exchange
+            Go to Prospector&apos;s Exchange
           </Button>
         </Card>
       </div>
@@ -340,6 +341,7 @@ function MyListingsContent() {
                     {/* Image */}
                     <div className="w-full md:w-48 h-32 bg-slate-800 rounded-lg overflow-hidden flex-shrink-0">
                       {listing.hero_image ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- user-uploaded listing image of unknown size; next/image would change the layout
                         <img
                           src={listing.hero_image}
                           alt={listing.title}

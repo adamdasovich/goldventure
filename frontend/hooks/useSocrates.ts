@@ -87,6 +87,7 @@ export function useSocrates(options: UseSocratesOptions) {
 
   // A fixed scope follows the prop (the company page can change company).
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a fixed scope follows the prop (the company page can change company under the same hook) while an unscoped surface keeps the user's own @company choice in state
     if (options.scope !== undefined) setScope(options.scope);
   }, [options.scope]);
 
@@ -102,7 +103,9 @@ export function useSocrates(options: UseSocratesOptions) {
   );
 
   const messagesRef = useRef(messages);
-  messagesRef.current = messages;
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const send = useCallback(
     async (text: string, mode: ChatMode = "") => {

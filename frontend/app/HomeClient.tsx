@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import Link from "next/link";
 import AskEditorWidget from "@/components/AskEditorWidget";
 import SocratesMascot from "@/components/socrates/SocratesMascot";
@@ -20,7 +20,7 @@ import { BETA_FREE_ACCESS } from "@/lib/beta";
 import type { PlatformStats } from "@/lib/platformStats";
 
 interface HomeClientProps {
-  initialArticles?: any[];
+  initialArticles?: ComponentProps<typeof NewsArticles>["initialArticles"];
   initialArticlesTotal?: number;
   /** Live counts for the platform map's engine card (server-fetched). */
   stats?: PlatformStats;

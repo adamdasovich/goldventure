@@ -1,6 +1,9 @@
 import { notFound } from "next/navigation";
 import CompanyDetailClient from "../CompanyDetailClient";
-import CompanyProfileContent from "../CompanyProfileContent";
+import CompanyProfileContent, {
+  type ResourceRow,
+} from "../CompanyProfileContent";
+import type { NewsRelease, Project } from "@/lib/api";
 import { parseCompanyIdParam } from "@/lib/companyUrl";
 import { companyStaticParams } from "@/lib/companyStaticParams";
 import { dedupeReleases } from "@/lib/newsReleases";
@@ -81,14 +84,14 @@ export default async function CompanyDetailPage({ params }: Props) {
     insiderSummary = null;
   }
   const projects = projectsRes?.ok ? await projectsRes.json() : [];
-  const projectList: any[] = Array.isArray(projects)
+  const projectList: Project[] = Array.isArray(projects)
     ? projects
     : projects.results || [];
 
   // The news endpoint returns a `financial` bucket that is a SUBSET of
   // `non_financial` (which is really "all releases"), so a naive merge lists
   // every financing release twice. Dedupe by id.
-  let news: any[] = [];
+  let news: NewsRelease[] = [];
   if (newsRes?.ok) {
     try {
       const payload = await newsRes.json();
@@ -103,7 +106,7 @@ export default async function CompanyDetailPage({ params }: Props) {
 
   // Resource estimates across the company's projects. Empty for the ~75%
   // of companies without one on file; the section simply does not render.
-  let resources: any[] = [];
+  let resources: ResourceRow[] = [];
   if (resourcesRes?.ok) {
     try {
       const payload = await resourcesRes.json();

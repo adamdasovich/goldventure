@@ -36,6 +36,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import type { CompanyResource, CompanyAccessRequest } from "@/types/api";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import type { FinancingRecord } from "@/lib/financing";
 import InsiderActivityPanel from "@/components/company/InsiderActivityPanel";
 import ManagementPanel from "@/components/company/ManagementPanel";
 import FinancialStatementsPanel from "@/components/company/FinancialStatementsPanel";
@@ -286,7 +287,7 @@ export default function CompanyDetailClient({
   const [scrapeError, setScrapeError] = useState<string | null>(null);
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
-  const [financings, setFinancings] = useState<any[]>([]);
+  const [financings, setFinancings] = useState<FinancingRecord[]>([]);
   const [interestAggregates, setInterestAggregates] = useState<
     Record<
       number,
@@ -376,157 +377,6 @@ export default function CompanyDetailClient({
   const API_URL =
     process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
-  useEffect(() => {
-    // Create AbortController for cleanup
-    const abortController = new AbortController();
-
-    if (companyId) {
-      // Skip company/projects fetch if we have SSR data
-      if (!initialCompany) {
-        fetchCompanyDetails(abortController.signal);
-      }
-      fetchNewsReleases(abortController.signal);
-      fetchFinancings(abortController.signal);
-      fetchStockQuote(abortController.signal);
-      fetchCompanyResources(abortController.signal);
-    }
-
-    // Cleanup: abort requests on dependency change or unmount
-    return () => {
-      abortController.abort();
-    };
-  }, [companyId]);
-
-  // Check user's representative status for this company
-  useEffect(() => {
-    if (accessToken && companyId && user) {
-      checkRepresentativeStatus();
-    }
-  }, [accessToken, companyId, user]);
-
-  /* Ask the server rather than deriving this from user.company_id.
-     Editing needs an approved link AND an active company subscription, and the
-     client can only see the first half — so deriving it locally showed edit
-     buttons that the API then refused. */
-  const checkRepresentativeStatus = async () => {
-    if (!accessToken) {
-      setIsCompanyRep(false);
-      setPendingRequest(null);
-      setCanEditCompany(false);
-      setRequiresSubscription(false);
-      return;
-    }
-
-    try {
-      setPendingRequest(null);
-
-      const companyIdNum = parseInt(companyId);
-      const access = await companyAPI
-        .canEdit(companyIdNum, accessToken)
-        .catch(() => null);
-
-      setCanEditCompany(!!access?.can_edit);
-      setIsCompanyRep(
-        !!access?.is_representative || !!user?.is_superuser || !!user?.is_staff,
-      );
-      setRequiresSubscription(!!access?.requires_subscription);
-      setPaymentNeedsAttention(!!access?.payment_needs_attention);
-
-      // Only look for a pending request when they aren't already attached.
-      if (access?.is_representative) return;
-
-      const response = await accessRequestAPI
-        .getMyRequest(accessToken)
-        .catch(() => null);
-      if (response && "id" in response) {
-        const request = response as CompanyAccessRequest;
-        if (request.company === companyIdNum && request.status === "pending") {
-          setPendingRequest(request);
-        }
-      }
-    } catch (err) {
-      console.error("Failed to check representative status:", err);
-    }
-  };
-
-  /* Back from Stripe. The webhook is asynchronous, so reconcile against the
-     session id in the URL rather than leaving the page read-only for however
-     long the event takes to arrive. */
-  useEffect(() => {
-    if (!accessToken) return;
-    const query = new URLSearchParams(window.location.search);
-    const outcome = query.get("company_subscription");
-    if (!outcome) return;
-
-    if (outcome === "canceled") {
-      setSubscriptionNotice("Checkout cancelled — nothing was charged.");
-      return;
-    }
-    if (outcome !== "success") return;
-
-    const sessionId = query.get("session_id");
-    if (!sessionId) return;
-
-    setSubscriptionNotice("Confirming your subscription…");
-    companyPlanAPI
-      .confirmCheckout(accessToken, sessionId)
-      .then((res) => {
-        setSubscriptionNotice(
-          res.is_active
-            ? "Subscription active — you can edit this page now."
-            : "Payment received — editing will unlock shortly.",
-        );
-        if (res.is_active) checkRepresentativeStatus();
-      })
-      .catch(() => {
-        setSubscriptionNotice(
-          "Payment received — editing will unlock shortly.",
-        );
-      });
-    // checkRepresentativeStatus is stable enough for this one-shot effect; it
-    // reads accessToken/companyId, both of which are in the dep list already.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accessToken, companyId]);
-
-  /** Open the company's Stripe billing portal — where a failed card is fixed. */
-  const handleCompanyBilling = async () => {
-    if (!accessToken) return;
-    setSubscriptionNotice(null);
-    try {
-      const res = await companyPlanAPI.getBillingPortal(
-        accessToken,
-        window.location.href,
-      );
-      window.location.href = res.portal_url;
-    } catch (err) {
-      setSubscriptionNotice(
-        err instanceof Error
-          ? err.message
-          : "Could not open the billing portal.",
-      );
-    }
-  };
-
-  /** Send an approved representative to Stripe to subscribe their company. */
-  const handleCompanySubscribe = async (interval: "month" | "year") => {
-    if (!accessToken) return;
-    setStartingCheckout(true);
-    setSubscriptionNotice(null);
-    try {
-      const res = await companyPlanAPI.createCheckout(
-        accessToken,
-        interval,
-        window.location.origin,
-      );
-      window.location.href = res.checkout_url;
-    } catch (err) {
-      setSubscriptionNotice(
-        err instanceof Error ? err.message : "Could not start checkout.",
-      );
-      setStartingCheckout(false);
-    }
-  };
-
   const fetchCompanyResources = async (signal?: AbortSignal) => {
     try {
       setResourcesLoading(true);
@@ -614,33 +464,6 @@ export default function CompanyDetailClient({
     }
   };
 
-  const fetchFinancings = async (signal?: AbortSignal) => {
-    try {
-      const res = await fetch(`${API_URL}/financings/?company=${companyId}`, {
-        signal,
-      });
-      if (signal?.aborted) return;
-      if (res.ok) {
-        const data = await res.json();
-        const financingsList = data.results || data;
-        setFinancings(financingsList);
-        // Fetch interest aggregates for open financings
-        const openFinancings = financingsList.filter(
-          (f: any) =>
-            f.status === "announced" ||
-            f.status === "closing" ||
-            f.status === "open",
-        );
-        for (const financing of openFinancings) {
-          fetchInterestAggregate(financing.id, signal);
-        }
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
-      console.error("Failed to fetch financings:", err);
-    }
-  };
-
   const fetchInterestAggregate = async (
     financingId: number,
     signal?: AbortSignal,
@@ -661,6 +484,190 @@ export default function CompanyDetailClient({
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
       console.error("Failed to fetch interest aggregate:", err);
+    }
+  };
+
+  const fetchFinancings = async (signal?: AbortSignal) => {
+    try {
+      const res = await fetch(`${API_URL}/financings/?company=${companyId}`, {
+        signal,
+      });
+      if (signal?.aborted) return;
+      if (res.ok) {
+        const data = await res.json();
+        const financingsList = data.results || data;
+        setFinancings(financingsList);
+        // Fetch interest aggregates for open financings
+        const openFinancings = financingsList.filter(
+          (f: FinancingRecord) =>
+            f.status === "announced" ||
+            f.status === "closing" ||
+            f.status === "open",
+        );
+        for (const financing of openFinancings) {
+          fetchInterestAggregate(financing.id, signal);
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      console.error("Failed to fetch financings:", err);
+    }
+  };
+
+  /* eslint-disable react-hooks/set-state-in-effect -- the fetchers below show their loading flags before awaiting and set data when the requests resolve */
+  useEffect(() => {
+    // Create AbortController for cleanup
+    const abortController = new AbortController();
+
+    if (companyId) {
+      // Skip company/projects fetch if we have SSR data
+      if (!initialCompany) {
+        fetchCompanyDetails(abortController.signal);
+      }
+      fetchNewsReleases(abortController.signal);
+      fetchFinancings(abortController.signal);
+      fetchStockQuote(abortController.signal);
+      fetchCompanyResources(abortController.signal);
+    }
+
+    // Cleanup: abort requests on dependency change or unmount
+    return () => {
+      abortController.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the fetchers are recreated each render; the data is keyed on companyId only
+  }, [companyId]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  /* Ask the server rather than deriving this from user.company_id.
+     Editing needs an approved link AND an active company subscription, and the
+     client can only see the first half — so deriving it locally showed edit
+     buttons that the API then refused. */
+  const checkRepresentativeStatus = async () => {
+    if (!accessToken) {
+      setIsCompanyRep(false);
+      setPendingRequest(null);
+      setCanEditCompany(false);
+      setRequiresSubscription(false);
+      return;
+    }
+
+    try {
+      setPendingRequest(null);
+
+      const companyIdNum = parseInt(companyId);
+      const access = await companyAPI
+        .canEdit(companyIdNum, accessToken)
+        .catch(() => null);
+
+      setCanEditCompany(!!access?.can_edit);
+      setIsCompanyRep(
+        !!access?.is_representative || !!user?.is_superuser || !!user?.is_staff,
+      );
+      setRequiresSubscription(!!access?.requires_subscription);
+      setPaymentNeedsAttention(!!access?.payment_needs_attention);
+
+      // Only look for a pending request when they aren't already attached.
+      if (access?.is_representative) return;
+
+      const response = await accessRequestAPI
+        .getMyRequest(accessToken)
+        .catch(() => null);
+      if (response && "id" in response) {
+        const request = response as CompanyAccessRequest;
+        if (request.company === companyIdNum && request.status === "pending") {
+          setPendingRequest(request);
+        }
+      }
+    } catch (err) {
+      console.error("Failed to check representative status:", err);
+    }
+  };
+
+  // Check user's representative status for this company
+  useEffect(() => {
+    if (accessToken && companyId && user) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- checkRepresentativeStatus clears the pending request before asking the API; moving that would change the UI
+      checkRepresentativeStatus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- checkRepresentativeStatus is recreated each render; it reads only the three deps listed
+  }, [accessToken, companyId, user]);
+
+  /* Back from Stripe. The webhook is asynchronous, so reconcile against the
+     session id in the URL rather than leaving the page read-only for however
+     long the event takes to arrive. */
+  useEffect(() => {
+    if (!accessToken) return;
+    const query = new URLSearchParams(window.location.search);
+    const outcome = query.get("company_subscription");
+    if (!outcome) return;
+
+    if (outcome === "canceled") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the notice answers the Stripe return parameters in the URL, external state read once the token is known
+      setSubscriptionNotice("Checkout cancelled — nothing was charged.");
+      return;
+    }
+    if (outcome !== "success") return;
+
+    const sessionId = query.get("session_id");
+    if (!sessionId) return;
+
+    setSubscriptionNotice("Confirming your subscription…");
+    companyPlanAPI
+      .confirmCheckout(accessToken, sessionId)
+      .then((res) => {
+        setSubscriptionNotice(
+          res.is_active
+            ? "Subscription active — you can edit this page now."
+            : "Payment received — editing will unlock shortly.",
+        );
+        if (res.is_active) checkRepresentativeStatus();
+      })
+      .catch(() => {
+        setSubscriptionNotice(
+          "Payment received — editing will unlock shortly.",
+        );
+      });
+    // checkRepresentativeStatus is stable enough for this one-shot effect; it
+    // reads accessToken/companyId, both of which are in the dep list already.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessToken, companyId]);
+
+  /** Open the company's Stripe billing portal — where a failed card is fixed. */
+  const handleCompanyBilling = async () => {
+    if (!accessToken) return;
+    setSubscriptionNotice(null);
+    try {
+      const res = await companyPlanAPI.getBillingPortal(
+        accessToken,
+        window.location.href,
+      );
+      window.location.href = res.portal_url;
+    } catch (err) {
+      setSubscriptionNotice(
+        err instanceof Error
+          ? err.message
+          : "Could not open the billing portal.",
+      );
+    }
+  };
+
+  /** Send an approved representative to Stripe to subscribe their company. */
+  const handleCompanySubscribe = async (interval: "month" | "year") => {
+    if (!accessToken) return;
+    setStartingCheckout(true);
+    setSubscriptionNotice(null);
+    try {
+      const res = await companyPlanAPI.createCheckout(
+        accessToken,
+        interval,
+        window.location.origin,
+      );
+      window.location.href = res.checkout_url;
+    } catch (err) {
+      setSubscriptionNotice(
+        err instanceof Error ? err.message : "Could not start checkout.",
+      );
+      setStartingCheckout(false);
     }
   };
 
@@ -738,16 +745,6 @@ export default function CompanyDetailClient({
     } finally {
       setDeletingFinancingId(null);
     }
-  };
-
-  const getExchangeBadgeVariant = (exchange: string) => {
-    const variants: Record<string, "gold" | "copper" | "slate"> = {
-      TSX: "gold",
-      TSXV: "copper",
-      NYSE: "gold",
-      NASDAQ: "gold",
-    };
-    return variants[exchange.toUpperCase()] || "slate";
   };
 
   const formatNumber = (num: number | null | undefined) => {
@@ -1344,7 +1341,11 @@ export default function CompanyDetailClient({
               <div className="text-red-400 mb-4">{error}</div>
               <Button
                 variant="secondary"
-                onClick={() => (window.location.href = "/companies")}
+                onClick={() =>
+                  window.location.assign(
+                    new URL("/companies", window.location.origin),
+                  )
+                }
               >
                 Back to Companies
               </Button>
@@ -1375,6 +1376,7 @@ export default function CompanyDetailClient({
                   <div className="flex items-center gap-3 mb-3">
                     {/* Company Logo */}
                     {company.logo_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
                       <img
                         src={company.logo_url}
                         alt={company.name}
@@ -1904,7 +1906,12 @@ export default function CompanyDetailClient({
                                       size="sm"
                                       className="w-full mt-4"
                                       onClick={() =>
-                                        (window.location.href = `/companies/${companyId}/financing`)
+                                        window.location.assign(
+                                          new URL(
+                                            `/companies/${companyId}/financing`,
+                                            window.location.origin,
+                                          ),
+                                        )
                                       }
                                     >
                                       View Financing Details
@@ -2692,8 +2699,8 @@ export default function CompanyDetailClient({
                                 </p>
                                 <p className="text-sm text-slate-400">
                                   Your request to represent this company is
-                                  under review. We'll notify you when it's
-                                  processed.
+                                  under review. We&apos;ll notify you when
+                                  it&apos;s processed.
                                 </p>
                               </div>
                             </div>

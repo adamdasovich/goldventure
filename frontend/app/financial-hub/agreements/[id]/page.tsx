@@ -17,6 +17,7 @@ import {
   Download,
   Edit3,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 interface Company {
   id: number;
@@ -99,12 +100,6 @@ export default function AgreementDetail() {
   const [loading, setLoading] = useState(true);
   const [signing, setSigning] = useState(false);
 
-  useEffect(() => {
-    if (params.id) {
-      fetchAgreement(params.id as string);
-    }
-  }, [params.id]);
-
   const fetchAgreement = async (id: string) => {
     try {
       const token = localStorage.getItem("accessToken");
@@ -132,6 +127,14 @@ export default function AgreementDetail() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (params.id) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch when the route id changes; state is set in the fetch's handlers
+      fetchAgreement(params.id as string);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchAgreement is a plain closure recreated every render; listing it would refetch on every render
+  }, [params.id]);
 
   const handleSign = async () => {
     if (!agreement) return;
@@ -168,7 +171,7 @@ export default function AgreementDetail() {
   const getStatusBadge = (status: string) => {
     const statusConfig: Record<
       string,
-      { color: string; icon: any; label: string }
+      { color: string; icon: LucideIcon; label: string }
     > = {
       draft: {
         color:

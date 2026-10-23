@@ -117,14 +117,18 @@ export default function GradeRankerClient() {
       setData(res);
       if (res.commodities?.length) setAvailableCommodities(res.commodities);
       if (res.stages?.length) setAvailableStages(res.stages);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load data");
+    } catch (err) {
+      setError(
+        (err as { message?: string } | undefined)?.message ||
+          "Failed to load data",
+      );
     } finally {
       setLoading(false);
     }
   }, [commodity, sortBy, stage, minOunces]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 

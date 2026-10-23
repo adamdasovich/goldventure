@@ -17,7 +17,14 @@ export async function GET(
 ) {
   const { slug } = await context.params;
 
-  let property: any = null;
+  let property: {
+    title?: string | null;
+    province_state?: string | null;
+    country_display?: string | null;
+    primary_mineral_display?: string | null;
+    total_hectares?: number | string | null;
+    listing_type?: string | null;
+  } | null = null;
   try {
     const res = await fetch(`${API_BASE_URL}/properties/listings/${slug}/`, {
       next: { revalidate: 1800 },

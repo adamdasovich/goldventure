@@ -33,8 +33,10 @@ export function LoginModal({ onClose, onSwitchToRegister }: LoginModalProps) {
     try {
       await login(username, password);
       onClose();
-    } catch (err: any) {
-      setError(err.message || "Login failed");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message ? err.message : "Login failed",
+      );
     } finally {
       setLoading(false);
     }
@@ -47,8 +49,12 @@ export function LoginModal({ onClose, onSwitchToRegister }: LoginModalProps) {
     try {
       await passwordResetAPI.request(resetEmail.trim());
       setResetSent(true);
-    } catch (err: any) {
-      setError(err.message || "Could not send the reset email");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Could not send the reset email",
+      );
     } finally {
       setLoading(false);
     }

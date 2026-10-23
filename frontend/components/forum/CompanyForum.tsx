@@ -13,6 +13,17 @@ import { LoginModal, RegisterModal } from "@/components/auth";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
+const formatRelative = (iso: string) => {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+};
+
 interface CompanyForumProps {
   companyId: number;
   companyName: string;
@@ -20,7 +31,6 @@ interface CompanyForumProps {
 
 export function CompanyForum({ companyId, companyName }: CompanyForumProps) {
   const [error, setError] = useState<string | null>(null);
-  const [currentUserId, setCurrentUserId] = useState<number | undefined>();
   const [replyToMessageId, setReplyToMessageId] = useState<
     number | undefined
   >();
@@ -28,17 +38,14 @@ export function CompanyForum({ companyId, companyName }: CompanyForumProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [discussionId, setDiscussionId] = useState<number | null>(null);
-  const [loadingDiscussion, setLoadingDiscussion] = useState(true);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const { user, accessToken } = useAuth();
+  const currentUserId = user?.id;
 
   // Fetch the correct discussion ID for this company
   useEffect(() => {
     const fetchDiscussion = async () => {
-      if (!accessToken || !companyId) {
-        setLoadingDiscussion(false);
-        return;
-      }
+      if (!accessToken || !companyId) return;
 
       try {
         const response = await fetch(
@@ -58,8 +65,6 @@ export function CompanyForum({ companyId, companyName }: CompanyForumProps) {
         }
       } catch (err) {
         console.error("Error fetching discussion:", err);
-      } finally {
-        setLoadingDiscussion(false);
       }
     };
 
@@ -99,16 +104,10 @@ export function CompanyForum({ companyId, companyName }: CompanyForumProps) {
   // Clear error when connected
   useEffect(() => {
     if (isConnected) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the error the socket hook reported once it says it is connected; the hook exposes no connect callback
       setError(null);
     }
   }, [isConnected]);
-
-  // Get current user ID from auth context
-  useEffect(() => {
-    if (user) {
-      setCurrentUserId(user.id);
-    }
-  }, [user]);
 
   const handleSendMessage = (content: string, replyTo?: number) => {
     sendMessage(content, replyTo);
@@ -353,17 +352,6 @@ function LoggedOutForumPreview({
       cancelled = true;
     };
   }, [companyId]);
-
-  const formatRelative = (iso: string) => {
-    const diffMs = Date.now() - new Date(iso).getTime();
-    const mins = Math.floor(diffMs / 60000);
-    if (mins < 1) return "just now";
-    if (mins < 60) return `${mins}m ago`;
-    const hours = Math.floor(mins / 60);
-    if (hours < 24) return `${hours}h ago`;
-    const days = Math.floor(hours / 24);
-    return `${days}d ago`;
-  };
 
   const hasActivity =
     !!data && data.has_discussion && data.recent_messages.length > 0;

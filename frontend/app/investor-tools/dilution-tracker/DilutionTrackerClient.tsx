@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { toolsAPI } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import {
@@ -123,6 +123,24 @@ export default function DilutionTrackerClient() {
   }, [search, available]);
 
 
+  const selectCompany = useCallback(async (c: AvailableCompany) => {
+    setSelected(c);
+    setSearch("");
+    setLoading(true);
+    setError(null);
+    setData(null);
+    try {
+      const res = (await toolsAPI.dilutionTracker({
+        company_id: String(c.id),
+      })) as DilutionData;
+      setData(res);
+    } catch (e) {
+      setError((e as { message?: string } | undefined)?.message || "Failed to load dilution history.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   // Adopt ?company_id= so links from other tools land on the right company
   // instead of an empty picker. Read straight off window.location rather than
   // useSearchParams: this page is statically prerendered, and that hook forces
@@ -134,27 +152,9 @@ export default function DilutionTrackerClient() {
     );
     if (!requested || selected || available.length === 0) return;
     const match = available.find((c) => String(c.id) === requested);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_id= once the list has loaded; the picker owns the same state
     if (match) selectCompany(match);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [available, selected]);
-
-  const selectCompany = async (c: AvailableCompany) => {
-    setSelected(c);
-    setSearch("");
-    setLoading(true);
-    setError(null);
-    setData(null);
-    try {
-      const res = (await toolsAPI.dilutionTracker({
-        company_id: String(c.id),
-      })) as DilutionData;
-      setData(res);
-    } catch (e: any) {
-      setError(e?.message || "Failed to load dilution history.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [available, selected, selectCompany]);
 
   const maxCumulative = useMemo(() => {
     if (!data?.financings?.length) return 1;

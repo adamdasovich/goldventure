@@ -91,10 +91,6 @@ export default function NewsFlagsPage() {
   const accessToken =
     typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
 
-  useEffect(() => {
-    fetchFlags();
-  }, [statusFilter]);
-
   const fetchFlags = async () => {
     try {
       setLoading(true);
@@ -111,12 +107,18 @@ export default function NewsFlagsPage() {
 
       const data = await response.json();
       setFlags(data);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchFlags shows the spinner before refetching; moving that would change the loading UI
+    fetchFlags();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchFlags is recreated each render; depending on it would refetch in a loop
+  }, [statusFilter]);
 
   const CLOSING_RE = /\b(clos(e|es|ed|ing)|complet(e|es|ed|ion))\b/i;
 
@@ -190,6 +192,7 @@ export default function NewsFlagsPage() {
 
   const ageLabel = (iso: string) => {
     const days = Math.round(
+      // eslint-disable-next-line react-hooks/purity -- a day-granular age label; reading the clock on each render is intended
       (Date.now() - new Date(`${iso}T00:00:00`).getTime()) / 86400000,
     );
     if (days < 31) return `${days}d ago`;
@@ -277,8 +280,8 @@ export default function NewsFlagsPage() {
       });
       setSelected(new Set(unmatched.map((u) => u.id)));
       fetchFlags();
-    } catch (err: any) {
-      setNotice({ kind: "error", text: err.message });
+    } catch (err) {
+      setNotice({ kind: "error", text: (err as Error).message });
     } finally {
       setBulkBusy(false);
     }
@@ -308,8 +311,8 @@ export default function NewsFlagsPage() {
           ? `Matched round #${data.match_id}.`
           : data.reason || "No round matched; pick one.",
       );
-    } catch (err: any) {
-      setSupersedeReason(err.message);
+    } catch (err) {
+      setSupersedeReason((err as Error).message);
     } finally {
       setSupersedeLoading(false);
     }
@@ -345,11 +348,11 @@ export default function NewsFlagsPage() {
       });
       closeSupersede();
       fetchFlags();
-    } catch (err: any) {
+    } catch (err) {
       // Shown in the modal too: a refusal (an open round) says which flow
       // to use instead, and the page notice sits behind the overlay.
-      setSupersedeReason(err.message);
-      setNotice({ kind: "error", text: err.message });
+      setSupersedeReason((err as Error).message);
+      setNotice({ kind: "error", text: (err as Error).message });
     } finally {
       setSubmitting(false);
     }
@@ -389,8 +392,8 @@ export default function NewsFlagsPage() {
       });
       setSelected(new Set());
       fetchFlags();
-    } catch (err: any) {
-      setNotice({ kind: "error", text: err.message });
+    } catch (err) {
+      setNotice({ kind: "error", text: (err as Error).message });
     } finally {
       setBulkBusy(false);
     }
@@ -489,8 +492,8 @@ export default function NewsFlagsPage() {
       setSelectedFlag(null);
       setDismissNotes("");
       fetchFlags();
-    } catch (err: any) {
-      setNotice({ kind: "error", text: err.message });
+    } catch (err) {
+      setNotice({ kind: "error", text: (err as Error).message });
     } finally {
       setSubmitting(false);
     }
@@ -529,8 +532,8 @@ export default function NewsFlagsPage() {
       setSelectedFlag(null);
       setClosingDate("");
       fetchFlags();
-    } catch (err: any) {
-      setNotice({ kind: "error", text: err.message });
+    } catch (err) {
+      setNotice({ kind: "error", text: (err as Error).message });
     } finally {
       setSubmitting(false);
     }

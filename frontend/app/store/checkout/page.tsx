@@ -43,13 +43,8 @@ function takeCheckoutDraft(): CheckoutDraft | null {
 }
 
 export default function CheckoutPage() {
-  const {
-    items,
-    subtotalDollars,
-    hasPhysicalItems,
-    hasDigitalItems,
-    refreshCart,
-  } = useCart();
+  const { items, subtotalDollars, hasPhysicalItems, hasDigitalItems } =
+    useCart();
   const { accessToken, isAuthenticated, user } = useAuth();
 
   const [shippingRates, setShippingRates] = useState<StoreShippingRate[]>([]);
@@ -74,6 +69,7 @@ export default function CheckoutPage() {
   useEffect(() => {
     const draft = takeCheckoutDraft();
     if (!draft) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sessionStorage is client-only; the draft can only be read back after mount
     if (draft.shippingAddress) setShippingAddress(draft.shippingAddress);
     // Safe before the rates arrive: the auto-select below only fires when
     // nothing is selected yet.
@@ -164,9 +160,11 @@ export default function CheckoutPage() {
 
       // Redirect to Stripe Checkout
       window.location.href = response.checkout_url;
-    } catch (err: any) {
+    } catch (err) {
       console.error("Checkout error:", err);
-      setError(err.message || "Failed to process checkout");
+      setError(
+        (err instanceof Error && err.message) || "Failed to process checkout",
+      );
       setIsProcessing(false);
     }
   };

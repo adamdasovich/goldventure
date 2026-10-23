@@ -141,7 +141,11 @@ export default function ProspectorProfileClient({
           </p>
           <Button
             variant="primary"
-            onClick={() => (window.location.href = "/properties")}
+            onClick={() =>
+              window.location.assign(
+                new URL("/properties", window.location.origin),
+              )
+            }
           >
             Browse Properties
           </Button>
@@ -186,6 +190,7 @@ export default function ProspectorProfileClient({
             {/* Profile Image */}
             <div className="flex-shrink-0">
               {profile.profile_image_url ? (
+                // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
                 <img
                   src={profile.profile_image_url}
                   alt={profile.display_name}
@@ -387,12 +392,18 @@ export default function ProspectorProfileClient({
                     key={listing.id}
                     className="overflow-hidden cursor-pointer hover:border-gold-500/50 transition-all"
                     onClick={() =>
-                      (window.location.href = `/properties/${listing.slug}`)
+                      window.location.assign(
+                        new URL(
+                          `/properties/${listing.slug}`,
+                          window.location.origin,
+                        ),
+                      )
                     }
                   >
                     {/* Image */}
                     <div className="h-48 bg-slate-800 relative">
                       {listing.featured_image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
                         <img
                           src={listing.featured_image_url}
                           alt={listing.title}

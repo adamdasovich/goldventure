@@ -1,6 +1,7 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { fetchJsonOr404 } from "@/lib/apiFetch";
+import type { PropertyListing } from "@/types/property";
 
 import PropertyDetailClient from "./PropertyDetailClient";
 
@@ -12,9 +13,12 @@ const API_URL =
 // null only on an API 404; a dropped connection throws (lib/apiFetch.ts) so
 // a listing is never cached as "not found".
 async function getProperty(slug: string) {
-  return fetchJsonOr404<any>(`${API_URL}/properties/listings/${slug}/`, {
-    next: { revalidate: 1800 },
-  });
+  return fetchJsonOr404<PropertyListing>(
+    `${API_URL}/properties/listings/${slug}/`,
+    {
+      next: { revalidate: 1800 },
+    },
+  );
 }
 
 type Props = {

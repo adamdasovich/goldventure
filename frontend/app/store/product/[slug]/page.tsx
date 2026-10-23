@@ -1,6 +1,7 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { fetchJsonOr404 } from "@/lib/apiFetch";
+import type { StoreProductDetail, StoreProductList } from "@/types/api";
 
 import ProductPageClient from "./ProductPageClient";
 
@@ -9,9 +10,17 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
+/** The detail row plus the optional fields the JSON-LD below reads off it. */
+type ProductRecord = StoreProductDetail & {
+  price?: string | number | null;
+  currency?: string | null;
+  stock_quantity?: number | null;
+  inventory?: number | null;
+};
+
 // null only on an API 404; a dropped connection throws (lib/apiFetch.ts).
 async function getProduct(slug: string) {
-  return fetchJsonOr404<any>(`${API_URL}/store/products/${slug}/`, {
+  return fetchJsonOr404<ProductRecord>(`${API_URL}/store/products/${slug}/`, {
     next: { revalidate: 1800 },
   });
 }
@@ -79,7 +88,7 @@ export default async function ProductPage({ params }: Props) {
 
   // Related products from the same category, so the whole page is server
   // rendered. A failure here is not worth failing the page over.
-  let related: any[] = [];
+  let related: StoreProductList[] = [];
   if (product.category?.slug) {
     try {
       const res = await fetch(
@@ -89,7 +98,7 @@ export default async function ProductPage({ params }: Props) {
       if (res.ok) {
         const data = await res.json();
         related = (data.results || [])
-          .filter((p: any) => p.id !== product.id)
+          .filter((p: StoreProductList) => p.id !== product.id)
           .slice(0, 4);
       }
     } catch {

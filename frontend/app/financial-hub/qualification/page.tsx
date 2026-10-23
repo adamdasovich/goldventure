@@ -6,8 +6,6 @@ import {
   ArrowLeft,
   CheckCircle,
   AlertCircle,
-  Award,
-  FileText,
   DollarSign,
   Building2,
   Shield
@@ -43,10 +41,6 @@ export default function QualificationPage() {
     investor_type: 'individual',
   });
 
-  useEffect(() => {
-    fetchExistingQualification();
-  }, []);
-
   const fetchExistingQualification = async () => {
     try {
       const token = localStorage.getItem('accessToken');
@@ -67,7 +61,15 @@ export default function QualificationPage() {
     }
   };
 
-  const handleInputChange = (field: keyof QualificationData, value: any) => {
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
+    fetchExistingQualification();
+  }, []);
+
+  const handleInputChange = (
+    field: keyof QualificationData,
+    value: QualificationData[keyof QualificationData],
+  ) => {
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 

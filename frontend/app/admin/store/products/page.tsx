@@ -48,6 +48,7 @@ export default function ProductsListPage() {
   }, [accessToken, search, categoryFilter, statusFilter, typeFilter]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchProducts shows the spinner before awaiting the API; moving that would change the loading UI
     fetchProducts();
   }, [fetchProducts]);
 
@@ -218,6 +219,7 @@ export default function ProductsListPage() {
                         {/* Product Image */}
                         <div className="w-12 h-12 bg-slate-800 rounded-lg overflow-hidden flex-shrink-0">
                           {product.primary_image ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
                             <img
                               src={product.primary_image}
                               alt={product.name}

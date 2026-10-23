@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from 'react';
 import { useCart } from '@/contexts/CartContext';
-import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/Button';
 import { ProductGallery } from './ProductGallery';
 import { ProductBadges } from './ProductBadges';
@@ -38,7 +37,6 @@ type TabType = 'details' | 'provenance' | 'authentication';
 
 export function ProductDetail({ product }: ProductDetailProps) {
   const { addItem, isLoading: cartLoading } = useCart();
-  const { isAuthenticated } = useAuth();
   const [selectedVariant, setSelectedVariant] = useState<StoreProductVariant | null>(
     product.variants.length > 0 ? product.variants[0] : null
   );
@@ -48,6 +46,7 @@ export function ProductDetail({ product }: ProductDetailProps) {
   const [showShareModal, setShowShareModal] = useState(false);
   const [descriptionHtml, setDescriptionHtml] = useState<string | null>(null);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- DOMPurify needs the DOM; the sanitised HTML is applied after mount so server and client markup match
     setDescriptionHtml(sanitize(product.description));
   }, [product.description]);
 

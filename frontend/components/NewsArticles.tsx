@@ -99,8 +99,10 @@ export default function NewsArticles({
 
   useEffect(() => {
     if (!initialArticles || initialArticles.length === 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchArticles is shared with Load More / Refresh; here its synchronous setLoading(true) is a no-op (loading already starts true when there are no initial articles) and the rest runs after the response
       fetchArticles();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only initial load; fetchArticles is recreated every render and the server-provided articles are not refetched
   }, []);
 
   const handleLoadMore = () => {

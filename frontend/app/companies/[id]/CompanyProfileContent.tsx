@@ -53,7 +53,7 @@ type NewsItem = {
   release_type?: string | null;
 };
 
-type ResourceRow = {
+export type ResourceRow = {
   id: number;
   project: number;
   project_name?: string | null;

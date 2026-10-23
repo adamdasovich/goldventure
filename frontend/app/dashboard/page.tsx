@@ -39,6 +39,18 @@ interface RecentInquiry {
   is_received: boolean;
 }
 
+/** The inquiries endpoint's row as this page reads it (nested listing optional). */
+interface RawInquiry {
+  id: number;
+  listing?: { title?: string; slug?: string; prospector_id?: number } | null;
+  inquiry_type: string;
+  inquiry_type_display?: string;
+  status: string;
+  status_display?: string;
+  subject: string;
+  created_at: string;
+}
+
 interface NewsScrapeJob {
   id: number;
   status: string;
@@ -212,6 +224,44 @@ export default function DashboardPage() {
   const [investmentDashboardLoading, setInvestmentDashboardLoading] =
     useState(false);
 
+  // Fetch pending company access requests (superuser only)
+  const fetchPendingAccessRequests = async () => {
+    if (!accessToken || !user?.is_superuser) return;
+
+    setAccessRequestsLoading(true);
+    try {
+      const response = await accessRequestAPI.getPending(accessToken);
+      setPendingAccessRequests(response.results || []);
+    } catch (err) {
+      console.error("Failed to fetch pending access requests:", err);
+    } finally {
+      setAccessRequestsLoading(false);
+    }
+  };
+
+  // Fetch investment interest dashboard data (superuser only)
+  const fetchInvestmentDashboard = async () => {
+    if (!accessToken || !user?.is_superuser) return;
+
+    setInvestmentDashboardLoading(true);
+    try {
+      const res = await fetch(
+        `${API_URL}/investment-interest/admin/dashboard/`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        },
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setInvestmentDashboard(data);
+      }
+    } catch (err) {
+      console.error("Failed to fetch investment dashboard:", err);
+    } finally {
+      setInvestmentDashboardLoading(false);
+    }
+  };
+
   useEffect(() => {
     // Create AbortController for cleanup on unmount or dependency change
     const abortController = new AbortController();
@@ -285,7 +335,7 @@ export default function DashboardPage() {
 
         // Set recent inquiries (last 5)
         setRecentInquiries(
-          inquiries.slice(0, 5).map((i: any) => ({
+          inquiries.slice(0, 5).map((i: RawInquiry) => ({
             id: i.id,
             listing_title: i.listing?.title || "Unknown Listing",
             listing_slug: i.listing?.slug || "",
@@ -312,6 +362,7 @@ export default function DashboardPage() {
       fetchDashboardData();
       // Fetch pending access requests and investment dashboard for superusers
       if (user?.is_superuser) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- each fetch raises its own loading flag before the request it then awaits
         fetchPendingAccessRequests();
         fetchInvestmentDashboard();
       }
@@ -323,45 +374,9 @@ export default function DashboardPage() {
     return () => {
       abortController.abort();
     };
+    // The two superuser fetchers are recreated every render; they read only accessToken and user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken, authLoading, user?.id, user?.is_superuser]);
-
-  // Fetch pending company access requests (superuser only)
-  const fetchPendingAccessRequests = async () => {
-    if (!accessToken || !user?.is_superuser) return;
-
-    setAccessRequestsLoading(true);
-    try {
-      const response = await accessRequestAPI.getPending(accessToken);
-      setPendingAccessRequests(response.results || []);
-    } catch (err) {
-      console.error("Failed to fetch pending access requests:", err);
-    } finally {
-      setAccessRequestsLoading(false);
-    }
-  };
-
-  // Fetch investment interest dashboard data (superuser only)
-  const fetchInvestmentDashboard = async () => {
-    if (!accessToken || !user?.is_superuser) return;
-
-    setInvestmentDashboardLoading(true);
-    try {
-      const res = await fetch(
-        `${API_URL}/investment-interest/admin/dashboard/`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        },
-      );
-      if (res.ok) {
-        const data = await res.json();
-        setInvestmentDashboard(data);
-      }
-    } catch (err) {
-      console.error("Failed to fetch investment dashboard:", err);
-    } finally {
-      setInvestmentDashboardLoading(false);
-    }
-  };
 
   // Handle approve/reject access request
   const handleAccessRequestReview = async (
@@ -425,8 +440,11 @@ export default function DashboardPage() {
       if (jobData.status === "running" || jobData.status === "pending") {
         pollScrapeStatus(jobData.id);
       }
-    } catch (err: any) {
-      setScrapeError(err.message || "Failed to trigger news scrape");
+    } catch (err) {
+      setScrapeError(
+        (err instanceof Error && err.message) ||
+          "Failed to trigger news scrape",
+      );
     } finally {
       setScrapeLoading(false);
     }
@@ -657,7 +675,7 @@ export default function DashboardPage() {
             Welcome back, {user?.full_name || user?.username}
           </h1>
           <p className="text-slate-400">
-            Here's an overview of your activity on GoldVenture
+            Here&apos;s an overview of your activity on GoldVenture
           </p>
         </div>
 
@@ -787,7 +805,7 @@ export default function DashboardPage() {
                 {recentListings.length === 0 ? (
                   <div className="text-center py-8">
                     <p className="text-slate-400 mb-4">
-                      You haven't created any listings yet.
+                      You haven&apos;t created any listings yet.
                     </p>
                     <Button
                       variant="primary"
@@ -809,6 +827,7 @@ export default function DashboardPage() {
                       >
                         <div className="w-16 h-16 rounded-lg bg-slate-700 overflow-hidden flex-shrink-0">
                           {listing.hero_image ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
                             <img
                               src={listing.hero_image}
                               alt={listing.title}

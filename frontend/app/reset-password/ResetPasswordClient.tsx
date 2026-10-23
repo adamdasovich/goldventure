@@ -46,7 +46,7 @@ export default function ResetPasswordClient() {
       await passwordResetAPI.confirm(uid, token, password);
       setDone(true);
       setShowLogin(true);
-    } catch (err: any) {
+    } catch (err) {
       // The backend tags a bad/expired link so it can be told apart from a
       // weak-password rejection, which is fixable without a new email.
       if (
@@ -56,7 +56,10 @@ export default function ResetPasswordClient() {
       ) {
         setLinkDead(true);
       } else {
-        setError(err.message || "Could not change the password");
+        setError(
+          (err instanceof Error && err.message) ||
+            "Could not change the password",
+        );
       }
     } finally {
       setLoading(false);

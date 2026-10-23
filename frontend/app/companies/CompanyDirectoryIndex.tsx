@@ -38,7 +38,10 @@ async function fetchAllCompanies(): Promise<DirectoryCompany[]> {
 
   while (hasMore) {
     const url = `${API_BASE_URL}/companies/?page=${page}&page_size=100`;
-    let data: any = null;
+    let data: {
+      results?: DirectoryCompany[];
+      next?: string | null;
+    } | null = null;
     // Retry rather than swallow: returning [] on a blip would bake an empty
     // index into the static build and quietly undo the point of the page.
     for (let attempt = 0; attempt < 3; attempt++) {

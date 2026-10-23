@@ -303,8 +303,8 @@ export default function StockComparatorClient() {
         days: String(days),
       })) as ComparisonData;
       setData(res);
-    } catch (e: any) {
-      setError(e?.message || "Failed to run the comparison.");
+    } catch (e) {
+      setError((e as { message?: string } | undefined)?.message || "Failed to run the comparison.");
     } finally {
       setLoading(false);
     }

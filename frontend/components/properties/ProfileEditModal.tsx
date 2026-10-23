@@ -26,7 +26,7 @@ interface ProfileEditModalProps {
   onSave: () => void;
 }
 
-export function ProfileEditModal({ profileId, onClose, onSave }: ProfileEditModalProps) {
+export function ProfileEditModal({ onClose, onSave }: ProfileEditModalProps) {
   const { accessToken } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -92,11 +92,6 @@ export function ProfileEditModal({ profileId, onClose, onSave }: ProfileEditModa
 
   const handleChange = (field: keyof ProfileData, value: string | number | string[]) => {
     setFormData(prev => ({ ...prev, [field]: value }));
-  };
-
-  const handleArrayChange = (field: 'specializations' | 'regions_active', value: string) => {
-    const items = value.split(',').map(item => item.trim()).filter(item => item);
-    setFormData(prev => ({ ...prev, [field]: items }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

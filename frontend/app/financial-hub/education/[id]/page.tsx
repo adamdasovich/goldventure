@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import {
   ArrowLeft,
@@ -32,15 +32,8 @@ export default function ModuleContent() {
   const params = useParams();
   const [module, setModule] = useState<EducationalModule | null>(null);
   const [loading, setLoading] = useState(true);
-  const [startTime, setStartTime] = useState<number>(Date.now());
+  const [startTime, setStartTime] = useState<number>(() => Date.now());
   const [completing, setCompleting] = useState(false);
-
-  useEffect(() => {
-    if (params.id) {
-      fetchModule(params.id as string);
-      setStartTime(Date.now());
-    }
-  }, [params.id]);
 
   const fetchModule = async (id: string) => {
     try {
@@ -61,6 +54,14 @@ export default function ModuleContent() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (params.id) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- load the module and restart the reading timer when the id changes
+      fetchModule(params.id as string);
+      setStartTime(Date.now());
+    }
+  }, [params.id]);
 
   const markAsComplete = async () => {
     if (!module) return;

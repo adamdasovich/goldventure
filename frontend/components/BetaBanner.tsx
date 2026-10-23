@@ -20,6 +20,7 @@ export default function BetaBanner() {
     try {
       const dismissedAt = Number(localStorage.getItem(DISMISS_KEY) || 0);
       if (!dismissedAt || Date.now() - dismissedAt > REDISPLAY_AFTER_MS) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- the dismissal lives in localStorage, read after mount so the server HTML (no banner) matches the first client render
         setVisible(true);
       }
     } catch {

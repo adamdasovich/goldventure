@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   Card,
   CardHeader,
@@ -8,7 +9,6 @@ import {
   CardDescription,
 } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import GlossarySubmissionForm from "@/components/GlossarySubmissionForm";
 import { GLOSSARY_CATEGORIES } from "@/lib/glossaryCategories";
@@ -29,6 +29,11 @@ interface GlossaryTerm {
   created_at?: string;
   updated_at?: string;
 }
+
+/** A term as the API sends it: snake_case related_links beside the camelCase field. */
+type GlossaryApiTerm = GlossaryTerm & {
+  related_links?: GlossaryTerm["relatedLinks"];
+};
 
 // Fallback static terms (will be replaced by API data when available)
 const fallbackGlossaryTerms: GlossaryTerm[] = [
@@ -492,8 +497,6 @@ export default function GlossaryPage() {
   const [glossaryTerms, setGlossaryTerms] = useState<GlossaryTerm[]>(
     fallbackGlossaryTerms,
   );
-  const [isLoading, setIsLoading] = useState(true);
-  const [apiError, setApiError] = useState<string | null>(null);
   const [isSubmissionFormOpen, setIsSubmissionFormOpen] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showSuccessMessage, setShowSuccessMessage] = useState(false);
@@ -501,6 +504,7 @@ export default function GlossaryPage() {
   // Check authentication status
   useEffect(() => {
     const token = localStorage.getItem("accessToken");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is client-only; reading it during render would mismatch the server HTML
     setIsAuthenticated(!!token);
   }, []);
 
@@ -516,12 +520,15 @@ export default function GlossaryPage() {
         while (nextUrl) {
           const response: Response = await fetch(nextUrl);
           if (response.ok) {
-            const data: any = await response.json();
+            const data: {
+              results?: GlossaryApiTerm[];
+              next: string | null;
+            } = await response.json();
             // The API sends related_links (snake_case); map it onto the
             // camelCase field the render uses — without this the "→ guide"
             // cross-links never appeared for API-loaded terms
             const pageTerms: GlossaryTerm[] = (data.results || []).map(
-              (t: any) => ({
+              (t: GlossaryApiTerm) => ({
                 ...t,
                 relatedLinks: t.relatedLinks ?? t.related_links ?? [],
               }),
@@ -532,20 +539,15 @@ export default function GlossaryPage() {
             console.warn(
               "Failed to fetch glossary from API, using fallback data",
             );
-            setApiError("Using cached glossary data");
             break;
           }
         }
 
         if (allTerms.length > 0) {
           setGlossaryTerms(allTerms);
-          setApiError(null);
         }
       } catch (error) {
         console.error("Error fetching glossary:", error);
-        setApiError("Using cached glossary data");
-      } finally {
-        setIsLoading(false);
       }
     };
 
@@ -667,7 +669,9 @@ export default function GlossaryPage() {
                 onClick={() => {
                   if (!isAuthenticated) {
                     alert("Please log in to submit glossary terms");
-                    window.location.href = "/";
+                    window.location.assign(
+                      new URL("/", window.location.origin),
+                    );
                     return;
                   }
                   setIsSubmissionFormOpen(true);
@@ -880,12 +884,12 @@ export default function GlossaryPage() {
                     Explore junior gold mining companies with detailed technical
                     reports and resource estimates.
                   </CardDescription>
-                  <a
+                  <Link
                     href="/companies"
                     className="text-gold-400 hover:text-gold-300 mt-4 inline-block"
                   >
                     View All Companies →
-                  </a>
+                  </Link>
                 </CardHeader>
               </Card>
               <Card variant="glass-card">
@@ -895,27 +899,27 @@ export default function GlossaryPage() {
                     Learn about private placements, accredited investor
                     requirements, and mining investment fundamentals.
                   </CardDescription>
-                  <a
+                  <Link
                     href="/financial-hub"
                     className="text-gold-400 hover:text-gold-300 mt-4 inline-block"
                   >
                     Explore Financial Hub →
-                  </a>
+                  </Link>
                 </CardHeader>
               </Card>
               <Card variant="glass-card">
                 <CardHeader>
-                  <CardTitle>Prospector's Exchange</CardTitle>
+                  <CardTitle>Prospector&apos;s Exchange</CardTitle>
                   <CardDescription>
                     Browse exploration properties, mining projects, and mineral
                     claims available for partnership or sale.
                   </CardDescription>
-                  <a
+                  <Link
                     href="/properties"
                     className="text-gold-400 hover:text-gold-300 mt-4 inline-block"
                   >
                     View Properties →
-                  </a>
+                  </Link>
                 </CardHeader>
               </Card>
             </div>

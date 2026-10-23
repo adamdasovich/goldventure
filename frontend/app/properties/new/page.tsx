@@ -311,7 +311,7 @@ export default function NewPropertyPage() {
           <h1 className="text-2xl font-bold text-white mb-4">Sign In Required</h1>
           <p className="text-slate-300 mb-6">You need to be logged in to list a property.</p>
           <Button variant="primary" onClick={() => router.push('/properties')}>
-            Go to Prospector's Exchange
+            Go to Prospector&apos;s Exchange
           </Button>
         </Card>
       </div>
@@ -843,7 +843,7 @@ export default function NewPropertyPage() {
               />
               <div>
                 <span className="text-white font-medium">Open to Offers</span>
-                <p className="text-sm text-slate-400">Indicate that you're willing to negotiate</p>
+                <p className="text-sm text-slate-400">Indicate that you&apos;re willing to negotiate</p>
               </div>
             </label>
 
@@ -1199,7 +1199,9 @@ function CommissionAgreementFlow({ onAccepted, accessToken }: { onAccepted: () =
               <Button
                 variant="ghost"
                 className="flex-1"
-                onClick={() => window.location.href = '/properties'}
+                onClick={() =>
+                  window.location.assign(new URL('/properties', window.location.origin))
+                }
               >
                 Cancel
               </Button>

@@ -12,7 +12,7 @@ interface FormErrors {
 
 export default function NewCompanyPage() {
   const router = useRouter();
-  const { accessToken, user, isLoading: authLoading } = useAuth();
+  const { accessToken, isLoading: authLoading } = useAuth();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
   const [success, setSuccess] = useState(false);
@@ -90,7 +90,7 @@ export default function NewCompanyPage() {
       setTimeout(() => {
         router.push("/companies");
       }, 2000);
-    } catch (error) {
+    } catch {
       setErrors({
         _general: ["An unexpected error occurred. Please try again."],
       });
@@ -133,8 +133,8 @@ export default function NewCompanyPage() {
             Company Submitted!
           </h2>
           <p className="text-slate-300">
-            Your company has been submitted and is pending review. You'll be
-            notified once it's approved.
+            Your company has been submitted and is pending review. You&apos;ll
+            be notified once it&apos;s approved.
           </p>
           <p className="text-slate-500 text-sm mt-4">
             Redirecting to companies page...

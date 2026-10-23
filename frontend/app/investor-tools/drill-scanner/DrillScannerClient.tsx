@@ -114,14 +114,18 @@ export default function DrillScannerClient() {
       if (debouncedSearch) params.company = debouncedSearch;
       const res = await toolsAPI.drillScanner(params);
       setData(res as DrillData);
-    } catch (e: any) {
-      setError(e?.message || "Failed to load drill results.");
+    } catch (e) {
+      setError(
+        (e as { message?: string } | undefined)?.message ||
+          "Failed to load drill results.",
+      );
     } finally {
       setLoading(false);
     }
   }, [days, commodity, debouncedSearch]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 

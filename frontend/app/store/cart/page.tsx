@@ -28,7 +28,7 @@ export default function CartPage() {
         </div>
         <h1 className="text-3xl font-bold text-slate-100 mb-4">Your Cart is Empty</h1>
         <p className="text-slate-400 mb-8">
-          Looks like you haven't added anything to your cart yet.
+          Looks like you haven&apos;t added anything to your cart yet.
         </p>
         <Link href="/store">
           <Button variant="primary" size="lg">

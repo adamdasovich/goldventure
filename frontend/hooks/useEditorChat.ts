@@ -107,6 +107,11 @@ export function useEditorChat({
     return true;
   }, []);
 
+  // The reconnect timer fires long after the render that armed it, so it
+  // goes through a ref to the current connect() rather than closing over the
+  // one being defined.
+  const connectRef = useRef<() => void>(() => {});
+
   const connect = useCallback(() => {
     if (!token || !enabled) return;
     if (
@@ -231,11 +236,15 @@ export function useEditorChat({
           Math.min(attemptRef.current, RECONNECT_DELAYS.length - 1)
         ];
       attemptRef.current += 1;
-      reconnectRef.current = setTimeout(connect, delay);
+      reconnectRef.current = setTimeout(() => connectRef.current(), delay);
     };
 
     wsRef.current = ws;
   }, [token, enabled]);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   const disconnect = useCallback(() => {
     closingRef.current = true;

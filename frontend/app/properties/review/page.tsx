@@ -46,12 +46,6 @@ export default function PropertyReviewPage() {
   const [rejectingSlug, setRejectingSlug] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
 
-  useEffect(() => {
-    if (!authLoading && accessToken) {
-      fetchPendingListings();
-    }
-  }, [authLoading, accessToken]);
-
   const fetchPendingListings = async () => {
     try {
       const response = await fetch(`${API_URL}/properties/listings/pending/`, {
@@ -75,6 +69,14 @@ export default function PropertyReviewPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!authLoading && accessToken) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch once the session is known; state is set in the fetch's handlers
+      fetchPendingListings();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPendingListings is a plain closure recreated every render; listing it would refetch on every render
+  }, [authLoading, accessToken]);
 
   const handleApprove = async (slug: string) => {
     setActionLoading(slug);
@@ -333,6 +335,7 @@ export default function PropertyReviewPage() {
                   {/* Thumbnail */}
                   {listing.hero_image && (
                     <div className="w-full md:w-48 h-32 rounded-lg overflow-hidden bg-slate-800 flex-shrink-0">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- user-uploaded listing image of unknown size; next/image would change the layout */}
                       <img
                         src={listing.hero_image}
                         alt={listing.title}

@@ -949,18 +949,18 @@ export default function CriticalMineralsGuide() {
                   technical reports, and market data.
                 </p>
                 <div className="flex flex-wrap gap-4 justify-center">
-                  <a
+                  <Link
                     href="/companies/commodity/lithium"
                     className="px-6 py-3 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-300 transition-colors"
                   >
                     Explore Lithium Companies
-                  </a>
-                  <a
+                  </Link>
+                  <Link
                     href="/companies/commodity/copper"
                     className="px-6 py-3 border border-gold-400 text-gold-400 font-semibold rounded-lg hover:bg-gold-400/10 transition-colors"
                   >
                     Explore Copper Companies
-                  </a>
+                  </Link>
                 </div>
               </div>
             </section>

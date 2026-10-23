@@ -11,7 +11,6 @@ import {
   FileText,
   Award,
 } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 
@@ -47,14 +46,8 @@ export default function EducationHub({
   // Only spin when there is nothing to show. With server-supplied modules the
   // content is on screen immediately and the refetch happens underneath.
   const [loading, setLoading] = useState(initialModules.length === 0);
-  const [selectedModule, setSelectedModule] =
-    useState<EducationalModule | null>(null);
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
-
-  useEffect(() => {
-    fetchModules();
-  }, []);
 
   const fetchModules = async () => {
     try {
@@ -80,6 +73,11 @@ export default function EducationHub({
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
+    fetchModules();
+  }, []);
 
   const getModuleIcon = (moduleType: string) => {
     switch (moduleType) {

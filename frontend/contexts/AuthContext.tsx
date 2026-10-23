@@ -68,6 +68,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const refreshPromiseRef = useRef<Promise<string | null> | null>(null);
 
+  const logout = (options?: { redirect?: boolean }) => {
+    // Clear the token refresh interval
+    if (refreshIntervalRef.current) {
+      clearInterval(refreshIntervalRef.current);
+      refreshIntervalRef.current = null;
+    }
+
+    setUser(null);
+    setAccessToken(null);
+    localStorage.removeItem("accessToken");
+    localStorage.removeItem("refreshToken");
+    localStorage.removeItem("user");
+    // Force reload to clear all state (skipped for background/session-expiry
+    // cleanup so deep links are not hijacked to the homepage)
+    if (options?.redirect !== false) {
+      window.location.assign(new URL("/", window.location.origin));
+    }
+  };
+
+  const fetchCurrentUser = async (token: string) => {
+    const response = await fetch(
+      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/auth/me/`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      },
+    );
+
+    if (!response.ok) {
+      throw new Error("Failed to fetch user");
+    }
+
+    const userData = await response.json();
+    setUser(userData);
+    localStorage.setItem("user", JSON.stringify(userData));
+  };
+
   // Refresh the access token using the refresh token
   const refreshAccessToken = useCallback(async (): Promise<string | null> => {
     // Concurrent callers share the in-flight refresh. The old guard returned
@@ -163,6 +201,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /* eslint-disable react-hooks/set-state-in-effect -- the session is restored
+     from localStorage after mount: reading it during render would differ from
+     the server HTML (no session) and fail hydration */
   useEffect(() => {
     const storedToken = localStorage.getItem("accessToken");
     const storedUser = localStorage.getItem("user");
@@ -208,26 +249,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearInterval(refreshIntervalRef.current);
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only session restore; the helpers it calls are stable or deliberately re-created
   }, []);
-
-  const fetchCurrentUser = async (token: string) => {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/auth/me/`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      },
-    );
-
-    if (!response.ok) {
-      throw new Error("Failed to fetch user");
-    }
-
-    const userData = await response.json();
-    setUser(userData);
-    localStorage.setItem("user", JSON.stringify(userData));
-  };
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const login = async (username: string, password: string) => {
     // Clear any existing auth data first
@@ -329,25 +353,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Force reload to ensure fresh state
     window.location.reload();
-  };
-
-  const logout = (options?: { redirect?: boolean }) => {
-    // Clear the token refresh interval
-    if (refreshIntervalRef.current) {
-      clearInterval(refreshIntervalRef.current);
-      refreshIntervalRef.current = null;
-    }
-
-    setUser(null);
-    setAccessToken(null);
-    localStorage.removeItem("accessToken");
-    localStorage.removeItem("refreshToken");
-    localStorage.removeItem("user");
-    // Force reload to clear all state (skipped for background/session-expiry
-    // cleanup so deep links are not hijacked to the homepage)
-    if (options?.redirect !== false) {
-      window.location.href = "/";
-    }
   };
 
   const DEFAULT_SUB: SubscriptionInfo = {

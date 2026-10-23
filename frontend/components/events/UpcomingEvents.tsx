@@ -50,35 +50,35 @@ export function UpcomingEvents() {
   const isSuperuser = user && user.is_superuser;
 
   useEffect(() => {
+    const fetchLiveEvents = async () => {
+      try {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/events/?status=live`);
+        if (!response.ok) return;
+        const data = await response.json();
+        // Handle paginated response
+        const events = data.results || data;
+        setLiveEvents(events);
+      } catch (err) {
+        console.error('Failed to fetch live events:', err);
+      }
+    };
+
+    const fetchUpcomingEvents = async () => {
+      try {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/events/upcoming/`);
+        if (!response.ok) throw new Error('Failed to fetch events');
+        const data = await response.json();
+        setEvents(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load events');
+      } finally {
+        setLoading(false);
+      }
+    };
+
     fetchUpcomingEvents();
     fetchLiveEvents();
   }, []);
-
-  const fetchLiveEvents = async () => {
-    try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/events/?status=live`);
-      if (!response.ok) return;
-      const data = await response.json();
-      // Handle paginated response
-      const events = data.results || data;
-      setLiveEvents(events);
-    } catch (err) {
-      console.error('Failed to fetch live events:', err);
-    }
-  };
-
-  const fetchUpcomingEvents = async () => {
-    try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/events/upcoming/`);
-      if (!response.ok) throw new Error('Failed to fetch events');
-      const data = await response.json();
-      setEvents(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load events');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleDeleteEvent = async (eventId: number, eventTitle: string, e: React.MouseEvent) => {
     e.preventDefault(); // Prevent navigation
@@ -111,15 +111,6 @@ export function UpcomingEvents() {
     } finally {
       setDeleting(null);
     }
-  };
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
   };
 
   const formatTime = (dateString: string) => {

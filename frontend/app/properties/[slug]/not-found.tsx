@@ -14,14 +14,14 @@ export default function PropertyNotFound() {
           Property Not Found
         </h1>
         <p className="text-slate-400 mb-6">
-          The property listing you're looking for doesn't exist or has been
-          removed.
+          The property listing you&apos;re looking for doesn&apos;t exist or has
+          been removed.
         </p>
         <Link
           href="/properties"
           className="inline-flex items-center px-6 py-3 bg-gold-500 text-slate-900 font-semibold rounded-lg hover:bg-gold-400 transition-colors"
         >
-          Browse Prospector's Exchange
+          Browse Prospector&apos;s Exchange
         </Link>
       </div>
     </div>

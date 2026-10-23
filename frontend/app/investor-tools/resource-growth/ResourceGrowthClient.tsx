@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { Badge } from "@/components/ui/Badge";
 import CompanyActions from "@/components/ui/CompanyActions";
 import EmptyState from "@/components/ui/EmptyState";
@@ -120,6 +120,24 @@ export default function ResourceGrowthClient() {
   }, [search, available]);
 
 
+  const selectCompany = useCallback(async (c: AvailableCompany) => {
+    setSelected(c);
+    setSearch("");
+    setLoading(true);
+    setError(null);
+    setData(null);
+    try {
+      const res = (await toolsAPI.resourceGrowth({
+        company_id: String(c.id),
+      })) as ResourceData;
+      setData(res);
+    } catch (e) {
+      setError((e as { message?: string } | undefined)?.message || "Failed to load resource history.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   // Adopt ?company_id= so links from other tools land on the right company
   // instead of an empty picker. Read straight off window.location rather than
   // useSearchParams: this page is statically prerendered, and that hook forces
@@ -131,27 +149,9 @@ export default function ResourceGrowthClient() {
     );
     if (!requested || selected || available.length === 0) return;
     const match = available.find((c) => String(c.id) === requested);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_id= once the list has loaded; the picker owns the same state
     if (match) selectCompany(match);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [available, selected]);
-
-  const selectCompany = async (c: AvailableCompany) => {
-    setSelected(c);
-    setSearch("");
-    setLoading(true);
-    setError(null);
-    setData(null);
-    try {
-      const res = (await toolsAPI.resourceGrowth({
-        company_id: String(c.id),
-      })) as ResourceData;
-      setData(res);
-    } catch (e: any) {
-      setError(e?.message || "Failed to load resource history.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [available, selected, selectCompany]);
 
   return (
     <>

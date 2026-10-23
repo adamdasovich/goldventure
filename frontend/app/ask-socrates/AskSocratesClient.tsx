@@ -107,6 +107,7 @@ export default function AskSocratesClient() {
   useEffect(() => {
     if (!pendingQ || isLoading) return;
     const q = pendingQ;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot queue: the arrival question is consumed here once the scope has settled
     setPendingQ(null);
     send(q);
   }, [pendingQ, isLoading, send]);
@@ -127,6 +128,7 @@ export default function AskSocratesClient() {
 
   useEffect(() => {
     if (!isSignedIn) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- signing out empties the rail; the fetch below is what fills it when signed in
       setRows([]);
       setRowsLoaded(true);
       return;

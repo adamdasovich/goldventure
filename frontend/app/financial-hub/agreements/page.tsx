@@ -14,7 +14,7 @@ import {
   Building2,
   TrendingUp,
 } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
+import type { LucideIcon } from "lucide-react";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 
@@ -47,11 +47,6 @@ export default function SubscriptionAgreements() {
   const [qualified, setQualified] = useState(false);
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
-
-  useEffect(() => {
-    checkQualification();
-    fetchAgreements();
-  }, []);
 
   const checkQualification = async () => {
     try {
@@ -102,10 +97,16 @@ export default function SubscriptionAgreements() {
     }
   };
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
+    checkQualification();
+    fetchAgreements();
+  }, []);
+
   const getStatusBadge = (status: string) => {
     const statusConfig: Record<
       string,
-      { color: string; icon: any; label: string }
+      { color: string; icon: LucideIcon; label: string }
     > = {
       draft: {
         color:
@@ -381,8 +382,8 @@ export default function SubscriptionAgreements() {
               No Subscription Agreements Yet
             </h3>
             <p className="text-slate-300 mb-6">
-              You haven't signed any subscription agreements. Browse available
-              financing opportunities to get started.
+              You haven&apos;t signed any subscription agreements. Browse
+              available financing opportunities to get started.
             </p>
             <button
               onClick={() => router.push("/companies")}

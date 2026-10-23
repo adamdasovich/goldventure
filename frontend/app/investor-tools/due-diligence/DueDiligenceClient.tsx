@@ -126,8 +126,8 @@ export default function DueDiligenceClient() {
     );
     if (!requested || selected || available.length === 0) return;
     const match = available.find((c) => String(c.id) === requested);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_id= once the list has loaded; the picker owns the same state
     if (match) setSelected(match);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [available, selected]);
 
 
@@ -144,8 +144,8 @@ export default function DueDiligenceClient() {
           question: query,
         })) as DDData;
         setData(res);
-      } catch (e: any) {
-        setError(e?.message || "Search failed. Please try again.");
+      } catch (e) {
+        setError((e as { message?: string } | undefined)?.message || "Search failed. Please try again.");
       } finally {
         setLoading(false);
       }

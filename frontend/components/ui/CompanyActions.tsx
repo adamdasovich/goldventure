@@ -46,6 +46,7 @@ export default function CompanyActions({
   // Establish current membership so the control doesn't lie on first paint.
   useEffect(() => {
     if (!accessToken) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- back to "unknown" the moment the session ends; keeping the old answer would show the previous user's watch state until the next fetch
       setWatched(null);
       return;
     }
@@ -54,10 +55,7 @@ export default function CompanyActions({
       .get(accessToken)
       .then((res) => {
         if (cancelled) return;
-        const rows = res?.companies ?? res?.results ?? res ?? [];
-        const ids = Array.isArray(rows)
-          ? rows.map((r: any) => r?.id ?? r?.company_id)
-          : [];
+        const ids = (res?.companies ?? []).map((r) => r.id);
         setWatched(ids.includes(companyId));
       })
       .catch(() => {

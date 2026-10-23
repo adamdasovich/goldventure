@@ -208,12 +208,10 @@ function fmtPct(v: number | null | undefined): string {
 
 function WatchlistManager({
   watched,
-  accessToken,
   busy,
   onToggle,
 }: {
   watched: CompanyBlock[];
-  accessToken: string;
   busy: boolean;
   onToggle: (companyId: number) => void;
 }) {
@@ -229,6 +227,7 @@ function WatchlistManager({
   useEffect(() => {
     const q = search.trim();
     if (q.length < 2) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the previous query's results the moment the text drops under two characters; deriving them would show stale rows while the next debounce is pending
       setResults([]);
       return;
     }
@@ -577,8 +576,12 @@ export default function DailyBriefing() {
       setBriefing(res);
       setEmailEnabled(!!res.email_briefing_enabled);
       setWeeklyEnabled(res.email_weekly_industry_report_enabled !== false);
-    } catch (e: any) {
-      setError(e?.message || "Couldn't load your briefing.");
+    } catch (e) {
+      setError(
+        e instanceof Error && e.message
+          ? e.message
+          : "Couldn't load your briefing.",
+      );
     } finally {
       setLoading(false);
     }
@@ -613,6 +616,7 @@ export default function DailyBriefing() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchBriefing is shared with the watchlist toggle; every setState in it runs after the response arrives
     fetchBriefing();
   }, [fetchBriefing]);
 
@@ -702,7 +706,6 @@ export default function DailyBriefing() {
           {accessToken && (
             <WatchlistManager
               watched={[]}
-              accessToken={accessToken}
               busy={busy}
               onToggle={handleToggle}
             />
@@ -813,7 +816,6 @@ export default function DailyBriefing() {
           {managing && accessToken && (
             <WatchlistManager
               watched={briefing.companies}
-              accessToken={accessToken}
               busy={busy}
               onToggle={handleToggle}
             />

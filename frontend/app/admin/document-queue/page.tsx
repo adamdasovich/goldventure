@@ -366,8 +366,8 @@ export default function DocumentQueuePage() {
       );
       setAwaiting(Array.isArray(flags) ? awaitingRows(flags) : []);
       setApproved(Array.isArray(flags) ? approvedRows(flags) : []);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -406,8 +406,8 @@ export default function DocumentQueuePage() {
       setCancelTarget(null);
       setCancelReason("");
       fetchJobs();
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setSubmitting(false);
     }

@@ -42,6 +42,7 @@ export default function SignalToNoiseClient() {
 
   useEffect(() => {
     let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     setLoading(true);
     setError(null);
     toolsAPI

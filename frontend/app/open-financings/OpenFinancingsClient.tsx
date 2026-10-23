@@ -198,6 +198,47 @@ export default function OpenFinancingsClient({
   const accessToken =
     typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
 
+  const fetchOpenFinancings = async ({
+    silent = false,
+  }: { silent?: boolean } = {}) => {
+    try {
+      if (!silent) setLoading(true);
+
+      const params = new URLSearchParams();
+      params.append("sort_by", sortBy);
+      params.append("sort_order", sortOrder);
+      if (financingType) {
+        params.append("financing_type", financingType);
+      }
+
+      const headers: Record<string, string> = {};
+      if (accessToken) {
+        headers["Authorization"] = `Bearer ${accessToken}`;
+      }
+
+      const response = await fetch(
+        `${API_URL}/open-financings/?${params.toString()}`,
+        {
+          headers,
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error("Failed to fetch open financings");
+      }
+
+      const json: OpenFinancingsResponse = await response.json();
+      setData(json);
+      setError(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load open financings",
+      );
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
   const handleOpenEdit = (financing: OpenFinancing) => {
     setFormError(null);
     setEditingFinancing(financing);
@@ -325,47 +366,6 @@ export default function OpenFinancingsClient({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sortBy, sortOrder, financingType]);
-
-  const fetchOpenFinancings = async ({
-    silent = false,
-  }: { silent?: boolean } = {}) => {
-    try {
-      if (!silent) setLoading(true);
-
-      const params = new URLSearchParams();
-      params.append("sort_by", sortBy);
-      params.append("sort_order", sortOrder);
-      if (financingType) {
-        params.append("financing_type", financingType);
-      }
-
-      const headers: Record<string, string> = {};
-      if (accessToken) {
-        headers["Authorization"] = `Bearer ${accessToken}`;
-      }
-
-      const response = await fetch(
-        `${API_URL}/open-financings/?${params.toString()}`,
-        {
-          headers,
-        },
-      );
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch open financings");
-      }
-
-      const json: OpenFinancingsResponse = await response.json();
-      setData(json);
-      setError(null);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load open financings",
-      );
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  };
 
   const formatCurrency = (amount: string | number) => {
     return new Intl.NumberFormat("en-CA", {

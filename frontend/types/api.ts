@@ -132,8 +132,8 @@ export interface ChatMessage {
 
 export interface ToolCall {
   tool: string;
-  input: Record<string, any>;
-  result: any;
+  input: Record<string, unknown>;
+  result: unknown;
 }
 
 /** One clickable source behind an answer (the Evidence panel). */

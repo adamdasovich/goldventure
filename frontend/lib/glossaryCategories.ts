@@ -235,7 +235,11 @@ export async function fetchGlossaryTerms(
     // finance category, which tripped the "no matching row" guard on
     // /glossary/[term] and failed the whole deploy.
     const ATTEMPTS = 4;
-    let data: any = null;
+    // DRF pagination (results/next) or, for an unpaginated list, a bare array.
+    let data:
+      | { results?: GlossaryTerm[]; next?: string | null }
+      | GlossaryTerm[]
+      | null = null;
     let lastProblem = "unknown";
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       try {
@@ -264,10 +268,11 @@ export async function fetchGlossaryTerms(
       );
     }
 
-    const results: GlossaryTerm[] =
-      data.results || (Array.isArray(data) ? data : []);
+    const results: GlossaryTerm[] = Array.isArray(data)
+      ? data
+      : data.results || [];
     terms = [...terms, ...results];
-    hasMore = !!data.next;
+    hasMore = !Array.isArray(data) && !!data.next;
     page++;
   }
 

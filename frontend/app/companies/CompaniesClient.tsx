@@ -152,6 +152,7 @@ export default function CompaniesClient({
 
   // Reset to page 1 when filters change
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets pagination after a filter change; the fetch effect above runs first and discards the stale response
     setCurrentPage(1);
   }, [searchQuery, selectedCommodities]);
 

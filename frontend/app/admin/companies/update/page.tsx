@@ -44,7 +44,7 @@ export default function UpdateCompanyPage() {
       try {
         // Follow pagination: a single default fetch returned only the first
         // 50 companies, so most could never be selected for re-scraping
-        const all: any[] = [];
+        const all: Company[] = [];
         let url: string | null = "/api/companies/?page_size=100";
         while (url) {
           const response: Response = await fetch(url, {

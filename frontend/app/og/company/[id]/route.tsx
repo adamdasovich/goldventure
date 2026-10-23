@@ -19,7 +19,12 @@ export async function GET(
   const { id: rawSegment } = await context.params;
   const numericId = parseCompanyIdParam(rawSegment);
 
-  let company: any = null;
+  let company: {
+    name?: string | null;
+    exchange?: string | null;
+    ticker_symbol?: string | null;
+    projects?: { primary_commodity?: string | null }[];
+  } | null = null;
   if (numericId !== null) {
     try {
       const res = await fetch(`${API_BASE_URL}/companies/${numericId}/`, {

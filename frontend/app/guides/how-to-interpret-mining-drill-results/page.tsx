@@ -769,7 +769,7 @@ export default function DrillResultsGuide() {
                 it at 60 degrees from horizontal, an intercept measured 30m
                 along the core represents only about 15m of true (horizontal)
                 width — cos(60°) of the down-hole length. As the hole angle and
-                the body's dip converge, the gap widens. For typical drill
+                the body&apos;s dip converge, the gap widens. For typical drill
                 angles and steeply-dipping bodies, true width is often 60-85% of
                 down-hole width.
               </p>

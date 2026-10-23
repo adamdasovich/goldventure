@@ -59,6 +59,7 @@ export function InvestmentInterestModal({
   // Pre-fill email from user
   useEffect(() => {
     if (user?.email) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-fills the editable contact email when the signed-in user resolves after the modal opened
       setContactEmail(user.email);
     }
   }, [user]);
@@ -97,8 +98,12 @@ export function InvestmentInterestModal({
       setTimeout(() => {
         onSuccess();
       }, 2000);
-    } catch (err: any) {
-      setError(err.message || 'Failed to register investment interest');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to register investment interest',
+      );
     } finally {
       setLoading(false);
     }

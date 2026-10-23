@@ -7,7 +7,6 @@ import {
   AVAILABLE_COUNT,
   FREE_TOOL_SLUGS,
   QUESTION_MAP,
-  TOOL_GROUPS,
   toolBySlug,
 } from "./tools";
 

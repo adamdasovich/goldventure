@@ -30,18 +30,6 @@ export default function MetalsClient({
   const [selectedMetal, setSelectedMetal] = useState<string>("XAU");
   const [selectedTimeRange, setSelectedTimeRange] = useState<number>(30);
 
-  useEffect(() => {
-    // Format the server-provided timestamp on the client only — formatting it
-    // during SSR would risk a timezone hydration mismatch.
-    if (initialTimestamp) {
-      setLastUpdated(new Date(initialTimestamp).toLocaleString());
-    }
-    // Refresh to live data on mount. Silent when the server already seeded
-    // prices, so the cards don't flash back to skeletons after hydration.
-    fetchMetalPrices({ silent: hasInitial });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const fetchMetalPrices = async ({
     silent = false,
   }: { silent?: boolean } = {}) => {
@@ -59,6 +47,19 @@ export default function MetalsClient({
       if (!silent) setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // Format the server-provided timestamp on the client only — formatting it
+    // during SSR would risk a timezone hydration mismatch.
+    if (initialTimestamp) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- toLocaleString is client-only (timezone); doing it in render would mismatch the server HTML
+      setLastUpdated(new Date(initialTimestamp).toLocaleString());
+    }
+    // Refresh to live data on mount. Silent when the server already seeded
+    // prices, so the cards don't flash back to skeletons after hydration.
+    fetchMetalPrices({ silent: hasInitial });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const getMetalColor = (symbol: string) => {
     const colors: Record<string, string> = {

@@ -75,6 +75,7 @@ export default function CompanyReleaseSearch({
 
   useEffect(() => {
     if (!selected) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clearing the selection empties the result list the fetch below fills
       setReleases(null);
       setError("");
       return;

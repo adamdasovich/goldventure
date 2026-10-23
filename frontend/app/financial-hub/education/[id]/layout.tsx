@@ -52,9 +52,9 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   const canonical = `https://juniorminingintelligence.com/financial-hub/education/${id}`;
-  const module = await fetchModule(id);
+  const mod = await fetchModule(id);
 
-  if (!module) {
+  if (!mod) {
     return {
       title: "Module — Financial Hub",
       alternates: { canonical },
@@ -62,11 +62,11 @@ export async function generateMetadata({
     };
   }
 
-  const minutes = module.estimated_read_time_minutes;
+  const minutes = mod.estimated_read_time_minutes;
   return {
-    title: `${module.title} — Mining Investment Education`,
+    title: `${mod.title} — Mining Investment Education`,
     description:
-      module.description ||
+      mod.description ||
       `A ${minutes}-minute module on junior mining financing from the Junior Mining Intelligence education hub.`,
     alternates: { canonical },
     robots: { index: false, follow: true },

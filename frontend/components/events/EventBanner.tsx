@@ -68,10 +68,6 @@ export function EventBanner({ companyId }: EventBannerProps) {
   // Check if user has staff access (staff, superuser, or event creator)
   const hasStaffAccess = user && (user.is_staff || user.is_superuser);
 
-  useEffect(() => {
-    fetchUpcomingEvent();
-  }, [companyId]);
-
   const fetchUpcomingEvent = async () => {
     try {
       const headers: HeadersInit = {
@@ -127,6 +123,12 @@ export function EventBanner({ companyId }: EventBannerProps) {
     }
   };
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchUpcomingEvent is shared with register/unregister; every setState in it runs after a response
+    fetchUpcomingEvent();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the company changes, as before; the helper is recreated every render
+  }, [companyId]);
+
   const handleRegister = async () => {
     if (!event) {
       return;
@@ -159,7 +161,7 @@ export function EventBanner({ companyId }: EventBannerProps) {
       } else {
         alert(`Failed to register: ${data.error || 'Unknown error'}`);
       }
-    } catch (err) {
+    } catch {
       alert('Failed to register for event. Please try again.');
     } finally {
       setRegistering(false);
@@ -308,6 +310,7 @@ export function EventBanner({ companyId }: EventBannerProps) {
           {/* Event Icon/Image */}
           <div className="flex-shrink-0">
             {event.banner_image ? (
+              // eslint-disable-next-line @next/next/no-img-element -- uploaded banner: dynamic URL, host not guaranteed in remotePatterns
               <img
                 src={event.banner_image}
                 alt={event.title}
@@ -556,7 +559,7 @@ export function EventBanner({ companyId }: EventBannerProps) {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {registrations.map((registration, index) => (
+                  {registrations.map((registration) => (
                     <div
                       key={registration.id}
                       className="bg-slate-800 rounded-lg p-4 hover:bg-slate-750 transition-colors border border-slate-700"

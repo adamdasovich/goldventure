@@ -54,7 +54,11 @@ export function PropertyCard({ listing }: PropertyCardProps) {
   return (
     <Card
       className="group cursor-pointer hover:border-gold-500/50 transition-all duration-300 overflow-hidden"
-      onClick={() => (window.location.href = `/properties/${listing.slug}`)}
+      onClick={() =>
+        window.location.assign(
+          new URL(`/properties/${listing.slug}`, window.location.origin),
+        )
+      }
     >
       {/* Image */}
       <div className="relative h-48 bg-slate-800 overflow-hidden">

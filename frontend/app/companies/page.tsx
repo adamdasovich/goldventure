@@ -1,6 +1,7 @@
 import CompaniesClient from "./CompaniesClient";
 import CompanyDirectoryIndex from "./CompanyDirectoryIndex";
 import { fetchSignupOffer } from "@/lib/signupOffer";
+import type { Company } from "@/lib/api";
 
 // Home > Companies, for the directory page only (see layout.tsx).
 const breadcrumbJsonLd = {
@@ -28,7 +29,7 @@ const API_BASE_URL =
   "http://localhost:8000/api";
 
 export default async function CompaniesPage() {
-  let initialCompanies: any[] = [];
+  let initialCompanies: Company[] = [];
   let initialTotalCount = 0;
 
   try {

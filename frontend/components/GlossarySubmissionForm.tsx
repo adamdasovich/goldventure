@@ -208,7 +208,7 @@ export default function GlossarySubmissionForm({ isOpen, onClose, onSubmitSucces
               </label>
               <select
                 value={formData.category}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
+                onChange={(e) => setFormData({ ...formData, category: e.target.value as typeof formData.category })}
                 className="w-full px-4 py-2.5 glass-light rounded-lg border border-slate-600 text-slate-100 focus:outline-none focus:border-gold-500"
               >
                 {categories.map(cat => (

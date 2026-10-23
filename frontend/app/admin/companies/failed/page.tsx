@@ -43,8 +43,10 @@ export default function FailedDiscoveriesPage() {
 
   useEffect(() => {
     if (accessToken) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchDiscoveries is the page's async fetcher; its state updates follow the request, not the render
       fetchDiscoveries();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchDiscoveries is recreated each render; depending on it would refetch in a loop
   }, [accessToken]);
 
   const handleRetry = async (discovery: FailedDiscovery) => {

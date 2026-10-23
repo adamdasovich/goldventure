@@ -3,7 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import { storeAPI } from '@/lib/api';
-import type { StoreCart, StoreCartItem, StoreProductList } from '@/types/api';
+import type { StoreCart, StoreCartItem } from '@/types/api';
 
 interface CartContextType {
   cart: StoreCart | null;
@@ -71,6 +71,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   // Load cart on mount and when auth changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchCart is shared with the cart mutations and the guest-cart merge; it marks loading synchronously and fills the cart after the response
     fetchCart();
   }, [fetchCart]);
 

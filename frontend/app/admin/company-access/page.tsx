@@ -79,6 +79,7 @@ export default function CompanyAccessAdminPage() {
   }, [accessToken]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() shows the spinner before awaiting the API; the page starts in that state
     load();
   }, [load]);
 

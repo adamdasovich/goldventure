@@ -95,6 +95,7 @@ export default function NewsBodiesAdminPage() {
   }, [apiBase, days]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() shows the spinner before awaiting the API; moving that would change the loading UI
     load();
   }, [load]);
 

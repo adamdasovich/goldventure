@@ -52,6 +52,7 @@ export default function IndexesClient({
     )
       return;
     let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the fetch this effect starts; the chart dims until it resolves
     setLoading(true);
     indexesAPI
       .history(code, days, true)

@@ -37,6 +37,7 @@ export default function CategoriesPage() {
   }, [accessToken]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchCategories shows the spinner before awaiting the API; moving that would change the loading UI
     fetchCategories();
   }, [fetchCategories]);
 

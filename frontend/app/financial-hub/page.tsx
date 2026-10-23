@@ -14,7 +14,6 @@ import {
   ArrowRight,
   ClipboardList
 } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from '@/components/auth';
 
@@ -30,10 +29,6 @@ export default function FinancialHub() {
   const [loading, setLoading] = useState(true);
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
-
-  useEffect(() => {
-    fetchQualificationStatus();
-  }, []);
 
   const fetchQualificationStatus = async () => {
     try {
@@ -54,6 +49,11 @@ export default function FinancialHub() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
+    fetchQualificationStatus();
+  }, []);
 
   const modules = [
     {

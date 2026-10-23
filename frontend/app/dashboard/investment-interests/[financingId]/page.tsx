@@ -74,12 +74,6 @@ export default function InvestmentInterestDetailPage() {
     }
   }, [user, authLoading, router]);
 
-  useEffect(() => {
-    if (accessToken && financingId && user?.is_superuser) {
-      fetchData();
-    }
-  }, [accessToken, financingId, user]);
-
   const fetchData = async () => {
     setLoading(true);
     try {
@@ -122,6 +116,15 @@ export default function InvestmentInterestDetailPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (accessToken && financingId && user?.is_superuser) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the fetch raises its own loading flag before the request it then awaits
+      fetchData();
+    }
+    // fetchData is recreated every render; it reads only accessToken and financingId.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessToken, financingId, user]);
 
   const handleStatusUpdate = async (interestId: number, newStatus: string) => {
     setUpdatingStatus(interestId);

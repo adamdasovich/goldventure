@@ -26,14 +26,17 @@ export default function WatchlistPage() {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(true);
+  // Nothing is fetched for a signed-out visitor, so the spinner only shows
+  // while a request for the signed-in user is in flight.
+  const loading = fetching && !(!authLoading && !accessToken);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchWatchlist = async () => {
       if (!accessToken) return;
 
-      setLoading(true);
+      setFetching(true);
       setError(null);
 
       try {
@@ -53,14 +56,12 @@ export default function WatchlistPage() {
         console.error('Failed to fetch watchlist:', err);
         setError('Failed to load watchlist. Please try again.');
       } finally {
-        setLoading(false);
+        setFetching(false);
       }
     };
 
     if (!authLoading && accessToken) {
       fetchWatchlist();
-    } else if (!authLoading && !accessToken) {
-      setLoading(false);
     }
   }, [accessToken, authLoading]);
 
@@ -146,7 +147,7 @@ export default function WatchlistPage() {
             <div>
               <h1 className="text-3xl font-bold text-white mb-2">My Watchlist</h1>
               <p className="text-slate-400">
-                Properties you're tracking ({watchlist.length} {watchlist.length === 1 ? 'property' : 'properties'})
+                Properties you&apos;re tracking ({watchlist.length} {watchlist.length === 1 ? 'property' : 'properties'})
               </p>
             </div>
           </div>
@@ -176,7 +177,7 @@ export default function WatchlistPage() {
               </svg>
               <h3 className="text-xl font-semibold text-white mb-2">Your watchlist is empty</h3>
               <p className="text-slate-400 mb-6 max-w-md mx-auto">
-                Browse the Prospector's Exchange and save properties you're interested in to track them here.
+                Browse the Prospector&apos;s Exchange and save properties you&apos;re interested in to track them here.
               </p>
               <Button variant="primary" onClick={() => router.push('/properties')}>
                 Browse Properties
@@ -195,6 +196,7 @@ export default function WatchlistPage() {
                     onClick={() => router.push(`/properties/${item.listing.slug}`)}
                   >
                     {item.listing.hero_image ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- user-uploaded listing image of unknown size; next/image would change the layout
                       <img
                         src={item.listing.hero_image}
                         alt={item.listing.title}

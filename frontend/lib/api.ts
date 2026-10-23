@@ -9,10 +9,6 @@ import type {
   SocratesSource,
   CompanyResource,
   SpeakingEvent,
-  CompanySubscription,
-  SubscriptionInvoice,
-  CheckoutSessionResponse,
-  BillingPortalResponse,
   // Store types
   StoreCategory,
   StoreProductList,
@@ -20,18 +16,11 @@ import type {
   StoreProductImage,
   StoreProductVariant,
   StoreCart,
-  StoreCartItem,
   StoreOrder,
-  StoreOrderItem,
   StoreShippingRate,
   StoreRecentPurchase,
-  StoreProductShare,
   StoreProductInquiry,
   UserStoreBadge,
-  ProductBadge,
-  OrderStatus,
-  InquiryStatus,
-  StoreBadgeType,
   ShippingAddress,
   AddToCartRequest,
   UpdateCartItemRequest,
@@ -421,6 +410,17 @@ export interface SocratesDialogueBrief {
  * callbacks. Throws ApiError (with status) if the request is rejected before
  * streaming starts, or if the server sends an error event mid-stream.
  */
+/** One `data:` frame of the chat stream as the server emits it: a text,
+ *  status, sources or error event, or the terminal `done` event. */
+type ChatStreamEvent = ChatStreamResult & {
+  type?: string;
+  text?: string;
+  items?: SocratesSource[];
+  tool?: string;
+  error?: string;
+  code?: number;
+};
+
 async function streamChat(
   endpoint: string,
   request: ChatRequest,
@@ -469,7 +469,7 @@ async function streamChat(
         .map((line) => line.slice(5).replace(/^ /, ""))
         .join("\n");
       if (!data) continue;
-      let event: any;
+      let event: ChatStreamEvent;
       try {
         event = JSON.parse(data);
       } catch {
@@ -538,7 +538,7 @@ export const claudeAPI = {
     }),
 
   getTools: () =>
-    apiFetch<{ tools: any[]; count: number }>("/claude/tools/").then(
+    apiFetch<{ tools: unknown[]; count: number }>("/claude/tools/").then(
       applyTierGate,
     ),
 };
@@ -712,122 +712,144 @@ export const marketAPI = {
 };
 
 // Investor Tools API
+//
+// Every tool returns its own payload shape and each tool page narrows it to
+// its own interface (`as DilutionData` etc.), so the client stays untyped
+// here on purpose: a shared structural type would have to be edited for every
+// backend change and would still be cast away at the call site.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- per-tool payloads are narrowed by each tool page in app/investor-tools
+export type ToolPayload = any;
+
 export const toolsAPI = {
   gradeRanker: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/grade-ranker/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/grade-ranker/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   peerComparison: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/peer-comparison/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/peer-comparison/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   financingFlow: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/financing-flow/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/financing-flow/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
-  sectorPulse: () => apiFetch<any>("/tools/sector-pulse/").then(applyTierGate),
+  sectorPulse: () =>
+    apiFetch<ToolPayload>("/tools/sector-pulse/").then(applyTierGate),
   drillScanner: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/drill-scanner/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/drill-scanner/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   catalystCalendar: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/catalyst-calendar/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/catalyst-calendar/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   portfolioXray: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/portfolio-xray/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/portfolio-xray/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   propertyValuation: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/property-valuation/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/property-valuation/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   stockComparison: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/stock-comparison/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/stock-comparison/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   resourceGrowth: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/resource-growth/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/resource-growth/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   dilutionTracker: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/dilution-tracker/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/dilution-tracker/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   unusualActivity: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/unusual-activity/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/unusual-activity/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   catalystImpact: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/catalyst-impact/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/catalyst-impact/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   dueDiligence: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/due-diligence/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/due-diligence/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   metalCorrelation: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/metal-correlation/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/metal-correlation/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   liquidityScreener: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/liquidity-screener/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/liquidity-screener/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   signalToNoise: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/signal-to-noise/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/signal-to-noise/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   warrantRadar: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/warrant-radar/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/warrant-radar/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
   insiderPlacements: (params: Record<string, string> = {}) => {
     const q = new URLSearchParams(params).toString();
-    return apiFetch<any>(`/tools/insider-placements/${q ? `?${q}` : ""}`).then(
-      applyTierGate,
-    );
+    return apiFetch<ToolPayload>(
+      `/tools/insider-placements/${q ? `?${q}` : ""}`,
+    ).then(applyTierGate);
   },
 };
 
 // Watchlist API (company watchlist powering the dashboard daily briefing)
+export interface WatchlistCompanyBrief {
+  id: number;
+  name: string;
+  ticker: string;
+  exchange: string;
+}
+
+export interface WatchlistResponse {
+  watchlist_name: string;
+  company_count: number;
+  companies: WatchlistCompanyBrief[];
+}
+
 export const watchlistAPI = {
   get: (accessToken: string) =>
-    apiFetch<any>("/watchlist/", {
+    apiFetch<WatchlistResponse>("/watchlist/", {
       headers: { Authorization: `Bearer ${accessToken}` },
     }),
   toggle: (companyId: number, accessToken: string) =>
@@ -840,8 +862,10 @@ export const watchlistAPI = {
 
 // Dashboard API
 export const dashboardAPI = {
+  // The briefing's shape is owned by components/dashboard/DailyBriefing.tsx,
+  // which narrows the response to its own `Briefing` interface.
   dailyBriefing: (accessToken: string) =>
-    apiFetch<any>("/dashboard/daily-briefing/", {
+    apiFetch<unknown>("/dashboard/daily-briefing/", {
       headers: { Authorization: `Bearer ${accessToken}` },
     }),
   setBriefingEmail: (enabled: boolean, accessToken: string) =>

@@ -81,24 +81,24 @@ export function HeroCards({ onLoginClick, initialData }: HeroCardsProps) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydration guard: the clock-dependent times render only once mounted, so the first client render matches the server HTML
     setMounted(true);
+    const fetchHeroData = async () => {
+      try {
+        const response = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/hero-section/`,
+        );
+        if (!response.ok) throw new Error("Failed to fetch hero data");
+        const heroData = await response.json();
+        setData(heroData);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load data");
+      } finally {
+        setLoading(false);
+      }
+    };
     if (initialData === undefined) fetchHeroData();
-  }, []);
-
-  const fetchHeroData = async () => {
-    try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/hero-section/`,
-      );
-      if (!response.ok) throw new Error("Failed to fetch hero data");
-      const heroData = await response.json();
-      setData(heroData);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load data");
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [initialData]);
 
   const formatDate = (dateString: string) => {
     // Date-only strings ("YYYY-MM-DD") parse as UTC midnight and display the

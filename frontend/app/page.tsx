@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import HomeClient from "./HomeClient";
 import { isCard, type CoreShackCard } from "@/lib/coreShack";
 import { fetchPlatformStats } from "@/lib/platformStats";
@@ -86,7 +87,9 @@ async function fetchHeroData(): Promise<HeroData | undefined> {
 }
 
 export default async function Home() {
-  let initialArticles: any[] = [];
+  let initialArticles: NonNullable<
+    ComponentProps<typeof HomeClient>["initialArticles"]
+  > = [];
   let initialArticlesTotal = 0;
   // Live counts for the platform map's engine card; falls back to floors.
   const stats = await fetchPlatformStats();

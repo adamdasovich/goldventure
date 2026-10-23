@@ -16,9 +16,6 @@ interface GlossaryLinkProps {
 }
 
 export default function GlossaryLink({ term, children, className = '' }: GlossaryLinkProps) {
-  // Convert term to URL-friendly anchor
-  const anchor = term.toLowerCase().replace(/\s+/g, '-').replace(/[()]/g, '');
-
   // Get the first letter for the letter section
   const firstLetter = term[0].toUpperCase();
 

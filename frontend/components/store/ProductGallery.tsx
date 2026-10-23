@@ -36,6 +36,7 @@ export function ProductGallery({ images, productName }: ProductGalleryProps) {
         className="relative aspect-square bg-slate-800/50 rounded-xl overflow-hidden cursor-zoom-in"
         onClick={() => setIsZoomed(true)}
       >
+        {/* eslint-disable-next-line @next/next/no-img-element -- uploaded product image: dynamic URL, host not guaranteed in remotePatterns */}
         <img
           src={currentImage.image_url}
           alt={currentImage.alt_text || productName}
@@ -56,6 +57,7 @@ export function ProductGallery({ images, productName }: ProductGalleryProps) {
                   : 'border-slate-700 hover:border-slate-500'
               }`}
             >
+              {/* eslint-disable-next-line @next/next/no-img-element -- uploaded product image: dynamic URL, host not guaranteed in remotePatterns */}
               <img
                 src={image.image_url}
                 alt={image.alt_text || `${productName} thumbnail ${index + 1}`}
@@ -81,6 +83,7 @@ export function ProductGallery({ images, productName }: ProductGalleryProps) {
             </svg>
           </button>
           <div className="relative w-full h-full max-w-4xl max-h-[90dvh] flex items-center justify-center">
+            {/* eslint-disable-next-line @next/next/no-img-element -- uploaded product image: dynamic URL, host not guaranteed in remotePatterns */}
             <img
               src={currentImage.image_url}
               alt={currentImage.alt_text || productName}

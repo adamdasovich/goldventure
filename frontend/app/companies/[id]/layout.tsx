@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import type { Company } from "@/lib/api";
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
 import {
   companyDescription,
@@ -124,7 +125,7 @@ export default async function CompanyLayout({ children, params }: Props) {
   const numericId = parseCompanyIdParam(rawSegment);
   if (numericId === null) return <>{children}</>;
 
-  let company: any = null;
+  let company: Company | null = null;
   try {
     const cRes = await fetch(`${API_BASE_URL}/companies/${numericId}/`, {
       next: { revalidate: 3600 },

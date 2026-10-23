@@ -3,18 +3,109 @@
 import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
 import Image from "next/image";
+import Link from "next/link";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
-import { PropertyListing } from "@/types/property";
+import { PropertyListing, PropertyMedia } from "@/types/property";
 import { InquiryForm } from "@/components/properties/InquiryForm";
 import { ProfileEditModal } from "@/components/properties/ProfileEditModal";
 import { ResourceUploadModal } from "@/components/properties/ResourceUploadModal";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+function ResourceSection({
+  title,
+  icon,
+  items,
+}: {
+  title: string;
+  icon: string;
+  items: PropertyMedia[];
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="mb-6 last:mb-0">
+      <h3 className="text-sm font-medium text-slate-400 mb-3 flex items-center gap-2">
+        <span>{icon}</span> {title}
+      </h3>
+      <div className="space-y-2">
+        {items.map((resource) => (
+          <a
+            key={resource.id}
+            href={resource.file_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-3 p-3 bg-slate-800/50 rounded-lg hover:bg-slate-800 transition-colors group"
+          >
+            <div className="w-10 h-10 rounded-lg bg-slate-700 flex items-center justify-center flex-shrink-0">
+              {resource.media_type === "image" ||
+              resource.category.includes("map") ? (
+                <svg
+                  className="w-5 h-5 text-gold-500"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"
+                  />
+                </svg>
+              ) : (
+                <svg
+                  className="w-5 h-5 text-gold-500"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                  />
+                </svg>
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-white font-medium truncate group-hover:text-gold-400 transition-colors">
+                {resource.title}
+              </p>
+              {resource.description && (
+                <p className="text-sm text-slate-400 truncate">
+                  {resource.description}
+                </p>
+              )}
+              <p className="text-xs text-slate-500">
+                {resource.file_format?.toUpperCase()}{" "}
+                {resource.file_size_mb && `• ${resource.file_size_mb} MB`}
+              </p>
+            </div>
+            <svg
+              className="w-5 h-5 text-slate-500 group-hover:text-gold-400 transition-colors"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+              />
+            </svg>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 type PropertyDetailClientProps = {
   initialListing?: PropertyListing | null;
@@ -97,6 +188,7 @@ export default function PropertyDetailClient({
     };
 
     fetchListing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- listing only decides whether to show the spinner; listing it would refetch after every response
   }, [slug, accessToken]);
 
   const handleWatchlist = async () => {
@@ -150,7 +242,7 @@ export default function PropertyDetailClient({
       });
 
       if (response.ok) {
-        window.location.href = "/properties";
+        window.location.assign(new URL("/properties", window.location.origin));
       } else {
         const error = await response.json();
         alert(error.detail || "Failed to delete listing");
@@ -192,9 +284,13 @@ export default function PropertyDetailClient({
           </h1>
           <Button
             variant="primary"
-            onClick={() => (window.location.href = "/properties")}
+            onClick={() =>
+              window.location.assign(
+                new URL("/properties", window.location.origin),
+              )
+            }
           >
-            Browse Prospector's Exchange
+            Browse Prospector&apos;s Exchange
           </Button>
         </Card>
       </div>
@@ -290,9 +386,9 @@ export default function PropertyDetailClient({
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Breadcrumb */}
         <div className="flex items-center gap-2 text-sm text-slate-400 mb-6">
-          <a href="/properties" className="hover:text-gold-400">
-            Prospector's Exchange
-          </a>
+          <Link href="/properties" className="hover:text-gold-400">
+            Prospector&apos;s Exchange
+          </Link>
           <span>/</span>
           <span className="text-slate-300">{listing.title}</span>
         </div>
@@ -489,97 +585,6 @@ export default function PropertyDetailClient({
                     </div>
                   );
                 }
-
-                const ResourceSection = ({
-                  title,
-                  icon,
-                  items,
-                }: {
-                  title: string;
-                  icon: string;
-                  items: typeof resources;
-                }) => {
-                  if (items.length === 0) return null;
-                  return (
-                    <div className="mb-6 last:mb-0">
-                      <h3 className="text-sm font-medium text-slate-400 mb-3 flex items-center gap-2">
-                        <span>{icon}</span> {title}
-                      </h3>
-                      <div className="space-y-2">
-                        {items.map((resource) => (
-                          <a
-                            key={resource.id}
-                            href={resource.file_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center gap-3 p-3 bg-slate-800/50 rounded-lg hover:bg-slate-800 transition-colors group"
-                          >
-                            <div className="w-10 h-10 rounded-lg bg-slate-700 flex items-center justify-center flex-shrink-0">
-                              {resource.media_type === "image" ||
-                              resource.category.includes("map") ? (
-                                <svg
-                                  className="w-5 h-5 text-gold-500"
-                                  fill="none"
-                                  viewBox="0 0 24 24"
-                                  stroke="currentColor"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"
-                                  />
-                                </svg>
-                              ) : (
-                                <svg
-                                  className="w-5 h-5 text-gold-500"
-                                  fill="none"
-                                  viewBox="0 0 24 24"
-                                  stroke="currentColor"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                                  />
-                                </svg>
-                              )}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-white font-medium truncate group-hover:text-gold-400 transition-colors">
-                                {resource.title}
-                              </p>
-                              {resource.description && (
-                                <p className="text-sm text-slate-400 truncate">
-                                  {resource.description}
-                                </p>
-                              )}
-                              <p className="text-xs text-slate-500">
-                                {resource.file_format?.toUpperCase()}{" "}
-                                {resource.file_size_mb &&
-                                  `• ${resource.file_size_mb} MB`}
-                              </p>
-                            </div>
-                            <svg
-                              className="w-5 h-5 text-slate-500 group-hover:text-gold-400 transition-colors"
-                              fill="none"
-                              viewBox="0 0 24 24"
-                              stroke="currentColor"
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                strokeWidth={2}
-                                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                              />
-                            </svg>
-                          </a>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                };
 
                 return (
                   <>
@@ -883,7 +888,12 @@ export default function PropertyDetailClient({
                       size="lg"
                       className="w-full"
                       onClick={() =>
-                        (window.location.href = "/properties/my-listings")
+                        window.location.assign(
+                          new URL(
+                            "/properties/my-listings",
+                            window.location.origin,
+                          ),
+                        )
                       }
                     >
                       My Listings
@@ -1083,7 +1093,12 @@ export default function PropertyDetailClient({
                     size="sm"
                     className="w-full"
                     onClick={() =>
-                      (window.location.href = `/prospectors/${listing.prospector.id}`)
+                      window.location.assign(
+                        new URL(
+                          `/prospectors/${listing.prospector.id}`,
+                          window.location.origin,
+                        ),
+                      )
                     }
                   >
                     View Profile

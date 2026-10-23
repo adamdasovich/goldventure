@@ -73,6 +73,11 @@ export function useInquiryWebSocket({
     onErrorRef.current = onError;
   }, [onError]);
 
+  // The reconnect timer fires long after the render that armed it, so it
+  // goes through a ref to the current connect() rather than closing over the
+  // one being defined.
+  const connectRef = useRef<() => void>(() => {});
+
   const connect = useCallback(() => {
     if (!token) return;
 
@@ -165,13 +170,17 @@ export function useInquiryWebSocket({
       if (event.code !== 1000) {
         reconnectTimeoutRef.current = setTimeout(() => {
           console.log('Attempting to reconnect inbox WebSocket...');
-          connect();
+          connectRef.current();
         }, 3000);
       }
     };
 
     wsRef.current = ws;
   }, [token]); // Only depend on token, not callbacks
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   const disconnect = useCallback(() => {
     if (heartbeatIntervalRef.current) {

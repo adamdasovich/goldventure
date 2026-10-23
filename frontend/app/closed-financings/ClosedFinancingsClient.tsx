@@ -11,13 +11,7 @@ import {
 } from "@/lib/financing";
 import { StructuresEditor } from "@/components/financing/StructuresEditor";
 import Link from "next/link";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/components/ui/Card";
+import { Card, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
@@ -108,10 +102,6 @@ export default function ClosedFinancingsClient() {
   const accessToken =
     typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
 
-  useEffect(() => {
-    fetchClosedFinancings();
-  }, [sortBy, sortOrder, financingType]);
-
   const fetchClosedFinancings = async () => {
     try {
       setLoading(true);
@@ -155,12 +145,19 @@ export default function ClosedFinancingsClient() {
     }
   };
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the fetch raises its own loading flag before the request it then awaits
+    fetchClosedFinancings();
+    // fetchClosedFinancings is recreated every render; it reads only these three filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortBy, sortOrder, financingType]);
+
   const fetchCompanies = async () => {
     try {
       setCompaniesLoading(true);
       // Follow pagination: a single unpaged fetch returned only the first 50
       // of ~390 companies, so most were simply absent from the dropdown
-      const all: any[] = [];
+      const all: Company[] = [];
       let url: string | null = `${API_URL}/companies/?page_size=100`;
       while (url) {
         const response: Response = await fetch(url);
@@ -620,6 +617,7 @@ export default function ClosedFinancingsClient() {
                       {/* Company Info */}
                       <div className="flex items-start gap-4 flex-1">
                         {financing.company_logo_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
                           <img
                             src={financing.company_logo_url}
                             alt={financing.company_name}

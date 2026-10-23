@@ -2,17 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
-import {
-  ArrowLeft,
-  Calendar,
-  Clock,
-  Users,
-  Video,
-  MessageSquare,
-  Plus,
-  X,
-  Save,
-} from "lucide-react";
+import { ArrowLeft, Calendar, Users, Plus, X, Save } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
@@ -69,17 +59,6 @@ export default function CreateEventPage() {
     is_primary: false,
   });
 
-  useEffect(() => {
-    // Wait for auth hydration: user is null on the first effect run after a
-    // hard load, so staff refreshing this page were bounced to the profile
-    if (authLoading) return;
-    if (!user || !user.is_staff) {
-      router.push(`/companies/${params.id}`);
-      return;
-    }
-    fetchCompany();
-  }, [params.id, user, authLoading]);
-
   const fetchCompany = async () => {
     try {
       const response = await fetch(
@@ -95,6 +74,19 @@ export default function CreateEventPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // Wait for auth hydration: user is null on the first effect run after a
+    // hard load, so staff refreshing this page were bounced to the profile
+    if (authLoading) return;
+    if (!user || !user.is_staff) {
+      router.push(`/companies/${params.id}`);
+      return;
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchCompany sets state when its request resolves
+    fetchCompany();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchCompany is recreated each render and router is stable; depending on them would refetch in a loop
+  }, [params.id, user, authLoading]);
 
   const handleInputChange = (
     e: React.ChangeEvent<
@@ -492,8 +484,8 @@ export default function CreateEventPage() {
                 <CardContent>
                   {speakers.length === 0 ? (
                     <p className="text-slate-400 text-center py-8">
-                      No speakers added yet. Click "Add Speaker" to add
-                      speakers.
+                      No speakers added yet. Click &quot;Add Speaker&quot; to
+                      add speakers.
                     </p>
                   ) : (
                     <div className="space-y-4">

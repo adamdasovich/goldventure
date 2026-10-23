@@ -15,18 +15,10 @@ import {
   ArrowRight,
   Info,
   TrendingUp,
-  AlertCircle,
   Mail,
 } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
-
-interface Company {
-  id: number;
-  name: string;
-  ticker_symbol: string;
-}
 
 // Matches DRSDocumentSerializer: subscription_agreement and company are PK
 // ints; company_name / agreement_total are flat convenience fields
@@ -68,10 +60,6 @@ export default function DRSDocuments() {
   const [filter, setFilter] = useState<"all" | "delivered" | "pending">("all");
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
-
-  useEffect(() => {
-    fetchDocuments();
-  }, []);
 
   const fetchDocuments = async () => {
     try {
@@ -117,6 +105,12 @@ export default function DRSDocuments() {
       unique_companies: uniqueCompanies.size,
     });
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
+    fetchDocuments();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchDocuments is a plain closure recreated every render; listing it would refetch on every render
+  }, []);
 
   const getDocumentTypeLabel = (type: string) => {
     const labels: Record<string, string> = {

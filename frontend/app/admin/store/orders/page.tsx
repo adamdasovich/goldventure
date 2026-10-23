@@ -3,7 +3,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { storeAdminAPI, type StoreOrderAdmin } from '@/lib/api';
-import { Button } from '@/components/ui/Button';
 
 const ORDER_STATUSES = [
   { value: 'paid', label: 'Paid', color: 'bg-blue-500/20 text-blue-400 border-blue-500/40' },
@@ -43,6 +42,7 @@ export default function OrdersPage() {
   }, [accessToken, statusFilter, search]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchOrders shows the spinner before awaiting the API; moving that would change the loading UI
     fetchOrders();
   }, [fetchOrders]);
 

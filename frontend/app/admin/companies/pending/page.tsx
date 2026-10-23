@@ -47,14 +47,6 @@ export default function PendingCompaniesPage() {
   const [rejectionReason, setRejectionReason] = useState('');
   const [actionInProgress, setActionInProgress] = useState<number | null>(null);
 
-  useEffect(() => {
-    if (!accessToken || !user?.is_superuser) {
-      router.push('/admin/companies');
-      return;
-    }
-    fetchPendingCompanies();
-  }, [accessToken, user, page]);
-
   const fetchPendingCompanies = async () => {
     try {
       setIsLoading(true);
@@ -84,6 +76,16 @@ export default function PendingCompaniesPage() {
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!accessToken || !user?.is_superuser) {
+      router.push('/admin/companies');
+      return;
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchPendingCompanies shows the spinner before refetching the page; moving that would change the loading UI
+    fetchPendingCompanies();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPendingCompanies is recreated each render; depending on it would refetch in a loop
+  }, [accessToken, user, page]);
 
   const handleApprove = async (company: PendingCompany) => {
     if (!confirm(`Approve ${company.name}? This will make it visible to all users.`)) {

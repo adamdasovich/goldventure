@@ -80,9 +80,8 @@ export default function CompanyPicker({
   }, [open]);
 
   // Keep the highlight in range as the match list shrinks while typing.
-  useEffect(() => {
-    setHighlight((h) => Math.min(h, Math.max(0, matches.length - 1)));
-  }, [matches.length]);
+  const maxHighlight = Math.max(0, matches.length - 1);
+  if (highlight > maxHighlight) setHighlight(maxHighlight);
 
   const choose = (company: PickableCompany) => {
     onChange(company);

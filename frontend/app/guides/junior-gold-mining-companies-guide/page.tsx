@@ -322,8 +322,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
               <p className="text-slate-300 mb-4 leading-relaxed">
                 This comprehensive guide covers everything you need to know
                 about junior gold mining companies, from basic definitions to
-                advanced evaluation criteria. Whether you're a retail investor
-                exploring junior mining stocks for the first time, an
+                advanced evaluation criteria. Whether you&apos;re a retail
+                investor exploring junior mining stocks for the first time, an
                 experienced trader looking to refine your strategy, or an
                 industry professional seeking comprehensive resources, this
                 guide provides actionable insights backed by data and real-world
@@ -497,9 +497,9 @@ export default function JuniorGoldMiningCompaniesGuide() {
                   <strong className="text-gold-400">
                     TSX Venture Exchange (TSXV):
                   </strong>{" "}
-                  The world's largest exchange for junior mining companies, with
-                  500+ listed mining and exploration companies. Based in Canada,
-                  it's the primary market for junior gold miners.
+                  The world&apos;s largest exchange for junior mining companies,
+                  with 500+ listed mining and exploration companies. Based in
+                  Canada, it&apos;s the primary market for junior gold miners.
                 </li>
                 <li>
                   <strong className="text-gold-400">
@@ -667,8 +667,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
                     </div>
                   </div>
                   <p className="text-slate-300 mb-3 leading-relaxed">
-                    Systematic drilling defines the deposit's size, grade, and
-                    geometry. Companies publish{" "}
+                    Systematic drilling defines the deposit&apos;s size, grade,
+                    and geometry. Companies publish{" "}
                     <Link
                       href="/guides/how-to-read-ni-43-101-report"
                       className="text-gold-400 hover:underline"
@@ -858,8 +858,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 Evaluating junior gold mining companies requires a multi-faceted
                 approach that considers management quality, geological
                 potential, jurisdiction, financial health, and valuation
-                metrics. Here's a comprehensive framework for assessing junior
-                mining stocks:
+                metrics. Here&apos;s a comprehensive framework for assessing
+                junior mining stocks:
               </p>
 
               {/* Criterion 1: Management */}
@@ -918,9 +918,9 @@ export default function JuniorGoldMiningCompaniesGuide() {
                   2. Geological Potential and Location
                 </h3>
                 <p className="text-slate-300 mb-4 leading-relaxed">
-                  The quality and location of a company's exploration projects
-                  are critical. Look for projects in proven gold belts with
-                  favorable geology, historical production, or proximity to
+                  The quality and location of a company&apos;s exploration
+                  projects are critical. Look for projects in proven gold belts
+                  with favorable geology, historical production, or proximity to
                   major discoveries.
                 </p>
                 <p className="text-slate-300 mb-3">
@@ -1165,7 +1165,7 @@ export default function JuniorGoldMiningCompaniesGuide() {
 
               <div className="bg-slate-800 border border-slate-700 rounded-lg p-6 mb-6">
                 <h3 className="text-xl font-semibold text-gold-400 mb-4">
-                  Criteria for "Top" Junior Miners
+                  Criteria for &quot;Top&quot; Junior Miners
                 </h3>
                 <ul className="space-y-2 text-slate-300">
                   <li>✅ Experienced management team with track record</li>
@@ -1580,8 +1580,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
               </h3>
               <ul className="list-disc pl-6 text-slate-300 space-y-2 mb-6">
                 <li>
-                  <strong>PDAC Convention</strong> (March, Toronto) - World's
-                  largest mining conference
+                  <strong>PDAC Convention</strong> (March, Toronto) -
+                  World&apos;s largest mining conference
                 </li>
                 <li>
                   <strong>Precious Metals Summit</strong> (November, Colorado)
@@ -1668,8 +1668,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
                     <strong>Australian Securities Exchange (ASX)</strong>, the{" "}
                     <strong>London Stock Exchange AIM market</strong>, and{" "}
                     <strong>OTC markets</strong> in the United States. The TSXV
-                    is the world's largest exchange for junior mining companies
-                    with 500+ mining and exploration listings.
+                    is the world&apos;s largest exchange for junior mining
+                    companies with 500+ mining and exploration listings.
                   </p>
                 </div>
 
@@ -1754,16 +1754,16 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 valuation—provides a systematic approach to identifying quality
                 junior miners. Combined with proper position sizing (limiting
                 exposure to 5-15% of portfolio) and diversification (10-20
-                companies), investors can participate in the sector's upside
-                while managing downside risks.
+                companies), investors can participate in the sector&apos;s
+                upside while managing downside risks.
               </p>
               <p className="text-slate-300 mb-6 leading-relaxed">
-                Whether you're a newcomer exploring junior mining for the first
-                time or an experienced investor refining your strategy, staying
-                informed with current data, exploration results, and market
-                developments is essential. Platforms like Junior Gold Mining
-                Intelligence provide the comprehensive tools, data, and analysis
-                needed to track this fast-moving sector effectively.
+                Whether you&apos;re a newcomer exploring junior mining for the
+                first time or an experienced investor refining your strategy,
+                staying informed with current data, exploration results, and
+                market developments is essential. Platforms like Junior Gold
+                Mining Intelligence provide the comprehensive tools, data, and
+                analysis needed to track this fast-moving sector effectively.
               </p>
 
               <div className="bg-gradient-to-r from-gold-900/30 to-slate-800 border border-gold-600 rounded-lg p-8 text-center">

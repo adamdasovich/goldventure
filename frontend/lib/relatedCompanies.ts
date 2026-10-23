@@ -44,9 +44,11 @@ async function fetchCompanies(query: string): Promise<RelatedCompany[]> {
     });
     if (!res.ok) return [];
     const data = await res.json();
-    const rows: any[] = Array.isArray(data) ? data : data.results || [];
+    const rows: Partial<RelatedCompany>[] = Array.isArray(data)
+      ? data
+      : data.results || [];
     return rows
-      .filter((c) => c && c.id && c.name)
+      .filter((c): c is RelatedCompany => !!(c && c.id && c.name))
       .map((c) => ({
         id: c.id,
         name: c.name,

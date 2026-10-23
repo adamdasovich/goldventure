@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useEventWebSocket } from "@/hooks/useEventWebSocket";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/contexts/AuthContext";
 import { LoginModal, RegisterModal } from "@/components/auth";
 
@@ -32,6 +31,7 @@ export default function EventPage({ params }: PageProps) {
   useEffect(() => {
     if (authLoading) return;
     if (!user || !accessToken) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the modal follows the auth state once it has hydrated; the user also opens/closes it by hand
       setShowLogin(true);
     } else {
       setShowLogin(false);
@@ -65,6 +65,7 @@ export default function EventPage({ params }: PageProps) {
   // Clear error when connected
   useEffect(() => {
     if (isConnected) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- a reconnect clears the socket's last error, which the hook reports through onError
       setError(null);
     }
   }, [isConnected]);

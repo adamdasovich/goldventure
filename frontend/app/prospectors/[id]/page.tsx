@@ -1,6 +1,7 @@
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { fetchJsonOr404 } from "@/lib/apiFetch";
+import type { ProspectorProfile } from "@/types/property";
 
 import ProspectorProfileClient from "./ProspectorProfileClient";
 
@@ -11,9 +12,10 @@ const API_URL =
 
 // null only on an API 404; a dropped connection throws (lib/apiFetch.ts).
 async function getProspector(id: string) {
-  return fetchJsonOr404<any>(`${API_URL}/properties/prospectors/${id}/`, {
-    next: { revalidate: 1800 },
-  });
+  return fetchJsonOr404<ProspectorProfile>(
+    `${API_URL}/properties/prospectors/${id}/`,
+    { next: { revalidate: 1800 } },
+  );
 }
 
 type Props = {

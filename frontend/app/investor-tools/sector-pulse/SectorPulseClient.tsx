@@ -185,14 +185,15 @@ export default function SectorPulseClient() {
       const res = await toolsAPI.sectorPulse();
       setData(res);
       setError(null);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load sector data");
+    } catch (err) {
+      setError((err as { message?: string } | undefined)?.message || "Failed to load sector data");
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load plus a 5-minute refresh; state is set in the fetch's handlers
     fetchData();
     const interval = setInterval(fetchData, 5 * 60 * 1000);
     return () => clearInterval(interval);

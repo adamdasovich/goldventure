@@ -110,14 +110,15 @@ export default function PropertyValuationClient() {
         setAvailableMinerals(res.filters.minerals);
       if (res.filters?.countries?.length)
         setAvailableCountries(res.filters.countries);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load valuation data");
+    } catch (err) {
+      setError((err as { message?: string } | undefined)?.message || "Failed to load valuation data");
     } finally {
       setLoading(false);
     }
   }, [mineral, country]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 

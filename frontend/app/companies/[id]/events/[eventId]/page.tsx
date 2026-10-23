@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import {
   Calendar,
@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from '@/components/auth';
 import { useAuth } from '@/contexts/AuthContext';
@@ -101,6 +100,7 @@ export default function EventDetailPage() {
   useEffect(() => {
     const token = localStorage.getItem('accessToken');
     if (token) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- copies the token out of localStorage (external state) whenever the user changes
       setAuthToken(token);
     }
   }, [user]);
@@ -136,16 +136,10 @@ export default function EventDetailPage() {
         created_at: q.created_at,
         answered_at: null,
       }));
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- mirrors the WebSocket question list into the state the REST fetch also fills
       setQuestions(mappedQuestions);
     }
   }, [wsQuestions]);
-
-  useEffect(() => {
-    if (params.eventId) {
-      fetchEventDetails();
-      fetchQuestions();
-    }
-  }, [params.eventId]);
 
   const fetchEventDetails = async () => {
     try {
@@ -183,6 +177,15 @@ export default function EventDetailPage() {
       console.error('Error fetching questions:', error);
     }
   };
+
+  useEffect(() => {
+    if (params.eventId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchEventDetails and fetchQuestions set state when their requests resolve
+      fetchEventDetails();
+      fetchQuestions();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the fetchers are recreated each render; the data is keyed on the event id only
+  }, [params.eventId]);
 
   const handleRegister = async () => {
     if (!user) {
@@ -260,7 +263,7 @@ export default function EventDetailPage() {
       const token = localStorage.getItem('accessToken');
 
       // Handle different YouTube URL formats or just the video ID
-      let input = streamUrl.trim();
+      const input = streamUrl.trim();
       let videoId: string | undefined;
 
       console.log('[Go Live] Input:', input);
@@ -450,7 +453,7 @@ export default function EventDetailPage() {
         <div className="text-center">
           <AlertCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
           <h2 className="text-2xl font-bold text-white mb-2">Event Not Found</h2>
-          <p className="text-slate-300 mb-6">The event you're looking for doesn't exist.</p>
+          <p className="text-slate-300 mb-6">The event you&apos;re looking for doesn&apos;t exist.</p>
           <Button variant="primary" onClick={() => router.push('/')}>
             Go Home
           </Button>
@@ -643,10 +646,10 @@ export default function EventDetailPage() {
                   <div className="space-y-4">
                     <div className="flex items-center gap-2 text-green-400 mb-2">
                       <CheckCircle className="w-5 h-5" />
-                      <span className="font-semibold">You're registered!</span>
+                      <span className="font-semibold">You&apos;re registered!</span>
                     </div>
                     <p className="text-sm text-slate-300 mb-4">
-                      You'll receive a reminder before the event starts.
+                      You&apos;ll receive a reminder before the event starts.
                     </p>
                     <Button
                       variant="secondary"

@@ -93,6 +93,12 @@ function Skeleton({ className = "" }: { className?: string }) {
   );
 }
 
+// Rolled once per page load: a render must not call Math.random().
+const SKELETON_BAR_HEIGHTS = Array.from(
+  { length: 6 },
+  () => `${30 + Math.random() * 70}%`,
+);
+
 function LoadingSkeleton() {
   return (
     <div className="max-w-7xl mx-auto space-y-8">
@@ -109,11 +115,11 @@ function LoadingSkeleton() {
       <div className="glass-card rounded-xl p-6">
         <Skeleton className="h-5 w-40 mb-4" />
         <div className="flex items-end gap-2 h-40">
-          {[...Array(6)].map((_, i) => (
+          {SKELETON_BAR_HEIGHTS.map((height, i) => (
             <div
               key={i}
               className="flex-1 animate-pulse rounded bg-slate-700/50"
-              style={{ height: `${30 + Math.random() * 70}%` }}
+              style={{ height }}
             />
           ))}
         </div>
@@ -155,14 +161,15 @@ export default function FinancingFlowClient() {
       if (typeFilter) params.type = typeFilter;
       const res = await toolsAPI.financingFlow(params);
       setData(res as FlowData);
-    } catch (e: any) {
-      setError(e?.message || "Failed to load financing data.");
+    } catch (e) {
+      setError((e as { message?: string } | undefined)?.message || "Failed to load financing data.");
     } finally {
       setLoading(false);
     }
   }, [months, commodityFilter, typeFilter]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 

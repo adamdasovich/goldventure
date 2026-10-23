@@ -17,14 +17,7 @@ import {
   ExternalLink,
   Mail,
   Info,
-  AlertCircle,
 } from "lucide-react";
-
-interface Company {
-  id: number;
-  name: string;
-  ticker_symbol: string;
-}
 
 // Matches DRSDocumentSerializer: flat payload, subscription_agreement and
 // company are PK ints. The page previously expected a nested `agreement`
@@ -51,12 +44,6 @@ export default function DRSDocumentDetail() {
   const params = useParams();
   const [document, setDocument] = useState<DRSDocumentDetail | null>(null);
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (params.id) {
-      fetchDocument(params.id as string);
-    }
-  }, [params.id]);
 
   const fetchDocument = async (id: string) => {
     try {
@@ -85,6 +72,14 @@ export default function DRSDocumentDetail() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (params.id) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch when the route id changes; state is set in the fetch's handlers
+      fetchDocument(params.id as string);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchDocument is a plain closure recreated every render; listing it would refetch on every render
+  }, [params.id]);
 
   const handleDownload = () => {
     if (document?.document_url) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { marketAPI, type TopMover } from "@/lib/api";
 import { companyHref } from "@/lib/companyUrl";
@@ -10,21 +10,20 @@ export default function TopMovers() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
-  const fetchMovers = useCallback(async () => {
-    try {
-      const data = await marketAPI.getTopMovers(5, 7);
-      setMovers(data.movers);
-      setError(false);
-    } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
+    const fetchMovers = async () => {
+      try {
+        const data = await marketAPI.getTopMovers(5, 7);
+        setMovers(data.movers);
+        setError(false);
+      } catch {
+        setError(true);
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchMovers();
-  }, [fetchMovers]);
+  }, []);
 
   if (loading) {
     return (

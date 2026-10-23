@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 /**
@@ -27,25 +27,29 @@ export function useUrlState<T extends Record<string, string>>(
 
   // Defaults are captured once. A caller that rebuilds the object inline each
   // render would otherwise reset state on every render.
-  const defaultsRef = useRef(defaults);
+  const [initialDefaults] = useState(defaults);
 
   const readFromUrl = useCallback((): T => {
-    const next = { ...defaultsRef.current };
-    for (const key of Object.keys(defaultsRef.current) as (keyof T)[]) {
+    const next = { ...initialDefaults };
+    for (const key of Object.keys(initialDefaults) as (keyof T)[]) {
       const fromUrl = searchParams.get(String(key));
       if (fromUrl !== null) {
         next[key] = fromUrl as T[keyof T];
       }
     }
     return next;
-  }, [searchParams]);
+  }, [initialDefaults, searchParams]);
 
   const [state, setState] = useState<T>(readFromUrl);
 
-  // Adopt browser navigation (back/forward, or a pasted link).
-  useEffect(() => {
+  // Adopt browser navigation (back/forward, or a pasted link). The query
+  // string is re-read in the render that sees it change, rather than in an
+  // effect one render later.
+  const [syncedParams, setSyncedParams] = useState(searchParams);
+  if (searchParams !== syncedParams) {
+    setSyncedParams(searchParams);
     setState(readFromUrl());
-  }, [readFromUrl]);
+  }
 
   const update = useCallback(
     (patch: Partial<T>) => {
@@ -54,7 +58,7 @@ export function useUrlState<T extends Record<string, string>>(
 
         const params = new URLSearchParams();
         for (const [key, value] of Object.entries(next)) {
-          if (value !== "" && value !== defaultsRef.current[key]) {
+          if (value !== "" && value !== initialDefaults[key]) {
             params.set(key, value as string);
           }
         }
@@ -64,7 +68,7 @@ export function useUrlState<T extends Record<string, string>>(
         return next;
       });
     },
-    [pathname, router],
+    [initialDefaults, pathname, router],
   );
 
   return [state, update];

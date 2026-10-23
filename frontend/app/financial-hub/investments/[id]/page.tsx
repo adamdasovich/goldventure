@@ -5,18 +5,17 @@ import { useRouter, useParams } from 'next/navigation';
 import {
   ArrowLeft,
   Building2,
-  DollarSign,
   Calendar,
   FileText,
   CheckCircle,
   Clock,
   Activity,
   AlertCircle,
-  TrendingUp,
   Hash,
   Info,
   ExternalLink
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 
 interface Company {
   id: number;
@@ -61,12 +60,6 @@ export default function TransactionDetail() {
   const [transaction, setTransaction] = useState<InvestmentTransactionDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (params.id) {
-      fetchTransaction(params.id as string);
-    }
-  }, [params.id]);
-
   const fetchTransaction = async (id: string) => {
     try {
       const token = localStorage.getItem('accessToken');
@@ -92,8 +85,16 @@ export default function TransactionDetail() {
     }
   };
 
+  useEffect(() => {
+    if (params.id) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch when the route id changes; state is set in the fetch's handlers
+      fetchTransaction(params.id as string);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchTransaction is a plain closure recreated every render; listing it would refetch on every render
+  }, [params.id]);
+
   const getStatusBadge = (status: string) => {
-    const statusConfig: Record<string, { color: string; icon: any; label: string }> = {
+    const statusConfig: Record<string, { color: string; icon: LucideIcon; label: string }> = {
       pending: { color: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300', icon: Clock, label: 'Pending' },
       processing: { color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300', icon: Activity, label: 'Processing' },
       completed: { color: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300', icon: CheckCircle, label: 'Completed' },

@@ -67,6 +67,11 @@ export function useForumWebSocket({
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const heartbeatIntervalRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
+  // The reconnect timer fires long after the render that armed it, so it
+  // goes through a ref to the current connect() rather than closing over the
+  // one being defined.
+  const connectRef = useRef<() => void>(() => {});
+
   const connect = useCallback(() => {
     if (!enabled || !discussionId) return;
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
@@ -195,13 +200,17 @@ export function useForumWebSocket({
         // Not a normal closure
         reconnectTimeoutRef.current = setTimeout(() => {
           console.log("Attempting to reconnect...");
-          connect();
+          connectRef.current();
         }, 3000);
       }
     };
 
     wsRef.current = ws;
   }, [discussionId, token, onError, enabled]);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   const disconnect = useCallback(() => {
     if (heartbeatIntervalRef.current) {

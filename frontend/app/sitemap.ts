@@ -55,11 +55,29 @@ const API_BASE_URL = RESOLVED_API_BASE_URL || "http://localhost:8000/api";
 // that discards the whole incremental build cache and slows every deploy.
 export const revalidate = 3600;
 
+/** The company list row, as far as the sitemap reads it. */
+interface SitemapCompany {
+  id: number;
+  slug?: string | null;
+  name?: string | null;
+  description?: string | null;
+  brief_description?: string | null;
+  project_count?: number | null;
+  news_count?: number | null;
+  latest_news_date?: string | null;
+}
+
+/** A dated weekly page (financing roundups and weekly reports). */
+interface SitemapWeek {
+  week_ending: string;
+  generated_at: string | null;
+}
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = "https://juniorminingintelligence.com";
 
   // Fetch ALL companies using pagination (page_size=100 to cut request count)
-  let companies: any[] = [];
+  let companies: SitemapCompany[] = [];
   let page = 1;
   let hasMore = true;
 
@@ -145,7 +163,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
 
   // Fetch ALL property listings using pagination
-  let properties: any[] = [];
+  let properties: { slug: string; updated_at?: string | null }[] = [];
   let propPage = 1;
   let hasMoreProps = true;
 
@@ -182,7 +200,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // Store products. Indexable, self-canonical, and until now reachable only
   // through the store's category pages.
-  let products: any[] = [];
+  let products: { slug?: string | null }[] = [];
   try {
     const response = await fetch(
       `${API_BASE_URL}/store/products/?page_size=200`,
@@ -623,7 +641,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   );
 
   // Weekly financing roundup pages (native SEO archive)
-  let financingWeeks: any[] = [];
+  let financingWeeks: SitemapWeek[] = [];
   try {
     const res = await fetch(`${API_BASE_URL}/reports/financings/`, {
       next: { revalidate: 60 },
@@ -637,8 +655,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
   // Weekly snapshot reports: 5,000-9,000 words each, the longest pages on the
   // site, linked from /reports/weekly but never submitted until 2026-09-29.
-  let weeklyReports: { week_ending: string; generated_at: string | null }[] =
-    [];
+  let weeklyReports: SitemapWeek[] = [];
   try {
     const res = await fetch(`${API_BASE_URL}/reports/weekly/`, {
       next: { revalidate: 60 },
@@ -666,7 +683,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly",
       priority: 0.7,
     },
-    ...financingWeeks.map((w: any) => ({
+    ...financingWeeks.map((w) => ({
       url: `${baseUrl}/reports/financings/${w.week_ending}`,
       lastModified:
         safeLastModified(w.generated_at) ??

@@ -1,12 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/Card";
+import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
@@ -60,7 +55,7 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
       }
     };
     fetchChoices();
-  }, []);
+  }, [initialChoices]);
 
   // Monotonic request counter so a slow older response can't overwrite a
   // newer one when filters change quickly
@@ -213,7 +208,7 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
             Free Listings for Prospectors
           </Badge>
           <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold mb-4 text-gold-400 animate-fade-in leading-tight tracking-tight italic">
-            Prospector's Property Exchange
+            Prospector&apos;s Property Exchange
           </h1>
           <p className="text-lg text-slate-300 max-w-3xl mx-auto mb-8">
             Connect directly with prospectors. Browse mineral claims,
@@ -226,7 +221,11 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
               <Button
                 variant="primary"
                 size="lg"
-                onClick={() => (window.location.href = "/properties/new")}
+                onClick={() =>
+                  window.location.assign(
+                    new URL("/properties/new", window.location.origin),
+                  )
+                }
               >
                 List Your Property
               </Button>
@@ -234,7 +233,9 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
                 variant="secondary"
                 size="lg"
                 onClick={() =>
-                  (window.location.href = "/properties/my-listings")
+                  window.location.assign(
+                    new URL("/properties/my-listings", window.location.origin),
+                  )
                 }
               >
                 My Listings
@@ -464,7 +465,9 @@ export default function PropertiesClient({ initialListings, initialChoices }: Pr
                   size="lg"
                   onClick={() =>
                     user
-                      ? (window.location.href = "/properties/new")
+                      ? window.location.assign(
+                          new URL("/properties/new", window.location.origin),
+                        )
                       : setShowRegister(true)
                   }
                 >

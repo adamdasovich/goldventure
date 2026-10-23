@@ -25,7 +25,6 @@ export default function PendingGlossaryTermsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<number | null>(null);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
 
   const categories = [
     { value: 'reporting', label: 'Reporting & Standards' },
@@ -39,10 +38,6 @@ export default function PendingGlossaryTermsPage() {
   const getCategoryLabel = (category: string) => {
     return categories.find(c => c.value === category)?.label || category;
   };
-
-  useEffect(() => {
-    fetchPendingSubmissions();
-  }, []);
 
   const fetchPendingSubmissions = async () => {
     try {
@@ -77,6 +72,12 @@ export default function PendingGlossaryTermsPage() {
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount-only load; fetchPendingSubmissions sets state synchronously only on the no-token redirect path
+    fetchPendingSubmissions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPendingSubmissions is recreated each render; this runs once on mount
+  }, []);
 
   const handleApprove = async (submissionId: number) => {
     if (!confirm('Approve this glossary term submission?')) return;

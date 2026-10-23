@@ -84,11 +84,6 @@ export default function NewsFlagsReportsPage() {
   const [dismissNotes, setDismissNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    fetchFlags();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter]);
-
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
   const authHeader = () => ({
     Authorization: `Bearer ${
@@ -106,12 +101,18 @@ export default function NewsFlagsReportsPage() {
       );
       if (!res.ok) throw new Error("Failed to fetch report flags");
       setFlags(await res.json());
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchFlags shows the spinner before refetching; moving that would change the loading UI
+    fetchFlags();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchFlags is recreated each render; depending on it would refetch in a loop
+  }, [statusFilter]);
 
   const openProcessModal = (flag: NewsReportFlag) => {
     setSelectedFlag(flag);
@@ -176,8 +177,8 @@ export default function NewsFlagsReportsPage() {
       setShowProcessModal(false);
       setSelectedFlag(null);
       fetchFlags();
-    } catch (e: any) {
-      alert(`Error: ${e.message}`);
+    } catch (e) {
+      alert(`Error: ${(e as Error).message}`);
     } finally {
       setSubmitting(false);
     }
@@ -202,8 +203,8 @@ export default function NewsFlagsReportsPage() {
       setShowDismissModal(false);
       setSelectedFlag(null);
       fetchFlags();
-    } catch (e: any) {
-      alert(`Error: ${e.message}`);
+    } catch (e) {
+      alert(`Error: ${(e as Error).message}`);
     } finally {
       setSubmitting(false);
     }

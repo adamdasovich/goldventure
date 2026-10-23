@@ -112,6 +112,7 @@ export default function InsiderCoveragePage() {
   }, [apiBase]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is the page's async fetcher; its state updates follow the request, not the render
     load();
   }, [load]);
 

@@ -48,8 +48,10 @@ export default function ScrapingJobsPage() {
 
   useEffect(() => {
     if (accessToken) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchJobs is the page's async fetcher; its state updates follow the request, not the render
       fetchJobs();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchJobs is recreated each render; depending on it would refetch in a loop
   }, [accessToken]);
 
   const getStatusBadge = (status: string) => {

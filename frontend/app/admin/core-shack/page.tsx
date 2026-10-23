@@ -152,6 +152,7 @@ export default function CoreShackAdminPage() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() sets state only after the API responds
     if (accessToken) load();
   }, [accessToken, load]);
 
@@ -159,6 +160,7 @@ export default function CoreShackAdminPage() {
   useEffect(() => {
     const q = companyQuery.trim();
     if (q.length < 2) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the typeahead the moment the query is too short; the fetch below is debounced
       setCompanyHits([]);
       return;
     }
@@ -183,6 +185,7 @@ export default function CoreShackAdminPage() {
   // Projects for the flagship override.
   useEffect(() => {
     if (!form.company_id) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the project list when the company is removed; the fetch below only runs with one
       setProjects([]);
       return;
     }

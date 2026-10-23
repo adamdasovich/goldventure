@@ -134,6 +134,7 @@ export function TheTicker({
               {/* Product thumbnail */}
               {purchase.product_image && (
                 <div className="w-10 h-10 rounded bg-slate-700 flex-shrink-0 overflow-hidden">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- uploaded product image: dynamic URL, host not guaranteed in remotePatterns */}
                   <img
                     src={purchase.product_image}
                     alt=""

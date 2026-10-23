@@ -40,7 +40,6 @@ export default function OrdersPage() {
     // Signed out: render the sign-in modal below rather than pushing at
     // /auth/login, which is a route this site does not have.
     if (!isAuthenticated) {
-      setIsLoading(false);
       return;
     }
 
@@ -128,8 +127,8 @@ export default function OrdersPage() {
           No Orders Yet
         </h1>
         <p className="text-slate-400 mb-8">
-          You haven't placed any orders yet. Start shopping to see your orders
-          here.
+          You haven&apos;t placed any orders yet. Start shopping to see your
+          orders here.
         </p>
         <Link href="/store">
           <Button variant="primary" size="lg">

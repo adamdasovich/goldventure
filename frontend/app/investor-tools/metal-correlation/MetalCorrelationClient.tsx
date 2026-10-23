@@ -485,8 +485,8 @@ export default function MetalCorrelationClient() {
         days: String(days),
       })) as ToolData;
       setData(res);
-    } catch (e: any) {
-      setError(e?.message || "Failed to run the analysis.");
+    } catch (e) {
+      setError((e as { message?: string } | undefined)?.message || "Failed to run the analysis.");
     } finally {
       setLoading(false);
     }

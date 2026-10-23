@@ -250,14 +250,15 @@ export default function CatalystCalendarClient() {
       const res = await toolsAPI.catalystCalendar(params);
       setData(res);
       setError(null);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load catalyst calendar data");
+    } catch (err) {
+      setError((err as { message?: string } | undefined)?.message || "Failed to load catalyst calendar data");
     } finally {
       setLoading(false);
     }
   }, [days, commodity]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 

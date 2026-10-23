@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState, useRef } from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useCart } from '@/contexts/CartContext';
 import { Button } from '@/components/ui/Button';
@@ -12,15 +12,13 @@ function CheckoutSuccessContent() {
   const { refreshCart } = useCart();
   const hasRefreshed = useRef(false);
 
-  const [isLoading, setIsLoading] = useState(true);
-
   useEffect(() => {
     // Only refresh once to prevent infinite loop
     if (hasRefreshed.current) return;
     hasRefreshed.current = true;
 
     // Refresh cart to clear it after successful purchase
-    refreshCart().catch(console.error).finally(() => setIsLoading(false));
+    refreshCart().catch(console.error);
   }, [refreshCart]);
 
   return (
@@ -50,12 +48,12 @@ function CheckoutSuccessContent() {
       </h1>
 
       <p className="text-lg text-slate-400 mb-8">
-        Your payment was successful. We've sent a confirmation email with your order details.
+        Your payment was successful. We&apos;ve sent a confirmation email with your order details.
       </p>
 
       {/* Order Info */}
       <div className="glass rounded-xl p-6 mb-8 text-left">
-        <h2 className="text-lg font-semibold text-slate-100 mb-4">What's Next?</h2>
+        <h2 className="text-lg font-semibold text-slate-100 mb-4">What&apos;s Next?</h2>
         <div className="space-y-4">
           <div className="flex items-start gap-3">
             <div className="w-8 h-8 rounded-full bg-gold-500/20 flex items-center justify-center flex-shrink-0">
@@ -64,7 +62,7 @@ function CheckoutSuccessContent() {
             <div>
               <p className="font-medium text-slate-100">Check Your Email</p>
               <p className="text-sm text-slate-400">
-                You'll receive an order confirmation with receipt and tracking information.
+                You&apos;ll receive an order confirmation with receipt and tracking information.
               </p>
             </div>
           </div>

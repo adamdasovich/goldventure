@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   AVAILABLE_COUNT,
@@ -184,6 +185,7 @@ export default function PricingPage() {
   const [status, setStatus] = useState<PlatformSubscriptionStatus | null>(null);
   useEffect(() => {
     if (!accessToken) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- signing out drops the subscription status the fetch below provides
       setStatus(null);
       return;
     }
@@ -233,6 +235,7 @@ export default function PricingPage() {
     // the URL rather than claiming success and showing the old tier.
     const sessionId = query.get("session_id");
     if (sessionId && accessToken) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the query string is read off window (client-only, see above); the banner follows it
       setSuccessMessage("Confirming your subscription…");
       platformAPI
         .confirmCheckout(accessToken, sessionId)
@@ -259,7 +262,7 @@ export default function PricingPage() {
   const handleSubscribe = async (tier: string) => {
     if (!accessToken) {
       // Redirect to login - they can come back
-      window.location.href = "/?login=true";
+      window.location.assign(new URL("/?login=true", window.location.origin));
       return;
     }
 
@@ -272,7 +275,7 @@ export default function PricingPage() {
         interval,
         baseUrl,
       );
-      window.location.href = res.checkout_url;
+      window.location.assign(res.checkout_url);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to start checkout");
       setLoadingTier(null);
@@ -390,16 +393,16 @@ export default function PricingPage() {
             free account.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-            <a href="/investor-tools">
+            <Link href="/investor-tools">
               <Button variant="primary" size="lg" className="cta-glow">
                 Explore the Investor Tools
               </Button>
-            </a>
-            <a href="/">
+            </Link>
+            <Link href="/">
               <Button variant="secondary" size="lg">
                 Back to the Homepage
               </Button>
-            </a>
+            </Link>
           </div>
         </div>
       </div>
@@ -636,7 +639,9 @@ export default function PricingPage() {
               size="lg"
               className="w-full"
               onClick={() => {
-                window.location.href = "/companies";
+                window.location.assign(
+                  new URL("/companies", window.location.origin),
+                );
               }}
             >
               Find your company

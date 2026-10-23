@@ -1,5 +1,6 @@
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
 import { dedupeReleases } from "@/lib/newsReleases";
+import type { Company, NewsRelease } from "@/lib/api";
 
 /**
  * JSON-LD that is true of the profile page only.
@@ -33,8 +34,8 @@ export default async function CompanyProfileLayout({
   const numericId = parseCompanyIdParam(rawSegment);
   if (numericId === null) return <>{children}</>;
 
-  let company: any = null;
-  let newsReleases: any[] = [];
+  let company: Company | null = null;
+  let newsReleases: NewsRelease[] = [];
   try {
     const [cRes, nRes] = await Promise.all([
       fetch(`${API_BASE_URL}/companies/${numericId}/`, {
@@ -98,7 +99,7 @@ export default async function CompanyProfileLayout({
     ],
   };
 
-  const newsArticleJsonLd = newsReleases.slice(0, 10).map((nr: any) => ({
+  const newsArticleJsonLd = newsReleases.slice(0, 10).map((nr) => ({
     "@context": "https://schema.org",
     "@type": "NewsArticle",
     headline: nr.title,

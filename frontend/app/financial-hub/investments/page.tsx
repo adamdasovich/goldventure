@@ -16,17 +16,12 @@ import {
   Wallet,
   BarChart3,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent } from "@/components/ui/Card";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
-
-interface Company {
-  id: number;
-  name: string;
-  ticker_symbol: string;
-}
 
 // Matches InvestmentTransactionSerializer: subscription_agreement and
 // financing are PK ints, with flat company_id/company_name convenience
@@ -76,10 +71,6 @@ export default function InvestmentTracking() {
   >("all");
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
-
-  useEffect(() => {
-    fetchTransactions();
-  }, []);
 
   const fetchTransactions = async () => {
     try {
@@ -148,6 +139,12 @@ export default function InvestmentTracking() {
     });
   };
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
+    fetchTransactions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchTransactions is a plain closure recreated every render; listing it would refetch on every render
+  }, []);
+
   const getStatusBadge = (status: string) => {
     const statusConfig: Record<
       string,
@@ -160,7 +157,7 @@ export default function InvestmentTracking() {
           | "error"
           | "info"
           | "slate";
-        icon: any;
+        icon: LucideIcon;
         label: string;
       }
     > = {

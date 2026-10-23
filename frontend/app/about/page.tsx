@@ -470,7 +470,7 @@ export default async function AboutPage() {
               Questions or Feedback?
             </h3>
             <p className="text-slate-300 mb-6">
-              We're constantly improving our platform. Contact us with
+              We&apos;re constantly improving our platform. Contact us with
               questions, suggestions, or partnership inquiries.
             </p>
             <a

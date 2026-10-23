@@ -171,8 +171,8 @@ export default function PortfolioXrayClient() {
     try {
       const res = await toolsAPI.portfolioXray({ company_ids: cleaned });
       setData(res as XrayData);
-    } catch (e: any) {
-      setError(e?.message || "Failed to analyze portfolio.");
+    } catch (e) {
+      setError((e as { message?: string } | undefined)?.message || "Failed to analyze portfolio.");
     } finally {
       setLoading(false);
     }

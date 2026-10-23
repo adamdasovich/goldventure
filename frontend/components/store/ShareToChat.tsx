@@ -48,8 +48,12 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
       );
       setShareSuccess(true);
       setTimeout(() => onClose(), 2000);
-    } catch (err: any) {
-      setError(err.message || "Failed to share product");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Failed to share product",
+      );
     } finally {
       setIsSharing(false);
     }

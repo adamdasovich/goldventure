@@ -37,7 +37,7 @@ export default function WatchButton({
       try {
         const res = await watchlistAPI.get(accessToken);
         if (!cancelled) {
-          const ids = (res.companies || []).map((c: any) => c.id);
+          const ids = (res.companies || []).map((c) => c.id);
           setWatched(ids.includes(companyId));
         }
       } catch {

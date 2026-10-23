@@ -184,7 +184,7 @@ export function CompanyRepRegistrationModal({
                     />
                   </svg>
                   <span>
-                    Once approved, you'll gain access to manage company
+                    Once approved, you&apos;ll gain access to manage company
                     resources
                   </span>
                 </li>
@@ -331,7 +331,7 @@ export function CompanyRepRegistrationModal({
               </svg>
               <div className="text-sm text-slate-400">
                 <p className="font-medium text-slate-300 mb-2">
-                  Once approved, you'll be able to:
+                  Once approved, you&apos;ll be able to:
                 </p>
                 <ul className="space-y-1 text-xs">
                   <li className="flex items-center gap-1.5">
