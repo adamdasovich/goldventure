@@ -80,20 +80,21 @@ systemctl reload gunicorn
 >
 > ```bash
 > cd /var/www/goldventure/backend
-> nohup bash deploy/build_venv_new.sh > /root/build_venv_new.log 2>&1 &   # fresh venv-new from requirements.txt, ~5 min
+> nohup bash deploy/build_venv_new.sh > /root/build_venv_new.log 2>&1 &   # builds venv-<stamp>, leaves venv-new -> it, ~5 min
 > venv-new/bin/python deploy/import_coverage.py    # every module backend/ imports resolves
 > venv-new/bin/python deploy/functional_check.py   # read-only: ORM, DRF, JWT, reranker scores, RAG, crawl4ai, PDFs
-> bash deploy/swap_venv.sh                         # preflight binaries, migrate, swap, fix shebangs, restart, health
-> bash deploy/swap_venv.sh rollback                # if the health block is bad
+> bash deploy/swap_venv.sh                         # preflight binaries, migrate, flip the `venv` symlink, restart, health
+> bash deploy/swap_venv.sh rollback                # flips back to venv-prev
 > ```
 >
-> Two traps, both hit on 2026-10-23: (1) a renamed venv's console scripts keep
-> the old absolute shebang (`venv-new/bin/python3`), so after the `mv` systemd
-> fails every unit with `203/EXEC ... No such file or directory`; swap_venv.sh
-> rewrites them. (2) `gunicorn` is exec'd by systemd, never imported, so the
-> import scan cannot miss it for you; it must stay pinned in requirements.txt
-> (the swap preflight checks gunicorn/celery/daphne exist). Together they cost
-> a three-minute API outage.
+> `venv` is a **symlink** to a dated `venv-<stamp>` directory (first swap after
+> 2026-10-23 converts a real directory in place). A venv's console scripts bake
+> their directory into the shebang, so a venv can never be renamed or moved:
+> the first swap did exactly that and systemd failed every unit with
+> `203/EXEC ... No such file or directory` for three minutes. Second trap from
+> the same day: `gunicorn` is exec'd by systemd, never imported, so the import
+> scan cannot notice it missing; it stays pinned in requirements.txt and the
+> swap preflight checks gunicorn/celery/daphne exist.
 >
 > `requirements.txt` is **exact pins throughout** (2026-10-23), including the
 > transitive packages pip-audit flagged: floors made pip backtrack through the

@@ -1,26 +1,22 @@
 #!/bin/bash
-# Put a freshly built venv-new in place of the live venv and restart every
-# service that runs from it. Run only after deploy/functional_check.py passed
-# under venv-new. Rollback: bash backend/deploy/swap_venv.sh rollback
+# Point the live `venv` symlink at the venv that `venv-new` points at, run
+# the migrations, restart every service that runs from it, and report health.
+# Run only after deploy/functional_check.py passed under venv-new.
+# Rollback: bash backend/deploy/swap_venv.sh rollback   (flips back to venv-prev)
 #
-# Why the shebang rewrite: `python -m venv venv-new` bakes the absolute path
-# /…/backend/venv-new/bin/python3 into every console script in venv-new/bin.
-# After `mv venv-new venv` those interpreters no longer exist and systemd
-# reports 203/EXEC "Failed to execute …/venv/bin/celery: No such file or
-# directory" for the script, not the interpreter. On 2026-10-23 that cost a
-# three-minute API outage. Regular files only: venv/bin/python* are symlinks
-# into /usr, and sed -i on a symlink would rewrite the system interpreter.
+# Why symlinks: a venv's console scripts carry the absolute path they were
+# built at in their shebang, so a venv cannot be renamed or moved (the first
+# swap on 2026-10-23 did exactly that and systemd failed every unit with
+# 203/EXEC for three minutes). Each build lives in its own dated directory
+# for good; `venv` is a symlink and the swap is `ln -sfn`, which is atomic.
+#
+# First run on a box where `venv` is still a real directory: it is moved to
+# venv-legacy-<stamp> and the symlink created; its scripts then resolve
+# through the symlink, so nothing breaks before the restart.
 set -u
 set -o pipefail   # `migrate | tail` must fail on migrate's status, not tail's
 cd /var/www/goldventure/backend || exit 1
 SERVICES="celery-worker celery-scrape celery-interactive celery-beat gunicorn daphne gpu-orchestrator"
-PREFIX=/var/www/goldventure/backend
-
-fix_shebangs() {  # $1 = venv dir, $2 = name the scripts were built under
-  find "$1/bin" -maxdepth 1 -type f -exec grep -lI "$PREFIX/$2/" {} + 2>/dev/null \
-    | xargs -r sed -i "s#$PREFIX/$2/#$PREFIX/$1/#g"
-  sed -i "s#$PREFIX/$2#$PREFIX/$1#g" "$1/bin/activate" 2>/dev/null
-}
 
 health() {
   sleep "$1"
@@ -32,32 +28,43 @@ health() {
   journalctl -u gunicorn -u daphne -u celery-worker -u celery-scrape -u celery-interactive -u celery-beat -u gpu-orchestrator --since "2 min ago" --no-pager 2>/dev/null | grep -iE "error|traceback|exception|modulenotfound|importerror|203/EXEC" | grep -v "DEBUG" | tail -15
 }
 
+restart_all() {
+  systemctl reset-failed
+  systemctl restart $SERVICES
+}
+
+current_target() { readlink venv 2>/dev/null; }
+
 if [ "${1:-}" = "rollback" ]; then
-  [ -d venv-old ] || { echo "no venv-old to roll back to"; exit 1; }
-  mv venv "venv-failed-$(date +%s)" && mv venv-old venv && echo "venv-old restored"
-  fix_shebangs venv venv-old
-  systemctl reset-failed; systemctl restart $SERVICES; health 20; exit 0
+  prev="$(readlink venv-prev 2>/dev/null)"
+  [ -n "$prev" ] && [ -d "$prev" ] || { echo "no venv-prev to roll back to"; exit 1; }
+  echo "[$(date -Is)] rollback: venv -> $prev (was $(current_target))"
+  ln -sfn "$prev" venv
+  restart_all; health 20; exit 0
 fi
 
-[ -x venv-new/bin/python ] || { echo "venv-new missing"; exit 1; }
+new="$(readlink venv-new 2>/dev/null)"
+[ -n "$new" ] && [ -x "$new/bin/python" ] || { echo "venv-new is not a symlink to a built venv (run deploy/build_venv_new.sh)"; exit 1; }
 # Preflight: every binary a systemd unit execs must exist in the new venv.
 for bin in gunicorn celery daphne python; do
-  [ -e "venv-new/bin/$bin" ] || { echo "venv-new/bin/$bin missing: add the package to requirements.txt"; exit 1; }
+  [ -e "$new/bin/$bin" ] || { echo "$new/bin/$bin missing: add the package to requirements.txt"; exit 1; }
 done
-echo "[$(date -Is)] migrate under venv-new"
-venv-new/bin/python manage.py migrate --no-input 2>&1 | tail -6 || { echo "migrate failed; venv not swapped"; exit 1; }
-echo "[$(date -Is)] swap"
-[ -d venv-old ] && rm -rf venv-old
-mv venv venv-old || { echo "could not move the live venv aside; nothing changed"; exit 1; }
-if ! mv venv-new venv; then
-  # Never leave the box with no venv at all: the running services survive on
-  # open handles only until the next worker recycle.
-  mv venv-old venv && echo "second mv failed; live venv restored, nothing changed"
-  exit 1
+# Its scripts must point at the directory it lives in.
+head -1 "$new/bin/celery" | grep -q "/backend/$new/bin/python" || { echo "$new/bin/celery shebang does not point at $new: the venv was moved after it was built"; exit 1; }
+
+if [ -d venv ] && [ ! -L venv ]; then
+  legacy="venv-legacy-$(date +%Y%m%d-%H%M)"
+  echo "[$(date -Is)] live venv is a real directory; moving it to $legacy and creating the symlink"
+  mv venv "$legacy" && ln -sfn "$legacy" venv || { echo "could not convert the live venv to a symlink"; exit 1; }
 fi
-fix_shebangs venv venv-new
-echo "[$(date -Is)] restart"
-systemctl reset-failed
-systemctl restart $SERVICES
+
+echo "[$(date -Is)] migrate under $new"
+"$new/bin/python" manage.py migrate --no-input 2>&1 | tail -6 || { echo "migrate failed; venv not swapped"; exit 1; }
+prev="$(current_target)"
+echo "[$(date -Is)] swap: venv -> $new (was $prev)"
+[ -n "$prev" ] && ln -sfn "$prev" venv-prev
+ln -sfn "$new" venv
+rm -f venv-new
+restart_all
 health 20
-echo "[$(date -Is)] done; venv-old kept for rollback (rm -rf it once the new stack has run a day)"
+echo "[$(date -Is)] done. venv-prev -> $prev kept for rollback; remove older venv-* directories once the new stack has run a day."

@@ -57,7 +57,9 @@ export interface SendChatOptions {
   history: ChatMessage[];
   accessToken: string | null;
   /** From useAuth(); enables the 401 refresh-and-retry. */
-  refreshAccessToken?: () => Promise<string | null>;
+  // null: session over; undefined: the refresh could not be decided (5xx,
+  // network), the session is still valid.
+  refreshAccessToken?: () => Promise<string | null | undefined>;
   /** Set to target /api/companies/{id}/chat/ instead of the main assistant. */
   companyId?: number;
   /** "cross_examine" asks what the evidence does not support. */
@@ -211,7 +213,10 @@ export async function sendChatMessage(
         opts.refreshAccessToken
       ) {
         const newToken = await opts.refreshAccessToken();
-        if (!newToken) return { kind: "session-expired" };
+        if (newToken === null) return { kind: "session-expired" };
+        // The refresh itself failed on the server or network: not a dead
+        // session, so report the original error rather than "sign in again".
+        if (!newToken) return failure(error);
         try {
           const result = await streamOnce(newToken);
           return text ? answer(result) : emptyAnswer();

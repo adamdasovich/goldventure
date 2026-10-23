@@ -389,6 +389,14 @@ class GPUOrchestrator:
                             public_ip = network.get('ip_address')
                         elif network.get('type') == 'private':
                             private_ip = network.get('ip_address')
+                    if public_ip and not private_ip:
+                        # DO can report 'active' with the public address
+                        # populated a poll before the VPC one; that is not
+                        # "outside the VPC", it is "not ready yet". Keep
+                        # polling; the timeout below bounds it.
+                        logger.info(f"Droplet active at {public_ip}, VPC address not yet reported; waiting...")
+                        time.sleep(10)
+                        continue
                     if public_ip:
                         self.gpu_droplet_ip = public_ip
                         self.gpu_droplet_private_ip = private_ip
@@ -522,31 +530,23 @@ class GPUOrchestrator:
             original = f.readlines()
 
         kept, removed, present = [], [], False
-        for line in original:
+        for i, line in enumerate(original):
             m = self._PG_HBA_LINE.match(line)
             if m is None:
                 kept.append(line)
                 continue
-            if keep_ip and m.group('ip') == keep_ip:
-                if present:
-                    removed.append(m.group('ip'))  # a duplicate of the live line
-                    continue
+            if keep_ip and m.group('ip') == keep_ip and not present:
                 present = True
                 kept.append(line)
                 continue
-            removed.append(m.group('ip'))
-
-        # The old appender wrote "\n<entry>\n", leaving a blank line per
-        # droplet; collapse runs of blank lines only when a removal left
-        # them, so a file with no orchestrator lines is never rewritten (or
-        # PostgreSQL reloaded) over its own formatting.
-        if removed:
-            collapsed = []
-            for line in kept:
-                if line.strip() == '' and collapsed and collapsed[-1].strip() == '':
-                    continue
-                collapsed.append(line)
-            kept = collapsed
+            removed.append(m.group('ip'))  # stale, or a duplicate of the live line
+            # The old appender wrote "\n<entry>\n". Drop the blank line the
+            # removal would leave doubled, and only that one: every other
+            # line, blank separators of hand-maintained sections included,
+            # is copied through as it was.
+            nxt = original[i + 1] if i + 1 < len(original) else ''
+            if kept and kept[-1].strip() == '' and nxt.strip() == '':
+                kept.pop()
 
         appended = False
         if add and keep_ip and not present:

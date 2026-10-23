@@ -39,10 +39,12 @@ module.exports = {
       listen_timeout: 10000,
       kill_timeout: 8000,
 
-      // Memory: restart an instance at 600 MB (a leak, not a load), and keep
-      // V8's heap under that so it collects instead of growing into the limit.
+      // Memory: restart an instance gracefully at 600 MB RSS (a leak, not a
+      // load). No V8 heap cap: a cap below this threshold turns a genuine
+      // heap need into a hard "Reached heap limit" abort, which with
+      // max_restarts below could leave both instances stopped; one guard,
+      // the graceful one.
       max_memory_restart: "600M",
-      node_args: "--max-old-space-size=512",
 
       // Crash loops: a process that dies within 10 s of starting is a failed
       // start, not an uptime reset; back off exponentially (100 ms doubling)

@@ -53,20 +53,28 @@ interface AuthContextType {
     userType: string,
   ) => Promise<void>;
   logout: (options?: { redirect?: boolean }) => void;
-  refreshAccessToken: () => Promise<string | null>;
+  // Resolves to the new access token; to `null` when the session is really
+  // over (the refresh token was rejected and no other tab replaced it); to
+  // `undefined` when nothing was decided (server 5xx/429, network failure):
+  // callers keep the session and retry later.
+  refreshAccessToken: () => Promise<string | null | undefined>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // Token refresh interval: 50 minutes (tokens expire in 1 hour)
 const TOKEN_REFRESH_INTERVAL = 50 * 60 * 1000;
+// localStorage key a tab writes while it is refreshing (see refreshAccessToken).
+const REFRESH_CLAIM_KEY = "jmi_refresh_claim";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const refreshPromiseRef = useRef<Promise<string | null> | null>(null);
+  const refreshPromiseRef = useRef<Promise<string | null | undefined> | null>(
+    null,
+  );
 
   const logout = (options?: { redirect?: boolean }) => {
     // Clear the token refresh interval
@@ -107,7 +115,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   // Refresh the access token using the refresh token
-  const refreshAccessToken = useCallback(async (): Promise<string | null> => {
+  const refreshAccessToken = useCallback(async (): Promise<
+    string | null | undefined
+  > => {
     // Concurrent callers share the in-flight refresh. The old guard returned
     // the CURRENT token instead — which is exactly the token the caller is
     // holding because it just 401ed, so a chat send racing the 50-minute
@@ -122,7 +132,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     }
 
-    const doRefresh = async (): Promise<string | null> => {
+    // Cross-tab claim: each tab records that it is refreshing. A loser whose
+    // 401 arrives while another tab's claim is on record (or was placed in
+    // the last ten seconds) waits for that tab's tokens; a tab that was the
+    // only one refreshing gives up at once, so a genuinely dead session is
+    // reported without a six-second pause.
+    const claim = `${Date.now()}-${Math.random()}`;
+    let otherTabRefreshing = false;
+    try {
+      const prior = localStorage.getItem(REFRESH_CLAIM_KEY);
+      const priorAt = prior ? parseInt(prior, 10) : NaN;
+      otherTabRefreshing =
+        Number.isFinite(priorAt) && Date.now() - priorAt < 10_000;
+      localStorage.setItem(REFRESH_CLAIM_KEY, claim);
+    } catch {
+      // storage unavailable: behave as a single tab
+    }
+    const releaseClaim = () => {
+      try {
+        if (localStorage.getItem(REFRESH_CLAIM_KEY) === claim) {
+          localStorage.removeItem(REFRESH_CLAIM_KEY);
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    const doRefresh = async (): Promise<string | null | undefined> => {
       try {
         // NOTE: the backend route is /api/token/refresh/ (config/urls.py) —
         // the old /auth/token/refresh/ path does not exist, so every refresh
@@ -141,7 +177,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (response.status >= 500 || response.status === 429) {
           // The server, not the token, failed. Keep the session; the next
           // interval tick or 401-driven call retries with the same token.
-          return null;
+          releaseClaim();
+          return undefined;
         }
         if (!response.ok) {
           // Refresh token is invalid, log out
@@ -158,30 +195,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (data.refresh) {
           localStorage.setItem("refreshToken", data.refresh);
         }
-
+        releaseClaim();
         return newAccessToken;
       } catch (err) {
         if (err instanceof TypeError) {
           // fetch() itself failed (offline, DNS, aborted): nothing is known
           // about the token, so keep the session and retry later.
-          return null;
+          releaseClaim();
+          return undefined;
         }
         // Since 2026-10-23 the backend blacklists a refresh token the moment
         // it is rotated, so when two tabs refresh with the same token (both
         // restored at once, both 50-minute timers firing together) the loser
         // gets a 401 for a session that is perfectly alive in the other tab.
-        // Before giving up, give the winner up to ~6 s to finish writing and
-        // adopt the tokens it stored; only a token nobody replaced means the
-        // session is really gone.
-        for (let i = 0; i < 12; i++) {
-          await new Promise((r) => setTimeout(r, 500));
+        // If another tab has claimed a refresh, give it up to ~6 s to finish
+        // writing and adopt the tokens it stored; otherwise one immediate
+        // re-read covers a winner that already finished.
+        const adoptOtherTab = (): string | null => {
           const storedRefresh = localStorage.getItem("refreshToken");
           const storedAccess = localStorage.getItem("accessToken");
           if (storedRefresh && storedRefresh !== refreshToken && storedAccess) {
             setAccessToken(storedAccess);
             return storedAccess;
           }
+          return null;
+        };
+        let claimedByOther = otherTabRefreshing;
+        try {
+          claimedByOther ||= localStorage.getItem(REFRESH_CLAIM_KEY) !== claim;
+        } catch {
+          // ignore
         }
+        const attempts = claimedByOther ? 12 : 1;
+        for (let i = 0; i < attempts; i++) {
+          if (i > 0) await new Promise((r) => setTimeout(r, 500));
+          const adopted = adoptOtherTab();
+          if (adopted) return adopted;
+        }
+        releaseClaim();
         // Refresh failed, clear the session — but WITHOUT the hard redirect:
         // this path fires from background refreshes and page-mount checks,
         // and yanking the user to the homepage discarded whatever deep link
@@ -259,9 +310,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           fetchCurrentUser(newToken).catch(() => {
             logout({ redirect: false });
           });
-        } else {
+        } else if (newToken === null) {
+          // The refresh token was rejected: the session is over.
           logout({ redirect: false });
         }
+        // undefined: the server or network failed, nothing was decided.
+        // Keep the stored session; the 50-minute refresh retries, and a
+        // real 401 on a later call takes the rejected path above.
       });
 
       // Set up automatic token refresh

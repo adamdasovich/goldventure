@@ -29,14 +29,19 @@ from typing import Optional
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # what both upload modals enforce
 
 # extension -> the Content-Type values a browser sends for it
+# A browser without the Office types registered sends a zip type for OOXML,
+# and a few send application/x-pdf; the magic-byte check below is what the
+# decision rests on, the header only has to not contradict the extension.
+_ZIP_TYPES = {'application/zip', 'application/x-zip-compressed'}
+_OLE_TYPES = {'application/x-ole-storage', 'application/vnd.ms-office'}
 ALLOWED_EXTENSIONS = {
-    '.pdf': {'application/pdf'},
-    '.doc': {'application/msword'},
-    '.docx': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document'},
-    '.xls': {'application/vnd.ms-excel'},
-    '.xlsx': {'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},
-    '.ppt': {'application/vnd.ms-powerpoint'},
-    '.pptx': {'application/vnd.openxmlformats-officedocument.presentationml.presentation'},
+    '.pdf': {'application/pdf', 'application/x-pdf'},
+    '.doc': {'application/msword'} | _OLE_TYPES,
+    '.docx': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document'} | _ZIP_TYPES,
+    '.xls': {'application/vnd.ms-excel'} | _OLE_TYPES,
+    '.xlsx': {'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'} | _ZIP_TYPES,
+    '.ppt': {'application/vnd.ms-powerpoint'} | _OLE_TYPES,
+    '.pptx': {'application/vnd.openxmlformats-officedocument.presentationml.presentation'} | _ZIP_TYPES,
     '.jpg': {'image/jpeg', 'image/pjpeg', 'image/jpg'},   # image/jpg: some Android / old Windows pickers
     '.jpeg': {'image/jpeg', 'image/pjpeg', 'image/jpg'},
     '.png': {'image/png'},
@@ -67,6 +72,11 @@ TYPE_EXTENSIONS = {
 _OLE = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'   # .doc / .xls / .ppt (OLE2 compound file)
 _ZIP = b'PK\x03\x04'                          # .docx / .xlsx / .pptx (OOXML is a zip)
 
+# The PDF header may sit anywhere in the first 1,024 bytes (ISO 32000 §7.5.2;
+# a BOM or a printer preamble is common in the wild, and the GPU worker reads
+# such files), so it is searched for rather than required at byte 0.
+_PDF_HEADER_WINDOW = 1024
+
 _MAGIC = {
     '.pdf': (b'%PDF-',),
     '.jpg': (b'\xff\xd8\xff',),
@@ -85,6 +95,8 @@ _MAGIC = {
 def _magic_matches(ext: str, head: bytes) -> bool:
     if ext == '.webp':
         return head[:4] == b'RIFF' and head[8:12] == b'WEBP'
+    if ext == '.pdf':
+        return head.find(b'%PDF-') >= 0
     return any(head.startswith(sig) for sig in _MAGIC[ext])
 
 
@@ -118,7 +130,7 @@ def problem(upload, kind: str) -> str:
     if size > MAX_UPLOAD_BYTES:
         return f'File size must be less than {MAX_UPLOAD_BYTES // (1024 * 1024)}MB'
 
-    head = upload.read(16)
+    head = upload.read(_PDF_HEADER_WINDOW if ext == '.pdf' else 16)
     upload.seek(0)
     if not _magic_matches(ext, head):
         return f'That file is not a {ext.lstrip(".").upper()} file'

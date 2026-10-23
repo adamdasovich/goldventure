@@ -163,6 +163,8 @@ pyasn1==0.6.4
 pydantic-settings==2.16.1
 Pygments==2.21.0
 oauthlib==4.0.0
+requests-oauthlib==2.0.0    # imported by core/social/x_client.py; was only reaching the venv via kubernetes
+beautifulsoup4==4.15.0      # imported by claude_validator, financing_extraction, import_guides; was only via crawl4ai
 soupsieve==3.0.4            # beautifulsoup4
 sqlparse==0.6.0             # Django
 ujson==6.0.0                # autobahn
