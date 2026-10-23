@@ -37,8 +37,8 @@ ALLOWED_EXTENSIONS = {
     '.xlsx': {'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},
     '.ppt': {'application/vnd.ms-powerpoint'},
     '.pptx': {'application/vnd.openxmlformats-officedocument.presentationml.presentation'},
-    '.jpg': {'image/jpeg', 'image/pjpeg'},
-    '.jpeg': {'image/jpeg', 'image/pjpeg'},
+    '.jpg': {'image/jpeg', 'image/pjpeg', 'image/jpg'},   # image/jpg: some Android / old Windows pickers
+    '.jpeg': {'image/jpeg', 'image/pjpeg', 'image/jpg'},
     '.png': {'image/png'},
     '.gif': {'image/gif'},
     '.webp': {'image/webp'},
@@ -50,14 +50,18 @@ _IMAGE = {'.jpg', '.jpeg', '.png', '.gif', '.webp'}
 _OFFICE = {'.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'}
 
 # Which extensions each CompanyResource.resource_type / PropertyMedia.media_type
-# may carry. Mirrors the ALLOWED_FILE_TYPES maps in the two modals. Videos are
-# links (external_url), never files, so 'video' has no entry and is refused.
+# may carry. Mirrors the two modals: CompanyResourceUploadModal lets any
+# document-like row (document, presentation, spreadsheet) be an Office file,
+# a PDF or an image (a fact sheet is often a PNG), and ResourceUploadModal's
+# 'document' is a subset of that. Videos are links (external_url), never
+# files, so 'video' has no entry and is refused.
+_DOCUMENT_LIKE = {'.pdf'} | _OFFICE | _IMAGE
 TYPE_EXTENSIONS = {
     'image': _IMAGE,
     'map': {'.jpg', '.jpeg', '.png', '.pdf'},
-    'document': {'.pdf'} | _OFFICE,
-    'presentation': {'.pdf', '.ppt', '.pptx'},
-    'spreadsheet': {'.pdf', '.xls', '.xlsx'},
+    'document': _DOCUMENT_LIKE,
+    'presentation': _DOCUMENT_LIKE,
+    'spreadsheet': _DOCUMENT_LIKE,
 }
 
 _OLE = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'   # .doc / .xls / .ppt (OLE2 compound file)

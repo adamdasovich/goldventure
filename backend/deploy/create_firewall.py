@@ -70,7 +70,7 @@ body = {
     'droplet_ids': [droplet_id],
 }
 
-status, existing = api('GET', 'firewalls')
+status, existing = api('GET', 'firewalls?per_page=200')  # default page is 20; a miss here would create a duplicate
 if status != 200:
     sys.exit(f'GET firewalls -> {status}: {existing}  (token lacks firewall scope?)')
 have = [f for f in existing.get('firewalls', []) if f['name'] == NAME]

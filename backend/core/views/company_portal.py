@@ -319,7 +319,9 @@ class CompanyResourceViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
         # Generate unique filename
         ext = os.path.splitext(file.name)[1].lower()
-        filename = f"company_resources/{company_id}/{uuid.uuid4().hex}{ext}"
+        # company.id, not the request string: int() accepts ' 7', '+7' and '07',
+        # each of which would otherwise become its own folder.
+        filename = f"company_resources/{company.id}/{uuid.uuid4().hex}{ext}"
 
         # Save file
         try:

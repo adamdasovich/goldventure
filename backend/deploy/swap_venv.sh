@@ -11,6 +11,7 @@
 # three-minute API outage. Regular files only: venv/bin/python* are symlinks
 # into /usr, and sed -i on a symlink would rewrite the system interpreter.
 set -u
+set -o pipefail   # `migrate | tail` must fail on migrate's status, not tail's
 cd /var/www/goldventure/backend || exit 1
 SERVICES="celery-worker celery-scrape celery-interactive celery-beat gunicorn daphne gpu-orchestrator"
 PREFIX=/var/www/goldventure/backend
@@ -44,7 +45,7 @@ for bin in gunicorn celery daphne python; do
   [ -e "venv-new/bin/$bin" ] || { echo "venv-new/bin/$bin missing: add the package to requirements.txt"; exit 1; }
 done
 echo "[$(date -Is)] migrate under venv-new"
-venv-new/bin/python manage.py migrate --no-input 2>&1 | tail -6 || exit 1
+venv-new/bin/python manage.py migrate --no-input 2>&1 | tail -6 || { echo "migrate failed; venv not swapped"; exit 1; }
 echo "[$(date -Is)] swap"
 [ -d venv-old ] && rm -rf venv-old
 mv venv venv-old && mv venv-new venv || { echo "swap failed"; exit 1; }

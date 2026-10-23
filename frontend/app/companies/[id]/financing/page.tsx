@@ -57,14 +57,6 @@ interface Financing {
   notes: string;
 }
 
-interface FinancingAggregate {
-  total_subscriptions: number;
-  total_subscribers: number;
-  total_committed_amount: number;
-  total_funded_amount: number;
-  total_shares_allocated: number;
-}
-
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 export default function CompanyFinancingPage() {
@@ -81,7 +73,6 @@ export default function CompanyFinancingPage() {
   const [selectedFinancing, setSelectedFinancing] = useState<Financing | null>(
     null,
   );
-  const [, setAggregate] = useState<FinancingAggregate | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showLogin, setShowLogin] = useState(false);
@@ -130,29 +121,8 @@ export default function CompanyFinancingPage() {
     }
   };
 
-  const fetchFinancingAggregate = async (financingId: number) => {
-    try {
-      const headers: Record<string, string> = {};
-      if (accessToken) {
-        headers["Authorization"] = `Bearer ${accessToken}`;
-      }
-      const res = await fetch(
-        `${API_URL}/investments/aggregates/?financing=${financingId}`,
-        {
-          headers,
-        },
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const aggregates = data.results || data;
-        if (aggregates.length > 0) {
-          setAggregate(aggregates[0]);
-        }
-      }
-    } catch (err) {
-      console.error("Failed to fetch aggregate:", err);
-    }
-  };
+  // The per-round /investments/aggregates/ fetch that used to live here set
+  // state nothing rendered; removed 2026-10-23 rather than silenced.
 
   const fetchCompanyAndFinancings = async () => {
     try {
@@ -179,7 +149,6 @@ export default function CompanyFinancingPage() {
       );
       if (activeFinancing) {
         setSelectedFinancing(activeFinancing);
-        fetchFinancingAggregate(activeFinancing.id);
       } else if (financingsList.length > 0) {
         setSelectedFinancing(financingsList[0]);
       }
@@ -1141,10 +1110,7 @@ export default function CompanyFinancingPage() {
                         .map((financing) => (
                           <button
                             key={financing.id}
-                            onClick={() => {
-                              setSelectedFinancing(financing);
-                              fetchFinancingAggregate(financing.id);
-                            }}
+                            onClick={() => setSelectedFinancing(financing)}
                             className="w-full text-left p-3 bg-slate-800/30 hover:bg-slate-800/50 rounded-lg transition-all"
                           >
                             <div className="flex items-center justify-between">

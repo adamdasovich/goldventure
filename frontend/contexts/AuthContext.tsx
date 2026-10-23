@@ -156,6 +156,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         return newAccessToken;
       } catch {
+        // Since 2026-10-23 the backend blacklists a refresh token the moment
+        // it is rotated, so when two tabs refresh with the same token (both
+        // restored at once, both 50-minute timers firing together) the loser
+        // gets a 401 for a session that is perfectly alive in the other tab.
+        // Before giving up, wait for the winner to finish writing and adopt
+        // the tokens it stored; only a token nobody replaced means the
+        // session is really gone.
+        await new Promise((r) => setTimeout(r, 1500));
+        const storedRefresh = localStorage.getItem("refreshToken");
+        const storedAccess = localStorage.getItem("accessToken");
+        if (storedRefresh && storedRefresh !== refreshToken && storedAccess) {
+          setAccessToken(storedAccess);
+          return storedAccess;
+        }
         // Refresh failed, clear the session — but WITHOUT the hard redirect:
         // this path fires from background refreshes and page-mount checks,
         // and yanking the user to the homepage discarded whatever deep link

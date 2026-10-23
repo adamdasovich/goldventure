@@ -241,6 +241,7 @@ class GPUOrchestrator:
         self.MAX_WORKER_FAILURES = 3  # Destroy droplet after this many failures
         self.gpu_droplet_id: Optional[str] = None
         self.gpu_droplet_ip: Optional[str] = None
+        self.gpu_droplet_private_ip: Optional[str] = None
         self.gpu_created_at: Optional[datetime] = None
         self.last_job_completed_at: Optional[datetime] = None
 
@@ -378,21 +379,37 @@ class GPUOrchestrator:
                 status = droplet.get('status')
 
                 if status == 'active':
-                    # Get public IP
                     networks = droplet.get('networks', {})
+                    public_ip = private_ip = None
                     for network in networks.get('v4', []):
                         if network.get('type') == 'public':
-                            self.gpu_droplet_ip = network.get('ip_address')
-                            self._save_state()
-                            logger.info(f"Droplet ready: IP={self.gpu_droplet_ip}")
-
-                            # Add GPU droplet IP to pg_hba.conf for database access
-                            self._add_ip_to_pg_hba(self.gpu_droplet_ip)
-                            # No Chroma grant: the worker writes chunks to
-                            # Postgres only, and the main server embeds them
-                            # with Voyage. The port stays closed to everything
-                            # but localhost.
-                            return True
+                            public_ip = network.get('ip_address')
+                        elif network.get('type') == 'private':
+                            private_ip = network.get('ip_address')
+                    if public_ip:
+                        self.gpu_droplet_ip = public_ip
+                        self.gpu_droplet_private_ip = private_ip
+                        self._save_state()
+                        logger.info(f"Droplet ready: IP={public_ip} private={private_ip}")
+                        # The worker reaches PostgreSQL over the VPC
+                        # (DB_HOST=MAIN_SERVER_PRIVATE_IP), which pg_hba.conf
+                        # trusts as a range and the Cloud Firewall allows on
+                        # 5432; nothing else is. No per-droplet pg_hba line is
+                        # written any more (the public address is blocked on
+                        # 5432 by the firewall anyway). If the droplet did
+                        # not land in that VPC, say so now rather than after
+                        # the worker has timed out on every job.
+                        if not self._in_vpc(private_ip):
+                            logger.error(
+                                f"GPU droplet private address {private_ip!r} is not in "
+                                f"{self.VPC_RANGE}: the worker will not reach PostgreSQL at "
+                                f"{self.MAIN_SERVER_PRIVATE_IP}. Check the region's default VPC."
+                            )
+                        # No Chroma grant: the worker writes chunks to
+                        # Postgres only, and the main server embeds them
+                        # with Voyage. The port stays closed to everything
+                        # but localhost.
+                        return True
 
                 logger.info(f"Droplet status: {status}, waiting...")
                 time.sleep(10)
@@ -426,30 +443,37 @@ class GPUOrchestrator:
         logger.error("Timeout waiting for droplet to be ready")
         return False
 
-    # pg_hba.conf lines this orchestrator owns: one per GPU droplet, written
-    # when the droplet comes up. Until 2026-10-23 they were appended and never
-    # removed, so the file held 314 of them for droplets long destroyed —
-    # every one of those addresses, now someone else's droplet, could still
-    # reach PostgreSQL on 5432 as the goldventure role (the port is open to
-    # the internet; pg_hba is the only gate). The droplet's line is removed
-    # when it is destroyed, and any line for a droplet we no longer track is
-    # pruned at startup and on every add, so the file carries at most the one
-    # live droplet.
-    #
-    # The method stays `md5`: PostgreSQL negotiates SCRAM when the role's
-    # stored password is SCRAM-hashed even under an md5 line, and a role whose
-    # password was set under md5 would be locked out by a scram-sha-256 line.
-    # The pattern accepts both spellings so lines written either way are
-    # recognised.
+    # pg_hba.conf housekeeping. Until 2026-10-23 the orchestrator appended a
+    # `host goldventure goldventure <public-ip>/32 md5` line per GPU droplet
+    # and never removed one, so the file held 314 of them for droplets long
+    # destroyed — every one of those addresses, now someone else's droplet,
+    # could still reach PostgreSQL on 5432 as the goldventure role. Since
+    # then the worker connects over the VPC, which pg_hba.conf trusts as a
+    # range (10.118.0.0/20) and the Cloud Firewall allows, so the orchestrator
+    # writes no per-droplet line at all. What remains is the prune at startup
+    # and on destroy, and it only ever touches lines carrying this marker:
+    # hand-maintained grants for the same role (an admin's workstation, a
+    # secondary server) share the shape and must never be swept up. The
+    # unmarked legacy lines were cleared on 2026-10-23.
     PG_HBA_PATH = '/etc/postgresql/16/main/pg_hba.conf'
+    PG_HBA_MARKER = '# gpu-orchestrator'
     _PG_HBA_LINE = re.compile(
         r'^host\s+goldventure\s+goldventure\s+'
-        r'(?P<ip>\d{1,3}(?:\.\d{1,3}){3})/32\s+(?:md5|scram-sha-256)\s*$'
+        r'(?P<ip>\d{1,3}(?:\.\d{1,3}){3})/32\s+(?:md5|scram-sha-256)\s+'
+        + re.escape(PG_HBA_MARKER) + r'\s*$'
     )
+    VPC_RANGE = os.environ.get('GPU_VPC_RANGE', '10.118.0.0/20')
 
-    @staticmethod
-    def _pg_hba_entry(ip: str) -> str:
-        return f"host goldventure goldventure {ip}/32 md5"
+    @classmethod
+    def _pg_hba_entry(cls, ip: str) -> str:
+        return f"host goldventure goldventure {ip}/32 md5 {cls.PG_HBA_MARKER}"
+
+    @classmethod
+    def _in_vpc(cls, ip: Optional[str]) -> bool:
+        try:
+            return bool(ip) and ipaddress.ip_address(ip) in ipaddress.ip_network(cls.VPC_RANGE)
+        except ValueError:
+            return False
 
     def _write_pg_hba(self, lines) -> bool:
         """Replace pg_hba.conf atomically, keeping its owner and mode.
@@ -475,13 +499,14 @@ class GPUOrchestrator:
         subprocess.run(['systemctl', 'reload', 'postgresql'], timeout=10, check=True)
 
     def _edit_pg_hba(self, keep_ip: Optional[str], add: bool) -> None:
-        """Rewrite the orchestrator-owned lines of pg_hba.conf.
+        """Rewrite the orchestrator-marked lines of pg_hba.conf.
 
-        Every line matching _PG_HBA_LINE whose address is not `keep_ip` is
-        dropped (a droplet we no longer run). With `add`, a line for
-        `keep_ip` is appended unless one is already there. Lines that are not
-        ours — the hand-maintained entries above ours — are copied through
-        untouched, and PostgreSQL is reloaded only if something changed."""
+        Every line matching _PG_HBA_LINE (marker required) whose address is
+        not `keep_ip` is dropped. With `add`, a marked line for `keep_ip` is
+        appended unless one is already there; no caller passes add=True
+        today, it is kept for a future per-droplet grant. Every other line is
+        copied through untouched, and PostgreSQL is reloaded only if
+        something changed."""
         with open(self.PG_HBA_PATH, 'r') as f:
             original = f.readlines()
 
@@ -529,30 +554,13 @@ class GPUOrchestrator:
         if appended:
             logger.info(f"Added {keep_ip} to pg_hba.conf and reloaded PostgreSQL")
 
-    def _add_ip_to_pg_hba(self, ip: str) -> None:
-        """Let the new GPU droplet reach PostgreSQL, and drop lines for any
-        droplet that came before it.
-
-        SECURITY: Validates IP before writing to PostgreSQL config.
-        """
-        try:
-            # SECURITY: Validate IP before writing to config file
-            is_valid, reason = validate_ip_for_ssh(ip)
-            if not is_valid:
-                logger.error(f"Cannot add IP to pg_hba.conf - validation failed: {reason}")
-                return
-            self._edit_pg_hba(keep_ip=ip, add=True)
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Failed to reload PostgreSQL: {e}")
-        except OSError as e:
-            logger.error(f"Failed to modify pg_hba.conf: {e}")
-
     def _prune_pg_hba(self) -> None:
-        """Remove every orchestrator-owned line except the live droplet's.
+        """Remove every orchestrator-marked line except the live droplet's.
 
-        Runs at startup (where it also cleans up the backlog the old appender
-        left) and after a droplet is destroyed. Never raises: an auth-config
-        hiccup must not stop the orchestrator from managing droplets."""
+        Runs at startup and after a droplet is destroyed. Nothing writes such
+        lines any more (see PG_HBA_MARKER), so this is a safety net for a
+        line left by an older build. Never raises: an auth-config hiccup must
+        not stop the orchestrator from managing droplets."""
         try:
             keep = self.gpu_droplet_ip if self.gpu_droplet_id else None
             self._edit_pg_hba(keep_ip=keep, add=False)
@@ -1009,7 +1017,15 @@ touch /opt/goldventure/.ready
             return False
 
         # The worker reaches PostgreSQL over the VPC (see MAIN_SERVER_PRIVATE_IP).
+        # wait_for_droplet_ready already logged an error if the droplet's
+        # private address is outside VPC_RANGE; repeat it here so the failure
+        # sits next to the credentials that will not work.
         db_host = self.MAIN_SERVER_PRIVATE_IP
+        if not self._in_vpc(self.gpu_droplet_private_ip):
+            logger.error(
+                f"Handing the worker DB_HOST={db_host} although its private address "
+                f"{self.gpu_droplet_private_ip!r} is not in {self.VPC_RANGE}"
+            )
 
         # Create temporary env file locally
         env_content = f"""# GPU Worker Environment - Securely Transferred
