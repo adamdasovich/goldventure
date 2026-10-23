@@ -570,6 +570,8 @@ class PropertyMediaViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         from django.core.files.storage import default_storage
         from django.conf import settings
 
+        from ..upload_validation import problem as upload_problem
+
         file = request.FILES.get('file')
         listing_id = request.data.get('listing')
         category = request.data.get('category')
@@ -583,17 +585,28 @@ class PropertyMediaViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         if not listing_id or not category or not title:
             return Response({'error': 'Missing required fields'}, status=status.HTTP_400_BAD_REQUEST)
 
+        # objects.create() does not enforce a CharField's choices, and
+        # media_type is also a path segment below: an unchecked value would be
+        # stored as sent and could steer the file into another folder.
+        if media_type not in dict(PropertyMedia.MEDIA_TYPES):
+            return Response({'error': 'Invalid media_type'}, status=status.HTTP_400_BAD_REQUEST)
+        if category not in dict(PropertyMedia.MEDIA_CATEGORIES):
+            return Response({'error': 'Invalid category'}, status=status.HTTP_400_BAD_REQUEST)
+
         # Validate listing ownership
         try:
             listing = PropertyListing.objects.get(id=listing_id)
             if listing.prospector.user != request.user:
                 return Response({'error': 'You can only upload to your own listings'}, status=status.HTTP_403_FORBIDDEN)
-        except PropertyListing.DoesNotExist:
+        except (PropertyListing.DoesNotExist, ValueError, TypeError):
             return Response({'error': 'Listing not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Validate file size (50MB max)
-        if file.size > 50 * 1024 * 1024:
-            return Response({'error': 'File size must be less than 50MB'}, status=status.HTTP_400_BAD_REQUEST)
+        # Extension, declared type, magic bytes and the 50 MB limit, for the
+        # row's type. /media/ is served from the site's own origin: see
+        # upload_validation.
+        refused = upload_problem(file, media_type)
+        if refused:
+            return Response({'error': refused}, status=status.HTTP_400_BAD_REQUEST)
 
         # Get file extension and generate unique filename
         ext = os.path.splitext(file.name)[1].lower()

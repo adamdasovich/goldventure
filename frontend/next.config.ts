@@ -24,7 +24,11 @@ const nextConfig: NextConfig = {
   // Image optimization
   images: {
     formats: ["image/avif", "image/webp"],
-    dangerouslyAllowSVG: true,
+    // Off since 2026-10-23: nothing renders an SVG through next/image (the
+    // favicon is a plain <link>), and the optimizer's SVG path carried an
+    // unauthenticated RCE in Next <= 16.4.0 (GHSA-2464-fhr4-w9xw). With this
+    // off an SVG URL is refused by the optimizer rather than parsed.
+    dangerouslyAllowSVG: false,
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
     remotePatterns: [
       {

@@ -255,7 +255,7 @@ export default function CompanyDetailClient({
       }
       const qs = next.toString();
       // Keep the `{id}-{slug}` segment. Rewriting to the bare numeric id sent
-      // every tab click through middleware's 308 back to the canonical URL.
+      // every tab click through the proxy's 308 back to the canonical URL.
       router.replace(`/companies/${rawIdSegment}${qs ? `?${qs}` : ""}`, {
         scroll: false,
       });

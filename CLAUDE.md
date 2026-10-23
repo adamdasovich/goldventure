@@ -97,7 +97,11 @@ outright, which measured 4 consecutive 502s over ~0.87s on every deploy. The
 second instance costs about 190MB resident. The pm2 config is `ecosystem.config.js` at the repo root, deployed by `git
 pull` to `/var/www/goldventure/ecosystem.config.js`. It must point `script` at
 `./node_modules/next/dist/bin/next` rather than npm — pm2 cannot cluster a shell
-wrapper, npm being a shell script that owns no listening socket.
+wrapper, npm being a shell script that owns no listening socket. Its `args` is
+`start -H 127.0.0.1`: the droplet has no host firewall, and without the flag
+`next start` binds every interface, so port 3000 answered the internet directly
+until 2026-10-23. nginx proxies to `127.0.0.1:3000` to match (not `localhost`,
+which also resolves to `::1`). Keep the two in step.
 
 > **Editing that file is not picked up by a deploy.** `deploy.sh` runs
 > `pm2 reload goldventure-frontend`, which reloads the _running_ process using
@@ -711,6 +715,7 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 | `tasks_insiders.fetch_insider_filings_task`          | 9:30 PM ET (`default` queue)        |
 | `tasks_share_counts.refresh_share_counts_task`       | Saturday 7 AM ET (`default` queue)  |
 | `tasks_management.refresh_management_task`           | 1:30 AM ET (`scrape` queue)         |
+| `flush_expired_tokens_task` (JWT blacklist tables)   | Sunday 5:10 AM ET (`default` queue) |
 
 ### Celery Workers — three queues, one worker each
 

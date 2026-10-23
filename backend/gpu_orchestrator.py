@@ -250,6 +250,11 @@ class GPUOrchestrator:
         # Check for orphaned GPU droplets on startup (uses the hard timeout version)
         self.cleanup_orphaned_droplets()
 
+        # Drop pg_hba.conf lines for droplets that no longer exist (the live
+        # one, if any, is kept). On the first run after 2026-10-23 this
+        # clears the ~300-line backlog the old appender left.
+        self._prune_pg_hba()
+
     def _load_state(self):
         """Load orchestrator state from file"""
         state_file = Path('/var/run/gpu_orchestrator_state.json')
@@ -421,8 +426,112 @@ class GPUOrchestrator:
         logger.error("Timeout waiting for droplet to be ready")
         return False
 
+    # pg_hba.conf lines this orchestrator owns: one per GPU droplet, written
+    # when the droplet comes up. Until 2026-10-23 they were appended and never
+    # removed, so the file held 314 of them for droplets long destroyed —
+    # every one of those addresses, now someone else's droplet, could still
+    # reach PostgreSQL on 5432 as the goldventure role (the port is open to
+    # the internet; pg_hba is the only gate). The droplet's line is removed
+    # when it is destroyed, and any line for a droplet we no longer track is
+    # pruned at startup and on every add, so the file carries at most the one
+    # live droplet.
+    #
+    # The method stays `md5`: PostgreSQL negotiates SCRAM when the role's
+    # stored password is SCRAM-hashed even under an md5 line, and a role whose
+    # password was set under md5 would be locked out by a scram-sha-256 line.
+    # The pattern accepts both spellings so lines written either way are
+    # recognised.
+    PG_HBA_PATH = '/etc/postgresql/16/main/pg_hba.conf'
+    _PG_HBA_LINE = re.compile(
+        r'^host\s+goldventure\s+goldventure\s+'
+        r'(?P<ip>\d{1,3}(?:\.\d{1,3}){3})/32\s+(?:md5|scram-sha-256)\s*$'
+    )
+
+    @staticmethod
+    def _pg_hba_entry(ip: str) -> str:
+        return f"host goldventure goldventure {ip}/32 md5"
+
+    def _write_pg_hba(self, lines) -> bool:
+        """Replace pg_hba.conf atomically, keeping its owner and mode.
+
+        The file is postgres:postgres 0640. A plain write-to-temp-and-rename
+        from this root process would leave it root-owned and PostgreSQL unable
+        to read its own auth config at the next reload or restart."""
+        path = self.PG_HBA_PATH
+        tmp = path + '.orchestrator.tmp'
+        st = os.stat(path)
+        with open(tmp, 'w') as f:
+            f.write(''.join(lines))
+            if lines and not lines[-1].endswith('\n'):
+                f.write('\n')
+            f.flush()
+            os.fsync(f.fileno())
+        os.chown(tmp, st.st_uid, st.st_gid)
+        os.chmod(tmp, st.st_mode & 0o777)
+        os.replace(tmp, path)
+        return True
+
+    def _reload_postgres(self) -> None:
+        subprocess.run(['systemctl', 'reload', 'postgresql'], timeout=10, check=True)
+
+    def _edit_pg_hba(self, keep_ip: Optional[str], add: bool) -> None:
+        """Rewrite the orchestrator-owned lines of pg_hba.conf.
+
+        Every line matching _PG_HBA_LINE whose address is not `keep_ip` is
+        dropped (a droplet we no longer run). With `add`, a line for
+        `keep_ip` is appended unless one is already there. Lines that are not
+        ours — the hand-maintained entries above ours — are copied through
+        untouched, and PostgreSQL is reloaded only if something changed."""
+        with open(self.PG_HBA_PATH, 'r') as f:
+            original = f.readlines()
+
+        kept, removed, present = [], [], False
+        for line in original:
+            m = self._PG_HBA_LINE.match(line)
+            if m is None:
+                kept.append(line)
+                continue
+            if keep_ip and m.group('ip') == keep_ip:
+                if present:
+                    removed.append(m.group('ip'))  # a duplicate of the live line
+                    continue
+                present = True
+                kept.append(line)
+                continue
+            removed.append(m.group('ip'))
+
+        # The old appender wrote "\n<entry>\n", leaving a blank line per
+        # droplet; collapse runs of blank lines the removals leave behind.
+        collapsed = []
+        for line in kept:
+            if line.strip() == '' and collapsed and collapsed[-1].strip() == '':
+                continue
+            collapsed.append(line)
+        kept = collapsed
+
+        appended = False
+        if add and keep_ip and not present:
+            if kept and not kept[-1].endswith('\n'):
+                kept[-1] += '\n'
+            kept.append(self._pg_hba_entry(keep_ip) + '\n')
+            appended = True
+
+        if not removed and not appended and kept == original:
+            if add and keep_ip:
+                logger.info(f"IP {keep_ip} already in pg_hba.conf")
+            return
+
+        self._write_pg_hba(kept)
+        self._reload_postgres()
+        if removed:
+            logger.info(f"Removed {len(removed)} stale GPU droplet line(s) from pg_hba.conf: "
+                        f"{', '.join(removed[:10])}{' ...' if len(removed) > 10 else ''}")
+        if appended:
+            logger.info(f"Added {keep_ip} to pg_hba.conf and reloaded PostgreSQL")
+
     def _add_ip_to_pg_hba(self, ip: str) -> None:
-        """Add GPU droplet IP to pg_hba.conf for database access.
+        """Let the new GPU droplet reach PostgreSQL, and drop lines for any
+        droplet that came before it.
 
         SECURITY: Validates IP before writing to PostgreSQL config.
         """
@@ -432,27 +541,25 @@ class GPUOrchestrator:
             if not is_valid:
                 logger.error(f"Cannot add IP to pg_hba.conf - validation failed: {reason}")
                 return
-
-            pg_hba_entry = f"host goldventure goldventure {ip}/32 md5"
-
-            # Check if IP already in pg_hba.conf
-            with open('/etc/postgresql/16/main/pg_hba.conf', 'r') as f:
-                if ip in f.read():
-                    logger.info(f"IP {ip} already in pg_hba.conf")
-                    return
-
-            # Add the entry
-            with open('/etc/postgresql/16/main/pg_hba.conf', 'a') as f:
-                f.write(f"\n{pg_hba_entry}\n")
-
-            # Reload PostgreSQL
-            subprocess.run(['systemctl', 'reload', 'postgresql'], timeout=10, check=True)
-            logger.info(f"Added {ip} to pg_hba.conf and reloaded PostgreSQL")
-
+            self._edit_pg_hba(keep_ip=ip, add=True)
         except subprocess.CalledProcessError as e:
             logger.error(f"Failed to reload PostgreSQL: {e}")
-        except IOError as e:
+        except OSError as e:
             logger.error(f"Failed to modify pg_hba.conf: {e}")
+
+    def _prune_pg_hba(self) -> None:
+        """Remove every orchestrator-owned line except the live droplet's.
+
+        Runs at startup (where it also cleans up the backlog the old appender
+        left) and after a droplet is destroyed. Never raises: an auth-config
+        hiccup must not stop the orchestrator from managing droplets."""
+        try:
+            keep = self.gpu_droplet_ip if self.gpu_droplet_id else None
+            self._edit_pg_hba(keep_ip=keep, add=False)
+        except subprocess.CalledProcessError as e:
+            logger.error(f"Failed to reload PostgreSQL after pruning pg_hba.conf: {e}")
+        except OSError as e:
+            logger.error(f"Failed to prune pg_hba.conf: {e}")
 
     def check_gpu_worker_health(self) -> bool:
         """Check if GPU worker is running and healthy.
@@ -620,6 +727,9 @@ class GPUOrchestrator:
             self.gpu_droplet_ip = None
             self.gpu_created_at = None
             self._save_state()
+            # The address goes back to DigitalOcean's pool; its database
+            # access goes with it.
+            self._prune_pg_hba()
 
             return True
 
@@ -632,6 +742,7 @@ class GPUOrchestrator:
                 self.gpu_droplet_ip = None
                 self.gpu_created_at = None
                 self._save_state()
+                self._prune_pg_hba()
                 return True
             return False
 
@@ -786,6 +897,13 @@ touch /opt/goldventure/.ready
     # Main server's external IP for GPU workers to connect back
     # Use environment variable with fallback to current production IP
     MAIN_SERVER_IP = os.environ.get('MAIN_SERVER_IP', '137.184.168.166')
+    # The address the GPU worker uses for PostgreSQL. Since 2026-10-23 this is
+    # the main droplet's VPC address: both droplets are in tor1 and a droplet
+    # created without vpc_uuid lands in the region's default VPC
+    # (default-tor1, 10.118.0.0/20), which pg_hba.conf already trusts, so the
+    # Cloud Firewall can close 5432 to everything but that range. The public
+    # address stays MAIN_SERVER_IP for anything else.
+    MAIN_SERVER_PRIVATE_IP = os.environ.get('MAIN_SERVER_PRIVATE_IP', '10.118.0.3')
 
     def _wait_for_cloud_init(self, timeout: int = 600) -> bool:
         """Wait for cloud-init to complete by checking for .ready file.
@@ -890,8 +1008,8 @@ touch /opt/goldventure/.ready
             logger.error("DB_PASSWORD must be set in environment")
             return False
 
-        # Use the main server's external IP for GPU worker to connect back
-        db_host = self.MAIN_SERVER_IP
+        # The worker reaches PostgreSQL over the VPC (see MAIN_SERVER_PRIVATE_IP).
+        db_host = self.MAIN_SERVER_PRIVATE_IP
 
         # Create temporary env file locally
         env_content = f"""# GPU Worker Environment - Securely Transferred

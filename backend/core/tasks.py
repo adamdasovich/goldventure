@@ -4667,6 +4667,29 @@ def import_guides_task(self):
     return {'summary': summary, 'stderr': err.getvalue().strip()[:2000]}
 
 
+@shared_task(bind=True, time_limit=600, soft_time_limit=580, on_failure=log_task_failure)
+def flush_expired_tokens_task(self):
+    """Weekly: delete expired rows from the JWT blacklist tables.
+
+    rest_framework_simplejwt.token_blacklist keeps an OutstandingToken per
+    refresh token issued and a BlacklistedToken per rotation; nothing removes
+    them once the token has expired. Wraps simplejwt's own management command.
+    """
+    from io import StringIO
+    from django.core.management import call_command
+    before = None
+    try:
+        from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+        before = OutstandingToken.objects.count()
+    except Exception:  # the app's tables are not there yet: nothing to flush
+        pass
+    out = StringIO()
+    call_command('flushexpiredtokens', stdout=out)
+    after = OutstandingToken.objects.count() if before is not None else None
+    logger.info("[JWT] flushexpiredtokens: outstanding %s -> %s", before, after)
+    return {'before': before, 'after': after}
+
+
 # Financial-document pipeline tasks live in their own module. Importing it
 # here is what registers them with Celery: autodiscovery only imports
 # core.tasks, and the task names are core.tasks_financials.*.

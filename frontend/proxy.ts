@@ -70,7 +70,10 @@ function canonicalRedirect(request: NextRequest, id: string, slug: string) {
   return NextResponse.redirect(canonical, 308);
 }
 
-export async function middleware(request: NextRequest) {
+// Next 16 renamed the file convention from middleware.ts to proxy.ts (the
+// build warned on every run); the function name follows. Same matcher, same
+// behaviour.
+export async function proxy(request: NextRequest) {
   const segment = request.nextUrl.pathname.split("/").pop() ?? "";
 
   const withSlug = ID_WITH_SLUG.exec(segment);

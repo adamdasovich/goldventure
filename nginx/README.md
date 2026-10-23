@@ -56,3 +56,17 @@ find out from the error page.
 - **WebSockets** proxy to daphne on `:8001` from both hosts; the API
   subdomain is kept alive for backward compatibility even though the app is
   same-origin (`/api/` on the main domain).
+- **Next.js is proxied at `127.0.0.1:3000`, not `localhost`.** pm2 starts
+  it with `-H 127.0.0.1` (ecosystem.config.js) because the droplet has no
+  host firewall and `next start` otherwise binds every interface — until
+  2026-10-23 port 3000 answered the internet directly, past TLS, the bot
+  mitigation and the Server-Action block. `localhost` also resolves to `::1`
+  in `/etc/hosts`, which nothing listens on, so nginx would 502 on half its
+  upstream attempts. Apply the pm2 change with `pm2 delete` + `pm2 start
+ecosystem.config.js` + `pm2 save`, then reload nginx.
+- **`/media/` refuses active content.** Uploads are served from the site's
+  own origin, so an `.html`/`.svg`/`.js`/`.xml` file there would be stored
+  XSS with the site's cookies in scope. The nested location returns 404 for
+  those extensions and the block sends `nosniff` plus a sandboxing CSP; the
+  upload views enforce a document/image allowlist with magic-byte checks
+  (`core/upload_validation.py`). Both layers are deliberate.

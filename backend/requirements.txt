@@ -1,72 +1,147 @@
 # Django Core
-# AUDIT 2026-03-30: Django 5.0 EOL April 2025, upgrade to 5.1+ recommended
-Django==5.0.1
-djangorestframework==3.14.0
-django-cors-headers==4.3.1
-django-filter==24.1
+# 2026-10-23: Django 5.0 went end-of-life in April 2025; 5.0.1 carried 47
+# published vulnerabilities (SQL injection in QuerySet.values()/HasKey and
+# FilteredRelation, several DoS). 5.2 is the LTS line (supported to April
+# 2028). DRF 3.18 dropped Django < 5.2, so the two move together.
+Django==5.2.18
+djangorestframework==3.18.3
+django-cors-headers==4.9.0
+django-filter==26.2
 
 # Database
-psycopg2-binary==2.9.9
+psycopg2-binary==2.9.13
 
 # Authentication
-djangorestframework-simplejwt==5.3.1
+djangorestframework-simplejwt==5.5.1
 
 # AI/ML
 # The version production runs (2026-10-01). Was pinned at 0.18.1, which has
 # no client.beta: a rebuild from this file broke every Management-tab read.
 anthropic==0.75.0
-voyageai>=0.2.0
+voyageai==0.3.7
 typesafe-sdk==0.7.1   # Jev decision model (core/jev.py); Python 3.10+
 
 # Vector Database & Embeddings
-chromadb>=0.4.0
-tiktoken>=0.5.0
+# Pinned to production's versions (2026-10-23): open-ended floors here made pip's
+# resolver give up ("resolution too deep") on the docling/chromadb tree.
+chromadb==1.3.7
+tiktoken==0.12.0
 
-# RAG Retrieval Enhancements
-sentence-transformers>=2.2.0
-rank-bm25>=0.2.2
-numpy>=1.24.0
+# RAG Retrieval Enhancements (cross-encoder reranker, mcp_servers/retrieval_enhancements.py)
+# 2026-10-23: sentence-transformers 5.6.0 (CVE-2026-68770), transformers 5.20.2
+# (CVE-2026-1839/-4372/-5241/-9856), torch 2.14.1 (CVE-2025-3000/-3001,
+# CVE-2026-24747). sentence-transformers 5.x accepts transformers <6;
+# docling-ibm-models accepts torch <3 and transformers <6.
+# torch comes from PyTorch's CPU wheel index: this droplet has no GPU, and the
+# default PyPI wheel drags ~5 GB of nvidia-* CUDA libraries into the venv.
+# (The GPU droplet installs its own CUDA torch at boot, gpu_orchestrator.py.)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.14.1
+transformers==5.20.2
+sentence-transformers==5.6.0
+rank-bm25==0.2.2
+numpy==2.2.6
+
+# Scraping (website_crawler, company_scraper, management_scraper, hunters).
+# Was never listed here although every scraper imports it; production ran
+# 0.7.8. 0.9.x fixes 28 published issues; the in-process API this code uses
+# (AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, CacheMode, result.html /
+# .success / .error_message / .status_code / .pdf) is unchanged, the breaking
+# changes in its changelog are all in its Docker server. 0.9 also stopped
+# depending on litellm, so `pip uninstall litellm` after installing.
+crawl4ai==0.9.5
+# Browser binaries are installed per version (`playwright install chromium`);
+# bump this and run that together.
+playwright==1.57.0
 
 # Environment & Config
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 
 # AWS Integration
 boto3==1.34.34
-django-storages==1.14.2
+django-storages==1.14.6
 
 # Market Data APIs
-requests==2.31.0
+requests==2.33.0
 yfinance==0.2.36
 
 # PDF Processing (for Phase 1 priority)
-PyPDF2==3.0.1
-pdfplumber==0.10.4
-pypdf==4.0.2
+# PyPDF2 removed 2026-10-23: nothing imported it (pypdf is its successor and
+# the only PDF reader used, read_financial_covers).
+pdfplumber==0.11.10
+pypdf==6.21.2
 
 # PDF rendering (weekly industry report)
+# 0.2.15 has two advisories with no fixed release as of 2026-10-23; the
+# 0.2.27 line changes rendering, so the bump waits for a report check.
 xhtml2pdf==0.2.15
 
 # GA4 Data API client (weekly industry report engagement signal).
 # Optional — only activates when GA4_PROPERTY_ID + GA4_CREDENTIALS_PATH are set.
-google-analytics-data>=0.18.0
+google-analytics-data==0.22.0
 
 # Utilities
-python-dateutil==2.8.2
-pytz==2024.1
+python-dateutil==2.9.0.post0
+pytz==2025.2
 
 # WebSocket Support
-channels==4.0.0
-channels-redis==4.1.0
+channels==4.3.2
+channels-redis==4.3.0
 redis==5.0.1
-daphne==4.0.0
+daphne==4.2.3
 
 # Task Queue
 celery==5.3.4
-django-celery-beat==2.5.0
-django-redis==5.4.0
+django-celery-beat==2.9.0
+django-redis==7.0.0
 
 # Payment Processing
 stripe==7.12.0
 
 # Development
 ipython==8.21.0
+
+# ---------------------------------------------------------------------------
+# Security floors for packages this project does not import directly but
+# that pip-audit flagged on the production venv on 2026-10-23 (639 findings
+# in 61 packages). Each floor is the first release that closes every finding
+# for that package; pip keeps whatever newer version the direct pins resolve
+# to. They are floors, not pins, so they never force a downgrade.
+# ---------------------------------------------------------------------------
+aiohttp>=3.14.4             # crawl4ai; 72 findings in 3.13.2
+urllib3>=2.8.0              # requests; kubernetes 37 wants >=2.8 too
+certifi>=2026.10.19
+cryptography>=50.0.0
+pyOpenSSL>=26.0.0           # 25.3 pinned cryptography<47 and was already in conflict
+PyJWT>=2.15.0               # simplejwt; 22 findings in 2.10.1
+lxml>=6.1.0                 # crawl4ai 0.9 allows <7
+Pillow>=13.0.0              # 69 findings in 11.3.0; needs the docling floor below
+# docling is installed on the main server only for the CPU fallback in
+# document_processor_hybrid (never used: processing runs on the GPU droplet,
+# which installs its own copy at boot). 2.64.1 pinned pillow<12, which held
+# Pillow at 11.3.0 with its 69 findings; 2.142+ lifts that pin.
+docling>=2.142.1
+Twisted>=26.4.0             # daphne
+autobahn>=26.7.1            # daphne
+kubernetes>=37.0.1          # chromadb client dep; 34.x pinned urllib3<2.4
+h2>=4.4.1
+hpack>=4.2.0
+anyio>=4.14.2
+filelock>=3.20.3
+fsspec>=2026.6.0
+multidict>=6.9.1
+msgpack>=1.2.1              # channels-redis / autobahn
+orjson>=3.11.6
+protobuf>=6.33.5
+pyasn1>=0.6.4
+pydantic-settings>=2.14.2
+Pygments>=2.20.0
+oauthlib>=4.0.0
+soupsieve>=2.9.0            # beautifulsoup4
+sqlparse>=0.6.0             # Django
+ujson>=5.13.0               # autobahn
+Werkzeug>=3.1.9
+cbor2>=5.9.0                # autobahn
+pdfminer.six>=20251230      # pdfplumber
+nltk>=3.10.3                # crawl4ai; 73 findings in 3.9.2
+setuptools>=83.0.0

@@ -247,6 +247,8 @@ class CompanyResourceViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         from django.core.files.storage import default_storage
         from django.conf import settings
 
+        from ..upload_validation import problem as upload_problem
+
         file = request.FILES.get('file')
         company_id = request.data.get('company')
         category = request.data.get('category')
@@ -254,7 +256,9 @@ class CompanyResourceViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         description = request.data.get('description', '')
         resource_type = request.data.get('resource_type', 'document')
         project_id = request.data.get('project')
-        is_public = request.data.get('is_public', 'true').lower() == 'true'
+        # Multipart fields arrive as strings; str() keeps a JSON boolean from
+        # raising on .lower() and turning the request into a 500.
+        is_public = str(request.data.get('is_public', 'true')).strip().lower() in ('true', '1', 'yes')
 
         if not file:
             return Response({'error': 'No file provided'}, status=status.HTTP_400_BAD_REQUEST)
@@ -262,11 +266,37 @@ class CompanyResourceViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         if not company_id or not category or not title:
             return Response({'error': 'Missing required fields'}, status=status.HTTP_400_BAD_REQUEST)
 
+        # objects.create() does not enforce a CharField's choices, so an
+        # unknown type or category would be stored as sent.
+        if resource_type not in dict(CompanyResource.RESOURCE_TYPES):
+            return Response({'error': 'Invalid resource_type'}, status=status.HTTP_400_BAD_REQUEST)
+        if category not in dict(CompanyResource.RESOURCE_CATEGORIES):
+            return Response({'error': 'Invalid category'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Extension, declared type, magic bytes and size, for the row's type.
+        # /media/ is served from the site's own origin: see upload_validation.
+        refused = upload_problem(file, resource_type)
+        if refused:
+            return Response({'error': refused}, status=status.HTTP_400_BAD_REQUEST)
+
         # Validate company access
         try:
             company = Company.objects.get(id=company_id)
-        except Company.DoesNotExist:
+        except (Company.DoesNotExist, ValueError, TypeError):
             return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        # A project on the row must be this company's; the FK alone would
+        # accept any project id.
+        if project_id:
+            try:
+                owned = Project.objects.filter(id=int(project_id), company=company).exists()
+            except (ValueError, TypeError):
+                owned = False
+            if not owned:
+                return Response({'error': 'Project not found for this company'},
+                                status=status.HTTP_400_BAD_REQUEST)
+        else:
+            project_id = None
 
         if not request.user.is_staff:
             from ..company_access import access_state
@@ -310,7 +340,7 @@ class CompanyResourceViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
                 file_size_mb=round(file_size_mb, 2),
                 file_format=ext.lstrip('.').upper(),
                 is_public=is_public,
-                project_id=project_id if project_id else None,
+                project_id=project_id,
                 uploaded_by=request.user
             )
 

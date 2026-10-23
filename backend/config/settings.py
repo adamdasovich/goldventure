@@ -39,6 +39,12 @@ INSTALLED_APPS = [
     # Third party apps
     'rest_framework',
     'rest_framework_simplejwt',
+    # SIMPLE_JWT sets BLACKLIST_AFTER_ROTATION, but simplejwt only blacklists
+    # when this app is installed; without it the setting was a silent no-op
+    # (found 2026-10-23) and a rotated refresh token stayed valid for its
+    # full 3 days. Needs `migrate` (two tables). Expired rows are flushed
+    # weekly by core.tasks.flush_expired_tokens_task.
+    'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
     'django_filters',
 
@@ -643,6 +649,14 @@ CELERY_BEAT_SCHEDULE = {
     'notify-expiring-comp-grants': {
         'task': 'core.tasks.notify_expiring_comp_grants_task',
         'schedule': crontab(hour=9, minute=30),  # 9:30 AM ET
+    },
+
+    # The JWT blacklist app records every refresh token issued and every one
+    # rotated out; rows past their 3-day lifetime are dead weight. Sundays
+    # 05:10 ET, default queue.
+    'flush-expired-jwt-tokens': {
+        'task': 'core.tasks.flush_expired_tokens_task',
+        'schedule': crontab(day_of_week=0, hour=5, minute=10),
     },
 
     # Refresh the assistant's copy of the educational guides (Guide table +
