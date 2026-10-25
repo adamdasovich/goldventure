@@ -290,7 +290,11 @@ Edit there, commit, then on the server: `cp` into `/etc/nginx/` per
 `nginx/README.md`, `nginx -t`, `systemctl reload nginx`. Never edit
 `/etc/nginx/` directly — that is how the repo and the server drifted apart in
 the first place. The `/admin/` location split (Django-admin URLs vs Next.js
-`/admin/*` pages) is load-bearing; see the README before touching it.
+`/admin/*` pages) is load-bearing; see the README before touching it. The
+security headers (HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, nosniff)
+are set in nginx for both hosts since 2026-10-24, not in `next.config.ts`;
+both `/ws/` locations have `access_log off` because older clients still put
+the JWT in the URL.
 
 ---
 

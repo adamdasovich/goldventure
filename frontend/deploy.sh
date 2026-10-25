@@ -147,7 +147,12 @@ fi
 log "Reloading $APP (rolling, one instance at a time)"
 pm2 reload "$APP" >/dev/null
 
-wait_for_site 30 || fail "site did not answer within 30s of the restart"
+# Not `fail`: that exits directly and the ERR trap never runs, which left a
+# build that never came up serving with no rollback (audit 2026-10-24).
+if ! wait_for_site 30; then
+  printf '\n\033[31msite did not answer within 30s of the restart\033[0m\n' >&2
+  false   # hands over to the rollback trap
+fi
 
 log "Verifying assets (a 200 on / proves nothing — chunks are what break)"
 bad=""

@@ -21,7 +21,7 @@ SERVICES="celery-worker celery-scrape celery-interactive celery-beat gunicorn da
 health() {
   sleep "$1"
   echo "== services =="; systemctl is-active $SERVICES | paste -sd' '
-  echo "== api =="; for i in 1 2 3; do curl -s -o /dev/null -w "%{http_code} " -H "Host: juniorminingintelligence.com" http://127.0.0.1:8000/api/companies/?page_size=1; done; echo
+  echo "== api =="; for i in 1 2 3; do curl -s -o /dev/null -w "%{http_code} " -H "Host: juniorminingintelligence.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/api/companies/?page_size=1; done; echo
   curl -s -o /dev/null -w "site %{http_code}\n" https://juniorminingintelligence.com/
   curl -s -o /dev/null -w "api via nginx %{http_code}\n" https://juniorminingintelligence.com/api/indexes/
   echo "== service log errors (last 2 min) =="

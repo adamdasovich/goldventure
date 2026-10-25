@@ -55,7 +55,17 @@ find out from the error page.
   Evidence for each rule is documented in the snippet itself.
 - **WebSockets** proxy to daphne on `:8001` from both hosts; the API
   subdomain is kept alive for backward compatibility even though the app is
-  same-origin (`/api/` on the main domain).
+  same-origin (`/api/` on the main domain). Both `/ws/` locations have
+  `access_log off` (2026-10-24): clients not yet updated still send the JWT
+  as `?token=` in the URL, which the access log would keep in clear. New
+  clients send it as the `['jwt', token]` subprotocol (`core/middleware.py`).
+- **Security headers are nginx's.** `Strict-Transport-Security`,
+  `X-Frame-Options: DENY`, `Referrer-Policy` and `nosniff` are set in both
+  `server {}` blocks and repeated in `/media/` (2026-10-24; before that
+  Next.js sent its own `X-Frame-Options`/`Referrer-Policy` with other values
+  and HSTS came from Django alone, so only `/api/` carried it). Do not add
+  them back to `next.config.ts`; Django's identical copies on API responses
+  are left as they are.
 - **Next.js is proxied at `127.0.0.1:3000`, not `localhost`.** pm2 starts
   it with `-H 127.0.0.1` (ecosystem.config.js) because the droplet has no
   host firewall and `next start` otherwise binds every interface — until

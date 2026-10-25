@@ -93,7 +93,8 @@ Type=simple
 User=root
 WorkingDirectory=${WORKDIR}
 Environment=DJANGO_SETTINGS_MODULE=config.settings
-EnvironmentFile=/etc/goldventure/ga4.env
+# 2026-10-24: the leading - makes a missing file a no-op rather than a unit that will not start
+EnvironmentFile=-/etc/goldventure/ga4.env
 ExecStart=${VENV} -A config worker \\
     -Q ${queues} \\
     -n ${node} \\

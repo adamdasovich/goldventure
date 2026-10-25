@@ -35,3 +35,24 @@
     su root root
     create 0644 root root
 }
+
+# 2026-10-24: gunicorn's access/error logs, the GPU orchestrator's and the
+# health monitor's were never rotated. Same copytruncate reasoning: gunicorn's
+# master holds its descriptors for the life of the process, the orchestrator
+# writes through a logging.FileHandler it opens once, and the monitor appends
+# from cron. Daily keeps each truncate small.
+/var/log/gunicorn-access.log
+/var/log/gunicorn-error.log
+/var/log/gpu_orchestrator.log
+/var/log/health_monitor.log
+{
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+    create 0644 root root
+}
