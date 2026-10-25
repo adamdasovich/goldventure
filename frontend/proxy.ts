@@ -92,15 +92,23 @@ function canonicalRedirect(
 }
 
 /**
- * A real 404 for an id the API says does not exist: rewrite to a path no
- * route serves, which Next answers with app/not-found.tsx and status 404.
- * Letting the route run instead would stream the ISR shell with 200. The
- * target must sit outside /companies/, or the [id] route would catch it.
+ * A real 404 for an id the API says does not exist: rewrite to
+ * app/company-not-found/page.tsx, a static page that calls notFound(), so
+ * the response is app/not-found.tsx with status 404. Letting the route run
+ * instead would stream the ISR shell with 200. The target must sit outside
+ * /companies/, or the [id] route would catch it.
+ *
+ * Clone nextUrl and change the pathname rather than build a URL from
+ * nextUrl.origin: behind nginx the origin Next sees for itself is
+ * https://localhost:3000, and a rewrite to any other origin is proxied as an
+ * external URL (on 2026-10-24 that was a TLS handshake against a plain
+ * HTTP port and a 500 for every unknown id).
  */
 function notFound(request: NextRequest) {
-  return NextResponse.rewrite(
-    new URL("/_company-not-found", request.nextUrl.origin),
-  );
+  const url = request.nextUrl.clone();
+  url.pathname = "/company-not-found";
+  url.search = "";
+  return NextResponse.rewrite(url);
 }
 
 // Next 16 renamed the file convention from middleware.ts to proxy.ts (the

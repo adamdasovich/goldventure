@@ -242,11 +242,13 @@ def step_project_locations(company) -> str:
             continue
         guess = gazetteer_guess(evidence, f'{project.name} {company.name}')
         if guess:
-            fields = {'country': guess[0][:100]}
-            if guess[1] and not project.province_state:
-                fields['province_state'] = guess[1][:100]
-            Project.objects.filter(pk=project.pk).update(**fields)
-            resolved.append(f'{project.name} -> {guess[0]}' + (f'/{guess[1]}' if guess[1] else ''))
+            # Country only. The evidence is the company's releases as a
+            # whole, so the province is the one the company mentions most:
+            # NevGold's Nutmeg Mountain (Idaho) came out Nevada on
+            # 2026-10-24. A wrong country is rare; a wrong state is likely
+            # for any company with projects in two of them.
+            Project.objects.filter(pk=project.pk).update(country=guess[0][:100])
+            resolved.append(f'{project.name} -> {guess[0]}')
     if not resolved:
         return f'{len(candidates)} project(s) without a country; nothing in the releases names one'
     return f'{len(resolved)} of {len(candidates)} set: ' + '; '.join(resolved)
