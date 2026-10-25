@@ -36,6 +36,7 @@ const ID_WITH_SLUG = /^(\d+)-(.+)$/;
  */
 const SLUG_TTL_MS = 60 * 60 * 1000;
 const MISSING_TTL_MS = 10 * 60 * 1000;
+const MISSING_CACHE_MAX = 5000;
 const slugCache = new Map<string, { slug: string | null; at: number }>();
 const missingCache = new Map<string, number>();
 
@@ -59,6 +60,16 @@ async function lookupCanonicalSlug(id: string): Promise<Lookup> {
       next: { revalidate: 3600 },
     });
     if (res.status === 404) {
+      // Bounded: the ids that miss are an unbounded space (a crawler
+      // walking /companies/1..9999999), unlike the real companies the
+      // slug cache holds. Drop expired entries first, then everything.
+      if (missingCache.size >= MISSING_CACHE_MAX) {
+        const now = Date.now();
+        for (const [key, at] of missingCache) {
+          if (now - at >= MISSING_TTL_MS) missingCache.delete(key);
+        }
+        if (missingCache.size >= MISSING_CACHE_MAX) missingCache.clear();
+      }
       missingCache.set(id, Date.now());
       return { status: "missing" };
     }

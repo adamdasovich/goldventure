@@ -1895,15 +1895,24 @@ def scrape_company_website_task(self, job_id: int, sections: list = None):
             }
 
 
-def _queue_company_backfill(company_id: int) -> None:
+def _queue_company_backfill(company) -> None:
     """Chain the per-company backfill behind onboarding; a queueing failure
-    is logged, never raised, so the onboarding job still reports success."""
+    is logged, never raised, so the onboarding job still reports success.
+
+    Only for a company this onboarding created. A re-onboarding
+    (update_existing) of a long-listed issuer would otherwise run a
+    12-month Jev pass, an Opus auto-fill per new flag and a summary batch
+    nobody asked for; the admin page has a button for that."""
+    from datetime import timedelta
+    if timezone.now() - company.created_at > timedelta(hours=1):
+        logger.info(f"[ONBOARDING] Company {company.id} existed before this run; backfill not chained")
+        return
     try:
         from core.tasks_onboarding import backfill_company_task
-        backfill_company_task.apply_async(args=[company_id], countdown=120)
-        logger.info(f"[ONBOARDING] Backfill queued for company {company_id}")
+        backfill_company_task.apply_async(args=[company.id], countdown=120)
+        logger.info(f"[ONBOARDING] Backfill queued for company {company.id}")
     except Exception as exc:
-        logger.error(f"[ONBOARDING] Could not queue the backfill for company {company_id}: {exc}")
+        logger.error(f"[ONBOARDING] Could not queue the backfill for company {company.id}: {exc}")
 
 
 @shared_task(bind=True, max_retries=3, retry_backoff=True, retry_backoff_max=300, retry_jitter=True, time_limit=1200, soft_time_limit=1140, acks_late=True, on_failure=log_task_failure)
@@ -2010,7 +2019,7 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
             # insiders, older flags, filings hunt, links, summaries...). It
             # waits for the news crawl above before the steps that read
             # releases; see core/tasks_onboarding.py.
-            _queue_company_backfill(company.id)
+            _queue_company_backfill(company)
 
             logger.info(f"[ASYNC SCRAPE+SAVE] Job {job_id} completed successfully")
             logger.info(f"  - Company: {company.name} (ID: {company.id})")
@@ -2120,7 +2129,7 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
                     # Also trigger news scraping
                     scrape_company_news_task.delay(fallback_company.id)
                     logger.info(f"[FALLBACK] News scraping triggered for company {fallback_company.id}")
-                    _queue_company_backfill(fallback_company.id)
+                    _queue_company_backfill(fallback_company)
             else:
                 # Record failed discovery only if we couldn't create a fallback
                 FailedCompanyDiscovery.objects.update_or_create(

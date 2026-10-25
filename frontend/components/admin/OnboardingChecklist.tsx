@@ -134,6 +134,10 @@ export default function OnboardingChecklist({
   const [ticker, setTicker] = useState("");
   const [exchange, setExchange] = useState("");
   const pollRef = useRef<NodeJS.Timeout | null>(null);
+  // Written from load() and runBackfill(), read by the poll loop: the last
+  // report status seen, and how long after a click to keep polling fast.
+  const statusRef = useRef<string | undefined>(undefined);
+  const activeUntilRef = useRef(0);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
@@ -150,6 +154,7 @@ export default function OnboardingChecklist({
       }
       const payload: Checklist = await res.json();
       setData(payload);
+      statusRef.current = payload.report?.status;
       setError(null);
       setTicker((t) => t || payload.company.ticker_symbol || "");
       setExchange((e) => e || payload.company.exchange || "");
@@ -160,14 +165,27 @@ export default function OnboardingChecklist({
     }
   }, [companyId, accessToken]);
 
-  // Poll while a run is waiting or in progress; the dispatched steps
-  // (insiders, hunts) land later, so keep a slow poll going for a while too.
+  // Poll fast (5 s) while a run is waiting or in progress, or for a few
+  // minutes after "Run backfill" was clicked (the task has not written its
+  // report yet); otherwise once a minute, which is enough for the dispatched
+  // steps (insiders, hunts) that land later. Each GET is ~20 aggregate
+  // queries, so a tab left open must not hit it every 5 s for an hour.
   useEffect(() => {
-    const first = setTimeout(load, 0);
-    pollRef.current = setInterval(load, 5000);
+    let stopped = false;
+    const tick = async () => {
+      await load();
+      if (stopped) return;
+      const status = statusRef.current;
+      const active =
+        status === "running" ||
+        status === "waiting" ||
+        Date.now() < activeUntilRef.current;
+      pollRef.current = setTimeout(tick, active ? 5000 : 60000);
+    };
+    pollRef.current = setTimeout(tick, 0);
     return () => {
-      clearTimeout(first);
-      if (pollRef.current) clearInterval(pollRef.current);
+      stopped = true;
+      if (pollRef.current) clearTimeout(pollRef.current);
     };
   }, [load]);
 
@@ -193,6 +211,7 @@ export default function OnboardingChecklist({
           payload.error || `Backfill request failed (${res.status})`,
         );
       setData(payload);
+      activeUntilRef.current = Date.now() + 3 * 60 * 1000;
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not start the backfill",

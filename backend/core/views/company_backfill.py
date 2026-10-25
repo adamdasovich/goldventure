@@ -45,6 +45,17 @@ def company_backfill(request, company_id):
         ticker = (request.data.get('ticker_symbol') or '').strip().upper()
         exchange = (request.data.get('exchange') or '').strip().lower()
         fields = []
+        # The listing can be SET here, never changed: a company already
+        # under a symbol has that symbol's price history, and moving it is
+        # fix_listing's job (name check with TMX, history backed up and
+        # replaced, the index divisor corrected). Writing a new ticker here
+        # would append the new symbol's closes onto the old one's.
+        if (ticker and company.ticker_symbol and ticker != company.ticker_symbol) or (
+                exchange and company.ticker_symbol and exchange != company.exchange):
+            return Response({
+                'error': f'{company.name} is already listed as {company.exchange.upper()}: '
+                         f'{company.ticker_symbol}; move a listing with manage.py fix_listing',
+            }, status=status.HTTP_400_BAD_REQUEST)
         if ticker and ticker != company.ticker_symbol:
             company.ticker_symbol = ticker[:10]
             fields.append('ticker_symbol')

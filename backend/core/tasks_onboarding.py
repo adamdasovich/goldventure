@@ -29,6 +29,7 @@ endpoint `admin/companies/<id>/backfill/` (POST runs, GET reads), and
 import io
 import logging
 import re
+from datetime import timedelta
 from decimal import Decimal
 from typing import Callable, Dict, List, Optional
 
@@ -75,6 +76,8 @@ STEPS: List[str] = [
     'profile_vector',     # company_profiles collection in Chroma (dispatched)
 ]
 
+_SUMMARY_NOTE = 'onboarding backfill company {}'
+
 CEO_RE = re.compile(r'\b(CEO|Chief Executive)\b', re.I)
 CFO_RE = re.compile(r'\b(CFO|Chief Financial)\b', re.I)
 
@@ -109,12 +112,19 @@ def _run(report: Dict, name: str, fn: Callable[[], str]) -> None:
     _step(report, name, status, detail)
 
 
-def _command(name: str, *args) -> str:
-    """call_command with its output captured; the last non-empty line is
-    the summary these commands print."""
+def _command(name: str, *args, pick: Optional[str] = None) -> str:
+    """call_command with its output captured. The detail is the last
+    non-empty line (the summary backfill_price_history and
+    merge_duplicate_releases end on), or, with `pick`, every line matching
+    that regex: the two flag commands end on a '[Complete]' banner and
+    print their counts a few lines earlier."""
     out = io.StringIO()
     call_command(name, *[str(a) for a in args], stdout=out, stderr=out)
     lines = [ln.strip() for ln in out.getvalue().splitlines() if ln.strip()]
+    if pick:
+        hits = [re.sub(r'^\[[A-Za-z ]+\]\s*', '', ln) for ln in lines if re.search(pick, ln)]
+        if hits:
+            return '; '.join(hits)
     return lines[-1] if lines else ''
 
 
@@ -173,12 +183,14 @@ def step_insiders(company) -> str:
 
 def step_financing_flags(company) -> str:
     return _command('backfill_financing_flags', '--months', FINANCING_FLAG_MONTHS,
-                    '--company-id', company.id, '--apply')
+                    '--company-id', company.id, '--apply',
+                    pick=r'Created \d+ flags|Already flagged|New keyword matches|No new financing')
 
 
 def step_report_flags(company) -> str:
     return _command('backfill_report_flags', '--months', REPORT_FLAG_MONTHS,
-                    '--company-id', company.id)
+                    '--company-id', company.id,
+                    pick=r'Created \d+ flag|Already flagged|New matches|No new report')
 
 
 def step_technical_hunt(company) -> str:
@@ -260,6 +272,19 @@ def step_duplicates(company) -> str:
 
 def step_summaries(company) -> str:
     from core import news_summaries as ns
+    from core.models import NewsSummaryBatch
+    # candidates() excludes rows with a summary, not rows in a batch still
+    # running (a batch can take hours and no row knows it is in one), so a
+    # second run inside that window would bill the same releases twice.
+    # The note submit() stores names the company; an unapplied batch for it
+    # from the last day means the summaries are on their way.
+    pending = NewsSummaryBatch.objects.filter(
+        note=_SUMMARY_NOTE.format(company.id), applied_at__isnull=True,
+        created_at__gte=timezone.now() - timedelta(hours=24),
+    ).order_by('-created_at').first()
+    if pending:
+        return (f'skipped: batch {pending.batch_id} ({pending.request_count} releases, '
+                f'{pending.status}) submitted {pending.created_at:%Y-%m-%d %H:%M} is not applied yet')
     rows = list(ns.candidates(company_id=company.id))
     if not rows:
         return 'skipped: every release with text has a summary'
@@ -267,7 +292,7 @@ def step_summaries(company) -> str:
     if not requests:
         return f'skipped: {skipped} release(s) too short to summarise'
     est = ns.estimate_cost(len(requests), chars)
-    batches = ns.submit(requests, note=f'onboarding backfill company {company.id}')
+    batches = ns.submit(requests, note=_SUMMARY_NOTE.format(company.id))
     return (f'{len(requests)} release(s) submitted in {len(batches)} batch(es), '
             f"~${est['usd']}; applied by the daily summary task")
 
@@ -350,20 +375,33 @@ def run_backfill(company_id: int, steps: Optional[List[str]] = None) -> Dict:
         'duplicates': step_duplicates, 'summaries': step_summaries,
         'executives': step_executives, 'profile_vector': step_profile_vector,
     }
-    for name in wanted:
-        if name in market_steps:
-            if not listed:
-                _step(report, name, 'blocked', 'needs a ticker')
-                continue
-            _run(report, name, lambda fn=market_steps[name]: fn(company))
-        elif name in other_steps:
-            _run(report, name, lambda fn=other_steps[name]: fn(company))
-
-    report['status'] = 'done'
-    report['finished_at'] = timezone.now().isoformat()
-    _save(report)
-    logger.info('[BACKFILL] company %s: %s', company_id,
-                {k: v['status'] for k, v in report['steps'].items()})
+    # Whatever happens below, the cached report leaves 'running': the
+    # checklist disables "Run backfill" while a run is in progress, so a
+    # soft time limit or a failure outside a step must not pin it there
+    # for the week the cache lives.
+    try:
+        for name in wanted:
+            if name in market_steps:
+                if not listed:
+                    _step(report, name, 'blocked', 'needs a ticker')
+                    continue
+                _run(report, name, lambda fn=market_steps[name]: fn(company))
+            elif name in other_steps:
+                _run(report, name, lambda fn=other_steps[name]: fn(company))
+        report['status'] = 'done'
+    except BaseException as exc:
+        report['status'] = 'failed'
+        report['error'] = f'{type(exc).__name__}: {exc}'[:500]
+        raise
+    finally:
+        for step in report['steps'].values():
+            if step['status'] == 'running':
+                step['status'] = 'failed'
+                step['detail'] = step['detail'] or 'interrupted'
+        report['finished_at'] = timezone.now().isoformat()
+        _save(report)
+        logger.info('[BACKFILL] company %s %s: %s', company_id, report['status'],
+                    {k: v['status'] for k, v in report['steps'].items()})
     return report
 
 
