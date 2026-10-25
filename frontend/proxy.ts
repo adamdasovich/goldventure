@@ -98,16 +98,23 @@ function canonicalRedirect(
  * instead would stream the ISR shell with 200. The target must sit outside
  * /companies/, or the [id] route would catch it.
  *
- * Clone nextUrl and change the pathname rather than build a URL from
- * nextUrl.origin: behind nginx the origin Next sees for itself is
- * https://localhost:3000, and a rewrite to any other origin is proxied as an
- * external URL (on 2026-10-24 that was a TLS handshake against a plain
- * HTTP port and a 500 for every unknown id).
+ * Behind nginx the URL Next builds for the request is https://localhost:3000
+ * (the host it listens on, the scheme from X-Forwarded-Proto), while the
+ * server's own idea of itself is http://localhost:3000. A rewrite is only
+ * internal when the destination's origin matches the latter, scheme
+ * included; anything else is proxied as an external URL, which on
+ * 2026-10-24 meant a TLS handshake against the plain HTTP port and a 500
+ * for every unknown id, through two deploys. So the destination is the
+ * request URL with the path changed and, when it points at this machine,
+ * the scheme Next actually serves.
  */
 function notFound(request: NextRequest) {
   const url = request.nextUrl.clone();
   url.pathname = "/company-not-found";
   url.search = "";
+  if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+    url.protocol = "http:";
+  }
   return NextResponse.rewrite(url);
 }
 
