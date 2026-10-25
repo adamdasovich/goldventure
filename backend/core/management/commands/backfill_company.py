@@ -39,7 +39,7 @@ class Command(BaseCommand):
             return
         report = run_backfill(opts['company'], steps)
         if report.get('error'):
-            raise CommandError(report['error'])
+            raise CommandError(report['error'])  # company not found, or another run holds the lock
         for name in report['requested']:
             step = report['steps'].get(name, {})
             self.stdout.write(f"  {name:20} {step.get('status', '-'):8} {step.get('detail', '')}")

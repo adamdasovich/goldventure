@@ -194,9 +194,16 @@ export default function OnboardingChecklist({
     setBusy(true);
     setError(null);
     try {
+      // The listing fields go only when the company lacks one: a listed
+      // company's symbol is not changed from here (fix_listing is), and the
+      // server refuses a mismatch it would otherwise see from the prefill.
       const body: Record<string, string> = {};
-      if (ticker.trim()) body.ticker_symbol = ticker.trim().toUpperCase();
-      if (exchange) body.exchange = exchange;
+      const current = data?.company;
+      const hasListing = Boolean(current?.ticker_symbol && current?.exchange);
+      if (!hasListing) {
+        if (ticker.trim()) body.ticker_symbol = ticker.trim().toUpperCase();
+        if (exchange) body.exchange = exchange;
+      }
       const res = await fetch(`/api/admin/companies/${companyId}/backfill/`, {
         method: "POST",
         headers: {

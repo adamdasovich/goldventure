@@ -44,6 +44,12 @@ logger = logging.getLogger(__name__)
 
 CACHE_KEY = 'company-backfill:{}'
 CACHE_TTL = 7 * 24 * 3600
+# One run per company at a time: the chained task's news-wait retry and an
+# admin's click can land together, and two runs would both pass the
+# summaries guard before either batch row exists. Held for the task's
+# time limit at most.
+LOCK_KEY = 'company-backfill-lock:{}'
+LOCK_TTL = 1800
 
 # Months of releases the financing-flag backfill scans for a new company.
 # Onboarding flags 90 days so a long-listed company does not drop a year of
@@ -158,7 +164,9 @@ def step_price_today(company) -> str:
     quote = scraper.fetch_company_price(company)
     if not quote:
         n = StockPrice.objects.filter(company=company).count()
-        return f'no quote today ({scraper.last_problem or "no source answered"}); {n} closes on file'
+        problem = scraper.last_problem  # (kind, detail) or None
+        why = ': '.join(str(p) for p in problem) if isinstance(problem, (tuple, list)) else (problem or 'no source answered')
+        return f'no quote today ({why}); {n} closes on file'
     if not scraper.save_price(company, quote):
         return 'quote fetched but not saved'
     company.refresh_from_db(fields=['current_price', 'market_cap_usd', 'shares_outstanding'])
@@ -199,7 +207,7 @@ def step_technical_hunt(company) -> str:
     from core.tasks import hunt_technical_reports_task
     ids = list(
         NewsReportFlag.objects.filter(news_release__company=company, status='pending')
-        .exclude(hunt_status__in=list(report_queue.HELD_STATUSES) + ['auto_queued', 'exhausted'])
+        .exclude(hunt_status__in=list(report_queue.HELD_STATUSES) + ['auto_queued', 'exhausted', 'not_expected'])
         .values_list('id', flat=True)
     )
     if not ids:
@@ -340,7 +348,23 @@ def run_backfill(company_id: int, steps: Optional[List[str]] = None) -> Dict:
     """Run the steps inline (the task and the command both end up here)."""
     from core.models import Company
 
-    wanted = [s for s in (steps or STEPS) if s in STEPS]
+    # Pipeline order whatever order the caller named them in: today's quote
+    # stamps the market cap from the share count, so share_count runs first.
+    wanted = sorted({s for s in (steps or STEPS) if s in STEPS}, key=STEPS.index)
+    if not cache.add(LOCK_KEY.format(company_id), timezone.now().isoformat(), LOCK_TTL):
+        # Not saved: the running run owns the cached report.
+        return {'company_id': company_id, 'status': 'locked', 'requested': wanted, 'steps': {},
+                'error': f'another backfill for company {company_id} has run since '
+                         f'{cache.get(LOCK_KEY.format(company_id))}'}
+    try:
+        return _run_backfill_locked(company_id, wanted)
+    finally:
+        cache.delete(LOCK_KEY.format(company_id))
+
+
+def _run_backfill_locked(company_id: int, wanted: List[str]) -> Dict:
+    from core.models import Company
+
     report = {
         'company_id': company_id, 'started_at': timezone.now().isoformat(),
         'finished_at': None, 'status': 'running', 'requested': wanted, 'steps': {},
@@ -430,4 +454,9 @@ def backfill_company_task(self, company_id: int, steps: Optional[List[str]] = No
         }, CACHE_TTL)
         raise self.retry(countdown=NEWS_WAIT_SECONDS)
 
-    return run_backfill(company_id, steps)
+    report = run_backfill(company_id, steps)
+    if report['status'] == 'locked' and self.request.retries < NEWS_WAIT_RETRIES:
+        # Another run holds the company (an admin click while this one was
+        # waiting for the crawl, usually); come back when it is done.
+        raise self.retry(countdown=60)
+    return report

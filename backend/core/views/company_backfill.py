@@ -50,22 +50,31 @@ def company_backfill(request, company_id):
         # fix_listing's job (name check with TMX, history backed up and
         # replaced, the index divisor corrected). Writing a new ticker here
         # would append the new symbol's closes onto the old one's.
-        if (ticker and company.ticker_symbol and ticker != company.ticker_symbol) or (
-                exchange and company.ticker_symbol and exchange != company.exchange):
+        # A blank field may be filled; a stored one may not be changed. (The
+        # scraper stores the ticker as the page spells it, so compare
+        # case-blind: the form sends it upper-cased.)
+        if (ticker and company.ticker_symbol and ticker != company.ticker_symbol.upper()) or (
+                exchange and company.exchange and exchange != company.exchange):
             return Response({
-                'error': f'{company.name} is already listed as {company.exchange.upper()}: '
-                         f'{company.ticker_symbol}; move a listing with manage.py fix_listing',
+                'error': f'{company.name} is already listed as {company.exchange.upper() or "?"}: '
+                         f'{company.ticker_symbol or "?"}; move a listing with manage.py fix_listing',
             }, status=status.HTTP_400_BAD_REQUEST)
-        if ticker and ticker != company.ticker_symbol:
+        if ticker and not company.ticker_symbol:
             company.ticker_symbol = ticker[:10]
             fields.append('ticker_symbol')
-        if exchange and exchange != company.exchange:
+        if exchange and not company.exchange:
             valid = {k for k, _ in Company.EXCHANGE_CHOICES}
             if exchange not in valid:
                 return Response({'error': f'exchange must be one of {sorted(valid)}'},
                                 status=status.HTTP_400_BAD_REQUEST)
             company.exchange = exchange
             fields.append('exchange')
+        # Onboarding wrote status='private' when either was missing, and the
+        # share-count walk, the insider fetch and the index universe all
+        # select on a public status; with both set now, the company is listed.
+        if fields and company.ticker_symbol and company.exchange and company.status == 'private':
+            company.status = 'public'
+            fields.append('status')
         if fields:
             company.save(update_fields=fields + ['updated_at'])
         steps = request.data.get('steps') or None
