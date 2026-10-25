@@ -13,6 +13,7 @@ import {
   filterByFacet,
 } from "@/lib/newsFeed";
 import ReleaseList, { fmtDate, typeSentence } from "../ReleaseList";
+import { jsonLd } from "@/lib/jsonLd";
 
 /**
  * /news/{commodity} — the past 30 days of press releases from companies
@@ -117,7 +118,7 @@ export default async function CommodityNewsPage({ params }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       <SiteHeader active="/news" />
 

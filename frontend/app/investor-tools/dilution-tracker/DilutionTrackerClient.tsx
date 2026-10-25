@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { toolsAPI } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import {
@@ -123,9 +123,14 @@ export default function DilutionTrackerClient() {
   }, [search, available]);
 
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const selectCompany = useCallback(async (c: AvailableCompany) => {
     setSelected(c);
     setSearch("");
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError(null);
     setData(null);
@@ -133,11 +138,13 @@ export default function DilutionTrackerClient() {
       const res = (await toolsAPI.dilutionTracker({
         company_id: String(c.id),
       })) as DilutionData;
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res);
     } catch (e) {
+      if (seq !== fetchSeq.current) return;
       setError((e as { message?: string } | undefined)?.message || "Failed to load dilution history.");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, []);
 

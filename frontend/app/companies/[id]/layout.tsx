@@ -8,6 +8,7 @@ import {
   exchangeLabel,
 } from "@/lib/companySeo";
 
+import { jsonLd } from "@/lib/jsonLd";
 const API_BASE_URL =
   process.env.API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
@@ -163,7 +164,7 @@ export default async function CompanyLayout({ children, params }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(corporationJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(corporationJsonLd) }}
       />
       {children}
     </>

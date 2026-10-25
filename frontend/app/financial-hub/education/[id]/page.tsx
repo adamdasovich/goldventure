@@ -10,6 +10,7 @@ import {
   Award
 } from 'lucide-react';
 import { sanitize } from '@/lib/sanitize';
+import { apiFetch } from '@/lib/api';
 
 interface EducationalModule {
   id: number;
@@ -37,17 +38,12 @@ export default function ModuleContent() {
 
   const fetchModule = async (id: string) => {
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/education/modules/${id}/`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setModule(data);
-      }
+      // apiFetch attaches the stored session token itself (and refreshes an
+      // expired one); an anonymous visitor sends no Authorization header.
+      const data = await apiFetch<EducationalModule>(
+        `/education/modules/${encodeURIComponent(id)}/`,
+      );
+      setModule(data);
     } catch (error) {
       console.error('Error fetching module:', error);
     } finally {
@@ -70,24 +66,16 @@ export default function ModuleContent() {
     const timeSpentSeconds = Math.floor((Date.now() - startTime) / 1000);
 
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/education/modules/${module.id}/complete/`, {
+      await apiFetch(`/education/modules/${module.id}/complete/`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
         body: JSON.stringify({
           time_spent_seconds: timeSpentSeconds,
           passed: true,
         }),
       });
-
-      if (response.ok) {
-        // Refresh module data
-        await fetchModule(params.id as string);
-        alert('Module completed successfully!');
-      }
+      // Refresh module data
+      await fetchModule(params.id as string);
+      alert('Module completed successfully!');
     } catch (error) {
       console.error('Error completing module:', error);
       alert('Failed to mark module as complete');

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { toolsAPI } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
@@ -96,7 +96,12 @@ export default function PropertyValuationClient() {
   const [availableMinerals, setAvailableMinerals] = useState<string[]>([]);
   const [availableCountries, setAvailableCountries] = useState<string[]>([]);
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const fetchData = useCallback(async () => {
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -105,15 +110,17 @@ export default function PropertyValuationClient() {
       if (country) params.country = country;
 
       const res = await toolsAPI.propertyValuation(params);
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res);
       if (res.filters?.minerals?.length)
         setAvailableMinerals(res.filters.minerals);
       if (res.filters?.countries?.length)
         setAvailableCountries(res.filters.countries);
     } catch (err) {
+      if (seq !== fetchSeq.current) return;
       setError((err as { message?: string } | undefined)?.message || "Failed to load valuation data");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, [mineral, country]);
 

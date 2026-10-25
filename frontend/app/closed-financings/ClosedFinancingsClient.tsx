@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { participationLabel, type InsiderParticipation } from "@/lib/insiders";
 import {
   apiErrorMessage,
@@ -102,7 +102,12 @@ export default function ClosedFinancingsClient() {
   const accessToken =
     typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later filter change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const fetchClosedFinancings = async () => {
+    const seq = ++fetchSeq.current;
     try {
       setLoading(true);
 
@@ -127,21 +132,23 @@ export default function ClosedFinancingsClient() {
 
       if (!response.ok) {
         if (response.status === 401) {
-          setShowLogin(true);
+          if (seq === fetchSeq.current) setShowLogin(true);
           throw new Error("Please sign in to view closed financings");
         }
         throw new Error("Failed to fetch closed financings");
       }
 
       const data = await response.json();
+      if (seq !== fetchSeq.current) return; // stale response
       setFinancings(data.results || []);
       setError(null);
     } catch (err) {
+      if (seq !== fetchSeq.current) return;
       setError(
         err instanceof Error ? err.message : "Failed to load closed financings",
       );
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   };
 

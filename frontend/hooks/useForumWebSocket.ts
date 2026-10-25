@@ -40,6 +40,10 @@ interface WebSocketMessage {
   };
 }
 
+/** Reconnect backoff, capped (same as useEditorChat): a tab left open
+ *  overnight must not hammer the server every 3 s while it is down. */
+const RECONNECT_DELAYS = [2000, 4000, 8000, 15000, 30000];
+
 interface UseForumWebSocketOptions {
   discussionId: number;
   token: string;
@@ -66,6 +70,11 @@ export function useForumWebSocket({
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const heartbeatIntervalRef = useRef<NodeJS.Timeout | undefined>(undefined);
+  const attemptRef = useRef(0);
+  // Set by disconnect(). A socket closed while still CONNECTING reports
+  // code 1006, not the 1000 we asked for, so the close code alone cannot
+  // tell an unmount from a dropped connection.
+  const closingRef = useRef(false);
 
   // The reconnect timer fires long after the render that armed it, so it
   // goes through a ref to the current connect() rather than closing over the
@@ -74,14 +83,25 @@ export function useForumWebSocket({
 
   const connect = useCallback(() => {
     if (!enabled || !discussionId) return;
-    if (wsRef.current?.readyState === WebSocket.OPEN) return;
+    if (
+      wsRef.current?.readyState === WebSocket.OPEN ||
+      wsRef.current?.readyState === WebSocket.CONNECTING
+    ) {
+      return;
+    }
 
-    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000"}/ws/forum/${discussionId}/?token=${token}`;
-    const ws = new WebSocket(wsUrl);
+    closingRef.current = false;
+    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000"}/ws/forum/${discussionId}/`;
+    // Token in the Sec-WebSocket-Protocol header ("jwt" + token), never the
+    // URL; the server accepts the "jwt" subprotocol and echoes it.
+    const ws = token
+      ? new WebSocket(wsUrl, ["jwt", token])
+      : new WebSocket(wsUrl);
 
     ws.onopen = () => {
       console.log("WebSocket connected");
       setIsConnected(true);
+      attemptRef.current = 0;
 
       // Start heartbeat to maintain presence
       if (heartbeatIntervalRef.current) {
@@ -189,20 +209,24 @@ export function useForumWebSocket({
     ws.onclose = (event) => {
       console.log("WebSocket closed:", event.code, event.reason);
       setIsConnected(false);
+      if (wsRef.current === ws) wsRef.current = null;
 
       // Clear heartbeat
       if (heartbeatIntervalRef.current) {
         clearInterval(heartbeatIntervalRef.current);
       }
 
-      // Attempt to reconnect after 3 seconds
-      if (event.code !== 1000) {
-        // Not a normal closure
-        reconnectTimeoutRef.current = setTimeout(() => {
-          console.log("Attempting to reconnect...");
-          connectRef.current();
-        }, 3000);
-      }
+      // Deliberate close (unmount, token change): no reconnect.
+      if (closingRef.current || event.code === 1000) return;
+      const delay =
+        RECONNECT_DELAYS[
+          Math.min(attemptRef.current, RECONNECT_DELAYS.length - 1)
+        ];
+      attemptRef.current += 1;
+      reconnectTimeoutRef.current = setTimeout(() => {
+        console.log("Attempting to reconnect...");
+        connectRef.current();
+      }, delay);
     };
 
     wsRef.current = ws;
@@ -213,6 +237,7 @@ export function useForumWebSocket({
   }, [connect]);
 
   const disconnect = useCallback(() => {
+    closingRef.current = true;
     if (heartbeatIntervalRef.current) {
       clearInterval(heartbeatIntervalRef.current);
     }

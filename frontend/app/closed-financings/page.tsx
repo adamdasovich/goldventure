@@ -1,5 +1,6 @@
 import Link from "next/link";
 import ClosedFinancingsClient from "./ClosedFinancingsClient";
+import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -68,11 +69,11 @@ export default function ClosedFinancingsPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
 
       <ClosedFinancingsClient />

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Card } from "@/components/ui/Card";
+import { useDialog } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { accessRequestAPI } from "@/lib/api";
@@ -55,6 +56,7 @@ export function CompanyRepRegistrationModal({
   const [justification, setJustification] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const { panelRef, onKeyDown } = useDialog({ onClose });
 
   const handleSubmit = async () => {
     if (!accessToken) {
@@ -101,11 +103,17 @@ export function CompanyRepRegistrationModal({
 
   if (step === "success") {
     return (
-      <div className="fixed inset-0 z-50 overflow-y-auto">
+      <div className="fixed inset-0 z-50 overflow-y-auto" onKeyDown={onKeyDown}>
         <div className="flex min-h-screen items-center justify-center p-4">
           <div className="fixed inset-0 bg-black/70" onClick={onClose} />
 
-          <Card className="relative z-10 w-full max-w-md p-8 text-center">
+          <Card
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            className="relative z-10 w-full max-w-md p-8 text-center outline-none"
+          >
             <div className="mb-6">
               <div className="w-16 h-16 mx-auto bg-green-500/20 rounded-full flex items-center justify-center mb-4">
                 <svg
@@ -201,14 +209,24 @@ export function CompanyRepRegistrationModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto">
+    <div className="fixed inset-0 z-50 overflow-y-auto" onKeyDown={onKeyDown}>
       <div className="flex min-h-screen items-center justify-center p-4">
         <div className="fixed inset-0 bg-black/70" onClick={onClose} />
 
-        <Card className="relative z-10 w-full max-w-lg p-6">
+        <Card
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="company-rep-modal-title"
+          tabIndex={-1}
+          className="relative z-10 w-full max-w-lg p-6 outline-none"
+        >
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h2 className="text-xl font-semibold text-white">
+              <h2
+                id="company-rep-modal-title"
+                className="text-xl font-semibold text-white"
+              >
                 Register as Company Representative
               </h2>
               <p className="text-sm text-slate-400 mt-1">

@@ -16,6 +16,11 @@ export async function GET(
   context: { params: Promise<{ slug: string }> },
 ) {
   const { slug } = await context.params;
+  // Same shape as app/properties/[slug]/page.tsx accepts; anything else is a
+  // 404, not an API call with a stranger's string in the path.
+  if (!/^[a-z0-9][a-z0-9_-]{0,254}$/.test(slug)) {
+    return new Response("Not found", { status: 404 });
+  }
 
   let property: {
     title?: string | null;
@@ -26,9 +31,10 @@ export async function GET(
     listing_type?: string | null;
   } | null = null;
   try {
-    const res = await fetch(`${API_BASE_URL}/properties/listings/${slug}/`, {
-      next: { revalidate: 1800 },
-    });
+    const res = await fetch(
+      `${API_BASE_URL}/properties/listings/${encodeURIComponent(slug)}/`,
+      { next: { revalidate: 1800 } },
+    );
     if (res.ok) property = await res.json();
   } catch {
     // fall through to generic

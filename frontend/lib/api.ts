@@ -59,42 +59,172 @@ export class ApiError extends Error {
   }
 }
 
-// Single-flight token refresh shared by all apiFetch callers. AuthContext
-// owns the scheduled refresh and React state; this one exists so a data
-// fetch that races hourly token expiry can recover instead of silently
-// downgrading to the anonymous response. It writes localStorage, which is
-// also what AuthContext reads.
-let refreshInFlight: Promise<string | null> | null = null;
+// ---------------------------------------------------------------------------
+// Session refresh — the ONE refresh path.
+//
+// The backend blacklists a refresh token the moment it is rotated, so exactly
+// one refresh per token can succeed. Until 2026-10-24 AuthContext and this
+// module each ran their own single-flight; when the two raced, the loser got
+// a 401 for a session that had just been renewed and logged the user out.
+// AuthContext now calls refreshAccessToken() and mirrors the result into
+// React state (it also listens to SESSION_EVENT, so a refresh triggered by a
+// data fetch reaches it too).
+//
+// Result semantics (relied on by lib/chatStream.ts and the mount path):
+//   string     the new access token
+//   null       the session is over: the refresh token was rejected and no
+//              other tab replaced it. localStorage has been cleared.
+//   undefined  nothing was decided (server 5xx/429, network failure): the
+//              caller keeps the session and retries later.
+// ---------------------------------------------------------------------------
 
-async function tryRefreshAccessToken(): Promise<string | null> {
-  if (typeof window === "undefined") return null;
-  const refreshToken = window.localStorage.getItem("refreshToken");
-  if (!refreshToken) return null;
+export type RefreshResult = string | null | undefined;
+
+/** Fired on `window` after this module changes the stored session: `detail`
+ *  is the new access token, or null when the session was cleared. */
+export const SESSION_EVENT = "jmi:session";
+// localStorage key a tab writes while it is refreshing.
+const REFRESH_CLAIM_KEY = "jmi_refresh_claim";
+
+let refreshInFlight: Promise<RefreshResult> | null = null;
+
+function announceSession(token: string | null) {
+  try {
+    window.dispatchEvent(new CustomEvent(SESSION_EVENT, { detail: token }));
+  } catch {
+    // CustomEvent unavailable: AuthContext's own call still gets the result.
+  }
+}
+
+/** Remove the stored session (tokens + user). Fires SESSION_EVENT with null. */
+export function clearStoredSession() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem("accessToken");
+    window.localStorage.removeItem("refreshToken");
+    window.localStorage.removeItem("user");
+  } catch {
+    // storage unavailable
+  }
+  announceSession(null);
+}
+
+export function refreshAccessToken(): Promise<RefreshResult> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  // Concurrent callers share the in-flight refresh — never the CURRENT
+  // token, which is exactly the one the caller holds because it just 401ed.
   if (refreshInFlight) return refreshInFlight;
 
-  refreshInFlight = (async () => {
+  const refreshToken = window.localStorage.getItem("refreshToken");
+  if (!refreshToken) return Promise.resolve(null);
+
+  // Cross-tab claim: each tab records that it is refreshing. A loser whose
+  // 401 arrives while another tab's claim is on record (or was placed in
+  // the last ten seconds) waits for that tab's tokens; a tab that was the
+  // only one refreshing gives up at once, so a genuinely dead session is
+  // reported without a six-second pause.
+  const claim = `${Date.now()}-${Math.random()}`;
+  let otherTabRefreshing = false;
+  try {
+    const prior = localStorage.getItem(REFRESH_CLAIM_KEY);
+    const priorAt = prior ? parseInt(prior, 10) : NaN;
+    otherTabRefreshing =
+      Number.isFinite(priorAt) && Date.now() - priorAt < 10_000;
+    localStorage.setItem(REFRESH_CLAIM_KEY, claim);
+  } catch {
+    // storage unavailable: behave as a single tab
+  }
+  const releaseClaim = () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/token/refresh/`, {
+      if (localStorage.getItem(REFRESH_CLAIM_KEY) === claim) {
+        localStorage.removeItem(REFRESH_CLAIM_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const doRefresh = async (): Promise<RefreshResult> => {
+    try {
+      // The backend route is /api/token/refresh/ (config/urls.py).
+      const response = await fetch(`${API_BASE_URL}/token/refresh/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh: refreshToken }),
       });
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (data.access) {
-        window.localStorage.setItem("accessToken", data.access);
-        if (data.refresh) {
-          window.localStorage.setItem("refreshToken", data.refresh);
-        }
-        return data.access as string;
+
+      if (response.status >= 500 || response.status === 429) {
+        // The server, not the token, failed. Keep the session; the next
+        // interval tick or 401-driven call retries with the same token.
+        releaseClaim();
+        return undefined;
       }
+      if (!response.ok) {
+        throw new Error("Refresh token expired");
+      }
+
+      const data = await response.json().catch(() => ({}));
+      const newAccessToken: unknown = data.access;
+      if (typeof newAccessToken !== "string" || !newAccessToken) {
+        throw new Error("Refresh returned no access token");
+      }
+
+      localStorage.setItem("accessToken", newAccessToken);
+      // Token rotation: store the new refresh token too.
+      if (typeof data.refresh === "string" && data.refresh) {
+        localStorage.setItem("refreshToken", data.refresh);
+      }
+      releaseClaim();
+      announceSession(newAccessToken);
+      return newAccessToken;
+    } catch (err) {
+      if (err instanceof TypeError) {
+        // fetch() itself failed (offline, DNS, aborted): nothing is known
+        // about the token, so keep the session and retry later.
+        releaseClaim();
+        return undefined;
+      }
+      // Two tabs refreshing with the same token (both restored at once,
+      // both 50-minute timers firing together): the loser gets a 401 for a
+      // session that is alive in the other tab. If another tab has claimed
+      // a refresh, give it up to ~6 s to finish writing and adopt the tokens
+      // it stored; otherwise one immediate re-read covers a winner that
+      // already finished.
+      const adoptOtherTab = (): string | null => {
+        const storedRefresh = localStorage.getItem("refreshToken");
+        const storedAccess = localStorage.getItem("accessToken");
+        if (storedRefresh && storedRefresh !== refreshToken && storedAccess) {
+          return storedAccess;
+        }
+        return null;
+      };
+      let claimedByOther = otherTabRefreshing;
+      try {
+        claimedByOther ||= localStorage.getItem(REFRESH_CLAIM_KEY) !== claim;
+      } catch {
+        // ignore
+      }
+      const attempts = claimedByOther ? 12 : 1;
+      for (let i = 0; i < attempts; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 500));
+        const adopted = adoptOtherTab();
+        if (adopted) {
+          announceSession(adopted);
+          return adopted;
+        }
+      }
+      releaseClaim();
+      // The session is over. Clear it WITHOUT a redirect: this path fires
+      // from background refreshes, data fetches and page-mount checks, and
+      // yanking the user to the homepage would discard their deep link.
+      clearStoredSession();
       return null;
-    } catch {
-      return null;
-    } finally {
-      refreshInFlight = null;
     }
-  })();
+  };
+
+  refreshInFlight = doRefresh().finally(() => {
+    refreshInFlight = null;
+  });
   return refreshInFlight;
 }
 
@@ -111,60 +241,84 @@ function toQuery(params?: Record<string, unknown>): string {
   return search.toString();
 }
 
+/** `fetch` options plus `anonymous`: send no Authorization header at all
+ *  (public endpoints that must not see a stale token). */
+export interface ApiFetchOptions extends RequestInit {
+  anonymous?: boolean;
+}
+
+const RETRIABLE_ANONYMOUSLY = new Set(["GET", "HEAD"]);
+
+function readStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem("accessToken");
+  } catch {
+    return null;
+  }
+}
+
 // Generic fetch wrapper with error handling
 export async function apiFetch<T>(
   endpoint: string,
-  options?: RequestInit,
+  options?: ApiFetchOptions,
 ): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
+  const { anonymous, ...init } = options ?? {};
 
-  // Attach the stored session token unless the caller passed its own
-  // Authorization header. Tier-gated endpoints return a truncated teaser to
-  // anonymous callers, so a signed-in user has to be identifiable here —
-  // otherwise a paying subscriber gets the free preview.
-  const explicitHeaders = (options?.headers ?? {}) as Record<string, string>;
-  const hasExplicitAuth = Object.keys(explicitHeaders).some(
-    (k) => k.toLowerCase() === "authorization",
-  );
-
-  let authHeader: Record<string, string> = {};
-  if (!hasExplicitAuth && typeof window !== "undefined") {
-    const storedToken = window.localStorage.getItem("accessToken");
-    if (storedToken) {
-      authHeader = { Authorization: `Bearer ${storedToken}` };
+  // The caller's headers, minus any Authorization: auth is decided below so
+  // the retry after a refresh can replace it.
+  const callerHeaders: Record<string, string> = {};
+  let explicitToken: string | null = null;
+  new Headers(init.headers ?? {}).forEach((value, key) => {
+    if (key.toLowerCase() === "authorization") {
+      const m = /^Bearer\s+(.+)$/i.exec(value.trim());
+      if (m) explicitToken = m[1];
+      return;
     }
-  }
+    callerHeaders[key] = value;
+  });
 
-  const send = (auth: Record<string, string>) =>
+  // Attach the stored session token unless the caller passed its own or
+  // asked for an anonymous call. Tier-gated endpoints return a truncated
+  // teaser to anonymous callers, so a signed-in user has to be identifiable
+  // here — otherwise a paying subscriber gets the free preview.
+  const token: string | null = anonymous
+    ? null
+    : (explicitToken ?? readStoredToken());
+
+  const send = (auth: string | null) =>
     fetch(url, {
-      ...options,
+      ...init,
       cache: "no-store", // Disable Next.js cache
       headers: {
         "Content-Type": "application/json",
         "Cache-Control": "no-cache, no-store, must-revalidate",
         Pragma: "no-cache",
         Expires: "0",
-        ...auth,
-        ...options?.headers,
+        ...callerHeaders,
+        ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
       },
     });
 
-  let response = await send(authHeader);
+  let response = await send(token);
 
-  // DRF authenticates before it checks permissions, so a stale token in
-  // localStorage 401s even on endpoints that allow anonymous access. When the
-  // token was one we attached automatically, FIRST try to refresh it and
-  // retry authenticated — the old code went straight to an anonymous retry,
-  // so a paying subscriber whose hourly token had merely expired was served
-  // the free-tier teaser as if it were their data. Anonymous retry remains
-  // the last resort so public pages keep working.
-  if (response.status === 401 && Object.keys(authHeader).length > 0) {
-    const newToken = await tryRefreshAccessToken();
+  // DRF authenticates before it checks permissions, so a stale token 401s
+  // even on endpoints that allow anonymous access. FIRST refresh and retry
+  // authenticated — whether the token came from storage or the caller (the
+  // ~60 call sites that pass `accessToken` explicitly hold the same token
+  // and used to skip this path, so a page open past the hour went dark).
+  // The anonymous retry is the last resort for public reads only: a POST
+  // or DELETE re-sent without credentials would either fail again or act
+  // as a different (anonymous) principal.
+  if (response.status === 401 && token) {
+    const newToken = await refreshAccessToken();
     if (newToken) {
-      response = await send({ Authorization: `Bearer ${newToken}` });
+      response = await send(newToken);
     }
-    if (response.status === 401) {
-      response = await send({});
+    const method = (init.method ?? "GET").toUpperCase();
+    if (response.status === 401 && RETRIABLE_ANONYMOUSLY.has(method)) {
+      response = await send(null);
     }
   }
 
@@ -426,6 +580,7 @@ async function streamChat(
   request: ChatRequest,
   accessToken: string,
   callbacks: ChatStreamCallbacks,
+  signal?: AbortSignal,
 ): Promise<ChatStreamResult> {
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     method: "POST",
@@ -435,6 +590,7 @@ async function streamChat(
       Authorization: `Bearer ${accessToken}`,
     },
     body: JSON.stringify(request),
+    signal,
   });
 
   if (!response.ok || !response.body) {
@@ -451,47 +607,55 @@ async function streamChat(
   let buffer = "";
   let doneEvent: ChatStreamResult = {};
 
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  // Leaving the stream without reading it to the end (an error event, an
+  // abort, a thrown callback) would keep the connection open until the
+  // server finished generating; cancel() tells it to stop.
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    // SSE frames are separated by a blank line; the tail may be partial.
-    // The spec allows CRLF framing (and an intermediary may reframe), so
-    // split on either. Multiple data: lines per frame concatenate.
-    const frames = buffer.split(/\r?\n\r?\n/);
-    buffer = frames.pop() ?? "";
+      // SSE frames are separated by a blank line; the tail may be partial.
+      // The spec allows CRLF framing (and an intermediary may reframe), so
+      // split on either. Multiple data: lines per frame concatenate.
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? "";
 
-    for (const frame of frames) {
-      const data = frame
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).replace(/^ /, ""))
-        .join("\n");
-      if (!data) continue;
-      let event: ChatStreamEvent;
-      try {
-        event = JSON.parse(data);
-      } catch {
-        continue;
-      }
-      if (event.type === "text" && typeof event.text === "string") {
-        callbacks.onText?.(event.text);
-      } else if (event.type === "status" && typeof event.text === "string") {
-        callbacks.onStatus?.(event.text);
-      } else if (event.type === "sources" && Array.isArray(event.items)) {
-        callbacks.onSources?.(event.items, String(event.tool || ""));
-      } else if (event.type === "error") {
-        // The server relays the upstream HTTP status as `code` (429 provider
-        // rate limit, 529 overloaded, 500 otherwise).
-        throw new ApiError(
-          event.error || "Streaming failed",
-          typeof event.code === "number" ? event.code : 500,
-        );
-      } else if (event.type === "done") {
-        doneEvent = event;
+      for (const frame of frames) {
+        const data = frame
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).replace(/^ /, ""))
+          .join("\n");
+        if (!data) continue;
+        let event: ChatStreamEvent;
+        try {
+          event = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        if (event.type === "text" && typeof event.text === "string") {
+          callbacks.onText?.(event.text);
+        } else if (event.type === "status" && typeof event.text === "string") {
+          callbacks.onStatus?.(event.text);
+        } else if (event.type === "sources" && Array.isArray(event.items)) {
+          callbacks.onSources?.(event.items, String(event.tool || ""));
+        } else if (event.type === "error") {
+          // The server relays the upstream HTTP status as `code` (429 provider
+          // rate limit, 529 overloaded, 500 otherwise).
+          throw new ApiError(
+            event.error || "Streaming failed",
+            typeof event.code === "number" ? event.code : 500,
+          );
+        } else if (event.type === "done") {
+          doneEvent = event;
+        }
       }
     }
+  } catch (error) {
+    reader.cancel().catch(() => {});
+    throw error;
   }
 
   return doneEvent;
@@ -499,42 +663,52 @@ async function streamChat(
 
 // Claude Chat API - calls Django backend directly (nginx proxies /api/ to backend)
 export const claudeAPI = {
-  chat: (request: ChatRequest, accessToken?: string): Promise<ChatResponse> =>
+  chat: (
+    request: ChatRequest,
+    accessToken?: string,
+    signal?: AbortSignal,
+  ): Promise<ChatResponse> =>
     apiFetch<ChatResponse>("/claude/chat/", {
       method: "POST",
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
       body: JSON.stringify(request),
+      signal,
     }),
 
   chatStream: (
     request: ChatRequest,
     accessToken: string,
     callbacks: ChatStreamCallbacks,
+    signal?: AbortSignal,
   ): Promise<ChatStreamResult> =>
-    streamChat("/claude/chat/stream/", request, accessToken, callbacks),
+    streamChat("/claude/chat/stream/", request, accessToken, callbacks, signal),
 
   companyChatStream: (
     companyId: number,
     request: ChatRequest,
     accessToken: string,
     callbacks: ChatStreamCallbacks,
+    signal?: AbortSignal,
   ): Promise<ChatStreamResult> =>
     streamChat(
       `/companies/${companyId}/chat/stream/`,
       request,
       accessToken,
       callbacks,
+      signal,
     ),
 
   companyChat: (
     companyId: number,
     request: ChatRequest,
     accessToken?: string,
+    signal?: AbortSignal,
   ) =>
     apiFetch<ChatResponse>(`/companies/${companyId}/chat/`, {
       method: "POST",
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
       body: JSON.stringify(request),
+      signal,
     }),
 
   getTools: () =>
@@ -675,7 +849,7 @@ export const metalsAPI = {
   getPrices: () => apiFetch<MetalPricesResponse>("/metals/prices/"),
 
   getHistorical: (symbol: string, days?: number) => {
-    const query = days ? `?days=${days}` : "";
+    const query = days ? `?days=${encodeURIComponent(String(days))}` : "";
     return apiFetch<MetalHistoricalResponse>(
       `/metals/historical/${symbol}/${query}`,
     );
@@ -1190,7 +1364,7 @@ export const storeAPI = {
 
     getByCategory: (categorySlug: string) =>
       apiFetch<{ results: StoreProductList[] }>(
-        `/store/products/?category=${categorySlug}`,
+        `/store/products/?category=${encodeURIComponent(categorySlug)}`,
       ),
 
     // Detail routes are keyed by SLUG (StoreProductViewSet.lookup_field):
@@ -1310,7 +1484,7 @@ export const storeAPI = {
   // Shipping
   shipping: {
     getRates: (country?: string) => {
-      const query = country ? `?country=${country}` : "";
+      const query = country ? `?country=${encodeURIComponent(country)}` : "";
       return apiFetch<StoreShippingRate[]>(`/store/shipping-rates/${query}`);
     },
 

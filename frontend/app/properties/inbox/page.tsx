@@ -229,8 +229,14 @@ export default function InboxPage() {
     scrollToBottom();
   }, [conversationMessages]);
 
+  // Monotonic request counter: clicking two inquiries in quick succession
+  // must not let the slower first response replace the second's thread, or
+  // mark the first thread's messages read while another one is on screen.
+  const conversationSeq = useRef(0);
+
   // Fetch conversation messages for selected inquiry
   const fetchConversation = async (inquiry: Inquiry) => {
+    const seq = ++conversationSeq.current;
     setLoadingMessages(true);
     try {
       const response = await fetch(
@@ -244,10 +250,12 @@ export default function InboxPage() {
 
       if (response.ok) {
         const data = await response.json();
+        if (seq !== conversationSeq.current) return; // another inquiry was selected
         setSelectedInquiry(data);
         setConversationMessages(data.messages || []);
 
-        // Mark unread messages as read via WebSocket
+        // Mark unread messages as read via WebSocket -- only for the inquiry
+        // that is now on screen.
         const unreadMessageIds = (data.messages || [])
           .filter(
             (msg: InquiryMessage) => !msg.is_read && msg.sender !== user?.id,
@@ -263,7 +271,7 @@ export default function InboxPage() {
     } catch (err) {
       console.error("Failed to fetch conversation:", err);
     } finally {
-      setLoadingMessages(false);
+      if (seq === conversationSeq.current) setLoadingMessages(false);
     }
   };
 

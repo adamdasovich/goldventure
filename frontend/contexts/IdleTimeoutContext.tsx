@@ -26,6 +26,28 @@ const IdleTimeoutContext = createContext<IdleTimeoutContextType | undefined>(
 const IDLE_TIMEOUT = 30 * 60 * 1000; // 30 minutes in ms
 const WARNING_BEFORE = 5 * 60 * 1000; // Show warning 5 minutes before logout
 const WARNING_TIME = IDLE_TIMEOUT - WARNING_BEFORE; // 25 minutes
+// Shared across tabs: the idle clock used to be per tab while the logout it
+// triggers clears the one localStorage session, so a tab left in the
+// background logged out the tab the user was typing in.
+const LAST_ACTIVITY_KEY = "jmi_last_activity";
+
+function readSharedActivity(): number {
+  try {
+    const raw = localStorage.getItem(LAST_ACTIVITY_KEY);
+    const at = raw ? parseInt(raw, 10) : NaN;
+    return Number.isFinite(at) ? at : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSharedActivity(at: number) {
+  try {
+    localStorage.setItem(LAST_ACTIVITY_KEY, String(at));
+  } catch {
+    // storage unavailable: this tab keeps its own clock
+  }
+}
 
 interface IdleTimeoutProviderProps {
   children: ReactNode;
@@ -46,7 +68,20 @@ export function IdleTimeoutProvider({ children }: IdleTimeoutProviderProps) {
   const markActivity = useCallback(() => {
     const now = Date.now();
     lastActivityRef.current = now;
+    writeSharedActivity(now);
     setLastActivity(now);
+  }, []);
+
+  // Another tab's activity arrives through the storage event; the check
+  // below also re-reads the key, so a missed event only delays this by a tick.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== LAST_ACTIVITY_KEY) return;
+      const at = readSharedActivity();
+      if (at > lastActivityRef.current) lastActivityRef.current = at;
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   // Reset the timer on user activity
@@ -128,6 +163,9 @@ export function IdleTimeoutProvider({ children }: IdleTimeoutProviderProps) {
 
     const checkIdle = () => {
       const now = Date.now();
+      // Any active tab keeps every tab alive.
+      const shared = readSharedActivity();
+      if (shared > lastActivityRef.current) lastActivityRef.current = shared;
       const timeSinceActivity = now - lastActivityRef.current;
 
       if (timeSinceActivity >= IDLE_TIMEOUT) {

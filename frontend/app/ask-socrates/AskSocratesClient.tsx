@@ -23,9 +23,11 @@ import SocratesMascot from "@/components/socrates/SocratesMascot";
  * the conversation, the Evidence panel. Below lg the rail is a drawer and
  * the sources sit under each answer.
  *
- * Query parameters: ?q= sends a question on arrival (the public answer
- * page's "ask your own" and the homepage hero); ?company=<id> scopes the
- * dialogue; ?dialogue=<id> opens a saved one (the modal's "Full page").
+ * Query parameters: ?q= prefills and focuses the composer (the public answer
+ * page's "ask your own" and the homepage hero) -- it never sends, so a link
+ * from elsewhere cannot spend a visitor's quota or a Claude call on arrival;
+ * ?company=<id> scopes the dialogue; ?dialogue=<id> opens a saved one (the
+ * modal's "Full page").
  */
 export default function AskSocratesClient() {
   const router = useRouter();
@@ -45,10 +47,9 @@ export default function AskSocratesClient() {
   const [rowsLoaded, setRowsLoaded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  /* A ?q= question waits until the scope from ?company= has settled. */
-  const [pendingQ, setPendingQ] = useState<string | null>(null);
 
   const {
+    setInput,
     dialogueId,
     dialogueMeta,
     setDialogueMeta,
@@ -61,7 +62,6 @@ export default function AskSocratesClient() {
     isLoading,
     allSources,
     lastAssistant,
-    send,
     reset,
     loadDialogue,
     deleteDialogue,
@@ -95,22 +95,16 @@ export default function AskSocratesClient() {
           /* unknown company: unscoped */
         }
       }
-      if (q) setPendingQ(q);
+      if (q) {
+        // Prefill only: the visitor reads the question and presses send.
+        setInput(q);
+        composerRef.current?.focus();
+      }
       if (q || company || dialogue) router.replace(ASK_SOCRATES_PATH);
     })();
     // The ref guards this to one run; params are read, not depended on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading]);
-
-  // `send` is rebuilt whenever the scope changes, so by the time this runs
-  // for a ?company=&q= arrival the question goes out scoped.
-  useEffect(() => {
-    if (!pendingQ || isLoading) return;
-    const q = pendingQ;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot queue: the arrival question is consumed here once the scope has settled
-    setPendingQ(null);
-    send(q);
-  }, [pendingQ, isLoading, send]);
 
   // "/" focuses the composer when nothing else has focus.
   useEffect(() => {

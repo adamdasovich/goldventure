@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { apiFetch } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import {
   TrendingUp,
@@ -74,27 +75,16 @@ export default function InvestmentTracking() {
 
   const fetchTransactions = async () => {
     try {
-      const token = localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/investments/transactions/`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        // Paginated endpoint ({count, results}) — the bare-array parse left
-        // this page permanently empty
-        const txnsArray = Array.isArray(data) ? data : data.results || [];
-        setTransactions(txnsArray);
-        calculatePortfolioSummary(txnsArray);
-      } else {
-        setTransactions([]);
-        calculatePortfolioSummary([]);
-      }
+      // apiFetch attaches the stored session token itself (and refreshes an
+      // expired one); an anonymous visitor sends no Authorization header.
+      const data = await apiFetch<
+        InvestmentTransaction[] | { results?: InvestmentTransaction[] }
+      >("/investments/transactions/");
+      // Paginated endpoint ({count, results}) — the bare-array parse left
+      // this page permanently empty
+      const txnsArray = Array.isArray(data) ? data : data.results || [];
+      setTransactions(txnsArray);
+      calculatePortfolioSummary(txnsArray);
     } catch (error) {
       console.error("Error fetching transactions:", error);
       setTransactions([]);

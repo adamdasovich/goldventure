@@ -1,10 +1,10 @@
-'use client';
+"use client";
 
-import React from 'react';
-import Image from 'next/image';
-import Link from 'next/link';
-import { useCart } from '@/contexts/CartContext';
-import { Button } from '@/components/ui/Button';
+import React, { useEffect } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { useCart } from "@/contexts/CartContext";
+import { Button } from "@/components/ui/Button";
 
 export default function CartPage() {
   const {
@@ -16,17 +16,37 @@ export default function CartPage() {
     updateQuantity,
     removeItem,
     clearCart,
+    ensureCart,
   } = useCart();
+
+  // The cart loads lazily (2026-10-24) so anonymous page views stop minting
+  // sessions and cart rows; this page needs it whether or not the store
+  // header's button has already asked for it.
+  useEffect(() => {
+    ensureCart();
+  }, [ensureCart]);
 
   if (items.length === 0) {
     return (
       <div className="max-w-4xl mx-auto text-center py-16">
         <div className="mb-4 flex justify-center">
-          <svg className="w-16 h-16 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
+          <svg
+            className="w-16 h-16 text-slate-500"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.5}
+              d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"
+            />
           </svg>
         </div>
-        <h1 className="text-3xl font-bold text-slate-100 mb-4">Your Cart is Empty</h1>
+        <h1 className="text-3xl font-bold text-slate-100 mb-4">
+          Your Cart is Empty
+        </h1>
         <p className="text-slate-400 mb-8">
           Looks like you haven&apos;t added anything to your cart yet.
         </p>
@@ -55,10 +75,7 @@ export default function CartPage() {
         {/* Cart Items */}
         <div className="lg:col-span-2 space-y-4">
           {items.map((item) => (
-            <div
-              key={item.id}
-              className="glass rounded-xl p-4 flex gap-4"
-            >
+            <div key={item.id} className="glass rounded-xl p-4 flex gap-4">
               {/* Product Image */}
               <Link
                 href={`/store/product/${item.product.slug}`}
@@ -74,8 +91,18 @@ export default function CartPage() {
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-slate-600">
-                    <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    <svg
+                      className="w-10 h-10"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={1.5}
+                        d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
+                      />
                     </svg>
                   </div>
                 )}
@@ -91,7 +118,9 @@ export default function CartPage() {
                 </Link>
 
                 {item.variant && (
-                  <p className="text-sm text-slate-400 mt-1">{item.variant.name}</p>
+                  <p className="text-sm text-slate-400 mt-1">
+                    {item.variant.name}
+                  </p>
                 )}
 
                 <p className="text-sm text-slate-500 mt-1">
@@ -106,8 +135,18 @@ export default function CartPage() {
                       disabled={isLoading}
                       className="px-3 py-1.5 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-50"
                     >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M20 12H4"
+                        />
                       </svg>
                     </button>
                     <span className="px-3 text-slate-200 font-medium min-w-[2.5rem] text-center">
@@ -118,8 +157,18 @@ export default function CartPage() {
                       disabled={isLoading}
                       className="px-3 py-1.5 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-50"
                     >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M12 4v16m8-8H4"
+                        />
                       </svg>
                     </button>
                   </div>
@@ -147,12 +196,18 @@ export default function CartPage() {
         {/* Order Summary */}
         <div className="lg:col-span-1">
           <div className="glass rounded-xl p-6 sticky top-4">
-            <h2 className="text-xl font-semibold text-slate-100 mb-4">Order Summary</h2>
+            <h2 className="text-xl font-semibold text-slate-100 mb-4">
+              Order Summary
+            </h2>
 
             <div className="space-y-3 mb-6">
               <div className="flex justify-between">
-                <span className="text-slate-400">Subtotal ({items.length} items)</span>
-                <span className="text-slate-200">${subtotalDollars.toFixed(2)}</span>
+                <span className="text-slate-400">
+                  Subtotal ({items.length} items)
+                </span>
+                <span className="text-slate-200">
+                  ${subtotalDollars.toFixed(2)}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Shipping</span>
@@ -167,7 +222,9 @@ export default function CartPage() {
             <div className="border-t border-slate-700 pt-4 mb-6">
               <div className="flex justify-between text-lg font-bold">
                 <span className="text-slate-100">Estimated Total</span>
-                <span className="text-gold-400">${subtotalDollars.toFixed(2)}</span>
+                <span className="text-gold-400">
+                  ${subtotalDollars.toFixed(2)}
+                </span>
               </div>
             </div>
 
@@ -188,16 +245,36 @@ export default function CartPage() {
             <div className="mt-6 pt-4 border-t border-slate-700 text-xs text-slate-500 space-y-1">
               {hasPhysicalItems && (
                 <p className="flex items-center gap-1.5">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                  <svg
+                    className="w-4 h-4"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"
+                    />
                   </svg>
                   Includes physical items (shipping required)
                 </p>
               )}
               {hasDigitalItems && (
                 <p className="flex items-center gap-1.5">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                  <svg
+                    className="w-4 h-4"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                    />
                   </svg>
                   Includes digital downloads
                 </p>

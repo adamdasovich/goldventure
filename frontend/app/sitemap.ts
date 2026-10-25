@@ -617,13 +617,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // 377-1,380 words of definitions apiece. Filtered by the same
   // MIN_INDEXABLE_TERMS bar the pages apply, for the reason noted above the
   // commodity facets.
-  const glossaryCategoryRoutes: MetadataRoute.Sitemap = (
-    await indexableGlossaryCategories()
-  ).map((category) => ({
-    url: `${baseUrl}/glossary/category/${category.slug}`,
-    changeFrequency: "monthly" as const,
-    priority: 0.6,
-  }));
+  //
+  // indexableGlossaryCategories throws when a category fetch fails (by
+  // design: a half-fetched category is not a smaller truth). Here that would
+  // 500 the whole sitemap on a cold cache, so the block is omitted on failure
+  // like the other API-backed blocks, and the next request tries again.
+  let glossaryCategoryRoutes: MetadataRoute.Sitemap = [];
+  try {
+    glossaryCategoryRoutes = (await indexableGlossaryCategories()).map(
+      (category) => ({
+        url: `${baseUrl}/glossary/category/${category.slug}`,
+        changeFrequency: "monthly" as const,
+        priority: 0.6,
+      }),
+    );
+  } catch (error) {
+    console.error("Failed to fetch glossary categories for sitemap:", error);
+  }
 
   // Individual glossary term pages.
   //

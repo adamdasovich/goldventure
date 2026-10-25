@@ -4,16 +4,21 @@ import { fetchJsonOr404 } from "@/lib/apiFetch";
 import type { ProspectorProfile } from "@/types/property";
 
 import ProspectorProfileClient from "./ProspectorProfileClient";
+import { jsonLd } from "@/lib/jsonLd";
 
 const API_URL =
   process.env.API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
+// The route segment is the profile's numeric id (lookup_field = 'id').
+const ID_RE = /^\d{1,12}$/;
+
 // null only on an API 404; a dropped connection throws (lib/apiFetch.ts).
 async function getProspector(id: string) {
+  if (!ID_RE.test(id)) return null;
   return fetchJsonOr404<ProspectorProfile>(
-    `${API_URL}/properties/prospectors/${id}/`,
+    `${API_URL}/properties/prospectors/${encodeURIComponent(id)}/`,
     { next: { revalidate: 1800 } },
   );
 }
@@ -107,11 +112,11 @@ export default async function ProspectorProfilePage({ params }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(personJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(personJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       <ProspectorProfileClient params={params} />
     </>

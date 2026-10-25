@@ -7,6 +7,7 @@ import {
   OPEN_FINANCINGS,
   CLOSED_FINANCINGS,
 } from "@/components/guides/RelatedResources";
+import { jsonLd } from "@/lib/jsonLd";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/private-placements-and-warrants";
@@ -159,11 +160,11 @@ export default function PrivatePlacementsWarrantsGuide() {
       <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }}
       />
 
       <div className="min-h-screen bg-slate-900">

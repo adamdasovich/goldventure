@@ -2,6 +2,7 @@ import { Metadata } from "next";
 import Link from "next/link";
 import { fetchPlatformStats } from "@/lib/platformStats";
 import SiteHeader from "@/components/SiteHeader";
+import { jsonLd } from "@/lib/jsonLd";
 
 export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
@@ -86,7 +87,7 @@ export default async function AboutPage() {
       {/* Structured Data */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(aboutPageSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(aboutPageSchema) }}
       />
 
       <div className="min-h-screen bg-gradient-to-b from-slate-900 via-slate-800 to-slate-900">

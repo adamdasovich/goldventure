@@ -17,6 +17,7 @@ import {
   type SocratesSource,
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import { isInternalHref } from "@/lib/internalHref";
 
 interface EvidencePanelProps {
   sources: SocratesSource[];
@@ -123,7 +124,7 @@ export default function EvidencePanel({
               }
               return (
                 <li key={`${s.url}-${i}`}>
-                  {s.url.startsWith("/") ? (
+                  {isInternalHref(s.url) ? (
                     <Link href={s.url} className={cls} onClick={onClick}>
                       {inner}
                     </Link>

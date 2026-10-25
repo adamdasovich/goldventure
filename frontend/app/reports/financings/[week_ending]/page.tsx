@@ -6,6 +6,7 @@ import { fetchJsonOr404 } from "@/lib/apiFetch";
 import SiteHeader from "@/components/SiteHeader";
 import { companyHref } from "@/lib/companyUrl";
 import WeekContext from "./WeekContext";
+import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -44,9 +45,13 @@ interface WeekDetail {
 // null only when the API says the week does not exist. A dropped connection
 // throws (lib/apiFetch.ts): three roundups were built as 404s on 2026-09-16
 // because a failed fetch here used to read as "no such week".
+// The segment is an ISO date; anything else is a 404 before the API is asked.
+const WEEK_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 async function fetchWeek(weekEnding: string): Promise<WeekDetail | null> {
+  if (!WEEK_RE.test(weekEnding)) return null;
   return fetchJsonOr404<WeekDetail>(
-    `${API_BASE_URL}/reports/financings/${weekEnding}/`,
+    `${API_BASE_URL}/reports/financings/${encodeURIComponent(weekEnding)}/`,
     { next: { revalidate: 3600 } },
   );
 }
@@ -187,11 +192,11 @@ export default async function FinancingRoundupPage({ params }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(articleJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       <SiteHeader active="/open-financings" />
       {/* The site body is slate-900; these pages are light documents, so

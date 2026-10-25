@@ -1,6 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import type { SocratesGlossaryRow } from "@/lib/api";
+import { isInternalHref } from "@/lib/internalHref";
 
 /**
  * Markdown for Socrates' answers, rendered without a dependency.
@@ -73,7 +74,7 @@ type InlineCtx = {
    before them (group 2) and the span itself (group 3); the prefix is
    written back as text. */
 const INLINE_RE =
-  /(\*\*[^*\n]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)|\*(?!\*)[^*\n]+\*|(^|[\s(\[])(_[^_\n]+_)(?=[\s).,;:!?\]]|$))/g;
+  /(\*\*[^*\n]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/(?!\/))[^)\s]+\)|\*(?!\*)[^*\n]+\*|(^|[\s(\[])(_[^_\n]+_)(?=[\s).,;:!?\]]|$))/g;
 
 function renderText(text: string, ctx: InlineCtx): React.ReactNode[] {
   if (!ctx.glossary || ctx.hits.n >= MAX_GLOSSARY_HITS) return [text];
@@ -158,7 +159,7 @@ function renderInline(text: string, ctx: InlineCtx): React.ReactNode[] {
       const close = tok.indexOf("](");
       const label = tok.slice(1, close);
       const href = tok.slice(close + 2, -1);
-      const internal = href.startsWith("/");
+      const internal = isInternalHref(href);
       parts.push(
         internal ? (
           <Link
@@ -241,7 +242,11 @@ function parseBlocks(src: string): Block[] {
       i++;
       continue;
     }
-    if (/^\s{0,3}(?:-\s*-\s*-[-\s]*|\*\s*\*\s*\*[*\s]*|_\s*_\s*_[_\s]*)$/.test(line)) {
+    if (
+      /^\s{0,3}(?:-\s*-\s*-[-\s]*|\*\s*\*\s*\*[*\s]*|_\s*_\s*_[_\s]*)$/.test(
+        line,
+      )
+    ) {
       blocks.push({ t: "hr" });
       i++;
       continue;

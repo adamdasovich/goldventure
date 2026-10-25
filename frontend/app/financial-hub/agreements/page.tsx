@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { apiFetch } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import {
   FileText,
@@ -50,20 +51,12 @@ export default function SubscriptionAgreements() {
 
   const checkQualification = async () => {
     try {
-      const token = localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/qualifications/status/`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
+      // apiFetch attaches the stored session token itself (and refreshes an
+      // expired one); an anonymous visitor sends no Authorization header.
+      const data = await apiFetch<{ status: string }>(
+        "/qualifications/status/",
       );
-
-      if (response.ok) {
-        const data = await response.json();
-        setQualified(data.status === "qualified");
-      }
+      setQualified(data.status === "qualified");
     } catch (error) {
       console.error("Error checking qualification:", error);
     }
@@ -71,24 +64,12 @@ export default function SubscriptionAgreements() {
 
   const fetchAgreements = async () => {
     try {
-      const token = localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/agreements/`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        // Paginated endpoint ({count, results}) — the bare-array parse left
-        // this page permanently empty
-        setAgreements(Array.isArray(data) ? data : data.results || []);
-      } else {
-        setAgreements([]);
-      }
+      const data = await apiFetch<
+        SubscriptionAgreement[] | { results?: SubscriptionAgreement[] }
+      >("/agreements/");
+      // Paginated endpoint ({count, results}) — the bare-array parse left
+      // this page permanently empty
+      setAgreements(Array.isArray(data) ? data : data.results || []);
     } catch (error) {
       console.error("Error fetching agreements:", error);
       setAgreements([]);

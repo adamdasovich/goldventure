@@ -1,3 +1,5 @@
+import type { FinancingRecord } from "@/lib/financing";
+
 // Company Types
 export interface Company {
   id: number;
@@ -7,9 +9,9 @@ export interface Company {
   exchange: string;
   description: string;
   website: string;
-  headquarters: string;
+  headquarters_city: string;
   headquarters_country: string;
-  ceo: string;
+  ceo_name: string;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -95,20 +97,12 @@ export interface EconomicStudy {
   updated_at: string;
 }
 
-// Financing Types
-export interface Financing {
-  id: number;
-  company: number;
-  company_name?: string;
-  financing_type:
-    "private_placement" | "public_offering" | "debt" | "royalty" | "other";
-  amount_raised: number;
-  currency: string;
-  price_per_share: number;
-  date_closed: string;
+// Financing Types — what FinancingSerializer (core/serializers/companies.py)
+// sends. The lifecycle types (structures, amendments) live in lib/financing.
+export type Financing = FinancingRecord & {
   created_at: string;
   updated_at: string;
-}
+};
 
 // Market Data Types
 export interface MarketData {

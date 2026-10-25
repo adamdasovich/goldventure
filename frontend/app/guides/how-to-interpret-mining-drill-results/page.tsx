@@ -7,6 +7,7 @@ import {
   OPEN_FINANCINGS,
   WEEKLY_REPORT,
 } from "@/components/guides/RelatedResources";
+import { jsonLd } from "@/lib/jsonLd";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-to-interpret-mining-drill-results";
@@ -231,15 +232,15 @@ export default function DrillResultsGuide() {
       <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(howToSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(howToSchema) }}
       />
 
       <div className="min-h-screen bg-slate-900">

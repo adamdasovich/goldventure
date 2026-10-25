@@ -10,11 +10,36 @@ import {
   MIN_INDEXABLE,
   fetchFacetCompanies,
   getFacet,
+  type FacetConfig,
 } from "@/lib/commodityFacets";
+import { fetchOr404 } from "@/lib/apiFetch";
 import SiteHeader from "@/components/SiteHeader";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
+import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
+const API_BASE_URL =
+  process.env.API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8000/api";
+
+/**
+ * fetchFacetCompanies returns [] both for a facet with no companies and for
+ * an API that did not answer, and this page would then cache the empty
+ * result for the ISR window as a noindexed "still building" page. Probe the
+ * facet's first page through fetchOr404 first: it retries and throws when
+ * the API is unavailable, so ISR keeps the previous render (or a build
+ * fails and deploy.sh keeps the previous one). Same URL and cache options
+ * as the facet fetch, so the probe's response is the one it then reads.
+ */
+async function loadFacetCompanies(facet: FacetConfig) {
+  const commodity = encodeURIComponent(facet.query.join(","));
+  await fetchOr404(
+    `${API_BASE_URL}/companies/?commodity=${commodity}&page=1&page_size=100`,
+    { next: { revalidate: 3600 } },
+  );
+  return fetchFacetCompanies(facet.query);
+}
 
 // Guides that expand on a facet. The critical-minerals link is inline in its
 // intro copy; these render as a sentence after the intro.
@@ -54,7 +79,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!facet) return { title: "Not Found" };
 
   const canonical = `${BASE}/companies/commodity/${facet.slug}`;
-  const companies = await fetchFacetCompanies(facet.query);
+  const companies = await loadFacetCompanies(facet);
   const count = companies.length;
   const title = `${facet.label} Mining Companies — ${count > 0 ? `${count} Junior ` : "Junior "}${facet.label} Stocks`;
   const description = `Browse ${count > 0 ? count : "junior"} ${facet.label.toLowerCase()} mining companies and exploration stocks. Projects, resource estimates, drill results, financings, and news across the junior ${facet.label.toLowerCase()} sector.`;
@@ -86,7 +111,7 @@ export default async function CommodityFacetPage({ params }: Props) {
   const facet = getFacet(commodity);
   if (!facet) notFound();
 
-  const companies = await fetchFacetCompanies(facet.query);
+  const companies = await loadFacetCompanies(facet);
   const canonical = `${BASE}/companies/commodity/${facet.slug}`;
 
   // Other facets to cross-link (internal linking spreads authority).
@@ -131,11 +156,11 @@ export default async function CommodityFacetPage({ params }: Props) {
       <SiteHeader active="/companies" />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(collectionJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
 
       <div className="min-h-screen bg-slate-900">

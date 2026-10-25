@@ -123,9 +123,10 @@ export function useEditorChat({
 
     closingRef.current = false;
     const base = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
-    const ws = new WebSocket(
-      `${base}/ws/ask-editor/?token=${encodeURIComponent(token)}`,
-    );
+    // The token rides in the Sec-WebSocket-Protocol header ("jwt" + token),
+    // not the URL, so it is not written to access logs or referrers. The
+    // server accepts the "jwt" subprotocol and echoes it.
+    const ws = new WebSocket(`${base}/ws/ask-editor/`, ["jwt", token]);
 
     ws.onopen = () => {
       setIsConnected(true);

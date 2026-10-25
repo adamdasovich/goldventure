@@ -9,6 +9,7 @@ import {
   QUESTION_MAP,
   toolBySlug,
 } from "./tools";
+import { jsonLd } from "@/lib/jsonLd";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -138,11 +139,11 @@ export default async function InvestorToolsPage() {
     <div className="min-h-screen bg-slate-900">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
 
       {/* Nav */}

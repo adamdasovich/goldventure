@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useAuth } from "@/contexts/AuthContext";
 import { storeAPI } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
+import { useDialog } from "@/components/ui/Modal";
 import type { StoreProductDetail, StoreProductList } from "@/types/api";
 
 interface ShareToChatProps {
@@ -22,6 +23,7 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
   const [isSharing, setIsSharing] = useState(false);
   const [shareSuccess, setShareSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { panelRef, onKeyDown } = useDialog({ onClose });
 
   const handleShare = async () => {
     if (!isAuthenticated || !accessToken) {
@@ -65,15 +67,26 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
       : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      onKeyDown={onKeyDown}
+    >
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/70" onClick={onClose} />
 
       {/* Modal */}
-      <div className="relative glass rounded-xl max-w-md w-full p-6 animate-slide-in-up max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Share to Chat"
+        tabIndex={-1}
+        className="relative glass rounded-xl max-w-md w-full p-6 animate-slide-in-up max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain outline-none"
+      >
         {/* Close Button */}
         <button
           onClick={onClose}
+          aria-label="Close"
           className="absolute top-4 right-4 text-slate-400 hover:text-slate-200 transition-colors"
         >
           <svg
@@ -129,6 +142,8 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
                     fill
                     className="object-cover"
                     sizes="64px"
+                    // Product images are free URLFields; their hosts are not in remotePatterns.
+                    unoptimized
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-slate-500">
@@ -148,9 +163,9 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
 
             {/* Destination Type */}
             <div className="mb-4">
-              <label className="block text-sm font-medium text-slate-300 mb-2">
+              <p className="block text-sm font-medium text-slate-300 mb-2">
                 Share to
-              </label>
+              </p>
               <div className="grid grid-cols-3 gap-2">
                 {[
                   { id: "forum", label: "Forum", icon: "💬" },
@@ -177,13 +192,17 @@ export function ShareToChat({ product, onClose }: ShareToChatProps) {
 
             {/* Destination Input */}
             <div className="mb-6">
-              <label className="block text-sm font-medium text-slate-300 mb-2">
+              <label
+                htmlFor="share-destination-id"
+                className="block text-sm font-medium text-slate-300 mb-2"
+              >
                 {selectedDestination === "forum" && "Forum Thread ID or URL"}
                 {selectedDestination === "inquiry" && "Inquiry Reference"}
                 {selectedDestination === "direct_message" &&
                   "Username or User ID"}
               </label>
               <input
+                id="share-destination-id"
                 type="text"
                 value={destinationId}
                 onChange={(e) => setDestinationId(e.target.value)}

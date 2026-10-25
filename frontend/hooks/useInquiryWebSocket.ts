@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from "react";
 
 export interface InquiryMessage {
   id: number;
@@ -23,12 +23,19 @@ interface WebSocketMessage {
   message_ids?: number[];
 }
 
+/** Reconnect backoff, capped (same as useEditorChat). */
+const RECONNECT_DELAYS = [2000, 4000, 8000, 15000, 30000];
+
 interface UseInquiryWebSocketOptions {
   token: string;
   onNewMessage?: (message: InquiryMessage) => void;
   onMessageSent?: (message: InquiryMessage) => void;
   onMessagesRead?: (inquiryId: number, messageIds: number[]) => void;
-  onTypingIndicator?: (inquiryId: number, userId: number, isTyping: boolean) => void;
+  onTypingIndicator?: (
+    inquiryId: number,
+    userId: number,
+    isTyping: boolean,
+  ) => void;
   onError?: (error: string) => void;
 }
 
@@ -44,6 +51,10 @@ export function useInquiryWebSocket({
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const heartbeatIntervalRef = useRef<NodeJS.Timeout | undefined>(undefined);
+  const attemptRef = useRef(0);
+  // Set by disconnect(): a socket closed while CONNECTING reports 1006, so
+  // the close code alone cannot tell an unmount from a dropped connection.
+  const closingRef = useRef(false);
 
   // Store callbacks in refs to prevent reconnection on callback changes
   const onNewMessageRef = useRef(onNewMessage);
@@ -82,17 +93,23 @@ export function useInquiryWebSocket({
     if (!token) return;
 
     // Don't reconnect if already connected or connecting
-    if (wsRef.current?.readyState === WebSocket.OPEN ||
-        wsRef.current?.readyState === WebSocket.CONNECTING) {
+    if (
+      wsRef.current?.readyState === WebSocket.OPEN ||
+      wsRef.current?.readyState === WebSocket.CONNECTING
+    ) {
       return;
     }
 
-    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000'}/ws/inbox/?token=${token}`;
-    const ws = new WebSocket(wsUrl);
+    closingRef.current = false;
+    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000"}/ws/inbox/`;
+    // Token in the Sec-WebSocket-Protocol header ("jwt" + token), never the
+    // URL; the server accepts the "jwt" subprotocol and echoes it.
+    const ws = new WebSocket(wsUrl, ["jwt", token]);
 
     ws.onopen = () => {
-      console.log('Inbox WebSocket connected');
+      console.log("Inbox WebSocket connected");
       setIsConnected(true);
+      attemptRef.current = 0;
 
       // Start heartbeat to maintain connection
       if (heartbeatIntervalRef.current) {
@@ -100,7 +117,7 @@ export function useInquiryWebSocket({
       }
       heartbeatIntervalRef.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'presence.update' }));
+          ws.send(JSON.stringify({ type: "presence.update" }));
         }
       }, 30000); // Every 30 seconds
     };
@@ -110,44 +127,57 @@ export function useInquiryWebSocket({
         const data: WebSocketMessage = JSON.parse(event.data);
 
         switch (data.type) {
-          case 'connection.established':
-            console.log('Inbox WebSocket connection established');
+          case "connection.established":
+            console.log("Inbox WebSocket connection established");
             break;
 
-          case 'message.new':
+          case "message.new":
             if (data.message && onNewMessageRef.current) {
               onNewMessageRef.current(data.message);
             }
             break;
 
-          case 'message.sent':
+          case "message.sent":
             if (data.message && onMessageSentRef.current) {
               onMessageSentRef.current(data.message);
             }
             break;
 
-          case 'messages.read':
-            if (data.inquiry_id && data.message_ids && onMessagesReadRef.current) {
+          case "messages.read":
+            if (
+              data.inquiry_id &&
+              data.message_ids &&
+              onMessagesReadRef.current
+            ) {
               onMessagesReadRef.current(data.inquiry_id, data.message_ids);
             }
             break;
 
-          case 'typing.indicator':
-            if (data.inquiry_id !== undefined && data.user_id !== undefined && data.is_typing !== undefined && onTypingIndicatorRef.current) {
-              onTypingIndicatorRef.current(data.inquiry_id, data.user_id, data.is_typing);
+          case "typing.indicator":
+            if (
+              data.inquiry_id !== undefined &&
+              data.user_id !== undefined &&
+              data.is_typing !== undefined &&
+              onTypingIndicatorRef.current
+            ) {
+              onTypingIndicatorRef.current(
+                data.inquiry_id,
+                data.user_id,
+                data.is_typing,
+              );
             }
             break;
 
-          case 'error':
-            console.error('Inbox WebSocket error:', data.error);
-            onErrorRef.current?.(data.error || 'An error occurred');
+          case "error":
+            console.error("Inbox WebSocket error:", data.error);
+            onErrorRef.current?.(data.error || "An error occurred");
             break;
 
           default:
-            console.log('Unknown message type:', data.type);
+            console.log("Unknown message type:", data.type);
         }
       } catch (err) {
-        console.error('Failed to parse WebSocket message:', err);
+        console.error("Failed to parse WebSocket message:", err);
       }
     };
 
@@ -157,22 +187,26 @@ export function useInquiryWebSocket({
     };
 
     ws.onclose = (event) => {
-      console.log('Inbox WebSocket closed:', event.code, event.reason);
+      console.log("Inbox WebSocket closed:", event.code, event.reason);
       setIsConnected(false);
-      wsRef.current = null;
+      if (wsRef.current === ws) wsRef.current = null;
 
       // Clear heartbeat
       if (heartbeatIntervalRef.current) {
         clearInterval(heartbeatIntervalRef.current);
       }
 
-      // Attempt to reconnect after 3 seconds (if not a normal closure)
-      if (event.code !== 1000) {
-        reconnectTimeoutRef.current = setTimeout(() => {
-          console.log('Attempting to reconnect inbox WebSocket...');
-          connectRef.current();
-        }, 3000);
-      }
+      // Deliberate close (unmount, token change): no reconnect.
+      if (closingRef.current || event.code === 1000) return;
+      const delay =
+        RECONNECT_DELAYS[
+          Math.min(attemptRef.current, RECONNECT_DELAYS.length - 1)
+        ];
+      attemptRef.current += 1;
+      reconnectTimeoutRef.current = setTimeout(() => {
+        console.log("Attempting to reconnect inbox WebSocket...");
+        connectRef.current();
+      }, delay);
     };
 
     wsRef.current = ws;
@@ -183,6 +217,7 @@ export function useInquiryWebSocket({
   }, [connect]);
 
   const disconnect = useCallback(() => {
+    closingRef.current = true;
     if (heartbeatIntervalRef.current) {
       clearInterval(heartbeatIntervalRef.current);
     }
@@ -190,7 +225,7 @@ export function useInquiryWebSocket({
       clearTimeout(reconnectTimeoutRef.current);
     }
     if (wsRef.current) {
-      wsRef.current.close(1000, 'User disconnected');
+      wsRef.current.close(1000, "User disconnected");
       wsRef.current = null;
     }
     setIsConnected(false);
@@ -198,42 +233,45 @@ export function useInquiryWebSocket({
 
   const sendMessage = useCallback((inquiryId: number, content: string) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      onErrorRef.current?.('Not connected to server');
+      onErrorRef.current?.("Not connected to server");
       return false;
     }
 
     wsRef.current.send(
       JSON.stringify({
-        type: 'message.send',
+        type: "message.send",
         inquiry_id: inquiryId,
         content,
-      })
+      }),
     );
     return true;
   }, []);
 
-  const markMessagesRead = useCallback((inquiryId: number, messageIds?: number[]) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      return;
-    }
+  const markMessagesRead = useCallback(
+    (inquiryId: number, messageIds?: number[]) => {
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        return;
+      }
 
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'message.read',
-        inquiry_id: inquiryId,
-        message_ids: messageIds || [],
-      })
-    );
-  }, []);
+      wsRef.current.send(
+        JSON.stringify({
+          type: "message.read",
+          inquiry_id: inquiryId,
+          message_ids: messageIds || [],
+        }),
+      );
+    },
+    [],
+  );
 
   const startTyping = useCallback((inquiryId: number) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
 
     wsRef.current.send(
       JSON.stringify({
-        type: 'typing.start',
+        type: "typing.start",
         inquiry_id: inquiryId,
-      })
+      }),
     );
   }, []);
 
@@ -242,9 +280,9 @@ export function useInquiryWebSocket({
 
     wsRef.current.send(
       JSON.stringify({
-        type: 'typing.stop',
+        type: "typing.stop",
         inquiry_id: inquiryId,
-      })
+      }),
     );
   }, []);
 

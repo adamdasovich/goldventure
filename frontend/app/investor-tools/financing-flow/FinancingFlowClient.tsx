@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -150,7 +150,12 @@ export default function FinancingFlowClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const fetchData = useCallback(async () => {
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -158,14 +163,16 @@ export default function FinancingFlowClient() {
       if (commodityFilter) params.commodity = commodityFilter;
       if (typeFilter) params.type = typeFilter;
       const res = await toolsAPI.financingFlow(params);
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res as FlowData);
     } catch (e) {
+      if (seq !== fetchSeq.current) return;
       setError(
         (e as { message?: string } | undefined)?.message ||
           "Failed to load financing data.",
       );
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, [months, commodityFilter, typeFilter]);
 

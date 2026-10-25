@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import { jsonLd } from "@/lib/jsonLd";
 
 const CANONICAL = "https://juniorminingintelligence.com/reports/financings";
 const API_BASE_URL =
@@ -96,7 +97,7 @@ export default async function FinancingRoundupArchivePage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(collectionJsonLd) }}
       />
       <SiteHeader active="/open-financings" />
       {/* The site body is slate-900; these pages are light documents, so

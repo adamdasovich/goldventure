@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from "react";
 
 export interface EventUser {
   id: number;
@@ -19,7 +19,7 @@ export interface EventQuestion {
 
 export interface EventReaction {
   user: EventUser;
-  reaction_type: 'applause' | 'thumbs_up' | 'fire' | 'heart';
+  reaction_type: "applause" | "thumbs_up" | "fire" | "heart";
   timestamp: string;
 }
 
@@ -28,7 +28,7 @@ export interface EventData {
   title: string;
   description: string;
   status: string;
-  format: 'video' | 'text';
+  format: "video" | "text";
   video_url: string | null;
   scheduled_start: string;
   scheduled_end: string;
@@ -48,6 +48,9 @@ interface WebSocketMessage {
   };
 }
 
+/** Reconnect backoff, capped (same as useEditorChat). */
+const RECONNECT_DELAYS = [2000, 4000, 8000, 15000, 30000];
+
 interface UseEventWebSocketOptions {
   eventId: number;
   token: string;
@@ -55,7 +58,12 @@ interface UseEventWebSocketOptions {
   onError?: (error: string) => void;
 }
 
-export function useEventWebSocket({ eventId, token, enabled = true, onError }: UseEventWebSocketOptions) {
+export function useEventWebSocket({
+  eventId,
+  token,
+  enabled = true,
+  onError,
+}: UseEventWebSocketOptions) {
   const [isConnected, setIsConnected] = useState(false);
   const [event, setEvent] = useState<EventData | null>(null);
   const [questions, setQuestions] = useState<EventQuestion[]>([]);
@@ -65,6 +73,10 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const heartbeatIntervalRef = useRef<NodeJS.Timeout | undefined>(undefined);
+  const attemptRef = useRef(0);
+  // Set by the cleanup: a socket closed while CONNECTING reports 1006, so
+  // the close code alone cannot tell an unmount from a dropped connection.
+  const closingRef = useRef(false);
   const onErrorRef = useRef(onError);
 
   // Keep onError ref updated
@@ -81,17 +93,23 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
 
     const connect = () => {
       // Don't connect if already connected or connecting
-      if (wsRef.current?.readyState === WebSocket.OPEN ||
-          wsRef.current?.readyState === WebSocket.CONNECTING) {
+      if (
+        wsRef.current?.readyState === WebSocket.OPEN ||
+        wsRef.current?.readyState === WebSocket.CONNECTING
+      ) {
         return;
       }
 
-      const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000'}/ws/event/${eventId}/?token=${token}`;
-      const ws = new WebSocket(wsUrl);
+      closingRef.current = false;
+      const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000"}/ws/event/${eventId}/`;
+      // Token in the Sec-WebSocket-Protocol header ("jwt" + token), never
+      // the URL; the server accepts the "jwt" subprotocol and echoes it.
+      const ws = new WebSocket(wsUrl, ["jwt", token]);
 
       ws.onopen = () => {
-        console.log('Event WebSocket connected');
+        console.log("Event WebSocket connected");
         setIsConnected(true);
+        attemptRef.current = 0;
 
         // Start heartbeat
         if (heartbeatIntervalRef.current) {
@@ -99,7 +117,7 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
         }
         heartbeatIntervalRef.current = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'presence.update' }));
+            ws.send(JSON.stringify({ type: "presence.update" }));
           }
         }, 30000); // Every 30 seconds
       };
@@ -109,7 +127,7 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
           const data: WebSocketMessage = JSON.parse(messageEvent.data);
 
           switch (data.type) {
-            case 'initial.state':
+            case "initial.state":
               if (data.data) {
                 setEvent(data.data.event);
                 setQuestions(data.data.questions);
@@ -117,23 +135,25 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
               }
               break;
 
-            case 'question.new':
+            case "question.new":
               if (data.question) {
                 setQuestions((prev) => [data.question!, ...prev]);
               }
               break;
 
-            case 'question.upvoted':
+            case "question.upvoted":
               if (data.question) {
                 setQuestions((prev) =>
                   prev
-                    .map((q) => (q.id === data.question!.id ? data.question! : q))
-                    .sort((a, b) => b.upvotes - a.upvotes)
+                    .map((q) =>
+                      q.id === data.question!.id ? data.question! : q,
+                    )
+                    .sort((a, b) => b.upvotes - a.upvotes),
                 );
               }
               break;
 
-            case 'reaction.received':
+            case "reaction.received":
               if (data.reaction) {
                 setRecentReactions((prev) => {
                   const updated = [data.reaction!, ...prev];
@@ -144,13 +164,15 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
                 // Auto-remove reaction after 3 seconds
                 setTimeout(() => {
                   setRecentReactions((prev) =>
-                    prev.filter((r) => r.timestamp !== data.reaction!.timestamp)
+                    prev.filter(
+                      (r) => r.timestamp !== data.reaction!.timestamp,
+                    ),
                   );
                 }, 3000);
               }
               break;
 
-            case 'user.joined':
+            case "user.joined":
               if (data.user) {
                 setParticipants((prev) => {
                   if (prev.some((u) => u.id === data.user!.id)) {
@@ -161,31 +183,36 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
               }
               break;
 
-            case 'user.left':
+            case "user.left":
               if (data.user_id) {
-                setParticipants((prev) => prev.filter((user) => user.id !== data.user_id));
+                setParticipants((prev) =>
+                  prev.filter((user) => user.id !== data.user_id),
+                );
               }
               break;
 
-            case 'event.status_changed':
+            case "event.status_changed":
               setEvent((currentEvent) => {
                 if (currentEvent) {
-                  return { ...currentEvent, status: data.data?.event.status || currentEvent.status };
+                  return {
+                    ...currentEvent,
+                    status: data.data?.event.status || currentEvent.status,
+                  };
                 }
                 return currentEvent;
               });
               break;
 
-            case 'error':
-              console.error('WebSocket error:', data);
-              onErrorRef.current?.(data.error || 'An error occurred');
+            case "error":
+              console.error("WebSocket error:", data);
+              onErrorRef.current?.(data.error || "An error occurred");
               break;
 
             default:
-              console.log('Unknown message type:', data.type);
+              console.log("Unknown message type:", data.type);
           }
         } catch (err) {
-          console.error('Failed to parse WebSocket message:', err);
+          console.error("Failed to parse WebSocket message:", err);
         }
       };
 
@@ -195,21 +222,26 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
       };
 
       ws.onclose = (closeEvent) => {
-        console.log('WebSocket closed:', closeEvent.code, closeEvent.reason);
+        console.log("WebSocket closed:", closeEvent.code, closeEvent.reason);
         setIsConnected(false);
+        if (wsRef.current === ws) wsRef.current = null;
 
         // Clear heartbeat
         if (heartbeatIntervalRef.current) {
           clearInterval(heartbeatIntervalRef.current);
         }
 
-        // Attempt to reconnect after 3 seconds if not a normal closure
-        if (closeEvent.code !== 1000) {
-          reconnectTimeoutRef.current = setTimeout(() => {
-            console.log('Attempting to reconnect...');
-            connect();
-          }, 3000);
-        }
+        // Deliberate close (unmount, token change): no reconnect.
+        if (closingRef.current || closeEvent.code === 1000) return;
+        const delay =
+          RECONNECT_DELAYS[
+            Math.min(attemptRef.current, RECONNECT_DELAYS.length - 1)
+          ];
+        attemptRef.current += 1;
+        reconnectTimeoutRef.current = setTimeout(() => {
+          console.log("Attempting to reconnect...");
+          connect();
+        }, delay);
       };
 
       wsRef.current = ws;
@@ -220,6 +252,7 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
 
     // Cleanup function
     return () => {
+      closingRef.current = true;
       if (heartbeatIntervalRef.current) {
         clearInterval(heartbeatIntervalRef.current);
       }
@@ -227,61 +260,55 @@ export function useEventWebSocket({ eventId, token, enabled = true, onError }: U
         clearTimeout(reconnectTimeoutRef.current);
       }
       if (wsRef.current) {
-        wsRef.current.close(1000, 'Component unmounted');
+        wsRef.current.close(1000, "Component unmounted");
         wsRef.current = null;
       }
     };
   }, [eventId, token, enabled]);
 
-  const submitQuestion = useCallback(
-    (content: string) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        onErrorRef.current?.('Not connected to server');
-        return;
-      }
+  const submitQuestion = useCallback((content: string) => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      onErrorRef.current?.("Not connected to server");
+      return;
+    }
 
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'question.submit',
-          content,
-        })
-      );
-    },
-    []
-  );
+    wsRef.current.send(
+      JSON.stringify({
+        type: "question.submit",
+        content,
+      }),
+    );
+  }, []);
 
-  const upvoteQuestion = useCallback(
-    (questionId: number) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        onErrorRef.current?.('Not connected to server');
-        return;
-      }
+  const upvoteQuestion = useCallback((questionId: number) => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      onErrorRef.current?.("Not connected to server");
+      return;
+    }
 
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'question.upvote',
-          question_id: questionId,
-        })
-      );
-    },
-    []
-  );
+    wsRef.current.send(
+      JSON.stringify({
+        type: "question.upvote",
+        question_id: questionId,
+      }),
+    );
+  }, []);
 
   const sendReaction = useCallback(
-    (reactionType: 'applause' | 'thumbs_up' | 'fire' | 'heart') => {
+    (reactionType: "applause" | "thumbs_up" | "fire" | "heart") => {
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        onErrorRef.current?.('Not connected to server');
+        onErrorRef.current?.("Not connected to server");
         return;
       }
 
       wsRef.current.send(
         JSON.stringify({
-          type: 'reaction.send',
+          type: "reaction.send",
           reaction_type: reactionType,
-        })
+        }),
       );
     },
-    []
+    [],
   );
 
   return {

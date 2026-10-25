@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
+import { fetchJsonOr404 } from "@/lib/apiFetch";
 import SiteHeader from "@/components/SiteHeader";
 import SocratesMarkdown from "@/components/socrates/SocratesMarkdown";
 import EvidencePanel from "@/components/socrates/EvidencePanel";
 import { CITES_NOT_RECOMMENDS, receiptLine } from "@/lib/socrates";
 import type { SocratesSource } from "@/types/api";
+import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -44,17 +46,14 @@ interface PublicDialogue {
   turns: PublicTurn[];
 }
 
+// null only on an API 404 (an unknown or unpublished slug). Anything else
+// throws (lib/apiFetch.ts), so a dropped connection is never cached as a
+// 404 page for the ISR window.
 async function fetchDialogue(slug: string): Promise<PublicDialogue | null> {
-  try {
-    const res = await fetch(
-      `${API_BASE_URL}/socrates/public/${encodeURIComponent(slug)}/`,
-      { next: { revalidate: 600 } },
-    );
-    if (!res.ok) return null;
-    return (await res.json()) as PublicDialogue;
-  } catch {
-    return null;
-  }
+  return fetchJsonOr404<PublicDialogue>(
+    `${API_BASE_URL}/socrates/public/${encodeURIComponent(slug)}/`,
+    { next: { revalidate: 600 } },
+  );
 }
 
 export async function generateMetadata({
@@ -139,10 +138,9 @@ export default async function PublicAnswerPage({
         <script
           type="application/ld+json"
           /* The question is user-typed and the answer model-written: a
-             literal "</script>" in either would end the block. */
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(qaJsonLd).replace(/</g, "\\u003c"),
-          }}
+             literal "</script>" in either would end the block; jsonLd()
+             escapes it. */
+          dangerouslySetInnerHTML={{ __html: jsonLd(qaJsonLd) }}
         />
       )}
       <article className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 /**
@@ -51,25 +51,29 @@ export function useUrlState<T extends Record<string, string>>(
     setState(readFromUrl());
   }
 
-  const update = useCallback(
-    (patch: Partial<T>) => {
-      setState((prev) => {
-        const next = { ...prev, ...patch };
+  // The URL is written from an effect on the new value, not inside the state
+  // updater: updaters must be pure (React may call them twice), and a
+  // navigation from inside one is a side effect in render.
+  const pendingWriteRef = useRef(false);
 
-        const params = new URLSearchParams();
-        for (const [key, value] of Object.entries(next)) {
-          if (value !== "" && value !== initialDefaults[key]) {
-            params.set(key, value as string);
-          }
-        }
-        const qs = params.toString();
-        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  const update = useCallback((patch: Partial<T>) => {
+    pendingWriteRef.current = true;
+    setState((prev) => ({ ...prev, ...patch }));
+  }, []);
 
-        return next;
-      });
-    },
-    [initialDefaults, pathname, router],
-  );
+  useEffect(() => {
+    if (!pendingWriteRef.current) return;
+    pendingWriteRef.current = false;
+
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(state)) {
+      if (value !== "" && value !== initialDefaults[key]) {
+        params.set(key, value as string);
+      }
+    }
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [state, initialDefaults, pathname, router]);
 
   return [state, update];
 }

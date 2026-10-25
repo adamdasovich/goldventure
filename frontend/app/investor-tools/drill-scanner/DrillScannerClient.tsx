@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
@@ -105,7 +105,12 @@ export default function DrillScannerClient() {
     return () => clearTimeout(t);
   }, [search]);
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const fetchData = useCallback(async () => {
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -113,14 +118,16 @@ export default function DrillScannerClient() {
       if (commodity) params.commodity = commodity;
       if (debouncedSearch) params.company = debouncedSearch;
       const res = await toolsAPI.drillScanner(params);
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res as DrillData);
     } catch (e) {
+      if (seq !== fetchSeq.current) return;
       setError(
         (e as { message?: string } | undefined)?.message ||
           "Failed to load drill results.",
       );
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, [days, commodity, debouncedSearch]);
 

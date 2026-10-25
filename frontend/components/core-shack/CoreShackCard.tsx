@@ -22,6 +22,7 @@ import {
   type CoreShackCard as CoreShackCardData,
 } from "@/lib/coreShack";
 import { trackCoreShack } from "@/lib/analytics";
+import { isInternalHref } from "@/lib/internalHref";
 
 interface CoreShackCardProps {
   card: CoreShackCardData;
@@ -62,7 +63,7 @@ function DossierRow({
   if (!href) return <li className={cls}>{body}</li>;
   return (
     <li>
-      {href.startsWith("/") ? (
+      {isInternalHref(href) ? (
         <Link href={href} className={cls} onClick={onClick}>
           {body}
         </Link>

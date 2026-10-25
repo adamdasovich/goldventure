@@ -39,6 +39,11 @@ export interface UseSocratesOptions {
 let nextId = 1;
 const mid = () => `m${Date.now().toString(36)}${(nextId++).toString(36)}`;
 
+/** Local calendar day, for the daily-limit reset. The server is the
+ *  authority — a send that is still over quota is refused with
+ *  limit_reached and sets the flag again. */
+const dayKey = () => new Date().toDateString();
+
 /**
  * One conversation with Socrates: the messages, the sources they drew on,
  * the follow-up chip, the saved dialogue they belong to, and the limits.
@@ -107,10 +112,26 @@ export function useSocrates(options: UseSocratesOptions) {
     messagesRef.current = messages;
   }, [messages]);
 
+  // A send in flight. `isLoading` is state and so stale inside a callback
+  // created before it was set: two clicks in the same tick both passed the
+  // guard and created two dialogues.
+  const sendingRef = useRef(false);
+  // The in-flight request; aborted by a new send, a reset and unmount.
+  const abortRef = useRef<AbortController | null>(null);
+  // The day the quota flag was set, so a tab left open resets at midnight.
+  const limitDayRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
   const send = useCallback(
     async (text: string, mode: ChatMode = "") => {
       const msg = text.trim();
-      if (!msg || isLoading) return;
+      if (!msg || sendingRef.current) return;
 
       if (!accessToken) {
         // Keep their question on screen — it is the reason they are here,
@@ -123,7 +144,17 @@ export function useSocrates(options: UseSocratesOptions) {
         setInput("");
         return;
       }
-      if (limitReached) return;
+      if (limitReached) {
+        if (limitDayRef.current === dayKey()) return;
+        // A new day: let the server decide again.
+        limitDayRef.current = null;
+        setLimitReached(false);
+      }
+
+      sendingRef.current = true;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       setInput("");
       setIsLoading(true);
@@ -133,6 +164,8 @@ export function useSocrates(options: UseSocratesOptions) {
         scoped: scope ? 1 : 0,
       });
 
+      // The history is read from the ref; the list itself is only ever
+      // updated functionally, so nothing a concurrent update added is lost.
       const before = messagesRef.current;
       const userMessage: SocratesMessage = {
         id: mid(),
@@ -141,8 +174,7 @@ export function useSocrates(options: UseSocratesOptions) {
         mode,
       };
       const assistantId = mid();
-      const withUser = [...before, userMessage];
-      setMessages(withUser);
+      setMessages((prev) => [...prev, userMessage]);
 
       const applyAssistant = (patch: Partial<SocratesMessage>) =>
         setMessages((prev) => {
@@ -168,6 +200,7 @@ export function useSocrates(options: UseSocratesOptions) {
           mode,
           dialogueId,
           save: options.save !== false,
+          signal: controller.signal,
           onStatus: setStreamStatus,
           onText: (fullText) => applyAssistant({ content: fullText }),
           onSources: (items) =>
@@ -195,8 +228,19 @@ export function useSocrates(options: UseSocratesOptions) {
               remaining.message_limit > 0 &&
               remaining.messages_today >= remaining.message_limit
             ) {
+              limitDayRef.current = dayKey();
               setLimitReached(true);
+            } else {
+              limitDayRef.current = null;
+              setLimitReached(false);
             }
+          }
+        } else if (outcome.kind === "aborted") {
+          // Not an error: keep whatever streamed, drop an empty placeholder.
+          if (outcome.partialText) {
+            applyAssistant({ content: outcome.partialText.trimEnd() });
+          } else {
+            setMessages((prev) => prev.filter((m) => m.id !== assistantId));
           }
         } else if (outcome.kind === "session-expired") {
           // refreshAccessToken() has already logged the user out (and is
@@ -208,7 +252,10 @@ export function useSocrates(options: UseSocratesOptions) {
           });
           setNeedsAccount(true);
         } else {
-          if (outcome.limitReached) setLimitReached(true);
+          if (outcome.limitReached) {
+            limitDayRef.current = dayKey();
+            setLimitReached(true);
+          }
           applyAssistant({
             content: outcome.partialText
               ? `${outcome.partialText}\n\n_[Interrupted: ${outcome.message}]_`
@@ -218,16 +265,20 @@ export function useSocrates(options: UseSocratesOptions) {
           });
         }
       } finally {
-        setIsLoading(false);
-        setStreamStatus(null);
-        setLiveSources([]);
+        // A later send (or a reset) may own the hook's loading state now.
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          sendingRef.current = false;
+          setIsLoading(false);
+          setStreamStatus(null);
+          setLiveSources([]);
+        }
       }
     },
     [
       accessToken,
       dialogueId,
       history,
-      isLoading,
       limitReached,
       options.save,
       options.surface,
@@ -242,6 +293,12 @@ export function useSocrates(options: UseSocratesOptions) {
   );
 
   const reset = useCallback(() => {
+    // A stream still running would re-add its message to the emptied list.
+    abortRef.current?.abort();
+    abortRef.current = null;
+    sendingRef.current = false;
+    setIsLoading(false);
+    setStreamStatus(null);
     setMessages([]);
     setDialogueId(null);
     setDialogueMeta(null);

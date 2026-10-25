@@ -82,6 +82,8 @@ export default function CompactNewsFeed() {
                 fill
                 sizes="80px"
                 className="object-cover"
+                // Scraped article thumbnails come from any publisher's host.
+                unoptimized
               />
             </div>
           ) : (

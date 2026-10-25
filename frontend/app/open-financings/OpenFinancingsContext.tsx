@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { jsonLd } from "@/lib/jsonLd";
 
 /**
  * Server-rendered explanation beneath the open-financings table.
@@ -75,11 +76,11 @@ export default function OpenFinancingsContext() {
     <div className="border-t border-slate-800 bg-slate-900">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
 
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-14 flex flex-col gap-12">

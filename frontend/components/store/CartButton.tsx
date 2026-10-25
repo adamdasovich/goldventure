@@ -1,14 +1,20 @@
-'use client';
+"use client";
 
-import React from 'react';
-import { useCart } from '@/contexts/CartContext';
+import React, { useEffect } from "react";
+import { useCart } from "@/contexts/CartContext";
 
 interface CartButtonProps {
   className?: string;
 }
 
-export function CartButton({ className = '' }: CartButtonProps) {
-  const { itemCount, toggleCart } = useCart();
+export function CartButton({ className = "" }: CartButtonProps) {
+  const { itemCount, toggleCart, ensureCart } = useCart();
+
+  // Rendered by StoreHeader, i.e. only on store routes: this is the "a store
+  // route mounted" trigger for the lazy cart fetch, so the badge is right.
+  useEffect(() => {
+    ensureCart();
+  }, [ensureCart]);
 
   return (
     <button
@@ -33,7 +39,7 @@ export function CartButton({ className = '' }: CartButtonProps) {
       {/* Item Count Badge */}
       {itemCount > 0 && (
         <span className="absolute -top-1 -right-1 min-w-5 h-5 flex items-center justify-center text-xs font-bold text-white bg-gold-500 rounded-full px-1">
-          {itemCount > 99 ? '99+' : itemCount}
+          {itemCount > 99 ? "99+" : itemCount}
         </span>
       )}
     </button>

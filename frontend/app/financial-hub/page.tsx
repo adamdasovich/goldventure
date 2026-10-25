@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from '@/components/auth';
+import { apiFetch } from '@/lib/api';
 
 interface QualificationStatus {
   status: string;
@@ -32,17 +33,10 @@ export default function FinancialHub() {
 
   const fetchQualificationStatus = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/qualifications/status/`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setQualificationStatus(data);
-      }
+      // apiFetch attaches the stored session token itself (and refreshes an
+      // expired one); an anonymous visitor sends no Authorization header.
+      const data = await apiFetch<QualificationStatus>('/qualifications/status/');
+      setQualificationStatus(data);
     } catch (error) {
       console.error('Error fetching qualification status:', error);
     } finally {

@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { useAuth } from '@/contexts/AuthContext';
+import { apiFetch } from '@/lib/api';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 
@@ -21,6 +23,9 @@ interface GlossarySubmission {
 
 export default function PendingGlossaryTermsPage() {
   const router = useRouter();
+  // The admin layout renders this page only once the auth state has loaded,
+  // so the token is already here; a missing one is a signed-out visitor.
+  const { accessToken } = useAuth();
   const [submissions, setSubmissions] = useState<GlossarySubmission[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,17 +46,17 @@ export default function PendingGlossaryTermsPage() {
 
   const fetchPendingSubmissions = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
-      if (!token) {
+      if (!accessToken) {
         setError('Unauthorized: Please log in');
         setIsLoading(false);
         router.push('/');
         return;
       }
 
+      // Kept as a raw fetch: the 403 branch below needs the status.
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/glossary/submissions/pending/`, {
         headers: {
-          'Authorization': `Bearer ${token}`
+          'Authorization': `Bearer ${accessToken}`
         }
       });
 
@@ -84,29 +89,17 @@ export default function PendingGlossaryTermsPage() {
 
     setActionLoading(submissionId);
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/glossary/submissions/${submissionId}/approve/`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          }
-        }
-      );
-
-      if (response.ok) {
-        // Remove from pending list
-        setSubmissions(prev => prev.filter(s => s.id !== submissionId));
-        alert('Term approved successfully!');
-      } else {
-        const errorData = await response.json();
-        alert(`Failed to approve: ${errorData.error || 'Unknown error'}`);
-      }
+      // apiFetch carries the session token and surfaces the backend's
+      // `error` text as the thrown message.
+      await apiFetch(`/glossary/submissions/${submissionId}/approve/`, {
+        method: 'POST',
+      });
+      // Remove from pending list
+      setSubmissions(prev => prev.filter(s => s.id !== submissionId));
+      alert('Term approved successfully!');
     } catch (err) {
       console.error('Error approving submission:', err);
-      alert('An error occurred while approving');
+      alert(`Failed to approve: ${err instanceof Error ? err.message : 'Unknown error'}`);
     } finally {
       setActionLoading(null);
     }
@@ -118,30 +111,16 @@ export default function PendingGlossaryTermsPage() {
 
     setActionLoading(submissionId);
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/glossary/submissions/${submissionId}/reject/`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ reason: reason || 'No reason provided' })
-        }
-      );
-
-      if (response.ok) {
-        // Remove from pending list
-        setSubmissions(prev => prev.filter(s => s.id !== submissionId));
-        alert('Term rejected successfully');
-      } else {
-        const errorData = await response.json();
-        alert(`Failed to reject: ${errorData.error || 'Unknown error'}`);
-      }
+      await apiFetch(`/glossary/submissions/${submissionId}/reject/`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason || 'No reason provided' }),
+      });
+      // Remove from pending list
+      setSubmissions(prev => prev.filter(s => s.id !== submissionId));
+      alert('Term rejected successfully');
     } catch (err) {
       console.error('Error rejecting submission:', err);
-      alert('An error occurred while rejecting');
+      alert(`Failed to reject: ${err instanceof Error ? err.message : 'Unknown error'}`);
     } finally {
       setActionLoading(null);
     }

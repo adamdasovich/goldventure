@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import DrillScannerClient from "./DrillScannerClient";
 import { toolBySlug } from "../tools";
+import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
 
@@ -80,11 +81,11 @@ export default function DrillScannerPage() {
     <div className="min-h-screen bg-slate-900">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
 
       {/* Nav */}

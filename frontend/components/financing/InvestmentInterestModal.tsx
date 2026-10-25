@@ -1,9 +1,10 @@
-'use client';
+"use client";
 
-import { useState, useEffect, useMemo } from 'react';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
-import { Button } from '@/components/ui/Button';
-import { useAuth } from '@/contexts/AuthContext';
+import { useState, useEffect, useMemo } from "react";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
+import { useDialog } from "@/components/ui/Modal";
+import { Button } from "@/components/ui/Button";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface Financing {
   id: number;
@@ -27,7 +28,7 @@ interface InvestmentInterestModalProps {
   onSuccess: () => void;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 export function InvestmentInterestModal({
   financing,
@@ -36,17 +37,19 @@ export function InvestmentInterestModal({
   onSuccess,
 }: InvestmentInterestModalProps) {
   const { user } = useAuth();
-  const accessToken = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
+  const accessToken =
+    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+  const { panelRef, onKeyDown } = useDialog({ onClose });
 
   // Form state
-  const [step, setStep] = useState<'form' | 'confirmation' | 'success'>('form');
+  const [step, setStep] = useState<"form" | "confirmation" | "success">("form");
   const [isAccredited, setIsAccredited] = useState(false);
   const [sharesRequested, setSharesRequested] = useState<number>(1000);
   const [termSheetConfirmed, setTermSheetConfirmed] = useState(false);
   const [subscriptionConfirmed, setSubscriptionConfirmed] = useState(false);
   const [riskAcknowledged, setRiskAcknowledged] = useState(false);
-  const [contactEmail, setContactEmail] = useState(user?.email || '');
-  const [contactPhone, setContactPhone] = useState('');
+  const [contactEmail, setContactEmail] = useState(user?.email || "");
+  const [contactPhone, setContactPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,10 +75,10 @@ export function InvestmentInterestModal({
 
     try {
       const response = await fetch(`${API_URL}/investment-interest/register/`, {
-        method: 'POST',
+        method: "POST",
         headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({
           financing: financing.id,
@@ -91,10 +94,15 @@ export function InvestmentInterestModal({
 
       if (!response.ok) {
         const data = await response.json();
-        throw new Error(data.detail || data.error || Object.values(data).flat().join(', ') || 'Failed to register interest');
+        throw new Error(
+          data.detail ||
+            data.error ||
+            Object.values(data).flat().join(", ") ||
+            "Failed to register interest",
+        );
       }
 
-      setStep('success');
+      setStep("success");
       setTimeout(() => {
         onSuccess();
       }, 2000);
@@ -102,31 +110,52 @@ export function InvestmentInterestModal({
       setError(
         err instanceof Error && err.message
           ? err.message
-          : 'Failed to register investment interest',
+          : "Failed to register investment interest",
       );
     } finally {
       setLoading(false);
     }
   };
 
-  const canProceed = isAccredited && sharesRequested > 0 && termSheetConfirmed &&
-    subscriptionConfirmed && riskAcknowledged && contactEmail;
+  const canProceed =
+    isAccredited &&
+    sharesRequested > 0 &&
+    termSheetConfirmed &&
+    subscriptionConfirmed &&
+    riskAcknowledged &&
+    contactEmail;
 
   const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-CA', {
-      style: 'currency',
-      currency: 'CAD',
+    return new Intl.NumberFormat("en-CA", {
+      style: "currency",
+      currency: "CAD",
       minimumFractionDigits: 2,
     }).format(amount);
   };
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 overflow-y-auto">
-      <Card variant="glass-card" className="max-w-2xl w-full my-8">
+    <div
+      className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 overflow-y-auto"
+      onKeyDown={onKeyDown}
+    >
+      <Card
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="investment-interest-title"
+        tabIndex={-1}
+        variant="glass-card"
+        className="max-w-2xl w-full my-8 outline-none"
+      >
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle className="text-gold-400">Register Investment Interest</CardTitle>
+              <CardTitle
+                id="investment-interest-title"
+                className="text-gold-400"
+              >
+                Register Investment Interest
+              </CardTitle>
               <p className="text-sm text-slate-400 mt-1">
                 {company.name} - {financing.financing_type_display}
               </p>
@@ -135,27 +164,56 @@ export function InvestmentInterestModal({
               onClick={onClose}
               className="text-slate-400 hover:text-white transition-colors"
             >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              <svg
+                className="w-6 h-6"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M6 18L18 6M6 6l12 12"
+                />
               </svg>
             </button>
           </div>
         </CardHeader>
         <CardContent>
-          {step === 'success' ? (
+          {step === "success" ? (
             <div className="text-center py-8">
               <div className="w-16 h-16 mx-auto bg-green-500/20 rounded-full flex items-center justify-center mb-4">
-                <svg className="w-8 h-8 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                <svg
+                  className="w-8 h-8 text-green-400"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M5 13l4 4L19 7"
+                  />
                 </svg>
               </div>
-              <h3 className="text-xl font-semibold text-white mb-2">Interest Registered Successfully!</h3>
+              <h3 className="text-xl font-semibold text-white mb-2">
+                Interest Registered Successfully!
+              </h3>
               <p className="text-slate-400">
-                Your investment interest has been recorded. The company will contact you at {contactEmail} with next steps.
+                Your investment interest has been recorded. The company will
+                contact you at {contactEmail} with next steps.
               </p>
             </div>
           ) : (
-            <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
+            <form
+              className="space-y-6"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubmit();
+              }}
+            >
               {error && (
                 <div className="bg-red-500/10 border border-red-500/30 text-red-400 px-4 py-3 rounded-lg text-sm">
                   {error}
@@ -172,10 +230,13 @@ export function InvestmentInterestModal({
                     className="w-5 h-5 mt-0.5 rounded border-slate-600 text-gold-500 focus:ring-gold-500"
                   />
                   <div>
-                    <span className="text-white font-medium">I confirm I am an Accredited Investor</span>
+                    <span className="text-white font-medium">
+                      I confirm I am an Accredited Investor
+                    </span>
                     <p className="text-sm text-slate-400 mt-1">
-                      As defined by securities regulations, I meet the income, net worth, or professional
-                      qualifications required to be classified as an accredited investor.
+                      As defined by securities regulations, I meet the income,
+                      net worth, or professional qualifications required to be
+                      classified as an accredited investor.
                     </p>
                   </div>
                 </label>
@@ -209,13 +270,18 @@ export function InvestmentInterestModal({
                     min="1"
                     step="1"
                     value={sharesRequested}
-                    onChange={(e) => setSharesRequested(Math.max(1, parseInt(e.target.value) || 0))}
+                    onChange={(e) =>
+                      setSharesRequested(
+                        Math.max(1, parseInt(e.target.value) || 0),
+                      )
+                    }
                     className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-gold-500"
                     required
                   />
                   {financing.price_per_share && (
                     <p className="text-xs text-slate-400 mt-1">
-                      @ ${Number(financing.price_per_share).toFixed(4)} per share
+                      @ ${Number(financing.price_per_share).toFixed(4)} per
+                      share
                     </p>
                   )}
                 </div>
@@ -233,7 +299,9 @@ export function InvestmentInterestModal({
 
               {/* Document Confirmations */}
               <div className="space-y-3">
-                <h4 className="text-sm font-medium text-white">Document Confirmations</h4>
+                <h4 className="text-sm font-medium text-white">
+                  Document Confirmations
+                </h4>
 
                 <label className="flex items-start gap-3 cursor-pointer p-3 bg-slate-800/30 rounded-lg hover:bg-slate-800/50 transition-colors">
                   <input
@@ -243,9 +311,12 @@ export function InvestmentInterestModal({
                     className="w-5 h-5 mt-0.5 rounded border-slate-600 text-gold-500 focus:ring-gold-500"
                   />
                   <div>
-                    <span className="text-white">I have read and understood the Term Sheet</span>
+                    <span className="text-white">
+                      I have read and understood the Term Sheet
+                    </span>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      The term sheet contains key details about this financing round.
+                      The term sheet contains key details about this financing
+                      round.
                     </p>
                   </div>
                 </label>
@@ -258,9 +329,12 @@ export function InvestmentInterestModal({
                     className="w-5 h-5 mt-0.5 rounded border-slate-600 text-gold-500 focus:ring-gold-500"
                   />
                   <div>
-                    <span className="text-white">I have read and understood the Subscription Agreement</span>
+                    <span className="text-white">
+                      I have read and understood the Subscription Agreement
+                    </span>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      The subscription agreement outlines the terms and conditions of your investment.
+                      The subscription agreement outlines the terms and
+                      conditions of your investment.
                     </p>
                   </div>
                 </label>
@@ -305,11 +379,15 @@ export function InvestmentInterestModal({
                     className="w-5 h-5 mt-0.5 rounded border-amber-600 text-amber-500 focus:ring-amber-500"
                   />
                   <div>
-                    <span className="text-amber-200 font-medium">Investment Risk Acknowledgment</span>
+                    <span className="text-amber-200 font-medium">
+                      Investment Risk Acknowledgment
+                    </span>
                     <p className="text-sm text-amber-200/70 mt-1">
-                      I understand that investing in private placements involves significant risk, including
-                      the potential loss of my entire investment. I have reviewed the risk factors and am
-                      making this investment decision based on my own independent judgment.
+                      I understand that investing in private placements involves
+                      significant risk, including the potential loss of my
+                      entire investment. I have reviewed the risk factors and am
+                      making this investment decision based on my own
+                      independent judgment.
                     </p>
                   </div>
                 </label>
@@ -317,7 +395,9 @@ export function InvestmentInterestModal({
 
               {/* Summary */}
               <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
-                <h4 className="text-sm font-medium text-white mb-3">Investment Summary</h4>
+                <h4 className="text-sm font-medium text-white mb-3">
+                  Investment Summary
+                </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                   <div>
                     <span className="text-slate-400">Company:</span>
@@ -325,15 +405,21 @@ export function InvestmentInterestModal({
                   </div>
                   <div>
                     <span className="text-slate-400">Financing Type:</span>
-                    <span className="text-white ml-2">{financing.financing_type_display}</span>
+                    <span className="text-white ml-2">
+                      {financing.financing_type_display}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-400">Shares:</span>
-                    <span className="text-white ml-2">{sharesRequested.toLocaleString()}</span>
+                    <span className="text-white ml-2">
+                      {sharesRequested.toLocaleString()}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-400">Total:</span>
-                    <span className="text-gold-400 font-semibold ml-2">{formatCurrency(investmentAmount)}</span>
+                    <span className="text-gold-400 font-semibold ml-2">
+                      {formatCurrency(investmentAmount)}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -354,13 +440,14 @@ export function InvestmentInterestModal({
                   className="flex-1"
                   disabled={!canProceed || loading}
                 >
-                  {loading ? 'Submitting...' : 'Confirm Interest'}
+                  {loading ? "Submitting..." : "Confirm Interest"}
                 </Button>
               </div>
 
               <p className="text-xs text-slate-500 text-center">
-                By submitting, you agree to be contacted by {company.name} regarding this investment opportunity.
-                This registration of interest is non-binding.
+                By submitting, you agree to be contacted by {company.name}{" "}
+                regarding this investment opportunity. This registration of
+                interest is non-binding.
               </p>
             </form>
           )}

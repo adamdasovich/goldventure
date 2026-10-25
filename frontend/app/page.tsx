@@ -3,6 +3,7 @@ import HomeClient from "./HomeClient";
 import { isCard, type CoreShackCard } from "@/lib/coreShack";
 import { fetchPlatformStats } from "@/lib/platformStats";
 import type { HeroData } from "@/components/HeroCards";
+import { jsonLd } from "@/lib/jsonLd";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -121,7 +122,7 @@ export default async function Home() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqPageJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqPageJsonLd) }}
       />
       <HomeClient
         initialArticles={initialArticles}

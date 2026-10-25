@@ -64,9 +64,7 @@ export default function CompanyFinancingPage() {
   const router = useRouter();
   // params.id may be `{numericId}-{slug}` — strip to numeric for API lookups.
   const companyId = ((params.id as string) || "").split("-")[0];
-  const { user } = useAuth();
-  const accessToken =
-    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+  const { user, accessToken, isLoading: authLoading } = useAuth();
 
   const [company, setCompany] = useState<Company | null>(null);
   const [financings, setFinancings] = useState<Financing[]>([]);
@@ -99,12 +97,14 @@ export default function CompanyFinancingPage() {
   const [stockLoading, setStockLoading] = useState(false);
 
   useEffect(() => {
-    if (!user) {
+    // Wait for the auth state to load from storage: until then `user` is
+    // null for everyone, and the login modal flashed for signed-in visitors.
+    if (!authLoading && !user) {
       // Redirect non-logged-in users to login
       // eslint-disable-next-line react-hooks/set-state-in-effect -- opens the login modal in answer to the auth state; the modal is the redirect
       setShowLogin(true);
     }
-  }, [user]);
+  }, [authLoading, user]);
 
   const fetchStockQuote = async () => {
     try {

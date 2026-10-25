@@ -29,9 +29,10 @@ export function statusClass(status: string): string {
   }
 }
 
-/** The stored session token as an Authorization header for admin calls. */
-export function authHeader(): { Authorization: string } {
-  return {
-    Authorization: `Bearer ${typeof window !== "undefined" ? localStorage.getItem("accessToken") : ""}`,
-  };
+/** The stored session token as an Authorization header for admin calls;
+ *  empty when there is none (never "Bearer null"). */
+export function authHeader(): Record<string, string> {
+  const token =
+    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }

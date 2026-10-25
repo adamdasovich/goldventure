@@ -7,6 +7,7 @@ import AskTheEngine from "@/components/AskTheEngine";
 import AskEditorMount from "@/components/AskEditorMount";
 import { fetchPlatformStats, fmtCount, fmtRefresh } from "@/lib/platformStats";
 
+import { jsonLd } from "@/lib/jsonLd";
 const BASE = "https://juniorminingintelligence.com";
 
 export const metadata: Metadata = {
@@ -90,7 +91,7 @@ export default async function PlatformPage() {
     <div className="min-h-screen bg-slate-900">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
 
       <SiteHeader />

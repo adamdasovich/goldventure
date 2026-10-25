@@ -140,7 +140,7 @@ function formatDate(value: string | null): string {
 }
 
 export default function FinancialDocumentsPage() {
-  const { user } = useAuth();
+  const { user, accessToken } = useAuth();
   const [rows, setRows] = useState<FinancialDocument[]>([]);
   const [summary, setSummary] = useState<PipelineStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -152,11 +152,10 @@ export default function FinancialDocumentsPage() {
   const [busy, setBusy] = useState<number | null>(null);
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  const authHeader = () => ({
-    Authorization: `Bearer ${
-      typeof window !== "undefined" ? localStorage.getItem("accessToken") : ""
-    }`,
-  });
+  // The admin layout renders this page only once the auth state has loaded,
+  // so the token is already here; no header at all when it is missing.
+  const authHeader = (): Record<string, string> =>
+    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
   const fetchRows = async () => {
     try {

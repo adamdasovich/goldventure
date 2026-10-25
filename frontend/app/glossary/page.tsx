@@ -10,8 +10,10 @@ import {
 } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
+import { useAuth } from "@/contexts/AuthContext";
 import GlossarySubmissionForm from "@/components/GlossarySubmissionForm";
 import { GLOSSARY_CATEGORIES } from "@/lib/glossaryCategories";
+import { jsonLd } from "@/lib/jsonLd";
 
 interface GlossaryTerm {
   id?: number;
@@ -498,15 +500,11 @@ export default function GlossaryPage() {
     fallbackGlossaryTerms,
   );
   const [isSubmissionFormOpen, setIsSubmissionFormOpen] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  // From the auth context rather than a localStorage probe: a stale token in
+  // storage is not a session.
+  const { isAuthenticated } = useAuth();
   const [showSuccessMessage, setShowSuccessMessage] = useState(false);
 
-  // Check authentication status
-  useEffect(() => {
-    const token = localStorage.getItem("accessToken");
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is client-only; reading it during render would mismatch the server HTML
-    setIsAuthenticated(!!token);
-  }, []);
 
   // Fetch glossary terms from API
   useEffect(() => {
@@ -648,7 +646,7 @@ export default function GlossaryPage() {
         {/* Schema Markup */}
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(schemaMarkup) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(schemaMarkup) }}
         />
 
         {/* Navigation */}

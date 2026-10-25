@@ -120,7 +120,7 @@ function formatDay(iso: string | null) {
 }
 
 export default function PricingPage() {
-  const { user, accessToken, subscription } = useAuth();
+  const { user, accessToken, subscription, isLoading: authLoading } = useAuth();
   const [interval, setInterval] = useState<"month" | "year">("year");
   const [loadingTier, setLoadingTier] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState("");
@@ -214,7 +214,11 @@ export default function PricingPage() {
     };
   };
 
+  // Runs once, after the auth state has loaded from storage: before that
+  // `accessToken` is null for everyone and the session could not be confirmed.
+  const successHandled = useRef(false);
   useEffect(() => {
+    if (authLoading || successHandled.current) return;
     // Read the query string off `window` rather than `useSearchParams()` — the
     // hook opts this statically-rendered page out of prerendering, and the
     // Suspense boundary it forced had no fallback, so the whole pricing page
@@ -222,17 +226,20 @@ export default function PricingPage() {
     // anyway, so nothing is lost.
     const query = new URLSearchParams(window.location.search);
     if (query.get("success") !== "true") return;
-
-    // Google Ads / GA4 conversion: paid subscription completed. Ref-guarded
-    // so a re-render can't double-count the conversion.
-    if (!conversionFired.current) {
-      conversionFired.current = true;
-      trackSubscribe();
-    }
+    successHandled.current = true;
 
     // The webhook is asynchronous, so the tier on /auth/me may still say
     // Explorer at this point. Reconcile against the session id Stripe put in
-    // the URL rather than claiming success and showing the old tier.
+    // the URL rather than claiming success and showing the old tier. The
+    // activation banner and the Google Ads / GA4 conversion wait for that
+    // confirmation: a visitor who typed ?success=true into the URL, or whose
+    // payment is still pending, counts nothing.
+    const pendingCopy =
+      "Payment received — your subscription will activate shortly.";
+    const finish = (message: string) => {
+      setSuccessMessage(message);
+      setTimeout(() => setSuccessMessage(""), 8000);
+    };
     const sessionId = query.get("session_id");
     if (sessionId && accessToken) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- the query string is read off window (client-only, see above); the banner follows it
@@ -240,24 +247,22 @@ export default function PricingPage() {
       platformAPI
         .confirmCheckout(accessToken, sessionId)
         .then((res) => {
-          setSuccessMessage(
-            res.status === "active"
-              ? "Your subscription is now active! Welcome aboard."
-              : "Payment received — your subscription will activate shortly.",
-          );
+          if (res.status !== "active") {
+            finish(pendingCopy);
+            return;
+          }
+          // Ref-guarded so a re-render can't double-count the conversion.
+          if (!conversionFired.current) {
+            conversionFired.current = true;
+            trackSubscribe();
+          }
+          finish("Your subscription is now active! Welcome aboard.");
         })
-        .catch(() => {
-          setSuccessMessage(
-            "Payment received — your subscription will activate shortly.",
-          );
-        });
+        .catch(() => finish(pendingCopy));
     } else {
-      setSuccessMessage("Your subscription is now active! Welcome aboard.");
+      finish(pendingCopy);
     }
-
-    const t = setTimeout(() => setSuccessMessage(""), 8000);
-    return () => clearTimeout(t);
-  }, [accessToken]);
+  }, [authLoading, accessToken]);
 
   const handleSubscribe = async (tier: string) => {
     if (!accessToken) {

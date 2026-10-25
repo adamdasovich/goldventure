@@ -1,6 +1,7 @@
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
 import { dedupeReleases } from "@/lib/newsReleases";
 import type { Company, NewsRelease } from "@/lib/api";
+import { jsonLd } from "@/lib/jsonLd";
 
 /**
  * JSON-LD that is true of the profile page only.
@@ -120,13 +121,13 @@ export default async function CompanyProfileLayout({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       {newsArticleJsonLd.map((article, i) => (
         <script
           key={i}
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(article) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(article) }}
         />
       ))}
       {children}

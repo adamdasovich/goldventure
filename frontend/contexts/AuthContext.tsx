@@ -10,6 +10,11 @@ import {
   ReactNode,
 } from "react";
 import { trackSignUp } from "@/lib/analytics";
+import {
+  refreshAccessToken as refreshStoredSession,
+  SESSION_EVENT,
+  type RefreshResult,
+} from "@/lib/api";
 
 interface SubscriptionFeatures {
   tier: string;
@@ -57,24 +62,46 @@ interface AuthContextType {
   // over (the refresh token was rejected and no other tab replaced it); to
   // `undefined` when nothing was decided (server 5xx/429, network failure):
   // callers keep the session and retry later.
-  refreshAccessToken: () => Promise<string | null | undefined>;
+  refreshAccessToken: () => Promise<RefreshResult>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // Token refresh interval: 50 minutes (tokens expire in 1 hour)
 const TOKEN_REFRESH_INTERVAL = 50 * 60 * 1000;
-// localStorage key a tab writes while it is refreshing (see refreshAccessToken).
-const REFRESH_CLAIM_KEY = "jmi_refresh_claim";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+
+/** `/auth/me/` failed; `status` is 0 for a network failure. */
+class UserFetchError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(status ? `Failed to fetch user (${status})` : "Failed to fetch user");
+    this.status = status;
+  }
+}
+
+/** Only these mean the token itself was rejected. A 5xx or a network drop
+ *  says nothing about the session. */
+const isAuthRejection = (err: unknown) =>
+  err instanceof UserFetchError && (err.status === 401 || err.status === 403);
+
+function parseStoredUser(raw: string | null): User | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as User;
+  } catch {
+    return null;
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const refreshPromiseRef = useRef<Promise<string | null | undefined> | null>(
-    null,
-  );
+  // Set when /auth/me/ failed for a reason other than the token (5xx,
+  // network): the next interval tick fetches the user again.
+  const userFetchPendingRef = useRef(false);
 
   const logout = (options?: { redirect?: boolean }) => {
     // Clear the token refresh interval
@@ -82,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearInterval(refreshIntervalRef.current);
       refreshIntervalRef.current = null;
     }
+    userFetchPendingRef.current = false;
 
     setUser(null);
     setAccessToken(null);
@@ -94,159 +122,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.location.assign(new URL("/", window.location.origin));
     }
   };
+  // Read by the refresh wrapper and the storage listener, which are created
+  // once; the ref keeps them on the current logout without re-subscribing.
+  const logoutRef = useRef(logout);
+  useEffect(() => {
+    logoutRef.current = logout;
+  });
 
   const fetchCurrentUser = async (token: string) => {
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/auth/me/`,
-      {
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}/auth/me/`, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
-      },
-    );
+      });
+    } catch {
+      throw new UserFetchError(0);
+    }
 
     if (!response.ok) {
-      throw new Error("Failed to fetch user");
+      throw new UserFetchError(response.status);
     }
 
     const userData = await response.json();
+    userFetchPendingRef.current = false;
     setUser(userData);
     localStorage.setItem("user", JSON.stringify(userData));
   };
 
-  // Refresh the access token using the refresh token
-  const refreshAccessToken = useCallback(async (): Promise<
-    string | null | undefined
-  > => {
-    // Concurrent callers share the in-flight refresh. The old guard returned
-    // the CURRENT token instead — which is exactly the token the caller is
-    // holding because it just 401ed, so a chat send racing the 50-minute
-    // interval refresh would retry with the dead token and show "session
-    // expired" to a validly logged-in user.
-    if (refreshPromiseRef.current) {
-      return refreshPromiseRef.current;
+  // Refresh the access token. The refresh itself (single-flight, cross-tab
+  // claim, adopt-the-other-tab wait, localStorage writes) lives in lib/api so
+  // a data fetch that races hourly expiry and this provider share ONE refresh:
+  // the backend blacklists a rotated refresh token, so two refreshes with the
+  // same token mean the loser is logged out of a live session. Here we only
+  // mirror the outcome into React state.
+  const refreshAccessToken = useCallback(async (): Promise<RefreshResult> => {
+    const result = await refreshStoredSession();
+    if (typeof result === "string") {
+      setAccessToken(result);
+    } else if (result === null) {
+      // Storage is already cleared; drop the React state without a redirect
+      // (background refreshes and page-mount checks land here, and the user
+      // opened a specific page).
+      logoutRef.current({ redirect: false });
     }
-
-    const refreshToken = localStorage.getItem("refreshToken");
-    if (!refreshToken) {
-      return null;
-    }
-
-    // Cross-tab claim: each tab records that it is refreshing. A loser whose
-    // 401 arrives while another tab's claim is on record (or was placed in
-    // the last ten seconds) waits for that tab's tokens; a tab that was the
-    // only one refreshing gives up at once, so a genuinely dead session is
-    // reported without a six-second pause.
-    const claim = `${Date.now()}-${Math.random()}`;
-    let otherTabRefreshing = false;
-    try {
-      const prior = localStorage.getItem(REFRESH_CLAIM_KEY);
-      const priorAt = prior ? parseInt(prior, 10) : NaN;
-      otherTabRefreshing =
-        Number.isFinite(priorAt) && Date.now() - priorAt < 10_000;
-      localStorage.setItem(REFRESH_CLAIM_KEY, claim);
-    } catch {
-      // storage unavailable: behave as a single tab
-    }
-    const releaseClaim = () => {
-      try {
-        if (localStorage.getItem(REFRESH_CLAIM_KEY) === claim) {
-          localStorage.removeItem(REFRESH_CLAIM_KEY);
-        }
-      } catch {
-        // ignore
-      }
-    };
-
-    const doRefresh = async (): Promise<string | null | undefined> => {
-      try {
-        // NOTE: the backend route is /api/token/refresh/ (config/urls.py) —
-        // the old /auth/token/refresh/ path does not exist, so every refresh
-        // 404ed and the catch below logged every user out ~50 minutes in.
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/token/refresh/`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ refresh: refreshToken }),
-          },
-        );
-
-        if (response.status >= 500 || response.status === 429) {
-          // The server, not the token, failed. Keep the session; the next
-          // interval tick or 401-driven call retries with the same token.
-          releaseClaim();
-          return undefined;
-        }
-        if (!response.ok) {
-          // Refresh token is invalid, log out
-          throw new Error("Refresh token expired");
-        }
-
-        const data = await response.json();
-        const newAccessToken = data.access;
-
-        setAccessToken(newAccessToken);
-        localStorage.setItem("accessToken", newAccessToken);
-
-        // If a new refresh token was returned (token rotation), store it
-        if (data.refresh) {
-          localStorage.setItem("refreshToken", data.refresh);
-        }
-        releaseClaim();
-        return newAccessToken;
-      } catch (err) {
-        if (err instanceof TypeError) {
-          // fetch() itself failed (offline, DNS, aborted): nothing is known
-          // about the token, so keep the session and retry later.
-          releaseClaim();
-          return undefined;
-        }
-        // Since 2026-10-23 the backend blacklists a refresh token the moment
-        // it is rotated, so when two tabs refresh with the same token (both
-        // restored at once, both 50-minute timers firing together) the loser
-        // gets a 401 for a session that is perfectly alive in the other tab.
-        // If another tab has claimed a refresh, give it up to ~6 s to finish
-        // writing and adopt the tokens it stored; otherwise one immediate
-        // re-read covers a winner that already finished.
-        const adoptOtherTab = (): string | null => {
-          const storedRefresh = localStorage.getItem("refreshToken");
-          const storedAccess = localStorage.getItem("accessToken");
-          if (storedRefresh && storedRefresh !== refreshToken && storedAccess) {
-            setAccessToken(storedAccess);
-            return storedAccess;
-          }
-          return null;
-        };
-        let claimedByOther = otherTabRefreshing;
-        try {
-          claimedByOther ||= localStorage.getItem(REFRESH_CLAIM_KEY) !== claim;
-        } catch {
-          // ignore
-        }
-        const attempts = claimedByOther ? 12 : 1;
-        for (let i = 0; i < attempts; i++) {
-          if (i > 0) await new Promise((r) => setTimeout(r, 500));
-          const adopted = adoptOtherTab();
-          if (adopted) return adopted;
-        }
-        releaseClaim();
-        // Refresh failed, clear the session — but WITHOUT the hard redirect:
-        // this path fires from background refreshes and page-mount checks,
-        // and yanking the user to the homepage discarded whatever deep link
-        // they had actually opened.
-        logout({ redirect: false });
-        return null;
-      }
-    };
-
-    const promise = doRefresh().finally(() => {
-      refreshPromiseRef.current = null;
-    });
-    refreshPromiseRef.current = promise;
-    return promise;
+    return result;
   }, []);
 
   // Set up automatic token refresh
@@ -257,8 +178,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     // Set up new refresh interval
-    refreshIntervalRef.current = setInterval(() => {
-      refreshAccessToken();
+    refreshIntervalRef.current = setInterval(async () => {
+      const token = await refreshAccessToken();
+      // A user fetch that failed on the server or network earlier is
+      // retried here, with the fresh token.
+      if (token && userFetchPendingRef.current) {
+        fetchCurrentUser(token).catch((err) => {
+          if (isAuthRejection(err)) logoutRef.current({ redirect: false });
+        });
+      }
     }, TOKEN_REFRESH_INTERVAL);
   }, [refreshAccessToken]);
 
@@ -288,9 +216,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (storedToken && storedUser) {
       setAccessToken(storedToken);
       // Safely parse user data with error handling
-      try {
-        setUser(JSON.parse(storedUser));
-      } catch {
+      const parsed = parseStoredUser(storedUser);
+      if (!parsed) {
         // Corrupted user data, clear storage
         localStorage.removeItem("user");
         localStorage.removeItem("accessToken");
@@ -298,22 +225,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsLoading(false);
         return;
       }
+      setUser(parsed);
 
       // Verify token is still valid, or try to refresh it.
       // Failures here clear state without redirecting — the user opened a
       // specific page; don't hijack them to the homepage over stale tokens.
-      fetchCurrentUser(storedToken).catch(async () => {
+      fetchCurrentUser(storedToken).catch(async (err) => {
+        if (!isAuthRejection(err)) {
+          // The server or network failed, not the token: keep the stored
+          // session and fetch the user again on the next interval tick.
+          userFetchPendingRef.current = true;
+          return;
+        }
         // Token might be expired, try to refresh
         const newToken = await refreshAccessToken();
         if (newToken) {
           // Refresh succeeded, fetch user with new token
-          fetchCurrentUser(newToken).catch(() => {
-            logout({ redirect: false });
+          fetchCurrentUser(newToken).catch((err2) => {
+            if (isAuthRejection(err2)) logoutRef.current({ redirect: false });
+            else userFetchPendingRef.current = true;
           });
-        } else if (newToken === null) {
-          // The refresh token was rejected: the session is over.
-          logout({ redirect: false });
         }
+        // null: refreshAccessToken already cleared the session.
         // undefined: the server or network failed, nothing was decided.
         // Keep the stored session; the 50-minute refresh retries, and a
         // real 401 on a later call takes the rejected path above.
@@ -334,6 +267,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
+  // Cross-tab session. `storage` fires in every OTHER tab when one tab
+  // writes localStorage: a login or a token refresh there is adopted here
+  // (so this tab stops holding a token the backend has since rotated out),
+  // and a logout there clears this tab too — before this, the other tabs
+  // kept a dead session on screen until their next request 401ed.
+  // SESSION_EVENT is the same-tab counterpart: lib/api fires it when a data
+  // fetch's own 401 → refresh changed or ended the session.
+  useEffect(() => {
+    const adopt = (token: string | null, rawUser: string | null) => {
+      if (!token) {
+        if (localStorage.getItem("accessToken")) return; // mid-login clear
+        logoutRef.current({ redirect: false });
+        return;
+      }
+      setAccessToken(token);
+      const parsed = parseStoredUser(rawUser);
+      if (parsed) setUser(parsed);
+      if (!refreshIntervalRef.current) setupTokenRefresh();
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== "accessToken" && e.key !== "user" && e.key !== null) return;
+      adopt(localStorage.getItem("accessToken"), localStorage.getItem("user"));
+    };
+    const onSession = (e: Event) => {
+      const token = (e as CustomEvent<string | null>).detail ?? null;
+      adopt(token, localStorage.getItem("user"));
+    };
+
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(SESSION_EVENT, onSession);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SESSION_EVENT, onSession);
+    };
+  }, [setupTokenRefresh]);
+
   const login = async (username: string, password: string) => {
     // Clear any existing auth data first
     localStorage.removeItem("accessToken");
@@ -342,19 +312,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setAccessToken(null);
 
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/auth/login/`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ username, password }),
+    const response = await fetch(`${API_BASE}/auth/login/`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
       },
-    );
+      body: JSON.stringify({ username, password }),
+    });
 
     if (!response.ok) {
-      const error = await response.json();
+      // A proxy error page is HTML, not JSON.
+      const error = await response.json().catch(() => ({}));
       throw new Error(error.error || "Login failed");
     }
 
@@ -388,25 +356,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setAccessToken(null);
 
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/auth/register/`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          username,
-          email,
-          password,
-          full_name: fullName,
-          user_type: userType,
-        }),
+    const response = await fetch(`${API_BASE}/auth/register/`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
       },
-    );
+      body: JSON.stringify({
+        username,
+        email,
+        password,
+        full_name: fullName,
+        user_type: userType,
+      }),
+    });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await response.json().catch(() => ({}));
       throw new Error(error.error || "Registration failed");
     }
 

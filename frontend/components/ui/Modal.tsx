@@ -40,57 +40,54 @@ function unlockBodyScroll() {
   }
 }
 
-export interface ModalProps {
+export interface UseDialogOptions {
+  /** Called on Esc (when dismissible). */
   onClose: () => void;
-  children: React.ReactNode;
-  /** id of the heading inside the panel, for the accessible name. */
-  labelledBy?: string;
-  size?: keyof typeof SIZE_CLASSES;
-  /** false for flows that must not be dismissed by backdrop click or Esc. */
+  /** false for flows that must not be dismissed by Esc. */
   dismissible?: boolean;
-  className?: string;
+  /** false while the dialog is not rendered (a component that returns null
+   *  when closed can still call the hook unconditionally). */
+  active?: boolean;
 }
 
 /**
- * Overlay primitive for every dialog in the app.
+ * The dialog behaviour behind `Modal`, for panels that keep their own
+ * overlay markup: body scroll lock (counted, so nested dialogs work), focus
+ * moved into the panel on open and restored on close, Tab/Shift+Tab trapped
+ * inside the panel, Esc closes.
  *
- * The height cap is the point of it: an overlay that only centres its child
- * pushes the overflow of a tall panel *above* the scroll origin, where it
- * cannot be reached by any means. Capping the panel to the viewport and
- * scrolling inside it keeps the whole dialog reachable on short screens and
- * with the software keyboard open. `dvh` (not `vh`) so the cap tracks the
- * iOS URL bar as it collapses.
+ * Put `ref={panelRef}` and `tabIndex={-1}` on the panel, `role="dialog"`
+ * `aria-modal="true"` on it too, and `onKeyDown={onKeyDown}` on the overlay
+ * root (or the panel).
  */
-export function Modal({
+export function useDialog({
   onClose,
-  children,
-  labelledBy,
-  size = "md",
   dismissible = true,
-  className = "",
-}: ModalProps) {
+  active = true,
+}: UseDialogOptions) {
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    if (!active) return;
     restoreFocusRef.current = document.activeElement as HTMLElement | null;
     lockBodyScroll();
+
+    // Move focus into the panel so the dialog reads correctly and Esc lands
+    // here.
+    const panel = panelRef.current;
+    if (panel) {
+      const first = panel.querySelector<HTMLElement>(FOCUSABLE);
+      (first ?? panel).focus();
+    }
 
     return () => {
       unlockBodyScroll();
       restoreFocusRef.current?.focus?.();
     };
-  }, []);
+  }, [active]);
 
-  // Move focus into the panel so the dialog reads correctly and Esc lands here.
-  useEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const first = panel.querySelector<HTMLElement>(FOCUSABLE);
-    (first ?? panel).focus();
-  }, []);
-
-  const handleKeyDown = useCallback(
+  const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === "Escape" && dismissible) {
         e.stopPropagation();
@@ -121,6 +118,40 @@ export function Modal({
     [dismissible, onClose],
   );
 
+  return { panelRef, onKeyDown };
+}
+
+export interface ModalProps {
+  onClose: () => void;
+  children: React.ReactNode;
+  /** id of the heading inside the panel, for the accessible name. */
+  labelledBy?: string;
+  size?: keyof typeof SIZE_CLASSES;
+  /** false for flows that must not be dismissed by backdrop click or Esc. */
+  dismissible?: boolean;
+  className?: string;
+}
+
+/**
+ * Overlay primitive for every dialog in the app.
+ *
+ * The height cap is the point of it: an overlay that only centres its child
+ * pushes the overflow of a tall panel *above* the scroll origin, where it
+ * cannot be reached by any means. Capping the panel to the viewport and
+ * scrolling inside it keeps the whole dialog reachable on short screens and
+ * with the software keyboard open. `dvh` (not `vh`) so the cap tracks the
+ * iOS URL bar as it collapses.
+ */
+export function Modal({
+  onClose,
+  children,
+  labelledBy,
+  size = "md",
+  dismissible = true,
+  className = "",
+}: ModalProps) {
+  const { panelRef, onKeyDown } = useDialog({ onClose, dismissible });
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
@@ -129,7 +160,7 @@ export function Modal({
       onMouseDown={(e) => {
         if (dismissible && e.target === e.currentTarget) onClose();
       }}
-      onKeyDown={handleKeyDown}
+      onKeyDown={onKeyDown}
     >
       <div
         ref={panelRef}

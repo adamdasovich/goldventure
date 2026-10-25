@@ -62,6 +62,8 @@ export function ProductCard({
               fill
               sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 25vw"
               className="object-cover transition-transform duration-500 group-hover:scale-105"
+              // Product images are free URLFields; their hosts are not in remotePatterns.
+              unoptimized
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-slate-600">

@@ -69,17 +69,13 @@ const nextConfig: NextConfig = {
             key: "X-DNS-Prefetch-Control",
             value: "on",
           },
-          {
-            key: "X-Frame-Options",
-            value: "SAMEORIGIN",
-          },
+          // X-Frame-Options and Referrer-Policy are nginx's (both hosts, one
+          // value each). Set here too, they disagreed with nginx's and the
+          // response carried both (audit 2026-10-24). The CSP's
+          // frame-ancestors 'none' below is the framing rule that matters.
           {
             key: "X-Content-Type-Options",
             value: "nosniff",
-          },
-          {
-            key: "Referrer-Policy",
-            value: "origin-when-cross-origin",
           },
           {
             key: "Content-Security-Policy",
@@ -93,6 +89,7 @@ const nextConfig: NextConfig = {
               // Ads-link beacons; the console showed them blocked on every page
               // on 2026-10-17, which undercounts Ads conversions and audiences.
               "connect-src 'self' https://juniorminingintelligence.com https://api.juniorminingintelligence.com wss://juniorminingintelligence.com wss://api.juniorminingintelligence.com https://www.google-analytics.com https://analytics.google.com https://stats.g.doubleclick.net https://www.google.com",
+              "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
               "frame-ancestors 'none'",
               "base-uri 'self'",
               "form-action 'self'",

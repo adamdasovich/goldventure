@@ -2,6 +2,7 @@ import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
 import { tickerLine } from "@/lib/companySeo";
 import type { FeedRelease } from "@/lib/newsFeed";
+import { isHttpUrl } from "@/lib/newsReleases";
 
 /**
  * The day-grouped release list shared by /news and /news/{commodity}, plus
@@ -129,7 +130,7 @@ export default function ReleaseList({ releases }: { releases: FeedRelease[] }) {
                     </span>
                   </div>
                   <h3 className="text-slate-200 leading-snug font-medium">
-                    {r.url ? (
+                    {isHttpUrl(r.url) ? (
                       <a
                         href={r.url}
                         target="_blank"

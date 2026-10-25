@@ -4,6 +4,7 @@ import { hasTermPage } from "@/lib/glossaryTermExtras";
 import { exchangeLabel, tickerLine } from "@/lib/companySeo";
 import { STAGE_LABELS } from "@/lib/projectStages";
 import { listingPrefix, titleCase } from "@/lib/companyFormat";
+import { isHttpUrl } from "@/lib/newsReleases";
 import type { RelatedCompanies } from "@/lib/relatedCompanies";
 import CompanyBenchmark from "@/components/indexes/CompanyBenchmark";
 
@@ -858,7 +859,7 @@ export default function CompanyProfileContent({
                   <span className="text-slate-500 text-sm whitespace-nowrap sm:w-32 shrink-0">
                     {fmtDate(n.release_date)}
                   </span>
-                  {n.url ? (
+                  {isHttpUrl(n.url) ? (
                     <a
                       href={n.url}
                       target="_blank"

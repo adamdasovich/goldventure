@@ -2,10 +2,16 @@
 
 import { useIdleTimeout } from "@/contexts/IdleTimeoutContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { useDialog } from "@/components/ui/Modal";
 
 export default function IdleWarningModal() {
   const { showWarning, remainingTime, resetTimer } = useIdleTimeout();
   const { logout } = useAuth();
+  // Esc = "Stay Logged In": dismissing the warning is activity.
+  const { panelRef, onKeyDown } = useDialog({
+    onClose: resetTimer,
+    active: showWarning,
+  });
 
   if (!showWarning) return null;
 
@@ -17,8 +23,18 @@ export default function IdleWarningModal() {
       : `${seconds} seconds`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl max-w-md w-full mx-4 p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      onKeyDown={onKeyDown}
+    >
+      <div
+        ref={panelRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="idle-warning-title"
+        tabIndex={-1}
+        className="bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl max-w-md w-full mx-4 p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain outline-none"
+      >
         {/* Warning Icon */}
         <div className="flex justify-center mb-4">
           <div className="w-16 h-16 bg-yellow-500/10 rounded-full flex items-center justify-center">
@@ -39,7 +55,10 @@ export default function IdleWarningModal() {
         </div>
 
         {/* Title */}
-        <h2 className="text-xl font-semibold text-white text-center mb-2">
+        <h2
+          id="idle-warning-title"
+          className="text-xl font-semibold text-white text-center mb-2"
+        >
           Session Expiring Soon
         </h2>
 

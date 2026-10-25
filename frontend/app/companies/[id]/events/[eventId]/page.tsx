@@ -82,7 +82,11 @@ interface SpeakerEvent {
 export default function EventDetailPage() {
   const router = useRouter();
   const params = useParams();
-  const { user } = useAuth();
+  const { user, accessToken, isLoading: authLoading } = useAuth();
+  // Authorization header only when there is a token: the raw localStorage
+  // reads this replaces sent "Bearer null" for anonymous visitors.
+  const authHeaders = (): Record<string, string> =>
+    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
   const [event, setEvent] = useState<SpeakerEvent | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [loading, setLoading] = useState(true);
@@ -94,16 +98,6 @@ export default function EventDetailPage() {
   const [submittingStreamUrl, setSubmittingStreamUrl] = useState(false);
   const [showStreamUrlForm, setShowStreamUrlForm] = useState(false);
 
-  // Get auth token for WebSocket
-  const [authToken, setAuthToken] = useState<string>('');
-
-  useEffect(() => {
-    const token = localStorage.getItem('accessToken');
-    if (token) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- copies the token out of localStorage (external state) whenever the user changes
-      setAuthToken(token);
-    }
-  }, [user]);
 
   // WebSocket connection for real-time Q&A updates (only when event is live)
   const {
@@ -113,7 +107,7 @@ export default function EventDetailPage() {
     upvoteQuestion: wsUpvoteQuestion,
   } = useEventWebSocket({
     eventId: params.eventId ? Number(params.eventId) : 0,
-    token: authToken,
+    token: accessToken ?? '',
     enabled: event?.status === 'live', // Only connect when event is live
     onError: (error) => console.error('WebSocket error:', error),
   });
@@ -143,14 +137,8 @@ export default function EventDetailPage() {
 
   const fetchEventDetails = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
-      const headers: HeadersInit = {};
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/`, {
-        headers,
+        headers: authHeaders(),
       });
 
       if (response.ok) {
@@ -179,13 +167,15 @@ export default function EventDetailPage() {
   };
 
   useEffect(() => {
-    if (params.eventId) {
+    // After the auth state has loaded from storage, so a signed-in visitor's
+    // first request already carries the token (is_registered depends on it).
+    if (params.eventId && !authLoading) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchEventDetails and fetchQuestions set state when their requests resolve
       fetchEventDetails();
       fetchQuestions();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the fetchers are recreated each render; the data is keyed on the event id only
-  }, [params.eventId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the fetchers are recreated each render; the data is keyed on the event id and the auth load
+  }, [params.eventId, authLoading]);
 
   const handleRegister = async () => {
     if (!user) {
@@ -194,12 +184,9 @@ export default function EventDetailPage() {
     }
 
     try {
-      const token = localStorage.getItem('accessToken');
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/register/`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
+        headers: authHeaders(),
       });
 
       if (response.ok) {
@@ -212,12 +199,9 @@ export default function EventDetailPage() {
 
   const handleUnregister = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/unregister/`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
+        headers: authHeaders(),
       });
 
       if (response.ok) {
@@ -234,13 +218,9 @@ export default function EventDetailPage() {
     }
 
     try {
-      const token = localStorage.getItem('accessToken');
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           status: 'ended',
         }),
@@ -260,8 +240,6 @@ export default function EventDetailPage() {
 
     setSubmittingStreamUrl(true);
     try {
-      const token = localStorage.getItem('accessToken');
-
       // Handle different YouTube URL formats or just the video ID
       const input = streamUrl.trim();
       let videoId: string | undefined;
@@ -304,10 +282,7 @@ export default function EventDetailPage() {
 
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           status: 'live',
           stream_url: embedUrl,
@@ -348,13 +323,9 @@ export default function EventDetailPage() {
         setQuestionContent('');
       } else {
         // Fallback to HTTP if WebSocket not connected
-        const token = localStorage.getItem('accessToken');
         const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/event-questions/`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
-          },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({
             event: params.eventId,
             content: questionContent,
@@ -385,12 +356,9 @@ export default function EventDetailPage() {
         wsUpvoteQuestion(questionId);
       } else {
         // Fallback to HTTP if WebSocket not connected
-        const token = localStorage.getItem('accessToken');
         await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/event-questions/${questionId}/upvote/`, {
           method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-          },
+          headers: authHeaders(),
         });
         fetchQuestions();
       }

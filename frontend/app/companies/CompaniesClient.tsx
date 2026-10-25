@@ -80,7 +80,8 @@ function commodityQuery(selected: string[]): string {
 const PAGE_SIZE = 9;
 
 interface CompaniesClientProps {
-  initialCompanies?: Company[];
+  /** null when the server fetch failed: the client fetches on mount. */
+  initialCompanies?: Company[] | null;
   initialTotalCount?: number;
   /** Fetched server-side in page.tsx so the CTA copy is right on first paint. */
   signupOffer?: SignupOffer;
@@ -155,6 +156,19 @@ export default function CompaniesClient({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- resets pagination after a filter change; the fetch effect above runs first and discards the stale response
     setCurrentPage(1);
   }, [searchQuery, selectedCommodities]);
+
+  // Seed the search box from ?search= so the sitelinks SearchAction in
+  // app/layout.tsx (urlTemplate /companies?search={search_term_string})
+  // lands on a filtered directory rather than the default grid. Read off
+  // window.location: useSearchParams would force a Suspense boundary on
+  // this prerendered page.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("search");
+    if (q && q.trim()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the query string is client-only; it seeds the filter once on mount
+      setSearchQuery(q.trim());
+    }
+  }, []);
 
   const handleDelete = async (
     companyId: number,

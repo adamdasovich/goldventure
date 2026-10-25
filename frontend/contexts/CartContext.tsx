@@ -1,9 +1,17 @@
-'use client';
+"use client";
 
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
-import { useAuth } from './AuthContext';
-import { storeAPI } from '@/lib/api';
-import type { StoreCart, StoreCartItem } from '@/types/api';
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  ReactNode,
+} from "react";
+import { useAuth } from "./AuthContext";
+import { storeAPI } from "@/lib/api";
+import type { StoreCart, StoreCartItem } from "@/types/api";
 
 interface CartContextType {
   cart: StoreCart | null;
@@ -18,7 +26,11 @@ interface CartContextType {
   error: string | null;
 
   // Actions
-  addItem: (productId: number, variantId?: number, quantity?: number) => Promise<void>;
+  addItem: (
+    productId: number,
+    variantId?: number,
+    quantity?: number,
+  ) => Promise<void>;
   updateQuantity: (itemId: number, quantity: number) => Promise<void>;
   removeItem: (itemId: number) => Promise<void>;
   clearCart: () => Promise<void>;
@@ -26,25 +38,32 @@ interface CartContextType {
   closeCart: () => void;
   toggleCart: () => void;
   refreshCart: () => Promise<void>;
+  /** Fetch the cart the first time something needs it (the cart sidebar
+   *  opening, a store route mounting). Idempotent. */
+  ensureCart: () => Promise<void>;
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
-// Local storage key for guest cart
-const GUEST_CART_KEY = 'gv_guest_cart';
-
-interface GuestCartItem {
-  productId: number;
-  variantId?: number;
-  quantity: number;
-}
-
+/*
+ * The cart is fetched lazily. Until 2026-10-24 this provider — mounted in the
+ * root layout — fetched /store/cart/ on every page for every visitor, which
+ * minted a session and a cart row for each anonymous reader of a news
+ * release. Now nothing is requested until the cart UI opens or a store route
+ * mounts (CartSidebar / CartButton call ensureCart); the mutations return the
+ * cart themselves. The old `gv_guest_cart` localStorage merge was removed:
+ * nothing ever wrote that key. Carrying a guest's cart across login is a
+ * server-side session → user merge, not a client job.
+ */
 export function CartProvider({ children }: { children: ReactNode }) {
-  const { accessToken, isAuthenticated } = useAuth();
+  const { accessToken } = useAuth();
   const [cart, setCart] = useState<StoreCart | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which token the cart on screen was fetched (or mutated) under; null when
+  // nothing has been loaded yet.
+  const loadedForRef = useRef<string | null | undefined>(undefined);
 
   // Computed values
   const items = cart?.items || [];
@@ -61,49 +80,37 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setError(null);
       const cartData = await storeAPI.cart.get(accessToken || undefined);
       setCart(cartData);
+      loadedForRef.current = accessToken;
     } catch (err) {
-      console.error('Failed to fetch cart:', err);
-      setError('Failed to load cart');
+      console.error("Failed to fetch cart:", err);
+      setError("Failed to load cart");
     } finally {
       setIsLoading(false);
     }
   }, [accessToken]);
 
-  // Load cart on mount and when auth changes
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchCart is shared with the cart mutations and the guest-cart merge; it marks loading synchronously and fills the cart after the response
-    fetchCart();
+  const ensureCart = useCallback(async () => {
+    if (loadedForRef.current !== undefined) return;
+    await fetchCart();
   }, [fetchCart]);
 
-  // Merge guest cart when user logs in
+  // A session change (login adopted from another tab, logout) after the
+  // cart was loaded: the cart on screen belongs to the previous principal.
   useEffect(() => {
-    if (isAuthenticated && accessToken) {
-      const guestCart = localStorage.getItem(GUEST_CART_KEY);
-      if (guestCart) {
-        try {
-          const guestItems: GuestCartItem[] = JSON.parse(guestCart);
-          // Add guest items to user's cart
-          Promise.all(
-            guestItems.map(item =>
-              storeAPI.cart.add(accessToken, {
-                product_id: item.productId,
-                variant_id: item.variantId,
-                quantity: item.quantity,
-              })
-            )
-          ).then(() => {
-            localStorage.removeItem(GUEST_CART_KEY);
-            fetchCart();
-          }).catch(console.error);
-        } catch {
-          localStorage.removeItem(GUEST_CART_KEY);
-        }
-      }
+    if (
+      loadedForRef.current !== undefined &&
+      loadedForRef.current !== accessToken
+    ) {
+      fetchCart();
     }
-  }, [isAuthenticated, accessToken, fetchCart]);
+  }, [accessToken, fetchCart]);
 
   // Add item to cart
-  const addItem = async (productId: number, variantId?: number, quantity: number = 1) => {
+  const addItem = async (
+    productId: number,
+    variantId?: number,
+    quantity: number = 1,
+  ) => {
     try {
       setIsLoading(true);
       setError(null);
@@ -115,10 +122,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
       });
 
       setCart(updatedCart);
+      loadedForRef.current = accessToken;
       setIsOpen(true); // Open cart sidebar when item is added
     } catch (err) {
-      console.error('Failed to add item to cart:', err);
-      setError('Failed to add item to cart');
+      console.error("Failed to add item to cart:", err);
+      setError("Failed to add item to cart");
       throw err;
     } finally {
       setIsLoading(false);
@@ -135,14 +143,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setIsLoading(true);
       setError(null);
 
-      const updatedCart = await storeAPI.cart.updateItem(accessToken || undefined, itemId, {
-        quantity,
-      });
+      const updatedCart = await storeAPI.cart.updateItem(
+        accessToken || undefined,
+        itemId,
+        {
+          quantity,
+        },
+      );
 
       setCart(updatedCart);
     } catch (err) {
-      console.error('Failed to update cart item:', err);
-      setError('Failed to update cart');
+      console.error("Failed to update cart item:", err);
+      setError("Failed to update cart");
       throw err;
     } finally {
       setIsLoading(false);
@@ -155,11 +167,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setIsLoading(true);
       setError(null);
 
-      const updatedCart = await storeAPI.cart.removeItem(accessToken || undefined, itemId);
+      const updatedCart = await storeAPI.cart.removeItem(
+        accessToken || undefined,
+        itemId,
+      );
       setCart(updatedCart);
     } catch (err) {
-      console.error('Failed to remove cart item:', err);
-      setError('Failed to remove item');
+      console.error("Failed to remove cart item:", err);
+      setError("Failed to remove item");
       throw err;
     } finally {
       setIsLoading(false);
@@ -175,8 +190,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const updatedCart = await storeAPI.cart.clear(accessToken || undefined);
       setCart(updatedCart);
     } catch (err) {
-      console.error('Failed to clear cart:', err);
-      setError('Failed to clear cart');
+      console.error("Failed to clear cart:", err);
+      setError("Failed to clear cart");
       throw err;
     } finally {
       setIsLoading(false);
@@ -186,7 +201,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // Cart sidebar controls
   const openCart = () => setIsOpen(true);
   const closeCart = () => setIsOpen(false);
-  const toggleCart = () => setIsOpen(prev => !prev);
+  const toggleCart = () => setIsOpen((prev) => !prev);
 
   // Refresh cart from server
   const refreshCart = async () => {
@@ -214,6 +229,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         closeCart,
         toggleCart,
         refreshCart,
+        ensureCart,
       }}
     >
       {children}
@@ -224,7 +240,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 export function useCart() {
   const context = useContext(CartContext);
   if (context === undefined) {
-    throw new Error('useCart must be used within a CartProvider');
+    throw new Error("useCart must be used within a CartProvider");
   }
   return context;
 }

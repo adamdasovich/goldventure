@@ -11,6 +11,7 @@ import {
   Shield
 } from 'lucide-react';
 import SiteHeader from "@/components/SiteHeader";
+import { apiFetch } from '@/lib/api';
 
 interface QualificationData {
   investor_type: string;
@@ -43,17 +44,10 @@ export default function QualificationPage() {
 
   const fetchExistingQualification = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/qualifications/status/`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setExistingQualification(data);
-      }
+      // apiFetch attaches the stored session token itself (and refreshes an
+      // expired one); an anonymous visitor sends no Authorization header.
+      const data = await apiFetch<QualificationStatus>('/qualifications/status/');
+      setExistingQualification(data);
     } catch (error) {
       console.error('Error fetching qualification:', error);
     } finally {
@@ -110,29 +104,19 @@ export default function QualificationPage() {
     };
 
     try {
-      const token = localStorage.getItem('accessToken');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api'}/qualifications/`, {
+      await apiFetch('/qualifications/', {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
         body: JSON.stringify(payload),
       });
-
-      if (response.ok) {
-        await fetchExistingQualification();
-        alert(qualified
-          ? 'Congratulations! You qualify as an accredited investor.'
-          : 'Based on your responses, you do not currently meet the accredited investor criteria.'
-        );
-        router.push('/financial-hub');
-      } else {
-        alert('Failed to submit qualification. Please try again.');
-      }
+      await fetchExistingQualification();
+      alert(qualified
+        ? 'Congratulations! You qualify as an accredited investor.'
+        : 'Based on your responses, you do not currently meet the accredited investor criteria.'
+      );
+      router.push('/financial-hub');
     } catch (error) {
       console.error('Error submitting qualification:', error);
-      alert('An error occurred. Please try again.');
+      alert('Failed to submit qualification. Please try again.');
     } finally {
       setSubmitting(false);
     }

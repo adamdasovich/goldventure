@@ -69,7 +69,7 @@ function jobBadgeColor(status: string | undefined): string {
 }
 
 export default function NewsFlagsReportsPage() {
-  const { user } = useAuth();
+  const { user, accessToken } = useAuth();
   const [flags, setFlags] = useState<NewsReportFlag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -85,11 +85,10 @@ export default function NewsFlagsReportsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  const authHeader = () => ({
-    Authorization: `Bearer ${
-      typeof window !== "undefined" ? localStorage.getItem("accessToken") : ""
-    }`,
-  });
+  // The admin layout renders this page only once the auth state has loaded,
+  // so the token is already here; no header at all when it is missing.
+  const authHeader = (): Record<string, string> =>
+    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
   const fetchFlags = async () => {
     try {

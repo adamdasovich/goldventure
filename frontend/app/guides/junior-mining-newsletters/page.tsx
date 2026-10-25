@@ -7,6 +7,7 @@ import {
   COMPANY_DATABASE,
   WEEKLY_REPORT,
 } from "@/components/guides/RelatedResources";
+import { jsonLd } from "@/lib/jsonLd";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/junior-mining-newsletters";
@@ -181,11 +182,11 @@ export default function JuniorMiningNewslettersGuide() {
       <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }}
       />
 
       <div className="min-h-screen bg-slate-900">

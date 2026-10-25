@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import ExportButton from "@/components/ui/ExportButton";
@@ -290,11 +290,16 @@ export default function StockComparatorClient() {
     setSelected((prev) => prev.filter((c) => c.id !== id));
   };
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const runComparison = useCallback(async () => {
     if (selected.length < 1) {
       setError("Add at least one company to compare.");
       return;
     }
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -302,11 +307,13 @@ export default function StockComparatorClient() {
         company_ids: selected.map((c) => c.id).join(","),
         days: String(days),
       })) as ComparisonData;
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res);
     } catch (e) {
+      if (seq !== fetchSeq.current) return;
       setError((e as { message?: string } | undefined)?.message || "Failed to run the comparison.");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, [selected, days]);
 

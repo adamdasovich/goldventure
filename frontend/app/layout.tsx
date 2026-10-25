@@ -3,6 +3,7 @@ import { Archivo, Inter, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import ClientLayout from "./ClientLayout";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
+import { jsonLd } from "@/lib/jsonLd";
 
 /* Display face. Archivo is a grotesque with a width axis — set wide it reads
    like equipment signage, which suits a mining platform and is distinct from
@@ -341,17 +342,17 @@ export default function RootLayout({
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify(organizationJsonLd),
+            __html: jsonLd(organizationJsonLd),
           }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(websiteJsonLd) }}
         />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify(financeServiceJsonLd),
+            __html: jsonLd(financeServiceJsonLd),
           }}
         />
         {gaId && <GoogleAnalytics measurementId={gaId} />}

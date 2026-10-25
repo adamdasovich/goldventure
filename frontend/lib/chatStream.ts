@@ -11,8 +11,12 @@
  * - A server-decided rejection or mid-stream error event (ApiError) is
  *   surfaced, never re-posted — the server may already have charged the
  *   message, and re-posting would double-charge and double-run it.
- * - Only a transport-level failure before any text arrived (network drop,
- *   proxy trouble — a non-ApiError) falls back to the blocking endpoint.
+ * - Only a transport-level failure before ANY event arrived (network drop,
+ *   proxy trouble — a non-ApiError) falls back to the blocking endpoint. A
+ *   status or sources event means the server has started the model, so a
+ *   drop after one is an interruption, never a re-post.
+ * - An aborted send (modal closed, new question) resolves as "aborted" and
+ *   is not an error.
  * - Text callbacks are throttled (~12/s) so a long answer doesn't force a
  *   re-render per SSE chunk.
  * - Sources arrive as their own events while the model is still reading;
@@ -42,6 +46,11 @@ export type ChatOutcome =
     }
   | { kind: "session-expired" }
   | {
+      kind: "aborted";
+      /** Whatever streamed before the caller aborted. */
+      partialText: string;
+    }
+  | {
       kind: "error";
       message: string;
       /** Whatever streamed before the failure — show it with an interruption marker. */
@@ -68,6 +77,8 @@ export interface SendChatOptions {
   dialogueId?: number | null;
   /** false = keep nothing server-side. */
   save?: boolean;
+  /** Aborts the request (and cancels the stream) when signalled. */
+  signal?: AbortSignal;
   /** Live tool activity ("Reading the 43-101"), null when it clears. */
   onStatus: (status: string | null) => void;
   /** The full accumulated answer text so far (not a delta), throttled. */
@@ -90,6 +101,9 @@ export async function sendChatMessage(
   };
 
   let text = "";
+  // Set by the first status / sources / text event: the server has begun
+  // the turn, so a transport drop after this must not re-POST it.
+  let anyEventReceived = false;
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   const streamedSources: SocratesSource[] = [];
 
@@ -105,8 +119,12 @@ export async function sendChatMessage(
   };
 
   const callbacks = {
-    onStatus: (status: string) => opts.onStatus(status),
+    onStatus: (status: string) => {
+      anyEventReceived = true;
+      opts.onStatus(status);
+    },
     onText: (delta: string) => {
+      anyEventReceived = true;
       const first = text === "";
       text += delta;
       if (first) {
@@ -118,6 +136,7 @@ export async function sendChatMessage(
       }
     },
     onSources: (items: SocratesSource[]) => {
+      anyEventReceived = true;
       streamedSources.push(...items);
       opts.onSources?.(items);
     },
@@ -125,6 +144,7 @@ export async function sendChatMessage(
 
   const streamOnce = async (token: string): Promise<ChatStreamResult> => {
     text = "";
+    anyEventReceived = false;
     streamedSources.length = 0;
     try {
       return opts.companyId != null
@@ -133,8 +153,9 @@ export async function sendChatMessage(
             request,
             token,
             callbacks,
+            opts.signal,
           )
-        : await claudeAPI.chatStream(request, token, callbacks);
+        : await claudeAPI.chatStream(request, token, callbacks, opts.signal);
     } finally {
       finalFlush();
     }
@@ -147,8 +168,9 @@ export async function sendChatMessage(
             opts.companyId,
             request,
             token || undefined,
+            opts.signal,
           )
-        : await claudeAPI.chat(request, token || undefined);
+        : await claudeAPI.chat(request, token || undefined, opts.signal);
     text = response.message;
     opts.onStatus(null);
     opts.onText(text);
@@ -179,6 +201,8 @@ export async function sendChatMessage(
     dialogue: result.dialogue ?? null,
   });
 
+  const aborted = (): ChatOutcome => ({ kind: "aborted", partialText: text });
+
   const failure = (error: unknown): ChatOutcome => ({
     kind: "error",
     message: error instanceof Error ? error.message : "Failed to get response",
@@ -207,6 +231,7 @@ export async function sendChatMessage(
       // charge it twice.
       return text ? answer(result) : emptyAnswer();
     } catch (error) {
+      if (opts.signal?.aborted) return aborted();
       if (
         error instanceof ApiError &&
         error.status === 401 &&
@@ -221,6 +246,7 @@ export async function sendChatMessage(
           const result = await streamOnce(newToken);
           return text ? answer(result) : emptyAnswer();
         } catch (retryError) {
+          if (opts.signal?.aborted) return aborted();
           if (retryError instanceof ApiError && retryError.status === 401) {
             return { kind: "session-expired" };
           }
@@ -234,9 +260,11 @@ export async function sendChatMessage(
         return failure(error);
       }
 
-      if (!text) {
+      if (!text && !anyEventReceived) {
         // Transport-level failure before anything arrived — the blocking
-        // endpoint may still be reachable.
+        // endpoint may still be reachable. Once a status event has arrived
+        // the server is already running the model: re-posting would run
+        // (and charge) the message twice.
         return await blockingOnce(opts.accessToken);
       }
 
@@ -244,6 +272,7 @@ export async function sendChatMessage(
       return failure(error);
     }
   } catch (error) {
+    if (opts.signal?.aborted) return aborted();
     if (error instanceof ApiError && error.status === 401 && opts.accessToken) {
       return { kind: "session-expired" };
     }

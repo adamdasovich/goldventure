@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -122,7 +122,7 @@ export default function PropertyDetailClient({
   const [showInquiryModal, setShowInquiryModal] = useState(false);
   const [showProfileEdit, setShowProfileEdit] = useState(false);
   const [showResourceUpload, setShowResourceUpload] = useState(false);
-  const { user, accessToken } = useAuth();
+  const { user, accessToken, isLoading: authLoading } = useAuth();
 
   // Seed from server-rendered listing so crawlers + first paint have content.
   // Client-side refresh still runs to pick up auth-only fields (is_watchlisted).
@@ -138,8 +138,15 @@ export default function PropertyDetailClient({
     initialListing?.is_watchlisted || false,
   );
 
-  // Fetch listing
+  // One record_view per slug per visit. The effect below used to run once
+  // with no token and again when the token landed, fetching the listing and
+  // posting a view twice for every signed-in visitor.
+  const viewRecordedFor = useRef<string | null>(null);
+
+  // Fetch listing, once the auth state has loaded from storage so a
+  // signed-in visitor's first request already carries the token.
   useEffect(() => {
+    if (authLoading) return;
     const fetchListing = async () => {
       if (!slug) return;
 
@@ -173,10 +180,13 @@ export default function PropertyDetailClient({
         setSelectedImage(data.hero_image || data.media?.[0]?.file_url || null);
 
         // Record view
-        fetch(`${API_URL}/properties/listings/${slug}/record_view/`, {
-          method: "POST",
-          headers,
-        }).catch(console.error);
+        if (viewRecordedFor.current !== slug) {
+          viewRecordedFor.current = slug;
+          fetch(`${API_URL}/properties/listings/${slug}/record_view/`, {
+            method: "POST",
+            headers,
+          }).catch(console.error);
+        }
       } catch (err) {
         console.error("Failed to fetch listing:", err);
         setError(
@@ -189,7 +199,7 @@ export default function PropertyDetailClient({
 
     fetchListing();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- listing only decides whether to show the spinner; listing it would refetch after every response
-  }, [slug, accessToken]);
+  }, [slug, accessToken, authLoading]);
 
   const handleWatchlist = async () => {
     if (!user) {

@@ -10,6 +10,7 @@ import {
   ALL_TOOLS,
   CLOSED_FINANCINGS,
 } from "@/components/guides/RelatedResources";
+import { jsonLd } from "@/lib/jsonLd";
 
 export const metadata: Metadata = {
   // The root template appends the brand; a suffix here printed it twice.
@@ -178,15 +179,15 @@ export default function JuniorGoldMiningCompaniesGuide() {
       {/* Schema markup */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(howToSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(howToSchema) }}
       />
 
       <div className="min-h-screen bg-slate-900">

@@ -6,6 +6,7 @@ import {
   termAnchor,
 } from "@/lib/glossaryCategories";
 import { hasTermPage } from "@/lib/glossaryTermExtras";
+import { jsonLd } from "@/lib/jsonLd";
 
 export const revalidate = 3600;
 
@@ -97,7 +98,7 @@ export default async function GlossaryLayout({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       {children}
       {total > 0 && (

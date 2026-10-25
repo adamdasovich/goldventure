@@ -43,9 +43,19 @@ function takeCheckoutDraft(): CheckoutDraft | null {
 }
 
 export default function CheckoutPage() {
-  const { items, subtotalDollars, hasPhysicalItems, hasDigitalItems } =
-    useCart();
+  const {
+    items,
+    subtotalDollars,
+    hasPhysicalItems,
+    hasDigitalItems,
+    ensureCart,
+  } = useCart();
   const { accessToken, isAuthenticated, user } = useAuth();
+
+  // Lazy cart (2026-10-24): make sure it is loaded even on a direct visit.
+  useEffect(() => {
+    ensureCart();
+  }, [ensureCart]);
 
   const [shippingRates, setShippingRates] = useState<StoreShippingRate[]>([]);
   const [selectedRateId, setSelectedRateId] = useState<number | null>(null);

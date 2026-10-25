@@ -42,6 +42,15 @@ export function dedupeReleases<T extends ReleaseLike>(releases: T[]): T[] {
 }
 
 /**
+ * True for an absolute http(s) URL -- the only kind rendered as an href.
+ * Release URLs are scraped text; a "javascript:" or "data:" value must
+ * render as plain text, never as a link.
+ */
+export function isHttpUrl(url: string | null | undefined): url is string {
+  return !!url && /^https?:\/\//i.test(url);
+}
+
+/**
  * A release link that works from our domain. Some scraped rows store the
  * path the company's site used (a Sego "/wp-content/uploads/..." PDF, found
  * 2026-09-29), which rendered as a link to a 404 on our own domain. Resolve
@@ -52,10 +61,15 @@ export function releaseHref(
   website: string | null | undefined,
 ): string | null {
   if (!url) return null;
-  if (/^https?:\/\//i.test(url)) return url;
+  if (isHttpUrl(url)) return url;
   if (!website) return null;
   try {
-    return new URL(url, website).toString();
+    const resolved = new URL(url, website);
+    // A scheme-relative "//host/x" or an absolute non-http value ("mailto:",
+    // "javascript:") resolves fine; only http(s) becomes a link.
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:")
+      return null;
+    return resolved.toString();
   } catch {
     return null;
   }

@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
+import { useDialog } from "@/components/ui/Modal";
+import { LoginModal, RegisterModal } from "@/components/auth";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 interface UpgradeModalProps {
@@ -12,17 +15,48 @@ interface UpgradeModalProps {
 // Prospector is the only paid investor plan since Miner was retired, so there
 // is no tier to name — everything gated is gated at the same height.
 export default function UpgradeModal({ onClose, feature }: UpgradeModalProps) {
+  // The beta CTA opens the register dialog in place; it used to link to "/",
+  // which dropped the visitor on the homepage with nothing to sign up with.
+  const [auth, setAuth] = useState<"none" | "register" | "login">("none");
+  const { panelRef, onKeyDown } = useDialog({
+    onClose,
+    active: auth === "none",
+  });
+
+  if (auth === "register") {
+    return (
+      <RegisterModal
+        onClose={onClose}
+        onSwitchToLogin={() => setAuth("login")}
+      />
+    );
+  }
+  if (auth === "login") {
+    return (
+      <LoginModal
+        onClose={onClose}
+        onSwitchToRegister={() => setAuth("register")}
+      />
+    );
+  }
+
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center p-4"
       onClick={onClose}
+      onKeyDown={onKeyDown}
     >
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
 
       {/* Modal */}
       <div
-        className="relative glass-strong rounded-2xl max-w-md w-full p-6 animate-slide-in-up max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="upgrade-modal-title"
+        tabIndex={-1}
+        className="relative glass-strong rounded-2xl max-w-md w-full p-6 animate-slide-in-up max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close button */}
@@ -66,7 +100,10 @@ export default function UpgradeModal({ onClose, feature }: UpgradeModalProps) {
         {/* During the free beta this modal only ever reaches logged-out
             visitors (every account resolves to Prospector server-side), so it
             sells the free account instead of a plan. See BETA_MODE.md. */}
-        <h3 className="text-xl font-bold text-white text-center mb-2">
+        <h3
+          id="upgrade-modal-title"
+          className="text-xl font-bold text-white text-center mb-2"
+        >
           {BETA_FREE_ACCESS ? "Free During the Beta" : "Upgrade to Unlock"}
         </h3>
         <p className="text-slate-400 text-center text-sm mb-6">
@@ -84,13 +121,22 @@ export default function UpgradeModal({ onClose, feature }: UpgradeModalProps) {
         </p>
 
         <div className="space-y-3">
-          <Link href={BETA_FREE_ACCESS ? "/" : "/pricing"} className="block">
-            <Button variant="primary" size="lg" className="w-full cta-glow">
-              {BETA_FREE_ACCESS
-                ? "Create a Free Account"
-                : "View Plans & Pricing"}
+          {BETA_FREE_ACCESS ? (
+            <Button
+              variant="primary"
+              size="lg"
+              className="w-full cta-glow"
+              onClick={() => setAuth("register")}
+            >
+              Create a Free Account
             </Button>
-          </Link>
+          ) : (
+            <Link href="/pricing" className="block">
+              <Button variant="primary" size="lg" className="w-full cta-glow">
+                View Plans &amp; Pricing
+              </Button>
+            </Link>
+          )}
           <button
             onClick={onClose}
             className="w-full text-sm text-slate-400 hover:text-slate-300 transition-colors py-2"

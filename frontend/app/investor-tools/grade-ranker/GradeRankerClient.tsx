@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { toolsAPI } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
@@ -103,7 +103,12 @@ export default function GradeRankerClient() {
     useState<string[]>(DEFAULT_COMMODITIES);
   const [availableStages, setAvailableStages] = useState<string[]>([]);
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const fetchData = useCallback(async () => {
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -114,16 +119,18 @@ export default function GradeRankerClient() {
       if (minOunces) params.min_ounces = minOunces;
 
       const res = await toolsAPI.gradeRanker(params);
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res);
       if (res.commodities?.length) setAvailableCommodities(res.commodities);
       if (res.stages?.length) setAvailableStages(res.stages);
     } catch (err) {
+      if (seq !== fetchSeq.current) return;
       setError(
         (err as { message?: string } | undefined)?.message ||
           "Failed to load data",
       );
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, [commodity, sortBy, stage, minOunces]);
 

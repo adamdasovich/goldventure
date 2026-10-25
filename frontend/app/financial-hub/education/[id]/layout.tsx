@@ -28,11 +28,16 @@ interface Module {
   estimated_read_time_minutes: number;
 }
 
+// The segment is the module's numeric id; anything else never reaches the API.
+const ID_RE = /^\d{1,12}$/;
+
 async function fetchModule(id: string): Promise<Module | null> {
+  if (!ID_RE.test(id)) return null;
   try {
-    const res = await fetch(`${API_BASE_URL}/education/modules/${id}/`, {
-      next: { revalidate: 3600 },
-    });
+    const res = await fetch(
+      `${API_BASE_URL}/education/modules/${encodeURIComponent(id)}/`,
+      { next: { revalidate: 3600 } },
+    );
     if (!res.ok) return null;
     return await res.json();
   } catch {

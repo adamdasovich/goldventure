@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Badge } from "@/components/ui/Badge";
 import CompanyActions from "@/components/ui/CompanyActions";
 import { toolsAPI } from "@/lib/api";
@@ -157,8 +157,13 @@ export default function UnusualActivityClient() {
   }, [available, selected]);
 
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const runScan = useCallback(async () => {
     if (!selected) return;
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError(null);
     try {
@@ -167,11 +172,13 @@ export default function UnusualActivityClient() {
         days: String(days),
         volume_multiple: String(multiple),
       })) as ActivityData;
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res);
     } catch (e) {
+      if (seq !== fetchSeq.current) return;
       setError((e as { message?: string } | undefined)?.message || "Failed to scan for unusual activity.");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, [selected, days, multiple]);
 

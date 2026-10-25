@@ -51,7 +51,7 @@ interface RecordedRound {
 const ROUND_WINDOW_MS = 240 * 86400000;
 
 export default function NewsFlagsPage() {
-  const { user } = useAuth();
+  const { user, accessToken } = useAuth();
   const [flags, setFlags] = useState<NewsReleaseFlag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -88,8 +88,11 @@ export default function NewsFlagsPage() {
   const [supersedeChoice, setSupersedeChoice] = useState<number | null>(null);
   const [supersedeLoading, setSupersedeLoading] = useState(false);
 
-  const accessToken =
-    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+  // The admin layout renders this page only once the auth state has loaded,
+  // so the token is already here. The raw localStorage reads this replaces
+  // sent "Bearer null" when it was missing.
+  const authHeader = (): Record<string, string> =>
+    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
   const fetchFlags = async () => {
     try {
@@ -98,7 +101,7 @@ export default function NewsFlagsPage() {
         `${process.env.NEXT_PUBLIC_API_URL}/news-flags/?status=${statusFilter}`,
         {
           headers: {
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+            ...authHeader(),
           },
         },
       );
@@ -257,7 +260,7 @@ export default function NewsFlagsPage() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+            ...authHeader(),
           },
           body: JSON.stringify({ flag_ids: Array.from(selected) }),
         },
@@ -298,7 +301,7 @@ export default function NewsFlagsPage() {
         `${process.env.NEXT_PUBLIC_API_URL}/news-flags/${flag.id}/rounds/`,
         {
           headers: {
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+            ...authHeader(),
           },
         },
       );
@@ -335,7 +338,7 @@ export default function NewsFlagsPage() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+            ...authHeader(),
           },
           body: JSON.stringify({ financing_id: supersedeChoice }),
         },
@@ -376,7 +379,7 @@ export default function NewsFlagsPage() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+            ...authHeader(),
           },
           body: JSON.stringify({
             flag_ids: Array.from(selected),
@@ -476,7 +479,7 @@ export default function NewsFlagsPage() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+            ...authHeader(),
           },
           body: JSON.stringify({ notes: dismissNotes }),
         },
@@ -510,7 +513,7 @@ export default function NewsFlagsPage() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${localStorage.getItem("accessToken")}`,
+            ...authHeader(),
           },
           body: JSON.stringify({
             closing_date: closingDate || undefined,

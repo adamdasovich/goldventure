@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -242,18 +242,25 @@ export default function CatalystCalendarClient() {
   const [commodity, setCommodity] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("most_active");
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const fetchData = useCallback(async () => {
+    const seq = ++fetchSeq.current;
     setLoading(true);
     try {
       const params: Record<string, string> = { days: String(days) };
       if (commodity) params.commodity = commodity;
       const res = await toolsAPI.catalystCalendar(params);
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res);
       setError(null);
     } catch (err) {
+      if (seq !== fetchSeq.current) return;
       setError((err as { message?: string } | undefined)?.message || "Failed to load catalyst calendar data");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, [days, commodity]);
 

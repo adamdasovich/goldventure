@@ -2,6 +2,7 @@ import CompaniesClient from "./CompaniesClient";
 import CompanyDirectoryIndex from "./CompanyDirectoryIndex";
 import { fetchSignupOffer } from "@/lib/signupOffer";
 import type { Company } from "@/lib/api";
+import { jsonLd } from "@/lib/jsonLd";
 
 // Home > Companies, for the directory page only (see layout.tsx).
 const breadcrumbJsonLd = {
@@ -29,7 +30,10 @@ const API_BASE_URL =
   "http://localhost:8000/api";
 
 export default async function CompaniesPage() {
-  let initialCompanies: Company[] = [];
+  // null, not [], when the API did not answer: the client then fetches on
+  // mount instead of rendering (and ISR caching for an hour) an empty
+  // directory. [] is reserved for a genuine empty result.
+  let initialCompanies: Company[] | null = null;
   let initialTotalCount = 0;
 
   try {
@@ -53,7 +57,7 @@ export default async function CompaniesPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       <CompaniesClient
         initialCompanies={initialCompanies}

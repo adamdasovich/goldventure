@@ -198,9 +198,14 @@ export default function OpenFinancingsClient({
   const accessToken =
     typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later filter change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const fetchOpenFinancings = async ({
     silent = false,
   }: { silent?: boolean } = {}) => {
+    const seq = ++fetchSeq.current;
     try {
       if (!silent) setLoading(true);
 
@@ -228,14 +233,16 @@ export default function OpenFinancingsClient({
       }
 
       const json: OpenFinancingsResponse = await response.json();
+      if (seq !== fetchSeq.current) return; // stale response
       setData(json);
       setError(null);
     } catch (err) {
+      if (seq !== fetchSeq.current) return;
       setError(
         err instanceof Error ? err.message : "Failed to load open financings",
       );
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && seq === fetchSeq.current) setLoading(false);
     }
   };
 

@@ -8,6 +8,7 @@ import {
   CLOSED_FINANCINGS,
 } from "@/components/guides/RelatedResources";
 import { FinancingCTA } from "@/components/guides/FinancingCTA";
+import { jsonLd } from "@/lib/jsonLd";
 
 const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-junior-mining-companies-raise-money";
@@ -234,15 +235,15 @@ export default function FinancingPillarGuide() {
       <SiteHeader active="/guides" />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(howToSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(howToSchema) }}
       />
 
       <div className="min-h-screen bg-slate-900">

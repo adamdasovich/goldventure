@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/Card";
+import { useDialog } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { StructureTermsCard, inputCls } from "./StructureTermsCard";
@@ -111,6 +112,7 @@ export function FinancingWizard({
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { panelRef, onKeyDown } = useDialog({ onClose });
 
   // Step 1
   const [financingType, setFinancingType] = useState<string>(() =>
@@ -744,14 +746,24 @@ export function FinancingWizard({
         : "Financing Summary";
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto">
+    <div className="fixed inset-0 z-50 overflow-y-auto" onKeyDown={onKeyDown}>
       <div className="flex min-h-screen items-center justify-center p-4">
         <div className="fixed inset-0 bg-black/70" onClick={onClose} />
 
-        <Card className="relative z-10 w-full max-w-3xl p-6 max-h-[90dvh] overflow-y-auto">
+        <Card
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="financing-wizard-title"
+          tabIndex={-1}
+          className="relative z-10 w-full max-w-3xl p-6 max-h-[90dvh] overflow-y-auto outline-none"
+        >
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-xl font-semibold text-white">
+              <h2
+                id="financing-wizard-title"
+                className="text-xl font-semibold text-white"
+              >
                 {isClose
                   ? "Add Closed Financing from Flag"
                   : "Create New Financing"}

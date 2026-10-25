@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { apiFetch } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import {
   Shield,
@@ -63,27 +64,16 @@ export default function DRSDocuments() {
 
   const fetchDocuments = async () => {
     try {
-      const token = localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/drs/documents/`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
+      // apiFetch attaches the stored session token itself (and refreshes an
+      // expired one); an anonymous visitor sends no Authorization header.
+      const data = await apiFetch<DRSDocument[] | { results?: DRSDocument[] }>(
+        "/drs/documents/",
       );
-
-      if (response.ok) {
-        const data = await response.json();
-        // The endpoint is paginated ({count, results}) — treating it as a
-        // bare array left this page permanently empty
-        const docsArray = Array.isArray(data) ? data : data.results || [];
-        setDocuments(docsArray);
-        calculateSummary(docsArray);
-      } else {
-        setDocuments([]);
-        calculateSummary([]);
-      }
+      // The endpoint is paginated ({count, results}) — treating it as a
+      // bare array left this page permanently empty
+      const docsArray = Array.isArray(data) ? data : data.results || [];
+      setDocuments(docsArray);
+      calculateSummary(docsArray);
     } catch (error) {
       console.error("Error fetching DRS documents:", error);
       setDocuments([]);

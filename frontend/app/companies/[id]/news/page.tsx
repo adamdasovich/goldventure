@@ -10,6 +10,7 @@ import { tickerLine } from "@/lib/companySeo";
 import { MIN_INDEXABLE_NEWS } from "@/lib/companyNewsIndexing";
 import { fetchWithRetry } from "@/lib/newsFeed";
 import { releaseHref } from "@/lib/newsReleases";
+import { jsonLd } from "@/lib/jsonLd";
 
 /**
  * /companies/{id}-{slug}/news — every press release the site holds for one
@@ -334,7 +335,7 @@ export default async function CompanyNewsPage({ params }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       <SiteHeader active="/companies" />
 

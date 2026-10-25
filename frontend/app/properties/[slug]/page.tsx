@@ -4,17 +4,24 @@ import { fetchJsonOr404 } from "@/lib/apiFetch";
 import type { PropertyListing } from "@/types/property";
 
 import PropertyDetailClient from "./PropertyDetailClient";
+import { jsonLd } from "@/lib/jsonLd";
 
 const API_URL =
   process.env.API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
+// Listing slugs come from Django's slugify (lowercase letters, digits, "-"
+// and "_"; SlugField max_length 255). Anything else is not a listing and
+// never reaches the API.
+const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,254}$/;
+
 // null only on an API 404; a dropped connection throws (lib/apiFetch.ts) so
 // a listing is never cached as "not found".
 async function getProperty(slug: string) {
+  if (!SLUG_RE.test(slug)) return null;
   return fetchJsonOr404<PropertyListing>(
-    `${API_URL}/properties/listings/${slug}/`,
+    `${API_URL}/properties/listings/${encodeURIComponent(slug)}/`,
     {
       next: { revalidate: 1800 },
     },
@@ -143,11 +150,11 @@ export default async function PropertyDetailPage({ params }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(productJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       <PropertyDetailClient initialListing={property} />
     </>

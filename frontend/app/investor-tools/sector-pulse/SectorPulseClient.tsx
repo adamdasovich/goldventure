@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import ExportButton from "@/components/ui/ExportButton";
@@ -180,15 +180,22 @@ export default function SectorPulseClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Monotonic request counter: a slow earlier response must not overwrite
+  // the result of a later change; only the newest request writes state.
+  const fetchSeq = useRef(0);
+
   const fetchData = useCallback(async () => {
+    const seq = ++fetchSeq.current;
     try {
       const res = await toolsAPI.sectorPulse();
+      if (seq !== fetchSeq.current) return; // stale response
       setData(res);
       setError(null);
     } catch (err) {
+      if (seq !== fetchSeq.current) return;
       setError((err as { message?: string } | undefined)?.message || "Failed to load sector data");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeq.current) setLoading(false);
     }
   }, []);
 

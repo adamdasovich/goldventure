@@ -15,6 +15,7 @@ import CompanyReleaseSearch, {
 } from "./CompanyReleaseSearch";
 import RefreshButton from "./RefreshButton";
 import ReleaseList, { fmtDate, typeSentence } from "./ReleaseList";
+import { jsonLd } from "@/lib/jsonLd";
 
 /**
  * /news — every junior mining press release from the past seven days,
@@ -123,7 +124,7 @@ export default async function NewsPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       <SiteHeader active="/news" />
 

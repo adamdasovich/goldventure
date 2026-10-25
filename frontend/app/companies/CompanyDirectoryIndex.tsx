@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
+import { fetchJsonOr404 } from "@/lib/apiFetch";
 
 /**
  * A crawlable A-Z index of every company.
@@ -38,23 +39,16 @@ async function fetchAllCompanies(): Promise<DirectoryCompany[]> {
 
   while (hasMore) {
     const url = `${API_BASE_URL}/companies/?page=${page}&page_size=100`;
-    let data: {
+    // Retry, and throw rather than swallow: returning [] on a blip would bake
+    // an empty index into the static build, or into the ISR cache for an
+    // hour, and quietly undo the point of the page. A throw lets ISR keep the
+    // previous render; during a build it fails the build and deploy.sh keeps
+    // the previous one (lib/apiFetch.ts has the rule). null is a 404, which
+    // DRF answers for a page past the end.
+    const data = await fetchJsonOr404<{
       results?: DirectoryCompany[];
       next?: string | null;
-    } | null = null;
-    // Retry rather than swallow: returning [] on a blip would bake an empty
-    // index into the static build and quietly undo the point of the page.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const res = await fetch(url, { next: { revalidate: 3600 } });
-        if (!res.ok) break;
-        data = await res.json();
-        break;
-      } catch {
-        if (attempt === 2) break;
-        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
-      }
-    }
+    }>(url, { next: { revalidate: 3600 } });
     if (!data) break;
 
     companies = [...companies, ...(data.results || [])];

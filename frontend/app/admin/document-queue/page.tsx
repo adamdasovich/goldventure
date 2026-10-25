@@ -300,7 +300,7 @@ function fileName(url: string): string {
 }
 
 export default function DocumentQueuePage() {
-  const { user } = useAuth();
+  const { user, accessToken } = useAuth();
   const [jobs, setJobs] = useState<QueueJob[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -325,11 +325,10 @@ export default function DocumentQueuePage() {
   const showJevPicks = source === "technical" || source === "flags";
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  const authHeader = () => ({
-    Authorization: `Bearer ${
-      typeof window !== "undefined" ? localStorage.getItem("accessToken") : ""
-    }`,
-  });
+  // The admin layout renders this page only once the auth state has loaded,
+  // so the token is already here; no header at all when it is missing.
+  const authHeader = (): Record<string, string> =>
+    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
   useEffect(() => {
     fetchJobs();

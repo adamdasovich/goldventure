@@ -4,6 +4,7 @@ import { fetchJsonOr404 } from "@/lib/apiFetch";
 import type { StoreProductDetail, StoreProductList } from "@/types/api";
 
 import ProductPageClient from "./ProductPageClient";
+import { jsonLd } from "@/lib/jsonLd";
 
 const API_URL =
   process.env.API_BASE_URL ||
@@ -172,11 +173,11 @@ export default async function ProductPage({ params }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(productJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
       <ProductPageClient initialProduct={product} initialRelated={related} />
     </>
