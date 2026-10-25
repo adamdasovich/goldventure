@@ -1,5 +1,7 @@
 # Codebase audit, 2026-10-24
 
+> **Status 2026-10-25:** every finding below was fixed and deployed in commits 92e18dc (backend, migrations 0119/0120), e6ab0b8 (ops) and 11d26b6 (frontend). Items that turned into follow-ups rather than fixes are in `BACKLOG.md` dated 2026-10-25 (raw-localStorage clients, cart merge on login, commodityFacets error handling, Strapi slug live check, news_scrape_trigger job id, celery-beat EnvironmentFile).
+
 Read-only review of the whole repository at commit bd20aee: ~130,000 lines
 across the Django backend (views, serializers, models, Celery tasks, scrapers,
 the Socrates AI layer, GPU orchestration, deploy tooling) and the Next.js
