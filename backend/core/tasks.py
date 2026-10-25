@@ -8,11 +8,12 @@ import logging
 import time
 import traceback
 from celery import shared_task
-from celery.exceptions import Retry
+from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.conf import settings
 from django.utils import timezone
 from datetime import datetime
 from .models import DocumentProcessingJob, Company, NewsRelease, Document
+from .trading_calendar import today_et
 from .news_classification import (
     classify_release_type,
     is_material_release_type,
@@ -914,6 +915,16 @@ def scrape_company_news_task(self, company_id):
             'news_count': 0
         }
 
+    except SoftTimeLimitExceeded:
+        # Out of time is not a transient fault: three backoff retries of a
+        # 30-minute crawl were re-running the same site (audit 2026-10-24).
+        logger.error(f"[NEWS] Company {company_id}: soft time limit reached; not retried")
+        return {
+            'status': 'timeout',
+            'message': 'News scrape exceeded its time limit',
+            'news_count': 0
+        }
+
     except Exception as e:
         # Retry on failure with exponential backoff (handled by retry_backoff=True)
         self.retry(exc=e)
@@ -1127,8 +1138,12 @@ def auto_discover_and_process_documents_task(self, company_ids=None, document_ty
             # weekly run crawled the same 25 companies every Sunday and
             # coverage never advanced past them.
             from django.db.models import F
+            # Live companies only (2026-10-24): the rotation was crawling
+            # soft-deleted, inactive and unapproved rows. Same filter as
+            # tasks_financials.huntable_companies, plus approval.
             companies = Company.objects.filter(
-                website__isnull=False
+                website__isnull=False, is_active=True, is_deleted=False,
+                approval_status='approved',
             ).exclude(website='').order_by(
                 F('last_discovered_at').asc(nulls_first=True), 'id'
             )
@@ -1633,11 +1648,18 @@ def scrape_all_companies_news_task(self):
     # Reduced from 30s to 10s since each task hits DIFFERENT domains (no IP blocking risk)
     # Combined with URL caching optimization, this cuts total scrape time significantly
     SCRAPE_DELAY_SECONDS = 10
+    # Redis redelivers a reserved message after visibility_timeout (7200 s);
+    # a countdown past that is delivered twice. 5400 keeps the tail under it
+    # with room for the queue to drain; past ~540 companies the rest start
+    # together and the scrape queue's 4 slots pace them (audit 2026-10-24).
+    STAGGER_CAP_SECONDS = 5400
 
     try:
-        # Get all companies with websites
+        # Live companies only (2026-10-24): the batch was crawling
+        # soft-deleted, inactive and unapproved rows.
         companies = Company.objects.filter(
-            website__isnull=False
+            website__isnull=False, is_active=True, is_deleted=False,
+            approval_status='approved',
         ).exclude(website='').order_by('name')
 
         total_companies = companies.count()
@@ -1647,10 +1669,15 @@ def scrape_all_companies_news_task(self):
 
         # Spawn individual tasks for each company with staggered delays
         task_ids = []
+        cap_logged = False
         for i, company in enumerate(companies):
             # Queue individual task with countdown delay
             # First company starts immediately, subsequent ones are delayed
-            countdown = i * SCRAPE_DELAY_SECONDS
+            countdown = min(i * SCRAPE_DELAY_SECONDS, STAGGER_CAP_SECONDS)
+            if countdown == STAGGER_CAP_SECONDS and not cap_logged:
+                cap_logged = True
+                logger.warning(f"Stagger cap reached at company {i} of {total_companies}; "
+                               f"the rest are queued at {STAGGER_CAP_SECONDS}s")
             task = scrape_single_company_news_task.apply_async(
                 args=[company.id],
                 countdown=countdown
@@ -1872,12 +1899,18 @@ def scrape_company_website_task(self, job_id: int, sections: list = None):
     except Exception as e:
         logger.exception(f"[ASYNC SCRAPE] Job {job_id} failed: {str(e)}")
 
-        # Update job with failure
+        # 'failed' only on the last attempt: the idempotency check at the top
+        # skips a failed job, so marking it before self.retry() meant every
+        # retry was skipped (audit 2026-10-24). Until then the job goes back
+        # to 'pending' with started_at kept, which the stuck-job cleanup
+        # leaves alone (it only rescues never-started jobs).
+        final = self.request.retries >= self.max_retries
         try:
             job = ScrapingJob.objects.get(id=job_id)
-            job.status = 'failed'
-            job.completed_at = timezone.now()
-            job.error_messages = [str(e)]
+            job.status = 'failed' if final else 'pending'
+            job.completed_at = timezone.now() if final else None
+            job.error_messages = [str(e)] if final else [
+                f'attempt {self.request.retries + 1} failed, retrying: {str(e)[:500]}']
             job.error_traceback = traceback.format_exc()
             job.save()
         except Exception as update_err:
@@ -2360,7 +2393,12 @@ def cleanup_stuck_jobs_task(self):
             if job.job_type == 'preview':
                 task = scrape_company_website_task.delay(job.id, sections=job.sections_to_process or None)
             else:
-                task = scrape_and_save_company_task.delay(job_id=job.id, update_existing=False)
+                # The job row carries who asked (initiated_by) and how
+                # (update_existing, stored since 2026-10-24), so a rescued
+                # re-onboard runs as the update it was requested as.
+                task = scrape_and_save_company_task.delay(
+                    job_id=job.id, update_existing=bool(job.update_existing),
+                    user_id=job.initiated_by_id)
             logger.info(f"[CLEANUP] Re-queued task {task.id} for ScrapingJob {job.id} ({job.job_type})")
             scraping_retried += 1
         except Exception as e:
@@ -3098,11 +3136,32 @@ def store_company_profile_in_rag_task(self, company_id: int):
         return {'status': 'error', 'error': str(e)}
 
 
-@shared_task
-def send_weekly_briefings_task():
+# Weekly mail: one send per (user, kind, week), logged in WeeklyMailLog.
+# Under acks_late a worker lost mid-loop redelivers the task, which used to
+# mail everyone again; and with no time limit a stuck send ran into the next
+# beat tick (audit 2026-10-24). The soft limit stops the loop cleanly; the
+# users not yet logged go out on the next run or redelivery.
+WEEKLY_MAIL_TIME_LIMIT = 1500
+WEEKLY_MAIL_SOFT_LIMIT = 1440
+
+
+def _weekly_mail_sent_to(kind: str, week_ending) -> set:
+    from core.models.users import WeeklyMailLog
+    return set(WeeklyMailLog.objects.filter(kind=kind, week_ending=week_ending)
+               .values_list('user_id', flat=True))
+
+
+def _log_weekly_mail(user, kind: str, week_ending) -> None:
+    from core.models.users import WeeklyMailLog
+    WeeklyMailLog.objects.get_or_create(user=user, kind=kind, week_ending=week_ending)
+
+
+@shared_task(bind=True, time_limit=WEEKLY_MAIL_TIME_LIMIT, soft_time_limit=WEEKLY_MAIL_SOFT_LIMIT,
+             on_failure=log_task_failure)
+def send_weekly_briefings_task(self):
     """
     Email the weekly watchlist briefing to every opted-in user (runs Mondays).
-    Skips users whose watchlist is empty.
+    Skips users whose watchlist is empty, and users already mailed today.
     """
     from core.models import User
     from core.views.dashboard import build_briefing, briefing_email_token
@@ -3112,30 +3171,42 @@ def send_weekly_briefings_task():
         email_briefing_enabled=True, is_active=True,
     ).exclude(email='')
 
-    sent = skipped = failed = 0
-    for user in users:
-        try:
-            briefing = build_briefing(user)
-            if not briefing.get('has_watchlist'):
-                skipped += 1
+    week = today_et()
+    done = _weekly_mail_sent_to('briefing', week)
+    sent = skipped = failed = already = 0
+    try:
+        for user in users:
+            if user.id in done:
+                already += 1
                 continue
-            token = briefing_email_token(user)
-            unsubscribe_url = (
-                'https://juniorminingintelligence.com'
-                f'/api/briefing-email/unsubscribe/?token={token}'
-            )
-            if EmailService.send_weekly_briefing(user, briefing, unsubscribe_url):
-                sent += 1
-            else:
+            try:
+                briefing = build_briefing(user)
+                if not briefing.get('has_watchlist'):
+                    skipped += 1
+                    continue
+                token = briefing_email_token(user)
+                unsubscribe_url = (
+                    'https://juniorminingintelligence.com'
+                    f'/api/briefing-email/unsubscribe/?token={token}'
+                )
+                if EmailService.send_weekly_briefing(user, briefing, unsubscribe_url):
+                    _log_weekly_mail(user, 'briefing', week)
+                    sent += 1
+                else:
+                    failed += 1
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                logger.error(f"Weekly briefing failed for user {user.id}: {str(e)}")
                 failed += 1
-        except Exception as e:
-            logger.error(f"Weekly briefing failed for user {user.id}: {str(e)}")
-            failed += 1
+    except SoftTimeLimitExceeded:
+        logger.error(f"Weekly briefings: soft time limit after sent={sent}; "
+                     f"the rest go out on the next run")
 
     logger.info(
-        f"Weekly briefings: sent={sent} skipped={skipped} failed={failed}"
+        f"Weekly briefings: sent={sent} skipped={skipped} failed={failed} already_sent={already}"
     )
-    return {'sent': sent, 'skipped': skipped, 'failed': failed}
+    return {'sent': sent, 'skipped': skipped, 'failed': failed, 'already_sent': already}
 
 
 # =============================================================================
@@ -3150,34 +3221,18 @@ def _most_recent_friday(today=None):
     return d - timedelta(days=(d.weekday() - 4) % 7)
 
 
-@shared_task(bind=True, max_retries=2, default_retry_delay=600)
-def generate_weekly_industry_report_task(self, week_ending: str = None):
-    """
-    Build the Friday weekly industry report. Idempotent on (week_ending):
-    re-running for the same week overwrites the existing row.
-
-    Args:
-        week_ending: Optional 'YYYY-MM-DD'. Defaults to the most recent
-            Friday in local time (so the scheduled 5:30 PM ET run picks up
-            today's date when running on a Friday).
-    """
-    from datetime import date as date_cls
+def _build_weekly_industry_report(wk, started, stored_narrative=None):
+    """Build and store one week's report. On failure the row is marked failed
+    and the error re-raised for the task to retry. `stored_narrative` (kept
+    by an earlier attempt that failed past the Claude call) is reused rather
+    than paid for again (2026-10-24)."""
     from django.core.files.base import ContentFile
 
-    from core.models import User, WeeklyIndustryReport
+    from core.models import WeeklyIndustryReport
     from core.reports.weekly_industry import collect_weekly_data
     from core.reports.scoring import annotate
     from core.reports.narrative import attach_narrative
     from core.reports.render import render_report
-    from core.email_service import EmailService
-    from core.views.dashboard import weekly_report_email_token
-
-    if week_ending:
-        wk = date_cls.fromisoformat(week_ending)
-    else:
-        wk = _most_recent_friday()
-
-    started = timezone.now()
 
     report, _ = WeeklyIndustryReport.objects.update_or_create(
         week_ending=wk,
@@ -3187,7 +3242,14 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
     try:
         data = collect_weekly_data(wk)
         data = annotate(data)
-        data = attach_narrative(data)
+        if stored_narrative:
+            data = {**data, 'narrative': stored_narrative}
+        else:
+            data = attach_narrative(data)
+            # Keep the narrative before rendering: a failure past this point
+            # retries without a second Claude call.
+            report.data_snapshot = data
+            report.save(update_fields=['data_snapshot', 'updated_at'])
 
         html, pdf_bytes = render_report(data)
 
@@ -3212,42 +3274,104 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
         report.error_message = f"{type(exc).__name__}: {exc}"
         report.generation_duration_seconds = int((timezone.now() - started).total_seconds())
         report.save()
-        raise self.retry(exc=exc)
+        raise
+    return report
+
+
+@shared_task(bind=True, max_retries=2, default_retry_delay=600,
+             time_limit=WEEKLY_MAIL_TIME_LIMIT, soft_time_limit=WEEKLY_MAIL_SOFT_LIMIT)
+def generate_weekly_industry_report_task(self, week_ending: str = None, force: bool = False):
+    """
+    Build the Friday weekly industry report. Idempotent on (week_ending):
+    a week already `completed` is not rebuilt unless `force`, only the mail
+    not yet logged goes out; a retry after a failure reuses the stored
+    narrative rather than paying for a second Claude call (2026-10-24).
+
+    Args:
+        week_ending: Optional 'YYYY-MM-DD'. Defaults to the most recent
+            Friday in local time (so the scheduled 5:30 PM ET run picks up
+            today's date when running on a Friday).
+        force: Rebuild (and re-narrate) a week that is already completed.
+    """
+    from datetime import date as date_cls
+
+    from core.models import User, WeeklyIndustryReport
+    from core.email_service import EmailService
+    from core.views.dashboard import weekly_report_email_token
+
+    if week_ending:
+        wk = date_cls.fromisoformat(week_ending)
+    else:
+        wk = _most_recent_friday()
+
+    started = timezone.now()
+
+    existing = WeeklyIndustryReport.objects.filter(week_ending=wk).first()
+    built = False
+    if existing is not None and existing.status == 'completed' and not force:
+        # A redelivery or a second trigger: the report stands; only the
+        # recipients not yet logged are left to do.
+        report = existing
+        logger.info(f"Weekly industry report {wk.isoformat()} already completed; mail only")
+    else:
+        stored_narrative = None
+        if existing is not None and not force:
+            stored_narrative = (existing.data_snapshot or {}).get('narrative') or None
+        try:
+            report = _build_weekly_industry_report(wk, started, stored_narrative)
+        except Exception as exc:
+            raise self.retry(exc=exc)
+        built = True
 
     # Email every account that has not opted out (default on since 2026-09-22).
-    # Each message carries its own signed one-click unsubscribe link.
+    # Each message carries its own signed one-click unsubscribe link. One
+    # send per user per week (WeeklyMailLog); the soft limit ends the loop
+    # and the rest go out on the redelivery.
     public_url = f"https://juniorminingintelligence.com/api/reports/weekly/{wk.isoformat()}/"
-    sent = failed = 0
-    for user in User.objects.filter(
-        email_weekly_industry_report_enabled=True, is_active=True,
-    ).exclude(email=''):
-        try:
-            unsubscribe_url = (
-                'https://juniorminingintelligence.com'
-                f'/api/weekly-report-email/unsubscribe/?token={weekly_report_email_token(user)}'
-            )
-            if EmailService.send_weekly_industry_report(
-                user, report, public_url, unsubscribe_url,
-            ):
-                sent += 1
-            else:
+    done = _weekly_mail_sent_to('industry_report', wk)
+    sent = failed = already = 0
+    try:
+        for user in User.objects.filter(
+            email_weekly_industry_report_enabled=True, is_active=True,
+        ).exclude(email=''):
+            if user.id in done:
+                already += 1
+                continue
+            try:
+                unsubscribe_url = (
+                    'https://juniorminingintelligence.com'
+                    f'/api/weekly-report-email/unsubscribe/?token={weekly_report_email_token(user)}'
+                )
+                if EmailService.send_weekly_industry_report(
+                    user, report, public_url, unsubscribe_url,
+                ):
+                    _log_weekly_mail(user, 'industry_report', wk)
+                    sent += 1
+                else:
+                    failed += 1
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                logger.error(f"Weekly industry report email failed for user {user.id}: {e}")
                 failed += 1
-        except Exception as e:
-            logger.error(f"Weekly industry report email failed for user {user.id}: {e}")
-            failed += 1
+    except SoftTimeLimitExceeded:
+        logger.error(f"Weekly industry report {wk.isoformat()}: soft time limit after "
+                     f"emails_sent={sent}; the rest go out on the next run")
 
     logger.info(
         f"Weekly industry report week_ending={wk.isoformat()} "
         f"status={report.status} duration={report.generation_duration_seconds}s "
-        f"emails_sent={sent} emails_failed={failed}"
+        f"emails_sent={sent} emails_failed={failed} already_sent={already}"
     )
 
     # Announce it on X. Off until X_AUTOPOST_ENABLED is set, so the first
     # weeks can be previewed with `manage.py post_weekly_to_x` instead.
+    # Only when this run built the report: a mail-only redelivery must not
+    # announce it again.
     from django.conf import settings
-    if report.status == 'completed' and getattr(settings, 'X_AUTOPOST_ENABLED', False):
+    if built and getattr(settings, 'X_AUTOPOST_ENABLED', False):
         post_weekly_report_to_x_task.delay(wk.isoformat())
-    if report.status == 'completed':
+    if built:
         # Tell Bing the new report and roundup pages exist, plus their indexes.
         indexnow_submit_task.delay([
             f"https://juniorminingintelligence.com/reports/weekly/{wk.isoformat()}",
@@ -3260,8 +3384,10 @@ def generate_weekly_industry_report_task(self, week_ending: str = None):
         'week_ending': wk.isoformat(),
         'status': report.status,
         'duration_seconds': report.generation_duration_seconds,
+        'built': built,
         'emails_sent': sent,
         'emails_failed': failed,
+        'emails_already_sent': already,
     }
 
 
@@ -3752,7 +3878,7 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
     )
 
     now = timezone.now()
-    today = now.date()
+    today = today_et()  # Toronto's date: the box is UTC, a day ahead from 8 PM ET (2026-10-24)
 
     HUNT_STATE_FIELDS = [
         'document_category', 'project_name', 'hunt_status',

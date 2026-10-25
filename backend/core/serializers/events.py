@@ -4,7 +4,7 @@ Convert Django models to/from JSON
 """
 
 from rest_framework import serializers
-from .users import UserSerializer
+from .users import UserBriefSerializer
 from .companies import CompanySerializer
 from ..models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
@@ -39,7 +39,7 @@ from ..models import (
 
 class EventSpeakerSerializer(serializers.ModelSerializer):
     """Serializer for event speakers"""
-    user = UserSerializer(read_only=True)
+    user = UserBriefSerializer(read_only=True)
     user_id = serializers.IntegerField(write_only=True)
 
     class Meta:
@@ -52,7 +52,7 @@ class EventSpeakerSerializer(serializers.ModelSerializer):
 
 class EventRegistrationSerializer(serializers.ModelSerializer):
     """Serializer for event registrations"""
-    user = UserSerializer(read_only=True)
+    user = UserBriefSerializer(read_only=True)
 
     class Meta:
         model = EventRegistration
@@ -64,8 +64,8 @@ class EventRegistrationSerializer(serializers.ModelSerializer):
 
 class EventQuestionSerializer(serializers.ModelSerializer):
     """Serializer for event questions"""
-    user = UserSerializer(read_only=True)
-    answered_by = UserSerializer(read_only=True)
+    user = UserBriefSerializer(read_only=True)
+    answered_by = UserBriefSerializer(read_only=True)
 
     class Meta:
         model = EventQuestion
@@ -78,7 +78,7 @@ class EventQuestionSerializer(serializers.ModelSerializer):
 
 class EventReactionSerializer(serializers.ModelSerializer):
     """Serializer for event reactions"""
-    user = UserSerializer(read_only=True)
+    user = UserBriefSerializer(read_only=True)
 
     class Meta:
         model = EventReaction
@@ -91,7 +91,7 @@ class EventReactionSerializer(serializers.ModelSerializer):
 class SpeakerEventListSerializer(serializers.ModelSerializer):
     """Serializer for list view of speaker events"""
     company = CompanySerializer(read_only=True)
-    created_by = UserSerializer(read_only=True)
+    created_by = UserBriefSerializer(read_only=True)
     speakers = EventSpeakerSerializer(many=True, read_only=True)
     is_registered = serializers.SerializerMethodField()
     can_register = serializers.SerializerMethodField()
@@ -127,9 +127,12 @@ class SpeakerEventListSerializer(serializers.ModelSerializer):
 class SpeakerEventDetailSerializer(serializers.ModelSerializer):
     """Detailed serializer for speaker events"""
     company = CompanySerializer(read_only=True)
-    created_by = UserSerializer(read_only=True)
+    created_by = UserBriefSerializer(read_only=True)
     speakers = EventSpeakerSerializer(many=True, read_only=True)
-    registrations = EventRegistrationSerializer(many=True, read_only=True)
+    # 2026-10-24: the registrant list is no longer part of the public detail
+    # payload; the owner-only ``registrations`` action on the viewset serves
+    # it (and only staff get emails). ``user_registration`` below still tells
+    # the caller about their own row.
     questions = EventQuestionSerializer(many=True, read_only=True)
     is_registered = serializers.SerializerMethodField()
     can_register = serializers.SerializerMethodField()
@@ -147,7 +150,7 @@ class SpeakerEventDetailSerializer(serializers.ModelSerializer):
             'registered_count', 'attended_count', 'questions_count',
             'created_at', 'updated_at',
             # Nested serializers
-            'speakers', 'registrations', 'questions',
+            'speakers', 'questions',
             # Method fields
             'is_registered', 'can_register', 'user_registration',
         ]

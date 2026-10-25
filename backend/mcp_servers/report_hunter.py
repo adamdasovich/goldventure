@@ -33,9 +33,10 @@ import asyncio
 import calendar
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import requests
@@ -1366,9 +1367,13 @@ def held_for_size(ranked: List[Dict], rejected_urls=()) -> Optional[Dict]:
 # produced 149 candidates spread across two hostnames, shared by every flag of
 # the company, which meant hundreds of blocking DNS lookups for two answers.
 # Scheme+host is the right key: the private-IP and metadata checks depend on
-# nothing else, and a poisoned path cannot change the verdict.
-_SAFE_HOST_CACHE: Dict[str, bool] = {}
+# nothing else, and a poisoned path cannot change the verdict. A verdict lives
+# _SAFE_HOST_TTL_S: the worker process runs for days, and a host whose record
+# moved to a private address kept its old 'safe' answer for all of them.
+# (2026-10-24)
+_SAFE_HOST_CACHE: Dict[str, Tuple[bool, float]] = {}  # key -> (verdict, expires_at)
 _SAFE_HOST_CACHE_MAX = 512
+_SAFE_HOST_TTL_S = 600
 
 
 def is_safe_candidate_url(url: str) -> bool:
@@ -1390,8 +1395,8 @@ def is_safe_candidate_url(url: str) -> bool:
         return False
 
     cached = _SAFE_HOST_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    if cached is not None and cached[1] > time.monotonic():
+        return cached[0]
 
     try:
         from core.security_utils import is_safe_url
@@ -1406,7 +1411,7 @@ def is_safe_candidate_url(url: str) -> bool:
 
     if len(_SAFE_HOST_CACHE) >= _SAFE_HOST_CACHE_MAX:
         _SAFE_HOST_CACHE.clear()  # crude, but a hunt never nears this many hosts
-    _SAFE_HOST_CACHE[cache_key] = verdict
+    _SAFE_HOST_CACHE[cache_key] = (verdict, time.monotonic() + _SAFE_HOST_TTL_S)
     return verdict
 
 
@@ -1650,8 +1655,16 @@ _MAX_PAGES_PER_COMPANY = 14
 
 
 async def _fetch(crawler, url: str, config) -> Optional[str]:
-    """Fetch one page, returning HTML or None. Never raises."""
+    """Fetch one page, returning HTML or None. Never raises.
+
+    Gated by the SSRF check: the URLs here are stored release links, company
+    websites and pages discovered off them, and Playwright dials whatever it
+    is given. financial_hunter shares this helper. (2026-10-24)
+    """
     try:
+        if not is_safe_candidate_url(url):
+            logger.info('[HUNT] refusing to navigate to %s', (url or '')[:120])
+            return None
         result = await crawler.arun(url=url, config=config)
         if result and getattr(result, 'success', False):
             return result.html

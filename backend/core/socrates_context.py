@@ -5,8 +5,10 @@ The assistant used to learn what a question was about only by calling
 tools: a company question cost a details call, a price call and a news
 call before any reasoning. This module reads the question server-side,
 finds the companies, projects, people and metals it names, and renders a
-compact, verified block for the system prompt, so many questions need no
-tool call at all and the rest start with the company already in hand.
+compact, verified block that opens the user turn (in the system prompt
+until 2026-10-24, which broke the prompt cache every turn), so many
+questions need no tool call at all and the rest start with the company
+already in hand.
 
 Everything here is cheap: the company and project name tables are cached
 for ten minutes, the per-company card is a handful of indexed queries, and
@@ -27,6 +29,10 @@ logger = logging.getLogger(__name__)
 MAX_COMPANIES = 3
 MAX_PROJECTS = 2
 MAX_PEOPLE = 2
+# Capitalised phrases of a question that may go to the database as a person
+# lookup. A long pasted message had hundreds, each an iregex scan of the
+# management table and the SEDI filings (audit 2026-10-24).
+MAX_PEOPLE_CANDIDATES = 20
 NAME_TABLE_TTL = 600
 
 # Words that are company names on their own but also ordinary words in a
@@ -141,17 +147,45 @@ def find_projects(message: str, exclude_company_ids: List[int]) -> List[Tuple[in
     return out[:MAX_PROJECTS]
 
 
+def _known_name_tokens() -> frozenset:
+    """Every word of every displayed management name and every SEDI insider
+    name, lower-cased, cached ten minutes. A phrase whose words are not all
+    in here cannot match a row, so it never reaches the database."""
+    toks = cache.get('socrates-ctx-name-tokens')
+    if toks is not None:
+        return toks
+    from core.models import CompanyPerson, InsiderFiling
+    from mcp_servers.people_tools import name_tokens
+    found = set()
+    for name in (CompanyPerson.objects.filter(is_current=True, last_seen_at__isnull=False)
+                 .values_list('full_name', flat=True).iterator()):
+        found.update(name_tokens(name))
+    for name in InsiderFiling.objects.order_by().values_list('insider_name', flat=True).distinct().iterator():
+        found.update(name_tokens(name))
+    toks = frozenset(found)
+    cache.set('socrates-ctx-name-tokens', toks, NAME_TABLE_TTL)
+    return toks
+
+
 def find_people(message: str) -> List[str]:
     """Capitalised two- or three-word runs that are on the management table
-    or in the SEDI filings."""
+    or in the SEDI filings. The cached name-token set screens the phrases
+    first; at most MAX_PEOPLE_CANDIDATES of them are looked up."""
     from core.models import CompanyPerson, InsiderFiling
     from mcp_servers.people_tools import name_q, name_tokens
+    known = _known_name_tokens()
     out = []
+    candidates = 0
     for m in re.finditer(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b", message or ''):
         phrase = m.group(1)
         tokens = name_tokens(phrase)
         if len(tokens) < 2 or tokens[0] in _GENERIC_WORDS or tokens[-1] in _GENERIC_WORDS:
             continue
+        if not all(t in known for t in tokens):
+            continue
+        candidates += 1
+        if candidates > MAX_PEOPLE_CANDIDATES:
+            break
         if (CompanyPerson.objects.filter(name_q('full_name', tokens), is_current=True, last_seen_at__isnull=False).exists()
                 or InsiderFiling.objects.filter(name_q('insider_name', tokens)).exists()):
             out.append(phrase)
@@ -160,9 +194,12 @@ def find_people(message: str) -> List[str]:
     return out
 
 
-def company_card(company) -> str:
-    """Eight lines on one company from the stored data."""
+def company_card(company, user=None) -> str:
+    """Eight lines on one company from the stored data. The insider net
+    dollar figure is a Prospector figure (the profile's Insiders tab locks it
+    below that tier), so it shows only when ``user`` meets the tier."""
     from core.models import CompanyPerson, Financing, MarketData, NewsRelease, Project
+    from core.entitlements import meets_tier
     from core.insider_signals import net_by_company
     lines = [f"- {company.name} ({company.ticker_symbol or 'no ticker'}, "
              f"{company.get_exchange_display() if company.exchange else 'unlisted'}; id {company.id}; "
@@ -187,8 +224,12 @@ def company_card(company) -> str:
     lines.append(f"  financings on file: {total_rounds} ({open_rounds} open)")
     net = net_by_company([company.id], days=90).get(company.id)
     if net:
-        lines.append(f"  insiders, 90 days: {net.get('buy_count', 0)} buys / {net.get('sell_count', 0)} sells, "
-                     f"net C${float(net.get('net_value') or 0):,.0f}")
+        line = f"  insiders, 90 days: {net.get('buy_count', 0)} buys / {net.get('sell_count', 0)} sells"
+        if meets_tier(user, 'prospector'):
+            line += f", net C${float(net.get('net_value') or 0):,.0f}"
+        else:
+            line += " (net dollar value is a Prospector figure; the reader's tier does not show it)"
+        lines.append(line)
     else:
         lines.append("  insiders, 90 days: no open-market trades filed")
     people = CompanyPerson.displayed(company.id).count()
@@ -196,17 +237,18 @@ def company_card(company) -> str:
     return '\n'.join(lines)
 
 
-def build_context(message: str, scoped_company=None) -> str:
-    """The block for the system prompt, or '' when the question names
-    nothing the platform knows. Never raises."""
+def build_context(message: str, scoped_company=None, user=None) -> str:
+    """The block that opens the user turn, or '' when the question names
+    nothing the platform knows. ``user`` gates the insider dollar figures.
+    Never raises."""
     try:
-        return _build(message, scoped_company)
+        return _build(message, scoped_company, user)
     except Exception:  # noqa: BLE001
         logger.exception('socrates context failed')
         return ''
 
 
-def _build(message: str, scoped_company=None) -> str:
+def _build(message: str, scoped_company=None, user=None) -> str:
     from core.models import Company, Project
     from mcp_servers.industry_data import IndustryDataServer
 
@@ -218,7 +260,7 @@ def _build(message: str, scoped_company=None) -> str:
     companies = list(Company.objects.filter(id__in=company_ids)) if company_ids else []
     companies.sort(key=lambda c: company_ids.index(c.id))
     for c in companies:
-        parts.append(company_card(c))
+        parts.append(company_card(c, user))
 
     for pid, cid in find_projects(message, company_ids):
         if cid in company_ids:

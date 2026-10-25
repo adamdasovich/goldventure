@@ -116,6 +116,11 @@ def register_user(request):
     """
     username = request.data.get('username')
     email = request.data.get('email')
+    # 2026-10-24: stored as typed, duplicates checked case-sensitively, while
+    # login and password reset match with iexact — so Adam@x.com and
+    # adam@x.com could both register and neither could then log in by email.
+    if isinstance(email, str):
+        email = email.strip().lower()
     password = request.data.get('password')
     full_name = request.data.get('full_name', '')
     user_type = request.data.get('user_type', '')
@@ -148,7 +153,7 @@ def register_user(request):
         )
 
     # Check if email already exists
-    if User.objects.filter(email=email).exists():
+    if User.objects.filter(email__iexact=email).exists():
         return Response(
             {'error': 'Email already exists'},
             status=status.HTTP_400_BAD_REQUEST

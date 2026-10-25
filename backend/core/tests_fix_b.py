@@ -576,7 +576,7 @@ class TitleFurnitureTests(TestCase):
 class AddNewsItemRepairTests(TestCase):
     def setUp(self):
         import mcp_servers.website_crawler as wc
-        wc._seen_slugs = {}
+        wc._seen_slugs.set({})  # a ContextVar since 2026-10-24
         self.cutoff = datetime(2020, 1, 1)
 
     def test_headline_year_beats_inferred_year(self):

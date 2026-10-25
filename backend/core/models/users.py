@@ -51,6 +51,29 @@ class User(AbstractUser):
         db_table = 'users'
 
 
+class WeeklyMailLog(models.Model):
+    """
+    One row per weekly email delivered: (user, kind, week_ending). The Monday
+    briefing and the Friday industry report run under acks_late, so a worker
+    lost mid-loop redelivers the whole task, which used to mail everyone a
+    second time; the send loops skip the users logged here (audit 2026-10-24).
+    Imported by module path (core.models.users), not re-exported.
+    """
+    KINDS = [
+        ('briefing', 'Weekly watchlist briefing'),
+        ('industry_report', 'Weekly industry report'),
+    ]
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='weekly_mail_logs')
+    kind = models.CharField(max_length=20, choices=KINDS)
+    week_ending = models.DateField()
+    sent_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'weekly_mail_logs'
+        unique_together = [('user', 'kind', 'week_ending')]
+
+    def __str__(self):
+        return f"{self.kind} {self.week_ending} -> user {self.user_id}"
 
 
 class Company(models.Model):

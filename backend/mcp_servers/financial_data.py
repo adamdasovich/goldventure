@@ -451,47 +451,40 @@ class FinancialDataServer(BaseMCPServer):
             today = datetime.now().date()
             start_date = today - timedelta(days=days)
 
-            companies = Company.objects.filter(
+            companies = list(Company.objects.filter(
                 is_active=True,
                 ticker_symbol__isnull=False
-            ).exclude(ticker_symbol='')
+            ).exclude(ticker_symbol='').only('id', 'name', 'ticker_symbol', 'exchange'))
+            ids = [c.id for c in companies]
+
+            # Four queries instead of four per company (~1,600 on a request
+            # thread until 2026-10-24): the newest row per company, Postgres
+            # DISTINCT ON, from MarketData with StockPrice as the fallback.
+            # Look back a few extra days before start_date for weekends and
+            # holidays.
+            lookback = start_date - timedelta(days=5)
+
+            def newest_per_company(model, **window):
+                rows = (model.objects.filter(company_id__in=ids, **window)
+                        .order_by('company_id', '-date')
+                        .distinct('company_id')
+                        .values('company_id', 'date', 'close_price', 'volume'))
+                return {r['company_id']: r for r in rows}
+
+            latest_by = newest_per_company(StockPrice)
+            latest_by.update(newest_per_company(MarketData))
+            earlier_by = newest_per_company(StockPrice, date__gte=lookback, date__lte=start_date)
+            earlier_by.update(newest_per_company(MarketData, date__gte=lookback, date__lte=start_date))
 
             movers = []
             for company in companies:
-                # Get most recent price (latest available)
-                latest = MarketData.objects.filter(
-                    company=company
-                ).order_by('-date').first()
-
-                if not latest:
-                    # Try StockPrice fallback
-                    latest = StockPrice.objects.filter(
-                        company=company
-                    ).order_by('-date').first()
-
-                if not latest:
+                latest = latest_by.get(company.id)
+                earlier = earlier_by.get(company.id)
+                if not latest or not earlier or not earlier['close_price']:
                     continue
 
-                # Get the price closest to start_date (look back a few extra days for weekends/holidays)
-                lookback = start_date - timedelta(days=5)
-                earlier = MarketData.objects.filter(
-                    company=company,
-                    date__gte=lookback,
-                    date__lte=start_date
-                ).order_by('-date').first()
-
-                if not earlier:
-                    earlier = StockPrice.objects.filter(
-                        company=company,
-                        date__gte=lookback,
-                        date__lte=start_date
-                    ).order_by('-date').first()
-
-                if not earlier or not earlier.close_price or earlier.close_price == 0:
-                    continue
-
-                latest_price = float(latest.close_price)
-                earlier_price = float(earlier.close_price)
+                latest_price = float(latest['close_price'])
+                earlier_price = float(earlier['close_price'])
 
                 if earlier_price == 0:
                     continue
@@ -510,9 +503,9 @@ class FinancialDataServer(BaseMCPServer):
                     "previous_price": earlier_price,
                     "change_dollar": round(dollar_change, 4),
                     "change_percent": round(pct_change, 2),
-                    "current_date": latest.date.isoformat(),
-                    "previous_date": earlier.date.isoformat(),
-                    "volume": latest.volume,
+                    "current_date": latest['date'].isoformat(),
+                    "previous_date": earlier['date'].isoformat(),
+                    "volume": latest['volume'],
                 })
 
             if not movers:

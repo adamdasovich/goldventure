@@ -18,14 +18,22 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 _default_key = 'dev-only-key-do-not-use-in-production-' + 'x' * 20
 SECRET_KEY = os.getenv('SECRET_KEY', _default_key)
 if not os.getenv('SECRET_KEY') and not os.getenv('DEBUG', 'False') == 'True':
-    import warnings
-    warnings.warn("SECRET_KEY environment variable not set! Using insecure default.", RuntimeWarning)
+    # Refuse rather than warn: with DEBUG off this is production, and a
+    # process signing sessions with the public dev key is worse than one
+    # that does not start (audit 2026-10-24).
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured(
+        "SECRET_KEY is not set and DEBUG is off; set SECRET_KEY in the environment (.env)."
+    )
 
 # SECURITY WARNING: don't run with debug turned on in production!
 # Default to False for safety - must be explicitly set to True for development
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
 
-ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+# Strip and drop empties: "a, b," in .env gave " b" and "" as hosts (audit 2026-10-24).
+ALLOWED_HOSTS = [
+    h.strip() for h in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()
+]
 
 # Application definition
 INSTALLED_APPS = [
@@ -173,6 +181,9 @@ REST_FRAMEWORK = {
     'NUM_PROXIES': 1,
 }
 
+# nginx is the only peer gunicorn sees; get_client_ip() reads X-Forwarded-For only from these. (2026-10-24)
+TRUSTED_PROXY_IPS = ['127.0.0.1', '::1']
+
 # JWT Settings
 from datetime import timedelta
 
@@ -193,10 +204,12 @@ SIMPLE_JWT = {
 }
 
 # CORS Settings
-CORS_ALLOWED_ORIGINS = os.getenv(
-    'CORS_ALLOWED_ORIGINS',
-    'http://localhost:3000,http://127.0.0.1:3000'
-).split(',')
+CORS_ALLOWED_ORIGINS = [
+    h.strip() for h in os.getenv(
+        'CORS_ALLOWED_ORIGINS',
+        'http://localhost:3000,http://127.0.0.1:3000'
+    ).split(',') if h.strip()
+]
 
 CORS_ALLOW_CREDENTIALS = True
 

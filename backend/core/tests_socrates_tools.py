@@ -7,7 +7,7 @@ from unittest import mock
 from django.core.cache import cache
 from django.test import TestCase
 
-from claude_integration.socrates import checked_row, socrates_system_prompt
+from claude_integration.socrates import checked_row, socrates_system_prompt, socrates_turn_context
 from core.models import (
     Company, CompanyPerson, Financing, InsiderFiling, MarketData, NewsRelease, Project,
 )
@@ -226,11 +226,17 @@ class ContextTests(_Base):
         self.assertIn("Timmins Mineral Properties", ctx)
         self.assertIn("text stored", ctx)
         self.assertIn("person on file: David Harquail", ctx)
-        prompt = socrates_system_prompt(message="How is YGT doing?")
-        self.assertIn("Resolved from the question", prompt)
-        self.assertIn("Gold Terra Resource Corp. (YGT", prompt)
-        self.assertIn("price CAD 0.23", prompt)
-        self.assertNotIn("Resolved from the question", socrates_system_prompt(message="what is a PEA"))
+        # Since 2026-10-24 the entity block rides on the user turn, not the
+        # system block, so the system prompt stays byte-stable across turns
+        # and the cached prefix is read rather than rewritten.
+        turn = socrates_turn_context("How is YGT doing?")
+        self.assertIn("Resolved from the question", turn)
+        self.assertIn("Gold Terra Resource Corp. (YGT", turn)
+        self.assertIn("price CAD 0.23", turn)
+        self.assertNotIn("Resolved from the question", socrates_turn_context("what is a PEA"))
+        self.assertNotIn("Resolved from the question", socrates_system_prompt(message="How is YGT doing?"))
+        self.assertEqual(socrates_system_prompt(message="How is YGT doing?"),
+                         socrates_system_prompt(message="what is a PEA"))
 
 
 class CheckedRowTests(TestCase):

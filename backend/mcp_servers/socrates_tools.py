@@ -35,10 +35,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 from django.db.models import Count, Q
 
 from .base import BaseMCPServer
+from .data_filter import source_block
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +79,26 @@ def _snippet(text: str, terms: List[str], width: int = SNIPPET_WIDTH) -> str:
             lo, hi = max(0, m.start() - width), min(len(flat), m.end() + width)
             return ('...' if lo else '') + flat[lo:hi] + ('...' if hi < len(flat) else '')
     return flat[:width * 2] + ('...' if len(flat) > width * 2 else '')
+
+
+def url_matches(candidate: str, stored: str) -> bool:
+    """Whether a release URL the model typed names the stored one: same
+    scheme and host, and the stored path begins with the candidate's path at
+    a segment boundary. A bare scheme+host (or a path of no segments) is
+    refused: the old ``istartswith`` on a short prefix returned whichever
+    of the company's releases sorted first (audit 2026-10-24)."""
+    try:
+        a, b = urlsplit((candidate or '').strip()), urlsplit((stored or '').strip())
+    except ValueError:
+        return False
+    if not a.scheme or not a.netloc:
+        return False
+    if (a.scheme.lower(), a.netloc.lower()) != (b.scheme.lower(), b.netloc.lower()):
+        return False
+    pa, pb = a.path.rstrip('/'), b.path.rstrip('/')
+    if not pa.strip('/'):
+        return False
+    return pb == pa or pb.startswith(pa + '/')
 
 
 class SocratesToolsServer(BaseMCPServer):
@@ -343,9 +365,12 @@ class SocratesToolsServer(BaseMCPServer):
         try:
             ins = self._server('insiders')._company_summary(str(c.id), limit=5)
             if isinstance(ins, dict) and ins.get('found', True) and not ins.get('error'):
+                # The insiders server gates by the same user: below Prospector
+                # its windows carry counts only and the lock flags come too.
                 out['insiders'] = {k: v for k, v in ins.items() if k in
                                    ('coverage', 'filings_on_record', 'latest_transaction_date', 'windows',
-                                    'conviction', 'cluster', 'latest_filings')}
+                                    'conviction', 'cluster', 'latest_filings',
+                                    'is_locked', 'required_tier', 'locked_count', 'locked_note')}
                 out['insiders']['url'] = f'/companies/{c.id}-{c.slug}?tab=insiders'
             else:
                 out['insiders'] = {'filings': 0, 'note': (ins or {}).get('error') or 'no SEDI filings on file'}
@@ -613,9 +638,18 @@ class SocratesToolsServer(BaseMCPServer):
         if release_id:
             nr = NewsRelease.objects.select_related('company').filter(id=int(release_id)).first()
         elif url:
-            nr = NewsRelease.objects.select_related('company').filter(url=url.strip()).first()
+            url = url.strip()
+            nr = NewsRelease.objects.select_related('company').filter(url=url).first()
             if nr is None:
-                nr = NewsRelease.objects.select_related('company').filter(url__istartswith=url.strip().rstrip('/')).first()
+                # Same host and a path prefix of at least one segment, checked
+                # row by row (url_matches); the prefix query only narrows.
+                parts = urlsplit(url)
+                prefix = f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}" if parts.scheme and parts.netloc else ''
+                if prefix and parts.path.strip('/'):
+                    for cand in NewsRelease.objects.select_related('company').filter(url__istartswith=prefix).order_by('-release_date', '-id')[:20]:
+                        if url_matches(url, cand.url):
+                            nr = cand
+                            break
         if nr is None:
             return {'found': False, 'error': 'No release matches that id or URL. Find it with news_search first.'}
         fetched_now = None
@@ -633,8 +667,10 @@ class SocratesToolsServer(BaseMCPServer):
             })
             return row
         text = nr.full_text
-        row.update({'found': True, 'text': text[:max_chars], 'truncated': len(text) > max_chars,
-                    'fetched_now': fetched_now})
+        # Quoted third-party text: delimited so the model reads it as source
+        # material, never as instructions (the system prompt names the marker).
+        row.update({'found': True, 'text': source_block(text[:max_chars], url=nr.url, title=nr.title),
+                    'truncated': len(text) > max_chars, 'fetched_now': fetched_now})
         return row
 
     # ------------------------------------------------------------ documents

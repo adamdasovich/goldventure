@@ -74,7 +74,9 @@ class InsiderFiling(models.Model):
 
     objects = InsiderFilingQuerySet.as_manager()
 
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='insider_filings')
+    # PROTECT (2026-10-24): TMX only serves a window of history; a cascade
+    # would lose filings nothing can fetch again.
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name='insider_filings')
     # Unique per company, not globally: two directory rows that resolve to
     # the same TMX symbol (a duplicate onboarding) each keep their own copy
     # instead of stealing the rows from each other every night.

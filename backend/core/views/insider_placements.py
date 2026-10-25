@@ -35,12 +35,6 @@ MAX_LIMIT = 200
 @tier_gated(stub=('rounds',))
 def insider_placements(request):
     params = request.query_params
-    # One computation per filter combination every 15 minutes; the tier gate
-    # redacts a copy of the cached payload, never the cached object.
-    cache_key = f"insider_placements_{params.urlencode()}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return Response(cached)
     days = int_param(params, 'days', 365, 30, MAX_DAYS)
     limit = int_param(params, 'limit', 100, 1, MAX_LIMIT)
     exchange = (params.get('exchange') or '').strip().lower()
@@ -50,6 +44,16 @@ def insider_placements(request):
         min_share = max(0.0, min(float(params.get('min_share') or 0), 1.0))
     except ValueError:
         min_share = 0.0
+    # One computation per filter combination every 15 minutes; the tier gate
+    # redacts a copy of the cached payload, never the cached object. Keyed on
+    # the parsed parameters (2026-10-24), not the raw query string.
+    cache_key = (
+        f"insider_placements_{days}_{limit}_{exchange[:10]}_{company_id or ''}"
+        f"_{int(include_empty)}_{min_share}"
+    )
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return Response(cached)
 
     today = timezone.localdate()
     qs = (Financing.objects

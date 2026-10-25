@@ -192,12 +192,10 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         """Start an event (change status to live)"""
         event = self.get_object()
 
-        # Check if user is authorized (event creator or company admin)
-        if event.created_by != request.user:
-            return Response(
-                {'error': 'Not authorized to start this event'},
-                status=status.HTTP_403_FORBIDDEN
-            )
+        # 2026-10-24: same bar as update/destroy — the creator or staff. The
+        # old equality test locked staff out of starting another account's
+        # event.
+        self._require_event_owner(event)
 
         if event.status != 'scheduled':
             return Response(
@@ -218,12 +216,7 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         """End an event"""
         event = self.get_object()
 
-        # Check if user is authorized
-        if event.created_by != request.user:
-            return Response(
-                {'error': 'Not authorized to end this event'},
-                status=status.HTTP_403_FORBIDDEN
-            )
+        self._require_event_owner(event)
 
         if event.status != 'live':
             return Response(
@@ -269,17 +262,22 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             status__in=['registered', 'attended']
         ).select_related('user').order_by('-registered_at')
 
-        # Serialize registration data
+        # Serialize registration data. 2026-10-24: attendee emails go to
+        # staff only; the event's creator (any account whose company_id
+        # matches) sees who registered, not how to reach them off-platform.
+        show_email = request.user.is_staff or request.user.is_superuser
         registration_data = []
         for reg in registrations:
+            user_data = {
+                'id': reg.user.id,
+                'username': reg.user.username,
+                'full_name': reg.user.get_full_name() if hasattr(reg.user, 'get_full_name') else f"{reg.user.first_name} {reg.user.last_name}".strip() or reg.user.username,
+            }
+            if show_email:
+                user_data['email'] = reg.user.email
             registration_data.append({
                 'id': reg.id,
-                'user': {
-                    'id': reg.user.id,
-                    'username': reg.user.username,
-                    'email': reg.user.email,
-                    'full_name': reg.user.get_full_name() if hasattr(reg.user, 'get_full_name') else f"{reg.user.first_name} {reg.user.last_name}".strip() or reg.user.username,
-                },
+                'user': user_data,
                 'status': reg.status,
                 'registered_at': reg.registered_at,
                 'joined_at': reg.joined_at,

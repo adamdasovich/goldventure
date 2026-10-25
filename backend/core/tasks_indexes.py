@@ -20,6 +20,7 @@ import logging
 from datetime import date, timedelta
 
 from celery import shared_task
+from django.db import OperationalError
 
 from .index_calc import (
     _snapshot_shares, _upsert_event, apply_reconstitution, bump_index_cache, ensure_definitions,
@@ -42,7 +43,13 @@ def calculate_indexes_task(self, day: str = None, force: bool = False):
     day = date.fromisoformat(day) if day else _today()
     if not is_trading_day(day):
         return {'day': day.isoformat(), 'skipped': 'not a trading day'}
-    values = run_day(day, force=force)
+    try:
+        values = run_day(day, force=force)
+    except OperationalError as exc:
+        # A dropped connection or a lock timeout, not a data problem: the run
+        # lock is released on the way out and the day recomputes whole. Any
+        # other error is the data and would fail the same way (2026-10-24).
+        raise self.retry(exc=exc)
     out = {'day': day.isoformat()}
     for code, v in values.items():
         out[code] = None if v is None else {

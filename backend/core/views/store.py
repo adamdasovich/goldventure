@@ -290,9 +290,37 @@ class StoreCartViewSet(GuardedListParamsMixin, viewsets.ViewSet):
                 cart = StoreCart.objects.create(session_key=session_key, user=None)
         return cart
 
+    def _existing_cart(self, request):
+        """The caller's cart if one exists; never creates a cart or a session.
+
+        2026-10-24: the frontend fetches the cart on every page for every
+        visitor, and GET used to mint a session and a StoreCart row per
+        anonymous visitor (crawlers included). Carts are created on `add`.
+        """
+        if request.user.is_authenticated:
+            return StoreCart.objects.filter(user=request.user).order_by('id').first()
+        session_key = request.session.session_key
+        if not session_key:
+            return None
+        return StoreCart.objects.filter(session_key=session_key, user=None).order_by('id').first()
+
     def list(self, request):
         """Get current cart"""
-        cart = self.get_or_create_cart(request)
+        cart = self._existing_cart(request)
+        if cart is None:
+            # Same shape as StoreCartSerializer, for a cart that does not exist yet.
+            return Response({
+                'id': None,
+                'user': request.user.id if request.user.is_authenticated else None,
+                'items': [],
+                'item_count': 0,
+                'subtotal_cents': 0,
+                'subtotal_dollars': 0,
+                'has_physical_items': False,
+                'has_digital_items': False,
+                'created_at': None,
+                'updated_at': None,
+            })
         serializer = StoreCartSerializer(cart)
         return Response(serializer.data)
 

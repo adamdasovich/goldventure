@@ -14,6 +14,7 @@ import re
 import socket
 import ipaddress
 import logging
+import time
 from typing import Tuple, Optional, List
 from urllib.parse import urlparse
 from functools import lru_cache
@@ -217,18 +218,35 @@ def resolve_hostname(hostname: str) -> Optional[str]:
     return None
 
 
+# Resolved addresses, kept for _RESOLVE_TTL_S. The crawlers validate every
+# link on a page, which is hundreds of lookups for a handful of hosts; a
+# process-lifetime cache (as report_hunter had) would have stopped noticing a
+# record changed under it. 60 s is shorter than any sane TTL. (2026-10-24)
+_RESOLVE_TTL_S = 60
+_RESOLVE_CACHE_MAX = 2048
+_RESOLVE_CACHE: dict = {}  # hostname -> (expires_at, [addresses])
+
+
 def resolve_all_ips(hostname: str) -> list:
-    """Resolve hostname to ALL its IP addresses.
+    """Resolve hostname to ALL its IP addresses (cached for _RESOLVE_TTL_S).
 
     A host with a public A record first and a private one second passed the
     single-address check while the actual connection could land on the
     private address — every resolved address must be validated.
     """
+    now = time.monotonic()
+    cached = _RESOLVE_CACHE.get(hostname)
+    if cached and cached[0] > now:
+        return list(cached[1])
     try:
         results = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
-        return list({r[4][0] for r in results})
+        addresses = list({r[4][0] for r in results})
     except socket.gaierror:
-        return []
+        addresses = []
+    if len(_RESOLVE_CACHE) >= _RESOLVE_CACHE_MAX:
+        _RESOLVE_CACHE.clear()
+    _RESOLVE_CACHE[hostname] = (now + _RESOLVE_TTL_S, addresses)
+    return list(addresses)
 
 
 def is_safe_url(url: str, resolve_dns: bool = True) -> Tuple[bool, str]:
@@ -238,12 +256,20 @@ def is_safe_url(url: str, resolve_dns: bool = True) -> Tuple[bool, str]:
     This function validates:
     1. URL has valid scheme (http/https only)
     2. Hostname is not internal/private
-    3. Resolved IP is not internal/private (DNS rebinding protection)
+    3. Every address the hostname resolves to, at validation time, is not
+       internal/private
     4. Not a cloud metadata endpoint
+
+    What it does not do: pin the address. The connection that follows
+    resolves the name again, so a host whose record changes between the
+    check and the connect (DNS rebinding with a very short TTL) is not
+    caught here. The check is a filter on what we will dial, not a
+    guarantee about where the socket lands; callers that need the latter
+    must connect to the resolved address themselves.
 
     Args:
         url: The URL to validate
-        resolve_dns: If True, resolve DNS and check IP (prevents DNS rebinding)
+        resolve_dns: If True, resolve DNS and check every address
 
     Returns:
         Tuple of (is_safe, reason)
@@ -549,12 +575,20 @@ def get_client_ip(request) -> str:
     if remote_addr in trusted_proxies:
         x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR', '')
         if x_forwarded_for:
-            # X-Forwarded-For format: "client, proxy1, proxy2"
-            # The leftmost IP is the original client (if proxies are trusted)
-            client_ip = x_forwarded_for.split(',')[0].strip()
-            # Basic validation - ensure it looks like an IP
-            if client_ip and _is_valid_ip_format(client_ip):
-                return client_ip
+            # X-Forwarded-For format: "client, proxy1, proxy2". nginx APPENDS
+            # the peer address ($proxy_add_x_forwarded_for) rather than
+            # replacing the header, so the leftmost entry is whatever the
+            # caller sent. Walk from the right, past our own proxies: the
+            # first address that is not one of ours is the peer nginx saw,
+            # which cannot be set from outside. (2026-10-24; same reasoning
+            # as NUM_PROXIES in settings.)
+            for hop in reversed(x_forwarded_for.split(',')):
+                client_ip = hop.strip()
+                if not client_ip or client_ip in trusted_proxies:
+                    continue
+                if _is_valid_ip_format(client_ip):
+                    return client_ip
+                break  # garbage in the chain: trust nothing left of it
 
     # Fall back to direct connection IP
     return remote_addr

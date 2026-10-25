@@ -189,7 +189,8 @@ class Project(models.Model):
         ids = {int(cid) for cid in company_ids if cid is not None}
         if not ids:
             return {}
-        cutoff = timezone.now().date() - timedelta(days=cls.FLAGSHIP_RELEASE_WINDOW_DAYS)
+        from core.trading_calendar import today_et  # Toronto's date on a UTC box (2026-10-24)
+        cutoff = today_et() - timedelta(days=cls.FLAGSHIP_RELEASE_WINDOW_DAYS)
         rows = (
             cls.objects.filter(company_id__in=ids, is_active=True)
             .annotate(recent_releases=Count(
@@ -342,7 +343,9 @@ class Financing(models.Model):
     # FinancingStructure rows. Debt, royalties and warrant exercises do not.
     EQUITY_TYPES = ('private_placement', 'bought_deal', 'rights_offering')
 
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='financings')
+    # PROTECT (2026-10-24): a company delete cascaded through its rounds.
+    # Company.soft_delete is the path; the admin's delete button is off.
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name='financings')
     financing_type = models.CharField(max_length=30, choices=FINANCING_TYPES)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES)
     # Listed Issuer Financing Exemption (NI 45-106 s.5A): no hold period,

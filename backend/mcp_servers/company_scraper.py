@@ -4,13 +4,14 @@ Uses Crawl4AI to automatically extract comprehensive company information from mi
 """
 
 import asyncio
+import html
 import logging
 import re
 import sys
 import unicodedata
 import requests
 from urllib.parse import urljoin, urlparse
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime
 from bs4 import BeautifulSoup
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
@@ -24,12 +25,102 @@ from core.claude_validator import project_name_rejection_reason, tidy_project_na
 # without one, and both got it wrong the same way. One implementation so the
 # next fix cannot land in only half the codebase.
 from mcp_servers.website_crawler import infer_year_for_month_day
+# Same reasoning (2026-10-24): the host-anchored media filter, the numeric
+# date parser with its range checks, and the capped aiohttp body read.
+from mcp_servers.website_crawler import is_media_coverage_url, parse_date_comprehensive, _read_json_capped
 
 logger = logging.getLogger(__name__)
 
 # Fix Windows console encoding
 if sys.platform == 'win32':
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
+
+# ============================================================================
+# CHECKED HTTP FETCHES
+#
+# The scraper probes URLs taken off company pages with `requests` (does this
+# link serve a PDF? what is in the stock-quote iframe?). Until 2026-10-24 those
+# followed redirects unchecked and read bodies whole, so a hostile page could
+# point them at an internal address via a 302, or hand back gigabytes. Every
+# hop is validated here and bodies are capped. Synchronous on purpose: the
+# async callers run them through asyncio.to_thread.
+# ============================================================================
+
+_PROBE_HEADERS = {'User-Agent': 'Mozilla/5.0'}
+_PROBE_MAX_REDIRECTS = 5
+_IFRAME_MAX_BYTES = 1024 * 1024
+
+
+def _same_host(netloc_a: str, netloc_b: str) -> bool:
+    """Case-insensitive host comparison that treats www.x.com and x.com as one."""
+    def fold(netloc: str) -> str:
+        host = (netloc or '').lower().strip()
+        return host[4:] if host.startswith('www.') else host
+    a, b = fold(netloc_a), fold(netloc_b)
+    return bool(a) and a == b
+
+
+def _get_checked(url: str, timeout: int = 10) -> Optional[requests.Response]:
+    """A streaming GET of `url`, each redirect hop passed through is_safe_url.
+    Returns the open response at the final hop (caller closes), or None."""
+    current = url
+    for _ in range(_PROBE_MAX_REDIRECTS + 1):
+        if not is_safe_url(current):
+            logger.debug(f"[FETCH] refused unsafe URL {current[:120]}")
+            return None
+        resp = requests.get(current, headers=_PROBE_HEADERS, stream=True,
+                            timeout=timeout, allow_redirects=False)
+        location = resp.headers.get('Location')
+        if resp.is_redirect and location:
+            resp.close()
+            current = urljoin(current, location)
+            continue
+        return resp
+    return None
+
+
+def _probe_pdf(url: str, timeout: int = 10) -> Tuple[bool, str]:
+    """(serves a PDF, final URL) for a link without a .pdf extension.
+    Reads ten bytes at most; never raises on a refused or failed fetch."""
+    try:
+        resp = _get_checked(url, timeout)
+    except Exception as e:
+        logger.debug(f"[FETCH] probe failed {url}: {e}")
+        return False, url
+    if resp is None:
+        return False, url
+    try:
+        content_type = resp.headers.get('Content-Type', '').lower()
+        is_pdf = 'application/pdf' in content_type
+        if not is_pdf and resp.status_code == 200:
+            is_pdf = resp.raw.read(10).startswith(b'%PDF')
+        return is_pdf, resp.url
+    except Exception as e:
+        logger.debug(f"[FETCH] probe failed {url}: {e}")
+        return False, url
+    finally:
+        resp.close()
+
+
+def _fetch_text_capped(url: str, timeout: int = 5, limit: int = _IFRAME_MAX_BYTES) -> Optional[str]:
+    """Body of a 200 at `url` as text, or None if refused, failed or over `limit`."""
+    resp = _get_checked(url, timeout)
+    if resp is None:
+        return None
+    try:
+        if resp.status_code != 200:
+            return None
+        chunks, size = [], 0
+        for chunk in resp.iter_content(65536):
+            size += len(chunk)
+            if size > limit:
+                logger.debug(f"[FETCH] {url[:120]} over {limit} bytes, dropped")
+                return None
+            chunks.append(chunk)
+        return b''.join(chunks).decode(resp.encoding or 'utf-8', errors='replace')
+    finally:
+        resp.close()
 
 
 # ============================================================================
@@ -1705,14 +1796,12 @@ class CompanyDataScraper:
             # Fetch iframe content if found
             for iframe in stock_iframes[:2]:  # Limit to first 2 iframes
                 iframe_src = iframe.get('src', '')
-                # Validate iframe URL to prevent SSRF - only allow http/https
+                # The src is the page's own text: is_safe_url on every hop, no
+                # body over 1 MB (_fetch_text_capped), off the event loop.
                 if iframe_src and iframe_src.startswith(('http://', 'https://')):
                     try:
-                        iframe_resp = requests.get(iframe_src, headers={
-                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-                        }, timeout=5)
-                        if iframe_resp.status_code == 200:
-                            iframe_content = iframe_resp.text
+                        iframe_content = await asyncio.to_thread(_fetch_text_capped, iframe_src, 5)
+                        if iframe_content:
                             # Look for ticker patterns in iframe content
                             ticker_text += " " + iframe_content
                             # Also check for data attributes like data-qmod-params
@@ -1991,15 +2080,10 @@ class CompanyDataScraper:
         try:
             # First, check if this URL serves a PDF directly (like /corp-presentation/)
             # Some sites serve PDFs from URLs without .pdf extension
-            import requests as sync_requests
             try:
-                resp = sync_requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, stream=True, timeout=10)
-                content_type = resp.headers.get('Content-Type', '').lower()
-                is_pdf = 'application/pdf' in content_type
-                if not is_pdf and resp.status_code == 200:
-                    first_bytes = resp.raw.read(10)
-                    is_pdf = first_bytes.startswith(b'%PDF')
-                resp.close()
+                # Checked per hop and off the event loop (_probe_pdf); the
+                # bare requests.get here followed redirects unchecked.
+                is_pdf, _final_url = await asyncio.to_thread(_probe_pdf, url, 10)
 
                 if is_pdf:
                     # This URL serves a PDF directly - add it as a document
@@ -2900,30 +2984,12 @@ class CompanyDataScraper:
         try:
             # First, check if this URL serves a PDF directly using requests
             # Some sites serve PDFs from URLs like /1pager/ or /corp-presentation/
-            import requests as sync_requests
             try:
-                # Validate URL is safe before fetching (SSRF protection)
-                if not is_safe_url(url):
-                    return
-
-                # Use stream=True to avoid downloading the whole file
-                # Use allow_redirects=True to follow redirect URLs like /presentation-link/ -> PDF
-                resp = sync_requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, stream=True, timeout=10, allow_redirects=True)
-                content_type = resp.headers.get('Content-Type', '').lower()
-                final_url = resp.url  # Get final URL after redirects
-
-                # Validate final URL after redirects (SSRF protection)
-                if not is_safe_url(final_url):
-                    resp.close()
-                    return
-
-                # Check if it's a PDF by content-type or by reading first bytes
-                is_pdf = 'application/pdf' in content_type
-                if not is_pdf and resp.status_code == 200:
-                    # Read first few bytes to check for PDF signature
-                    first_bytes = resp.raw.read(10)
-                    is_pdf = first_bytes.startswith(b'%PDF')
-                resp.close()
+                # Redirects such as /presentation-link/ -> PDF are followed one
+                # hop at a time, each through is_safe_url; the old check of
+                # first and last URL only let an unsafe middle hop be dialled.
+                # Runs in a thread so the event loop is not blocked.
+                is_pdf, final_url = await asyncio.to_thread(_probe_pdf, url, 10)
 
                 if is_pdf:
                     # This URL serves a PDF directly - add it as a document
@@ -3607,7 +3673,7 @@ class CompanyDataScraper:
                                 content_type = response.headers.get('Content-Type', '')
                                 if 'application/json' not in content_type:
                                     continue
-                                data = await response.json()
+                                data = await _read_json_capped(response)  # 3 MB cap
                                 if not isinstance(data, list) or len(data) == 0:
                                     continue
                                 # Check if this looks like a valid WP posts response
@@ -3621,10 +3687,8 @@ class CompanyDataScraper:
                                         # Extract title (may contain HTML entities)
                                         title_obj = post.get('title', {})
                                         title = title_obj.get('rendered', '') if isinstance(title_obj, dict) else str(title_obj)
-                                        # Clean HTML entities
-                                        title = title.replace('&#8211;', '-').replace('&#8217;', "'")
-                                        title = title.replace('&ndash;', '-').replace('&amp;', '&')
-                                        title = title.replace('&#8220;', '"').replace('&#8221;', '"')
+                                        # Every entity, not the six that were hand-picked
+                                        title = html.unescape(title).strip()
 
                                         if not title or len(title) < 15:
                                             continue
@@ -3864,11 +3928,14 @@ class CompanyDataScraper:
                             source_url = urljoin(url, href)
                             break
 
-                    if title and (pub_date or source_url):
+                    # An item with no link of its own is not stored under the
+                    # listing page's URL: every such item on the page became one
+                    # row the upsert overwrote in turn. (2026-10-24)
+                    if title and source_url:
                         news = {
                             'title': title,
                             'publication_date': pub_date,
-                            'source_url': source_url or url,
+                            'source_url': source_url,
                         }
                         # Avoid duplicates
                         if not any(n.get('title', '').lower() == title.lower() for n in news_found):
@@ -3936,7 +4003,7 @@ class CompanyDataScraper:
                                     title = link_text
                                     break
 
-                    if title and pub_date:
+                    if title and pub_date and source_url:  # no link = not stored under the page URL
                         # Clean up title - remove common suffixes
                         title = title.strip()
                         # Strip the actual matched suffix length — the old
@@ -3950,7 +4017,7 @@ class CompanyDataScraper:
                         news = {
                             'title': title[:500],
                             'publication_date': pub_date,
-                            'source_url': source_url or url,
+                            'source_url': source_url,
                             'extracted_at': datetime.utcnow().isoformat(),
                         }
                         # Avoid duplicates
@@ -3996,11 +4063,11 @@ class CompanyDataScraper:
                         source_url = urljoin(url, href)
                         break
 
-                if title and pub_date:
+                if title and pub_date and source_url:  # no link = not stored under the page URL
                     news = {
                         'title': title[:500],
                         'publication_date': pub_date,
-                        'source_url': source_url or url,
+                        'source_url': source_url,
                         'extracted_at': datetime.utcnow().isoformat(),
                     }
                     # Avoid duplicates
@@ -4437,17 +4504,11 @@ class CompanyDataScraper:
         # BLOCKLIST: Filter out third-party media coverage sites
         # These are NOT official press releases - they're external articles ABOUT the company
         # Company websites sometimes link to these in "In the News" sections
-        media_coverage_sites = [
-            'mining.com', 'northernminer.com', 'kitco.com', 'proactiveinvestors.com',
-            'smallcappower.com', 'resourceworld.com', 'miningweekly.com',
-            'stockwatch.com', 'youtube.com', 'twitter.com', 'linkedin.com',
-            'facebook.com', 'instagram.com', 'seekingalpha.com', 'fool.com',
-            'investingnews.com', 'juniorminingnetwork.com', 'ceo.ca',
-            # Media commentary/interview sites
-            'caesarsreport.com', 'kereport.com', 'themarketmindset.ca',
-        ]
-        news_url = news.get('source_url', '').lower()
-        if any(site in news_url for site in media_coverage_sites):
+        # Host-anchored (website_crawler.MEDIA_COVERAGE_SITES): the substring
+        # list this used to carry dropped every release from a company whose
+        # own domain ends in mining.com. (2026-10-24)
+        news_url = news.get('source_url', '')
+        if is_media_coverage_url(news_url):
             logger.debug(f"Filtering out media coverage URL: {news_url}")
             return None
 
@@ -4458,23 +4519,32 @@ class CompanyDataScraper:
         if not text:
             return None
 
+        def _ymd(year: str, month: str, day: str) -> Optional[str]:
+            # The numeric formats below took any two numbers as month and day;
+            # a 13th month or a 32nd day went straight into the row. (2026-10-24)
+            try:
+                return datetime(int(year), int(month), int(day)).strftime('%Y-%m-%d')
+            except ValueError:
+                return None
+
         # Format 1: ISO format (2025-12-18)
         date_match = re.search(r'(\d{4})[/-](\d{2})[/-](\d{2})', text)
         if date_match:
             return f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}"
 
-        # Format 1.5: MM/DD/YY or MM/DD/YYYY format (01/06/26 or 01/06/2026)
-        slash_date = re.search(r'(\d{1,2})/(\d{1,2})/(\d{2,4})', text)
+        # Format 1.5: XX/XX/YY or XX/XX/YYYY (01/06/26 or 01/06/2026). This
+        # used to read every slashed date as month-first with no range check,
+        # so 25/03/2026 became "2026-25-03". The crawler's parser decides
+        # month/day from the values (and per crawl from the site's own
+        # unambiguous dates) and rejects impossible ones. (2026-10-24)
+        slash_date = re.search(r'\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b', text)
         if slash_date:
-            month = slash_date.group(1).zfill(2)
-            day = slash_date.group(2).zfill(2)
-            year_str = slash_date.group(3)
-            if len(year_str) == 2:
-                year_int = int(year_str)
-                year = f"20{year_str}" if year_int <= 50 else f"19{year_str}"
-            else:
-                year = year_str
-            return f"{year}-{month}-{day}"
+            first, second, year = slash_date.groups()
+            if len(year) == 2:
+                year = f"20{year}" if int(year) <= 50 else f"19{year}"
+            parsed, _rest = parse_date_comprehensive(f"{first}/{second}/{year}")
+            if parsed:
+                return parsed
 
         # Format 2: Month Day, Year (December 18, 2025)
         month_map = {
@@ -4520,7 +4590,7 @@ class CompanyDataScraper:
             month = spaced_match.group(1).zfill(2)
             day = spaced_match.group(2).zfill(2)
             year = spaced_match.group(3)
-            return f"{year}-{month}-{day}"
+            return _ymd(year, month, day)
 
         # Format 6: MM.DD.YY with dots and 2-digit year (12.17.25)
         # Used by Nobel Resources and some other sites
@@ -4533,7 +4603,7 @@ class CompanyDataScraper:
             # Convert 2-digit year to 4-digit (assume 20xx for years 00-50, 19xx for 51-99)
             year_int = int(year_short)
             year = f"20{year_short}" if year_int <= 50 else f"19{year_short}"
-            return f"{year}-{month}-{day}"
+            return _ymd(year, month, day)
 
         # Format 7: MM.DD.YYYY with dots and 4-digit year (12.17.2025)
         dot_full_year_pattern = r'(\d{1,2})\.(\d{1,2})\.(\d{4})'
@@ -4542,7 +4612,7 @@ class CompanyDataScraper:
             month = dot_full_match.group(1).zfill(2)
             day = dot_full_match.group(2).zfill(2)
             year = dot_full_match.group(3)
-            return f"{year}-{month}-{day}"
+            return _ymd(year, month, day)
 
         return None
 
@@ -4653,8 +4723,6 @@ class CompanyDataScraper:
         "FACT SHEET" buttons that link directly to PDFs. This captures those documents
         that might otherwise be missed if they're not in a dedicated /investors/ section.
         """
-        import requests as sync_requests
-
         # Keywords that indicate document links worth checking
         doc_keywords = [
             'presentation', 'corporate presentation', 'investor presentation',
@@ -4699,37 +4767,12 @@ class CompanyDataScraper:
             # For non-PDF URLs, check if they serve a PDF
             if '.pdf' not in href.lower():
                 try:
-                    # Validate URL is safe before fetching (SSRF protection)
-                    if not is_safe_url(full_url):
+                    # Every redirect hop through is_safe_url, ten bytes read,
+                    # off the event loop (_probe_pdf).
+                    is_pdf, final_url = await asyncio.to_thread(_probe_pdf, full_url, 10)
+                    if not is_pdf:
                         continue
-
-                    resp = sync_requests.get(
-                        full_url,
-                        headers={'User-Agent': 'Mozilla/5.0'},
-                        stream=True,
-                        timeout=10,
-                        allow_redirects=True
-                    )
-                    content_type = resp.headers.get('Content-Type', '').lower()
-
-                    # Check if it's a PDF
-                    is_pdf = 'application/pdf' in content_type
-                    if not is_pdf and resp.status_code == 200:
-                        first_bytes = resp.raw.read(10)
-                        is_pdf = first_bytes.startswith(b'%PDF')
-
-                    # Get final URL after redirects
-                    if is_pdf:
-                        final_url = resp.url
-                        # Validate final URL after redirects (SSRF protection)
-                        if not is_safe_url(final_url):
-                            resp.close()
-                            continue
-                        full_url = final_url
-                    else:
-                        resp.close()
-                        continue
-                    resp.close()
+                    full_url = final_url
                 except Exception as e:
                     continue
 
@@ -4762,15 +4805,21 @@ class CompanyDataScraper:
             logger.debug(f"[HOMEPAGE-DOC] Found {doc_type}: {title} -> {full_url}")
 
     def _is_internal_link(self, href: str) -> bool:
-        """Check if link is internal."""
+        """Check if link is internal: same host as the site, after resolving
+        the href against it. The old prefix test took '//evil.example/..' as
+        internal (it starts with '/') and then fetched it. (2026-10-24)"""
         if not href:
             return False
-        if href.startswith('#') or href.startswith('javascript:'):
+        href = href.strip()
+        if href.startswith('#') or href.lower().startswith(('javascript:', 'mailto:', 'tel:')):
             return False
-        if href.startswith('/') or href.startswith('./'):
-            return True
-        parsed = urlparse(href)
-        return parsed.netloc == '' or parsed.netloc == self.domain
+        try:
+            resolved = urlparse(urljoin(self.base_url, href))
+        except ValueError:
+            return False
+        if resolved.scheme not in ('http', 'https'):
+            return False
+        return _same_host(resolved.netloc, self.domain)
 
     def _post_process_data(self):
         """Clean up and deduplicate extracted data."""

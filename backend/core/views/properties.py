@@ -92,6 +92,7 @@ from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
 from django.utils import timezone
 from ..query_guard import GuardedListParamsMixin
+from .query_params import decimal_param, int_param
 
 
 
@@ -343,22 +344,23 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         if stage:
             filters['exploration_stage'] = stage
 
-        # Price range filters
-        min_price = self.request.query_params.get('min_price')
-        if min_price:
+        # Price range filters. 2026-10-24: parsed first — a non-numeric
+        # value used to raise inside the ORM and return a 500.
+        min_price = decimal_param(self.request.query_params, 'min_price')
+        if min_price is not None:
             queryset = queryset.filter(asking_price__gte=min_price)
 
-        max_price = self.request.query_params.get('max_price')
-        if max_price:
+        max_price = decimal_param(self.request.query_params, 'max_price')
+        if max_price is not None:
             queryset = queryset.filter(asking_price__lte=max_price)
 
         # Size range filters (hectares)
-        min_size = self.request.query_params.get('min_size')
-        if min_size:
+        min_size = decimal_param(self.request.query_params, 'min_size')
+        if min_size is not None:
             queryset = queryset.filter(total_hectares__gte=min_size)
 
-        max_size = self.request.query_params.get('max_size')
-        if max_size:
+        max_size = decimal_param(self.request.query_params, 'max_size')
+        if max_size is not None:
             queryset = queryset.filter(total_hectares__lte=max_size)
 
         # Open to offers filter
@@ -390,8 +392,8 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
                 queryset = queryset.none()
 
         # Filter by prospector ID
-        prospector_id = self.request.query_params.get('prospector')
-        if prospector_id:
+        prospector_id = int_param(self.request.query_params, 'prospector')
+        if prospector_id is not None:
             queryset = queryset.filter(prospector_id=prospector_id)
 
         queryset = queryset.filter(**filters)
@@ -554,10 +556,17 @@ class PropertyMediaViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         ).select_related('listing')
 
     def perform_create(self, serializer):
-        listing = serializer.validated_data.get('listing')
-        if listing.prospector.user != self.request.user:
-            raise PermissionDenied("You can only add media to your own listings")
-        serializer.save(uploaded_by=self.request.user)
+        # 2026-10-24: a media row is created only by `upload`, which stores
+        # the validated file and sets file_url itself. The plain POST let a
+        # client store any URL as a listing's "document".
+        raise serializers.ValidationError(
+            {'detail': 'Create media through /api/properties/media/upload/ with the file attached.'}
+        )
+
+    def perform_update(self, serializer):
+        if serializer.instance.listing.prospector.user != self.request.user:
+            raise PermissionDenied("You can only edit media on your own listings")
+        serializer.save()
 
     @action(detail=False, methods=['post'])
     def upload(self, request):
@@ -682,9 +691,19 @@ class PropertyInquiryViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_serializer_class(self):
-        from ..serializers import PropertyInquiryCreateSerializer
+        from ..serializers import (
+            PropertyInquiryCreateSerializer, PropertyInquiryStatusSerializer,
+            PropertyInquiryInquirerEditSerializer,
+        )
         if self.action == 'create':
             return PropertyInquiryCreateSerializer
+        if self.action in ('update', 'partial_update'):
+            # The owner changes the status; the inquirer their own message.
+            # Decided from the row, so the serializer matches perform_update.
+            inquiry = self.get_object()
+            if inquiry.listing.prospector.user_id == self.request.user.id:
+                return PropertyInquiryStatusSerializer
+            return PropertyInquiryInquirerEditSerializer
         return PropertyInquirySerializer
 
     def get_queryset(self):
@@ -748,10 +767,21 @@ class PropertyInquiryViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         instance = serializer.instance
-        # Only listing owner can update inquiry status
-        if instance.listing.prospector.user != self.request.user:
-            raise PermissionDenied("Only the listing owner can update inquiry status")
-        serializer.save()
+        user = self.request.user
+        if instance.listing.prospector.user_id == user.id:
+            # The listing owner: status only (PropertyInquiryStatusSerializer).
+            serializer.save()
+            return
+        if instance.inquirer_id == user.id:
+            # 2026-10-24: the inquirer may correct their own message while it
+            # is still unread ('new' is the one unread status in
+            # PropertyInquiry.INQUIRY_STATUS); once read, responded or
+            # closed the record is the conversation the owner acted on.
+            if instance.status != 'new':
+                raise PermissionDenied("An inquiry can only be edited before the owner has read it")
+            serializer.save()
+            return
+        raise PermissionDenied("Only the listing owner or the inquirer can update this inquiry")
 
     @action(detail=True, methods=['post'])
     def respond(self, request, pk=None):
@@ -979,7 +1009,7 @@ class PropertyWatchlistViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def toggle(self, request):
         """Toggle watchlist status for a listing"""
-        listing_id = request.data.get('listing')
+        listing_id = int_param(request.data, 'listing')
         if not listing_id:
             return Response(
                 {'error': 'listing is required'},

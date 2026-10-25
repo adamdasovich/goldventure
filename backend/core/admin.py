@@ -50,6 +50,14 @@ class CompanyAdmin(admin.ModelAdmin):
     search_fields = ['name', 'former_names', 'ticker_symbol']
     readonly_fields = ['shares_outstanding_source', 'shares_outstanding_as_of']
 
+    def has_delete_permission(self, request, obj=None):
+        # Soft delete (Company.soft_delete) is the path. A hard delete
+        # cascaded through financings, price history, index spells and
+        # insider filings, and the published index levels built on them
+        # stopped being reproducible (audit 2026-10-24). The financial FKs
+        # are PROTECT now as well, so the button would mostly 500 anyway.
+        return False
+
     def save_model(self, request, obj, form, change):
         # A share count edited here is a hand correction: the weekly
         # exchange refresh keeps it for 30 days (core/tasks_share_counts.py

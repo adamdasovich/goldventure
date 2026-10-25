@@ -975,35 +975,86 @@ class UserAIUsage(models.Model):
         return f"{self.user.username}: {self.messages_today} msgs today"
 
     def reset_if_new_day(self):
-        """Reset daily counters if it's a new day."""
-        from datetime import date
-        today = date.today()
+        """Reset daily counters if it's a new day (Toronto's day: the droplet
+        runs UTC, so date.today() turned over at 8 PM ET; 2026-10-24). The
+        reset is one conditional UPDATE, so two requests cannot both apply it."""
+        from django.utils import timezone
+        today = timezone.localdate()
         if self.last_reset_date < today:
+            type(self).objects.filter(pk=self.pk, last_reset_date__lt=today).update(
+                messages_today=0, tokens_today=0, last_reset_date=today,
+            )
             self.messages_today = 0
             self.tokens_today = 0
             self.last_reset_date = today
-            self.save(update_fields=['messages_today', 'tokens_today', 'last_reset_date'])
+
+    def _limit_error(self):
+        if self.daily_message_limit > 0 and self.messages_today >= self.daily_message_limit:
+            return f"Daily message limit reached ({self.daily_message_limit} messages). Resets at midnight."
+        if self.daily_token_limit > 0 and self.tokens_today >= self.daily_token_limit:
+            return f"Daily token limit reached ({self.daily_token_limit:,} tokens). Resets at midnight."
+        return None
 
     def can_send_message(self) -> tuple:
-        """Check if user can send a message. Returns (allowed, error_message)."""
+        """Check if user can send a message. Returns (allowed, error_message).
+
+        A read, not a reservation: two requests that both pass it both go
+        through. The chat views use try_reserve_message()."""
         self.reset_if_new_day()
+        error = self._limit_error()
+        return error is None, error
 
-        if self.daily_message_limit > 0 and self.messages_today >= self.daily_message_limit:
-            return False, f"Daily message limit reached ({self.daily_message_limit} messages). Resets at midnight."
+    def try_reserve_message(self) -> tuple:
+        """Take one message of today's quota, atomically. Returns
+        (reserved, error_message).
 
-        if self.daily_token_limit > 0 and self.tokens_today >= self.daily_token_limit:
-            return False, f"Daily token limit reached ({self.daily_token_limit:,} tokens). Resets at midnight."
-
-        return True, None
-
-    def record_usage(self, tokens_used: int = 0):
-        """Record a message and token usage."""
+        The check-then-act of can_send_message() + record_usage() let N
+        parallel requests through on the last message of the day (audit
+        2026-10-24). The increment is a conditional UPDATE: it only applies
+        where the row is still under its limits. A request that then fails
+        before producing anything gives the message back with
+        release_message(); record_usage(tokens, reserved=True) adds the
+        tokens of one that answered."""
+        from django.db.models import F, Q
         self.reset_if_new_day()
-        self.messages_today += 1
-        self.tokens_today += tokens_used
-        self.total_messages += 1
-        self.total_tokens += tokens_used
-        self.save()
+        taken = (type(self).objects.filter(pk=self.pk)
+                 .filter(Q(daily_message_limit=0) | Q(messages_today__lt=F('daily_message_limit')))
+                 .filter(Q(daily_token_limit=0) | Q(tokens_today__lt=F('daily_token_limit')))
+                 .update(messages_today=F('messages_today') + 1))
+        self.refresh_from_db(fields=['messages_today', 'tokens_today'])
+        if taken:
+            return True, None
+        return False, self._limit_error() or "Daily message limit reached. Resets at midnight."
+
+    def release_message(self):
+        """Give back a reservation from try_reserve_message(): the request
+        failed before the model produced anything, which stays free."""
+        from django.db.models import F, Value
+        from django.db.models.functions import Greatest
+        type(self).objects.filter(pk=self.pk).update(
+            messages_today=Greatest(F('messages_today') - 1, Value(0)),
+        )
+        self.refresh_from_db(fields=['messages_today'])
+
+    def record_usage(self, tokens_used: int = 0, reserved: bool = False):
+        """Record a message and its token usage. With ``reserved`` the
+        message was already counted by try_reserve_message() and only the
+        tokens and the lifetime counters are added. Every counter moves with
+        F() so parallel requests do not overwrite each other."""
+        from django.db.models import F
+        from django.utils import timezone
+        self.reset_if_new_day()
+        tokens_used = int(tokens_used or 0)
+        changes = {
+            'tokens_today': F('tokens_today') + tokens_used,
+            'total_messages': F('total_messages') + 1,
+            'total_tokens': F('total_tokens') + tokens_used,
+            'updated_at': timezone.now(),   # .update() skips auto_now
+        }
+        if not reserved:
+            changes['messages_today'] = F('messages_today') + 1
+        type(self).objects.filter(pk=self.pk).update(**changes)
+        self.refresh_from_db(fields=['messages_today', 'tokens_today', 'total_messages', 'total_tokens'])
 
 
 # ============================================================================

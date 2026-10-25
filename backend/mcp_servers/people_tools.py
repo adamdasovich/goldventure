@@ -196,8 +196,19 @@ class PeopleToolsServer(BaseMCPServer):
         """Releases naming the person in the title or body, newest first, with
         the financing the release belongs to where one is on file."""
         from core.models import NewsRelease
+        from django.contrib.postgres.search import SearchQuery, SearchVector
 
+        # The GIN index on full_text (migration 0112) narrows the candidates
+        # first, as _news_search does; the whole-word regex then decides,
+        # so "Dan" still does not find "Daniel". Without the pre-filter the
+        # regex scanned every release body (audit 2026-10-24).
+        tsq = None
+        for tok in tokens:
+            part = SearchQuery(tok, config="english")
+            tsq = part if tsq is None else (tsq & part)
         qs = (NewsRelease.objects
+              .annotate(_fts=SearchVector("full_text", config="english"))
+              .filter(Q(_fts=tsq) | name_q("title", tokens))
               .filter(name_q("title", tokens) | name_q("full_text", tokens))
               .select_related("company", "financing_flag", "financing_flag__created_financing"))
         total = qs.count()

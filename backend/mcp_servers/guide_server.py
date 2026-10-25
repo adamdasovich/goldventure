@@ -270,7 +270,7 @@ class GuideServer:
 
         base = {"guide": guide.title, "url": guide.url, "slug": guide.slug}
         if not heading:
-            return {**base, "sections": guide.sections, "word_count": guide.word_count}
+            return {**base, "sections": self._quoted(guide, guide.sections), "word_count": guide.word_count}
 
         matches = [s for s in guide.sections if heading in (s.get("heading") or "").lower()]
         if not matches:
@@ -279,7 +279,19 @@ class GuideServer:
                 "error": f"No section matching '{params.get('heading')}'",
                 "available_sections": [s.get("heading") for s in guide.sections if s.get("heading")],
             }
-        return {**base, "sections": matches}
+        return {**base, "sections": self._quoted(guide, matches)}
+
+    @staticmethod
+    def _quoted(guide, sections):
+        """Section text delimited as quoted source material (2026-10-24):
+        the guides are the platform's own pages, but the model reads them
+        through the same tool-result channel as scraped text."""
+        from .data_filter import source_block
+        return [
+            {**s, "text": source_block(s.get("text") or "", url=guide.url, title=s.get("heading") or guide.title)}
+            if isinstance(s, dict) else s
+            for s in (sections or [])
+        ]
 
 
 def _find_all(haystack: str, needle: str):

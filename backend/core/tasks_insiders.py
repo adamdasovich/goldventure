@@ -30,6 +30,7 @@ import requests
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Count, F, Max, Q, Sum
 from django.utils import timezone
 
@@ -89,6 +90,30 @@ def pipeline_config() -> Dict:
 # ---------------------------------------------------------------------------
 # Selection
 # ---------------------------------------------------------------------------
+
+# The columns a visit writes; symbol_override and notes are the admin's, and
+# a full save() after the fetch overwrote an edit made meanwhile (audit
+# 2026-10-24). A 'disabled' set during the visit is read back and kept.
+COVERAGE_STATE_FIELDS = [
+    'status', 'tmx_symbol', 'fetch_attempts', 'consecutive_empty', 'last_fetch_at',
+    'next_fetch_at', 'last_window_months', 'filings_count', 'latest_transaction_date',
+    'latest_filing_date', 'last_result', 'last_error', 'conviction_score', 'conviction',
+    'conviction_at', 'updated_at',
+]
+
+
+def _save_coverage_state(state, loaded_status):
+    from .models import InsiderCoverageState
+    with transaction.atomic():
+        current = InsiderCoverageState.objects.select_for_update().filter(pk=state.pk).first()
+        if current is None:
+            state.save()
+            return
+        if current.status == 'disabled' and loaded_status != 'disabled':
+            state.status = 'disabled'
+            state.next_fetch_at = None
+        state.save(update_fields=COVERAGE_STATE_FIELDS)
+
 
 def listed_companies():
     """Companies that can have SEDI filings on TMX: active, listed, not deleted."""
@@ -395,7 +420,8 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
                          or InsiderCoverageState(company=company))
             else:
                 state, _ = InsiderCoverageState.objects.get_or_create(company=company)
-            was_disabled = state.status == 'disabled'
+            loaded_status = state.status
+            was_disabled = loaded_status == 'disabled'
             if was_disabled and not company_ids:
                 continue
             stats['transport_failed'] = False
@@ -426,7 +452,7 @@ def fetch_insider_filings_task(self, company_ids=None, limit=None, months=None, 
                     store_conviction(state, company, today=timezone.localdate())
                 except Exception as exc:  # noqa: BLE001 - a scoring bug must not lose the fetch
                     logger.exception(f"[INSIDERS] {company.name}: conviction failed: {exc}")
-                state.save()
+                _save_coverage_state(state, loaded_status)
             failure_streak = failure_streak + 1 if stats.get('transport_failed') else 0
             if failure_streak >= cfg['MAX_CONSECUTIVE_FAILURES']:
                 # An outage or a block, not five unlucky companies. Stop;

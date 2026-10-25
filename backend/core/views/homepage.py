@@ -253,27 +253,38 @@ def hero_section_data(request):
 
     # Card 3: Featured Property Listing
     featured_property = None
-    config = FeaturedPropertyConfig.get_current_featured()
-
-    # Check if we need to auto-rotate (it's past the next rotation date)
-    if config.next_auto_rotation and now >= config.next_auto_rotation and not config.is_manual_selection:
-        config = FeaturedPropertyConfig.rotate_featured_property()
-
-    # If no property is set but there are active listings, pick one
-    if not config.listing:
-        active_listings = PropertyListing.objects.filter(status='active')
-        if active_listings.exists():
-            from random import choice
-            config.listing = choice(list(active_listings))
-            # Set next rotation to next Monday
-            days_until_monday = (7 - now.weekday()) % 7
-            if days_until_monday == 0:
-                days_until_monday = 7
-            next_monday = (now + timedelta(days=days_until_monday)).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-            config.next_auto_rotation = next_monday
-            config.save()
+    # 2026-10-24: a GET no longer writes on every cache miss. The config row
+    # is read as it stands; the rotation (and the first pick, when the row
+    # has no listing) runs inside a one-hour cache.add lock, so at most one
+    # request an hour does it and a cache-busting crawl cannot rewrite the
+    # row per visit.
+    config = FeaturedPropertyConfig.objects.select_related('listing').first()
+    needs_rotation = config is not None and (
+        (config.next_auto_rotation and now >= config.next_auto_rotation and not config.is_manual_selection)
+        or not config.listing
+    )
+    if config is None or needs_rotation:
+        if cache.add('hero_featured_rotation_lock', 1, 3600):
+            config = FeaturedPropertyConfig.get_current_featured()
+            if config.next_auto_rotation and now >= config.next_auto_rotation and not config.is_manual_selection:
+                config = FeaturedPropertyConfig.rotate_featured_property()
+            # If no property is set but there are active listings, pick one
+            if not config.listing:
+                active_listings = PropertyListing.objects.filter(status='active')
+                if active_listings.exists():
+                    from random import choice
+                    config.listing = choice(list(active_listings))
+                    # Set next rotation to next Monday
+                    days_until_monday = (7 - now.weekday()) % 7
+                    if days_until_monday == 0:
+                        days_until_monday = 7
+                    next_monday = (now + timedelta(days=days_until_monday)).replace(
+                        hour=0, minute=0, second=0, microsecond=0
+                    )
+                    config.next_auto_rotation = next_monday
+                    config.save()
+        elif config is None:
+            config = FeaturedPropertyConfig()
 
     if config.listing:
         listing = config.listing

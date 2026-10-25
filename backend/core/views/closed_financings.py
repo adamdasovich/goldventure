@@ -30,6 +30,7 @@ from ..models import (
     GlossaryTerm, GlossaryTermSubmission,
 )
 from ..query_guard import guard_query_params
+from .query_params import date_param
 
 from ..serializers import (
     CompanySerializer, CompanyDetailSerializer,
@@ -147,11 +148,12 @@ def closed_financings_list(request):
     if financing_type_filter:
         queryset = queryset.filter(financing_type=financing_type_filter)
 
-    date_from = request.query_params.get('date_from')
+    # 2026-10-24: a malformed date raised inside the ORM (a 500); 400 now.
+    date_from = date_param(request.query_params, 'date_from')
     if date_from:
         queryset = queryset.filter(closing_date__gte=date_from)
 
-    date_to = request.query_params.get('date_to')
+    date_to = date_param(request.query_params, 'date_to')
     if date_to:
         queryset = queryset.filter(closing_date__lte=date_to)
 

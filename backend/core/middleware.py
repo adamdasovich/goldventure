@@ -50,15 +50,33 @@ class JWTAuthMiddleware(BaseMiddleware):
     """
     Custom middleware to authenticate WebSocket connections using JWT tokens.
 
-    Extracts the token from the query string parameter 'token' and authenticates
-    the user before passing the connection to the consumer.
+    The token arrives as the second WebSocket subprotocol, the client opening
+    `new WebSocket(url, ['jwt', token])`; the consumer echoes `jwt` in its
+    accept() or the browser closes the socket. The older `?token=` query
+    form still works for clients not yet updated, but it put the JWT in
+    nginx's access log (audit 2026-10-24), so those `/ws/` locations log
+    nothing and the form is logged here as deprecated.
     """
 
+    @staticmethod
+    def _token_from_subprotocols(scope):
+        subprotocols = scope.get('subprotocols') or []
+        if len(subprotocols) >= 2 and subprotocols[0] == 'jwt' and subprotocols[1]:
+            return subprotocols[1]
+        return None
+
     async def __call__(self, scope, receive, send):
-        # Extract token from query string
-        query_string = scope.get('query_string', b'').decode()
-        query_params = parse_qs(query_string)
-        token = query_params.get('token', [None])[0]
+        token = self._token_from_subprotocols(scope)
+        if not token:
+            query_string = scope.get('query_string', b'').decode()
+            query_params = parse_qs(query_string)
+            token = query_params.get('token', [None])[0]
+            if token:
+                logger.info(
+                    "JWT Auth: token taken from the ?token= query string (deprecated; "
+                    "send it as the ['jwt', token] subprotocol) for %s",
+                    scope.get('path', ''),
+                )
 
         if token:
             # Authenticate user from JWT token

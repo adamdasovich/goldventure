@@ -100,7 +100,8 @@ class IndexConstituent(models.Model):
     ]
 
     index = models.ForeignKey(IndexDefinition, on_delete=models.CASCADE, related_name='constituents')
-    company = models.ForeignKey('core.Company', on_delete=models.CASCADE, related_name='index_memberships')
+    # PROTECT (2026-10-24): a published level is irreproducible without its spells.
+    company = models.ForeignKey('core.Company', on_delete=models.PROTECT, related_name='index_memberships')
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
     # Fixed at reconstitution; changed in between only by a split or
@@ -190,6 +191,9 @@ class IndexEvent(models.Model):
         ('accept', 'Admin accepted a frozen price or a share count'),
         ('hold', 'Day held or carried'),
         ('correction', 'Price history replaced; the switch absorbed by the divisor'),
+        # 2026-10-24: the review raised after the day's levels committed;
+        # nothing re-runs it on its own (index_calc._review_failed).
+        ('review_failed', 'Reconstitution failed; not applied'),
     ]
 
     index = models.ForeignKey(IndexDefinition, on_delete=models.CASCADE, related_name='events')
@@ -211,7 +215,7 @@ class IndexEvent(models.Model):
 
 
 class ShareCountSnapshot(models.Model):
-    company = models.ForeignKey('core.Company', on_delete=models.CASCADE, related_name='share_count_snapshots')
+    company = models.ForeignKey('core.Company', on_delete=models.PROTECT, related_name='share_count_snapshots')
     date = models.DateField()
     shares = models.BigIntegerField()
     # 'company' = Company.shares_outstanding as it stood; 'reconstructed' =

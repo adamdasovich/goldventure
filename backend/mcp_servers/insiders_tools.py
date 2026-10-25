@@ -11,7 +11,7 @@ Handlers return plain dicts (floats, ISO dates). Registered in
 mcp_servers/tool_registry.py under the `insiders_` prefix.
 """
 
-from typing import Dict
+from typing import Dict, Iterable, Optional
 
 from django.db.models import Count, Q
 
@@ -24,11 +24,83 @@ def _iso(d):
     return d.isoformat() if d else None
 
 
+# --------------------------------------------------------------------------
+# Tier gating (2026-10-24)
+#
+# The insider views are tier_gated: below Prospector the first
+# FREE_PREVIEW_COUNT rows of each list survive, the rest are redacted to
+# identity, and the 30-day window keeps its counts but not its dollars. The
+# tools returned everything to every signed-in user and were hidden only by
+# the beta override, so the model could read out what the page locks. These
+# helpers apply the views' rules to a tool result; resolve_effective_tier
+# carries the beta override, so a beta account still sees the figures.
+# --------------------------------------------------------------------------
+
+def _locked_windows(windows: Dict) -> Dict:
+    """core/views/insiders.py's _locked_windows: 30-day counts as the
+    teaser, dollars and the longer windows withheld."""
+    out = {}
+    for days, w in (windows or {}).items():
+        if str(days) == '30' and w:
+            out[days] = {
+                'buys': {'count': w['buys'].get('count'), 'units': None, 'value': None,
+                         'insiders': None, 'foreign_count': None},
+                'sells': {'count': w['sells'].get('count'), 'units': None, 'value': None,
+                          'insiders': None, 'foreign_count': None},
+                'net_units': None, 'net_value': None,
+                'placements': {'count': w['placements'].get('count'), 'value': None,
+                               'insiders': None, 'foreign_count': None},
+            }
+        else:
+            out[days] = None
+    return out
+
+
+def gate_result(result: Dict, stub: Iterable[str] = (), required: str = 'prospector') -> Dict:
+    """What ``core.entitlements.tier_gated`` does to a view payload, for a
+    tool result: the first FREE_PREVIEW_COUNT rows under each ``stub`` key
+    stay, the rest are ``locked_row`` stubs, and the flags the frontend reads
+    (is_locked, required_tier, preview_count, locked_count) are set."""
+    from core.entitlements import FREE_PREVIEW_COUNT, locked_row
+    gated = dict(result)
+    locked_total = 0
+    for key in stub:
+        rows = gated.get(key)
+        if not isinstance(rows, list):
+            continue
+        locked_total += max(0, len(rows) - FREE_PREVIEW_COUNT)
+        kept = []
+        for i, row in enumerate(rows):
+            if i < FREE_PREVIEW_COUNT:
+                kept.append(row)
+                continue
+            redacted = locked_row(row)
+            if redacted is not None:
+                kept.append(redacted)
+        gated[key] = kept
+    gated['is_locked'] = True
+    gated['required_tier'] = required
+    gated['preview_count'] = FREE_PREVIEW_COUNT
+    gated['locked_count'] = locked_total
+    gated['locked_note'] = ('The reader is below the Prospector tier: dollar values and rows past the '
+                            'preview are withheld here as on the site. Say so if they matter to the answer.')
+    return gated
+
+
 class InsidersToolsServer(BaseMCPServer):
     """Insider-activity tools."""
 
     def __init__(self, company_id: int = None, user=None):
         super().__init__(company_id, user)
+        self._entitled_cache: Optional[bool] = None
+
+    @property
+    def entitled(self) -> bool:
+        """Prospector or above (beta override included), resolved once."""
+        if self._entitled_cache is None:
+            from core.entitlements import meets_tier
+            self._entitled_cache = meets_tier(self.user, 'prospector')
+        return self._entitled_cache
 
     # ------------------------------------------------------------------ registry
     def _register_tools(self):
@@ -111,7 +183,7 @@ class InsidersToolsServer(BaseMCPServer):
         coverage = InsiderCoverageState.objects.filter(company=c).first()
         latest = list(InsiderFiling.objects.filter(company=c)
                       .order_by('-transaction_date', '-tmx_transaction_id')[:limit])
-        return {
+        out = {
             'found': True,
             'company': {'id': c.id, 'name': c.name, 'ticker': c.ticker_symbol, 'exchange': c.exchange,
                         'url': f'/companies/{c.id}-{c.slug}?tab=insiders' if c.slug else f'/companies/{c.id}?tab=insiders'},
@@ -126,6 +198,16 @@ class InsidersToolsServer(BaseMCPServer):
             'latest_filings': [self._filing(f) for f in latest],
             'source': 'SEDI filings as published by TMX Money; official record at sedi.ca',
         }
+        if self.entitled:
+            return out
+        # company_insider_activity's teaser: counts, not dollars or names.
+        out['windows'] = _locked_windows(out['windows'])
+        if out.get('cluster'):
+            out['cluster'] = {**out['cluster'], 'value': None, 'names': None}
+        if out.get('conviction'):
+            out['conviction'] = {k: v for k, v in out['conviction'].items()
+                                 if k in ('score', 'label', 'window_days', 'as_of')}
+        return gate_result(out, stub=('latest_filings',))
 
     def _recent_buying(self, days: int = 30, exchange: str = '', limit: int = 10) -> Dict:
         from core.insider_signals import cluster_buys
@@ -146,7 +228,7 @@ class InsidersToolsServer(BaseMCPServer):
             }
 
         clusters = [c for c in cluster_buys(since_days=days) if not exchange or c['exchange'] == exchange]
-        return {
+        out = {
             'days': days, 'exchange': exchange or 'all',
             'net_buyers': [row(r) for r in board['buyers']],
             'net_sellers': [row(r) for r in board['sellers']],
@@ -159,6 +241,10 @@ class InsidersToolsServer(BaseMCPServer):
             'definition': 'Open-market trades of equity shares only; grants, exercises, plan purchases and buybacks are excluded. Canadian dollars.',
             'board_url': '/insiders',
         }
+        if self.entitled:
+            return out
+        # insider_activity_board: stub=('buyers', 'sellers', 'cluster_buys').
+        return gate_result(out, stub=('net_buyers', 'net_sellers', 'cluster_buys'))
 
     def _search_insider(self, name: str, limit: int = 20) -> Dict:
         from core.models import InsiderFiling
@@ -191,7 +277,7 @@ class InsidersToolsServer(BaseMCPServer):
                                 buys=Count('id', filter=Q(category='open_market', amount__gt=0)),
                                 sells=Count('id', filter=Q(category='open_market', amount__lt=0)))
                       .order_by('-filings'))
-        return {
+        out = {
             'found': True,
             'matches': [{'insider_number': p['insider_number'], 'name': p['insider_name'],
                          'filings': p['filings'], 'companies': p['companies']} for p in people],
@@ -203,3 +289,7 @@ class InsidersToolsServer(BaseMCPServer):
             'filings': [{**self._filing(f), 'company': f.company.name, 'ticker': f.company.ticker_symbol}
                         for f in filings],
         }
+        if self.entitled:
+            return out
+        # insider_people's filings view: stub=('filings',).
+        return gate_result(out, stub=('filings',))

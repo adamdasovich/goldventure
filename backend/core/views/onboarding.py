@@ -206,7 +206,9 @@ def scrape_company_save(request):
         )
 
     sections = request.data.get('sections')
-    update_existing = request.data.get('update_existing', False)
+    # Multipart/JSON both reach here; a string "false" must not count as True.
+    raw_update = request.data.get('update_existing', False)
+    update_existing = raw_update if isinstance(raw_update, bool) else str(raw_update).strip().lower() in ('true', '1', 'yes')
 
     from core.models import ScrapingJob
     from core.tasks import scrape_and_save_company_task
@@ -217,7 +219,8 @@ def scrape_company_save(request):
         website_url=url,
         status='pending',
         sections_to_process=sections or ['all'],
-        initiated_by=request.user
+        initiated_by=request.user,
+        update_existing=update_existing,
     )
 
     # Trigger async Celery task with error handling

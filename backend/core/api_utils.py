@@ -3,6 +3,8 @@ API Utilities Module
 Shared utility functions for external API integrations (Stripe, etc.)
 """
 
+import re
+
 import stripe
 from django.conf import settings
 
@@ -71,6 +73,42 @@ def stripe_invoice_subscription_id(inv):
     return sid
 
 
+# Query-param name tokens that identify article content (PHP sites use
+# ?content_id=123, ?id=456, ?news_id=789). Keys are split on non-alphanumerics
+# and matched as whole tokens, so tracking params (fbclid, gclid) never match.
+# Defined here rather than in website_crawler (which imports this module) so
+# the slug and the URL normaliser agree on what an id param is.
+ID_PARAM_WORDS = {
+    'id', 'article', 'news', 'post', 'content', 'release',
+    'articleid', 'newsid', 'postid', 'contentid', 'releaseid',
+}
+
+# A last path segment that is a server script, not an article name:
+# article.aspx?id=1 and article.aspx?id=2 are two releases.
+_SCRIPT_SUFFIXES = ('.php', '.aspx', '.asp', '.jsp')
+
+
+def _id_params(url: str) -> list:
+    """The id-like query params of `url`, sorted, as 'key=value' strings."""
+    if '?' not in url:
+        return []
+    found = []
+    for param in url.split('?', 1)[1].split('&'):
+        if '=' not in param:
+            continue
+        key, value = param.split('=', 1)
+        if any(part in ID_PARAM_WORDS for part in re.split(r'[^a-z0-9]+', key.lower())):
+            found.append(f"{key.lower()}={value}")
+    return sorted(found)
+
+
+def is_script_slug(slug: str) -> bool:
+    """True when `slug` is a bare script name (article.aspx, index.php) with no
+    id param attached: it names the page template, not the release, so slug
+    dedup must skip it or a whole site collapses to one row. (2026-10-24)"""
+    return bool(slug) and '?' not in slug and slug.lower().endswith(_SCRIPT_SUFFIXES)
+
+
 def extract_url_slug(url: str) -> str:
     """
     Extract the meaningful slug from a news URL.
@@ -79,6 +117,11 @@ def extract_url_slug(url: str) -> str:
       /news/20260112-max-resource-enters... -> 20260112-max-resource-enters...
       /news/2026/20260112-max-resource... -> 20260112-max-resource...
       /press-releases/2026/01/some-news -> some-news
+      /news/article.aspx?id=17&utm=x -> article.aspx?id=17
+
+    Query params are dropped, except the id-like ones (ID_PARAM_WORDS) when
+    the last segment is a script name: on those sites the id IS the slug.
+    On 2026-10-24 the audit found such sites collapsing to one release.
 
     Args:
         url: The URL to extract slug from
@@ -92,4 +135,9 @@ def extract_url_slug(url: str) -> str:
     # If slug looks like a year (e.g., '2026'), try the second-to-last
     if slug.isdigit() and len(slug) == 4 and len(parts) > 1:
         slug = parts[-2]
-    return slug.lower()
+    slug = slug.lower()
+    if slug.endswith(_SCRIPT_SUFFIXES):
+        ids = _id_params(url)
+        if ids:
+            slug = f"{slug}?{'&'.join(ids)}"
+    return slug

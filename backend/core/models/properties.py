@@ -1044,18 +1044,22 @@ class CompanyAccessRequest(models.Model):
 
     def approve(self, reviewer, notes=''):
         """Approve the request and associate user with company"""
+        from django.db import transaction
         from django.utils import timezone
 
-        self.status = 'approved'
-        self.reviewer = reviewer
-        self.review_notes = notes
-        self.reviewed_at = timezone.now()
-        self.save()
+        # 2026-10-24: one transaction — an approved request whose user save
+        # then failed left the request approved and the user unlinked.
+        with transaction.atomic():
+            self.status = 'approved'
+            self.reviewer = reviewer
+            self.review_notes = notes
+            self.reviewed_at = timezone.now()
+            self.save()
 
-        # Associate user with company
-        self.user.company = self.company
-        self.user.user_type = 'company'
-        self.user.save()
+            # Associate user with company
+            self.user.company = self.company
+            self.user.user_type = 'company'
+            self.user.save()
 
     def reject(self, reviewer, notes=''):
         """Reject the request"""

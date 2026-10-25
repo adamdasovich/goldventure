@@ -131,6 +131,47 @@ def pipeline_config() -> Dict:
 # Hunt
 # ---------------------------------------------------------------------------
 
+# The columns a visit writes. hunt_status is here because a visit moves it
+# (active / no_page / sedar_only / exhausted); a 'disabled' set by an admin
+# while the visit ran is read back under the lock and kept. The rest of the
+# row -- fiscal_year_end_locked, the previous-year-end trio, notes -- is the
+# admin's, and a full save() after minutes of crawling overwrote it
+# (audit 2026-10-24; same shape as tasks_management.refresh_company.finish).
+HUNT_STATE_FIELDS = [
+    'hunt_status', 'financials_url', 'fiscal_year_end_month', 'fiscal_year_end_day',
+    'latest_period_end', 'awaiting_period_end', 'awaiting_deadline', 'crawl_attempts',
+    'misses_since_deadline', 'last_crawl_at', 'next_crawl_at', 'last_result',
+    'documents_found', 'updated_at',
+]
+
+# One hunt at a time: the 04:05 beat run and an admin's explicit run must not
+# both walk the due set (audit 2026-10-24). Same cache.add pattern as
+# tasks_insiders; the TTL outlives the task's hard limit.
+HUNT_LOCK_KEY = 'financial_hunt_lock'
+HUNT_LOCK_TTL = 7260
+# An explicit run waits this many one-minute retries for the lock.
+HUNT_LOCK_WAIT_MAX_RETRIES = 120
+
+
+def _save_hunt_state(state, loaded_status):
+    """Write the visit's columns only, honouring a 'disabled' and a locked
+    year-end set while the visit ran."""
+    from .models import FinancialHuntState
+    with transaction.atomic():
+        current = FinancialHuntState.objects.select_for_update().filter(pk=state.pk).first()
+        if current is None:
+            state.save()
+            return
+        if current.hunt_status == 'disabled' and loaded_status != 'disabled':
+            state.hunt_status = 'disabled'
+            state.next_crawl_at = None
+        if current.fiscal_year_end_locked:
+            state.fiscal_year_end_locked = True
+            state.fiscal_year_end_month = current.fiscal_year_end_month
+            state.fiscal_year_end_day = current.fiscal_year_end_day
+        state.save(update_fields=HUNT_STATE_FIELDS)
+
+
 def huntable_companies():
     """Companies the hunt may visit: active, not deleted, with a website."""
     from .models import Company
@@ -335,7 +376,8 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
         state = FinancialHuntState(company=company)
         if not dry_run:
             state.save()
-    was_disabled = state.hunt_status == 'disabled'
+    loaded_status = state.hunt_status
+    was_disabled = loaded_status == 'disabled'
     if was_disabled and not company_ids:
         return
     if is_edge_blocked(company.website, cfg) and not company_ids:
@@ -576,7 +618,7 @@ def _hunt_company(company, run, cfg, stats, now, today, backfill_cutoff,
         state.hunt_status = 'disabled'
         state.next_crawl_at = None
     if not dry_run:
-        state.save()
+        _save_hunt_state(state, loaded_status)
     logger.info(f"[FIN-HUNT] {company.name}: {state.last_result}; next visit "
                 f"{state.next_crawl_at:%Y-%m-%d}" if state.next_crawl_at else
                 f"[FIN-HUNT] {company.name}: {state.last_result}; no next visit (disabled)")
@@ -604,12 +646,36 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
         logger.info("[FIN-HUNT] Disabled by FINANCIAL_PIPELINE['ENABLED']; nothing to do")
         return {'status': 'disabled'}
 
-    now = timezone.now()
-    today = timezone.localdate(now)
-    limit = limit or cfg['MAX_COMPANIES_PER_RUN']
-    companies = _select_companies(now, company_ids, limit)
+    from celery.exceptions import MaxRetriesExceededError
+    from django.core.cache import cache
+    if not cache.add(HUNT_LOCK_KEY, self.request.id or 'manual', timeout=HUNT_LOCK_TTL):
+        holder = cache.get(HUNT_LOCK_KEY)
+        if company_ids and not self.request.called_directly:
+            # An admin asked for these companies: wait for the running hunt
+            # rather than do nothing; past two hours leave a failed run row
+            # so the status board shows what happened.
+            try:
+                raise self.retry(countdown=60, max_retries=HUNT_LOCK_WAIT_MAX_RETRIES)
+            except MaxRetriesExceededError:
+                FinancialPipelineRun.objects.create(
+                    status='failed', finished_at=timezone.now(), dry_run=dry_run,
+                    companies_selected=len(company_ids),
+                    error_message=f'gave up waiting for the running hunt ({holder}) after '
+                                  f'{HUNT_LOCK_WAIT_MAX_RETRIES} minutes')
+                return {'status': 'locked'}
+        logger.warning(f"[FIN-HUNT] Another hunt holds {HUNT_LOCK_KEY} (task {holder}); skipping")
+        return {'status': 'locked'}
 
-    run = FinancialPipelineRun.objects.create(dry_run=dry_run, companies_selected=len(companies))
+    try:
+        now = timezone.now()
+        today = timezone.localdate(now)
+        limit = limit or cfg['MAX_COMPANIES_PER_RUN']
+        companies = _select_companies(now, company_ids, limit)
+        run = FinancialPipelineRun.objects.create(dry_run=dry_run, companies_selected=len(companies))
+    except Exception:
+        # Nothing is running; do not hold the lock for HUNT_LOCK_TTL.
+        cache.delete(HUNT_LOCK_KEY)
+        raise
     meter = RunMeter()
     stats = {
         'run_id': run.id, 'selected': len(companies), 'crawled': 0, 'unreachable': 0,
@@ -667,6 +733,7 @@ def hunt_financial_documents_task(self, company_ids=None, limit=None, dry_run=Fa
         logger.exception(f"[FIN-HUNT] Run {run.id} failed")
         raise
     finally:
+        cache.delete(HUNT_LOCK_KEY)
         readings = meter.as_dict()
         run.mem_available_min_mb = readings['mem_available_min_mb']
         run.mem_available_max_mb = readings['mem_available_max_mb']

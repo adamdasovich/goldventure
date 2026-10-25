@@ -28,14 +28,16 @@ import hashlib
 import json
 
 from mcp_servers.tool_registry import get_registry, ToolCategory, DetailLevel
-from mcp_servers.data_filter import DataFilter, FilterConfig, TokenEstimator
+from mcp_servers.data_filter import DataFilter, FilterConfig, TokenEstimator, check_prompt_injection
 from claude_integration.socrates import (
     FollowUpSplitter,
     checked_row,
     extract_sources,
     merge_sources,
     socrates_system_prompt,
+    socrates_turn_context,
     split_follow_up,
+    user_turn,
 )
 
 # The assistant's model. Sonnet 5 from 2026-09-15 (was claude-sonnet-4-6):
@@ -53,6 +55,11 @@ def _cached_system(system_prompt: str) -> List[Dict]:
     automatic breakpoint alone lands on the user's message, which differs
     per question: measured 2026-10-05, each new question rewrote the same
     13,000 tokens at the write price and read none of them.
+
+    The text must be byte-identical from one turn to the next for the read
+    to happen. Until 2026-10-24 it carried the date and the entity block
+    built from each question, so every turn rewrote the whole prefix; both
+    now open the user turn instead (socrates_turn_context / user_turn).
     """
     return [{
         "type": "text",
@@ -83,6 +90,25 @@ def _drain(gen):
             next(gen)
     except StopIteration as stop:
         return stop.value
+
+
+_LIMIT_PARAMS = ("limit", "n_results", "max_results", "top_n")
+MAX_DECLARED_LIMIT = 200
+
+
+def _declared_limit(parameters: Dict) -> int:
+    """The row count the tool call asked for (limit / n_results and kin), or
+    0. The result filter keeps lists to 30 rows unless the call asked for
+    more: a screener run with limit=50 came back as 30 rows plus a marker."""
+    for key in _LIMIT_PARAMS:
+        value = (parameters or {}).get(key)
+        if value is None:
+            continue
+        try:
+            return max(0, min(int(value), MAX_DECLARED_LIMIT))
+        except (TypeError, ValueError):
+            continue
+    return 0
 
 
 def serialize_tool_result(result) -> str:
@@ -120,6 +146,14 @@ class OptimizedClaudeClient:
         self.company_id = company_id
         self.user = user
         self.registry = get_registry()
+
+        # The caller's tier, resolved once per client (2026-10-24). The
+        # insider tools and the context card withhold dollar figures below
+        # Prospector the way the views' tier_gated does; resolve_effective_tier
+        # carries the beta override, so a beta account still sees them.
+        from core.entitlements import TIER_RANK, resolve_effective_tier
+        self.user_tier = resolve_effective_tier(user)
+        self.insider_access = TIER_RANK.get(self.user_tier, 0) >= TIER_RANK['prospector']
 
         # Lazy-loaded server instances
         self._servers = {}
@@ -196,10 +230,10 @@ class OptimizedClaudeClient:
 
         The last tool carries a cache breakpoint of its own. The one on the
         system block covers tools + system, but the system text is per
-        company (company chat) and per day (the date), so without this the
-        ~13,000-token tool list — identical for every company and every
-        day — was rewritten whenever the system text differed. A copy of the
-        tool dict, not a mutation: the registry's list is shared.
+        company (company chat), so without this the ~13,000-token tool list
+        — identical for every company — was rewritten whenever the system
+        text differed. A copy of the tool dict, not a mutation: the
+        registry's list is shared.
         """
         tools = list(self.registry.get_chat_tools())
         if tools:
@@ -238,14 +272,17 @@ class OptimizedClaudeClient:
                 "tool": tool_name,
             }
 
-        # Filter result if too large. Lists keep up to 30 rows, with a marker
-        # counting the rest. summarize_lists collapsed any list over 30 to its
-        # first 5 rows: 7-day recent news for 50 companies, 'drill' over 7
-        # days (31 rows) and 'private placement' over 30 days (49) were all
-        # answered from 5 — the homepage's preset questions among them.
+        # Filter result if too large. Lists keep up to 30 rows — or as many
+        # as the call asked for — with a marker counting the rest.
+        # summarize_lists collapsed any list over 30 to its first 5 rows:
+        # 7-day recent news for 50 companies, 'drill' over 7 days (31 rows)
+        # and 'private placement' over 30 days (49) were all answered from 5
+        # — the homepage's preset questions among them. Source text
+        # (content, text, passages, sections...) is exempt from the 400-char
+        # rule: the full-text tools bound it with max_chars themselves.
         if TokenEstimator.should_filter(result, max_tokens=3000):
             result = DataFilter.filter_result(result, FilterConfig(
-                max_items=30,
+                max_items=max(30, _declared_limit(parameters)),
                 max_string_length=400,
                 summarize_lists=False,
             ))
@@ -319,8 +356,19 @@ class OptimizedClaudeClient:
         key_str = f"{tool_name}:{param_str}:{self.company_id}"
         return hashlib.md5(key_str.encode()).hexdigest()
 
+    def _default_turn_context(self, message: str, mode: Optional[str] = None) -> str:
+        """The turn context when the caller did not build one: date, the
+        entities the question names (scoped to the client's company when it
+        has one), the directive for ``mode``."""
+        company = None
+        if self.company_id:
+            from core.models import Company
+            company = Company.objects.filter(pk=self.company_id).first()
+        return socrates_turn_context(message, company=company, user=self.user, mode=mode)
+
     def chat(self, message: str, conversation_history: List[Dict] = None,
-             system_prompt: str = None, max_tokens: int = 2000) -> Dict:
+             system_prompt: str = None, max_tokens: int = 2000,
+             turn_context: Optional[str] = None) -> Dict:
         """
         Send a message to Claude with optimized tool loading.
 
@@ -328,6 +376,9 @@ class OptimizedClaudeClient:
         1. The same sorted tool set on every message (stable cache prefix)
         2. Results are filtered before returning
         3. Caching reduces redundant tool calls
+
+        ``turn_context`` (socrates_turn_context) opens the user turn as its
+        own text block; built here from the message when not given.
         """
         if conversation_history is None:
             conversation_history = []
@@ -335,11 +386,11 @@ class OptimizedClaudeClient:
         # Optimized system prompt (shorter, focused)
         if system_prompt is None:
             system_prompt = self._get_optimized_system_prompt()
+        if turn_context is None:
+            turn_context = self._default_turn_context(message)
 
         # Build messages
-        messages = conversation_history + [
-            {"role": "user", "content": message}
-        ]
+        messages = conversation_history + [user_turn(message, turn_context)]
 
         tools = self._get_chat_tools()
 
@@ -496,6 +547,17 @@ class OptimizedClaudeClient:
             # model is still reading; chat() collects them from tool_calls.
             sources = extract_sources(tool_name, content_block.input, result)
             trail = checked_row(tool_name, self._status_label(tool_name), result)
+            # Instruction-shaped wording inside a result (a scraped release
+            # or report telling "you" to ignore rules) is flagged on the
+            # Evidence row and in the result's metadata; nothing is dropped.
+            # The system prompt tells the model such text is quoted material.
+            serialized = serialize_tool_result(result)
+            injection_flag = not check_prompt_injection(serialized)[0]
+            if injection_flag:
+                trail['injection_flag'] = True
+                if isinstance(result, dict):
+                    result['injection_flag'] = True
+                    serialized = serialize_tool_result(result)
             all_tool_calls.append({
                 'tool': tool_name,
                 'input': content_block.input,
@@ -505,6 +567,7 @@ class OptimizedClaudeClient:
                 'seconds': round(seconds, 2),
                 'found': trail.get('found'),
                 'error': (result.get('error') if isinstance(result, dict) else None),
+                'injection_flag': injection_flag,
             })
             items = [trail] + list(sources)
             yield {"type": "sources", "tool": tool_name, "items": items}
@@ -519,7 +582,7 @@ class OptimizedClaudeClient:
             tool_results.append({
                 "type": "tool_result",
                 "tool_use_id": content_block.id,
-                "content": serialize_tool_result(result)
+                "content": serialized
             })
         if rounds and rounds == self.MAX_TOOL_ROUNDS - 2:
             tool_results.append({"type": "text", "text": self.NUDGE_TEXT})
@@ -579,7 +642,8 @@ class OptimizedClaudeClient:
         )
 
     def chat_stream(self, message: str, conversation_history: List[Dict] = None,
-                    system_prompt: str = None, max_tokens: int = 2000):
+                    system_prompt: str = None, max_tokens: int = 2000,
+                    turn_context: Optional[str] = None):
         """
         Streaming variant of chat(). Yields event dicts as the answer forms:
 
@@ -594,10 +658,10 @@ class OptimizedClaudeClient:
             conversation_history = []
         if system_prompt is None:
             system_prompt = self._get_optimized_system_prompt()
+        if turn_context is None:
+            turn_context = self._default_turn_context(message)
 
-        messages = conversation_history + [
-            {"role": "user", "content": message}
-        ]
+        messages = conversation_history + [user_turn(message, turn_context)]
         tools = self._get_chat_tools()
 
         all_tool_calls = []

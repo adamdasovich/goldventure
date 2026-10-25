@@ -33,6 +33,7 @@ from typing import Dict, List, Optional
 
 from core.models import Document, DocumentChunk
 from .base import BaseMCPServer
+from .data_filter import source_block
 from .rag_utils import RAGManager
 
 logger = logging.getLogger(__name__)
@@ -387,7 +388,8 @@ class NI43101ReportsServer(BaseMCPServer):
             formatted.append({
                 "rank": len(formatted) + 1,
                 "relevance_score": self._relevance_score(result),
-                "text": result.get("text", ""),
+                # Quoted report text, delimited as source material (2026-10-24).
+                "text": source_block(result.get("text", ""), url=doc.file_url or None, title=doc.title),
                 "source": {
                     "document_id": doc.id,
                     "document_title": doc.title,
@@ -635,7 +637,9 @@ class NI43101ReportsServer(BaseMCPServer):
                 "metadata": metadata,
                 "report_status": "processed",
                 "chunk_count": len(chunks),
-                "content": full_text[:max_chars],
+                # Delimited as quoted source material; the chat client's
+                # result filter leaves `content` whole (data_filter exempt keys).
+                "content": source_block(full_text[:max_chars], url=doc.file_url or None, title=doc.title),
                 "truncated": truncated,
                 "char_count": min(len(full_text), max_chars),
                 "note": (
@@ -925,7 +929,7 @@ class NI43101ReportsServer(BaseMCPServer):
             results.append({
                 "rank": len(results) + 1,
                 "relevance_score": round(1 - dist, 4) if isinstance(dist, (int, float)) else None,
-                "text": text,
+                "text": source_block(text, url=doc.file_url or None, title=doc.title),
                 "section_type": meta.get("section_type"),
                 "section_title": meta.get("section_title"),
                 "source": {

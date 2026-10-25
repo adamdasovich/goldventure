@@ -202,6 +202,11 @@ class CompanyResourceViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         instance = self.get_object()
         if not self.request.user.is_staff:
             _require_company_management(self.request.user, instance.company, 'update resources for')
+            # 2026-10-24: a PATCH may move the row to another company; that
+            # company's rights are needed too (as ProjectViewSet does).
+            target = serializer.validated_data.get('company')
+            if target is not None and target != instance.company:
+                _require_company_management(self.request.user, target, 'add resources to')
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -434,6 +439,10 @@ class SpeakingEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         instance = self.get_object()
         if not self.request.user.is_staff:
             _require_company_management(self.request.user, instance.company, 'update events for')
+            # 2026-10-24: re-check the company the event would move to.
+            target = serializer.validated_data.get('company')
+            if target is not None and target != instance.company:
+                _require_company_management(self.request.user, target, 'create events for')
         serializer.save()
 
     def perform_destroy(self, instance):

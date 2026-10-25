@@ -9,10 +9,12 @@ re-render an old conversation exactly as it was, Evidence panel included.
 
 Two flags leave the owner's control deliberately:
 
-- ``listed_in_agora`` (owner's switch, default on): the question texts of a
-  listed dialogue may appear, anonymised, in the "Others asked Socrates"
-  feed on the empty page. Never the answers, never the user.
-- ``is_public`` (staff only): the whole dialogue is published at
+- ``listed_in_agora`` (owner's switch, default off since 2026-10-24; it was
+  on): the question texts of a listed dialogue may appear, anonymised, in
+  the "Others asked Socrates" feed on the empty page. Never the answers,
+  never the user.
+- ``is_public`` (staff only, and only with the owner's ``publish_consent``
+  or when the publisher is the owner): the whole dialogue is published at
   /ask-socrates/q/<public_slug>, a canonical page with the sources. The
   owner's identity is not shown there either.
 """
@@ -34,7 +36,12 @@ class SocratesDialogue(models.Model):
     title = models.CharField(max_length=200, blank=True, default='',
                              help_text="The first question, trimmed; the owner may rename it.")
     listed_in_agora = models.BooleanField(
-        default=True, help_text="Questions (never answers) may appear anonymised in the Agora feed.",
+        default=False, help_text="Questions (never answers) may appear anonymised in the Agora feed.",
+    )
+    # The owner's say-so (PATCH on the dialogue) before staff may publish it;
+    # until 2026-10-24 staff could publish any user's private dialogue.
+    publish_consent = models.BooleanField(
+        default=False, help_text="The owner allows staff to publish this dialogue.",
     )
     is_public = models.BooleanField(default=False, help_text="Published at /ask-socrates/q/<slug>.")
     # '' until published; unique only among published slugs (the constraint
@@ -89,6 +96,9 @@ class SocratesTurn(models.Model):
     output_tokens = models.IntegerField(null=True, blank=True)
     tool_log = models.JSONField(default=list, blank=True)
     negative = models.BooleanField(default=False)
+    # The reader left before the stream finished: content is what was
+    # streamed, not the whole answer (2026-10-24; such turns were dropped).
+    partial = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

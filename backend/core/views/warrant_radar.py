@@ -228,7 +228,9 @@ def warrant_radar(request):
 
     company_id = request.GET.get('company_id', '').strip()
 
-    cache_key = f"warrant_radar_{request.GET.urlencode()}"
+    # Keyed on the two parameters the view reads, not the raw query string
+    # (2026-10-24: any unknown parameter made a fresh key and a recompute).
+    cache_key = f"warrant_radar_{coverage}_{company_id if company_id.isdigit() else ''}"
     cached = cache.get(cache_key)
     if cached:
         return Response(cached)

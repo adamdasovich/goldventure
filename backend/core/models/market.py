@@ -186,7 +186,9 @@ class StockPrice(models.Model):
     Stores daily closing stock prices and volume for companies.
     Updated daily after market close (4:30 PM ET weekdays).
     """
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='stock_prices')
+    # PROTECT (2026-10-24): the index levels are computed from these closes
+    # and must stay reproducible. fix_listing deletes a history explicitly.
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name='stock_prices')
 
     # Price data
     close_price = models.DecimalField(max_digits=12, decimal_places=4)
@@ -232,9 +234,10 @@ class StockPrice(models.Model):
     def get_company_history(cls, company, days=30):
         """Get price history for a company"""
         from datetime import timedelta
-        from django.utils import timezone
+        from core.trading_calendar import today_et
 
-        start_date = timezone.now().date() - timedelta(days=days)
+        # Toronto's date: the box is UTC and a day ahead from 8 PM ET (2026-10-24).
+        start_date = today_et() - timedelta(days=days)
         return cls.objects.filter(
             company=company,
             date__gte=start_date

@@ -62,6 +62,16 @@ class InvestmentInterestSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'user', 'created_at', 'updated_at']
 
+    def to_representation(self, instance):
+        # 2026-10-24: the registration IP is an audit field for staff; it
+        # went to the investor's own response and to company representatives.
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not (user is not None and (user.is_staff or user.is_superuser)):
+            data.pop('ip_address', None)
+        return data
+
     def get_user_name(self, obj):
         return obj.user.get_full_name() or obj.user.username
 

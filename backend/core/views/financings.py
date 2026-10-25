@@ -130,6 +130,40 @@ class ResourceEstimateViewSet(viewsets.ModelViewSet):
 
         return queryset.order_by('project__name', '-effective_date', 'category')
 
+    def _check_company(self, company):
+        """Staff edit anything; a representative edits their own paid company.
+
+        2026-10-24: writes had only IsAuthenticated, so any account could add,
+        rewrite or delete the resource table of any project. Same bar as
+        ProjectViewSet._check_company, applied to the project's company.
+        """
+        from rest_framework.exceptions import PermissionDenied
+        from ..company_access import can_manage_company
+
+        user = self.request.user
+        if user.is_staff or user.is_superuser:
+            return
+        if company is not None and can_manage_company(user, company):
+            return
+        raise PermissionDenied('You can only edit resource estimates for your own company.')
+
+    def perform_create(self, serializer):
+        project = serializer.validated_data.get('project')
+        self._check_company(project.company if project else None)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        # The project it belongs to now, and the one it would move to.
+        self._check_company(serializer.instance.project.company)
+        target = serializer.validated_data.get('project')
+        if target and target != serializer.instance.project:
+            self._check_company(target.company)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._check_company(instance.project.company)
+        instance.delete()
+
 
 
 

@@ -26,6 +26,8 @@ from ..models import (
     Company, Watchlist, StockPrice, NewsRelease, Financing, Document, User,
 )
 from ..models.indexes import ensure_definitions
+from ..trading_calendar import today_et
+from .query_params import int_param
 
 logger = logging.getLogger(__name__)
 
@@ -353,7 +355,7 @@ def watchlist_toggle(request):
     POST /api/watchlist/toggle/  {"company_id": 123}
     Add the company to the user's watchlist if absent, remove it if present.
     """
-    company_id = request.data.get('company_id')
+    company_id = int_param(request.data, 'company_id')
     company = Company.objects.filter(
         id=company_id, is_deleted=False,
     ).first() if company_id else None
@@ -391,7 +393,8 @@ def build_briefing(user):
     """
     watchlist = _get_default_watchlist(user)
     companies = list(watchlist.companies.filter(is_deleted=False))
-    today = timezone.now().date()
+    # Toronto's date: the droplet is UTC and a day ahead from 8 PM ET.
+    today = today_et()
 
     # The JMI indexes over the same window as the watchlist's price moves.
     # Public data, so an empty watchlist still gets the strip: it is the

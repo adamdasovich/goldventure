@@ -143,20 +143,29 @@ class EducationalModuleViewSet(viewsets.ModelViewSet):
         module = self.get_object()
         user = request.user
 
+        # 2026-10-24: a string or negative time_spent_seconds reached
+        # `+=` and the model as sent; a 400 now, never a 500.
+        from .query_params import int_param
+        time_spent = int_param(request.data, 'time_spent_seconds', default=0, lo=0, hi=86400 * 30)
+        passed = request.data.get('passed', True)
+        if isinstance(passed, str):
+            passed = passed.strip().lower() not in ('0', 'false', 'no', '')
+        passed = bool(passed)
+
         # Get or create completion record
         completion, created = ModuleCompletion.objects.get_or_create(
             user=user,
             module=module,
             defaults={
-                'time_spent_seconds': request.data.get('time_spent_seconds', 0),
-                'passed': request.data.get('passed', True),
+                'time_spent_seconds': time_spent,
+                'passed': passed,
             }
         )
 
         if not created:
             # Update existing completion
-            completion.time_spent_seconds += request.data.get('time_spent_seconds', 0)
-            completion.passed = request.data.get('passed', True)
+            completion.time_spent_seconds += time_spent
+            completion.passed = passed
 
         # Mark as completed
         if not completion.completed_at:
@@ -267,8 +276,46 @@ class SubscriptionAgreementViewSet(viewsets.ModelViewSet):
 
         return queryset.order_by('-created_at')
 
+    def _is_company_rep(self, agreement):
+        user = self.request.user
+        return (
+            user.user_type in ('company', 'mining_company')
+            and user.company_id is not None
+            and user.company_id == agreement.company_id
+        )
+
+    def _require_mutable(self, agreement, verb):
+        """Investor-only, and only until the agreement is signed.
+
+        2026-10-24: a signed agreement could be rewritten or deleted by its
+        investor, and a company representative could edit or delete every
+        agreement filed against their company. Reps now read only; a signed
+        agreement moves only through staff.
+        """
+        from rest_framework.exceptions import PermissionDenied
+        user = self.request.user
+        if user.is_staff or user.is_superuser:
+            return
+        if agreement.investor_id != user.id:
+            raise PermissionDenied(f'Only the investor or staff may {verb} this agreement.')
+        if agreement.investor_signed_at:
+            raise PermissionDenied(
+                f'This agreement was signed on {agreement.investor_signed_at:%Y-%m-%d} '
+                f'and can no longer be {verb}d. Contact support to amend it.'
+            )
+
     def perform_create(self, serializer):
-        serializer.save(investor=self.request.user)
+        # The issuer is the financing's company, never the client's choice.
+        financing = serializer.validated_data.get('financing')
+        serializer.save(investor=self.request.user, company=financing.company)
+
+    def perform_update(self, serializer):
+        self._require_mutable(serializer.instance, 'update')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._require_mutable(instance, 'delete')
+        instance.delete()
 
     @action(detail=True, methods=['post'])
     def sign(self, request, pk=None):
@@ -297,7 +344,7 @@ class SubscriptionAgreementViewSet(viewsets.ModelViewSet):
 
         return Response({
             'message': 'Agreement signed successfully',
-            'agreement': SubscriptionAgreementSerializer(agreement).data
+            'agreement': SubscriptionAgreementSerializer(agreement, context={'request': request}).data
         }, status=status.HTTP_200_OK)
 
 

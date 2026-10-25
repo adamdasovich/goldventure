@@ -1595,14 +1595,58 @@ def run_day(day: date, force: bool = False, defs=None,
             apply_deletions(idx, day)
         review = [ref for ref, eff in review_dates(day, day) if eff == day]
         if review and not IndexEvent.objects.filter(index__in=defs, date=day, kind='reconstitution').exists():
-            proposals = propose(review[0], incumbents_by_index(day, defs), defs)
-            apply_reconstitution(proposals, day, snapshot_source=snapshot_source)
+            try:
+                proposals = propose(review[0], incumbents_by_index(day, defs), defs)
+                apply_reconstitution(proposals, day, snapshot_source=snapshot_source)
+            except Exception as exc:  # noqa: BLE001 - the levels are published; the review is not
+                _review_failed(defs, day, review[0], exc)
     # The post-close steps above may have rescaled divisor_after.
     for v in out.values():
         if v is not None:
             v.refresh_from_db()
     bump_index_cache()
     return out
+
+
+def _review_failed(defs, day: date, reference_date: date, exc: Exception) -> None:
+    """A review that raised after the day's levels committed. Nothing re-runs
+    it on its own: review_dates() only matches the effective date, so the
+    next daily run walks past it and the quarter would pass on the old
+    basket with no trace (audit 2026-10-24). apply_reconstitution is atomic,
+    so the baskets are as they were. Record a `review_failed` event on
+    every index and mail the operator; the re-run is
+    `manage.py index_reconstitute --reference-date R --effective-date E --apply`."""
+    logger.exception('[INDEX REVIEW FAILED] reference %s effective %s: %s', reference_date, day, exc)
+    detail = {
+        'reference_date': reference_date.isoformat(),
+        'error': f'{type(exc).__name__}: {exc}'[:500],
+    }
+    for idx in defs:
+        try:
+            _upsert_event(idx, day, 'review_failed', detail=detail)
+        except Exception:  # noqa: BLE001
+            logger.exception('[INDEX REVIEW FAILED] could not record the event on %s', idx.code)
+    subject = f'Index review effective {day} not applied'
+    body = (
+        f"The reconstitution with reference date {reference_date} and effective date {day} "
+        f"raised after the day's levels were published:\n\n{detail['error']}\n\n"
+        f"The baskets are unchanged (the apply is atomic). Nothing re-runs it; when the "
+        f"cause is fixed, run on the server:\n"
+        f"  manage.py index_reconstitute --reference-date {reference_date} "
+        f"--effective-date {day} --apply\n"
+    )
+    emailed = False
+    try:
+        from mcp_servers.stock_price_scraper import _email_admin
+        emailed = _email_admin(subject, body)
+    except Exception:  # noqa: BLE001
+        logger.exception('[INDEX REVIEW FAILED] alert mail failed')
+    if not emailed:
+        try:
+            from django.core.mail import mail_admins
+            mail_admins(subject, body, fail_silently=True)
+        except Exception:  # noqa: BLE001
+            logger.exception('[INDEX REVIEW FAILED] mail_admins failed')
 
 
 def backfill(start: Optional[date] = None, end: Optional[date] = None, log=None) -> None:

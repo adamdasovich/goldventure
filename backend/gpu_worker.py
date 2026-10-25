@@ -360,6 +360,10 @@ class DatabaseConnection:
         try:
             # Add connection timeout to prevent indefinite hangs
             db_config['connect_timeout'] = 30
+            # prefer, not require: the server's `ssl` may be off, and prefer
+            # costs nothing while upgrading to TLS the day it is on
+            # (audit 2026-10-24).
+            db_config['sslmode'] = 'prefer'
             self.conn = psycopg2.connect(**db_config)
             self.conn.autocommit = False
             logger.info("Database connection established")
@@ -398,6 +402,49 @@ class DatabaseConnection:
         if self.conn:
             self.conn.close()
             logger.info("Database connection closed")
+
+
+class BlockedRedirect(Exception):
+    """A redirect hop failed is_url_allowed(), or there were too many hops."""
+
+
+# Redirects are followed by hand so each hop is checked. requests' own
+# following ran after the allow-list check, so a permitted host could 302
+# the worker at an internal address (audit 2026-10-24).
+MAX_REDIRECT_HOPS = 3
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+
+
+def resolve_redirect(current_url: str, location: str) -> str:
+    """Absolute target of a Location header, as core.security_utils.
+    validate_redirect_url resolves a relative one: a leading slash is put on
+    the current URL's scheme and host; anything else is left as sent."""
+    if location.startswith('/') and not location.startswith('//'):
+        parsed = urlparse(current_url)
+        return f"{parsed.scheme}://{parsed.netloc}{location}"
+    return location
+
+
+def get_checking_redirects(url: str, **kwargs) -> requests.Response:
+    """requests.get with allow_redirects=False, following up to
+    MAX_REDIRECT_HOPS Location hops and re-running is_url_allowed() on each.
+    Raises BlockedRedirect when a hop is refused or the chain is too long.
+    Other request exceptions propagate as from requests.get."""
+    current = url
+    for _hop in range(MAX_REDIRECT_HOPS + 1):
+        response = requests.get(current, allow_redirects=False, **kwargs)
+        if response.status_code not in REDIRECT_STATUSES or not response.headers.get('Location'):
+            return response
+        target = resolve_redirect(current, response.headers['Location'])
+        response.close()
+        if _hop == MAX_REDIRECT_HOPS:
+            raise BlockedRedirect(f"more than {MAX_REDIRECT_HOPS} redirects (last to {target})")
+        is_allowed, reason = is_url_allowed(target)
+        if not is_allowed:
+            raise BlockedRedirect(f"redirect to {target} blocked: {reason}")
+        logger.info(f"Following redirect ({response.status_code}) to {target}")
+        current = target
+    raise BlockedRedirect(f"more than {MAX_REDIRECT_HOPS} redirects")  # not reached
 
 
 class DocumentProcessor:
@@ -439,8 +486,12 @@ class DocumentProcessor:
             try:
                 # Shorter timeout per attempt (60s), with retries for resilience
                 timeout = 60 if attempt < max_retries - 1 else 120  # Last attempt gets longer timeout
-                response = requests.get(url, timeout=timeout, stream=True, headers=headers)
+                response = get_checking_redirects(url, timeout=timeout, stream=True, headers=headers)
                 response.raise_for_status()
+            except BlockedRedirect as e:
+                error_msg = f"URL blocked by security policy: {e}"
+                logger.warning(error_msg)
+                return None, error_msg
             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
                 if attempt < max_retries - 1:
                     wait_time = (2 ** attempt) + (time.time() % 1)  # Exponential backoff with jitter
@@ -1134,6 +1185,14 @@ class GPUWorker:
                 ))
 
                 stored_count += 1
+
+            # Same transaction: a reprocessing that produced fewer chunks
+            # left the old tail indexed under this document (audit
+            # 2026-10-24). The Chroma side is reconciled from Postgres.
+            cur.execute("""
+                DELETE FROM document_chunks
+                WHERE document_id = %s AND chunk_index >= %s
+            """, (document_id, len(chunks)))
 
         return stored_count
 

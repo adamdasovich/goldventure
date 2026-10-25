@@ -8,6 +8,7 @@ Updated: Comprehensive date parsing, external news wire support, title cleaning
 import asyncio
 import contextvars
 import html
+import json
 import logging
 from collections import Counter
 from urllib.parse import urljoin, urlparse
@@ -19,17 +20,54 @@ import aiohttp
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
 from bs4 import BeautifulSoup
 from core.security_utils import check_url_safety as is_safe_url
-from core.api_utils import extract_url_slug
+# ID_PARAM_WORDS (the query-param tokens that identify an article) lives with
+# extract_url_slug so the slug and the URL normaliser agree on them.
+from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
 
-# Query-param name tokens that identify article content (PHP sites use
-# ?content_id=123, ?id=456, ?news_id=789). Keys are split on non-alphanumerics
-# and matched as whole tokens, so tracking params (fbclid, gclid) never match.
-ID_PARAM_WORDS = {
-    'id', 'article', 'news', 'post', 'content', 'release',
-    'articleid', 'newsid', 'postid', 'contentid', 'releaseid',
-}
+try:
+    # RSS comes from third-party servers; the stdlib parser expands entities
+    # and a billion-laughs document is a few KB. (2026-10-24)
+    from defusedxml import ElementTree as SafeET
+except ImportError:  # pragma: no cover - defusedxml is in requirements
+    SafeET = None
 
 logger = logging.getLogger(__name__)
+
+# Structured-source bodies (WordPress REST, Strapi, BrighterIR, RSS) are read
+# through aiohttp with no size limit until 2026-10-24; a hostile or broken
+# endpoint could hand back gigabytes. 3 MB holds any real feed.
+_AIOHTTP_BODY_CAP = 3 * 1024 * 1024
+
+
+async def _read_body_capped(response, limit: int = _AIOHTTP_BODY_CAP) -> bytes:
+    """The response body, or ValueError once it passes `limit` bytes."""
+    chunks, size = [], 0
+    async for chunk in response.content.iter_chunked(65536):
+        size += len(chunk)
+        if size > limit:
+            raise ValueError(f"body over {limit} bytes from {response.url}")
+        chunks.append(chunk)
+    return b''.join(chunks)
+
+
+async def _read_json_capped(response):
+    return json.loads(await _read_body_capped(response))
+
+
+async def _read_text_capped(response) -> str:
+    body = await _read_body_capped(response)
+    return body.decode(response.charset or 'utf-8', errors='replace')
+
+
+def _safe_urljoin(base: str, href: str) -> Optional[str]:
+    """urljoin that answers None for an href urllib refuses (a bracketed
+    IPv6 host it cannot parse raises ValueError). One such href used to end
+    the whole strategy for the page via the per-pattern handler. (2026-10-24)"""
+    try:
+        return urljoin(base, href)
+    except ValueError:
+        logger.debug("Skipping unparseable href %r on %s", href, base)
+        return None
 
 # Fix Windows console encoding for Unicode characters
 if sys.platform == 'win32':
@@ -1913,7 +1951,9 @@ async def crawl_technical_documents(url: str) -> List[Dict]:
     from urllib.parse import urljoin
 
     browser_config = BrowserConfig(headless=True, verbose=False)
-    crawler_config = CrawlerRunConfig(cache_mode="bypass")
+    # crawl4ai's default page_timeout is 60 s, and most of the patterns below
+    # miss on any given site: a dead pattern cost a full minute. (2026-10-24)
+    crawler_config = CrawlerRunConfig(cache_mode="bypass", page_timeout=20000)
 
     technical_docs = []
     seen_urls = set()
@@ -1968,6 +2008,11 @@ async def crawl_technical_documents(url: str) -> List[Dict]:
         for project_path in project_pages:
             for subpath in tech_subpaths:
                 tech_doc_patterns.append(project_path + subpath)
+
+        # Every project link on the homepage added a pattern and four
+        # sub-paths, so a large project tree meant dozens of 20 s page loads.
+        # The fixed patterns come first and survive the cap. (2026-10-24)
+        tech_doc_patterns = list(dict.fromkeys(p for p in tech_doc_patterns if p))[:20]
 
         # Now check each technical document pattern
         for pattern in tech_doc_patterns:
@@ -2463,9 +2508,16 @@ def _extract_news_from_element(element, source_url: str, base_url: str) -> Optio
         if link_url and not link_url.startswith('http'):
             link_url = urljoin(source_url, link_url)
 
+        # An item with no link of its own used to be stored under the listing
+        # page's URL, so every anchor-less item on the page became one row
+        # that each new item overwrote. (2026-10-24)
+        if not link_url or link_url.rstrip('/') == source_url.rstrip('/'):
+            logger.debug("Rejected news item without its own URL: %r", title[:60])
+            return None
+
         return {
             'title': title,
-            'url': link_url or source_url,
+            'url': link_url,
             'date': date_str,
             'document_type': 'news_release',
             'year': date_str[:4] if date_str else None
@@ -2507,8 +2559,21 @@ def _squarespace_item_pdf(date_span) -> Optional[str]:
     return None
 
 
-# Track seen slugs globally for deduplication across different URL paths
-_seen_slugs: Dict[str, str] = {}  # Map slug -> first URL seen
+# Slugs seen so far in THIS crawl (slug -> first URL seen), for deduplication
+# across different URL paths. A ContextVar like _DATE_ORDER_EVIDENCE, not a
+# module global: the onboarding view runs the crawl in a gunicorn gthread
+# worker, where two companies' crawls in one process shared the dict and one
+# site's slugs suppressed the other's releases. (2026-10-24)
+_seen_slugs: contextvars.ContextVar = contextvars.ContextVar('_seen_slugs', default=None)
+
+
+def _seen_slugs_map() -> Dict[str, str]:
+    """This crawl's slug map, created on first use outside a crawl (tests)."""
+    seen = _seen_slugs.get()
+    if seen is None:
+        seen = {}
+        _seen_slugs.set(seen)
+    return seen
 
 
 def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: datetime, source: str) -> bool:
@@ -2517,7 +2582,7 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     Uses both URL and SLUG deduplication to catch same news with different URL paths.
     Returns True if item was added/updated, False if skipped.
     """
-    global _seen_slugs
+    seen_slugs = _seen_slugs_map()
 
     # Central quality gate. Every strategy funnels through here, but each one
     # validated titles inline with its own threshold (len < 10, len < 15, or
@@ -2612,12 +2677,14 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     # This catches cases like:
     #   /news/20260112-article vs /news/2026/20260112-article vs /press-releases/2026/20260112-article
     # Exclude generic page names that don't uniquely identify content (Q4 CMS uses default.aspx)
+    # A bare script name (article.aspx with no id param) names the template, not
+    # the release: is_script_slug skips it, or the site collapses to one row.
     generic_slugs = {'default.aspx', 'index.html', 'index.php', 'index.htm', 'news.aspx', 'default.asp'}
-    if slug and len(slug) > 10 and slug.lower() not in generic_slugs:
-        if slug in _seen_slugs and _seen_slugs[slug] != url_norm:
+    if slug and len(slug) > 10 and slug.lower() not in generic_slugs and not is_script_slug(slug):
+        if slug in seen_slugs and seen_slugs[slug] != url_norm:
             # Same slug, different URL - skip this duplicate
             return False
-        _seen_slugs[slug] = url_norm
+        seen_slugs[slug] = url_norm
 
     # If URL not seen yet, add it
     if url_norm not in news_by_url:
@@ -2650,8 +2717,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     Returns:
         Tuple of (List of news releases, successful_url or None)
     """
-    global _seen_slugs
-    _seen_slugs = {}  # Reset slug tracker for new crawl session
+    _seen_slugs.set({})  # Fresh slug tracker for this crawl (this task's context only)
 
     news_by_url: Dict[str, Dict] = {}  # Map URL -> news item (prefer items with dates)
     successful_news_url = None  # Track which URL pattern found news
@@ -2729,7 +2795,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 years = [opt.get('value') for opt in year_select.select('option') if opt.get('value')]
                 # Only process recent years (within the cutoff window)
                 cutoff_year = (datetime.now() - timedelta(days=months * 30)).year
-                years_to_check = [y for y in years if y and int(y) >= cutoff_year][:3]  # Max 3 years
+                # A dropdown value is site-controlled text ("all", "2026-archive"); int() on it raised. (2026-10-24)
+                years_to_check = [y for y in years if y and y.strip().isdigit() and int(y) >= cutoff_year][:3]  # Max 3 years
 
                 for year in years_to_check:
                     try:
@@ -2845,7 +2912,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     },
                 ) as response:
                         if response.status == 200:
-                            data = await response.json()
+                            data = await _read_json_capped(response)
                             items_found = 0
                             for item in data.get('data', []):
                                 try:
@@ -2856,9 +2923,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                         continue
 
                                     news_url = headline_match.group(1)
-                                    title = headline_match.group(2).strip()
-                                    # Clean HTML entities
-                                    title = title.replace('&ndash;', '-').replace('&amp;', '&')
+                                    # Every entity, not a hand-picked two
+                                    title = html.unescape(headline_match.group(2)).strip()
 
                                     if not title or len(title) < 15:
                                         continue
@@ -2924,7 +2990,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         content_type = response.headers.get('Content-Type', '')
                         if 'application/json' not in content_type:
                             continue
-                        data = await response.json()
+                        data = await _read_json_capped(response)
                         if not isinstance(data, list) or len(data) == 0:
                             continue
                         # Check if this looks like a valid WP posts response
@@ -3019,7 +3085,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 if response.status == 200:
                     content_type = response.headers.get('Content-Type', '')
                     if 'application/json' in content_type:
-                        data = await response.json()
+                        data = await _read_json_capped(response)
                         # Strapi v4 returns { data: [...] }
                         items = data.get('data', []) if isinstance(data, dict) else data
                         if isinstance(items, list) and len(items) > 0:
@@ -3039,11 +3105,21 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                         if date_raw and len(date_raw) >= 10:
                                             date_str = date_raw[:10]
 
-                                        # Build URL - Strapi items may have documentId or id
-                                        doc_id = item.get('documentId') or item.get('id')
-                                        # Create a slug from the title for the URL
-                                        slug = re.sub(r'[^a-zA-Z0-9]+', '-', title.lower()).strip('-')[:80]
-                                        news_url = f"{base_url}/news/{slug}" if slug else f"{base_url}/news/{doc_id}"
+                                        # Build URL from the item's own slug (Strapi's UID
+                                        # field; v4 nests it under attributes). A slug made
+                                        # from the title was a guess at the route, and
+                                        # news_bodies then chased a 404 for every item. An
+                                        # item with no slug has no URL we can stand behind,
+                                        # so it is skipped rather than fabricated. (2026-10-24)
+                                        attributes = item.get('attributes') or {}
+                                        slug = (item.get('slug') or item.get('Slug')
+                                                or attributes.get('slug') or attributes.get('Slug') or '')
+                                        slug = str(slug).strip().strip('/')
+                                        if not slug:
+                                            logger.debug("[STRAPI] No slug on item %r; not storing a guessed URL",
+                                                         title[:60])
+                                            continue
+                                        news_url = f"{base_url}/news/{slug}"
 
                                         news = {
                                             'title': clean_news_title(title, news_url),
@@ -3069,7 +3145,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         # This RSS feed contains all blog posts with proper dates and URLs
         # ============================================================
         try:
-            import xml.etree.ElementTree as ET
+            if SafeET is None:
+                raise RuntimeError("defusedxml missing; not parsing third-party RSS with the stdlib parser")
 
             # Try Wix RSS feed endpoint
             wix_rss_url = f"{base_url}/blog-feed.xml"
@@ -3085,9 +3162,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 if response.status == 200:
                     content_type = response.headers.get('Content-Type', '')
                     if 'xml' in content_type:
-                        xml_content = await response.text()
-                        # Parse RSS XML
-                        root = ET.fromstring(xml_content)
+                        xml_content = await _read_text_capped(response)
+                        # Parse RSS XML (defusedxml: no entity expansion, no DTD fetch)
+                        root = SafeET.fromstring(xml_content)
                         channel = root.find('channel')
                         if channel is not None:
                             items_found = 0
@@ -3819,9 +3896,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     if len(title) < 15:
                         continue
 
+                    full_url = _safe_urljoin(news_url, href)
+                    if not full_url:
+                        continue
                     news = {
                         'title': title,
-                        'url': urljoin(news_url, href),
+                        'url': full_url,
                         'date': date_str,
                         'document_type': 'news_release',
                         'year': date_str[:4] if date_str else None
@@ -6458,7 +6538,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         # Resolve against the page the link was found on, not the
                         # homepage — path-relative links on /news/YYYY/ archives
                         # otherwise resolve to the wrong URL
-                        full_url = urljoin(news_url, href)
+                        full_url = _safe_urljoin(news_url, href)
+                        if not full_url:
+                            continue
 
                     # Check if it's a news article URL (internal or external)
                     if not is_news_article_url(full_url):
@@ -6518,7 +6600,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     if any(p in title.lower() for p in ['skip to content', 'menu', 'contact', 'home', 'about', 'subscribe']):
                         continue
 
-                    full_url = urljoin(news_url, href) if not href.startswith('http') else href
+                    full_url = _safe_urljoin(news_url, href) if not href.startswith('http') else href
+                    if not full_url:
+                        continue
 
                     # Extract date using comprehensive parser
                     date_str, cleaned_title = parse_date_comprehensive(title)
@@ -6649,7 +6733,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     break
 
             except Exception as e:
-                # Silently continue if this news URL doesn't exist
+                # A URL pattern that does not exist is the common case and
+                # is handled above (result.success); anything that reaches
+                # here is a strategy that blew up part-way through a page
+                # that DID load, abandoning every strategy after it. That was
+                # invisible until 2026-10-24: logged, with the traceback.
+                logger.warning(f"[PATTERN] {news_url}: strategy error, rest of page skipped: {e}", exc_info=True)
                 continue
 
     # Secondary deduplication by title+date (same news can appear on multiple pages with different URLs)
@@ -6694,7 +6783,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     seen_slugs_final = {}  # Map slug -> news item
     for news in deduped_news:
         slug = extract_url_slug(news['url'])
-        if slug and len(slug) > 10 and slug.lower() not in generic_slugs_final:  # Only for meaningful slugs
+        if slug and len(slug) > 10 and slug.lower() not in generic_slugs_final and not is_script_slug(slug):  # Only for meaningful slugs
             if slug not in seen_slugs_final:
                 seen_slugs_final[slug] = news
             else:

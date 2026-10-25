@@ -80,8 +80,10 @@ class FinancialDocument(models.Model):
         ('archived', 'Archived'),
     ]
 
+    # PROTECT (2026-10-24): the catalogue and its GPU-processed documents
+    # are not re-crawlable at will. Company.soft_delete is the path.
     company = models.ForeignKey(
-        Company, on_delete=models.CASCADE, related_name='financial_documents'
+        Company, on_delete=models.PROTECT, related_name='financial_documents'
     )
     document = models.OneToOneField(
         Document, on_delete=models.SET_NULL, null=True, blank=True,

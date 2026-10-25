@@ -115,7 +115,9 @@ def news_articles_list(request):
 
     try:
         limit = min(int(request.query_params.get('limit', 10)), 50)
-        offset = int(request.query_params.get('offset', 0))
+        # A negative offset made `queryset[offset:offset + limit]` raise
+        # (Django refuses negative slicing) — a 500 until 2026-10-24.
+        offset = max(0, int(request.query_params.get('offset', 0)))
         days = int(request.query_params.get('days', 7))
     except (ValueError, TypeError):
         return Response({'error': 'Invalid query parameters'}, status=status.HTTP_400_BAD_REQUEST)
@@ -348,11 +350,19 @@ def news_scrape_trigger(request):
         )
 
     from django.utils import timezone
-    import threading
-    import asyncio
 
-    # Check if there's already a running job
-    running_job = NewsScrapeJob.objects.filter(status='running').first()
+    # Check if there's already a running job. 2026-10-24: a job older than
+    # two hours is stale, not running — the scraper's time limit is ten
+    # minutes, and a job whose process died (a gunicorn worker recycle under
+    # the old daemon thread) stayed `running` and blocked every manual
+    # trigger for good.
+    stale_cutoff = timezone.now() - timedelta(hours=2)
+    stale_jobs = NewsScrapeJob.objects.filter(
+        status__in=('pending', 'running'), created_at__lt=stale_cutoff,
+    )
+    if stale_jobs.exists():
+        stale_jobs.update(status='failed', completed_at=timezone.now())
+    running_job = NewsScrapeJob.objects.filter(status__in=('pending', 'running')).first()
     if running_job:
         return Response({
             'error': 'A scrape job is already running',
@@ -360,47 +370,20 @@ def news_scrape_trigger(request):
             'started_at': running_job.started_at.isoformat() if running_job.started_at else None,
         }, status=status.HTTP_409_CONFLICT)
 
-    # Create new scrape job
-    job = NewsScrapeJob.objects.create(
-        status='pending',
-        triggered_by=request.user,
-        is_scheduled=False
-    )
-
-    # Run the scraper in a background thread
-    def run_scraper(job_id):
-        """Run the news scraper in a background thread."""
-        try:
-            from mcp_servers.news_scraper import run_scrape_job
-            # Create a new event loop for this thread
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                loop.run_until_complete(run_scrape_job(job_id))
-            finally:
-                loop.close()
-        except Exception as e:
-            # Update job status on failure
-            from core.models import NewsScrapeJob
-            from django.utils import timezone
-            try:
-                job = NewsScrapeJob.objects.get(id=job_id)
-                job.status = 'failed'
-                job.errors = [str(e)]
-                job.completed_at = timezone.now()
-                job.save()
-            except Exception as job_err:
-                logger.error(f"Failed to update job status: {job_err}")
-
-    # Start the scraper in a background thread
-    thread = threading.Thread(target=run_scraper, args=(job.id,))
-    thread.daemon = True
-    thread.start()
+    # Run it on the scrape worker, not in a daemon thread inside gunicorn:
+    # the thread died with the worker and left the job `running` forever.
+    # The task creates and owns its NewsScrapeJob row, so there is no id to
+    # hand back yet; `status: queued` keeps the dashboard from polling an id
+    # it does not have. GET /api/news/scrape/status/ lists the row once the
+    # worker picks the task up.
+    from ..tasks import scrape_mining_news_task
+    result = scrape_mining_news_task.apply_async(queue='scrape')
 
     return Response({
-        'message': 'Scrape job started',
-        'job_id': job.id,
-        'status': 'running',
+        'message': 'Scrape job queued on the scrape worker',
+        'job_id': None,
+        'task_id': result.id,
+        'status': 'queued',
     }, status=status.HTTP_202_ACCEPTED)
 
 

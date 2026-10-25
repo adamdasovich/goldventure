@@ -12,7 +12,9 @@ Runs on the main CPU droplet and:
 Security Features:
 - File-based locking prevents multiple orchestrator instances
 - Credentials passed via SCP after droplet boot (not in cloud-init)
-- SSH host key verification after first connection
+- SSH host keys pinned per droplet in the orchestrator's own known_hosts
+  (KNOWN_HOSTS_FILE), forgotten per address before each new droplet's first
+  connection
 """
 
 import os
@@ -364,11 +366,110 @@ class GPUOrchestrator:
                 logger.error(f"Failed to create GPU droplet ({size}): {e}")
                 return False
             except Exception as e:
+                # No HTTP status: a timeout, a reset or an unparseable body.
+                # DO may still have made the droplet; see _recover_lost_create.
                 logger.error(f"Failed to create GPU droplet ({size}): {e}")
-                return False
+                return self._recover_lost_create(droplet_config['name'])
 
         logger.error(f"No GPU capacity in any configured size: {self.GPU_SIZES}")
         return False
+
+    # A create whose answer never arrived (timeout, reset, unparseable body)
+    # may still have made a droplet: DO billed it, nothing tracked it, and
+    # only the startup sweep would ever have found it (audit 2026-10-24). The
+    # name posted is unique to the second, so a young droplet carrying it is
+    # ours and is adopted; a lone young one under the prefix is adopted too;
+    # anything else young under the prefix is nobody's and is deleted.
+    LOST_CREATE_WINDOW = 600   # seconds: how old a lost create's droplet may be
+    SWEEP_INTERVAL = 3600      # seconds between untracked-droplet sweeps in run()
+    SWEEP_MIN_AGE = 900        # seconds: younger than this may be a create in flight
+
+    def _list_prefixed_droplets(self) -> list:
+        """Every droplet in the account under DROPLET_NAME_PREFIX."""
+        response = self._api_request('GET', 'droplets?per_page=200')
+        return [
+            d for d in response.get('droplets', [])
+            if str(d.get('name', '')).startswith(self.DROPLET_NAME_PREFIX)
+        ]
+
+    @staticmethod
+    def _droplet_age_seconds(droplet: Dict) -> float:
+        """Age from DO's created_at (ISO, e.g. 2026-01-16T07:00:24Z); 0 if unparseable."""
+        created_at_str = droplet.get('created_at', '')
+        if not created_at_str:
+            return 0.0
+        try:
+            from datetime import timezone as tz
+            created_at = datetime.fromisoformat(created_at_str.replace('Z', '+00:00'))
+            return (datetime.now(tz.utc) - created_at).total_seconds()
+        except (ValueError, TypeError):
+            return 0.0
+
+    def _recover_lost_create(self, name: str) -> bool:
+        """Adopt or delete whatever a create with no usable response left behind.
+
+        Returns True when a droplet was adopted (state saved, as after a
+        normal create), False when there is nothing to track."""
+        try:
+            droplets = self._list_prefixed_droplets()
+        except Exception as e:
+            logger.error(f"Could not list droplets after the lost create: {e}")
+            return False
+
+        young = [
+            d for d in droplets
+            if str(d.get('id')) != self.gpu_droplet_id
+            and self._droplet_age_seconds(d) <= self.LOST_CREATE_WINDOW
+        ]
+        if not young:
+            logger.info("Lost create left no droplet behind")
+            return False
+        young.sort(key=self._droplet_age_seconds)
+        exact = [d for d in young if d.get('name') == name]
+        chosen = exact[0] if exact else (young[0] if len(young) == 1 else None)
+
+        adopted = False
+        for d in young:
+            droplet_id = str(d.get('id'))
+            if chosen is not None and d is chosen:
+                self.gpu_droplet_id = droplet_id
+                self.gpu_created_at = datetime.now()
+                self._save_state()
+                logger.warning(
+                    f"Adopted droplet {droplet_id} ({d.get('name')}) from a create "
+                    f"whose response was lost"
+                )
+                adopted = True
+                continue
+            try:
+                logger.warning(
+                    f"Deleting untracked young droplet {droplet_id} ({d.get('name')}) "
+                    f"found after a lost create"
+                )
+                self._api_request('DELETE', f'droplets/{droplet_id}')
+            except Exception as e:
+                logger.error(f"Failed to delete droplet {droplet_id}: {e}")
+        return adopted
+
+    def sweep_untracked_droplets(self) -> None:
+        """Destroy prefixed droplets this process does not track, once they are
+        older than SWEEP_MIN_AGE. Hourly from run(); safe because the lock
+        file makes the orchestrator single-instance."""
+        try:
+            for d in self._list_prefixed_droplets():
+                droplet_id = str(d.get('id'))
+                if droplet_id == self.gpu_droplet_id:
+                    continue
+                age = self._droplet_age_seconds(d)
+                if age < self.SWEEP_MIN_AGE:
+                    continue
+                logger.warning(
+                    f"Sweep: untracked GPU droplet {droplet_id} ({d.get('name')}) is "
+                    f"{age/60:.0f} min old, destroying to stop costs"
+                )
+                self._api_request('DELETE', f'droplets/{droplet_id}')
+        except Exception as e:
+            logger.error(f"Error sweeping untracked droplets: {e}")
 
     def wait_for_droplet_ready(self) -> bool:
         """Wait for GPU droplet to be active and get its IP"""
@@ -427,6 +528,10 @@ class GPUOrchestrator:
                         # Postgres only, and the main server embeds them
                         # with Voyage. The port stays closed to everything
                         # but localhost.
+                        # A new droplet, a new host key: forget whatever a
+                        # previous tenant of this address left behind before
+                        # the first ssh/scp, or accept-new refuses it.
+                        self._forget_host_key(public_ip)
                         return True
 
                 logger.info(f"Droplet status: {status}, waiting...")
@@ -583,6 +688,38 @@ class GPUOrchestrator:
         except OSError as e:
             logger.error(f"Failed to prune pg_hba.conf: {e}")
 
+    # SSH host keys. Every droplet has a fresh key pair and DigitalOcean
+    # recycles addresses, so a known_hosts that only ever grew would one day
+    # hold a stale key for a reused IP, and accept-new would then refuse the
+    # connection (audit 2026-10-24). The orchestrator keeps its own file and
+    # forgets an address the moment a new droplet comes up on it.
+    KNOWN_HOSTS_FILE = '/var/lib/gpu-orchestrator/known_hosts'
+
+    def _ssh_opts(self) -> list:
+        """ssh/scp options: accept-new against the orchestrator's own known_hosts."""
+        directory = os.path.dirname(self.KNOWN_HOSTS_FILE)
+        if not os.path.isdir(directory):
+            try:
+                os.makedirs(directory, mode=0o700, exist_ok=True)
+            except OSError as e:
+                logger.warning(f"Could not create {directory}: {e}")
+        return ['-o', 'StrictHostKeyChecking=accept-new',
+                '-o', f'UserKnownHostsFile={self.KNOWN_HOSTS_FILE}']
+
+    def _forget_host_key(self, ip: str) -> None:
+        """Drop the key recorded for `ip`, if any, before a new droplet's first connection."""
+        if not os.path.exists(self.KNOWN_HOSTS_FILE):
+            return
+        is_valid, reason = validate_ip_for_ssh(ip)
+        if not is_valid:
+            logger.error(f"Not clearing host key - IP validation failed: {reason}")
+            return
+        try:
+            subprocess.run(['ssh-keygen', '-R', ip, '-f', self.KNOWN_HOSTS_FILE],
+                           capture_output=True, timeout=15)
+        except (subprocess.SubprocessError, OSError) as e:
+            logger.warning(f"Could not clear the host key for {ip}: {e}")
+
     def check_gpu_worker_health(self) -> bool:
         """Check if GPU worker is running and healthy.
 
@@ -600,7 +737,7 @@ class GPUOrchestrator:
         try:
             # SSH to check worker status - use longer timeout and be more lenient
             result = subprocess.run(
-                ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15',
+                ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=15',
                  '-o', 'ServerAliveInterval=5',
                  f'root@{self.gpu_droplet_ip}', 'pgrep -f gpu_worker.py'],
                 capture_output=True,
@@ -643,7 +780,7 @@ class GPUOrchestrator:
         try:
             # First check if worker is already running - don't restart if it is
             check_result = subprocess.run(
-                ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
+                ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=10',
                  f'root@{self.gpu_droplet_ip}', 'pgrep -f "python gpu_worker.py"'],
                 capture_output=True,
                 timeout=20
@@ -654,7 +791,7 @@ class GPUOrchestrator:
 
             # Copy worker script
             subprocess.run(
-                ['scp', '-o', 'StrictHostKeyChecking=accept-new',
+                ['scp', *self._ssh_opts(),
                  '/var/www/goldventure/backend/gpu_worker.py',
                  f'root@{self.gpu_droplet_ip}:/opt/goldventure/'],
                 timeout=60,
@@ -663,7 +800,7 @@ class GPUOrchestrator:
 
             # Copy website crawler for scraping jobs
             subprocess.run(
-                ['scp', '-o', 'StrictHostKeyChecking=accept-new',
+                ['scp', *self._ssh_opts(),
                  '/var/www/goldventure/backend/mcp_servers/website_crawler.py',
                  f'root@{self.gpu_droplet_ip}:/opt/goldventure/'],
                 timeout=60,
@@ -672,7 +809,7 @@ class GPUOrchestrator:
 
             # Start worker in background - use 'bash -c' because 'source' is bash-only
             subprocess.run(
-                ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
+                ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=10',
                  f'root@{self.gpu_droplet_ip}',
                  'bash -c "cd /opt/goldventure && source venv/bin/activate && nohup python gpu_worker.py > /var/log/gpu_worker.log 2>&1 &"'],
                 timeout=60
@@ -685,14 +822,14 @@ class GPUOrchestrator:
             # ever tripping.
             time.sleep(10)
             alive = subprocess.run(
-                ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
+                ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=10',
                  f'root@{self.gpu_droplet_ip}', 'pgrep -f "python gpu_worker.py"'],
                 capture_output=True,
                 timeout=20
             )
             if alive.returncode != 0:
                 tail = subprocess.run(
-                    ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
+                    ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=10',
                      f'root@{self.gpu_droplet_ip}', 'tail -5 /var/log/gpu_worker.log'],
                     capture_output=True,
                     timeout=20
@@ -709,7 +846,7 @@ class GPUOrchestrator:
             logger.warning("SSH timeout during worker start - checking if worker is running")
             try:
                 check = subprocess.run(
-                    ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
+                    ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=10',
                      f'root@{self.gpu_droplet_ip}', 'pgrep -f "python gpu_worker.py"'],
                     capture_output=True,
                     timeout=20
@@ -955,7 +1092,7 @@ touch /opt/goldventure/.ready
         while time.time() - start_time < timeout:
             try:
                 result = subprocess.run(
-                    ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
+                    ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=10',
                      f'root@{self.gpu_droplet_ip}',
                      'test -f /opt/goldventure/.ready && echo READY || echo WAITING'],
                     capture_output=True,
@@ -998,7 +1135,7 @@ touch /opt/goldventure/.ready
 
         try:
             result = subprocess.run(
-                ['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
+                ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=10',
                  f'root@{self.gpu_droplet_ip}',
                  'test -s /opt/goldventure/.env && echo populated || echo empty'],
                 capture_output=True,
@@ -1065,7 +1202,7 @@ DB_PASSWORD={db_password}
         try:
             # Transfer credentials via SCP
             result = subprocess.run(
-                ['scp', '-o', 'StrictHostKeyChecking=accept-new',
+                ['scp', *self._ssh_opts(),
                  '-o', 'ConnectTimeout=30',
                  temp_env_path,
                  f'root@{self.gpu_droplet_ip}:/opt/goldventure/.env'],
@@ -1079,7 +1216,7 @@ DB_PASSWORD={db_password}
 
             # Set proper permissions on remote file
             chmod_result = subprocess.run(
-                ['ssh', '-o', 'StrictHostKeyChecking=accept-new',
+                ['ssh', *self._ssh_opts(),
                  f'root@{self.gpu_droplet_ip}',
                  'chmod 600 /opt/goldventure/.env'],
                 capture_output=True,
@@ -1100,30 +1237,21 @@ DB_PASSWORD={db_password}
         This is a hard safety limit that works even if the orchestrator restarts."""
         try:
             # Filter by name rather than tag_name: see DROPLET_NAME_PREFIX.
-            response = self._api_request('GET', 'droplets?per_page=200')
-            droplets = [
-                d for d in response.get('droplets', [])
-                if str(d.get('name', '')).startswith(self.DROPLET_NAME_PREFIX)
-            ]
+            droplets = self._list_prefixed_droplets()
 
             for droplet in droplets:
                 droplet_id = str(droplet.get('id'))
-                created_at_str = droplet.get('created_at', '')
+                droplet_age_seconds = self._droplet_age_seconds(droplet)
 
-                # Parse droplet creation time from API
-                droplet_age_seconds = 0
-                if created_at_str:
-                    try:
-                        # Parse ISO format: 2026-01-16T07:00:24Z
-                        created_at = datetime.fromisoformat(created_at_str.replace('Z', '+00:00'))
-                        from datetime import timezone as tz
-                        droplet_age_seconds = (datetime.now(tz.utc) - created_at).total_seconds()
-                    except (ValueError, TypeError):
-                        pass  # Failed to parse date, use default age of 0
-
-                # HARD SAFETY: Destroy ANY gpu-worker droplet older than MAX_GPU_RUNTIME
-                if droplet_age_seconds > self.MAX_GPU_RUNTIME:
-                    logger.warning(f"GPU droplet {droplet_id} is {droplet_age_seconds/3600:.1f} hours old (exceeds {self.MAX_GPU_RUNTIME/3600:.1f}h limit), destroying!")
+                # HARD SAFETY: destroy any gpu-worker droplet past its limit.
+                # The tracked droplet gets the hard ceiling: the orchestrator
+                # restarts on every venv swap, and the 2 h soft cap here used
+                # to kill it mid-job while should_destroy_gpu would have
+                # deferred (audit 2026-10-24). Untracked ones keep 2 h.
+                limit = (self.MAX_GPU_RUNTIME_HARD if droplet_id == self.gpu_droplet_id
+                         else self.MAX_GPU_RUNTIME)
+                if droplet_age_seconds > limit:
+                    logger.warning(f"GPU droplet {droplet_id} is {droplet_age_seconds/3600:.1f} hours old (exceeds {limit/3600:.1f}h limit), destroying!")
                     self._api_request('DELETE', f'droplets/{droplet_id}')
                     logger.info(f"Destroyed old droplet {droplet_id}")
                     # Also clear local state if this was our tracked droplet
@@ -1169,6 +1297,7 @@ DB_PASSWORD={db_password}
         """Main orchestrator loop"""
         # First, clean up any orphaned droplets to prevent runaway costs
         self.cleanup_orphaned_droplets()
+        self._last_sweep_at = time.time()
 
         logger.info("GPU Orchestrator starting...")
 
@@ -1206,10 +1335,14 @@ DB_PASSWORD={db_password}
                 if self.should_destroy_gpu():
                     self.destroy_gpu_droplet()
 
-                # Note: cleanup_orphaned_droplets() is only called at startup now,
-                # not in the main loop. This prevents race conditions where multiple
-                # orchestrator instances could destroy each other's droplets.
-                # The MAX_GPU_RUNTIME safety is still enforced via should_destroy_gpu().
+                # cleanup_orphaned_droplets() runs at startup only; the runtime
+                # caps are should_destroy_gpu()'s. The hourly sweep below is the
+                # one in-loop check: it touches nothing this process tracks, and
+                # the lock file keeps the orchestrator single-instance, so there
+                # is no second orchestrator whose droplet it could destroy.
+                if time.time() - self._last_sweep_at >= self.SWEEP_INTERVAL:
+                    self.sweep_untracked_droplets()
+                    self._last_sweep_at = time.time()
 
                 # Check GPU worker health if active and there's work to do
                 pending = self.get_pending_heavy_jobs()

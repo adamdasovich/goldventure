@@ -388,8 +388,10 @@ def news_release_feed(request):
     fetch of the 30-day window lets the frontend cut every commodity page
     and count them for the sitemap without a query per facet.
     """
-    from datetime import date, timedelta
+    from datetime import timedelta
     from django.db.models import Prefetch
+    from django.db.models.functions import Left
+    from ..trading_calendar import today_et
 
     try:
         days = int(request.query_params.get('days', _FEED_DEFAULT_DAYS))
@@ -397,7 +399,16 @@ def news_release_feed(request):
         return Response({'error': 'days must be an integer'}, status=status.HTTP_400_BAD_REQUEST)
     days = max(1, min(days, _FEED_MAX_DAYS))
 
-    until = date.today()
+    # 2026-10-24: cached per window for five minutes. /news and every
+    # commodity page call this on each render; the 90-day window used to
+    # load every release body in full, uncached, for a 240-character excerpt.
+    feed_cache_key = f'news_release_feed_{days}'
+    cached = cache.get(feed_cache_key)
+    if cached is not None:
+        return Response(cached)
+
+    # Toronto's date: the droplet is UTC and a day ahead from 8 PM ET.
+    until = today_et()
     since = until - timedelta(days=days)
 
     rows = (
@@ -408,6 +419,15 @@ def news_release_feed(request):
             company__is_deleted=False,
         )
         .select_related('company')
+        # The excerpt is cut at 240 characters on a word boundary, so the
+        # first 320 of the body are all it can need; the database trims the
+        # column instead of shipping whole releases.
+        .annotate(excerpt_src=Left('full_text', 320))
+        .only(
+            'id', 'title', 'release_date', 'release_type', 'url', 'is_material', 'summary',
+            'company__id', 'company__name', 'company__slug', 'company__ticker_symbol',
+            'company__exchange', 'company__status',
+        )
         .prefetch_related(
             Prefetch(
                 'company__projects',
@@ -435,7 +455,7 @@ def news_release_feed(request):
             'url': r.url,
             'is_material': bool(r.is_material),
             'summary': r.summary or '',
-            'excerpt': _excerpt(r.full_text),
+            'excerpt': _excerpt(r.excerpt_src),
             'company': {
                 'id': c.id,
                 'name': c.name,
@@ -447,11 +467,13 @@ def news_release_feed(request):
             'commodities': commodities,
         })
 
-    return Response({
+    payload = {
         'days': days,
         'since': since.isoformat(),
         'until': until.isoformat(),
         'count': len(releases),
         'company_count': len(company_ids),
         'releases': releases,
-    })
+    }
+    cache.set(feed_cache_key, payload, 300)
+    return Response(payload)

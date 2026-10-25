@@ -51,6 +51,27 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 
+class UserBriefSerializer(serializers.ModelSerializer):
+    """The user as other visitors may see them: a name and a role, nothing
+    else. Nested inside every public payload (events, speakers, questions,
+    reactions, agreements). ``UserSerializer`` above carries email, phone
+    and LinkedIn and is for the account's own ``/auth/me/``-style views;
+    until 2026-10-24 it was nested in the public event payloads, which put
+    every registrant's email and phone on an anonymous GET.
+    """
+    full_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'full_name', 'user_type']
+        read_only_fields = fields
+
+    def get_full_name(self, obj):
+        return obj.get_full_name() if hasattr(obj, 'get_full_name') else f"{obj.first_name} {obj.last_name}".strip() or obj.username
+
+
+
+
 class AdminUserSerializer(serializers.ModelSerializer):
     """Serializer for User model - admin version with all fields"""
     full_name = serializers.SerializerMethodField()

@@ -1,4 +1,5 @@
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from datetime import timedelta
 from core.models import User, Company, SpeakerEvent, EventSpeaker
@@ -8,6 +9,9 @@ class Command(BaseCommand):
     help = 'Creates a test speaking event with speakers'
 
     def handle(self, *args, **options):
+        # Fixture data with hard-coded logins: a dev-only command (audit 2026-10-24).
+        if not settings.DEBUG:
+            raise CommandError("This command creates test data and only runs with DEBUG=True.")
         self.stdout.write(self.style.SUCCESS('Creating speaker event...'))
 
         # Get or create users

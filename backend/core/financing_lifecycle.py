@@ -294,6 +294,15 @@ def _bust_hero_cache():
     cache.delete('hero_section_data')
 
 
+def _lock(financing: Financing) -> None:
+    """Row-lock the round for the rest of the transaction and reload it, so
+    the is_open check that follows reads the committed row. Two reviewers
+    closing the same round at once both passed the check on their own
+    stale copies and the round was closed twice (audit 2026-10-24)."""
+    Financing.objects.select_for_update().get(pk=financing.pk)
+    financing.refresh_from_db()
+
+
 def _money(value) -> Optional[str]:
     # Two decimals whether the Decimal came from the DB or from the request.
     return None if value is None else f'{Decimal(value):.2f}'
@@ -383,6 +392,7 @@ def record_upsize(financing: Financing, new_amount, effective_date, user,
     wrong price against the wrong dollars. Securities counts are re-derived
     from each structure's unchanged price.
     """
+    _lock(financing)
     if not financing.is_open:
         raise FinancingError({'financing': 'only an open financing can be upsized'})
     new_amount = _dec(new_amount, 'new_amount')
@@ -460,6 +470,7 @@ def record_tranche(financing: Financing, amount, effective_date, user,
     recorded here, adding to amount_closed_to_date and moving the status to
     'closing' so the open list can say "closed $X of $Y so far".
     """
+    _lock(financing)
     if not financing.is_open:
         raise FinancingError({'financing': 'only an open financing can close a tranche'})
     amount = _dec(amount, 'amount')
@@ -528,6 +539,7 @@ def close(financing: Optional[Financing], company, fields: dict,
     amendment = None
 
     if financing is not None:
+        _lock(financing)
         if financing.company_id != company.id:
             raise FinancingError({'closes_financing_id': 'belongs to another company'})
         if not financing.is_open:

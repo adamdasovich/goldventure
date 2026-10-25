@@ -73,6 +73,7 @@ def dialogue_brief(d) -> dict:
         'id': d.id,
         'title': d.title,
         'listed_in_agora': d.listed_in_agora,
+        'publish_consent': d.publish_consent,
         'is_public': d.is_public,
         'public_slug': d.public_slug or None,
     }
@@ -121,6 +122,7 @@ def persist_turns(user, options: dict, company, question: str, answer: str,
                 output_tokens=usage.get('output_tokens'),
                 tool_log=list(stats.get('tool_log') or [])[:40],
                 negative=is_negative(answer or ''),
+                partial=bool(stats.get('partial')),
             )
             dialogue.save(update_fields=['company', 'updated_at'])
             return dialogue_brief(dialogue)
@@ -145,6 +147,7 @@ def _dialogue_row(d, turn_count=None):
         'title': d.title,
         'company': _company_brief(d.company),
         'listed_in_agora': d.listed_in_agora,
+        'publish_consent': d.publish_consent,
         'is_public': d.is_public,
         'public_slug': d.public_slug or None,
         'turn_count': turn_count if turn_count is not None else d.turns.count(),
@@ -162,6 +165,7 @@ def _turn_row(t):
         'sources': t.sources or [],
         'follow_up': t.follow_up or None,
         'tools_called': t.tools_called or [],
+        'partial': t.partial,
         'created_at': t.created_at.isoformat(),
     }
 
@@ -201,7 +205,7 @@ def socrates_dialogues(request):
 def socrates_dialogue_detail(request, dialogue_id):
     """
     GET    one dialogue with its turns
-    PATCH  {title?, listed_in_agora?}
+    PATCH  {title?, listed_in_agora?, publish_consent?}
     DELETE remove it (and its turns)
     """
     d = (SocratesDialogue.objects.select_related('company')
@@ -225,6 +229,9 @@ def socrates_dialogue_detail(request, dialogue_id):
         if 'listed_in_agora' in request.data:
             d.listed_in_agora = bool(request.data.get('listed_in_agora'))
             fields.append('listed_in_agora')
+        if 'publish_consent' in request.data:
+            d.publish_consent = bool(request.data.get('publish_consent'))
+            fields.append('publish_consent')
         if fields:
             d.save(update_fields=fields + ['updated_at'])
             cache.delete('socrates:agora')
@@ -240,7 +247,9 @@ def socrates_dialogue_detail(request, dialogue_id):
 def socrates_dialogue_publish(request, dialogue_id):
     """
     Staff only. {publish: true|false}. Publishing gives the dialogue a slug
-    from its title and makes /ask-socrates/q/<slug> render it.
+    from its title and makes /ask-socrates/q/<slug> render it. Another
+    user's dialogue needs their ``publish_consent`` (set through PATCH);
+    staff could publish anyone's private dialogue until 2026-10-24.
     """
     if not (request.user.is_staff or request.user.is_superuser):
         return Response({'error': 'Staff only'}, status=status.HTTP_403_FORBIDDEN)
@@ -251,6 +260,9 @@ def socrates_dialogue_publish(request, dialogue_id):
     if isinstance(publish, str):
         publish = publish.lower() not in ('0', 'false', 'no')
     if publish:
+        if d.user_id != request.user.id and not d.publish_consent:
+            return Response({'error': 'The owner has not consented to publishing this dialogue.'},
+                            status=status.HTTP_403_FORBIDDEN)
         if not d.turns.filter(role='assistant').exists():
             return Response({'error': 'Nothing to publish yet'}, status=status.HTTP_400_BAD_REQUEST)
         if not d.public_slug:
@@ -273,6 +285,17 @@ def socrates_dialogue_publish(request, dialogue_id):
 # --------------------------------------------------------------------------
 
 _EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
+# A run of digits with phone separators; counted as a phone number only
+# when it holds ten or more digits, so a date or a dollar amount passes.
+_PHONE_RE = re.compile(r'\+?\d[\d\s().-]{8,}\d')
+
+
+def _looks_personal(text: str) -> bool:
+    """An email address or a phone number in a question keeps it out of
+    the Agora (phones added 2026-10-24; only the email regex scrubbed)."""
+    if _EMAIL_RE.search(text):
+        return True
+    return any(len(re.sub(r'\D', '', m)) >= 10 for m in _PHONE_RE.findall(text))
 
 
 @api_view(['GET'])
@@ -280,7 +303,7 @@ _EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
 def socrates_agora(request):
     """
     Recent questions put to Socrates, anonymised: text and the company
-    scope only, from dialogues whose owner left ``listed_in_agora`` on.
+    scope only, from dialogues whose owner switched ``listed_in_agora`` on.
     Short questions only; anything that looks like an address is skipped.
     """
     rows = cache.get('socrates:agora')
@@ -295,7 +318,7 @@ def socrates_agora(request):
         rows = []
         for t in qs:
             text = re.sub(r'\s+', ' ', t.content).strip()
-            if not text or len(text) > AGORA_QUESTION_MAX or _EMAIL_RE.search(text):
+            if not text or len(text) > AGORA_QUESTION_MAX or _looks_personal(text):
                 continue
             key = text.lower()
             if key in seen:

@@ -902,7 +902,11 @@ class NewsReleaseFlag(models.Model):
         self.reviewed_at = timezone.now()
         self.created_financing = financing_record
         self.review_notes = notes
-        self.save()
+        # Only the review columns: a full save() from a reviewer's stale
+        # copy overwrote extracted_terms the auto-fill had just written
+        # (audit 2026-10-24).
+        self.save(update_fields=['status', 'reviewed_by', 'reviewed_at',
+                                 'created_financing', 'review_notes'])
     
     def dismiss_as_false_positive(self, reviewer, notes='', suppress=True):
         """Dismiss as false positive.
@@ -1602,6 +1606,12 @@ class ScrapingJob(models.Model):
     # Set when the stuck-job cleanup re-queues this job, so it is re-queued at
     # most once instead of every 30 minutes while the queue is backed up.
     requeued_at = models.DateTimeField(null=True, blank=True)
+
+    # The onboarding request's flag, kept on the row so a re-queue runs the
+    # job the way it was asked for. Until 2026-10-24 only the Celery call
+    # carried it, and a rescued re-onboard ran as a create (a duplicate company
+    # when the name already existed).
+    update_existing = models.BooleanField(default=False)
 
     # Progress tracking
     sections_to_process = models.JSONField(default=list, help_text="List of sections to scrape")

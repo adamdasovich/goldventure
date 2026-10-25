@@ -75,6 +75,10 @@ class CompanySerializer(serializers.ModelSerializer):
             # the model field has none, so an omitted status stored '' — an
             # invalid choice that rendered blank wherever the display is used
             'status': {'required': False, 'default': 'private'},
+            # 2026-10-24: the submitter's own address, for the admin review
+            # queue (which reads it off the model directly), not the public
+            # company payload.
+            'contact_email': {'write_only': True},
         }
 
     def get_project_count(self, obj):
@@ -567,6 +571,7 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score',
                             # Provenance is written by the refresh and the admin, never by a client.
                             'shares_outstanding_source', 'shares_outstanding_as_of']
+        extra_kwargs = {'contact_email': {'write_only': True}}
 
     def get_has_management(self, obj):
         from core.models import CompanyPerson

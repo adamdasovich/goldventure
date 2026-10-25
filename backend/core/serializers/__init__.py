@@ -4,6 +4,7 @@ Core serializers package - re-exports all serializers.
 
 from .users import (  # noqa: F401
     UserSerializer,
+    UserBriefSerializer,
     AdminUserSerializer,
 )
 from .companies import (  # noqa: F401
@@ -65,6 +66,8 @@ from .properties import (  # noqa: F401
     PropertyListingCreateSerializer,
     PropertyInquirySerializer,
     PropertyInquiryCreateSerializer,
+    PropertyInquiryStatusSerializer,
+    PropertyInquiryInquirerEditSerializer,
     PropertyInquiryResponseSerializer,
     PropertyWatchlistSerializer,
     PropertyWatchlistCreateSerializer,

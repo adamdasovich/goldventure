@@ -85,6 +85,8 @@ from ..serializers import (
 logger = logging.getLogger(__name__)
 
 from ..constants import CacheTTL, Timeouts
+from ..trading_calendar import today_et
+from .query_params import int_param
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
@@ -350,9 +352,12 @@ def stock_quote(request, company_id):
     """
     Get real-time stock quote for a company.
     Tries: cache -> Yahoo Finance -> StockWatch -> Alpha Vantage -> database.
-    """
-    from datetime import date
 
+    2026-10-24: the live chain runs for signed-in callers only. An anonymous
+    page view (or a crawl of every company page) used to make up to three
+    outbound calls per company and could exhaust the 25-call-a-day Alpha
+    Vantage key by breakfast; anonymous callers now get the stored close.
+    """
     try:
         company = Company.objects.get(id=company_id)
     except Company.DoesNotExist:
@@ -368,30 +373,34 @@ def stock_quote(request, company_id):
         cached_data['cached'] = True
         return Response(cached_data)
 
-    today = date.today()
+    # Toronto's date, not the droplet's UTC clock (a day ahead from 8 PM ET).
+    today = today_et()
     ticker = company.ticker_symbol
     suffix, exchange_code = _normalize_exchange(company.exchange)
     api_ticker = f"{ticker}{suffix}" if suffix else ticker
 
     logger.debug(f"Stock quote lookup: {company.name} - exchange='{exchange_code}' ticker='{api_ticker}'")
 
+    live = request.user.is_authenticated
+
     # 1. Yahoo Finance
-    result = _get_yahoo_finance_quote(api_ticker)
-    if 'error' not in result and result.get('price', 0) > 0:
-        return _build_quote_response(company, result['price'], result['change'],
-                                     result['change_percent'], result['volume'], str(today), 'yahoo_finance',
-                                     week_52_high=result.get('week_52_high'),
-                                     week_52_low=result.get('week_52_low'))
+    if live:
+        result = _get_yahoo_finance_quote(api_ticker)
+        if 'error' not in result and result.get('price', 0) > 0:
+            return _build_quote_response(company, result['price'], result['change'],
+                                         result['change_percent'], result['volume'], str(today), 'yahoo_finance',
+                                         week_52_high=result.get('week_52_high'),
+                                         week_52_low=result.get('week_52_low'))
 
     # 2. StockWatch (Canadian stocks only)
-    if exchange_code in ('CSE', 'TSXV', 'TSX'):
+    if live and exchange_code in ('CSE', 'TSXV', 'TSX'):
         result = _get_stockwatch_quote(ticker, exchange_code)
         if 'error' not in result and result.get('price', 0) > 0:
             return _build_quote_response(company, result['price'], result['change'],
                                          result['change_percent'], result['volume'], str(today), 'stockwatch')
 
     # 3. Alpha Vantage (not CSE)
-    if exchange_code != 'CSE':
+    if live and exchange_code != 'CSE':
         from mcp_servers.alpha_vantage import AlphaVantageServer
         quote_result = AlphaVantageServer(company_id=company_id)._get_quote(api_ticker)
         if 'error' not in quote_result and quote_result.get('price', 0) > 0:
@@ -400,7 +409,7 @@ def stock_quote(request, company_id):
                 float(quote_result.get('change_percent', '0')), quote_result.get('volume', 0),
                 quote_result.get('latest_trading_day', str(today)), 'alpha_vantage')
 
-    # 4. Database fallback
+    # 4. Database fallback (the only path for anonymous callers)
     # The latest stored close on or before today: the feed writes no row on
     # an exchange holiday or a weekend (2026-10-12), so an exact-date lookup
     # would miss exactly when the live sources are quietest.
@@ -432,22 +441,21 @@ def top_movers(request):
 
     GET /api/market/top-movers/?limit=5&days=1
     """
+    from collections import defaultdict
     from datetime import timedelta
     from django.utils import timezone
     from ..models import MarketData, StockPrice
 
-    try:
-        limit = min(int(request.query_params.get('limit', 5)), 20)
-        days = min(int(request.query_params.get('days', 7)), 30)
-    except (ValueError, TypeError):
-        return Response({'error': 'limit and days must be integers'}, status=400)
+    limit = int_param(request.query_params, 'limit', default=5, lo=1, hi=20)
+    days = int_param(request.query_params, 'days', default=7, lo=1, hi=30)
 
     cached = cache.get(f'top_movers_{limit}_{days}')
     if cached:
         cached['cached'] = True
         return Response(cached)
 
-    today = timezone.now().date()
+    # Toronto's date, not the droplet's UTC clock.
+    today = today_et()
 
     # How far below the window start we will reach for the comparison price.
     # Covers weekends, holidays and a missed scrape, so a one-day change still
@@ -463,17 +471,58 @@ def top_movers(request):
     stale_before = today - timedelta(days=MAX_STALENESS_DAYS)
     skipped = {'stale': 0, 'currency': 0, 'no_earlier': 0}
 
-    companies = Company.objects.filter(
+    companies = list(Company.objects.filter(
         is_active=True,
         ticker_symbol__isnull=False,
-    ).exclude(ticker_symbol='')
+    ).exclude(ticker_symbol='').only('id', 'slug', 'name', 'ticker_symbol', 'exchange'))
+    company_ids = [c.id for c in companies]
+
+    # 2026-10-24: four queries for the whole market instead of up to four per
+    # company (~1,600 on a cold cache). The latest row per company comes
+    # from one DISTINCT ON query per table; the comparison rows from one
+    # windowed query per table. A company whose latest close is stale is
+    # skipped before its comparison row is looked for, so the window never
+    # has to reach further back than `floor` — that moves a stale company
+    # with no comparison row from the no_earlier bucket to the stale one,
+    # which is the truer label anyway.
+    row_fields = ('company_id', 'date', 'close_price', 'volume', 'currency')
+
+    def latest_by_company(model):
+        return {
+            row['company_id']: row
+            for row in model.objects.filter(company_id__in=company_ids)
+            .order_by('company_id', '-date').distinct('company_id').values(*row_fields)
+        }
+
+    floor = stale_before - timedelta(days=days + GRACE_DAYS)
+
+    def history_by_company(model):
+        out = defaultdict(list)
+        for row in model.objects.filter(
+            company_id__in=company_ids, date__gte=floor,
+        ).order_by('company_id', '-date').values(*row_fields):
+            out[row['company_id']].append(row)
+        return out
+
+    latest_md, latest_sp = latest_by_company(MarketData), latest_by_company(StockPrice)
+    history_md, history_sp = history_by_company(MarketData), history_by_company(StockPrice)
+
+    def earlier_row(rows, window_floor, window_start):
+        for row in rows:  # newest first
+            if window_floor <= row['date'] <= window_start:
+                return row
+        return None
 
     movers = []
     for company in companies:
-        latest = MarketData.objects.filter(company=company).order_by('-date').first()
+        latest = latest_md.get(company.id) or latest_sp.get(company.id)
         if not latest:
-            latest = StockPrice.objects.filter(company=company).order_by('-date').first()
-        if not latest:
+            continue
+
+        # A price from three weeks ago is not a mover, and presenting it in a
+        # live ticker states something untrue about right now.
+        if latest['date'] < stale_before:
+            skipped['stale'] += 1
             continue
 
         # Anchor the comparison window to the latest trading date we actually
@@ -483,39 +532,29 @@ def top_movers(request):
         # reports 0.00% for the entire market. Anchoring to latest.date makes
         # "1 day" mean "the previous session we have", which is what the
         # metals ticker shows.
-        window_start = latest.date - timedelta(days=days)
+        window_start = latest['date'] - timedelta(days=days)
         window_floor = window_start - timedelta(days=GRACE_DAYS)
 
-        earlier = MarketData.objects.filter(
-            company=company, date__gte=window_floor, date__lte=window_start
-        ).order_by('-date').first()
+        earlier = earlier_row(history_md.get(company.id, ()), window_floor, window_start)
         if not earlier:
-            earlier = StockPrice.objects.filter(
-                company=company, date__gte=window_floor, date__lte=window_start
-            ).order_by('-date').first()
+            earlier = earlier_row(history_sp.get(company.id, ()), window_floor, window_start)
 
-        if not earlier or not earlier.close_price or float(earlier.close_price) == 0:
+        if not earlier or not earlier['close_price'] or float(earlier['close_price']) == 0:
             skipped['no_earlier'] += 1
-            continue
-
-        # A price from three weeks ago is not a mover, and presenting it in a
-        # live ticker states something untrue about right now.
-        if latest.date < stale_before:
-            skipped['stale'] += 1
             continue
 
         # Currency is per-row, not per-company: some records carry USD and some
         # CAD for the same ticker. Dividing across them produces a number that
         # means nothing. Note this is not "USD is wrong" — Equinox Gold is
         # legitimately USD-quoted with 144 valid rows.
-        latest_currency = getattr(latest, 'currency', None)
-        earlier_currency = getattr(earlier, 'currency', None)
+        latest_currency = latest.get('currency')
+        earlier_currency = earlier.get('currency')
         if latest_currency and earlier_currency and latest_currency != earlier_currency:
             skipped['currency'] += 1
             continue
 
-        latest_price = float(latest.close_price)
-        earlier_price = float(earlier.close_price)
+        latest_price = float(latest['close_price'])
+        earlier_price = float(earlier['close_price'])
         if earlier_price == 0:
             continue
 
@@ -539,9 +578,9 @@ def top_movers(request):
             'price': round(latest_price, 4),
             'change_percent': round(pct_change, 2),
             'change_amount': round(latest_price - earlier_price, 4),
-            'volume': latest.volume,
-            'currency': getattr(latest, 'currency', 'CAD'),
-            'date': latest.date.isoformat(),
+            'volume': latest['volume'],
+            'currency': latest.get('currency') or 'CAD',
+            'date': latest['date'].isoformat(),
         })
 
     # Sort by absolute change for "biggest movers"

@@ -6,7 +6,6 @@ import json
 import time
 import logging
 import requests
-import re
 import anthropic
 from datetime import datetime
 
@@ -51,7 +50,11 @@ from ..models import (
 )
 
 from claude_integration.client_optimized import OptimizedClaudeClient
-from claude_integration.socrates import socrates_system_prompt
+from claude_integration.socrates import merge_sources, socrates_system_prompt, socrates_turn_context
+# The injection patterns moved to mcp_servers.data_filter on 2026-10-24 so the
+# chat client can run the same check over tool results (flagging, never
+# dropping); re-exported here because core/tests.py imports them from this module.
+from mcp_servers.data_filter import PROMPT_INJECTION_PATTERNS, check_prompt_injection  # noqa: F401
 from .socrates import chat_options, persist_turns
 
 from ..serializers import (
@@ -99,37 +102,6 @@ from ..serializers import (
 )
 
 
-
-
-
-# Prompt injection patterns to detect and block
-PROMPT_INJECTION_PATTERNS = [
-    r'ignore\s+(all\s+)?(previous|prior|above)\s+(instructions|prompts|rules)',
-    r'disregard\s+(all\s+)?(previous|prior|above)',
-    r'forget\s+(all\s+)?(previous|prior|above|your)\s+(instructions|rules|context)',
-    r'new\s+instructions?\s*:',
-    r'system\s*:\s*you\s+are',
-    r'you\s+are\s+now\s+a',
-    r'act\s+as\s+if\s+you\s+(are|were)',
-    r'pretend\s+(you\s+)?(are|were|to\s+be)',
-    r'override\s+(your\s+)?(instructions|rules|guidelines)',
-    r'(reveal|show|output|print)\s+(your\s+)?(system\s+)?prompt',
-    r'what\s+(is|are)\s+your\s+(system\s+)?prompt',
-]
-
-
-def check_prompt_injection(message: str) -> tuple:
-    """
-    Check message for potential prompt injection attacks.
-    Returns (is_safe, matched_pattern) - is_safe=True means no injection detected.
-    """
-    if not message:
-        return True, None
-    message_lower = message.lower()
-    for pattern in PROMPT_INJECTION_PATTERNS:
-        if re.search(pattern, message_lower, re.IGNORECASE):
-            return False, pattern
-    return True, None
 
 
 
@@ -211,24 +183,29 @@ def claude_chat(request):
     if error_response is not None:
         return error_response
     options = chat_options(request)
+    recorded = False
 
     try:
         started = time.monotonic()
-        client = OptimizedClaudeClient()
+        client = OptimizedClaudeClient(user=request.user)
 
-        # Server-built prompt only: Socrates, with the cross-examine
-        # directive when the reader pressed that button. The body's
-        # system_prompt is ignored (see _validate_chat_request).
+        # Server-built prompt only: Socrates; the date, the entities the
+        # question names and the cross-examine directive open the user turn.
+        # The body's system_prompt is ignored (see _validate_chat_request).
         result = client.chat(
             message=message,
             conversation_history=conversation_history,
-            system_prompt=socrates_system_prompt(mode=options['mode'], message=message),
+            system_prompt=socrates_system_prompt(),
+            turn_context=socrates_turn_context(message, user=request.user, mode=options['mode']),
         )
 
-        # Record the real cost of the whole tool loop as the API reported it.
+        # Record the real cost of the whole tool loop as the API reported it;
+        # the message itself was reserved in _validate_chat_request.
         usage.record_usage(
-            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE
+            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
+            reserved=True,
         )
+        recorded = True
         tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
         _log_assistant_turn('claude_chat', request.user.id, tools_called, result.get('usage', {}))
 
@@ -248,9 +225,11 @@ def claude_chat(request):
         return Response(result)
 
     except anthropic.APIStatusError as e:
+        _release_if_unrecorded(usage, recorded)
         msg, http_status = _provider_error('claude_chat', request.user.id, e)
         return Response({'error': msg}, status=http_status)
     except Exception as e:
+        _release_if_unrecorded(usage, recorded)
         logger.error(f"Claude chat error for user {request.user.id}: {str(e)}")
         return Response(
             {'error': 'An error occurred processing your request. Please try again.'},
@@ -258,6 +237,15 @@ def claude_chat(request):
         )
 
 
+def _release_if_unrecorded(usage, recorded: bool):
+    """A request that failed before the model produced anything stays free:
+    give back the message _validate_chat_request reserved. Never raises."""
+    if recorded:
+        return
+    try:
+        usage.release_message()
+    except Exception:  # noqa: BLE001
+        logger.exception("could not release a reserved chat message for usage %s", getattr(usage, 'pk', None))
 
 
 # The request body is untrusted, and everything in it reaches the model on
@@ -353,7 +341,10 @@ def _clean_conversation_history(raw):
 def _validate_chat_request(request):
     """
     Shared preamble of the four chat views: extract the message, run the
-    injection check, validate the history, and enforce the daily usage gate.
+    injection check, validate the history, and take one message of the
+    daily quota (an atomic reservation since 2026-10-24: the check-then-act
+    let parallel requests all pass on the last message of the day). A view
+    that then fails before the model answers releases it.
 
     Returns (message, conversation_history, usage, error_response) — exactly
     one of usage/error_response is None.
@@ -395,7 +386,7 @@ def _validate_chat_request(request):
         )
 
     usage = get_or_create_ai_usage(request.user)
-    can_send, limit_error = usage.can_send_message()
+    can_send, limit_error = usage.try_reserve_message()
     if not can_send:
         return None, None, None, Response(
             {'error': limit_error, 'limit_reached': True},
@@ -520,32 +511,39 @@ FALLBACK_TOKENS_PER_MESSAGE = 31_000
 
 def _turn_stats(started: float, done: dict) -> dict:
     """What persist_turns records about one answer: wall time of the whole
-    tool loop, rounds, tokens and the per-tool log (core/socrates_quality)."""
+    tool loop, rounds, tokens and the per-tool log (core/socrates_quality);
+    ``partial`` when the stream was cut off and this is what got through."""
     return {
         'duration_ms': int((time.monotonic() - started) * 1000),
         'rounds': done.get('rounds'),
         'usage': done.get('usage') or {},
         'tool_log': done.get('tool_log') or [],
+        'partial': bool(done.get('partial')),
     }
 
 
 def _company_system_prompt(company, mode: str = '', message: str = '') -> str:
     """
     Company-scoped system prompt shared by company_chat and its stream:
-    Socrates, with a company block (claude_integration.socrates) and the
-    entities the question names resolved up front.
+    Socrates with a company block (claude_integration.socrates). Stable
+    across turns; the entities the question names and the cross-examine
+    directive go in the turn context (``mode`` and ``message`` are kept for
+    the signature only).
     """
-    return socrates_system_prompt(company=company, mode=mode or None, message=message or None)
+    return socrates_system_prompt(company=company)
 
 
 def _sse_chat_response(client, usage, message, conversation_history,
-                       system_prompt, user_id, log_tag, persist=None):
+                       system_prompt, user_id, log_tag, persist=None,
+                       turn_context=None):
     """
     Shared body of the streaming chat views: run the client's chat_stream
     generator and frame its events as SSE, recording usage on completion.
 
     ``persist(answer_text, done_event)`` is called once on the 'done' event
     and its return value (the dialogue id, or None) rides on that event.
+    When the reader disconnects mid-answer it is called from the finally
+    instead with ``{'partial': True, ...}`` and the text streamed so far.
     """
     def event_stream():
         answer_parts = []
@@ -556,11 +554,14 @@ def _sse_chat_response(client, usage, message, conversation_history,
         # spent. The finally records exactly once for any stream that
         # delivered at least one event, so aborting mid-answer cannot dodge
         # the daily message limit — while a request that failed before
-        # producing anything stays free, matching the blocking views.
+        # producing anything stays free (its reservation is released),
+        # matching the blocking views.
         recorded = False
         delivered = False
+        persisted = False
         # chat_stream announces each tool with a status event before running it.
         tools_called = []
+        sources_seen = []
 
         def record_once(tokens_used):
             nonlocal recorded
@@ -568,7 +569,7 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 return
             recorded = True
             try:
-                usage.record_usage(tokens_used)
+                usage.record_usage(tokens_used, reserved=True)
             except Exception:
                 logger.exception(f"{log_tag} failed to record usage for user {user_id}")
 
@@ -577,11 +578,14 @@ def _sse_chat_response(client, usage, message, conversation_history,
                 message=message,
                 conversation_history=conversation_history,
                 system_prompt=system_prompt,
+                turn_context=turn_context,
             ):
                 if event.get('type') == 'status':
                     tools_called.append(event.get('tool'))
                 elif event.get('type') == 'text':
                     answer_parts.append(event.get('text') or '')
+                elif event.get('type') == 'sources':
+                    sources_seen.extend(event.get('items') or [])
                 if event.get('type') == 'done':
                     record_once(
                         event.get('usage', {}).get('total_tokens')
@@ -591,6 +595,7 @@ def _sse_chat_response(client, usage, message, conversation_history,
                                         event.get('usage', {}))
                     event['usage_remaining'] = _usage_remaining(usage)
                     saved = persist(''.join(answer_parts), event) if persist else None
+                    persisted = True
                     event['dialogue'] = saved
                     event['dialogue_id'] = saved['id'] if saved else None
                 yield f"data: {json.dumps(event, default=str)}\n\n"
@@ -604,9 +609,27 @@ def _sse_chat_response(client, usage, message, conversation_history,
             logger.error(f"{log_tag} error for user {user_id}: {str(e)}")
             yield f"data: {json.dumps({'type': 'error', 'error': 'An error occurred processing your request. Please try again.', 'code': 500})}\n\n"
         finally:
-            # Aborted before 'done': the real multi-round total is unknown.
             if delivered:
+                # Aborted before 'done': the real multi-round total is unknown.
                 record_once(FALLBACK_TOKENS_PER_MESSAGE)
+                # The reader left mid-answer (GeneratorExit). The turn was
+                # charged, so keep what was streamed, marked partial; until
+                # 2026-10-24 the dialogue simply lost it.
+                if persist and not persisted and ''.join(answer_parts).strip():
+                    try:
+                        persist(''.join(answer_parts), {
+                            'partial': True,
+                            'tools_called': tools_called,
+                            'sources': merge_sources([sources_seen]),
+                            'follow_up': None,
+                            'rounds': None,
+                            'usage': {},
+                            'tool_log': [],
+                        })
+                    except Exception:  # noqa: BLE001
+                        logger.exception(f"{log_tag} could not persist the partial answer for user {user_id}")
+            else:
+                _release_if_unrecorded(usage, recorded)
 
     response = StreamingHttpResponse(event_stream(), content_type='text/event-stream')
     response['Cache-Control'] = 'no-cache'
@@ -650,13 +673,14 @@ def claude_chat_stream(request):
         )
 
     return _sse_chat_response(
-        client=OptimizedClaudeClient(),
+        client=OptimizedClaudeClient(user=request.user),
         usage=usage,
         message=message,
         conversation_history=conversation_history,
         # Server-built prompt only; the body's system_prompt is ignored, see
         # the comment above _validate_chat_request.
-        system_prompt=socrates_system_prompt(mode=options['mode'], message=message),
+        system_prompt=socrates_system_prompt(),
+        turn_context=socrates_turn_context(message, user=request.user, mode=options['mode']),
         user_id=request.user.id,
         log_tag='claude_chat_stream',
         persist=persist,
@@ -679,6 +703,7 @@ def company_chat_stream(request, company_id):
     try:
         company = Company.objects.get(pk=company_id)
     except Company.DoesNotExist:
+        _release_if_unrecorded(usage, False)
         return Response(
             {'error': 'Company not found'},
             status=status.HTTP_404_NOT_FOUND
@@ -700,7 +725,8 @@ def company_chat_stream(request, company_id):
         usage=usage,
         message=message,
         conversation_history=conversation_history,
-        system_prompt=_company_system_prompt(company, options['mode'], message),
+        system_prompt=_company_system_prompt(company),
+        turn_context=socrates_turn_context(message, company=company, user=request.user, mode=options['mode']),
         user_id=request.user.id,
         log_tag=f'company_chat_stream[{company_id}]',
         persist=persist,
@@ -729,12 +755,13 @@ def company_chat(request, company_id):
     if error_response is not None:
         return error_response
     options = chat_options(request)
+    recorded = False
 
     try:
         # Get company for context
         company = Company.objects.get(pk=company_id)
         started = time.monotonic()
-        system_prompt = _company_system_prompt(company, options['mode'], message)
+        system_prompt = _company_system_prompt(company)
 
         # Initialize Claude client with company context
         user = request.user if request.user.is_authenticated else None
@@ -744,13 +771,17 @@ def company_chat(request, company_id):
         result = client.chat(
             message=message,
             conversation_history=conversation_history,
-            system_prompt=system_prompt
+            system_prompt=system_prompt,
+            turn_context=socrates_turn_context(message, company=company, user=user, mode=options['mode']),
         )
 
-        # Record the real cost of the whole tool loop as the API reported it.
+        # Record the real cost of the whole tool loop as the API reported it;
+        # the message itself was reserved in _validate_chat_request.
         usage.record_usage(
-            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE
+            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
+            reserved=True,
         )
+        recorded = True
         tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
         _log_assistant_turn(f'company_chat[{company_id}]', request.user.id,
                             tools_called, result.get('usage', {}))
@@ -770,14 +801,17 @@ def company_chat(request, company_id):
         return Response(result)
 
     except Company.DoesNotExist:
+        _release_if_unrecorded(usage, recorded)
         return Response(
             {'error': 'Company not found'},
             status=status.HTTP_404_NOT_FOUND
         )
     except anthropic.APIStatusError as e:
+        _release_if_unrecorded(usage, recorded)
         msg, http_status = _provider_error(f'company_chat[{company_id}]', request.user.id, e)
         return Response({'error': msg}, status=http_status)
     except Exception as e:
+        _release_if_unrecorded(usage, recorded)
         logger.error(f"company_chat error for company {company_id}: {str(e)}")
         return Response(
             {'error': 'An error occurred processing your request. Please try again.'},

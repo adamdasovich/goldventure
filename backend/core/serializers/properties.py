@@ -126,7 +126,18 @@ class PropertyMediaSerializer(serializers.ModelSerializer):
             'file_url', 'thumbnail_url', 'file_size_mb', 'file_format',
             'sort_order', 'is_primary', 'uploaded_at', 'uploaded_by', 'uploaded_by_name'
         ]
-        read_only_fields = ['id', 'uploaded_at', 'uploaded_by']
+        # 2026-10-24: the file itself is set only by the viewset's `upload`
+        # action, which writes the row directly after validating the bytes.
+        # `file_url` was writable to any URL, and an update could move the
+        # row to another listing.
+        read_only_fields = ['id', 'uploaded_at', 'uploaded_by',
+                            'file_url', 'file_size_mb', 'file_format']
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if self.instance is not None and 'listing' in fields:
+            fields['listing'].read_only = True
+        return fields
 
 
 
@@ -323,6 +334,38 @@ class PropertyInquiryCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = PropertyInquiry
         fields = ['listing', 'inquiry_type', 'subject', 'message', 'contact_preference', 'phone_number']
+
+
+
+
+class PropertyInquiryStatusSerializer(serializers.ModelSerializer):
+    """What the listing owner may change on an inquiry: its status.
+
+    2026-10-24: the owner's PATCH went through the full serializer and could
+    rewrite the buyer's message and phone number or mark the NDA signed.
+    Responses go through the `respond` action.
+    """
+
+    class Meta:
+        model = PropertyInquiry
+        fields = ['status']
+
+    def to_representation(self, instance):
+        return PropertyInquirySerializer(instance, context=self.context).data
+
+
+
+
+class PropertyInquiryInquirerEditSerializer(serializers.ModelSerializer):
+    """The inquirer's own message fields, editable only while the inquiry is
+    still `new` (the owner has not read it)."""
+
+    class Meta:
+        model = PropertyInquiry
+        fields = ['inquiry_type', 'subject', 'message', 'contact_preference', 'phone_number']
+
+    def to_representation(self, instance):
+        return PropertyInquirySerializer(instance, context=self.context).data
 
 
 

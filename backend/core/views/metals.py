@@ -8,6 +8,9 @@ from django.conf import settings
 from datetime import datetime
 import json
 from django.core.cache import cache
+# 2026-10-24: aware UTC timestamps (with offset) — naive datetime.now() was the
+# droplet's clock with no zone marker, read as local time by the browser.
+from django.utils import timezone
 
 from rest_framework import viewsets, status, permissions
 
@@ -161,7 +164,7 @@ def metals_prices(request):
             if results:
                 response_data = {
                     'metals': results,
-                    'timestamp': datetime.now().isoformat(),
+                    'timestamp': timezone.now().isoformat(),
                     'cached': False,
                     'source': 'Kitco (scraped)'
                 }
@@ -189,14 +192,14 @@ def metals_prices(request):
                 'change_percent': 0.0,
                 'unit': info['unit'],
                 'currency': 'USD',
-                'last_updated': datetime.now().isoformat(),
+                'last_updated': timezone.now().isoformat(),
                 'source': 'Estimated (no data source configured)',
                 'note': 'Configure Kitco scraping for real-time data'
             })
 
         response_data = {
             'metals': results,
-            'timestamp': datetime.now().isoformat(),
+            'timestamp': timezone.now().isoformat(),
             'cached': False,
             'source': 'Estimated'
         }
@@ -251,7 +254,7 @@ def metals_prices(request):
                     'change_percent': round(change_percent, 2),
                     'unit': info['unit'],
                     'currency': 'USD',
-                    'last_updated': datetime.now().isoformat(),
+                    'last_updated': timezone.now().isoformat(),
                     'source': 'Twelve Data'
                 })
             else:
@@ -270,7 +273,7 @@ def metals_prices(request):
                         'change_percent': None,  # Don't fabricate price changes
                         'unit': info['unit'],
                         'currency': 'USD',
-                        'last_updated': datetime.now().isoformat(),
+                        'last_updated': timezone.now().isoformat(),
                         'source': 'Estimated (stale)',
                         'stale': True,
                         'note': 'Real-time data temporarily unavailable'
@@ -287,7 +290,7 @@ def metals_prices(request):
 
     response_data = {
         'metals': results,
-        'timestamp': datetime.now().isoformat(),
+        'timestamp': timezone.now().isoformat(),
         'cached': False,
         'source': 'Twelve Data (fallback)'
     }
@@ -360,7 +363,7 @@ def metal_historical(request, symbol):
             'symbol': symbol,
             'data': historical_data,
             'days': len(historical_data),
-            'timestamp': datetime.now().isoformat(),
+            'timestamp': timezone.now().isoformat(),
             'source': 'GoldVenture (stored Kitco data)'
         }
 

@@ -88,7 +88,8 @@ def liquidity_screener(request):
 
     band_filter = request.GET.get('band', '').strip()
 
-    cache_key = f"liquidity_screener_{request.GET.urlencode()}"
+    # Keyed on the parsed parameters, not the raw query string (2026-10-24).
+    cache_key = f"liquidity_screener_{position}_{participation}_{band_filter[:20]}"
     cached = cache.get(cache_key)
     if cached:
         return Response(cached)
@@ -213,7 +214,9 @@ def signal_to_noise(request):
     except (TypeError, ValueError):
         months = 0
 
-    cache_key = f"signal_to_noise_{request.GET.urlencode()}"
+    months = min(max(months, 0), 120)
+
+    cache_key = f"signal_to_noise_{min_releases}_{months}"
     cached = cache.get(cache_key)
     if cached:
         return Response(cached)

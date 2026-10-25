@@ -2,6 +2,8 @@
 Investor Tools API endpoints.
 Provides data for grade ranking, peer comparison, financing flow, and sector pulse.
 """
+import hashlib
+import json
 import logging
 import statistics
 from datetime import timedelta
@@ -17,6 +19,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from ..entitlements import tier_gated
+from .query_params import decimal_param, int_list_param, int_param
 
 from ..models import (
     Company, Project, ResourceEstimate, EconomicStudy,
@@ -25,6 +28,19 @@ from ..models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _tool_cache_key(prefix, **params):
+    """Cache key from the parameters a tool actually reads, normalised.
+
+    2026-10-24: every tool keyed its cache on ``request.GET.urlencode()``, so
+    ``?days=90&x=1``, ``?days=90&x=2`` ... each missed and recomputed the
+    whole payload — an unbounded set of keys any visitor could fill. The
+    key is hashed so a free-text value (a due-diligence question) is safe
+    for memcached-style key rules.
+    """
+    blob = json.dumps(params, sort_keys=True, default=str)
+    return f"{prefix}:{hashlib.md5(blob.encode('utf-8')).hexdigest()}"
 
 
 def _clean_doc_title(title):
@@ -176,32 +192,55 @@ def grade_ranker(request):
     Rank companies by resource grade and size.
     GET /api/tools/grade-ranker/?commodity=gold&sort=grade&min_ounces=0&stage=
     """
-    cached_key = f"grade_ranker_{request.GET.urlencode()}"
-    cached = cache.get(cached_key)
-    if cached:
-        return Response(cached)
-
-    commodity = request.GET.get('commodity', 'gold')
-    sort_by = request.GET.get('sort', 'grade')
+    commodity = request.GET.get('commodity', 'gold').strip()
+    sort_by = request.GET.get('sort', 'grade').strip()
     try:
         min_ounces = float(request.GET.get('min_ounces', 0))
     except (ValueError, TypeError):
         return Response({'error': 'min_ounces must be a number'}, status=400)
-    stage_filter = request.GET.get('stage', '')
+    stage_filter = request.GET.get('stage', '').strip()
+
+    cached_key = _tool_cache_key(
+        'grade_ranker', commodity=commodity, sort=sort_by,
+        min_ounces=min_ounces, stage=stage_filter,
+    )
+    cached = cache.get(cached_key)
+    if cached:
+        return Response(cached)
 
     projects_qs = Project.objects.filter(
         is_active=True,
         company__is_active=True,
-    ).select_related('company')
+    ).select_related('company').prefetch_related('resources')
 
     if commodity:
         projects_qs = projects_qs.filter(primary_commodity=commodity)
     if stage_filter:
         projects_qs = projects_qs.filter(project_stage=stage_filter)
 
+    projects = list(projects_qs)
+    project_ids = [p.id for p in projects]
+    company_ids = {p.company_id for p in projects}
+
+    # 2026-10-24: three queries for the whole table instead of three per
+    # project (resources, newest economic study, latest close) — ~1,300
+    # queries on a cold cache for ~430 projects. The newest study per
+    # project and the latest close per company are picked from one ordered
+    # query each.
+    econ_by_project = {}
+    for econ in EconomicStudy.objects.filter(
+        project_id__in=project_ids
+    ).order_by('project_id', '-release_date'):
+        econ_by_project.setdefault(econ.project_id, econ)
+    price_by_company = {}
+    for price in StockPrice.objects.filter(
+        company_id__in=company_ids
+    ).order_by('company_id', '-date').distinct('company_id'):
+        price_by_company[price.company_id] = price
+
     results = []
-    for project in projects_qs:
-        resources = list(ResourceEstimate.objects.filter(project=project))
+    for project in projects:
+        resources = list(project.resources.all())
         if not resources:
             continue
 
@@ -227,13 +266,8 @@ def grade_ranker(request):
         if min_ounces and ounces < min_ounces:
             continue
 
-        # Get economic study if available
-        econ = EconomicStudy.objects.filter(project=project).order_by('-release_date').first()
-
-        # Get latest stock price
-        latest_price = StockPrice.objects.filter(
-            company=project.company
-        ).order_by('-date').first()
+        econ = econ_by_project.get(project.id)
+        latest_price = price_by_company.get(project.company_id)
 
         results.append({
             'company_id': project.company.id,
@@ -438,17 +472,19 @@ def financing_flow(request):
     Track financing activity trends across the sector.
     GET /api/tools/financing-flow/?months=6&commodity=&type=
     """
-    cached_key = f"financing_flow_{request.GET.urlencode()}"
-    cached = cache.get(cached_key)
-    if cached:
-        return Response(cached)
-
     try:
         months = int(request.GET.get('months', 6))
     except (ValueError, TypeError):
         return Response({'error': 'months must be an integer'}, status=400)
-    commodity_filter = request.GET.get('commodity', '')
-    type_filter = request.GET.get('type', '')
+    commodity_filter = request.GET.get('commodity', '').strip()
+    type_filter = request.GET.get('type', '').strip()
+
+    cached_key = _tool_cache_key(
+        'financing_flow', months=months, commodity=commodity_filter, type=type_filter,
+    )
+    cached = cache.get(cached_key)
+    if cached:
+        return Response(cached)
 
     start_date = timezone.now().date() - timedelta(days=months * 30)
 
@@ -756,7 +792,7 @@ def catalyst_calendar(request):
     Recent news releases grouped by company with activity frequency analysis.
     GET /api/tools/catalyst-calendar/?days=60&commodity=
     """
-    days = min(int(request.GET.get('days', 60)), 180)
+    days = int_param(request.GET, 'days', default=60, lo=1, hi=180)
     commodity = request.GET.get('commodity', '')
 
     start_date = timezone.now().date() - timedelta(days=days)
@@ -1057,16 +1093,13 @@ def stock_comparison(request):
     Each series is normalized to its first day = 0% so curves are comparable
     regardless of share price.
     """
-    cached_key = f"stock_comparison_{request.GET.urlencode()}"
+    days = int_param(request.GET, 'days', default=90, lo=7, hi=400)
+    company_ids = int_list_param(request.GET, 'company_ids', limit=10)
+
+    cached_key = _tool_cache_key('stock_comparison', days=days, company_ids=company_ids)
     cached = cache.get(cached_key)
     if cached:
         return Response(cached)
-
-    days = max(7, min(int(request.GET.get('days', 90)), 400))
-    company_ids_raw = request.GET.get('company_ids', '')
-    company_ids = [
-        int(x) for x in company_ids_raw.split(',') if x.strip().isdigit()
-    ][:10]
 
     # Companies that have price history - powers the frontend company picker.
     priced_ids = StockPrice.objects.values_list('company_id', flat=True).distinct()
@@ -1184,7 +1217,9 @@ def resource_growth(request):
     With no company_id, returns just the available-companies list (those that
     have resource estimates on record) for the frontend picker.
     """
-    cached_key = f"resource_growth_{request.GET.urlencode()}"
+    cached_key = _tool_cache_key(
+        'resource_growth', company_id=request.GET.get('company_id', '').strip(),
+    )
     cached = cache.get(cached_key)
     if cached:
         return Response(cached)
@@ -1303,7 +1338,9 @@ def dilution_tracker(request):
     With no company_id, returns just the available-companies list (those that
     have financing records) for the frontend picker.
     """
-    cached_key = f"dilution_tracker_{request.GET.urlencode()}"
+    cached_key = _tool_cache_key(
+        'dilution_tracker', company_id=request.GET.get('company_id', '').strip(),
+    )
     cached = cache.get(cached_key)
     if cached:
         return Response(cached)
@@ -1421,7 +1458,15 @@ def unusual_activity(request):
     With no company_id, returns just the available-companies list (those that
     have price history) for the frontend picker.
     """
-    cached_key = f"unusual_activity_{request.GET.urlencode()}"
+    ua_days = int_param(request.GET, 'days', default=90, lo=30, hi=365)
+    ua_multiple = float(decimal_param(
+        request.GET, 'volume_multiple', default=Decimal('2.5'),
+        lo=Decimal('1.5'), hi=Decimal('10'),
+    ))
+    cached_key = _tool_cache_key(
+        'unusual_activity', company_id=request.GET.get('company_id', '').strip(),
+        days=ua_days, volume_multiple=ua_multiple,
+    )
     cached = cache.get(cached_key)
     if cached:
         return Response(cached)
@@ -1452,8 +1497,8 @@ def unusual_activity(request):
     if not company:
         return Response({'error': 'Company not found'}, status=404)
 
-    days = max(30, min(int(request.GET.get('days', 90)), 365))
-    multiple = max(1.5, min(float(request.GET.get('volume_multiple', 2.5)), 10.0))
+    days = ua_days
+    multiple = ua_multiple
     trail = 20  # trailing trading days for the volume baseline
 
     # Over-fetch so the earliest days in the window still have a baseline.
@@ -1587,7 +1632,11 @@ def catalyst_impact(request):
     With no company_id, returns just the available-companies list (those with
     price history) for the frontend picker.
     """
-    cached_key = f"catalyst_impact_{request.GET.urlencode()}"
+    ci_days = int_param(request.GET, 'days', default=365, lo=90, hi=1095)
+    cached_key = _tool_cache_key(
+        'catalyst_impact', company_id=request.GET.get('company_id', '').strip(),
+        days=ci_days,
+    )
     cached = cache.get(cached_key)
     if cached:
         return Response(cached)
@@ -1618,7 +1667,7 @@ def catalyst_impact(request):
     if not company:
         return Response({'error': 'Company not found'}, status=404)
 
-    days = max(90, min(int(request.GET.get('days', 365)), 1095))
+    days = ci_days
 
     # Full price history as an ordered list so we can step trading days.
     prices = list(
@@ -1777,9 +1826,12 @@ def due_diligence(request):
     if not company:
         return Response({'error': 'Company not found'}, status=404)
 
-    max_sections = max(1, min(int(request.GET.get('max_sections', 8)), 15))
+    max_sections = int_param(request.GET, 'max_sections', default=8, lo=1, hi=15)
 
-    cached_key = f"due_diligence_{request.GET.urlencode()}"
+    cached_key = _tool_cache_key(
+        'due_diligence', company_id=company.id, question=question,
+        max_sections=max_sections,
+    )
     cached = cache.get(cached_key)
     if cached:
         return Response(cached)
@@ -1907,7 +1959,12 @@ def metal_correlation(request):
     With no params, returns the available metals + companies that have at
     least one stock-price record, so the frontend can render the picker.
     """
-    cached_key = f"metal_correlation_{request.GET.urlencode()}"
+    mc_metal = request.GET.get('metal', '').strip().upper()
+    mc_company_ids = int_list_param(request.GET, 'company_ids', limit=10)
+    mc_days = int_param(request.GET, 'days', default=180, lo=30, hi=730)
+    cached_key = _tool_cache_key(
+        'metal_correlation', metal=mc_metal, company_ids=mc_company_ids, days=mc_days,
+    )
     cached = cache.get(cached_key)
     if cached:
         return Response(cached)
@@ -1951,11 +2008,8 @@ def metal_correlation(request):
         if sym in metals_with_data
     ]
 
-    metal = request.GET.get('metal', '').strip().upper()
-    company_ids_raw = request.GET.get('company_ids', '')
-    company_ids = [
-        int(x) for x in company_ids_raw.split(',') if x.strip().isdigit()
-    ][:10]
+    metal = mc_metal
+    company_ids = mc_company_ids
 
     base_payload = {
         'available_companies': available_companies,
@@ -1968,7 +2022,7 @@ def metal_correlation(request):
     if metal not in dict(MetalPrice.METAL_CHOICES):
         return Response({'error': f'Unknown metal symbol: {metal}'}, status=400)
 
-    days = max(30, min(int(request.GET.get('days', 180)), 730))
+    days = mc_days
     start_date = timezone.now().date() - timedelta(days=days)
 
     # One representative metal price per calendar day. Metals are scraped

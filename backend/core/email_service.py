@@ -189,12 +189,14 @@ class EmailService:
         # Inline HTML template for better email client compatibility
         items_html = ""
         for item in context['items']:
-            variant_text = f" - {item['variant']}" if item['variant'] else ""
+            # escape(): product, variant and address text are typed by the
+            # customer or a store admin and land in HTML (audit 2026-10-24).
+            variant_text = f" - {escape(item['variant'])}" if item['variant'] else ""
             download_link = ""
             if item['is_digital'] and item['download_url']:
                 download_link = f'''
                     <div style="margin-top: 8px;">
-                        <a href="{item['download_url']}" style="color: #D4AF37; text-decoration: none; font-size: 14px;">
+                        <a href="{escape(item['download_url'])}" style="color: #D4AF37; text-decoration: none; font-size: 14px;">
                             📥 Download Now
                         </a>
                     </div>
@@ -203,7 +205,7 @@ class EmailService:
             items_html += f'''
                 <tr>
                     <td style="padding: 16px 0; border-bottom: 1px solid #334155;">
-                        <div style="font-weight: 500; color: #F1F5F9;">{item['name']}{variant_text}</div>
+                        <div style="font-weight: 500; color: #F1F5F9;">{escape(item['name'])}{variant_text}</div>
                         <div style="font-size: 14px; color: #94A3B8; margin-top: 4px;">
                             Qty: {item['quantity']} × ${item['unit_price']:.2f}
                         </div>
@@ -223,11 +225,11 @@ class EmailService:
                 <div style="margin-top: 32px; padding-top: 24px; border-top: 1px solid #334155;">
                     <h3 style="color: #D4AF37; font-size: 16px; margin: 0 0 12px 0;">Shipping Address</h3>
                     <div style="color: #94A3B8; font-size: 14px; line-height: 1.6;">
-                        <div>{addr['name']}</div>
-                        <div>{addr['line1']}</div>
-                        {'<div>' + addr['line2'] + '</div>' if addr['line2'] else ''}
-                        <div>{addr['city']}, {addr['state']} {addr['postal_code']}</div>
-                        <div>{addr['country']}</div>
+                        <div>{escape(addr['name'])}</div>
+                        <div>{escape(addr['line1'])}</div>
+                        {'<div>' + escape(addr['line2']) + '</div>' if addr['line2'] else ''}
+                        <div>{escape(addr['city'])}, {escape(addr['state'])} {escape(addr['postal_code'])}</div>
+                        <div>{escape(addr['country'])}</div>
                     </div>
                 </div>
             '''
@@ -421,7 +423,7 @@ class EmailService:
                             <h1 style="color: #F1F5F9; font-size: 28px; margin: 0 0 16px 0;">Your Order Has Shipped!</h1>
                             <p style="color: #94A3B8; margin: 0 0 24px 0;">Order #{order.id} is on its way to you.</p>
 
-                            {f'<div style="background: #0F172A; border: 1px solid #334155; border-radius: 8px; padding: 16px; margin-bottom: 24px;"><div style="color: #64748B; font-size: 12px; text-transform: uppercase; margin-bottom: 8px;">Tracking Number</div><div style="color: #D4AF37; font-family: monospace; font-size: 18px;">{order.tracking_number}</div></div>' if order.tracking_number else ''}
+                            {f'<div style="background: #0F172A; border: 1px solid #334155; border-radius: 8px; padding: 16px; margin-bottom: 24px;"><div style="color: #64748B; font-size: 12px; text-transform: uppercase; margin-bottom: 8px;">Tracking Number</div><div style="color: #D4AF37; font-family: monospace; font-size: 18px;">{escape(order.tracking_number)}</div></div>' if order.tracking_number else ''}
 
                             <a href="https://juniorminingintelligence.com/account/orders" style="display: inline-block; background: linear-gradient(135deg, #D4AF37 0%, #B8860B 100%); color: #0F172A; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600;">
                                 Track Your Order
@@ -534,7 +536,7 @@ class EmailService:
                                 Welcome, Company Representative!
                             </h1>
                             <p style="color: #94A3B8; text-align: center; margin: 0 0 32px 0;">
-                                You are now the official representative for <strong style="color: #D4AF37;">{company.name}</strong>
+                                You are now the official representative for <strong style="color: #D4AF37;">{escape(company.name)}</strong>
                             </p>
 
                             <!-- Subscription Details -->

@@ -104,7 +104,8 @@ class AccreditedInvestorQualification(models.Model):
 
     # Qualification Details
     status = models.CharField(max_length=20, choices=QUALIFICATION_STATUS, default='pending')
-    criteria_met = models.CharField(max_length=30, choices=QUALIFICATION_CRITERIA, null=True, blank=True)
+    # blank + default '' (2026-10-24), not null: migration 0119 rewrote the NULLs.
+    criteria_met = models.CharField(max_length=30, choices=QUALIFICATION_CRITERIA, blank=True, default='')
 
     # Questionnaire Responses (JSON)
     questionnaire_responses = models.JSONField(default=dict, help_text="Stores all questionnaire answers")

@@ -417,7 +417,7 @@ class AddNewsItemTests(TestCase):
 
     def setUp(self):
         import mcp_servers.website_crawler as wc
-        wc._seen_slugs = {}
+        wc._seen_slugs.set({})  # a ContextVar since 2026-10-24
         self.news_by_url = {}
         # Pinned, not relative to today: the items below carry fixed 2026-02
         # dates, and a rolling 90-day cutoff silently failed all of them from
@@ -584,7 +584,7 @@ class AddNewsItemTests(TestCase):
     def test_slug_dedup_different_urls(self):
         """Same slug on different URL paths should be deduplicated."""
         import mcp_servers.website_crawler as wc
-        wc._seen_slugs = {}
+        wc._seen_slugs.set({})
 
         news1 = {
             'title': 'Gold Corp Announces Major Discovery at Main Project',

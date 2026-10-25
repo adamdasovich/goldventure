@@ -30,7 +30,7 @@ import logging
 import statistics
 from datetime import timedelta
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from django.db.models import Q
 from django.utils import timezone
@@ -1267,6 +1267,7 @@ class InsightsToolsServer(BaseMCPServer):
     # ------------------------------------------------------------------ #
 
     def _peer_valuation(self, params: Dict) -> Dict:
+        from collections import defaultdict
         from core.models import Company, Project, ResourceEstimate
 
         commodity = (params.get("commodity") or "").strip().lower()
@@ -1298,23 +1299,29 @@ class InsightsToolsServer(BaseMCPServer):
         if not companies:
             return {"found": False, "message": "No companies matched the filters."}
 
+        # Two queries for every project and every estimate (one per company
+        # plus one per project until 2026-10-24: ~1,600 on a request thread).
+        # Per project, only the most recent report's additive categories count.
+        projects_by_company: Dict[int, List[int]] = defaultdict(list)
+        for pid, cid in Project.objects.filter(company__in=companies).values_list("id", "company_id"):
+            projects_by_company[cid].append(pid)
+        all_project_ids = [pid for pids in projects_by_company.values() for pid in pids]
+        latest_date: Dict[int, Any] = {}
+        oz_by_project: Dict[int, float] = defaultdict(float)
+        for est in (ResourceEstimate.objects.filter(project_id__in=all_project_ids)
+                    .order_by("project_id", "-report_date")
+                    .values("project_id", "report_date", "category", "gold_ounces")):
+            pid = est["project_id"]
+            if pid not in latest_date:
+                latest_date[pid] = est["report_date"]
+            if (est["report_date"] == latest_date[pid]
+                    and est["category"] in ADDITIVE_RESOURCE_CATEGORIES):
+                oz_by_project[pid] += float(est["gold_ounces"] or 0)
+
         results = []
         for company in companies:
-            projects = list(Project.objects.filter(company=company))
-            total_oz = 0.0
-            for project in projects:
-                estimates = list(
-                    ResourceEstimate.objects.filter(project=project)
-                    .order_by("-report_date")
-                )
-                if not estimates:
-                    continue
-                # Sum only the most recent report's additive categories.
-                latest_date = estimates[0].report_date
-                for est in estimates:
-                    if (est.report_date == latest_date
-                            and est.category in ADDITIVE_RESOURCE_CATEGORIES):
-                        total_oz += float(est.gold_ounces or 0)
+            projects = projects_by_company.get(company.id, [])
+            total_oz = sum(oz_by_project.get(pid, 0.0) for pid in projects)
 
             if total_oz <= 0:
                 continue

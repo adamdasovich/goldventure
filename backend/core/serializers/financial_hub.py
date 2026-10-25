@@ -4,7 +4,7 @@ Convert Django models to/from JSON
 """
 
 from rest_framework import serializers
-from .users import UserSerializer
+from .users import UserBriefSerializer
 from .companies import CompanySerializer, FinancingSerializer
 from ..models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
@@ -147,6 +147,10 @@ class SubscriptionAgreementSerializer(serializers.ModelSerializer):
             'investor_signed_at', 'company_accepted_at', 'payment_received_at',
             'shares_issued', 'shares_issued_at', 'drs_statement_sent_at',
             'accreditation_verified', 'kyc_completed', 'aml_check_completed',
+            # 2026-10-24: the issuer is the financing's company, set by the
+            # viewset on create; a client could name any company and file an
+            # agreement under it.
+            'company',
         ]
 
     def get_financing_detail(self, obj):
@@ -167,7 +171,7 @@ class SubscriptionAgreementSerializer(serializers.ModelSerializer):
 
 class SubscriptionAgreementDetailSerializer(serializers.ModelSerializer):
     """Detailed serializer for Subscription Agreements with all related data"""
-    investor = UserSerializer(read_only=True)
+    investor = UserBriefSerializer(read_only=True)
     company = CompanySerializer(read_only=True)
     financing = FinancingSerializer(read_only=True)
     transactions = serializers.SerializerMethodField()
@@ -192,6 +196,20 @@ class SubscriptionAgreementDetailSerializer(serializers.ModelSerializer):
             'transactions', 'payment_instruction', 'drs_documents',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    # Internal workflow fields: the reviewer's notes, the refusal wording,
+    # the signing IP and the payment reference. 2026-10-24: these went to
+    # the investor and to company representatives alike.
+    STAFF_ONLY_FIELDS = ('notes', 'rejection_reason', 'investor_ip_address', 'payment_reference')
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not (user is not None and (user.is_staff or user.is_superuser)):
+            for name in self.STAFF_ONLY_FIELDS:
+                data.pop(name, None)
+        return data
 
     def get_transactions(self, obj):
         transactions = obj.transactions.all()

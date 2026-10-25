@@ -138,7 +138,7 @@ def register_investment_interest(request):
     if serializer.is_valid():
         interest = serializer.save()
         return Response(
-            InvestmentInterestSerializer(interest).data,
+            InvestmentInterestSerializer(interest, context={'request': request}).data,
             status=status.HTTP_201_CREATED
         )
 
@@ -203,8 +203,12 @@ def get_financing_interest_aggregate(request, financing_id):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    # Get or create and recalculate aggregate
-    aggregate = InvestmentInterestAggregate.update_for_financing(financing)
+    # 2026-10-24: read the stored aggregate. Every write path (register,
+    # update, withdraw, status change) recalculates it; this GET used to
+    # recalculate and save a row per anonymous request.
+    aggregate = InvestmentInterestAggregate.objects.filter(financing=financing).first()
+    if aggregate is None:
+        aggregate = InvestmentInterestAggregate(financing=financing)
 
     return Response(InvestmentInterestAggregateSerializer(aggregate).data)
 
@@ -267,7 +271,7 @@ def list_investment_interests(request, financing_id):
     # Ordering
     interests = interests.order_by('-created_at')
 
-    serializer = InvestmentInterestSerializer(interests, many=True)
+    serializer = InvestmentInterestSerializer(interests, many=True, context={'request': request})
     return Response({
         'count': interests.count(),
         'results': serializer.data
@@ -328,7 +332,7 @@ def update_investment_interest_status(request, interest_id):
     # Recalculate aggregate
     InvestmentInterestAggregate.update_for_financing(interest.financing)
 
-    return Response(InvestmentInterestSerializer(interest).data)
+    return Response(InvestmentInterestSerializer(interest, context={'request': request}).data)
 
 
 
@@ -394,16 +398,18 @@ def update_my_investment_interest(request, interest_id):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # Update fields
-    shares_requested = request.data.get('shares_requested')
-    investment_amount = request.data.get('investment_amount')
+    # Update fields. 2026-10-24: int()/Decimal() on the raw body was a 500
+    # for anything non-numeric; int_param/decimal_param answer 400.
+    from decimal import Decimal
+    from .query_params import decimal_param, int_param
+    shares_requested = int_param(request.data, 'shares_requested', lo=0)
+    investment_amount = decimal_param(request.data, 'investment_amount', lo=Decimal('0'))
 
     if shares_requested is not None:
-        interest.shares_requested = int(shares_requested)
+        interest.shares_requested = shares_requested
 
     if investment_amount is not None:
-        from decimal import Decimal
-        interest.investment_amount = Decimal(str(investment_amount))
+        interest.investment_amount = investment_amount
 
     interest.save()
 

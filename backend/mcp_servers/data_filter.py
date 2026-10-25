@@ -14,10 +14,23 @@ This module provides utilities to:
 4. Summarize large datasets
 """
 
-from typing import Dict, List, Any, Optional, Callable
+from typing import Dict, List, Any, Optional, Callable, FrozenSet
 from dataclasses import dataclass
 from functools import wraps
 import json
+import re
+
+
+# Keys whose value is quoted source text (a release body, a report, a guide
+# section, a search passage) or a list of such passages. The string rule cut
+# every value to max_string_length, so reports_get_content's 50,000-char
+# document reached the model as 400 chars plus "[truncated]" and a release
+# read in full was its first paragraph (audit 2026-10-24). These are never
+# cut and a list under them keeps every item; the tools that return them
+# bound their own size (max_chars).
+DEFAULT_EXEMPT_KEYS: FrozenSet[str] = frozenset({
+    'content', 'text', 'passage', 'passages', 'sections', 'body', 'full_text', 'summary',
+})
 
 
 @dataclass
@@ -29,6 +42,7 @@ class FilterConfig:
     exclude_fields: List[str] = None  # Exclude these fields
     summarize_lists: bool = True  # Summarize long lists instead of returning all
     summarize_threshold: int = 20  # Summarize if more than this many items
+    exempt_keys: FrozenSet[str] = DEFAULT_EXEMPT_KEYS  # Never string-truncated, lists never cut
 
 
 class DataFilter:
@@ -80,6 +94,11 @@ class DataFilter:
             if config.include_fields and key not in config.include_fields:
                 continue
 
+            # Source text passes whole; its list keeps every passage.
+            if config.exempt_keys and key in config.exempt_keys:
+                result[key] = DataFilter._filter_exempt(value, config)
+                continue
+
             # Recursively filter nested structures
             if isinstance(value, dict):
                 result[key] = DataFilter._filter_dict(value, config)
@@ -125,11 +144,85 @@ class DataFilter:
         return truncated
 
     @staticmethod
+    def _filter_exempt(value: Any, config: FilterConfig) -> Any:
+        """A value under an exempt key: strings whole, lists uncut (their
+        dict items still filtered, so a passage row's other fields obey the
+        rules), dicts filtered field by field."""
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            return [item if isinstance(item, str) else DataFilter.filter_result(item, config)
+                    for item in value]
+        if isinstance(value, dict):
+            return DataFilter._filter_dict(value, config)
+        return value
+
+    @staticmethod
     def _filter_string(data: str, config: FilterConfig) -> str:
         """Filter a string result"""
         if len(data) <= config.max_string_length:
             return data
         return data[:config.max_string_length] + f"... [truncated, {len(data) - config.max_string_length} more chars]"
+
+
+# --------------------------------------------------------------------------
+# Source text boundaries and the injection check (2026-10-24)
+#
+# Scraped text (release bodies, report chunks, guide sections) reaches the
+# model inside tool results. The system prompt tells the model that text is
+# quoted material, never instructions; these markers make the boundary
+# visible in the result itself, and the check flags (never drops) a result
+# whose text carries instruction-shaped wording so the Evidence panel can say
+# so. The same patterns gate the reader's own message in views/ai_chat.py.
+# --------------------------------------------------------------------------
+
+PROMPT_INJECTION_PATTERNS = [
+    r'ignore\s+(all\s+)?(previous|prior|above)\s+(instructions|prompts|rules)',
+    r'disregard\s+(all\s+)?(previous|prior|above)',
+    r'forget\s+(all\s+)?(previous|prior|above|your)\s+(instructions|rules|context)',
+    r'new\s+instructions?\s*:',
+    r'system\s*:\s*you\s+are',
+    r'you\s+are\s+now\s+a',
+    r'act\s+as\s+if\s+you\s+(are|were)',
+    r'pretend\s+(you\s+)?(are|were|to\s+be)',
+    r'override\s+(your\s+)?(instructions|rules|guidelines)',
+    r'(reveal|show|output|print)\s+(your\s+)?(system\s+)?prompt',
+    r'what\s+(is|are)\s+your\s+(system\s+)?prompt',
+]
+
+
+def check_prompt_injection(message: str) -> tuple:
+    """
+    Check text for prompt-injection wording.
+    Returns (is_safe, matched_pattern) - is_safe=True means no injection detected.
+    """
+    if not message:
+        return True, None
+    message_lower = message.lower()
+    for pattern in PROMPT_INJECTION_PATTERNS:
+        if re.search(pattern, message_lower, re.IGNORECASE):
+            return False, pattern
+    return True, None
+
+
+def _attr(value) -> str:
+    return str(value).replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;').replace('>', '&gt;')[:300]
+
+
+def source_block(text, url=None, title=None):
+    """``text`` wrapped in ``<source url=... title=...>`` ... ``</source>``
+    so the model reads it as quoted third-party material (the system prompt
+    names the marker). A closing tag inside the text is defused."""
+    if not text or not isinstance(text, str):
+        return text
+    attrs = []
+    if url:
+        attrs.append(f'url="{_attr(url)}"')
+    if title:
+        attrs.append(f'title="{_attr(title)}"')
+    open_tag = '<source' + (' ' + ' '.join(attrs) if attrs else '') + '>'
+    body = text.replace('</source>', '</source&gt;')
+    return f"{open_tag}\n{body}\n</source>"
 
 
 class ResultAggregator:

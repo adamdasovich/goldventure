@@ -103,7 +103,9 @@ class ForumConsumer(AsyncWebsocketConsumer):
             return
 
         # Accept connection
-        await self.accept()
+        # 2026-10-24: echo the 'jwt' subprotocol the client offered with its token
+        # (core/middleware.py), or the browser closes the socket on open.
+        await self.accept(subprotocol='jwt' if 'jwt' in (self.scope.get('subprotocols') or []) else None)
 
         # Join discussion channel group
         await self.channel_layer.group_add(
@@ -675,7 +677,9 @@ class SessionConsumer(AsyncWebsocketConsumer):
             await self.close(code=4003)
             return
 
-        await self.accept()
+        # 2026-10-24: echo the 'jwt' subprotocol the client offered with its token
+        # (core/middleware.py), or the browser closes the socket on open.
+        await self.accept(subprotocol='jwt' if 'jwt' in (self.scope.get('subprotocols') or []) else None)
 
         # Join session group
         await self.channel_layer.group_add(
@@ -1316,7 +1320,9 @@ class SpeakerEventConsumer(AsyncWebsocketConsumer):
             self.channel_name
         )
 
-        await self.accept()
+        # 2026-10-24: echo the 'jwt' subprotocol the client offered with its token
+        # (core/middleware.py), or the browser closes the socket on open.
+        await self.accept(subprotocol='jwt' if 'jwt' in (self.scope.get('subprotocols') or []) else None)
 
         # Mark user as attending if registered
         await self.mark_attendance()
@@ -1680,7 +1686,9 @@ class InquiryConsumer(AsyncWebsocketConsumer):
         self.user_inbox_group = f'inbox_{self.user.id}'
 
         # Accept connection
-        await self.accept()
+        # 2026-10-24: echo the 'jwt' subprotocol the client offered with its token
+        # (core/middleware.py), or the browser closes the socket on open.
+        await self.accept(subprotocol='jwt' if 'jwt' in (self.scope.get('subprotocols') or []) else None)
 
         # Join user's inbox group
         await self.channel_layer.group_add(
@@ -2050,7 +2058,9 @@ class EditorChatConsumer(AsyncWebsocketConsumer):
         )
         self.user_group = f'ask_editor_user_{self.user.id}'
 
-        await self.accept()
+        # 2026-10-24: echo the 'jwt' subprotocol the client offered with its token
+        # (core/middleware.py), or the browser closes the socket on open.
+        await self.accept(subprotocol='jwt' if 'jwt' in (self.scope.get('subprotocols') or []) else None)
         await self.channel_layer.group_add(self.user_group, self.channel_name)
         if self.is_editor:
             await self.channel_layer.group_add(EDITOR_GROUP, self.channel_name)
