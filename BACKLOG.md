@@ -49,6 +49,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [ ] scraping -- `extract_url_slug` now keeps an `?id=` parameter in the slug (audit 2026-10-24) so sites that key releases by id stop collapsing to one row; check the Strapi / BrighterIR sites on a live crawl to confirm nothing dedupes differently <!-- 2026-10-25 -->
 - [ ] onboarding -- `news_scrape_trigger` reports progress without the job id, so the admin page cannot show which `ScrapingJob` a manual scrape created; return the id <!-- 2026-10-25 -->
 - [ ] infra -- `/etc/systemd/system/celery-beat.service` still has `EnvironmentFile=/etc/goldventure/ga4.env` (no `-`): a missing GA4 file would stop beat starting. `setup-celery-queues.sh` writes only the three worker units; add beat to it <!-- 2026-10-25 -->
+- [ ] frontend -- `X-Content-Type-Options: nosniff` is sent twice (nginx `always` + `next.config.ts` headers); drop the Next copy with the next frontend build, as HSTS / X-Frame-Options / Referrer-Policy were on 2026-10-25 <!-- 2026-10-25 -->
 
 ## Someday
 - [ ] Indexes: stamp price rows with Stockwatch's own last-trade date (the parser already reads it) so holidays, no-trade days and the continuity test are right at the source; re-tune the coverage test and stale alarm with it (docs/INDEX_REVIEW_3.md C29) <!-- 2026-10-12 -->
