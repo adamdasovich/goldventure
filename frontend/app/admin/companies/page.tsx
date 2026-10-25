@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
+import OnboardingChecklist from "@/components/admin/OnboardingChecklist";
 
 interface ScrapedCompany {
   name: string;
@@ -32,6 +33,11 @@ export default function CompanyOnboardingPage() {
     company_name?: string;
   } | null>(null);
   const [onboardingStatus, setOnboardingStatus] = useState<string>("");
+  // The checklist shown under the result: the company just onboarded, or
+  // any existing id typed into the box (a company onboarded before the
+  // backfill chain existed, or one whose ticker was just corrected).
+  const [checklistId, setChecklistId] = useState<number | null>(null);
+  const [existingId, setExistingId] = useState("");
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   // Cleanup polling on unmount
@@ -89,6 +95,7 @@ export default function CompanyOnboardingPage() {
             company_id: jobData.company_id || undefined,
             company_name: companyData?.name || "Company",
           });
+          if (jobData.company_id) setChecklistId(jobData.company_id);
           setOnboardingStatus(
             jobData.status === "partial"
               ? "Saved with some sections failed — check the job details."
@@ -196,6 +203,7 @@ export default function CompanyOnboardingPage() {
     setSaveResult(null);
     setOnboardingStatus("");
     setIsOnboarding(false);
+    setChecklistId(null);
   };
 
   return (
@@ -420,7 +428,9 @@ export default function CompanyOnboardingPage() {
               </h3>
               <p className="text-slate-300">
                 <strong>{saveResult.company_name}</strong> has been added to the
-                database. News scraping has been triggered automatically.
+                database. The news crawl, the team-page read and the backfill
+                of every other pipeline run on their own; the checklist below
+                shows each one landing.
               </p>
               <Link
                 href={`/companies/${saveResult.company_id}`}
@@ -444,6 +454,45 @@ export default function CompanyOnboardingPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Checklist: the onboarded company, or an existing id */}
+      <div className="bg-slate-800/50 border border-slate-700 rounded-lg p-4 flex flex-wrap items-end gap-3">
+        <div>
+          <label
+            htmlFor="existing-id"
+            className="block text-sm font-medium text-slate-300 mb-2"
+          >
+            Checklist / backfill for an existing company (id)
+          </label>
+          <input
+            id="existing-id"
+            type="number"
+            min={1}
+            value={existingId}
+            onChange={(e) => setExistingId(e.target.value)}
+            placeholder="e.g. 432"
+            className="px-4 py-2 bg-slate-900 border border-slate-600 rounded-lg text-slate-100 placeholder-slate-500 focus:outline-none focus:border-gold-500 w-40"
+          />
+        </div>
+        <button
+          onClick={() => {
+            const n = parseInt(existingId, 10);
+            if (Number.isFinite(n) && n > 0) setChecklistId(n);
+          }}
+          disabled={!existingId}
+          className="px-4 py-2 border border-slate-600 text-slate-300 hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-50"
+        >
+          Open checklist
+        </button>
+      </div>
+
+      {checklistId !== null && (
+        <OnboardingChecklist
+          key={checklistId}
+          companyId={checklistId}
+          accessToken={accessToken}
+        />
       )}
 
       {/* Onboarding Progress */}

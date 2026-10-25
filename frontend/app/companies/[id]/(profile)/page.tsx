@@ -23,12 +23,15 @@ export async function generateStaticParams() {
   return companyStaticParams();
 }
 
-// Anything outside generateStaticParams 404s at the router instead of being
-// rendered. notFound() alone could not do this: with dynamic params enabled
+// Ids outside generateStaticParams render on demand and are then cached like
+// the prerendered ones. This used to be `false`: with dynamic params enabled
 // Next serves an ISR shell for an unknown id and answers HTTP 200, so
-// /companies/<anything> read as a soft 404 over an unbounded URL space, and a
-// deleted company left a live-looking page behind.
-export const dynamicParams = false;
+// /companies/<anything> read as a soft 404 over an unbounded URL space. But
+// `false` also 404'd every company onboarded after the last build until the
+// next deploy (NevGold, 2026-10-24). The soft-404 guard now lives in
+// proxy.ts, which asks the API before the route runs and answers a real 404
+// for an id that does not exist; only an existing company reaches this page.
+export const dynamicParams = true;
 
 export const revalidate = 3600;
 
@@ -47,27 +50,45 @@ export default async function CompanyDetailPage({ params }: Props) {
   // recoverable; a 404 on a listed company is not, until someone notices.
   // Only an API 404 means the company is gone.
   const opts = { next: { revalidate: 3600 } };
-  const [companyRes, projectsRes, newsRes, resourcesRes, insiderRes] = await Promise.all([
-    fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/`, opts),
-    fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/projects/`, opts),
-    fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/news-releases/`, opts),
-    fetchWithRetry(`${API_BASE_URL}/resources/?company=${numericId}&page_size=200`, opts),
-    // Anonymous, so the tier gate leaves the 30-day counts: enough for a key
-    // fact. Optional, so no retry: a failure must not hold the page for the
-    // retry pause the other four are allowed.
-    fetch(`${API_BASE_URL}/companies/${numericId}/insider-activity/?summary=1`, opts).catch(() => null),
-  ]);
+  const [companyRes, projectsRes, newsRes, resourcesRes, insiderRes] =
+    await Promise.all([
+      fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/`, opts),
+      fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/projects/`, opts),
+      fetchWithRetry(
+        `${API_BASE_URL}/companies/${numericId}/news-releases/`,
+        opts,
+      ),
+      fetchWithRetry(
+        `${API_BASE_URL}/resources/?company=${numericId}&page_size=200`,
+        opts,
+      ),
+      // Anonymous, so the tier gate leaves the 30-day counts: enough for a key
+      // fact. Optional, so no retry: a failure must not hold the page for the
+      // retry pause the other four are allowed.
+      fetch(
+        `${API_BASE_URL}/companies/${numericId}/insider-activity/?summary=1`,
+        opts,
+      ).catch(() => null),
+    ]);
 
   if (!companyRes) {
-    throw new Error(`company ${numericId}: API unreachable after retry; not rendering a 404 for a real company`);
+    throw new Error(
+      `company ${numericId}: API unreachable after retry; not rendering a 404 for a real company`,
+    );
   }
   if (companyRes.status === 404) notFound();
   if (!companyRes.ok) {
-    throw new Error(`company ${numericId}: API returned ${companyRes.status}; not rendering a 404 for a real company`);
+    throw new Error(
+      `company ${numericId}: API returned ${companyRes.status}; not rendering a 404 for a real company`,
+    );
   }
 
   const company = await companyRes.json();
-  let insiderSummary: { buys: number; sells: number; latest: string | null } | null = null;
+  let insiderSummary: {
+    buys: number;
+    sells: number;
+    latest: string | null;
+  } | null = null;
   try {
     if (insiderRes?.ok) {
       const ins = await insiderRes.json();

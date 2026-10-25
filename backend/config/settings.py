@@ -621,6 +621,9 @@ CELERY_TASK_ROUTES = {
     'core.tasks.scrape_and_save_company_task':          {'queue': 'interactive'},
     'core.tasks.scrape_company_website_task':           {'queue': 'interactive'},
     'core.tasks.scrape_company_news_task':              {'queue': 'interactive'},
+    # Per-company backfill after onboarding (core/tasks_onboarding.py): a few
+    # HTTP calls and queries inline, the crawls dispatched to their own queues.
+    'core.tasks_onboarding.backfill_company_task':      {'queue': 'interactive'},
 }
 
 # Celery Beat Schedule - Periodic Tasks

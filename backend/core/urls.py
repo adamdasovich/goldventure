@@ -251,6 +251,7 @@ urlpatterns = [
     path('admin/companies/scrape-save/', views.scrape_company_save, name='scrape_company_save'),
     path('admin/companies/scraping-jobs/', views.list_scraping_jobs, name='list_scraping_jobs'),
     path('admin/companies/scraping-jobs/<int:job_id>/', views.get_scraping_job, name='get_scraping_job'),
+    path('admin/companies/<int:company_id>/backfill/', views.company_backfill, name='company_backfill'),
     path('admin/companies/failed-discoveries/', views.list_failed_discoveries, name='list_failed_discoveries'),
     path('admin/companies/failed-discoveries/<int:discovery_id>/retry/', views.retry_failed_discovery, name='retry_failed_discovery'),
 

@@ -1895,6 +1895,17 @@ def scrape_company_website_task(self, job_id: int, sections: list = None):
             }
 
 
+def _queue_company_backfill(company_id: int) -> None:
+    """Chain the per-company backfill behind onboarding; a queueing failure
+    is logged, never raised, so the onboarding job still reports success."""
+    try:
+        from core.tasks_onboarding import backfill_company_task
+        backfill_company_task.apply_async(args=[company_id], countdown=120)
+        logger.info(f"[ONBOARDING] Backfill queued for company {company_id}")
+    except Exception as exc:
+        logger.error(f"[ONBOARDING] Could not queue the backfill for company {company_id}: {exc}")
+
+
 @shared_task(bind=True, max_retries=3, retry_backoff=True, retry_backoff_max=300, retry_jitter=True, time_limit=1200, soft_time_limit=1140, acks_late=True, on_failure=log_task_failure)
 def scrape_and_save_company_task(self, job_id: int, update_existing: bool = False, user_id: int = None):
     """
@@ -1994,6 +2005,12 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
             except Exception as e:
                 logger.warning(f"[ASYNC SCRAPE+SAVE] Verification failed for company {company.id}: {e}")
                 verification = {'status': 'error', 'message': str(e)}
+
+            # Everything else the platform can fill in (share count, prices,
+            # insiders, older flags, filings hunt, links, summaries...). It
+            # waits for the news crawl above before the steps that read
+            # releases; see core/tasks_onboarding.py.
+            _queue_company_backfill(company.id)
 
             logger.info(f"[ASYNC SCRAPE+SAVE] Job {job_id} completed successfully")
             logger.info(f"  - Company: {company.name} (ID: {company.id})")
@@ -2103,6 +2120,7 @@ def scrape_and_save_company_task(self, job_id: int, update_existing: bool = Fals
                     # Also trigger news scraping
                     scrape_company_news_task.delay(fallback_company.id)
                     logger.info(f"[FALLBACK] News scraping triggered for company {fallback_company.id}")
+                    _queue_company_backfill(fallback_company.id)
             else:
                 # Record failed discovery only if we couldn't create a fallback
                 FailedCompanyDiscovery.objects.update_or_create(
@@ -4708,3 +4726,5 @@ from . import tasks_financing_hygiene  # noqa: E402,F401
 from . import tasks_socrates  # noqa: E402,F401
 # Share counts from the exchange, weekly (core/tasks_share_counts.py).
 from . import tasks_share_counts  # noqa: E402,F401
+# Per-company backfill after onboarding (core/tasks_onboarding.py).
+from . import tasks_onboarding  # noqa: E402,F401

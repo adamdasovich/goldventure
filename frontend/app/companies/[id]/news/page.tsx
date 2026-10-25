@@ -93,12 +93,13 @@ type Props = { params: Promise<{ id: string }> };
 
 export const revalidate = 3600;
 
-// Same list as the profile page (lib/companyStaticParams.ts); with
-// dynamicParams off, anything outside it 404s at the router.
+// Same list as the profile page (lib/companyStaticParams.ts). A company
+// onboarded after the build renders on demand; proxy.ts answers 404 for an
+// id the API does not know before the route runs (see the profile page).
 export async function generateStaticParams() {
   return companyStaticParams();
 }
-export const dynamicParams = false;
+export const dynamicParams = true;
 
 /** null only when the API says 404; a dropped connection or 5xx throws, so
  *  a real company's archive is never built as a 404 (see the profile page). */

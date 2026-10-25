@@ -153,6 +153,7 @@ from .onboarding import (  # noqa: F401
     get_scraping_job,
     retry_failed_discovery,
 )
+from .company_backfill import company_backfill  # noqa: F401
 from .glossary import (  # noqa: F401
     GlossaryTermViewSet,
     GlossaryTermSubmissionViewSet,

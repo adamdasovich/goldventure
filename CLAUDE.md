@@ -749,6 +749,27 @@ Single button click: scrape website → save to DB → scrape news → Claude-po
 
 **Verification** (`claude_validator.py`): Checks description, projects, ticker, news. Auto-fixes missing data. Scores: `complete` (90-100), `incomplete` (50-89), `needs_review` (<50).
 
+**Backfill** (`core/tasks_onboarding.py`, since 2026-10-24): two minutes
+after the save, `backfill_company_task` runs every other per-company
+pipeline, waiting for the news crawl first: share count (TMX), Yahoo price
+history + today's quote (market cap), insider fetch, financing flags over 12
+months (Jev, auto-fill follows), report flags over 48 months + the hunt for
+them, the financial-filings hunt, release-to-project links, project
+countries (gazetteer only), duplicate releases, Haiku summaries (Batches
+API, applied by the daily task), CEO/CFO from the team page, the profile
+vector. The report of the last run is cached a week.
+`/admin/companies` shows it as a checklist after onboarding (and for any
+existing id), with a ticker/exchange box and "Run backfill" for a company
+the scraper found no symbol for; `admin/companies/<id>/backfill/` (GET
+status, POST run); `manage.py backfill_company --company ID [--steps a,b]`.
+
+**New company 404s:** the company routes render ids outside the build's
+`generateStaticParams` on demand (`dynamicParams = true` since 2026-10-24;
+`false` 404'd every company onboarded after the last frontend build).
+`frontend/proxy.ts` asks the API before the route runs and answers a real
+404 for an unknown id (rewrite to `/_company-not-found`), which is what keeps
+`/companies/<anything>` from being a soft 404.
+
 ---
 
 ## Celery Beat Schedule
