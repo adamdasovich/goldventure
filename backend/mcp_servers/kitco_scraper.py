@@ -75,6 +75,11 @@ def _sane_change(amount: Decimal, percent: Decimal, bid: Optional[Decimal], labe
     if abs(percent) > MAX_DAY_PERCENT or (bid and abs(amount) >= bid):
         logger.warning(f"{label}: implausible change {amount} ({percent}%) at bid {bid}; storing 0")
         return Decimal('0'), Decimal('0')
+    if amount == 0 and percent != 0:
+        # A change of 0.000 cannot move the price by a hundredth of a
+        # percent; the percent cell was read from something else.
+        logger.warning(f"{label}: percent {percent}% with no dollar change at bid {bid}; storing 0")
+        return Decimal('0'), Decimal('0')
     if amount and bid:
         previous = bid - amount
         if previous > 0:
@@ -126,28 +131,6 @@ class KitcoScraper:
         except Exception as e:
             logger.warning(f"Failed to parse price '{price_str}': {e}")
             return None
-
-    def _parse_change(self, change_str: str) -> tuple[Optional[Decimal], Optional[Decimal]]:
-        """
-        Parse change string like '+35.90 (+0.83%)' into amount and percentage
-        Returns (change_amount, change_percent)
-        """
-        if not change_str:
-            return None, None
-
-        try:
-            # Extract amount (with sign)
-            amount_match = re.search(r'([+-]?\d+\.?\d*)', change_str)
-            amount = Decimal(amount_match.group(1)) if amount_match else Decimal('0')
-
-            # Extract percentage
-            percent_match = re.search(r'\(([+-]?\d+\.?\d*)%\)', change_str)
-            percent = Decimal(percent_match.group(1)) if percent_match else Decimal('0')
-
-            return amount, percent
-        except Exception as e:
-            logger.warning(f"Failed to parse change '{change_str}': {e}")
-            return Decimal('0'), Decimal('0')
 
     def scrape_all_prices(self) -> List[Dict]:
         """
@@ -243,10 +226,15 @@ class KitcoScraper:
                         amount = _dec(change_m.group())
                         tail = tail[change_m.end():]
                     pct_m = re.match(SIGNED_PRICE_RE, tail)
-                    if pct_m:
+                    if pct_m and not tail[pct_m.end():].strip():
                         percent = _dec(pct_m.group())
                     elif tail.strip():
-                        logger.warning(f"{metal_name}: unrecognised change cells {tail!r}")
+                        # Either nothing matched, or something is left after
+                        # the percent: a two-decimal change cell reads as the
+                        # percent and leaves the real percent behind.
+                        logger.warning(f"{metal_name}: unrecognised change cells {tail!r}; storing 0")
+                        amount = Decimal('0')
+                        percent = Decimal('0')
 
                     # The changeDown class is the only sign on a pre-2026-10-30
                     # row. Substring-match the rendered HTML: the class appears
@@ -322,11 +310,16 @@ class KitcoScraper:
         """
         Scrape prices with fallback to alternative method if main scraping fails
         """
-        prices = self.scrape_all_prices()
+        prices = self.scrape_all_prices() or []
 
-        if not prices or len(prices) < 4:
-            logger.warning("Main scrape incomplete, trying alternative method")
-            prices = self._scrape_alternative()
+        if len(prices) < 4:
+            # One metal's row changing shape must not take the other three
+            # with it: the alternative replaces the list only when it did
+            # better (today it returns nothing at all).
+            logger.warning(f"Main scrape incomplete ({len(prices)}/4), trying alternative method")
+            alternative = self._scrape_alternative() or []
+            if len(alternative) > len(prices):
+                prices = alternative
 
         return prices
 

@@ -10,6 +10,7 @@ No network, no database.
 
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 from django.test import SimpleTestCase
@@ -119,6 +120,16 @@ class GridRowTests(SimpleTestCase):
         self.assertEqual(d['change_amount'], Decimal('0'))
         self.assertEqual(d['change_percent'], Decimal('0'))
 
+    def test_two_decimal_change_on_a_small_move_is_zeroed(self):
+        # Silver: the dollar move (-3.04) is inside MAX_DAY_PERCENT, so only
+        # the leftover "-5.84" after the misread percent gives it away.
+        html = _desktop_only(_rows()).replace('>-3.040<', '>-3.04<')
+        with self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):
+            d = _extract(html, 'silver', 'XAG')
+        self.assertEqual(d['bid_price'], Decimal('49.00'))
+        self.assertEqual(d['change_amount'], Decimal('0'))
+        self.assertEqual(d['change_percent'], Decimal('0'))
+
     def test_inconsistent_change_and_percent_are_zeroed(self):
         html = _desktop_only(_rows()).replace('>-3.63%<', '>-13.63%<')
         with self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):
@@ -155,6 +166,24 @@ class MobileRowTests(SimpleTestCase):
         self.assertEqual(d['change_amount'], Decimal('0'))
 
 
+class FallbackTests(SimpleTestCase):
+    def test_partial_scrape_survives_an_empty_alternative(self):
+        three = [{'metal': 'XAU'}, {'metal': 'XPT'}, {'metal': 'XPD'}]
+        scraper = KitcoScraper()
+        with patch.object(scraper, 'scrape_all_prices', return_value=three), \
+                patch.object(scraper, '_scrape_alternative', return_value=[]), \
+                self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):
+            self.assertEqual(scraper.scrape_with_fallback(), three)
+
+    def test_alternative_replaces_a_worse_main_scrape(self):
+        four = [{'metal': m} for m in ('XAU', 'XAG', 'XPT', 'XPD')]
+        scraper = KitcoScraper()
+        with patch.object(scraper, 'scrape_all_prices', return_value=None), \
+                patch.object(scraper, '_scrape_alternative', return_value=four), \
+                self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):
+            self.assertEqual(scraper.scrape_with_fallback(), four)
+
+
 class HelperTests(SimpleTestCase):
     def test_dec_accepts_every_sign_and_commas(self):
         self.assertEqual(kitco_scraper._dec('1,234.500'), Decimal('1234.500'))
@@ -177,6 +206,17 @@ class HelperTests(SimpleTestCase):
             self.assertEqual(
                 kitco_scraper._sane_change(Decimal(amount), Decimal(percent), Decimal(bid), 'x'),
                 (Decimal(amount), Decimal(percent)))
+
+    def test_sane_change_rejects_a_percent_with_no_dollar_change(self):
+        with self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):
+            self.assertEqual(
+                kitco_scraper._sane_change(Decimal('0'), Decimal('-3.04'), Decimal('49.00'), 'x'),
+                (Decimal('0'), Decimal('0')))
+
+    def test_sane_change_keeps_a_tiny_move_that_rounds_to_zero_percent(self):
+        self.assertEqual(
+            kitco_scraper._sane_change(Decimal('0.100'), Decimal('0'), Decimal('3874.40'), 'x'),
+            (Decimal('0.100'), Decimal('0')))
 
     def test_sane_change_rejects_a_dollar_move_in_the_percent_column(self):
         with self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):

@@ -45,6 +45,7 @@ from .data_filter import source_block
 logger = logging.getLogger(__name__)
 
 ON_DEMAND_FETCHES = 2          # releases without text fetched inside one news_search
+MAX_ID_LIST = 10000            # ids shipped in an IN list before the regex goes back into the OR
 ON_DEMAND_BUDGET_S = 9.0       # wall clock for all of them together
 SNIPPET_WIDTH = 220
 
@@ -564,8 +565,12 @@ class SocratesToolsServer(BaseMCPServer):
             # columns (~0.1 s) and the OR is a BitmapOr over two indexes.
             # search_vector is the stored tsvector (migration 0121), so even
             # a sequential scan for a common term reads vectors, not text.
-            word_ids = list(qs.filter(word).values_list('id', flat=True))
-            qs = qs.filter(Q(search_vector=tsq) | Q(id__in=word_ids))
+            # Past MAX_ID_LIST matches the list is not worth shipping (and
+            # Postgres binds at most 65,535 parameters): the regex goes back
+            # into the OR and the scan reads stored vectors, not bodies.
+            word_ids = list(qs.filter(word).values_list('id', flat=True)[:MAX_ID_LIST + 1])
+            word_q = Q(id__in=word_ids) if len(word_ids) <= MAX_ID_LIST else word
+            qs = qs.filter(Q(search_vector=tsq) | word_q)
         total = qs.count()
         rows = list(qs.order_by('-release_date', '-id')[:limit])
 

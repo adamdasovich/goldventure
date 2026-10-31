@@ -50,6 +50,9 @@ def name_tokens(name: str) -> List[str]:
     return tokens
 
 
+MAX_ID_LIST = 10000  # ids shipped in an IN list before the regex goes back into the OR
+
+
 def name_q(field: str, tokens: List[str]) -> Q:
     """Every token as a whole word in ``field``, in any order.
 
@@ -210,10 +213,15 @@ class PeopleToolsServer(BaseMCPServer):
         for tok in tokens:
             part = SearchQuery(tok, config="english")
             tsq = part if tsq is None else (tsq & part)
-        title_ids = list(NewsRelease.objects.filter(name_q("title", tokens)).values_list("id", flat=True))
+        # Past MAX_ID_LIST title matches (Postgres binds at most 65,535
+        # parameters) the regex goes back into the OR; the stored vector
+        # keeps that scan a read of vectors, not bodies.
+        title_ids = list(NewsRelease.objects.filter(name_q("title", tokens))
+                         .values_list("id", flat=True)[:MAX_ID_LIST + 1])
+        title_q = Q(id__in=title_ids) if len(title_ids) <= MAX_ID_LIST else name_q("title", tokens)
         qs = (NewsRelease.objects
-              .filter(Q(search_vector=tsq) | Q(id__in=title_ids))
-              .filter(name_q("title", tokens) | name_q("full_text", tokens))
+              .filter(Q(search_vector=tsq) | title_q)
+              .filter(title_q | name_q("full_text", tokens))
               .select_related("company", "financing_flag", "financing_flag__created_financing"))
         total = qs.count()
         out = []
