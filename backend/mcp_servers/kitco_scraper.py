@@ -7,12 +7,85 @@ Supports Gold, Silver, Platinum, and Palladium
 import re
 import requests
 from bs4 import BeautifulSoup
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 import logging
 
 logger = logging.getLogger(__name__)
+
+# One Kitco grid row, with its cells concatenated by get_text(), has the
+# positional shape
+#     {Bid}{Ask}{Change}{Pct}%{Low}{High}
+# with no separators. Bid / Ask / Low / High / Pct carry two decimals,
+# Change three (and is absent for rhodium). Direction was once only a CSS
+# class on the change cells (changeUp / changeDown / changeNeutral); since
+# 2026-10-30 a down day's Change and Pct also carry their sign in the text.
+# A sign may be ASCII, the typographic minus (U+2212) or an en dash.
+SIGN_RE = r'[+\-−–]?'
+PRICE_RE = r'\d{1,3}(?:,\d{3})*\.\d{2}'
+CHANGE_RE = r'\d{1,3}(?:,\d{3})*\.\d{3}'
+SIGNED_PRICE_RE = SIGN_RE + PRICE_RE
+SIGNED_CHANGE_RE = SIGN_RE + CHANGE_RE
+# Mobile row text: "Gold3,874.40-146.100 (-3.63%)" (2026) or the older
+# "Gold4364.5033.10(0.76%)"; the bid is the first two-decimal number.
+MOBILE_ROW_RE = re.compile(
+    r'(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s*'
+    r'(' + SIGN_RE + r'\d[\d,]*\.\d+)?\s*'
+    r'\(\s*(' + SIGN_RE + r'\d[\d,]*\.\d+)\s*%\s*\)'
+)
+MOBILE_BID_RE = re.compile(r'\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}')
+
+# A spot metal does not move this much in a day. A larger value is a parse
+# error (on 2026-10-30 the dollar change landed in the percent column and
+# the homepage showed gold down 143%) and is zeroed and logged, not stored.
+MAX_DAY_PERCENT = Decimal('30')
+# Change and percent must agree: change / (bid - change) is the percent
+# Kitco prints, to rounding. A wider gap means a field was misread.
+PERCENT_TOLERANCE = Decimal('0.5')
+
+_NUMBER_TRANSLATION = str.maketrans({'−': '-', '–': '-', '+': '', ',': ''})
+
+
+def _dec(s: str) -> Decimal:
+    """Decimal from Kitco's text: thousands commas, any sign character."""
+    return Decimal(s.translate(_NUMBER_TRANSLATION))
+
+
+def _apply_direction(amount: Decimal, percent: Decimal, is_down: bool) -> Tuple[Decimal, Decimal]:
+    """
+    Flip unsigned magnitudes negative on a 'down' row. A value that already
+    carries its sign in the text is left alone, so it is never negated twice.
+    """
+    if is_down:
+        if amount > 0:
+            amount = -amount
+        if percent > 0:
+            percent = -percent
+    return amount, percent
+
+
+def _sane_change(amount: Decimal, percent: Decimal, bid: Optional[Decimal], label: str) -> Tuple[Decimal, Decimal]:
+    """
+    Return (amount, percent) if they describe a plausible day's move for a
+    spot price at `bid`, else (0, 0) with a warning. Zero is what the row
+    stores when Kitco prints no change, and it is the reading every
+    consumer already handles; a misread field is not.
+    """
+    if abs(percent) > MAX_DAY_PERCENT or (bid and abs(amount) >= bid):
+        logger.warning(f"{label}: implausible change {amount} ({percent}%) at bid {bid}; storing 0")
+        return Decimal('0'), Decimal('0')
+    if amount and bid:
+        previous = bid - amount
+        if previous > 0:
+            implied = amount / previous * 100
+            if abs(implied - percent) > PERCENT_TOLERANCE:
+                logger.warning(
+                    f"{label}: change {amount} at bid {bid} implies {implied:.2f}%, "
+                    f"page says {percent}%; storing 0"
+                )
+                return Decimal('0'), Decimal('0')
+    return amount, percent
 
 
 class KitcoScraper:
@@ -150,20 +223,11 @@ class KitcoScraper:
                 else:
                     price_text = text
 
-                # The concatenated row has the deterministic shape:
-                #   {Bid}{Ask}{Change}{Pct}%{Low}{High}
-                # (Change is omitted for some metals, e.g. Rhodium.) Bid/Ask/
-                # Low/High carry 2 decimals, Change carries 3, Pct is 2 decimals
-                # + '%'. There are NO separators between fields, so anchor on the
-                # single '%' that terminates the percent change and read fields by
-                # position. The old flat-number-list approach failed on silver
-                # (no thousands comma -> nothing matched -> Method 3 grabbed
-                # gold's price) and leaked the ask's trailing digits into change.
-                PRICE_RE = r'\d{1,3}(?:,\d{3})*\.\d{2}'
-
-                def _dec(s):
-                    return Decimal(s.replace(',', ''))
-
+                # Positional read (shapes and regexes at module level): bid
+                # and ask are the first two prices before the single '%',
+                # then the three-decimal change (optional) and the percent,
+                # both matched at the start of what remains so a misread
+                # cannot land the dollar change in the percent column.
                 left, _, right = price_text.partition('%')
 
                 left_prices = list(re.finditer(PRICE_RE, left))
@@ -171,35 +235,26 @@ class KitcoScraper:
                     price_data['bid_price'] = _dec(left_prices[0].group())
                     price_data['ask_price'] = _dec(left_prices[1].group())
 
-                    # Everything after the ask, up to '%', is Change (3-decimal,
-                    # optional) followed by Pct (2-decimal).
                     tail = left[left_prices[1].end():]
-                    # Since 2026-10-30 Kitco writes the sign into the cell text
-                    # on a down day ("-146.100-3.63%"). The unsigned change
-                    # regex then missed the amount, and the percent regex read
-                    # "146.10" out of the amount: the homepage showed gold
-                    # down 143% in a day. Accept an optional sign on both.
-                    change_m = re.match(r'[+-]?\d{1,3}(?:,\d{3})*\.\d{3}', tail)
+                    amount = Decimal('0')
+                    percent = Decimal('0')
+                    change_m = re.match(SIGNED_CHANGE_RE, tail)
                     if change_m:
-                        price_data['change_amount'] = _dec(change_m.group())
+                        amount = _dec(change_m.group())
                         tail = tail[change_m.end():]
-                    pct_m = re.search(r'[+-]?' + PRICE_RE, tail)
+                    pct_m = re.match(SIGNED_PRICE_RE, tail)
                     if pct_m:
-                        price_data['change_percent'] = _dec(pct_m.group())
+                        percent = _dec(pct_m.group())
+                    elif tail.strip():
+                        logger.warning(f"{metal_name}: unrecognised change cells {tail!r}")
 
-                    # Kitco used to encode direction only as a CSS class on the
-                    # change cells (BidAskGrid_changeUp / changeDown /
-                    # changeNeutral, hashed suffix), with the text an unsigned
-                    # magnitude. Flip an unsigned value negative on a 'down'
-                    # row; a value that already carries its sign is left
-                    # alone so it is not negated twice. Substring-match the
-                    # rendered HTML — the changeUp/Down/Neutral class only
-                    # appears on this metal's change cells, and it sidesteps
-                    # BS4's version-dependent class_ filter behaviour.
-                    if 'changeDown' in str(div):
-                        for key in ('change_amount', 'change_percent'):
-                            if price_data[key] > 0:
-                                price_data[key] = -price_data[key]
+                    # The changeDown class is the only sign on a pre-2026-10-30
+                    # row. Substring-match the rendered HTML: the class appears
+                    # only on this metal's change cells, and it sidesteps BS4's
+                    # version-dependent class_ filter behaviour.
+                    amount, percent = _apply_direction(amount, percent, 'changeDown' in str(div))
+                    price_data['change_amount'], price_data['change_percent'] = _sane_change(
+                        amount, percent, price_data['bid_price'], metal_name)
 
                     # Low / High are the first two prices after '%'.
                     right_prices = re.findall(PRICE_RE, right)
@@ -209,30 +264,39 @@ class KitcoScraper:
 
                 break
 
-        # Method 2: Fallback to BidAskGridMobile (mobile version)
+        # Method 2: Fallback to the mobile grid (BidAskGridMobile_rowGrid
+        # today, BidAskGridMobile_gridder on older builds). Its row text is
+        # "Gold3,874.40-146.100 (-3.63%)" and carries no ask, low or high.
         if not price_data['bid_price']:
-            mobile_divs = soup.find_all('div', class_=lambda c: c and 'BidAskGridMobile_gridder' in str(c))
+            mobile_divs = soup.find_all(
+                'div',
+                class_=lambda c: c and ('BidAskGridMobile_rowGrid' in str(c)
+                                        or 'BidAskGridMobile_gridder' in str(c)),
+            )
 
             for div in mobile_divs:
                 text = div.get_text()
-                if text.lower().startswith(metal_name.lower()):
-                    # Mobile format is simpler: "Gold4364.5033.10(0.76%)"
-                    # Find the main price (first number with 4+ digits or 2+ digits with decimal)
-                    price_match = re.search(r'[a-zA-Z](\d{2,6}\.?\d*)', text)
-                    if price_match:
-                        try:
-                            price_data['bid_price'] = Decimal(price_match.group(1))
-                            price_data['ask_price'] = price_data['bid_price'] * Decimal('1.0005')
-
-                            # Extract change from parentheses
-                            change_match = re.search(r'([\d.]+)\(([\d.]+)%\)', text)
-                            if change_match:
-                                price_data['change_amount'] = Decimal(change_match.group(1))
-                                price_data['change_percent'] = Decimal(change_match.group(2))
-                        except (ValueError, TypeError, decimal.InvalidOperation):
-                            pass
-
-                    break
+                if not text.lower().startswith(metal_name.lower()):
+                    continue
+                rest = text[len(metal_name):]
+                try:
+                    row_m = MOBILE_ROW_RE.search(rest)
+                    if row_m:
+                        price_data['bid_price'] = _dec(row_m.group(1))
+                        amount = _dec(row_m.group(2)) if row_m.group(2) else Decimal('0')
+                        percent = _dec(row_m.group(3))
+                        amount, percent = _apply_direction(amount, percent, 'changeDown' in str(div))
+                        price_data['change_amount'], price_data['change_percent'] = _sane_change(
+                            amount, percent, price_data['bid_price'], metal_name)
+                    else:
+                        bid_m = MOBILE_BID_RE.search(rest)
+                        if bid_m:
+                            price_data['bid_price'] = _dec(bid_m.group())
+                    if price_data['bid_price']:
+                        price_data['ask_price'] = price_data['bid_price'] * Decimal('1.0005')
+                except (ValueError, TypeError, InvalidOperation) as e:
+                    logger.warning(f"{metal_name}: mobile row {rest!r} did not parse: {e}")
+                break
 
         # Method 3: Search all text for price patterns near metal names
         if not price_data['bid_price']:
