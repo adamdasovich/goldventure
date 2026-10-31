@@ -29,6 +29,7 @@ cd /var/www/goldventure && git pull
 cp nginx/juniorminingintelligence.conf /etc/nginx/sites-available/juniorminingintelligence
 cp nginx/goldventure-redirect.conf     /etc/nginx/sites-available/goldventure-redirect
 cp nginx/snippets/bot-mitigation.conf  /etc/nginx/snippets/bot-mitigation.conf
+cp nginx/nginx.conf                    /etc/nginx/nginx.conf   # global: TLS 1.2/1.3 only since 2026-10-31
 nginx -t && systemctl reload nginx
 ```
 
