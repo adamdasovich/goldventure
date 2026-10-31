@@ -65,6 +65,10 @@ cd /var/www/goldventure && git pull
 # 3. Apply migrations BEFORE any worker sees the new code. A recycled
 #    gunicorn worker imports the pulled tree on its own; if the code expects
 #    a table that does not exist yet, every request touching it 500s.
+#    EXCEPTION: a migration that adds or redefines a GENERATED column
+#    (NewsRelease.search_vector, 0125) runs AFTER steps 4-5. Old code
+#    names the column in its INSERTs, which a generated column rejects;
+#    new code never names it and works on the old schema.
 cd backend && venv/bin/python manage.py migrate --no-input && cd ..
 
 # 4. Restart services (if backend changes) — THREE workers, not one

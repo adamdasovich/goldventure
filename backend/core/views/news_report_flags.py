@@ -83,7 +83,7 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
             'news_release__company',
             'reviewed_by',
             'processing_job',
-        )
+        ).defer('news_release__search_vector')
 
         # status filter only applies to list; detail actions must reach any row
         if self.action == 'list':

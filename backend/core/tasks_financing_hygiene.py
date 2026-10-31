@@ -46,7 +46,7 @@ def reopen_recordless_confirmed_flags(apply: bool = True) -> List[int]:
     qs = (NewsReleaseFlag.objects
           .filter(status='reviewed_financing', created_financing__isnull=True)
           .filter(amendments__isnull=True, closed_financings__isnull=True)
-          .select_related('news_release'))
+          .select_related('news_release').defer('news_release__search_vector'))
     ids = list(qs.values_list('id', flat=True))
     if apply and ids:
         for flag in qs:

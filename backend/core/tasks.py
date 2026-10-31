@@ -4275,7 +4275,8 @@ def hunt_technical_reports_task(self, flag_ids=None, max_companies=None, dry_run
         for held in (NewsReportFlag.objects
                      .filter(status='pending', hunt_status__in=report_queue.HELD_STATUSES)
                      .exclude(id__in=tonight)
-                     .select_related('news_release__company').order_by('last_hunt_at', 'id')):
+                     .select_related('news_release__company').defer('news_release__search_vector')
+                     .order_by('last_hunt_at', 'id')):
             try:
                 digest.append(report_hunt_digest.held_entry(held, today))
             except Exception as e:  # noqa: BLE001 - the digest is a report only

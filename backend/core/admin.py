@@ -1310,6 +1310,11 @@ class NewsReportFlagAdmin(admin.ModelAdmin):
     readonly_fields = ["flagged_at", "reviewed_at"]
     list_select_related = ["news_release__company", "reviewed_by", "processing_job"]
 
+    def get_queryset(self, request):
+        # select_related copies every news_release column; the 13 kB
+        # tsvector is not wanted on a changelist row.
+        return super().get_queryset(request).defer("news_release__search_vector")
+
     def _company(self, obj):
         return obj.news_release.company.name
     _company.short_description = "Company"

@@ -245,7 +245,7 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
             'news_release__company',
             'reviewed_by',
             'created_financing'
-        )
+        ).defer('news_release__search_vector')
 
         # The status filter only applies to the list view. Detail actions
         # (mark-reviewed, dismiss, close-financing) must be able to look up a
