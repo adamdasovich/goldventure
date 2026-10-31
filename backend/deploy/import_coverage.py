@@ -13,7 +13,14 @@ import importlib.util
 import collections
 
 ROOT = '/var/www/goldventure/backend'
-SKIP_DIRS = {'venv', 'venv-new', 'venv-old', '__pycache__', 'node_modules', '.git', 'chroma_db', 'media', 'staticfiles'}
+SKIP_DIRS = {'__pycache__', 'node_modules', '.git', 'chroma_db', 'media', 'staticfiles'}
+
+
+def skip_dir(name):
+    # Every venv: `venv`, `venv-new`, `venv-prev` and the dated `venv-<stamp>`
+    # directories the symlinks point at since 2026-10-23. Walking one lists
+    # every optional import of every installed package as 'unresolved'.
+    return name in SKIP_DIRS or name.startswith('venv')
 # Modules that only ever run on the GPU droplet, in the venv cloud-init builds
 # from deploy/requirements-gpu.txt: their imports (docling) are not the main
 # venv's business. 2026-10-31, when docling left requirements.txt.
@@ -23,12 +30,12 @@ for entry in os.listdir(ROOT):
     p = os.path.join(ROOT, entry)
     if entry.endswith('.py'):
         LOCAL_TOP.add(entry[:-3])
-    elif os.path.isdir(p) and entry not in SKIP_DIRS:
+    elif os.path.isdir(p) and not skip_dir(entry):
         LOCAL_TOP.add(entry)
 
 imports = collections.defaultdict(set)
 for dirpath, dirnames, filenames in os.walk(ROOT):
-    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    dirnames[:] = [d for d in dirnames if not skip_dir(d)]
     for fn in filenames:
         if not fn.endswith('.py'):
             continue
