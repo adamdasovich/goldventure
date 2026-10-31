@@ -33,7 +33,7 @@
     delaycompress
     copytruncate
     su root root
-    create 0644 root root
+    create 0644 goldventure goldventure
 }
 
 # 2026-10-24: gunicorn's access/error logs, the GPU orchestrator's and the
@@ -54,5 +54,5 @@
     delaycompress
     copytruncate
     su root root
-    create 0644 root root
+    create 0644 goldventure goldventure
 }

@@ -279,6 +279,17 @@ restarts**. A failed deploy costs a restart rather than an outage.
 >
 > **NOTE:** Zero-downtime reload works because `ExecStart` does NOT use `--preload`. If `--preload` is ever added, HUP no longer picks up code changes — a full `restart` would be required again.
 >
+> **NOTE:** Since 2026-10-31 gunicorn, daphne and the four Celery units run as
+> the unprivileged `goldventure` user (home `/var/lib/goldventure`, which holds
+> the Playwright browsers, the Hugging Face cache, crawl4ai's profile and the
+> bytecode cache); `deploy/setup-service-user.sh` creates it, copies the caches
+> from root's, and chowns `media/`, `data_backups/`, `celerybeat-schedule`,
+> `.env` (640, group goldventure) and the `/var/log` files. The GPU
+> orchestrator and pm2 stay root. A `manage.py` run as root that writes under
+> `media/` or `data_backups/` leaves root-owned files the services cannot
+> touch: run such commands as `runuser -u goldventure -- venv/bin/python
+> manage.py ...` or chown afterwards. Code stays root-owned on purpose.
+>
 > **NOTE:** `backend/deploy/gunicorn.service` is the canonical unit file
 > (tracked since 2026-09-16, when it went to 3 workers and
 > `--max-requests 5000`). Edit it there, commit, then on the server:

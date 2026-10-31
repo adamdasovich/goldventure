@@ -1,0 +1,34 @@
+[Unit]
+Description=Daphne ASGI server for GoldVenture (WebSockets on 127.0.0.1:8001)
+# nginx proxies /ws/ to this port; see sites-enabled/juniorminingintelligence
+After=network.target redis.service postgresql.service
+
+[Service]
+Type=simple
+# 2026-10-31: unprivileged service user (deploy/setup-service-user.sh). This file
+# is the canonical unit; install with
+#   cp backend/deploy/daphne.service /etc/systemd/system/daphne.service
+#   systemctl daemon-reload && systemctl restart daphne
+User=goldventure
+Group=goldventure
+WorkingDirectory=/var/www/goldventure/backend
+Environment=DJANGO_SETTINGS_MODULE=config.settings
+Environment="PATH=/var/www/goldventure/backend/venv/bin"
+Environment=HOME=/var/lib/goldventure
+Environment=PYTHONPYCACHEPREFIX=/var/lib/goldventure/pycache
+ExecStart=/var/www/goldventure/backend/venv/bin/daphne -b 127.0.0.1 -p 8001 config.asgi:application
+
+# Keep the existing log location so troubleshooting habits still work.
+StandardOutput=append:/var/log/daphne.log
+StandardError=append:/var/log/daphne.log
+
+Restart=always
+RestartSec=5
+
+# Daphne had 594 MB paged out to swap when unmanaged; cap it so it can never
+# starve the box the way the duplicate Celery stack did.
+MemoryMax=1G
+MemoryHigh=768M
+
+[Install]
+WantedBy=multi-user.target

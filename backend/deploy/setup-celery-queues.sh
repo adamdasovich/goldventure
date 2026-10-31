@@ -49,6 +49,12 @@ set -euo pipefail
 
 VENV=/var/www/goldventure/backend/venv/bin/celery
 WORKDIR=/var/www/goldventure/backend
+# 2026-10-31: the workers run as the unprivileged service user that
+# deploy/setup-service-user.sh creates (it also owns media/, the logs and
+# the caches). Run that script once before this one on a fresh box.
+SVC_USER=goldventure
+SVC_HOME=/var/lib/goldventure
+id "$SVC_USER" >/dev/null 2>&1 || { echo "service user $SVC_USER missing: run deploy/setup-service-user.sh first" >&2; exit 1; }
 
 echo "==> Writing generic cgroup reaper"
 cat > /usr/local/sbin/celery-reap.sh <<'REAPER'
@@ -95,9 +101,15 @@ After=network.target redis.service postgresql.service
 
 [Service]
 Type=simple
-User=root
+User=${SVC_USER}
+Group=${SVC_USER}
 WorkingDirectory=${WORKDIR}
 Environment=DJANGO_SETTINGS_MODULE=config.settings
+# 2026-10-31: the service user's home carries the Playwright browsers, the
+# Hugging Face cache and crawl4ai's profile; code stays root-owned, so the
+# bytecode cache goes under the home too.
+Environment=HOME=${SVC_HOME}
+Environment=PYTHONPYCACHEPREFIX=${SVC_HOME}/pycache
 # 2026-10-24: the leading - makes a missing file a no-op rather than a unit that will not start
 EnvironmentFile=-/etc/goldventure/ga4.env
 ExecStart=${VENV} -A config worker \\
@@ -116,7 +128,7 @@ ExecStart=${VENV} -A config worker \\
 ExecStop=/bin/bash -c '${VENV} -A config control shutdown -d "${node%%@*}@%H" 2>/dev/null || true'
 TimeoutStopSec=35
 
-ExecStopPost=/usr/local/sbin/celery-reap.sh ${unit}
+ExecStopPost=+/usr/local/sbin/celery-reap.sh ${unit}
 
 Restart=always
 RestartSec=10
@@ -195,9 +207,15 @@ After=network.target redis.service postgresql.service
 
 [Service]
 Type=simple
-User=root
+User=${SVC_USER}
+Group=${SVC_USER}
 WorkingDirectory=${WORKDIR}
 Environment=DJANGO_SETTINGS_MODULE=config.settings
+# 2026-10-31: the service user's home carries the Playwright browsers, the
+# Hugging Face cache and crawl4ai's profile; code stays root-owned, so the
+# bytecode cache goes under the home too.
+Environment=HOME=${SVC_HOME}
+Environment=PYTHONPYCACHEPREFIX=${SVC_HOME}/pycache
 # The leading - makes a missing file a no-op rather than a unit that will not start
 EnvironmentFile=-/etc/goldventure/ga4.env
 RuntimeDirectory=celery-beat
