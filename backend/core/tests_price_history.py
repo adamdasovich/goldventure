@@ -312,6 +312,17 @@ class BackfillPriceHistoryTests(TestCase):
         self.assertIn("only today's bar", out)
         self.assertNotIn('no bars', out)
 
+    def test_a_zero_volume_bar_is_a_no_trade_day_and_writes_nothing(self):
+        # Yahoo repeats the last close with volume 0 on a day the name did not
+        # trade; since C29 the daily feed writes no row for such a day, so the
+        # backfill must not fill the gap with a copy either.
+        quiet = dict(self.bars[1], date='2026-10-10', volume=0)
+        with patch.object(StockPriceScraper, 'fetch_yahoo_bars', return_value=self.bars[:1] + [quiet] + self.bars[1:]):
+            out = self.run_cmd('--delay', '0', '--apply')
+        self.assertIn('rows written=2', out)
+        self.assertEqual(sorted(StockPrice.objects.filter(company=self.c).values_list('date', flat=True)),
+                         [date(2026, 10, 9), date(2026, 10, 13), date(2026, 10, 14)])
+
     def test_apply_fills_only_the_missing_days(self):
         with patch.object(StockPriceScraper, 'fetch_yahoo_bars', return_value=self.bars):
             out = self.run_cmd('--delay', '0', '--apply')
@@ -364,3 +375,177 @@ class BackfillPriceHistoryTests(TestCase):
             fetch.assert_not_called()
             self.run_cmd('--delay', '0', '--min-closes', '1', '--company', str(self.c.id))
             fetch.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Trade-date stamping (review 3 C29, 2026-10-31): a Stockwatch row is dated
+# the exchange's own last-trade day, and a name that did not trade today
+# gets no row today.
+# ---------------------------------------------------------------------------
+
+_SW_HEADER = ('<tr class="xheader"><th class="light">Sym-X</th><th colspan="5">Bid - Ask</th><th>Last</th>'
+              '<th>Chg</th><th>%Ch</th><th>Vol</th><th>$Vol</th><th>#Tr</th><th>Open-Hi-Lo</th>'
+              '<th>Year Hi-Lo</th><th>Last Tr</th><th>News</th><th>Delay</th></tr>')
+
+
+def _sw_row(last_tr):
+    """RPX as served 2026-09-28 (core/tests_fix_h.py), with the Last Tr cell given."""
+    return ('<tr><td class="sym">RPX - V</td><td class="bs">56.0</td><td>0.17</td><td>·</td>'
+            '<td>0.18</td><td class="as">66.5</td><td class="UpdL">0.175</td><td class="UpdC">-0.005</td>'
+            '<td class="UpdCP">-2.8</td><td class="UpdV">506.9</td><td>78</td><td>219</td>'
+            '<td><span>0.18</span>  <span>0.18</span>  <span>0.17</span></td><td>0.27  0.125</td>'
+            f'<td>{last_tr}</td><td>Sep 16</td><td>15 min</td></tr>')
+
+
+def _sw_table(last_tr):
+    from bs4 import BeautifulSoup
+    return BeautifulSoup(f'<table class="Quote">{_SW_HEADER}{_sw_row(last_tr)}</table>',
+                         'html.parser').find('table')
+
+
+class LastTradeDateTests(SimpleTestCase):
+    def test_shapes_seen_on_the_quote_page(self):
+        from mcp_servers.stock_price_scraper import parse_last_trade
+        today = date(2026, 10, 30)                       # a Friday
+        self.assertEqual(parse_last_trade('14:30:24', today), today)     # in-session: a time
+        self.assertEqual(parse_last_trade('9:31', today), today)
+        self.assertEqual(parse_last_trade('Oct 30', today), today)       # the fetch day after the close
+        self.assertEqual(parse_last_trade('Sep 28', today), date(2026, 9, 28))
+        self.assertEqual(parse_last_trade('May 07', today), date(2026, 5, 7))
+        self.assertEqual(parse_last_trade('Sept 28', today), date(2026, 9, 28))
+        # No year on the page: the most recent such date on or before today.
+        self.assertEqual(parse_last_trade('Dec 30', date(2027, 1, 4)), date(2026, 12, 30))
+        self.assertEqual(parse_last_trade('Feb 29', date(2029, 3, 1)), date(2028, 2, 29))
+
+    def test_shapes_read_in_case_the_page_changes(self):
+        from mcp_servers.stock_price_scraper import parse_last_trade
+        today = date(2026, 10, 30)
+        self.assertEqual(parse_last_trade('2026-10-29', today), date(2026, 10, 29))
+        self.assertEqual(parse_last_trade('2026-10-29 15:59', today), date(2026, 10, 29))
+        self.assertEqual(parse_last_trade('2026-10-29T15:59:48', today), date(2026, 10, 29))
+        self.assertEqual(parse_last_trade('Sep 28, 2026', today), date(2026, 9, 28))
+        self.assertEqual(parse_last_trade('Sep 28 2026', today), date(2026, 9, 28))
+
+    def test_anything_else_is_none(self):
+        from mcp_servers.stock_price_scraper import parse_last_trade
+        today = date(2026, 10, 30)
+        for text in ('', None, '-', 'n/a', 'Jul 32', 'Feb 30', 'Xyz 12', '2026-13-01', '15 min'):
+            self.assertIsNone(parse_last_trade(text, today), text)
+
+    def test_the_parser_carries_the_trade_date(self):
+        s = StockPriceScraper()
+        with patch('mcp_servers.stock_price_scraper.today_et', return_value=date(2026, 10, 30)):
+            self.assertEqual(s._parse_quote_table(_sw_table('14:30:24'), 'RPX', 'V')['trade_date'], '2026-10-30')
+            self.assertEqual(s._parse_quote_table(_sw_table('Oct 29'), 'RPX', 'V')['trade_date'], '2026-10-29')
+            q = s._parse_quote_table(_sw_table(''), 'RPX', 'V')
+            self.assertIsNone(q['trade_date'])
+            self.assertEqual(q['date'], '2026-10-30')
+            self.assertIsNone(s._parse_quote_table(_sw_table('Jul 32'), 'RPX', 'V')['trade_date'])
+
+
+class TradeDateStampTests(TestCase):
+    TODAY = date(2026, 10, 30)   # a Friday
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.s = StockPriceScraper()
+        self.qgr = Company.objects.create(name='Q-Gold', ticker_symbol='QGR',
+                                          exchange='tsxv', status='public')
+
+    def quote(self, trade_date):
+        return {'ticker': 'QGR', 'close': Decimal('0.19'), 'open': None, 'high': None, 'low': None,
+                'volume': 0, 'change': Decimal('0'), 'change_percent': Decimal('0'),
+                'last_trade': 'x', 'trade_date': trade_date, 'date': self.TODAY.isoformat(),
+                'source': 'Stockwatch'}
+
+    def dates(self):
+        return sorted(StockPrice.objects.filter(company=self.qgr).values_list('date', flat=True))
+
+    def test_yesterdays_last_trade_writes_no_row_today(self):
+        from mcp_servers.stock_price_scraper import get_price_quoted
+        StockPrice.objects.create(company=self.qgr, date=date(2026, 10, 29), close_price=Decimal('0.19'))
+        self.assertIsNone(self.s.save_price(self.qgr, self.quote('2026-10-29')))
+        self.assertEqual(self.dates(), [date(2026, 10, 29)])
+        self.assertFalse(MarketData.objects.filter(company=self.qgr, date=self.TODAY).exists())
+        self.assertEqual(get_price_quoted(self.qgr.id), {'trade_date': '2026-10-29', 'seen': '2026-10-30'})
+
+    def test_an_older_last_trade_with_no_row_stored_writes_nothing_either(self):
+        # The past day is the history backfill's: the quote's volume and
+        # open-high-low are today's, not that day's.
+        self.assertIsNone(self.s.save_price(self.qgr, self.quote('2026-10-27')))
+        self.assertEqual(self.dates(), [])
+
+    def test_todays_last_trade_writes_todays_row(self):
+        self.assertTrue(self.s.save_price(self.qgr, self.quote('2026-10-30')))
+        self.assertEqual(self.dates(), [self.TODAY])
+        self.assertTrue(MarketData.objects.filter(company=self.qgr, date=self.TODAY).exists())
+
+    def test_an_unreadable_last_tr_falls_back_to_the_fetch_day(self):
+        self.assertTrue(self.s.save_price(self.qgr, self.quote(None)))
+        self.assertEqual(self.dates(), [self.TODAY])
+
+    def test_a_trade_date_that_cannot_be_right_is_not_stamped(self):
+        # After the fetch day, or a Saturday: the fetch day stands, with a warning.
+        with self.assertLogs('mcp_servers.stock_price_scraper', level='WARNING'):
+            self.assertTrue(self.s.save_price(self.qgr, self.quote('2026-10-31')))
+        self.assertEqual(self.dates(), [self.TODAY])
+
+    def test_a_quote_without_a_trade_date_is_stamped_as_before(self):
+        q = self.quote(None)
+        del q['trade_date']
+        self.assertTrue(self.s.save_price(self.qgr, q))
+        self.assertEqual(self.dates(), [self.TODAY])
+
+    def test_the_fetch_counts_a_no_trade_day_as_neither_saved_nor_failed(self):
+        with patch('mcp_servers.stock_price_scraper.today_et', return_value=self.TODAY), \
+                patch.object(self.s, 'fetch_company_price', return_value=self.quote('2026-10-29')):
+            r = self.s.fetch_all_company_prices()
+        self.assertEqual((r['successful'], r['failed'], r['skipped'], r['no_trade'], r['success']),
+                         (0, 0, 0, 1, True))
+        self.assertEqual(self.dates(), [])
+
+
+class QuotedStaleAlarmTests(TestCase):
+    """A name quoted two-sided today but not traded is the market's silence:
+    the alarm waits STALE_QUOTED_TRADING_DAYS for it, 3 for everyone else."""
+    TODAY = date(2026, 10, 30)   # a Friday
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.thin = Company.objects.create(name='Thin Corp', ticker_symbol='THN',
+                                           exchange='tsxv', status='public')
+
+    def stale_ids(self):
+        from mcp_servers.stock_price_scraper import find_stale_prices
+        return {r['company_id']: r for r in find_stale_prices(today=self.TODAY)}
+
+    def test_a_name_quoted_today_is_not_alarmed_inside_ten_trading_days(self):
+        from mcp_servers.stock_price_scraper import record_price_quoted
+        StockPrice.objects.create(company=self.thin, date=date(2026, 10, 23), close_price=Decimal('0.10'))
+        self.assertIn(self.thin.id, self.stale_ids())             # 5 trading days, no quote recorded
+        record_price_quoted(self.thin.id, date(2026, 10, 23), seen=self.TODAY)
+        self.assertNotIn(self.thin.id, self.stale_ids())
+        # The quote counts on the Saturday the check may run on.
+        from mcp_servers.stock_price_scraper import find_stale_prices
+        self.assertEqual([r['company_id'] for r in find_stale_prices(today=date(2026, 10, 31))], [])
+
+    def test_a_quote_from_an_earlier_fetch_day_does_not_count(self):
+        from mcp_servers.stock_price_scraper import record_price_quoted
+        StockPrice.objects.create(company=self.thin, date=date(2026, 10, 23), close_price=Decimal('0.10'))
+        record_price_quoted(self.thin.id, date(2026, 10, 23), seen=date(2026, 10, 28))
+        rows = self.stale_ids()
+        self.assertIn(self.thin.id, rows)
+        self.assertIsNone(rows[self.thin.id]['quoted'])
+
+    def test_ten_trading_days_without_a_trade_is_reported_as_quoted(self):
+        from mcp_servers.stock_price_scraper import format_price_feed_report, record_price_quoted
+        StockPrice.objects.create(company=self.thin, date=date(2026, 10, 16), close_price=Decimal('0.10'))
+        record_price_quoted(self.thin.id, date(2026, 10, 16), seen=self.TODAY)
+        rows = self.stale_ids()
+        self.assertEqual(rows[self.thin.id]['trading_days'], 10)
+        self.assertEqual(rows[self.thin.id]['quoted']['trade_date'], '2026-10-16')
+        text = format_price_feed_report(list(rows.values()), [])
+        self.assertIn('still quoted two-sided on Stockwatch, last trade 2026-10-16', text)
+        self.assertIn('10+ while still quoted', text)

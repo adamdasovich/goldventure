@@ -1097,6 +1097,60 @@ class DailyChainTests(TestCase):
         self.assertEqual(top['company'].name, 'A Corp')
         self.assertAlmostEqual(float(top['weight']), 50 / 171, places=6)
 
+    def test_a_thin_member_with_no_trade_is_carried_at_its_last_close(self):
+        """Since the feed stamps trade days (2026-10-31, review 3 C29) a
+        name that did not trade has no row that day. It is priced at its
+        last close and counted as carried; the master publishes while such
+        names hold under 10% of the weight, and verify reproduces the day
+        from the rows alone."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        # C (6 of 171) does not trade; A +10%, the rest flat.
+        for t, p in [('A', '1.10'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d2, p)
+        values = ic.run_day(d2)
+        v = values['jmi']
+        self.assertEqual(v.status, 'published')
+        self.assertEqual(v.carried, 1)
+        self.assertAlmostEqual(float(v.fresh_weight), 170 / 176, places=3)
+        self.assertAlmostEqual(float(v.level), 1000 * 176 / 171, places=3)
+        # The equal-weighted gold sub-index (5 members, 20% each) has 80%
+        # of its weight fresh and is carried: the exposure the owner is to
+        # decide on (docs/INDEX_REVIEW_3.md, C29). Its level is right.
+        gold = values['jmi-gold']
+        self.assertEqual(gold.status, 'carried')
+        self.assertAlmostEqual(float(gold.level), 1000 * (1 + 0.1 / 5), places=3)
+        # C trades the next day at the same print: nothing moves.
+        d3 = ic.next_trading_day(d2)
+        for t, p in [('A', '1.10'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d3, p)
+        v3 = ic.run_day(d3)['jmi']
+        self.assertEqual((v3.status, v3.carried), ('published', 0))
+        self.assertAlmostEqual(float(v3.level), float(v.level), places=3)
+        self.assertEqual(ic.verify(v.index), [])
+
+    def test_continuity_counts_only_the_days_a_thin_name_traded(self):
+        """A name with a row on every other trading day has 15 in the
+        30-day window: out as an entrant (20 of 30), in as an incumbent
+        (10 of 30). The rule is unchanged; the data now says it."""
+        as_of = date(2026, 6, 12)
+        flat = [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        for d in ic.trading_days(ic.next_trading_day(BASE), as_of):
+            for t, p in flat:
+                self.close(t, d, p)
+        c = self.companies['C']
+        window = ic.last_trading_days(as_of, ic.CONTINUITY_WINDOW)
+        StockPrice.objects.filter(company=c, date__in=window[1::2]).delete()
+        cands = {x.ticker: x for x in ic.build_candidates(as_of)}
+        self.assertEqual(cands['C'].closes_window, 15)
+        self.assertEqual(cands['A'].closes_window, 30)
+        self.assertEqual(ic.screen(cands['C'], as_of).reason, 'continuity')
+        self.assertTrue(ic.screen(cands['A'], as_of).eligible)
+        # Priced at its last trade, the day before as_of.
+        self.assertEqual(cands['C'].price_date, window[-2])
+        cands = {x.ticker: x for x in ic.build_candidates(as_of, incumbent_ids=[c.id])}
+        self.assertTrue(ic.screen(cands['C'], as_of).eligible)
+
     def test_coverage_hold(self):
         ic.set_base(BASE)
         d2 = ic.next_trading_day(BASE)

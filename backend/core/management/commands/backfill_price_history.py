@@ -125,7 +125,12 @@ class Command(BaseCommand):
             fetched = scraper.fetch_yahoo_bars(company.ticker_symbol, company.exchange,
                                                range_=opts['range'])
             time.sleep(opts['delay'])
-            bars = [b for b in fetched if since <= b['date'] < today]
+            # A zero-volume Yahoo bar is a day the name did not trade (Yahoo
+            # repeats the last close on it); since C29 the daily feed writes no
+            # row for such a day, so the backfill must not fill the gap with a
+            # copy either (2026-10-31).
+            bars = [b for b in fetched
+                    if since <= b['date'] < today and (b.get('volume') or 0) > 0]
             if not bars:
                 note = ("only today's bar, left to the daily task" if fetched
                         else 'no bars from Yahoo')

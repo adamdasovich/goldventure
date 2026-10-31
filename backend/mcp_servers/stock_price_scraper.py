@@ -18,7 +18,7 @@ from django.conf import settings
 from django.utils import timezone
 import logging
 
-from core.trading_calendar import PRICE_JUMP_RATIO, today_et
+from core.trading_calendar import PRICE_JUMP_RATIO, is_trading_day, today_et
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,60 @@ logger = logging.getLogger(__name__)
 # the same rows raced each other on the plausibility check.
 PRICE_FETCH_LOCK = 'stock-price-fetch-lock'
 PRICE_FETCH_LOCK_TTL = 900   # over fetch_stock_prices_task's 600 s time limit
+
+_MONTHS = {m: i for i, m in enumerate(
+    ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'], 1)}
+_LAST_TRADE_TIME_RE = re.compile(r'^\d{1,2}:\d{2}(?::\d{2})?$')
+_LAST_TRADE_MONTH_RE = re.compile(r'^([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$')
+_LAST_TRADE_ISO_RE = re.compile(r'^(\d{4})-(\d{2})-(\d{2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$')
+
+
+def parse_last_trade(text: str, today: date) -> Optional[date]:
+    """
+    The calendar day of Stockwatch's `Last Tr` cell, or None when the text
+    is not a shape the quote page has been seen to use.
+
+    Shapes verified on captured pages (core/tests_fix_h.py,
+    core/tests_decide_k3.py): a time of day ('14:30:24') when the last
+    trade is in the session being fetched, so it is `today`; a month and
+    day with no year ('Sep 28', 'May 07') for a trade on an earlier day,
+    and for the fetch day itself once the session is over, read as the
+    most recent such date on or before `today` ('Dec 30' read on January
+    2 is last year's). Also read, should the page ever show them: an ISO
+    date with or without a time, and a month-day followed by a year.
+    Anything else is None and the caller stamps the fetch date.
+    """
+    text = (text or '').strip()
+    if not text:
+        return None
+    if _LAST_TRADE_TIME_RE.match(text):
+        return today
+    m = _LAST_TRADE_ISO_RE.match(text)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m = _LAST_TRADE_MONTH_RE.match(text)
+    if not m:
+        return None
+    month = _MONTHS.get(m.group(1).lower())
+    if month is None:
+        return None
+    day = int(m.group(2))
+    if m.group(3):
+        try:
+            return date(int(m.group(3)), month, day)
+        except ValueError:
+            return None
+    for year in (today.year, today.year - 1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:       # Feb 29 in a year without one
+            continue
+        if candidate <= today:
+            return candidate
+    return None
 
 
 class StockPriceScraper:
@@ -424,6 +478,15 @@ class StockPriceScraper:
             volume = self._all_venue_volume(shares(data_row), venues,
                                             shares(listing) if listing is not None else None, ticker)
 
+        # The day of the last trade, from the row the close was taken from.
+        # `date` stays the fetch day; save_price writes a row only when the
+        # two agree (a name that did not trade today gets no row today).
+        today = today_et()
+        last_trade = cell('Last Tr')
+        trade_date = parse_last_trade(last_trade, today)
+        if trade_date is None and last_trade:
+            logger.info(f"Stockwatch {ticker}: Last Tr {last_trade!r} not read as a date; "
+                        f"the row is stamped with the fetch day")
         quote_data = {
             'ticker': ticker,
             'close': close,
@@ -433,8 +496,9 @@ class StockPriceScraper:
             'volume': volume,
             'change': self._parse_price(cell('Chg')) or Decimal('0'),
             'change_percent': self._parse_price(cell('%Ch')) or Decimal('0'),
-            'last_trade': cell('Last Tr'),
-            'date': today_et().strftime('%Y-%m-%d'),
+            'last_trade': last_trade,
+            'trade_date': trade_date.isoformat() if trade_date else None,
+            'date': today.strftime('%Y-%m-%d'),
             'source': 'Stockwatch',
         }
         ohl = [self._parse_price(p) for p in cell('Open-Hi-Lo', ' ').split()]
@@ -812,16 +876,46 @@ class StockPriceScraper:
                       low_price=quote.get('low') or close)
         return stock, market
 
-    def save_price(self, company, quote: Dict) -> bool:
+    def save_price(self, company, quote: Dict) -> Optional[bool]:
         """
         Save price data to both StockPrice and MarketData models.
         This ensures data is accessible via both the scheduled task results
         and the AI assistant's financial tools.
+
+        The row is dated `quote['date']`: the bar's own day for Yahoo and
+        Alpha Vantage, the fetch day for Stockwatch. A Stockwatch quote
+        also carries `trade_date`, the day of its last trade (since
+        2026-10-31; review 3 C29), and the row is written only when that
+        is the fetch day. A last trade before the fetch day means the name
+        did not trade today: nothing is written and None is returned, so
+        a thin name has a row on the days it traded and no copy of the
+        last print on the days it did not (holidays, no-trade days and the
+        index's continuity test are then right in the data). The past day
+        is not written either: a row already stored for it is Stockwatch's
+        own print for that session and is never overwritten, and the
+        quote's volume and open-high-low are the fetch day's, not that
+        day's, so a missing past day is the history backfill's to fill.
+        A trade date after the fetch day or on a non-trading day cannot
+        be right, and the fetch day is stamped as before, with a warning.
+
+        Returns True when a row was written, None when the quote is live
+        but there was nothing to write, False on an error.
         """
         from core.models import StockPrice, MarketData
 
         try:
-            trade_date = datetime.strptime(quote['date'], '%Y-%m-%d').date() if quote.get('date') else today_et()
+            fetch_day = datetime.strptime(quote['date'], '%Y-%m-%d').date() if quote.get('date') else today_et()
+            trade_date = fetch_day
+            if quote.get('trade_date'):
+                last = date.fromisoformat(quote['trade_date'])
+                if last > fetch_day or not is_trading_day(last):
+                    logger.warning(f"{company.ticker_symbol}: last trade {last} is after the fetch day "
+                                   f"{fetch_day} or not a trading day; stamping {fetch_day}")
+                elif last < fetch_day:
+                    logger.info(f"{company.ticker_symbol}: no trade on {fetch_day} (last trade {last}, "
+                                f"{quote.get('source')} last {quote['close']}); no row written")
+                    record_price_quoted(company.id, last, fetch_day)
+                    return None
 
             # Derive day-over-day change from our own previous stored close
             # rather than the scraper's fragile positional HTML parse (which
@@ -880,18 +974,20 @@ class StockPriceScraper:
         from core.models import Company
         from core.trading_calendar import TSX_HOLIDAYS
 
-        # Stockwatch quotes carry no trade date (fetch_quote_stockwatch stamps
-        # today's date), so a fetch on an exchange holiday minted a full set
-        # of rows at the previous close: 361 on Family Day 2026, 355 on
-        # Canada Day. No market, no rows. Toronto's date, not the droplet's
-        # UTC one: from 8 PM ET a Friday fetch would read as Saturday and
-        # refuse, and a Sunday one as Monday and mint rows.
+        # Until 2026-10-31 Stockwatch rows were stamped with the fetch day,
+        # so a fetch on an exchange holiday minted a full set of rows at the
+        # previous close: 361 on Family Day 2026, 355 on Canada Day. The
+        # rows now carry the last-trade day (save_price), which would refuse
+        # them one by one; the guard stays so a holiday costs no requests.
+        # Toronto's date, not the droplet's UTC one: from 8 PM ET a Friday
+        # fetch would read as Saturday and refuse, and a Sunday one as
+        # Monday and fetch.
         today = today_et()
         if today in TSX_HOLIDAYS or today.weekday() >= 5:
             logger.info(f"No price fetch on {today}: not a TSX trading day")
             return {
                 'success': True, 'total_companies': 0, 'successful': 0, 'failed': 0,
-                'skipped': 0, 'details': [], 'errors': [], 'holiday': today.isoformat(),
+                'skipped': 0, 'no_trade': 0, 'details': [], 'errors': [], 'holiday': today.isoformat(),
                 'timestamp': timezone.now().isoformat(),
             }
 
@@ -907,6 +1003,9 @@ class StockPriceScraper:
             'successful': 0,
             'failed': 0,
             'skipped': 0,
+            # Quoted two-sided on Stockwatch, last trade before today: live,
+            # nothing to write (save_price).
+            'no_trade': 0,
             'details': [],
             'errors': [],
             'timestamp': timezone.now().isoformat()
@@ -917,13 +1016,16 @@ class StockPriceScraper:
                 quote = self.fetch_company_price(company)
 
                 if quote:
-                    if self.save_price(company, quote):
+                    saved = self.save_price(company, quote)
+                    if saved:
                         results['successful'] += 1
                         results['details'].append({
                             'ticker': company.ticker_symbol,
                             'price': float(quote['close']),
                             'source': quote.get('source')
                         })
+                    elif saved is None:
+                        results['no_trade'] += 1
                     else:
                         results['failed'] += 1
                         results['errors'].append(f"{company.ticker_symbol}: Failed to save")
@@ -954,7 +1056,7 @@ def fetch_and_save_stock_prices() -> Dict:
         logger.warning('Price fetch skipped: another fetch has held the lock since %s', cache.get(PRICE_FETCH_LOCK))
         return {
             'success': False, 'locked': True, 'total_companies': 0, 'successful': 0, 'failed': 0,
-            'skipped': 0, 'details': [], 'errors': ['another price fetch is running'],
+            'skipped': 0, 'no_trade': 0, 'details': [], 'errors': ['another price fetch is running'],
             'timestamp': timezone.now().isoformat(),
         }
     try:
@@ -988,11 +1090,22 @@ PRICE_FEED_EXCHANGES = tuple(dict.fromkeys(
 # name's normal silence, and the index's own coverage check reports a dead
 # feed the same evening.
 STALE_PRICE_TRADING_DAYS = 3
+# Since rows carry the last-trade day (2026-10-31, save_price), a name
+# Stockwatch quotes two-sided but that has not traded gets no row, and
+# its silence is the market's, not the feed's. The fetch records such a
+# quote (record_price_quoted), and a name quoted on the latest fetch day
+# is reported only after this many trading days without a trade: the
+# index's own STALE_REMOVE_DAYS (core/index_calc.py), so the mail precedes
+# a month-end removal. A thin TSX-V name trading twice a week is silent
+# for four trading days at most. A name with no quote at all (a dead
+# feed, DEFUNCT, no bid/ask, a halted Yahoo name) keeps the 3-day rule.
+STALE_QUOTED_TRADING_DAYS = 10
 # A one-day move this large is either real or a consolidation/split whose
 # history was never adjusted: anything inside MAX_PRICE_RATIO passes the
 # plausibility check with the old closes left in place.
 LARGE_MOVE_RATIO = 1.8
 _PROBLEM_KEY = 'stock_price:problem:{}'
+_QUOTED_KEY = 'stock_price:quoted:{}'
 _ALERTED_KEY = 'stock_price:stale_alerted'
 # Moves already mailed, as 'company_id:date'. find_large_moves reads the
 # newest stored date, so a day whose fetch stores nothing (or a second manual
@@ -1046,6 +1159,28 @@ def get_price_problem(company_id: int) -> Optional[Dict]:
         return None
 
 
+def record_price_quoted(company_id: int, trade_date: date, seen: Optional[date] = None) -> None:
+    """Remember that the feed quoted the company two-sided on `seen` (the
+    fetch day) with its last trade on `trade_date`, so wrote no row. Read
+    by the stale-price alarm, which then waits STALE_QUOTED_TRADING_DAYS."""
+    from django.core.cache import cache
+    try:
+        cache.set(_QUOTED_KEY.format(company_id), {
+            'trade_date': trade_date.isoformat(),
+            'seen': (seen or today_et()).isoformat(),
+        }, _PROBLEM_TTL)
+    except Exception as exc:  # bookkeeping only: never fail a fetch on the cache
+        logger.debug("Could not record the quote for %s: %s", company_id, exc)
+
+
+def get_price_quoted(company_id: int) -> Optional[Dict]:
+    from django.core.cache import cache
+    try:
+        return cache.get(_QUOTED_KEY.format(company_id))
+    except Exception:
+        return None
+
+
 def trading_days_since(last: Optional[date], today: date) -> Optional[int]:
     """TSX trading days after `last` up to and including `today`
     (core/trading_calendar.py: weekdays minus exchange holidays)."""
@@ -1056,9 +1191,13 @@ def trading_days_since(last: Optional[date], today: date) -> Optional[int]:
 
 
 def find_stale_prices(today: Optional[date] = None,
-                      trading_days: int = STALE_PRICE_TRADING_DAYS) -> List[Dict]:
+                      trading_days: int = STALE_PRICE_TRADING_DAYS,
+                      quoted_days: int = STALE_QUOTED_TRADING_DAYS) -> List[Dict]:
     """Active listed companies the price fetch covers whose newest StockPrice
-    is `trading_days` or more trading days old, or that have none."""
+    is `trading_days` or more trading days old, or that have none. A company
+    the feed quoted two-sided on the latest trading day (record_price_quoted:
+    live, just not traded) is listed only from `quoted_days`, and its row
+    carries that quote under 'quoted'."""
     from django.db.models import Max
     from core.models import Company, StockPrice
 
@@ -1073,7 +1212,15 @@ def find_stale_prices(today: Optional[date] = None,
     out = []
     for company_id, name, ticker, exchange, last in rows:
         gap = trading_days_since(last, today)
-        if gap is not None and gap < trading_days:
+        quoted = get_price_quoted(company_id)
+        try:
+            seen = date.fromisoformat(quoted['seen']) if quoted else None
+        except (KeyError, TypeError, ValueError):
+            seen = None
+        # Quoted on the latest trading day on or before today (a Friday
+        # quote still counts on the Saturday the check may run).
+        quoted_now = seen is not None and trading_days_since(seen, today) == 0
+        if gap is not None and gap < (quoted_days if quoted_now else trading_days):
             continue
         last_close = None
         if last:
@@ -1088,6 +1235,7 @@ def find_stale_prices(today: Optional[date] = None,
             'last_close': float(last_close) if last_close is not None else None,
             'trading_days': gap,
             'problem': get_price_problem(company_id),
+            'quoted': quoted if quoted_now else None,
         })
     out.sort(key=lambda r: r['last_date'] or '')
     return out
@@ -1144,13 +1292,17 @@ def format_price_feed_report(stale: List[Dict], moves: List[Dict]) -> str:
     lines = []
     if stale:
         lines.append(f"Listed companies without a close for {STALE_PRICE_TRADING_DAYS}+ "
-                     f"trading days ({len(stale)}):")
+                     f"trading days, or {STALE_QUOTED_TRADING_DAYS}+ while still quoted ({len(stale)}):")
         for r in stale:
             where = f"{(r['exchange'] or '').upper()}:{r['ticker']}"
             if r['last_date']:
                 seen = f"last close {r['last_close']:g} on {r['last_date']}, {r['trading_days']} trading days"
             else:
                 seen = "no close ever stored"
+            quoted = r.get('quoted')
+            if quoted:
+                seen += (f"; still quoted two-sided on Stockwatch, last trade "
+                         f"{quoted.get('trade_date')}: the market's silence, not the feed's")
             lines.append(f"  {r['name']} ({where}, id {r['company_id']}): {seen}{_describe_problem(r['problem'])}")
         lines.append('')
         lines.append("Nothing is deactivated or renamed automatically. "

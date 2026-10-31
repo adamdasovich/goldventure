@@ -18,9 +18,16 @@ reference; the user-facing text is on /indexes):
   weighting   price x shares x cap factor over a divisor; 10% cap on the
               master, 15% on a sub-index; a sub-index under 15 members is
               equal-weighted, under 5 is not calculated
-  calendar    weekdays minus TSX_HOLIDAYS. The feed stamps rows with the
-              fetch date, so a holiday row exists and is a copy; it is
-              ignored here.
+  calendar    weekdays minus TSX_HOLIDAYS. Since 2026-10-31 a Stockwatch
+              row is dated the exchange's own last-trade day (review 3
+              C29; stock_price_scraper.save_price): a holiday or a day a
+              name did not trade has no row, and a name with no row on a
+              day is priced at its latest earlier close and counted as
+              carried, not fresh. Rows written before that carry the
+              fetch date, so holiday-dated copies exist in the history
+              and are still excluded here, and the continuity count for
+              a thin name is only honest once the 30-day window has
+              passed that date.
   reviews     reference date = second Friday of Mar/Jun/Sep/Dec, effective
               after the close of the third Friday (the S&P/TSX convention).
               Nothing is added in between; a name leaves in between only
@@ -244,7 +251,10 @@ def universe_queryset():
 
 def closes_as_of(company_ids: Iterable[int], day: date) -> Dict[int, Tuple[Decimal, date, str]]:
     """Latest close on or before `day` per company: {id: (price, date, source)}.
-    Holiday-dated rows are copies the feed wrote and are skipped."""
+    A name with no row on `day` (no trade that day since the feed stamps
+    trade days, 2026-10-31) resolves to its last print, as the copies the
+    feed used to write did. Holiday-dated rows are those copies and are
+    skipped."""
     rows = (
         StockPrice.objects
         .filter(company_id__in=list(company_ids), date__lte=day, close_price__gt=0)
@@ -332,6 +342,9 @@ def build_candidates(as_of: date, incumbent_ids: Iterable[int] = (),
         .exclude(date__in=TSX_HOLIDAYS)
         .values('company_id').annotate(n=Count('id')).values_list('company_id', 'n')
     )
+    # Rows on the window's trading days. Since the feed stamps trade days
+    # (2026-10-31) a thin name has one only on the days it traded, which
+    # is what the 20-of-30 / 10-of-30 rule was written to count.
     window = last_trading_days(as_of, CONTINUITY_WINDOW)
     in_window = dict(
         StockPrice.objects.filter(company_id__in=ids, date__in=window, close_price__gt=0)

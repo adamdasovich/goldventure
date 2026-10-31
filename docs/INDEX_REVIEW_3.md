@@ -123,6 +123,32 @@ Replace with one explicit state:
     all true at the source. Changes the feed's semantics for every consumer (a thin
     name would no longer get a row every day), so the coverage test and the stale
     alarm would need re-tuning. Worth a separate, owner-approved change.
+
+    **Built 2026-10-31.** `parse_last_trade` reads the `Last Tr` cell (a time of
+    day = the fetch day; `Sep 28` / `May 07` = the most recent such date on or
+    before today; ISO and month-day-year accepted too; anything else = None and
+    the fetch day is stamped, logged) into `quote['trade_date']`. `save_price`
+    writes a Stockwatch row only when the trade date is the fetch day; a last
+    trade before it writes nothing (returns None, counted as `no_trade` by the
+    fetch, never failed), and the past day is not written either: a stored row
+    is Stockwatch's own print for that session, and the quote's volume / OHL
+    are the fetch day's. A trade date after today or on a non-trading day is
+    not stamped (warning). Yahoo / Alpha Vantage rows keep their own bar date.
+    Readers: `closes_as_of` already took the latest close on or before the day,
+    so a member with no row is priced exactly as its old copy was and the
+    level is unchanged; it now counts as carried and not fresh. The stale
+    alarm reads a cache marker the fetch sets for a name quoted two-sided but
+    not traded (`record_price_quoted`) and waits `STALE_QUOTED_TRADING_DAYS`
+    (10, the index's `STALE_REMOVE_DAYS`) for it; names with no quote keep
+    the 3-day rule. Not changed, for the owner: `COVERAGE_MIN` 90% is a
+    published rule and an equal-weighted sub-index (under 15 members) is now
+    marked `carried` on any day one member does not trade (its level is
+    right; `tests_indexes` pins it); the month-end removal of a name with no
+    close for 10 trading days now applies to a thin name that simply did not
+    trade; the continuity count mixes fetch-day rows and trade-day rows until
+    30 trading days after the deploy; `backfill_price_history` would refill
+    honest gaps with Yahoo's zero-volume copies if run on such a name.
+
 30. **Rule-derived TSX holidays** instead of a hand-typed set (fixed dates with
     weekend observance, nth-Monday rules, Easter), so 2028 cannot silently be missed.
 31. **Entry rules in the reconstructed period** scale with the feed's age; the
