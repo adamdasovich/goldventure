@@ -106,7 +106,11 @@ class _Fixture:
         ask_kw = {'side_effect': response} if callable(response) else {'return_value': response}
         deliver = deliver or mock.Mock(return_value=True)
         from core.tasks import hunt_technical_reports_task
+        # The fixtures are dated from RELEASE; the hunt's calendar must be
+        # too, or from 2026-10-25 the closed filing window marked every
+        # re-hunted flag exhausted before it crawled (test run 2026-10-31).
         with _jev(**jev_overrides), \
+                mock.patch('core.tasks.today_et', return_value=RELEASE + timedelta(days=30)), \
                 mock.patch.object(rh, 'gather_company_candidates', mock.AsyncMock(side_effect=gather)) as crawl, \
                 mock.patch.object(rh, 'is_safe_candidate_url', return_value=True), \
                 mock.patch.object(rh, 'head_size_mb', side_effect=_size), \

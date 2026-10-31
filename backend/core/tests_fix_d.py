@@ -347,7 +347,9 @@ class ChatViewRequestHardeningTests(TestCase):
             "optimized": False,
         }, format="json")
         self.assertEqual(response.status_code, 200)
-        client_cls.assert_called_once_with()
+        # The caller rides along (2026-10-24) so insider money is tier-gated
+        # in the tools; the body's system_prompt still never does.
+        client_cls.assert_called_once_with(user=self.user)
         # The server builds the prompt (Socrates, since 2026-10-10); the
         # body's text never reaches the client.
         prompt = client_cls.return_value.chat.call_args.kwargs["system_prompt"]

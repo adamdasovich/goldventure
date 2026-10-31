@@ -94,7 +94,7 @@ from core import release_type_decisions as rtd
 from core.models import NewsRelease
 from core.news_classification import classify_release_type
 
-from ._release_backup import BACKUP_DIR
+from ._release_backup import default_backup_dir
 
 COMMAND = 'jev_release_type_backfill'
 ANSWERS_FILE = f'{COMMAND}-answers.jsonl'
@@ -252,7 +252,7 @@ class Command(BaseCommand):
         if float(opts.get('time_budget') or 0) < 0:
             raise CommandError('--time-budget must be 0 (none) or a number of seconds')
         opts['ids'] = parse_ids(opts.get('ids'))
-        backup_dir = Path(opts['backup_dir']) if opts['backup_dir'] else BACKUP_DIR
+        backup_dir = Path(opts['backup_dir']) if opts['backup_dir'] else default_backup_dir()
         cache = AnswerCache(None if opts['no_cache'] else backup_dir / ANSWERS_FILE)
         fingerprint = question_fingerprint()
         min_conf, rr_cut = rtd.thresholds()

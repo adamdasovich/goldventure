@@ -176,7 +176,10 @@ class NewsSearchTests(_Base):
         r = self.tool("news_read_release", release_id=self.r_text.id, max_chars=1000)
         self.assertTrue(r["found"])
         self.assertTrue(r["truncated"])
-        self.assertEqual(len(r["text"]), 1000)
+        # Wrapped as a <source> block since 2026-10-24; max_chars caps the
+        # quoted text, not the tags around it.
+        self.assertTrue(r["text"].startswith("<source url="), r["text"][:60])
+        self.assertEqual(len(r["text"].split("\n", 1)[1].rsplit("\n", 1)[0]), 1000)
         with mock.patch.object(SocratesToolsServer, "_fetch_one", return_value="short"), \
              mock.patch.object(SocratesToolsServer, "_queue_browser_fetch"):
             r = self.tool("news_read_release", url="https://discoverysilver.com/r2")

@@ -314,8 +314,14 @@ class ScrapeLoopTests(Base):
         })
 
     def run_task(self, task, items, fake):
+        # The onboarding task enqueues a body fetch per created row; with no
+        # broker on the test machine one apply_async blocks ~108 s on
+        # reconnects, which spent the JevBudget's 240 s clock before the
+        # third release and failed this test for environmental reasons
+        # (test run 2026-10-31). The queue is not what is under test.
         with patch('core.tasks.crawl_news_releases', new=AsyncMock(return_value=(items, None))), \
                 patch('core.tasks._maybe_flag_report'), \
+                patch('core.tasks_news_bodies.enqueue_body_fetch'), \
                 patch('core.chromadb_isolated.process_company_news_isolated',
                       return_value={'success': True, 'result': {}}), \
                 patch('core.jev.ask', new=fake), \
@@ -413,9 +419,13 @@ class ScrapeLoopTests(Base):
                 patch('core.tasks._maybe_flag_financing') as flag_fin, \
                 patch('core.release_type_decisions.classify_created_release',
                       side_effect=SoftTimeLimitExceeded()), \
-                patch.object(scrape_company_news_task, 'retry', side_effect=RuntimeError('retry')):
-            with self.assertRaises(RuntimeError):
-                scrape_company_news_task(self.company.id)
+                patch.object(scrape_company_news_task, 'retry', side_effect=RuntimeError('retry')) as retry:
+            result = scrape_company_news_task(self.company.id)
+        # The limit leaves the loop at once (no later release is flagged) and,
+        # since 2026-10-24, ends the task as 'timeout' rather than retrying:
+        # three backoff retries of a 30-minute crawl re-ran the same site.
+        self.assertEqual(result['status'], 'timeout')
+        retry.assert_not_called()
         flag_fin.assert_not_called()
 
 

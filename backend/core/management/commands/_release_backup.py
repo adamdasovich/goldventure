@@ -14,7 +14,16 @@ from django.conf import settings
 from django.core import serializers
 from django.core.serializers.json import DjangoJSONEncoder
 
-BACKUP_DIR = Path(settings.BASE_DIR) / 'data_backups'
+
+
+def default_backup_dir() -> Path:
+    """backend/data_backups under the BASE_DIR in force when called.
+
+    Was a module constant evaluated at import, so a BASE_DIR override
+    (the command tests point it at a temp directory) applied only to the
+    first test that imported this module; every later one looked in a
+    fresh temp directory and found nothing. (test run 2026-10-31)"""
+    return Path(settings.BASE_DIR) / 'data_backups'
 
 
 def rows_as_dicts(objects):
@@ -24,7 +33,7 @@ def rows_as_dicts(objects):
 
 def write_backup(command_name, payload, backup_dir=None):
     """Write `payload` to data_backups/<command>-<timestamp>.json; return the path."""
-    directory = Path(backup_dir) if backup_dir else BACKUP_DIR
+    directory = Path(backup_dir) if backup_dir else default_backup_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{command_name}-{datetime.now():%Y%m%d-%H%M%S-%f}.json"
     with open(path, 'w', encoding='utf-8') as fh:

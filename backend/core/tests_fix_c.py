@@ -637,7 +637,13 @@ class ReportsVectorSearchTests(TestCase):
                    return_value=_FakeEncoder({"cash": 2.5, "audit": -6.0})):
             hit = self.server._financials_search({"query": "cash at year end"})
         self.assertTrue(hit["found"])
-        self.assertEqual([r["text"] for r in hit["results"]], ["cash table"])
+        texts = [r["text"] for r in hit["results"]]
+        # Since 2026-10-24 the text is quoted as a <source url= title=> block
+        # (data_filter.source_block) so the model reads it as third-party
+        # material; the chunk itself is the line between the tags.
+        self.assertEqual(len(texts), 1)
+        self.assertTrue(texts[0].startswith('<source url="https://x/fs.pdf"'), texts[0])
+        self.assertEqual(texts[0].split("\n")[1], "cash table")
         with patch("mcp_servers.retrieval_enhancements._get_cross_encoder",
                    return_value=_FakeEncoder({}, default=-8.0)):
             miss = self.server._financials_search({"query": "royalty buyback"})
