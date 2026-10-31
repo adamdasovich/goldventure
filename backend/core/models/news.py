@@ -271,13 +271,16 @@ class NewsReleaseManager(models.Manager):
     """Leaves search_vector out of every default read.
 
     The stored tsvector is about three quarters the size of the body
-    (151 MB against 208 MB across the table, 2026-10-31) and no Python
-    reads it: the two keyword searches filter on it in SQL. Deferring it
-    here keeps it out of list endpoints, the scrape loop and the admin,
-    and makes save() of a loaded instance write only the loaded columns,
-    so the vector is never overwritten from Python. .only() still wins
-    where a caller names its columns; values()/filter() are unaffected.
-    Related managers (company.news_releases) are built from this class."""
+    (151 MB against 208 MB across the table, 13 kB a row, 2026-10-31) and
+    no Python reads it: the two keyword searches filter on it in SQL.
+    Deferring it keeps it out of list endpoints, the scrape loop and the
+    admin. Related managers (company.news_releases) are built from this
+    class, and Meta.base_manager_name makes forward access
+    (flag.news_release) use it too; select_related('news_release') still
+    copies every column and needs .defer('news_release__search_vector')
+    where that matters. .only() wins where a caller names its columns;
+    values()/filter() are unaffected. Because the column is generated,
+    deferring it does not change how save() writes the row."""
 
     def get_queryset(self):
         return super().get_queryset().defer('search_vector')
@@ -373,18 +376,21 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    # to_tsvector('english', full_text), written by database triggers on
-    # insert (0121) and on any update that changes full_text or would
-    # leave the vector NULL (0124), so it is right however the body is
-    # stored (save(), update(), bulk_create()). Stored rather than an
-    # expression index because Postgres costs to_tsvector() as free and,
-    # for a common term, re-parsed every body in a sequential scan (83 s a
-    # pass, 2026-10-31). Never set it from Python; the default manager
-    # defers it, and serialize=False keeps it out of dumpdata and the
-    # repair commands' JSON backups. Tests: core/tests_news_search_vector.py.
-    search_vector = SearchVectorField(
-        null=True, editable=False, serialize=False,
-        help_text="to_tsvector('english', full_text), kept by database triggers (migrations 0121/0124)",
+    # to_tsvector('english', full_text) as a stored generated column
+    # (migration 0125): Postgres computes it on every insert and update,
+    # Model.save() never writes it, and it cannot be NULL. Stored rather
+    # than an expression index because Postgres costs to_tsvector() as
+    # free and, for a common term, re-parsed every body in a sequential
+    # scan (83 s a pass, 2026-10-31); a column is read, not parsed. The
+    # expression cannot be altered in place: a change is RemoveField +
+    # AddField, and the AddField rewrites the table under a full lock.
+    # serialize=False keeps it out of dumpdata and the repair commands'
+    # JSON backups. Tests: core/tests_news_search_vector.py.
+    search_vector = models.GeneratedField(
+        expression=SearchVector('full_text', config='english'),
+        output_field=SearchVectorField(),
+        db_persist=True,
+        serialize=False,
     )
 
     objects = NewsReleaseManager()
@@ -395,6 +401,10 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     class Meta:
         db_table = 'news_releases'
         ordering = ['-release_date']
+        # Forward access (flag.news_release) goes through the base manager;
+        # naming `objects` makes it defer search_vector as well. A base
+        # manager must not filter rows, and this one does not.
+        base_manager_name = 'objects'
         indexes = [
             models.Index(fields=['company', '-release_date']),
             GinIndex(fields=['search_vector'], name='news_releases_search_gin'),

@@ -28,6 +28,7 @@ CREATE TRIGGER news_releases_search_vector_upd
 
 TWO_TRIGGERS_SQL = """
 DROP TRIGGER IF EXISTS news_releases_search_vector_upd ON news_releases;
+DROP TRIGGER IF EXISTS news_releases_search_vector_nul ON news_releases;
 CREATE TRIGGER news_releases_search_vector_upd
     BEFORE UPDATE OF full_text ON news_releases
     FOR EACH ROW
