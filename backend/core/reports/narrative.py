@@ -43,6 +43,16 @@ SYSTEM_PROMPT = (
 )
 
 
+def _round2(value: Any) -> float | None:
+    """Two decimals for a figure the model will quote verbatim; None stays None."""
+    if value is None:
+        return None
+    try:
+        return round(float(value), 2)
+    except (TypeError, ValueError):
+        return None
+
+
 def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
     """
     Trim the full data_snapshot to just what narrative needs. Keeps the
@@ -88,9 +98,11 @@ def _digest_for_prompt(data: dict[str, Any]) -> dict[str, Any]:
         'jmi_indexes': [
             {
                 'name': ix.get('name'),
-                'level': ix.get('level'),
-                'wow_change_pct': ix.get('wow_change_pct'),
-                'since_base_pct': ix.get('since_base_pct'),
+                # Rounded here as well as in the collector: the model quotes
+                # what it is given, and older snapshots carry raw floats.
+                'level': _round2(ix.get('level')),
+                'wow_change_pct': _round2(ix.get('wow_change_pct')),
+                'since_base_pct': _round2(ix.get('since_base_pct')),
                 'base': ix.get('base_label'),
                 'members': ix.get('members'),
                 'equal_weighted_small_sample': bool(ix.get('small_sample')),

@@ -1109,13 +1109,18 @@ def get_index_week(week_ending: date) -> list[dict[str, Any]]:
             added += [a['name'] for a in d.get('adds', [])]
             removed += [x['name'] for x in d.get('drops', [])] + [x['name'] for x in d.get('removed', [])]
         days = last_trading_days(v_end.date, 22)
-        series = [{'d': d.isoformat(), 'p': float(lv)} for d, lv in
+        series = [{'d': d.isoformat(), 'p': round(float(lv), 2)} for d, lv in
                   IndexValue.objects.filter(index=idx, date__in=days).order_by('date').values_list('date', 'level')]
         members = len(rows)
+        # Two decimals throughout: the narrative model quotes these figures
+        # as given, and on 2026-10-30 the summary read "closed at
+        # 645.228046, down -3.9886682864020777%".
+        wow = _pct_change(v_start.level if v_start else None, v_end.level)
+        since_base = _pct_change(idx.base_value, v_end.level)
         out.append({
-            'code': idx.code, 'name': idx.name, 'date': v_end.date.isoformat(), 'level': float(v_end.level),
-            'wow_change_pct': _pct_change(v_start.level if v_start else None, v_end.level),
-            'since_base_pct': _pct_change(idx.base_value, v_end.level),
+            'code': idx.code, 'name': idx.name, 'date': v_end.date.isoformat(), 'level': round(float(v_end.level), 2),
+            'wow_change_pct': round(wow, 2) if wow is not None else None,
+            'since_base_pct': round(since_base, 2) if since_base is not None else None,
             'members': members,
             'small_sample': (not idx.is_master) and basket_weighting(rows) == 'equal',
             'status': v_end.status,
