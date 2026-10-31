@@ -1723,12 +1723,14 @@ def scrape_all_companies_news_task(self):
 
 
 @shared_task(bind=True, max_retries=3, retry_backoff=True, retry_backoff_max=600, retry_jitter=True, time_limit=600, soft_time_limit=580, on_failure=log_task_failure)
-def scrape_mining_news_task(self):
+def scrape_mining_news_task(self, user_id: int = None):
     """
     Background task to scrape mining news from configured sources.
     Runs the async news scraper and saves articles to the database.
 
-    Scheduled to run multiple times daily via Celery Beat.
+    Scheduled to run multiple times daily via Celery Beat; the manual
+    trigger (news_scrape_trigger) passes the superuser's id so the job row
+    records who asked and is_scheduled stays False. (review 2026-10-31)
     """
     from mcp_servers.news_scraper import run_scrape_job
     from .models import NewsScrapeJob
@@ -1739,7 +1741,8 @@ def scrape_mining_news_task(self):
         # Create a new scrape job record
         job = NewsScrapeJob.objects.create(
             status='pending',
-            is_scheduled=True
+            is_scheduled=user_id is None,
+            triggered_by_id=user_id,
         )
         logger.info(f"Created scrape job {job.id}")
 
@@ -3171,7 +3174,10 @@ def send_weekly_briefings_task(self):
         email_briefing_enabled=True, is_active=True,
     ).exclude(email='')
 
-    week = today_et()
+    # Keyed on the week the briefing covers, not the day it is sent: a run
+    # finished after midnight, or re-run on Tuesday to complete a partial
+    # send, would otherwise mail everyone twice. (review 2026-10-31)
+    week = _most_recent_friday()
     done = _weekly_mail_sent_to('briefing', week)
     sent = skipped = failed = already = 0
     try:

@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 from dataclasses import dataclass
 from contextlib import contextmanager
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 import psycopg2
@@ -416,13 +416,15 @@ REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 
 
 def resolve_redirect(current_url: str, location: str) -> str:
-    """Absolute target of a Location header, as core.security_utils.
-    validate_redirect_url resolves a relative one: a leading slash is put on
-    the current URL's scheme and host; anything else is left as sent."""
-    if location.startswith('/') and not location.startswith('//'):
-        parsed = urlparse(current_url)
-        return f"{parsed.scheme}://{parsed.netloc}{location}"
-    return location
+    """Absolute target of a Location header.
+
+    RFC 7231 allows a relative reference, and IIS/ASP sites send ones with
+    no leading slash ("report.pdf", "../files/x.pdf"); the first version
+    only handled "/path" and passed the rest to requests.get verbatim,
+    which raised MissingSchema past the download loop's handlers (review
+    2026-10-31). urljoin resolves every form against the current URL, and
+    an absolute Location comes back unchanged."""
+    return urljoin(current_url, location.strip())
 
 
 def get_checking_redirects(url: str, **kwargs) -> requests.Response:

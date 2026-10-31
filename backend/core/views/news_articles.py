@@ -377,7 +377,9 @@ def news_scrape_trigger(request):
     # it does not have. GET /api/news/scrape/status/ lists the row once the
     # worker picks the task up.
     from ..tasks import scrape_mining_news_task
-    result = scrape_mining_news_task.apply_async(queue='scrape')
+    result = scrape_mining_news_task.apply_async(
+        kwargs={'user_id': request.user.id}, queue='scrape',
+    )
 
     return Response({
         'message': 'Scrape job queued on the scrape worker',

@@ -46,7 +46,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_full_name(self, obj):
         """Get user's full name"""
-        return obj.get_full_name() if hasattr(obj, 'get_full_name') else f"{obj.first_name} {obj.last_name}".strip() or obj.username
+        return (obj.get_full_name() if hasattr(obj, 'get_full_name') else f"{obj.first_name} {obj.last_name}".strip()) or obj.username
 
 
 
@@ -67,7 +67,7 @@ class UserBriefSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_full_name(self, obj):
-        return obj.get_full_name() if hasattr(obj, 'get_full_name') else f"{obj.first_name} {obj.last_name}".strip() or obj.username
+        return (obj.get_full_name() if hasattr(obj, 'get_full_name') else f"{obj.first_name} {obj.last_name}".strip()) or obj.username
 
 
 
@@ -85,5 +85,5 @@ class AdminUserSerializer(serializers.ModelSerializer):
 
     def get_full_name(self, obj):
         """Get user's full name"""
-        return obj.get_full_name() if hasattr(obj, 'get_full_name') else f"{obj.first_name} {obj.last_name}".strip() or obj.username
+        return (obj.get_full_name() if hasattr(obj, 'get_full_name') else f"{obj.first_name} {obj.last_name}".strip()) or obj.username
 

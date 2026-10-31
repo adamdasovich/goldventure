@@ -59,6 +59,17 @@ def chat_options(request) -> dict:
     return {'mode': mode, 'dialogue_id': dialogue_id, 'save': bool(save)}
 
 
+def _as_bool(value) -> bool:
+    """A JSON boolean, or the strings a form sends. ``bool("false")`` is
+    True, which would have recorded consent the owner refused (review
+    2026-10-31)."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
 def _title_from(question: str) -> str:
     text = re.sub(r'\s+', ' ', (question or '')).strip()
     if len(text) <= TITLE_MAX:
@@ -227,10 +238,10 @@ def socrates_dialogue_detail(request, dialogue_id):
             d.title = _title_from(str(request.data.get('title') or ''))
             fields.append('title')
         if 'listed_in_agora' in request.data:
-            d.listed_in_agora = bool(request.data.get('listed_in_agora'))
+            d.listed_in_agora = _as_bool(request.data.get('listed_in_agora'))
             fields.append('listed_in_agora')
         if 'publish_consent' in request.data:
-            d.publish_consent = bool(request.data.get('publish_consent'))
+            d.publish_consent = _as_bool(request.data.get('publish_consent'))
             fields.append('publish_consent')
         if fields:
             d.save(update_fields=fields + ['updated_at'])

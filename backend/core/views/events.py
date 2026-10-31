@@ -271,7 +271,7 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             user_data = {
                 'id': reg.user.id,
                 'username': reg.user.username,
-                'full_name': reg.user.get_full_name() if hasattr(reg.user, 'get_full_name') else f"{reg.user.first_name} {reg.user.last_name}".strip() or reg.user.username,
+                'full_name': (reg.user.get_full_name() if hasattr(reg.user, 'get_full_name') else f"{reg.user.first_name} {reg.user.last_name}".strip()) or reg.user.username,
             }
             if show_email:
                 user_data['email'] = reg.user.email

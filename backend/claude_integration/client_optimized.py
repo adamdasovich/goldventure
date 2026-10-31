@@ -111,6 +111,21 @@ def _declared_limit(parameters: Dict) -> int:
     return 0
 
 
+def _result_text(result, _depth: int = 0) -> str:
+    """Every string inside a tool result, joined, for the injection scan;
+    no JSON encoding, so a 50k-character report body is walked, not
+    re-serialised. Depth-capped against pathological nesting."""
+    if isinstance(result, str):
+        return result
+    if _depth > 6:
+        return ''
+    if isinstance(result, dict):
+        return '\n'.join(_result_text(v, _depth + 1) for v in result.values())
+    if isinstance(result, (list, tuple)):
+        return '\n'.join(_result_text(v, _depth + 1) for v in result)
+    return ''
+
+
 def serialize_tool_result(result) -> str:
     """
     JSON for the model, not Python repr. repr's single quotes and True/None
@@ -551,13 +566,15 @@ class OptimizedClaudeClient:
             # or report telling "you" to ignore rules) is flagged on the
             # Evidence row and in the result's metadata; nothing is dropped.
             # The system prompt tells the model such text is quoted material.
-            serialized = serialize_tool_result(result)
-            injection_flag = not check_prompt_injection(serialized)[0]
+            # Scanned on the dict's own text so the (large) result is
+            # serialised exactly once, after the flag is set. (review
+            # 2026-10-31)
+            injection_flag = not check_prompt_injection(_result_text(result))[0]
             if injection_flag:
                 trail['injection_flag'] = True
                 if isinstance(result, dict):
                     result['injection_flag'] = True
-                    serialized = serialize_tool_result(result)
+            serialized = serialize_tool_result(result)
             all_tool_calls.append({
                 'tool': tool_name,
                 'input': content_block.input,

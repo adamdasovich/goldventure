@@ -276,14 +276,6 @@ class SubscriptionAgreementViewSet(viewsets.ModelViewSet):
 
         return queryset.order_by('-created_at')
 
-    def _is_company_rep(self, agreement):
-        user = self.request.user
-        return (
-            user.user_type in ('company', 'mining_company')
-            and user.company_id is not None
-            and user.company_id == agreement.company_id
-        )
-
     def _require_mutable(self, agreement, verb):
         """Investor-only, and only until the agreement is signed.
 

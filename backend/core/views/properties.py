@@ -700,11 +700,34 @@ class PropertyInquiryViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         if self.action in ('update', 'partial_update'):
             # The owner changes the status; the inquirer their own message.
             # Decided from the row, so the serializer matches perform_update.
-            inquiry = self.get_object()
-            if inquiry.listing.prospector.user_id == self.request.user.id:
+            if self._inquiry_role(self.get_object()) == 'owner':
                 return PropertyInquiryStatusSerializer
             return PropertyInquiryInquirerEditSerializer
         return PropertyInquirySerializer
+
+    def get_object(self):
+        # DRF's update() fetches the row and get_serializer_class above
+        # needs it too; one lookup and one permission pass per request
+        # instead of two. (review 2026-10-31)
+        obj = getattr(self, '_inquiry_obj', None)
+        if obj is None:
+            obj = self._inquiry_obj = super().get_object()
+        return obj
+
+    def _inquiry_role(self, inquiry):
+        """'owner' (the listing's prospector), 'inquirer' or None, computed
+        once per request; perform_update and get_serializer_class agree."""
+        role = getattr(self, '_inquiry_role_cache', None)
+        if role is None:
+            user_id = self.request.user.id
+            if inquiry.listing.prospector.user_id == user_id:
+                role = 'owner'
+            elif inquiry.inquirer_id == user_id:
+                role = 'inquirer'
+            else:
+                role = 'none'
+            self._inquiry_role_cache = role
+        return None if role == 'none' else role
 
     def get_queryset(self):
         user = self.request.user
@@ -767,12 +790,12 @@ class PropertyInquiryViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         instance = serializer.instance
-        user = self.request.user
-        if instance.listing.prospector.user_id == user.id:
+        role = self._inquiry_role(instance)
+        if role == 'owner':
             # The listing owner: status only (PropertyInquiryStatusSerializer).
             serializer.save()
             return
-        if instance.inquirer_id == user.id:
+        if role == 'inquirer':
             # 2026-10-24: the inquirer may correct their own message while it
             # is still unread ('new' is the one unread status in
             # PropertyInquiry.INQUIRY_STATUS); once read, responded or

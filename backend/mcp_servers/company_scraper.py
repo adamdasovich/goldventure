@@ -4530,7 +4530,12 @@ class CompanyDataScraper:
         # Format 1: ISO format (2025-12-18)
         date_match = re.search(r'(\d{4})[/-](\d{2})[/-](\d{2})', text)
         if date_match:
-            return f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}"
+            # Through _ymd like the other numeric shapes: "2026-13-45" in a
+            # reference number matched here and skipped the range check
+            # the slash/dot formats got. (review 2026-10-31)
+            iso = _ymd(*date_match.groups())
+            if iso:
+                return iso
 
         # Format 1.5: XX/XX/YY or XX/XX/YYYY (01/06/26 or 01/06/2026). This
         # used to read every slashed date as month-first with no range check,
