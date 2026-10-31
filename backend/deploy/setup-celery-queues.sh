@@ -209,6 +209,12 @@ ExecStart=${VENV} -A config beat \\
 Restart=always
 RestartSec=10
 
+# Single process that runs no tasks, but it was uncapped at 615 MB once;
+# capped so a beat leak can never make the OOM killer pick a victim
+# elsewhere (the live unit carried these before the script wrote it).
+MemoryHigh=700M
+MemoryMax=900M
+
 KillMode=control-group
 KillSignal=SIGTERM
 TimeoutStopSec=20
