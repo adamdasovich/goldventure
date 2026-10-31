@@ -21,6 +21,15 @@ type ReleaseLike = {
  * release can arrive from different buckets without a stable id only if the
  * serializer changes, but the fallback keeps that from resurfacing dupes.
  */
+/**
+ * The `?fields=` list the company profile asks `/news-releases/` for. One
+ * constant for the layout's JSON-LD and the page's list, so both fetches
+ * ask for the same URL and Next's fetch cache serves the second from the
+ * first (and `full_text`, the 3 MB that broke caching, stays out).
+ */
+export const PROFILE_NEWS_RELEASE_FIELDS =
+  "id,title,release_date,release_type,url,summary,updated_at";
+
 export function dedupeReleases<T extends ReleaseLike>(releases: T[]): T[] {
   const seen = new Set<string>();
   const out: T[] = [];

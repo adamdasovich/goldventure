@@ -195,7 +195,8 @@ write_unit celery-worker.service \
 # document_processor_hybrid stopped importing docling at module level).
 # Scheduler is Celery's default PersistentScheduler (CELERY_BEAT_SCHEDULER is
 # not set; django_celery_beat is installed but not in INSTALLED_APPS); its
-# state file is the gitignored backend/celerybeat-schedule that settings.py
+# state file is ${SVC_HOME}/celerybeat-schedule (moved there from the
+# root-owned code tree on 2026-10-31 so beat can recreate it) that settings.py
 # says to delete after a CELERY_TIMEZONE change. The pidfile lives in a
 # RuntimeDirectory systemd creates at start and removes at stop, so a crash
 # never leaves a stale pidfile for beat to refuse to start over.
@@ -220,7 +221,7 @@ Environment=PYTHONPYCACHEPREFIX=${SVC_HOME}/pycache
 EnvironmentFile=-/etc/goldventure/ga4.env
 RuntimeDirectory=celery-beat
 ExecStart=${VENV} -A config beat \\
-    --schedule=${WORKDIR}/celerybeat-schedule \\
+    --schedule=${SVC_HOME}/celerybeat-schedule \\
     --pidfile=/run/celery-beat/celery-beat.pid \\
     --logfile=/var/log/celery-beat.log
 

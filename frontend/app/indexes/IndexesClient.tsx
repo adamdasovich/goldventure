@@ -40,9 +40,17 @@ export default function IndexesClient({
   const [fetchedKey, setFetchedKey] = useState<string | null>(
     initialHistory ? fetchKey : null,
   );
+  // The default selection with the server's history needs no fetch; coming
+  // back to it mid-flight must also clear a spinner the cancelled fetch will
+  // never clear (review 2026-10-31).
+  const servedByServer =
+    code === "jmi" &&
+    days === 365 &&
+    !!initialHistory &&
+    history === initialHistory;
   if (fetchedKey !== fetchKey) {
     setFetchedKey(fetchKey);
-    setLoading(true);
+    setLoading(!servedByServer);
   }
 
   useEffect(() => {
@@ -55,13 +63,7 @@ export default function IndexesClient({
   }, [initialList.length]);
 
   useEffect(() => {
-    if (
-      code === "jmi" &&
-      days === 365 &&
-      initialHistory &&
-      history === initialHistory
-    )
-      return;
+    if (servedByServer) return;
     let cancelled = false;
     indexesAPI
       .history(code, days, true)

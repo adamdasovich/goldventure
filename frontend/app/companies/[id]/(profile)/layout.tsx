@@ -1,5 +1,8 @@
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
-import { dedupeReleases } from "@/lib/newsReleases";
+import {
+  dedupeReleases,
+  PROFILE_NEWS_RELEASE_FIELDS,
+} from "@/lib/newsReleases";
 import type { Company, NewsRelease } from "@/lib/api";
 import { jsonLd } from "@/lib/jsonLd";
 
@@ -21,10 +24,6 @@ const API_BASE_URL =
   process.env.API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
-
-// Same list in page.tsx, so both fetches ask for the same URL.
-const NEWS_RELEASE_FIELDS =
-  "id,title,release_date,release_type,url,summary,updated_at";
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -51,7 +50,7 @@ export default async function CompanyProfileLayout({
       // cache for a fetch, so the page re-fetched it on every revalidation.
       // These are the keys the JSON-LD below and the profile page read.
       fetch(
-        `${API_BASE_URL}/companies/${numericId}/news-releases/?fields=${NEWS_RELEASE_FIELDS}`,
+        `${API_BASE_URL}/companies/${numericId}/news-releases/?fields=${PROFILE_NEWS_RELEASE_FIELDS}`,
         { next: { revalidate: 1800 } },
       ),
     ]);

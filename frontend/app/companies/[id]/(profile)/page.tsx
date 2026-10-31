@@ -6,7 +6,10 @@ import CompanyProfileContent, {
 import type { NewsRelease, Project } from "@/lib/api";
 import { parseCompanyIdParam } from "@/lib/companyUrl";
 import { companyStaticParams } from "@/lib/companyStaticParams";
-import { dedupeReleases } from "@/lib/newsReleases";
+import {
+  dedupeReleases,
+  PROFILE_NEWS_RELEASE_FIELDS,
+} from "@/lib/newsReleases";
 import { fetchWithRetry } from "@/lib/newsFeed";
 import { relatedCompanies } from "@/lib/relatedCompanies";
 
@@ -14,10 +17,6 @@ const API_BASE_URL =
   process.env.API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
-
-// Same list as (profile)/layout.tsx, so both fetches ask for the same URL.
-const NEWS_RELEASE_FIELDS =
-  "id,title,release_date,release_type,url,summary,updated_at";
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -61,7 +60,7 @@ export default async function CompanyDetailPage({ params }: Props) {
       // `fields=` drops `full_text` (3.3 MB for one company, over Next's
       // 2 MB fetch-cache ceiling); see the note in (profile)/layout.tsx.
       fetchWithRetry(
-        `${API_BASE_URL}/companies/${numericId}/news-releases/?fields=${NEWS_RELEASE_FIELDS}`,
+        `${API_BASE_URL}/companies/${numericId}/news-releases/?fields=${PROFILE_NEWS_RELEASE_FIELDS}`,
         opts,
       ),
       fetchWithRetry(

@@ -115,7 +115,6 @@ def holidays_between(first_year: int, last_year: int) -> set:
     return out
 
 
-TSX_HOLIDAYS = holidays_between(FIRST_YEAR, date.today().year + YEARS_AHEAD)
 
 
 def is_trading_day(d: date) -> bool:
@@ -176,3 +175,9 @@ def today_et() -> date:
     day ahead of the market from 8 PM ET."""
     from django.utils import timezone
     return timezone.localtime(timezone.now()).date()
+
+
+# Defined last: it needs today_et (Toronto's year, never the droplet's UTC
+# one, which is a day ahead from 8 PM ET). Read at call time by
+# is_trading_day, so tests can patch it.
+TSX_HOLIDAYS = holidays_between(FIRST_YEAR, today_et().year + YEARS_AHEAD)

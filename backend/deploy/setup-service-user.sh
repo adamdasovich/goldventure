@@ -43,7 +43,13 @@ chown -R "$SVC_USER:$SVC_USER" "$SVC_HOME"
 echo "==> paths the app writes"
 install -d -o "$SVC_USER" -g "$SVC_USER" "$BACKEND/media" "$BACKEND/data_backups"
 chown -R "$SVC_USER:$SVC_USER" "$BACKEND/media" "$BACKEND/data_backups"
-[ -f "$BACKEND/celerybeat-schedule" ] && chown "$SVC_USER:$SVC_USER" "$BACKEND/celerybeat-schedule"
+# beat's PersistentScheduler shelve: under the service home, where beat can
+# delete and recreate it (a corrupt shelve, a CELERY_TIMEZONE change); the
+# code tree stays root-owned. Moved once from its old place in backend/.
+if [ -f "$BACKEND/celerybeat-schedule" ] && [ ! -f "$SVC_HOME/celerybeat-schedule" ]; then
+  mv "$BACKEND/celerybeat-schedule" "$SVC_HOME/celerybeat-schedule"
+fi
+[ -f "$SVC_HOME/celerybeat-schedule" ] && chown "$SVC_USER:$SVC_USER" "$SVC_HOME/celerybeat-schedule"
 chown "root:$SVC_USER" "$BACKEND/.env" && chmod 640 "$BACKEND/.env"
 for f in celery-worker celery-scrape celery-interactive celery-beat gunicorn-access gunicorn-error daphne; do
   touch "/var/log/$f.log"

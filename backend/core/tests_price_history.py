@@ -462,6 +462,19 @@ class TradeDateStampTests(TestCase):
     def dates(self):
         return sorted(StockPrice.objects.filter(company=self.qgr).values_list('date', flat=True))
 
+    def test_a_no_trade_day_still_stamps_the_company_price_and_cap(self):
+        # Review 2026-10-31: the row is skipped, the company's figure is not.
+        q = self.quote('2026-10-29')
+        self.qgr.shares_outstanding = 1000
+        self.qgr.save(update_fields=['shares_outstanding'])
+        with patch.object(self.s, 'fx_to_usd', return_value=Decimal('1')):
+            self.assertIsNone(self.s.save_price(self.qgr, q))
+        self.assertFalse(MarketData.objects.filter(company=self.qgr, date=self.TODAY).exists())
+        self.qgr.refresh_from_db()
+        close = Decimal(str(q['close']))
+        self.assertEqual(self.qgr.current_price, close)
+        self.assertEqual(self.qgr.market_cap_usd, (close * 1000).quantize(Decimal('0.01')))
+
     def test_yesterdays_last_trade_writes_no_row_today(self):
         from mcp_servers.stock_price_scraper import get_price_quoted
         StockPrice.objects.create(company=self.qgr, date=date(2026, 10, 29), close_price=Decimal('0.19'))

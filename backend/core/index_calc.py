@@ -947,23 +947,24 @@ def restate_closed_spells(index: IndexDefinition, day: date) -> List[dict]:
     return changed
 
 
-def fresh_window_from(index: IndexDefinition, rows, day: date) -> Optional[date]:
+def fresh_window_from(index: IndexDefinition, rows, day: date,
+                      master_published: Optional[bool] = None) -> Optional[date]:
     """The first day of the freshness window for `day`, or None when the
     strict rule (a close dated that day) applies: the master, a cap-weighted
     basket, and any basket on a day the master did not publish."""
     if index.is_master or not rows or rows[0].weighting != 'equal':
         return None
-    if not IndexValue.objects.filter(index__commodity='', date=day, status='published').exists():
+    # run_day hands the master's status down; a lone recompute of one
+    # sub-index reads the master's stored row for the day.
+    if master_published is None:
+        master_published = IndexValue.objects.filter(index__commodity='', date=day, status='published').exists()
+    if not master_published:
         return None
-    start = day
-    for _ in range(FRESH_WINDOW_DAYS - 1):
-        start -= timedelta(days=1)
-        while not is_trading_day(start):
-            start -= timedelta(days=1)
-    return start
+    return last_trading_days(day, FRESH_WINDOW_DAYS)[0]
 
 
-def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Optional[IndexValue]:
+def calculate_day(index: IndexDefinition, day: date, force: bool = False,
+                  master_published: Optional[bool] = None) -> Optional[IndexValue]:
     """The level for `day`. Returns None when the day is not a trading day,
     the index has no base yet, or its basket is empty. A published day is
     left alone unless `force`. Everything the day writes (share
@@ -1030,7 +1031,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         carried = 0
         held = []
         priced = []
-        window_from = fresh_window_from(index, rows, day)
+        window_from = fresh_window_from(index, rows, day, master_published)
         for r in rows:
             p, pd, _ = closes.get(r.company_id, (None, None, ''))
             if p is None:
@@ -1629,8 +1630,11 @@ def run_day(day: date, force: bool = False, defs=None,
         if not acquired:
             logger.warning('Index run for %s skipped: another run holds %s', day, RUN_LOCK)
             return out
+        master_published = None
         for idx in defs:
-            out[idx.code] = calculate_day(idx, day, force=force)
+            out[idx.code] = calculate_day(idx, day, force=force, master_published=master_published)
+            if idx.is_master:
+                master_published = out[idx.code] is not None and out[idx.code].status == 'published'
             apply_deletions(idx, day)
         review = [ref for ref, eff in review_dates(day, day) if eff == day]
         if review and not IndexEvent.objects.filter(index__in=defs, date=day, kind='reconstitution').exists():

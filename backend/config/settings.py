@@ -528,7 +528,8 @@ CELERY_RESULT_SERIALIZER = 'json'
 # 8 AM EDT all summer. Market-anchored schedules (the 4:30 PM stock fetch)
 # especially need ET, because the close is defined in ET year-round.
 # NOTE: changing this again requires deleting the celerybeat-schedule state
-# file before restarting celery-beat, or stale last-run times can misfire.
+# file (/var/lib/goldventure/celerybeat-schedule since 2026-10-31) before
+# restarting celery-beat, or stale last-run times can misfire.
 CELERY_TIMEZONE = 'America/Toronto'
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 30 * 60  # 30 minutes max

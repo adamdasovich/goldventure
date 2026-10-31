@@ -283,7 +283,8 @@ restarts**. A failed deploy costs a restart rather than an outage.
 > the unprivileged `goldventure` user (home `/var/lib/goldventure`, which holds
 > the Playwright browsers, the Hugging Face cache, crawl4ai's profile and the
 > bytecode cache); `deploy/setup-service-user.sh` creates it, copies the caches
-> from root's, and chowns `media/`, `data_backups/`, `celerybeat-schedule`,
+> from root's, and chowns `media/`, `data_backups/`, beat's schedule file
+> (moved to `/var/lib/goldventure/celerybeat-schedule`),
 > `.env` (640, group goldventure) and the `/var/log` files. The GPU
 > orchestrator and pm2 stay root. A `manage.py` run as root that writes under
 > `media/` or `data_backups/` leaves root-owned files the services cannot

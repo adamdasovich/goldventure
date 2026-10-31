@@ -876,6 +876,24 @@ class StockPriceScraper:
                       low_price=quote.get('low') or close)
         return stock, market
 
+    def _market_cap_usd(self, company, stock_fields: Dict) -> Optional[Decimal]:
+        """shares x close x FX, when the share count and the rate are known."""
+        if not company.shares_outstanding:
+            return None
+        rate = self.fx_to_usd(stock_fields['currency'])
+        if not rate:
+            return None
+        return (stock_fields['close_price'] * company.shares_outstanding * rate).quantize(Decimal('0.01'))
+
+    @staticmethod
+    def _stamp_company(company, stock_fields: Dict, market_cap_usd: Optional[Decimal]) -> None:
+        company.current_price = stock_fields['close_price']
+        fields = ['current_price', 'updated_at']
+        if market_cap_usd is not None:
+            company.market_cap_usd = market_cap_usd
+            fields.append('market_cap_usd')
+        company.save(update_fields=fields)
+
     def save_price(self, company, quote: Dict) -> Optional[bool]:
         """
         Save price data to both StockPrice and MarketData models.
@@ -915,6 +933,11 @@ class StockPriceScraper:
                     logger.info(f"{company.ticker_symbol}: no trade on {fetch_day} (last trade {last}, "
                                 f"{quote.get('source')} last {quote['close']}); no row written")
                     record_price_quoted(company.id, last, fetch_day)
+                    # No row, but the company's own figure still moves with
+                    # the share count and FX (review 2026-10-31): the screener
+                    # and the index admin read company.market_cap_usd.
+                    stock_fields, _ = self.price_row_fields(company, quote, None)
+                    self._stamp_company(company, stock_fields, self._market_cap_usd(company, stock_fields))
                     return None
 
             # Derive day-over-day change from our own previous stored close
@@ -938,26 +961,16 @@ class StockPriceScraper:
             # rate are both known. The screeners and peer comparison read it
             # off the latest MarketData row, which every daily fetch used to
             # leave null; the company's own figure moves with it.
-            market_cap_usd = None
-            if company.shares_outstanding:
-                rate = self.fx_to_usd(stock_fields['currency'])
-                if rate:
-                    market_cap_usd = (stock_fields['close_price'] * company.shares_outstanding * rate
-                                      ).quantize(Decimal('0.01'))
-                    market_fields['market_cap_usd'] = market_cap_usd
+            market_cap_usd = self._market_cap_usd(company, stock_fields)
+            if market_cap_usd is not None:
+                market_fields['market_cap_usd'] = market_cap_usd
 
             # Also save to MarketData for AI assistant access
             MarketData.objects.update_or_create(
                 company=company, date=trade_date, defaults=market_fields,
             )
 
-            # Also update the company's current_price field
-            company.current_price = stock_fields['close_price']
-            fields = ['current_price', 'updated_at']
-            if market_cap_usd is not None:
-                company.market_cap_usd = market_cap_usd
-                fields.append('market_cap_usd')
-            company.save(update_fields=fields)
+            self._stamp_company(company, stock_fields, market_cap_usd)
 
             logger.info(f"{'Created' if created else 'Updated'} price for {company.ticker_symbol}: ${quote['close']}")
             return True
