@@ -72,3 +72,9 @@ gpu_orchestrator.env.bak-*
 
 # IR outreach send log (who has been emailed); operational, not source
 outreach/
+
+# The dated venv-<stamp> directories and the venv / venv-prev symlinks that
+# swap_venv.sh manages (2026-10-31); the plain venv/ rule misses a symlink.
+venv
+venv-*
+venv-prev
