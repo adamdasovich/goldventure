@@ -174,25 +174,32 @@ class KitcoScraper:
                     # Everything after the ask, up to '%', is Change (3-decimal,
                     # optional) followed by Pct (2-decimal).
                     tail = left[left_prices[1].end():]
-                    change_m = re.match(r'\d{1,3}(?:,\d{3})*\.\d{3}', tail)
+                    # Since 2026-10-30 Kitco writes the sign into the cell text
+                    # on a down day ("-146.100-3.63%"). The unsigned change
+                    # regex then missed the amount, and the percent regex read
+                    # "146.10" out of the amount: the homepage showed gold
+                    # down 143% in a day. Accept an optional sign on both.
+                    change_m = re.match(r'[+-]?\d{1,3}(?:,\d{3})*\.\d{3}', tail)
                     if change_m:
                         price_data['change_amount'] = _dec(change_m.group())
                         tail = tail[change_m.end():]
-                    pct_m = re.search(PRICE_RE, tail)
+                    pct_m = re.search(r'[+-]?' + PRICE_RE, tail)
                     if pct_m:
                         price_data['change_percent'] = _dec(pct_m.group())
 
-                    # Kitco encodes direction as a CSS class on the change cells
-                    # (BidAskGrid_changeUp / changeDown / changeNeutral, hashed
-                    # suffix) rather than a +/- sign in the text. Parsed change
-                    # values are magnitudes, so flip them negative on a 'down'
-                    # row; 'up'/'neutral' stay positive/zero. Substring-match the
-                    # rendered HTML — the changeUp/Down/Neutral class only appears
-                    # on this metal's change cells, and it sidesteps BS4's
-                    # version-dependent class_ filter behaviour.
+                    # Kitco used to encode direction only as a CSS class on the
+                    # change cells (BidAskGrid_changeUp / changeDown /
+                    # changeNeutral, hashed suffix), with the text an unsigned
+                    # magnitude. Flip an unsigned value negative on a 'down'
+                    # row; a value that already carries its sign is left
+                    # alone so it is not negated twice. Substring-match the
+                    # rendered HTML — the changeUp/Down/Neutral class only
+                    # appears on this metal's change cells, and it sidesteps
+                    # BS4's version-dependent class_ filter behaviour.
                     if 'changeDown' in str(div):
-                        price_data['change_amount'] = -price_data['change_amount']
-                        price_data['change_percent'] = -price_data['change_percent']
+                        for key in ('change_amount', 'change_percent'):
+                            if price_data[key] > 0:
+                                price_data[key] = -price_data[key]
 
                     # Low / High are the first two prices after '%'.
                     right_prices = re.findall(PRICE_RE, right)
