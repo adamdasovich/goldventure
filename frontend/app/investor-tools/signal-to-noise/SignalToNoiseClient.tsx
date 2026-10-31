@@ -40,11 +40,18 @@ export default function SignalToNoiseClient() {
   const [months, setMonths] = useState("0");
   const [search, setSearch] = useState("");
 
-  useEffect(() => {
-    let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
+  // A filter change shows the spinner and clears the old error in the same
+  // render; the effect below only starts the request for the new filters.
+  const fetchKey = `${minReleases}|${months}`;
+  const [fetchedKey, setFetchedKey] = useState(fetchKey);
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
     setLoading(true);
     setError(null);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
     toolsAPI
       .signalToNoise({ min_releases: minReleases, months })
       .then((d) => !cancelled && setData(d))
@@ -73,7 +80,6 @@ export default function SignalToNoiseClient() {
 
   return (
     <>
-
       <section className="px-4 sm:px-6 lg:px-8 pb-16">
         <div className="max-w-7xl mx-auto">
           {loading && (
@@ -202,7 +208,9 @@ export default function SignalToNoiseClient() {
               ) : (
                 <div className="glass-card rounded-xl overflow-hidden">
                   {/* These tables are wider than a phone; say so rather than leaving the overflow to be discovered. */}
-                  <p className="lg:hidden px-4 pt-3 text-xs text-slate-500">Swipe the table sideways to see all columns.</p>
+                  <p className="lg:hidden px-4 pt-3 text-xs text-slate-500">
+                    Swipe the table sideways to see all columns.
+                  </p>
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm min-w-[700px]">
                       <thead>

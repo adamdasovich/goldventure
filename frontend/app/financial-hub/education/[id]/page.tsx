@@ -1,16 +1,10 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from 'next/navigation';
-import {
-  ArrowLeft,
-  Clock,
-  CheckCircle,
-  BookOpen,
-  Award
-} from 'lucide-react';
-import { sanitize } from '@/lib/sanitize';
-import { apiFetch } from '@/lib/api';
+import { useState, useEffect, useRef } from "react";
+import { useRouter, useParams } from "next/navigation";
+import { ArrowLeft, Clock, CheckCircle, BookOpen, Award } from "lucide-react";
+import { sanitize } from "@/lib/sanitize";
+import { apiFetch } from "@/lib/api";
 
 interface EducationalModule {
   id: number;
@@ -33,29 +27,27 @@ export default function ModuleContent() {
   const params = useParams();
   const [module, setModule] = useState<EducationalModule | null>(null);
   const [loading, setLoading] = useState(true);
-  const [startTime, setStartTime] = useState<number>(() => Date.now());
+  // When the reading started. Read only when the module is completed, never
+  // rendered, so a ref: restarting it for a new id needs no re-render.
+  const startTime = useRef<number | null>(null);
   const [completing, setCompleting] = useState(false);
 
-  const fetchModule = async (id: string) => {
-    try {
-      // apiFetch attaches the stored session token itself (and refreshes an
-      // expired one); an anonymous visitor sends no Authorization header.
-      const data = await apiFetch<EducationalModule>(
-        `/education/modules/${encodeURIComponent(id)}/`,
-      );
-      setModule(data);
-    } catch (error) {
-      console.error('Error fetching module:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const fetchModule = (id: string) =>
+    // apiFetch attaches the stored session token itself (and refreshes an
+    // expired one); an anonymous visitor sends no Authorization header.
+    apiFetch<EducationalModule>(`/education/modules/${encodeURIComponent(id)}/`)
+      .then((data) => setModule(data))
+      .catch((error) => {
+        console.error("Error fetching module:", error);
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
     if (params.id) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- load the module and restart the reading timer when the id changes
       fetchModule(params.id as string);
-      setStartTime(Date.now());
+      startTime.current = Date.now();
     }
   }, [params.id]);
 
@@ -63,11 +55,13 @@ export default function ModuleContent() {
     if (!module) return;
 
     setCompleting(true);
-    const timeSpentSeconds = Math.floor((Date.now() - startTime) / 1000);
+    const timeSpentSeconds = Math.floor(
+      (Date.now() - (startTime.current ?? Date.now())) / 1000,
+    );
 
     try {
       await apiFetch(`/education/modules/${module.id}/complete/`, {
-        method: 'POST',
+        method: "POST",
         body: JSON.stringify({
           time_spent_seconds: timeSpentSeconds,
           passed: true,
@@ -75,10 +69,10 @@ export default function ModuleContent() {
       });
       // Refresh module data
       await fetchModule(params.id as string);
-      alert('Module completed successfully!');
+      alert("Module completed successfully!");
     } catch (error) {
-      console.error('Error completing module:', error);
-      alert('Failed to mark module as complete');
+      console.error("Error completing module:", error);
+      alert("Failed to mark module as complete");
     } finally {
       setCompleting(false);
     }
@@ -89,7 +83,9 @@ export default function ModuleContent() {
       <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-          <p className="text-slate-600 dark:text-slate-300">Loading module...</p>
+          <p className="text-slate-600 dark:text-slate-300">
+            Loading module...
+          </p>
         </div>
       </div>
     );
@@ -107,7 +103,7 @@ export default function ModuleContent() {
             This educational module could not be found.
           </p>
           <button
-            onClick={() => router.push('/financial-hub/education')}
+            onClick={() => router.push("/financial-hub/education")}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
           >
             Back to Education Hub
@@ -125,7 +121,7 @@ export default function ModuleContent() {
         {/* Header */}
         <div className="mb-8">
           <button
-            onClick={() => router.push('/financial-hub/education')}
+            onClick={() => router.push("/financial-hub/education")}
             className="flex items-center gap-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white mb-4 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -192,7 +188,8 @@ export default function ModuleContent() {
               Mark Module as Complete
             </h3>
             <p className="text-slate-600 dark:text-slate-300 mb-4">
-              Once you have finished reading this module, mark it as complete to track your progress.
+              Once you have finished reading this module, mark it as complete to
+              track your progress.
             </p>
             <button
               onClick={markAsComplete}
@@ -224,8 +221,13 @@ export default function ModuleContent() {
                   Module Completed!
                 </h3>
                 <p className="text-green-700 dark:text-green-300 text-sm">
-                  You completed this module on {new Date(module.completion_status.completed_at!).toLocaleDateString()}.
-                  Time spent: {Math.floor(module.completion_status.time_spent_seconds / 60)} minutes.
+                  You completed this module on{" "}
+                  {new Date(
+                    module.completion_status.completed_at!,
+                  ).toLocaleDateString()}
+                  . Time spent:{" "}
+                  {Math.floor(module.completion_status.time_spent_seconds / 60)}{" "}
+                  minutes.
                 </p>
               </div>
             </div>

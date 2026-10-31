@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 ON_DEMAND_FETCHES = 2          # releases without text fetched inside one news_search
 MAX_ID_LIST = 10000            # ids shipped in an IN list before the regex goes back into the OR
+MAX_COUNTED_MATCHES = 1000     # news_search counts matches exactly up to here, then reports the cap
 ON_DEMAND_BUDGET_S = 9.0       # wall clock for all of them together
 SNIPPET_WIDTH = 220
 
@@ -183,7 +184,8 @@ class SocratesToolsServer(BaseMCPServer):
             "releases whose title, summary or full text contain it (full-text index), across one company "
             "or all of them. mode='semantic' searches by meaning instead. Optional date window and "
             "release type. Each row carries the AI summary, a snippet around the keyword, and whether the "
-            "full text is stored; the top rows without text are fetched on the spot when possible. Use "
+            "full text is stored; the top rows without text are fetched on the spot when possible. "
+            "total_matches is exact up to 1,000; past that it reads 1000 with total_matches_capped true. Use "
             "news_read_release for the whole text of one release.",
             {'type': 'object',
              'properties': {
@@ -520,7 +522,7 @@ class SocratesToolsServer(BaseMCPServer):
                      start_date: str = None, end_date: str = None, release_type: str = None,
                      limit: int = 10, fetch_missing: bool = True) -> Dict[str, Any]:
         from core.models import NewsRelease
-        from django.contrib.postgres.search import SearchQuery
+        from mcp_servers.retrieval_enhancements import fts_query
 
         c, err = self._resolve_or_error(company)
         if err:
@@ -551,10 +553,7 @@ class SocratesToolsServer(BaseMCPServer):
         if release_type:
             qs = qs.filter(release_type=release_type)
         if terms:
-            tsq = None
-            for t in terms:
-                part = SearchQuery(t, config='english')
-                tsq = part if tsq is None else (tsq & part)
+            tsq = fts_query(terms, op='&')
             word = Q()
             for t in terms:
                 word &= Q(title__iregex=r'\m' + re.escape(t) + r'\M') | Q(summary__iregex=r'\m' + re.escape(t) + r'\M')
@@ -574,8 +573,25 @@ class SocratesToolsServer(BaseMCPServer):
             word_ids = list(qs.order_by().filter(word).values_list('id', flat=True)[:MAX_ID_LIST + 1])
             word_q = Q(id__in=word_ids) if len(word_ids) <= MAX_ID_LIST else word
             qs = qs.filter(Q(search_vector=tsq) | word_q)
-        total = qs.count()
-        rows = list(qs.order_by('-release_date', '-id')[:limit])
+        # One pass over the matches, not two. qs.count() followed by the
+        # ordered LIMIT read every matching row twice: a common term (gold:
+        # 11k matches, drill results: 7.7k) took ~1 s against 0.2 s for a
+        # selective one (2026-10-31). The ids come out of a single ordered
+        # query, stopped at MAX_COUNTED_MATCHES + 1 so a common term ships
+        # ~1,000 ints rather than every id; total_matches is exact up to the
+        # cap and total_matches_capped says when there were more. The rows
+        # themselves are then a primary-key lookup of `limit` ids, so the
+        # tsvector filter runs once. The filter arm is `search_vector @@ q OR
+        # id IN (...)`: a BitmapOr over the GIN index and the primary key when
+        # the planner judges it selective; for a term in a quarter of the
+        # rows it reads the stored vector column instead, and nothing here
+        # changes that choice, only how often it is made.
+        ordered = qs.order_by('-release_date', '-id')
+        ids = list(ordered.values_list('id', flat=True)[:MAX_COUNTED_MATCHES + 1])
+        capped = len(ids) > MAX_COUNTED_MATCHES
+        total = min(len(ids), MAX_COUNTED_MATCHES)
+        rows = list(NewsRelease.objects.select_related('company')
+                    .filter(id__in=ids[:limit]).order_by('-release_date', '-id')) if ids else []
 
         fetched = []
         if fetch_missing and rows:
@@ -591,6 +607,8 @@ class SocratesToolsServer(BaseMCPServer):
             'total_matches': total, 'returned': len(rows),
             'results': [self._release_row(nr, terms) for nr in rows],
         }
+        if capped:
+            out['total_matches_capped'] = True
         if fetched:
             out['fetched_now'] = fetched
         missing = [nr.id for nr in rows if not nr.full_text]
@@ -600,6 +618,9 @@ class SocratesToolsServer(BaseMCPServer):
                            'for the ones tried); their title and summary are what is known.')
         else:
             out['hint'] = 'news_read_release(release_id) gives the full text of any row.'
+        if capped:
+            out['hint'] += (f' More than {MAX_COUNTED_MATCHES:,} releases match; total_matches is the cap. '
+                            'Narrow with a company, a date window or more words.')
         return out
 
     def _fetch_on_demand(self, rows) -> List[Dict[str, Any]]:

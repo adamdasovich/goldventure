@@ -90,25 +90,38 @@ export default function NewsFlagsReportsPage() {
   const authHeader = (): Record<string, string> =>
     accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
-  const fetchFlags = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const res = await fetch(
-        `${apiBase}/news-flags-reports/?status=${statusFilter}`,
-        { headers: authHeader() },
-      );
-      if (!res.ok) throw new Error("Failed to fetch report flags");
-      setFlags(await res.json());
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
+  // A status-tab change shows the spinner and clears the old error in the
+  // same render; the effect below only starts the request (the page starts
+  // loading).
+  const [fetchedStatus, setFetchedStatus] = useState(statusFilter);
+  if (fetchedStatus !== statusFilter) {
+    setFetchedStatus(statusFilter);
+    setLoading(true);
+    setError(null);
+  }
+
+  // The request itself: state is set only in its handlers. reloadFlags()
+  // below adds the spinner for the refetch after an action.
+  const fetchFlags = () =>
+    fetch(`${apiBase}/news-flags-reports/?status=${statusFilter}`, {
+      headers: authHeader(),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Failed to fetch report flags");
+        setFlags(await res.json());
+      })
+      .catch((e) => {
+        setError((e as Error).message);
+      })
+      .finally(() => setLoading(false));
+
+  const reloadFlags = () => {
+    setLoading(true);
+    setError(null);
+    return fetchFlags();
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchFlags shows the spinner before refetching; moving that would change the loading UI
     fetchFlags();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchFlags is recreated each render; depending on it would refetch in a loop
   }, [statusFilter]);
@@ -175,7 +188,7 @@ export default function NewsFlagsReportsPage() {
       );
       setShowProcessModal(false);
       setSelectedFlag(null);
-      fetchFlags();
+      reloadFlags();
     } catch (e) {
       alert(`Error: ${(e as Error).message}`);
     } finally {
@@ -201,7 +214,7 @@ export default function NewsFlagsReportsPage() {
       }
       setShowDismissModal(false);
       setSelectedFlag(null);
-      fetchFlags();
+      reloadFlags();
     } catch (e) {
       alert(`Error: ${(e as Error).message}`);
     } finally {

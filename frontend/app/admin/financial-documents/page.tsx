@@ -157,34 +157,51 @@ export default function FinancialDocumentsPage() {
   const authHeader = (): Record<string, string> =>
     accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
-  const fetchRows = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const params = new URLSearchParams({ limit: "300" });
-      if (tab === "review") params.set("needs_review", "1");
-      else params.set("status", tab);
-      if (search) params.set("q", search);
-      const [rowsRes, summaryRes] = await Promise.all([
-        fetch(`${apiBase}/admin/financial-pipeline/documents/?${params}`, {
-          headers: authHeader(),
-        }),
-        fetch(`${apiBase}/admin/financial-pipeline/`, {
-          headers: authHeader(),
-        }),
-      ]);
-      if (!rowsRes.ok) throw new Error("Failed to load the financial filings");
-      setRows(await rowsRes.json());
-      if (summaryRes.ok) setSummary(await summaryRes.json());
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
+  // A tab or search change shows the spinner and clears the old error in
+  // the same render; the effect below only starts the request (the page
+  // starts in the loading state).
+  const fetchKey = `${tab}|${search}`;
+  const [fetchedKey, setFetchedKey] = useState(fetchKey);
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
+    setLoading(true);
+    setError(null);
+  }
+
+  // The requests themselves: state is set only in their handlers.
+  // reloadRows() below adds the spinner for the refetch after an action.
+  const fetchRows = () => {
+    const params = new URLSearchParams({ limit: "300" });
+    if (tab === "review") params.set("needs_review", "1");
+    else params.set("status", tab);
+    if (search) params.set("q", search);
+    return Promise.all([
+      fetch(`${apiBase}/admin/financial-pipeline/documents/?${params}`, {
+        headers: authHeader(),
+      }),
+      fetch(`${apiBase}/admin/financial-pipeline/`, {
+        headers: authHeader(),
+      }),
+    ])
+      .then(async ([rowsRes, summaryRes]) => {
+        if (!rowsRes.ok)
+          throw new Error("Failed to load the financial filings");
+        setRows(await rowsRes.json());
+        if (summaryRes.ok) setSummary(await summaryRes.json());
+      })
+      .catch((e) => {
+        setError((e as Error).message);
+      })
+      .finally(() => setLoading(false));
+  };
+
+  const reloadRows = () => {
+    setLoading(true);
+    setError(null);
+    return fetchRows();
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchRows shows the spinner before refetching; moving that would change the loading UI
     fetchRows();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchRows is recreated each render; depending on it would refetch in a loop
   }, [tab, search]);
@@ -221,7 +238,7 @@ export default function FinancialDocumentsPage() {
             ? `Rejected ${row.title} for ${row.company_name}.`
             : `Marked ${row.title} for ${row.company_name} reviewed (${(data.cleared || []).join(", ")}).`,
       );
-      fetchRows();
+      reloadRows();
     } catch (e) {
       setError((e as Error).message);
     } finally {

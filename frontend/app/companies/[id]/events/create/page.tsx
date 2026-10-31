@@ -9,6 +9,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
+import { ApiError, apiFetch } from "@/lib/api";
 
 interface Company {
   id: number;
@@ -59,21 +60,17 @@ export default function CreateEventPage() {
     is_primary: false,
   });
 
-  const fetchCompany = async () => {
-    try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/companies/${companyId}/`,
-      );
-      if (response.ok) {
-        const data = await response.json();
-        setCompany(data);
-      }
-    } catch (error) {
-      console.error("Error fetching company:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const fetchCompany = () =>
+    apiFetch<Company>(`/companies/${companyId}/`)
+      .then((data) => setCompany(data))
+      .catch((error) => {
+        // A non-2xx used to leave `company` null in silence.
+        if (!(error instanceof ApiError))
+          console.error("Error fetching company:", error);
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
     // Wait for auth hydration: user is null on the first effect run after a
@@ -83,7 +80,6 @@ export default function CreateEventPage() {
       router.push(`/companies/${params.id}`);
       return;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchCompany sets state when its request resolves
     fetchCompany();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchCompany is recreated each render and router is stable; depending on them would refetch in a loop
   }, [params.id, user, authLoading]);
@@ -169,17 +165,13 @@ export default function CreateEventPage() {
     setSubmitting(true);
 
     try {
-      const token = localStorage.getItem("accessToken");
-
-      // Create the event
-      const eventResponse = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/`,
-        {
+      // Create the event. apiFetch sends the stored session token and
+      // refreshes it on a 401; a direct fetch here 401'd an hour after
+      // sign-in.
+      let event: { id: number };
+      try {
+        event = await apiFetch<{ id: number }>(`/events/`, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
           body: JSON.stringify({
             ...formData,
             scheduled_start: wallTimeToInstant(
@@ -194,19 +186,19 @@ export default function CreateEventPage() {
             status: "scheduled",
             speakers: speakers, // Include speakers in the event creation payload
           }),
-        },
-      );
-
-      if (!eventResponse.ok) {
-        const errorData = await eventResponse.json().catch(() => null);
-        const errorMessage = errorData
-          ? JSON.stringify(errorData, null, 2)
-          : `HTTP ${eventResponse.status}: ${eventResponse.statusText}`;
+        });
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
+        const hasBody =
+          err.body &&
+          typeof err.body === "object" &&
+          Object.keys(err.body).length > 0;
+        const errorMessage = hasBody
+          ? JSON.stringify(err.body, null, 2)
+          : `HTTP ${err.status}`;
         console.error("Event creation failed:", errorMessage);
         throw new Error(`Failed to create event: ${errorMessage}`);
       }
-
-      const event = await eventResponse.json();
 
       // Redirect to the event page
       router.push(`/companies/${params.id}/events/${event.id}`);

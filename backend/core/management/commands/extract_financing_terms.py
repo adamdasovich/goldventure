@@ -47,7 +47,8 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         if opts['renormalise']:
             return self.renormalise(opts)
-        qs = NewsReleaseFlag.objects.select_related('news_release__company').order_by('-flagged_at')
+        qs = (NewsReleaseFlag.objects.select_related('news_release__company')
+              .defer('news_release__search_vector').order_by('-flagged_at'))
         if opts['flag']:
             qs = qs.filter(id__in=opts['flag'])
         else:
@@ -91,7 +92,8 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f'{done} extracted, {failed} failed'))
 
     def renormalise(self, opts):
-        qs = NewsReleaseFlag.objects.filter(extracted_terms__isnull=False).select_related('news_release__company')
+        qs = (NewsReleaseFlag.objects.filter(extracted_terms__isnull=False)
+              .select_related('news_release__company').defer('news_release__search_vector'))
         if opts['flag']:
             qs = qs.filter(id__in=opts['flag'])
         changed = same = skipped = 0

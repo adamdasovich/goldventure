@@ -325,3 +325,76 @@ export const indexesCompositionAPI = {
   get: (code: string) =>
     apiFetch<IndexComposition>(`/indexes/${code}/composition/`),
 };
+
+// ---------------------------------------------------------------------------
+// Methodology (/indexes/methodology/): the rule thresholds, read from
+// core/index_calc.py's constants so the page cannot drift from the code.
+// ---------------------------------------------------------------------------
+
+export interface IndexMethodology {
+  as_of: string;
+  source: string;
+  exchanges: string[];
+  currency: string;
+  base: { date: string; value: number };
+  market_cap: {
+    entry_min: number;
+    entry_max: number;
+    stay_min: number;
+    stay_max: number;
+  };
+  price: { entry_min: number; stay_min: number };
+  history: { closes: number; feed_start: string; young_feed_fraction: number };
+  continuity: { window: number; entry_min: number; stay_min: number };
+  liquidity: {
+    from: string;
+    days: number;
+    entry_min: number;
+    stay_min: number;
+    active: boolean;
+  };
+  weighting: {
+    master_cap: number | null;
+    sub_index_cap: number | null;
+    equal_weight_below: number | null;
+    min_members: number | null;
+  };
+  checks: {
+    coverage_min: number;
+    index_move_max: number;
+    freeze_ratio: number;
+    stale_remove_days: number;
+  };
+  reviews: {
+    months: number[];
+    reference_friday: number;
+    effective_friday: number;
+    next: ReviewDate[];
+  };
+  reconstructed: {
+    from: string;
+    live_from: string | null;
+    history_required_at_base: number;
+    continuity_required_at_base: number;
+    continuity_required_incumbent_at_base: number;
+    history_full_rule_from: string | null;
+    continuity_full_rule_from: string | null;
+    /** Days before live_from the master index carried (the feed was down). null = unknown (fallback). */
+    carried_days: string[] | null;
+  };
+  cap_bands: { label: string; min: number; max: number | null }[];
+  indexes: {
+    code: string;
+    name: string;
+    cap_weight: number;
+    equal_weight_below: number;
+    min_members: number;
+    base_date: string;
+    base_value: number;
+    live_from: string | null;
+  }[];
+}
+
+export const indexesMethodologyAPI = {
+  get: () => apiFetch<IndexMethodology>("/indexes/methodology/"),
+};

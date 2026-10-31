@@ -14,6 +14,10 @@ import collections
 
 ROOT = '/var/www/goldventure/backend'
 SKIP_DIRS = {'venv', 'venv-new', 'venv-old', '__pycache__', 'node_modules', '.git', 'chroma_db', 'media', 'staticfiles'}
+# Modules that only ever run on the GPU droplet, in the venv cloud-init builds
+# from deploy/requirements-gpu.txt: their imports (docling) are not the main
+# venv's business. 2026-10-31, when docling left requirements.txt.
+SKIP_FILES = {'gpu_worker.py'}
 LOCAL_TOP = set()
 for entry in os.listdir(ROOT):
     p = os.path.join(ROOT, entry)
@@ -27,6 +31,8 @@ for dirpath, dirnames, filenames in os.walk(ROOT):
     dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
     for fn in filenames:
         if not fn.endswith('.py'):
+            continue
+        if dirpath == ROOT and fn in SKIP_FILES:
             continue
         path = os.path.join(dirpath, fn)
         try:

@@ -94,7 +94,7 @@ export default function CompanyFinancingPage() {
   const [isUpdating, setIsUpdating] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [stockQuote, setStockQuote] = useState<StockQuote | null>(null);
-  const [stockLoading, setStockLoading] = useState(false);
+  const [stockLoading, setStockLoading] = useState(true);
 
   useEffect(() => {
     // Wait for the auth state to load from storage: until then `user` is
@@ -106,112 +106,121 @@ export default function CompanyFinancingPage() {
     }
   }, [authLoading, user]);
 
-  const fetchStockQuote = async () => {
-    try {
-      setStockLoading(true);
-      const res = await fetch(`${API_URL}/companies/${companyId}/stock-quote/`);
-      if (res.ok) {
-        const data = await res.json();
-        setStockQuote(data);
-      }
-    } catch (err) {
-      console.error("Failed to fetch stock quote:", err);
-    } finally {
-      setStockLoading(false);
-    }
-  };
+  // A change of company shows both loading states in the same render; the
+  // effect below only starts the requests (both start true for the first
+  // company). State is otherwise set only in the response handlers.
+  const [fetchedCompanyId, setFetchedCompanyId] = useState(companyId);
+  if (fetchedCompanyId !== companyId) {
+    setFetchedCompanyId(companyId);
+    setLoading(true);
+    setStockLoading(true);
+  }
+
+  const fetchStockQuote = () =>
+    fetch(`${API_URL}/companies/${companyId}/stock-quote/`)
+      .then(async (res) => {
+        if (res.ok) {
+          const data = await res.json();
+          setStockQuote(data);
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to fetch stock quote:", err);
+      })
+      .finally(() => setStockLoading(false));
 
   // The per-round /investments/aggregates/ fetch that used to live here set
   // state nothing rendered; removed 2026-10-23 rather than silenced.
 
-  const fetchCompanyAndFinancings = async () => {
-    try {
-      setLoading(true);
+  const fetchCompanyAndFinancings = () =>
+    // Fetch company details
+    fetch(`${API_URL}/companies/${companyId}/`)
+      .then(async (companyRes) => {
+        if (!companyRes.ok) throw new Error("Failed to fetch company");
+        const companyData = await companyRes.json();
+        setCompany(companyData);
 
-      // Fetch company details
-      const companyRes = await fetch(`${API_URL}/companies/${companyId}/`);
-      if (!companyRes.ok) throw new Error("Failed to fetch company");
-      const companyData = await companyRes.json();
-      setCompany(companyData);
+        // Fetch company financings
+        const financingsRes = await fetch(
+          `${API_URL}/financings/?company=${companyId}`,
+        );
+        if (!financingsRes.ok) throw new Error("Failed to fetch financings");
+        const financingsData = await financingsRes.json();
+        const financingsList = financingsData.results || financingsData;
+        setFinancings(financingsList);
 
-      // Fetch company financings
-      const financingsRes = await fetch(
-        `${API_URL}/financings/?company=${companyId}`,
-      );
-      if (!financingsRes.ok) throw new Error("Failed to fetch financings");
-      const financingsData = await financingsRes.json();
-      const financingsList = financingsData.results || financingsData;
-      setFinancings(financingsList);
-
-      // Select the first active financing if available
-      const activeFinancing = financingsList.find(
-        (f: Financing) => f.status === "announced" || f.status === "closing",
-      );
-      if (activeFinancing) {
-        setSelectedFinancing(activeFinancing);
-      } else if (financingsList.length > 0) {
-        setSelectedFinancing(financingsList[0]);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load financing data",
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+        // Select the first active financing if available
+        const activeFinancing = financingsList.find(
+          (f: Financing) => f.status === "announced" || f.status === "closing",
+        );
+        if (activeFinancing) {
+          setSelectedFinancing(activeFinancing);
+        } else if (financingsList.length > 0) {
+          setSelectedFinancing(financingsList[0]);
+        }
+      })
+      .catch((err) => {
+        setError(
+          err instanceof Error ? err.message : "Failed to load financing data",
+        );
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
     if (companyId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- the fetchers show their loading flags before awaiting and set data when the requests resolve
       fetchCompanyAndFinancings();
       fetchStockQuote();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the fetchers are recreated each render; the data is keyed on companyId only
   }, [companyId]);
 
-  const fetchMyInterestStatus = async (financingId: number) => {
-    if (!accessToken) return;
-    try {
-      const res = await fetch(
-        `${API_URL}/investment-interest/my-interest/${financingId}/`,
-        {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        },
-      );
-      if (res.ok) {
-        const data = await res.json();
-        setInterestStatus(data);
-      }
-    } catch (err) {
-      console.error("Failed to fetch interest status:", err);
-    }
+  // State is set only in the response handlers.
+  const fetchMyInterestStatus = (financingId: number) => {
+    if (!accessToken) return Promise.resolve();
+    return fetch(`${API_URL}/investment-interest/my-interest/${financingId}/`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    })
+      .then(async (res) => {
+        if (res.ok) {
+          const data = await res.json();
+          setInterestStatus(data);
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to fetch interest status:", err);
+      });
   };
 
-  const fetchInterestAggregate = async (financingId: number) => {
-    try {
-      const res = await fetch(
-        `${API_URL}/investment-interest/aggregate/${financingId}/`,
-      );
-      if (res.ok) {
-        const data = await res.json();
-        setInterestAggregate(data);
-      }
-    } catch (err) {
-      console.error("Failed to fetch interest aggregate:", err);
-    }
-  };
+  const fetchInterestAggregate = (financingId: number) =>
+    fetch(`${API_URL}/investment-interest/aggregate/${financingId}/`)
+      .then(async (res) => {
+        if (res.ok) {
+          const data = await res.json();
+          setInterestAggregate(data);
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to fetch interest aggregate:", err);
+      });
 
-  // Fetch interest data when financing is selected. Clear the previous
-  // round's values first — on a slow or failed fetch, round A's interest
-  // totals stayed on screen attributed to round B.
-  useEffect(() => {
+  // Clear the previous round's interest values in the same render that
+  // changes the selection — on a slow or failed fetch, round A's interest
+  // totals stayed on screen attributed to round B. The effect below then
+  // only starts the fetches for the selected round.
+  const interestKey = `${selectedFinancing?.id ?? ""}|${user?.id ?? ""}|${accessToken ?? ""}`;
+  const [interestFetchedKey, setInterestFetchedKey] = useState(interestKey);
+  if (interestFetchedKey !== interestKey) {
+    setInterestFetchedKey(interestKey);
     if (selectedFinancing) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the previous round's totals before the new round's fetch (see the comment above)
       setInterestAggregate(null);
       setInterestStatus(null);
+    }
+  }
+
+  useEffect(() => {
+    if (selectedFinancing) {
       fetchInterestAggregate(selectedFinancing.id);
       if (user && accessToken) {
         fetchMyInterestStatus(selectedFinancing.id);

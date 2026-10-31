@@ -375,7 +375,7 @@ class Command(BaseCommand):
         # pending, with no job for a wrong_queued one and its old job for the
         # rest, so anything else means someone acted on it after.
         current = {f.id: f for f in NewsReportFlag.objects.filter(
-            id__in=[s['id'] for s in flags]).select_related('news_release')}
+            id__in=[s['id'] for s in flags]).select_related('news_release').defer('news_release__search_vector')}
         restorable, skipped = [], []
         for saved in flags:
             flag = current.get(saved['id'])

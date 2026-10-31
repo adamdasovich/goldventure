@@ -58,49 +58,52 @@ export default function NewsArticles({
   const API_URL =
     process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
-  const fetchArticles = async (
-    newOffset: number = 0,
-    append: boolean = false,
-  ) => {
-    try {
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        setLoading(true);
-      }
+  // The request itself: state is set only in its handlers, so the mount
+  // effect can start it without a synchronous update (loading already
+  // starts true when there are no initial articles). fetchArticles() below
+  // adds the spinner for Load More / Refresh.
+  const requestArticles = (newOffset: number = 0, append: boolean = false) =>
+    fetch(
+      `${API_URL}/news/articles/?limit=${initialLimit}&offset=${newOffset}&days=7`,
+    )
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error("Failed to fetch news articles");
+        }
 
-      const res = await fetch(
-        `${API_URL}/news/articles/?limit=${initialLimit}&offset=${newOffset}&days=7`,
-      );
+        const data = await res.json();
 
-      if (!res.ok) {
-        throw new Error("Failed to fetch news articles");
-      }
+        if (append) {
+          setArticles((prev) => [...prev, ...data.articles]);
+        } else {
+          setArticles(data.articles);
+        }
 
-      const data = await res.json();
+        setTotal(data.total);
+        setOffset(newOffset);
+        setHasMore(newOffset + data.articles.length < data.total);
+        setError(null);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "Failed to load news");
+      })
+      .finally(() => {
+        setLoading(false);
+        setLoadingMore(false);
+      });
 
-      if (append) {
-        setArticles((prev) => [...prev, ...data.articles]);
-      } else {
-        setArticles(data.articles);
-      }
-
-      setTotal(data.total);
-      setOffset(newOffset);
-      setHasMore(newOffset + data.articles.length < data.total);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load news");
-    } finally {
-      setLoading(false);
-      setLoadingMore(false);
+  const fetchArticles = (newOffset: number = 0, append: boolean = false) => {
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
     }
+    return requestArticles(newOffset, append);
   };
 
   useEffect(() => {
     if (!initialArticles || initialArticles.length === 0) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchArticles is shared with Load More / Refresh; here its synchronous setLoading(true) is a no-op (loading already starts true when there are no initial articles) and the rest runs after the response
-      fetchArticles();
+      requestArticles();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only initial load; fetchArticles is recreated every render and the server-provided articles are not refetched
   }, []);

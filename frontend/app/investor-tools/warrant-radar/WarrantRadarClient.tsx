@@ -128,11 +128,17 @@ export default function WarrantRadarClient() {
   const [onlyITM, setOnlyITM] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
+  // A coverage change shows the spinner and clears the old error in the same
+  // render; the effect below only starts the request for the new filter.
+  const [fetchedCoverage, setFetchedCoverage] = useState(coverage);
+  if (fetchedCoverage !== coverage) {
+    setFetchedCoverage(coverage);
     setLoading(true);
     setError(null);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
     toolsAPI
       .warrantRadar({ coverage })
       .then((d) => {
@@ -336,7 +342,9 @@ export default function WarrantRadarClient() {
               {/* Company table */}
               <div className="glass-card rounded-xl overflow-hidden">
                 {/* These tables are wider than a phone; say so rather than leaving the overflow to be discovered. */}
-                <p className="lg:hidden px-4 pt-3 text-xs text-slate-500">Swipe the table sideways to see all columns.</p>
+                <p className="lg:hidden px-4 pt-3 text-xs text-slate-500">
+                  Swipe the table sideways to see all columns.
+                </p>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm min-w-[900px]">
                     <thead>
@@ -434,7 +442,9 @@ export default function WarrantRadarClient() {
                                     {tranches.length === 1 ? "" : "s"}
                                   </div>
                                   {/* These tables are wider than a phone; say so rather than leaving the overflow to be discovered. */}
-                                  <p className="lg:hidden px-4 pt-3 text-xs text-slate-500">Swipe the table sideways to see all columns.</p>
+                                  <p className="lg:hidden px-4 pt-3 text-xs text-slate-500">
+                                    Swipe the table sideways to see all columns.
+                                  </p>
                                   <div className="overflow-x-auto">
                                     <table className="w-full text-xs min-w-[720px]">
                                       <thead>
@@ -519,7 +529,9 @@ export default function WarrantRadarClient() {
                                             </td>
                                             <td
                                               className="py-2 text-right text-gold-300 whitespace-nowrap"
-                                              title={participationLabel(t.insider_participation)}
+                                              title={participationLabel(
+                                                t.insider_participation,
+                                              )}
                                             >
                                               {t.insider_participation
                                                 ? `${formatMoney(t.insider_participation.value)} · ${t.insider_participation.insiders}`

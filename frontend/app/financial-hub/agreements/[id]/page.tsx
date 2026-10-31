@@ -18,6 +18,7 @@ import {
   Edit3,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { ApiError, apiFetch } from "@/lib/api";
 
 interface Company {
   id: number;
@@ -100,37 +101,26 @@ export default function AgreementDetail() {
   const [loading, setLoading] = useState(true);
   const [signing, setSigning] = useState(false);
 
-  const fetchAgreement = async (id: string) => {
-    try {
-      const token = localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/agreements/${id}/`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        setAgreement(data);
-      } else {
-        alert("Failed to load agreement details");
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const fetchAgreement = (id: string) =>
+    // apiFetch sends the stored session token and refreshes it on a 401;
+    // a direct fetch here 401'd an hour after sign-in.
+    apiFetch<SubscriptionAgreementDetail>(`/agreements/${id}/`)
+      .then((data) => setAgreement(data))
+      .catch((error) => {
+        if (error instanceof ApiError) {
+          alert("Failed to load agreement details");
+        } else {
+          console.error("Error fetching agreement:", error);
+          alert("Error loading agreement");
+        }
         router.push("/financial-hub/agreements");
-      }
-    } catch (error) {
-      console.error("Error fetching agreement:", error);
-      alert("Error loading agreement");
-      router.push("/financial-hub/agreements");
-    } finally {
-      setLoading(false);
-    }
-  };
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
     if (params.id) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch when the route id changes; state is set in the fetch's handlers
       fetchAgreement(params.id as string);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchAgreement is a plain closure recreated every render; listing it would refetch on every render
@@ -141,28 +131,19 @@ export default function AgreementDetail() {
 
     setSigning(true);
     try {
-      const token = localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/agreements/${agreement.id}/sign/`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-        },
-      );
-
-      if (response.ok) {
-        await fetchAgreement(params.id as string);
-        alert("Agreement signed successfully!");
-      } else {
-        const error = await response.json();
-        alert(`Failed to sign agreement: ${error.error || "Unknown error"}`);
-      }
+      await apiFetch<unknown>(`/agreements/${agreement.id}/sign/`, {
+        method: "POST",
+      });
+      await fetchAgreement(params.id as string);
+      alert("Agreement signed successfully!");
     } catch (error) {
-      console.error("Error signing agreement:", error);
-      alert("Error signing agreement");
+      if (error instanceof ApiError) {
+        const body = (error.body ?? {}) as { error?: string };
+        alert(`Failed to sign agreement: ${body.error || "Unknown error"}`);
+      } else {
+        console.error("Error signing agreement:", error);
+        alert("Error signing agreement");
+      }
     } finally {
       setSigning(false);
     }

@@ -31,9 +31,10 @@ tiktoken==0.12.0
 # 2026-10-23: sentence-transformers 5.6.0 (CVE-2026-68770), transformers 5.20.2
 # (CVE-2026-1839/-4372/-5241/-9856), torch 2.14.1 (CVE-2025-3000/-3001,
 # CVE-2026-24747). sentence-transformers 5.x accepts transformers <6;
-# docling-ibm-models accepts torch <3 and transformers <6; docling and
-# docling-ibm-models want huggingface-hub <2 while transformers 5.20 wants
-# >=1.31, hence the 1.x pin.
+# transformers 5.20 wants huggingface-hub >=1.31, hence the 1.x pin (the
+# docling pins that bounded it from above left this file on 2026-10-31; the
+# GPU droplet's copy of these versions is deploy/requirements-gpu.txt, keep
+# the two in step).
 # torch comes from PyTorch's CPU wheel index: this droplet has no GPU, and the
 # default PyPI wheel drags ~5 GB of nvidia-* CUDA libraries into the venv.
 # (The GPU droplet installs its own CUDA torch at boot, gpu_orchestrator.py.)
@@ -44,7 +45,6 @@ sentence-transformers==5.6.0
 huggingface-hub==1.33.0
 tokenizers==0.23.3
 safetensors==0.8.0
-accelerate==1.15.0
 rank-bm25==0.2.2
 numpy==2.2.6
 
@@ -68,7 +68,7 @@ boto3==1.34.34
 django-storages==1.14.6
 
 # Market Data APIs
-requests==2.34.2             # docling-core 2.104 wants >=2.34.2 (fix was 2.33.0)
+requests==2.34.2             # fix was 2.33.0; 2.34.2 was docling-core's floor, kept
 yfinance==0.2.36
 
 # PDF Processing (for Phase 1 priority)
@@ -134,15 +134,14 @@ pyOpenSSL==26.4.0           # accepts cryptography 49-50; 25.3 pinned <47 and wa
 service-identity==26.1.0    # twisted[tls]; wants cryptography>=47
 PyJWT==2.15.1               # simplejwt; 22 findings in 2.10.1
 lxml==6.1.3                 # crawl4ai 0.9 allows <7
-Pillow==13.0.0              # 69 findings in 11.3.0; needs the docling pins below
-# docling is installed on the main server only for the CPU fallback in
-# document_processor_hybrid (never used: processing runs on the GPU droplet,
-# which installs its own copy at boot). 2.64.1 pinned pillow<12, which held
-# Pillow at 11.3.0 with its 69 findings; 2.142 and its parts allow Pillow 13.
-docling==2.142.1
-docling-core==2.104.0       # docling-slim wants >=2.103.1,<3; 2.104 is the first with pillow<14
-docling-parse==7.23.0
-docling-ibm-models==4.0.4
+Pillow==13.0.0              # 69 findings in 11.3.0
+# docling, docling-core, docling-parse, docling-ibm-models, accelerate and
+# pydantic-settings (which only docling required) left this file 2026-10-31.
+# They were here only for the CPU fallback in document_processor_hybrid, which
+# policy forbids and which now raises; the GPU droplet installs them at boot
+# from deploy/requirements-gpu.txt. (docling 2.64.1 pinning pillow<12 is what
+# held Pillow at 11.3.0 with its 69 findings until 2026-10-23.) Realising the
+# removal on the server is a fresh venv build + swap, not a pip uninstall.
 Twisted==26.4.0             # daphne
 autobahn==26.10.2           # daphne
 txaio==26.6.1               # autobahn
@@ -150,7 +149,7 @@ kubernetes==37.0.1          # chromadb client dep; 34.x pinned urllib3<2.4
 pydantic==2.14.1            # kubernetes 37 wants >=2.13.5; everything else <3
 h2==4.4.1
 hpack==4.2.0
-httpx==0.28.1               # anthropic <1, docling <1, crawl4ai >=0.27
+httpx==0.28.1               # anthropic <1, crawl4ai >=0.27
 httpcore==1.0.9
 anyio==4.15.1
 filelock==4.2.4
@@ -160,7 +159,6 @@ msgpack==1.2.3              # channels-redis wants ~=1.0
 orjson==3.13.0
 protobuf==6.33.6
 pyasn1==0.6.4
-pydantic-settings==2.16.1
 Pygments==2.21.0
 oauthlib==4.0.0
 requests-oauthlib==2.0.0    # imported by core/social/x_client.py; was only reaching the venv via kubernetes

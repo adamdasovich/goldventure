@@ -107,35 +107,54 @@ export default function GradeRankerClient() {
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const fetchData = useCallback(async () => {
-    const seq = ++fetchSeq.current;
+  // A filter change shows the spinner and clears the old error in the same
+  // render; the effect below only starts the request (the page starts
+  // loading).
+  const fetchKey = `${commodity}|${sortBy}|${stage}|${minOunces}`;
+  const [fetchedKey, setFetchedKey] = useState(fetchKey);
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
     setLoading(true);
     setError(null);
-    try {
-      const params: Record<string, string> = {};
-      if (commodity) params.commodity = commodity;
-      if (sortBy) params.sort = sortBy;
-      if (stage) params.stage = stage;
-      if (minOunces) params.min_ounces = minOunces;
+  }
 
-      const res = await toolsAPI.gradeRanker(params);
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res);
-      if (res.commodities?.length) setAvailableCommodities(res.commodities);
-      if (res.stages?.length) setAvailableStages(res.stages);
-    } catch (err) {
-      if (seq !== fetchSeq.current) return;
-      setError(
-        (err as { message?: string } | undefined)?.message ||
-          "Failed to load data",
-      );
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
+  // The request itself: state is set only in its handlers. reload() below
+  // adds the spinner for the retry buttons.
+  const fetchData = useCallback(() => {
+    const seq = ++fetchSeq.current;
+    const params: Record<string, string> = {};
+    if (commodity) params.commodity = commodity;
+    if (sortBy) params.sort = sortBy;
+    if (stage) params.stage = stage;
+    if (minOunces) params.min_ounces = minOunces;
+
+    return toolsAPI
+      .gradeRanker(params)
+      .then((res) => {
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(res);
+        if (res.commodities?.length) setAvailableCommodities(res.commodities);
+        if (res.stages?.length) setAvailableStages(res.stages);
+      })
+      .catch((err) => {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (err as { message?: string } | undefined)?.message ||
+            "Failed to load data",
+        );
+      })
+      .finally(() => {
+        if (seq === fetchSeq.current) setLoading(false);
+      });
   }, [commodity, sortBy, stage, minOunces]);
 
+  const reload = () => {
+    setLoading(true);
+    setError(null);
+    return fetchData();
+  };
+
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 
@@ -226,7 +245,7 @@ export default function GradeRankerClient() {
                   variant="primary"
                   size="sm"
                   className="w-full"
-                  onClick={fetchData}
+                  onClick={reload}
                 >
                   Apply Filters
                 </Button>
@@ -280,7 +299,7 @@ export default function GradeRankerClient() {
           {error && (
             <div className="glass-card rounded-xl p-6 text-center">
               <p className="text-red-400 mb-3">{error}</p>
-              <Button variant="secondary" size="sm" onClick={fetchData}>
+              <Button variant="secondary" size="sm" onClick={reload}>
                 Retry
               </Button>
             </div>

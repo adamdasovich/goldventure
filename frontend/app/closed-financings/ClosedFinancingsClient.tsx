@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
+import { ApiError, apiFetch } from "@/lib/api";
 import { companyHref } from "@/lib/companyUrl";
 
 interface Company {
@@ -54,8 +55,6 @@ interface ClosedFinancing {
   notes: string;
   insider_participation?: InsiderParticipation | null;
 }
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 export default function ClosedFinancingsClient() {
   const { user } = useAuth();
@@ -99,61 +98,67 @@ export default function ClosedFinancingsClient() {
     notes: "",
   });
 
-  const accessToken =
-    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
-
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later filter change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const fetchClosedFinancings = async () => {
+  // A sort or filter change shows the spinner in the same render; the
+  // effect below only starts the request (the page starts loading).
+  const fetchKey = `${sortBy}|${sortOrder}|${financingType}`;
+  const [fetchedKey, setFetchedKey] = useState(fetchKey);
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
+    setLoading(true);
+  }
+
+  // The request itself: state is set only in its handlers.
+  // reloadClosedFinancings() below adds the spinner for a refetch.
+  const fetchClosedFinancings = () => {
     const seq = ++fetchSeq.current;
-    try {
-      setLoading(true);
 
-      const params = new URLSearchParams();
-      params.append("sort_by", sortBy);
-      params.append("sort_order", sortOrder);
-      if (financingType) {
-        params.append("financing_type", financingType);
-      }
+    const params = new URLSearchParams();
+    params.append("sort_by", sortBy);
+    params.append("sort_order", sortOrder);
+    if (financingType) {
+      params.append("financing_type", financingType);
+    }
 
-      const headers: Record<string, string> = {};
-      if (accessToken) {
-        headers["Authorization"] = `Bearer ${accessToken}`;
-      }
-
-      const response = await fetch(
-        `${API_URL}/closed-financings/?${params.toString()}`,
-        {
-          headers,
-        },
-      );
-
-      if (!response.ok) {
-        if (response.status === 401) {
+    // apiFetch attaches the stored session token and refreshes it on a
+    // 401; a direct fetch here went dark an hour after sign-in.
+    return apiFetch<{ results?: ClosedFinancing[] }>(
+      `/closed-financings/?${params.toString()}`,
+    )
+      .catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) {
           if (seq === fetchSeq.current) setShowLogin(true);
           throw new Error("Please sign in to view closed financings");
         }
         throw new Error("Failed to fetch closed financings");
-      }
+      })
+      .then((data) => {
+        if (seq !== fetchSeq.current) return; // stale response
+        setFinancings(data.results || []);
+        setError(null);
+      })
+      .catch((err) => {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load closed financings",
+        );
+      })
+      .finally(() => {
+        if (seq === fetchSeq.current) setLoading(false);
+      });
+  };
 
-      const data = await response.json();
-      if (seq !== fetchSeq.current) return; // stale response
-      setFinancings(data.results || []);
-      setError(null);
-    } catch (err) {
-      if (seq !== fetchSeq.current) return;
-      setError(
-        err instanceof Error ? err.message : "Failed to load closed financings",
-      );
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
+  const reloadClosedFinancings = () => {
+    setLoading(true);
+    return fetchClosedFinancings();
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the fetch raises its own loading flag before the request it then awaits
     fetchClosedFinancings();
     // fetchClosedFinancings is recreated every render; it reads only these three filters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -165,13 +170,20 @@ export default function ClosedFinancingsClient() {
       // Follow pagination: a single unpaged fetch returned only the first 50
       // of ~390 companies, so most were simply absent from the dropdown
       const all: Company[] = [];
-      let url: string | null = `${API_URL}/companies/?page_size=100`;
-      while (url) {
-        const response: Response = await fetch(url);
-        if (!response.ok) break;
-        const data = await response.json();
-        all.push(...(data.results || data));
-        url = data.next || null;
+      let page: number | null = 1;
+      while (page) {
+        let data: Company[] | { results?: Company[]; next?: string | null };
+        try {
+          data = await apiFetch(`/companies/?page=${page}&page_size=100`);
+        } catch {
+          break;
+        }
+        if (Array.isArray(data)) {
+          all.push(...data);
+          break;
+        }
+        all.push(...(data.results || []));
+        page = data.next ? page + 1 : null;
       }
       setCompanies(all);
     } catch (err) {
@@ -258,7 +270,6 @@ export default function ClosedFinancingsClient() {
 
     try {
       setSubmitting(true);
-      const token = accessToken || localStorage.getItem("accessToken");
 
       const payload = {
         company_id: parseInt(formData.company_id),
@@ -288,50 +299,35 @@ export default function ClosedFinancingsClient() {
           : {}),
       };
 
-      let response;
-      if (editingFinancing) {
-        // Update existing financing
-        response = await fetch(
-          `${API_URL}/closed-financings/${editingFinancing.id}/update/`,
+      // Update the existing financing (PUT) or create a new one (POST).
+      let data: { financing?: { company_name?: string } };
+      try {
+        data = await apiFetch(
+          editingFinancing
+            ? `/closed-financings/${editingFinancing.id}/update/`
+            : `/closed-financings/create/`,
           {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
+            method: editingFinancing ? "PUT" : "POST",
             body: JSON.stringify(payload),
           },
         );
-      } else {
-        // Create new financing
-        response = await fetch(`${API_URL}/closed-financings/create/`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
-        });
-      }
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
         // The lifecycle returns {error: 'validation', detail: {field: msg}};
         // reading .error alone showed the bare word "validation".
         throw new Error(
           apiErrorMessage(
-            errorData,
+            err.body,
             `Failed to ${editingFinancing ? "update" : "create"} financing`,
           ),
         );
       }
 
-      const data = await response.json();
       alert(
         `Financing ${editingFinancing ? "updated" : "created"} successfully for ${data.financing?.company_name || "company"}`,
       );
       handleCloseAddModal();
-      fetchClosedFinancings();
+      reloadClosedFinancings();
     } catch (err) {
       alert(
         err instanceof Error

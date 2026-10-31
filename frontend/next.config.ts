@@ -69,14 +69,11 @@ const nextConfig: NextConfig = {
             key: "X-DNS-Prefetch-Control",
             value: "on",
           },
-          // X-Frame-Options and Referrer-Policy are nginx's (both hosts, one
-          // value each). Set here too, they disagreed with nginx's and the
-          // response carried both (audit 2026-10-24). The CSP's
+          // X-Frame-Options, Referrer-Policy and X-Content-Type-Options are
+          // nginx's (both hosts, `always`, one value each). Set here too,
+          // they disagreed with nginx's and the response carried both (audit
+          // 2026-10-24); nosniff was sent twice until 2026-10-31. The CSP's
           // frame-ancestors 'none' below is the framing rule that matters.
-          {
-            key: "X-Content-Type-Options",
-            value: "nosniff",
-          },
           {
             key: "Content-Security-Policy",
             value: [

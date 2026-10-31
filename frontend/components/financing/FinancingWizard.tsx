@@ -6,8 +6,8 @@ import { useDialog } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { StructureTermsCard, inputCls } from "./StructureTermsCard";
+import { ApiError, apiFetch } from "@/lib/api";
 import {
-  API_URL,
   CLOSING_RE,
   EQUITY_TYPES,
   FINANCING_TYPES,
@@ -34,6 +34,15 @@ import {
   type StructureKind,
   type StructureTerms,
 } from "@/lib/financing";
+
+/** The lifecycle endpoints' response, as far as the wizard reads it. */
+type SaveResponse = {
+  id?: number;
+  closed_in_place?: boolean;
+  financing?: { id?: number; amount_closed_to_date?: string | number | null };
+  amendment?: { kind_display?: string };
+  comparison?: { superseded_ids?: number[] };
+};
 
 export interface WizardFlag {
   id: number;
@@ -200,12 +209,19 @@ export function FinancingWizard({
       UPSIZE_RE.test(flag.news_title) ||
       (isClose && CLOSING_RE.test(flag.news_title)));
 
-  const authHeaders = () => {
-    const token = accessToken || localStorage.getItem("accessToken");
-    return {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    };
+  // The caller's token when it passed one; apiFetch otherwise sends the
+  // stored session's, and either way refreshes it on a 401 (direct fetches
+  // here 401'd an hour after sign-in).
+  const authHeaders = (): Record<string, string> =>
+    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+
+  // Through apiFetch a failed request is an ApiError carrying the parsed
+  // body; the lifecycle's {error: 'validation', detail: {field: msg}} is
+  // read by apiErrorMessage as before.
+  const rethrow = (fallback: string) => (err: unknown) => {
+    if (err instanceof ApiError)
+      throw new Error(apiErrorMessage(err.body, fallback));
+    throw err;
   };
 
   // Load the company's open rounds and, with a flag, Claude's read of the
@@ -217,11 +233,9 @@ export function FinancingWizard({
     (async () => {
       let rows: FinancingRecord[] = [];
       try {
-        const res = await fetch(
-          `${API_URL}/financings/?company=${companyId}&status=open`,
-        );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const data = await apiFetch<
+          FinancingRecord[] | { results?: FinancingRecord[] }
+        >(`/financings/?company=${companyId}&status=open`);
         rows = Array.isArray(data) ? data : data.results || [];
       } catch (err) {
         console.error("Failed to load open financings:", err);
@@ -242,28 +256,27 @@ export function FinancingWizard({
           // rounds would otherwise hide the very record this guard exists
           // to find. Capped, because the guard is a convenience.
           const closed: FinancingRecord[] = [];
-          let next: string | null =
-            `${API_URL}/financings/?company=${companyId}&status=closed&page_size=100`;
-          let res: Response | null = null;
-          for (let page = 0; page < 5 && next; page += 1) {
-            res = await fetch(next);
-            if (!res.ok) break;
-            const data = await res.json();
+          let more = true;
+          for (let page = 1; page <= 5 && more; page += 1) {
+            const data = await apiFetch<
+              | FinancingRecord[]
+              | { results?: FinancingRecord[]; next?: string | null }
+            >(
+              `/financings/?company=${companyId}&status=closed&page=${page}&page_size=100`,
+            );
             closed.push(...(Array.isArray(data) ? data : data.results || []));
-            next = Array.isArray(data) ? null : data.next || null;
+            more = Array.isArray(data) ? false : !!data.next;
           }
-          if (res && res.ok) {
-            const t0 = new Date(`${flagDate}T00:00:00`).getTime();
-            const day = 86400000;
-            const near = closed.filter((r) => {
-              if (!r.closing_date) return false;
-              const t = new Date(`${r.closing_date}T00:00:00`).getTime();
-              return isClose
-                ? Math.abs(t - t0) <= 45 * day
-                : t - t0 >= -7 * day && t - t0 <= 120 * day;
-            });
-            if (!cancelled) setClosedNearby(near);
-          }
+          const t0 = new Date(`${flagDate}T00:00:00`).getTime();
+          const day = 86400000;
+          const near = closed.filter((r) => {
+            if (!r.closing_date) return false;
+            const t = new Date(`${r.closing_date}T00:00:00`).getTime();
+            return isClose
+              ? Math.abs(t - t0) <= 45 * day
+              : t - t0 >= -7 * day && t - t0 <= 120 * day;
+          });
+          if (!cancelled) setClosedNearby(near);
         } catch (err) {
           console.error("Failed to load closed financings:", err);
         }
@@ -274,14 +287,11 @@ export function FinancingWizard({
       if (flag) {
         setExtracting(true);
         try {
-          const res = await fetch(
-            `${API_URL}/news-flags/${flag.id}/extract-financing/`,
+          const data = await apiFetch<{ extraction: ExtractedTerms }>(
+            `/news-flags/${flag.id}/extract-financing/`,
             { method: "POST", headers: authHeaders(), body: "{}" },
-          );
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok)
-            throw new Error(apiErrorMessage(data, "Extraction failed"));
-          ext = data.extraction as ExtractedTerms;
+          ).catch(rethrow("Extraction failed"));
+          ext = data.extraction;
         } catch (err) {
           console.error("Extraction failed:", err);
           if (!cancelled)
@@ -441,18 +451,15 @@ export function FinancingWizard({
     setExtracting(true);
     setExtractionError(null);
     try {
-      const res = await fetch(
-        `${API_URL}/news-flags/${flag.id}/extract-financing/`,
+      const data = await apiFetch<{ extraction: ExtractedTerms }>(
+        `/news-flags/${flag.id}/extract-financing/`,
         {
           method: "POST",
           headers: authHeaders(),
           body: JSON.stringify({ refresh: true }),
         },
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(apiErrorMessage(data, "Extraction failed"));
-      const ext = data.extraction as ExtractedTerms;
-      applyExtraction(ext, target);
+      ).catch(rethrow("Extraction failed"));
+      applyExtraction(data.extraction, target);
     } catch (err) {
       setExtractionError(
         err instanceof Error ? err.message : "Extraction failed",
@@ -484,19 +491,14 @@ export function FinancingWizard({
     setLinking(true);
     setError(null);
     try {
-      const res = await fetch(
-        `${API_URL}/news-flags/${flag.id}/mark-reviewed/`,
-        {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({
-            financing_id: r.id,
-            notes: `Closing release of financing #${r.id}, already recorded (closed ${r.closing_date || "?"}, ${moneyLabel(r.amount_raised_usd)})`,
-          }),
-        },
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(apiErrorMessage(data, "Failed to link"));
+      await apiFetch<unknown>(`/news-flags/${flag.id}/mark-reviewed/`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          financing_id: r.id,
+          notes: `Closing release of financing #${r.id}, already recorded (closed ${r.closing_date || "?"}, ${moneyLabel(r.amount_raised_usd)})`,
+        }),
+      }).catch(rethrow("Failed to link"));
       onComplete({
         financingId: r.id,
         message: `Flag linked to financing #${r.id} for ${companyName}; no new record created.`,
@@ -599,7 +601,7 @@ export function FinancingWizard({
       let body: Record<string, unknown>;
 
       if (isUpsize && target) {
-        url = `${API_URL}/financings/${target.id}/upsize/`;
+        url = `/financings/${target.id}/upsize/`;
         body = {
           new_amount: parseAmount(newAmount),
           effective_date: announcedDate,
@@ -617,7 +619,7 @@ export function FinancingWizard({
           notes: notes || "",
         };
       } else if (isTranche && target) {
-        url = `${API_URL}/financings/${target.id}/tranche/`;
+        url = `/financings/${target.id}/tranche/`;
         body = {
           amount: parseAmount(trancheAmount),
           effective_date: closingDate,
@@ -651,7 +653,7 @@ export function FinancingWizard({
               }),
         };
         if (isClose) {
-          url = `${API_URL}/closed-financings/create/`;
+          url = `/closed-financings/create/`;
           body = {
             ...common,
             company_id: companyId,
@@ -661,19 +663,16 @@ export function FinancingWizard({
             ),
           };
         } else {
-          url = `${API_URL}/financings/`;
+          url = `/financings/`;
           body = { ...common, company: companyId, status: "announced" };
         }
       }
 
-      const res = await fetch(url, {
+      const data = await apiFetch<SaveResponse>(url, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify(body),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok)
-        throw new Error(apiErrorMessage(data, "Failed to save financing"));
+      }).catch(rethrow("Failed to save financing"));
 
       const financingId: number | undefined = data?.financing?.id ?? data?.id;
       let message: string;

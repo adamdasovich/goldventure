@@ -1309,3 +1309,61 @@ class PublicEventsEndpointTests(TestCase):
         self.assertNotIn('old_closes', d)
         self.assertNotIn('company_id', d)
 
+
+
+class MethodologyEndpointTests(TestCase):
+    def test_rules_come_from_index_calc_constants(self):
+        from rest_framework.test import APIClient
+        from core.models.indexes import ensure_definitions
+        for d in ensure_definitions():
+            d.is_published = True
+            d.live_from = date(2026, 10, 13)
+            d.save()
+        r = APIClient().get('/api/indexes/methodology/')
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body['market_cap'], {
+            'entry_min': float(ic.CAP_MIN), 'entry_max': float(ic.CAP_MAX),
+            'stay_min': float(ic.CAP_MIN_INCUMBENT), 'stay_max': float(ic.CAP_MAX_INCUMBENT)})
+        self.assertEqual(body['price'], {'entry_min': float(ic.PRICE_MIN), 'stay_min': float(ic.PRICE_MIN_INCUMBENT)})
+        self.assertEqual(body['history']['closes'], ic.MIN_HISTORY_CLOSES)
+        self.assertEqual(body['history']['feed_start'], ic.FEED_START.isoformat())
+        self.assertEqual(body['continuity'], {'window': ic.CONTINUITY_WINDOW, 'entry_min': ic.CONTINUITY_MIN,
+                                              'stay_min': ic.CONTINUITY_MIN_INCUMBENT})
+        self.assertEqual(body['liquidity']['from'], ic.LIQUIDITY_FROM.isoformat())
+        self.assertEqual(body['liquidity']['entry_min'], float(ic.LIQUIDITY_MIN))
+        self.assertEqual(body['weighting'], {'master_cap': 0.1, 'sub_index_cap': 0.15,
+                                             'equal_weight_below': 15, 'min_members': 5})
+        self.assertEqual(body['checks']['coverage_min'], float(ic.COVERAGE_MIN))
+        self.assertEqual(body['checks']['freeze_ratio'], float(ic.FREEZE_RATIO))
+        self.assertEqual(body['checks']['stale_remove_days'], ic.STALE_REMOVE_DAYS)
+        self.assertEqual(body['base'], {'date': '2026-03-02', 'value': 1000.0})
+        self.assertEqual(body['reviews']['months'], [3, 6, 9, 12])
+        self.assertTrue(body['reviews']['next'])
+        rec = body['reconstructed']
+        self.assertEqual(rec['live_from'], '2026-10-13')
+        # The feed-age scaling at the base date (history_required / continuity_required).
+        self.assertEqual(rec['history_required_at_base'], ic.history_required(date(2026, 3, 2)))
+        self.assertEqual(rec['continuity_required_at_base'], 12)
+        self.assertEqual(rec['continuity_required_incumbent_at_base'], 6)
+        self.assertEqual(rec['history_full_rule_from'], '2026-05-11')
+        self.assertEqual(rec['continuity_full_rule_from'], '2026-03-18')
+        self.assertEqual(rec['carried_days'], [])
+        self.assertEqual(len(body['indexes']), 5)
+        self.assertEqual(len(body['cap_bands']), len(ic.CAP_BANDS))
+
+    def test_carried_days_before_live_from_are_listed(self):
+        from rest_framework.test import APIClient
+        from core.models import IndexDefinition
+        from core.models.indexes import ensure_definitions
+        ensure_definitions()
+        master = IndexDefinition.objects.get(code='jmi')
+        master.live_from = date(2026, 10, 13)
+        master.save()
+        for d, st in ((date(2026, 8, 11), 'carried'), (date(2026, 8, 12), 'carried'),
+                      (date(2026, 8, 13), 'published'), (date(2026, 10, 20), 'carried')):
+            IndexValue.objects.create(index=master, date=d, level=Decimal('1000'), divisor=Decimal('1'),
+                                      divisor_after=Decimal('1'), status=st)
+        ic.bump_index_cache()
+        body = APIClient().get('/api/indexes/methodology/').json()
+        self.assertEqual(body['reconstructed']['carried_days'], ['2026-08-11', '2026-08-12'])

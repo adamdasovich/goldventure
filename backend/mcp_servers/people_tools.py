@@ -196,7 +196,7 @@ class PeopleToolsServer(BaseMCPServer):
         """Releases naming the person in the title or body, newest first, with
         the financing the release belongs to where one is on file."""
         from core.models import NewsRelease
-        from django.contrib.postgres.search import SearchQuery
+        from mcp_servers.retrieval_enhancements import fts_query
         from mcp_servers.socrates_tools import MAX_ID_LIST
 
         # The generated tsvector column (search_vector, migration 0125) narrows the
@@ -207,10 +207,7 @@ class PeopleToolsServer(BaseMCPServer):
         # into the tsvector match it kept Postgres off the GIN index and the
         # query was a 457 ms sequential scan (2026-10-31); as two id sets it
         # is a BitmapOr over the index and a scan of the short title column.
-        tsq = None
-        for tok in tokens:
-            part = SearchQuery(tok, config="english")
-            tsq = part if tsq is None else (tsq & part)
+        tsq = fts_query(tokens, op="&")
         # Past MAX_ID_LIST title matches (Postgres binds at most 65,535
         # parameters) the regex goes back into the OR; the stored vector
         # keeps that scan a read of vectors, not bodies.

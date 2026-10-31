@@ -62,26 +62,25 @@ export default function DRSDocuments() {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
-  const fetchDocuments = async () => {
-    try {
-      // apiFetch attaches the stored session token itself (and refreshes an
-      // expired one); an anonymous visitor sends no Authorization header.
-      const data = await apiFetch<DRSDocument[] | { results?: DRSDocument[] }>(
-        "/drs/documents/",
-      );
-      // The endpoint is paginated ({count, results}) — treating it as a
-      // bare array left this page permanently empty
-      const docsArray = Array.isArray(data) ? data : data.results || [];
-      setDocuments(docsArray);
-      calculateSummary(docsArray);
-    } catch (error) {
-      console.error("Error fetching DRS documents:", error);
-      setDocuments([]);
-      calculateSummary([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // State is set only in the response handlers, so the mount effect below
+  // can start the request without a synchronous state update.
+  const fetchDocuments = () =>
+    // apiFetch attaches the stored session token itself (and refreshes an
+    // expired one); an anonymous visitor sends no Authorization header.
+    apiFetch<DRSDocument[] | { results?: DRSDocument[] }>("/drs/documents/")
+      .then((data) => {
+        // The endpoint is paginated ({count, results}) — treating it as a
+        // bare array left this page permanently empty
+        const docsArray = Array.isArray(data) ? data : data.results || [];
+        setDocuments(docsArray);
+        calculateSummary(docsArray);
+      })
+      .catch((error) => {
+        console.error("Error fetching DRS documents:", error);
+        setDocuments([]);
+        calculateSummary([]);
+      })
+      .finally(() => setLoading(false));
 
   const calculateSummary = (docs: DRSDocument[]) => {
     // company is a flat PK on the document (the old nested path crashed)
@@ -97,7 +96,6 @@ export default function DRSDocuments() {
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
     fetchDocuments();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchDocuments is a plain closure recreated every render; listing it would refetch on every render
   }, []);

@@ -58,9 +58,16 @@ class Base(TestCase):
         jev.reset_client()
         self.addCleanup(jev.reset_client)
         from core import tasks_financing
-        # A new flag must not queue a (billable) Claude read or send email.
+        # A new flag must not queue a (billable) Claude read or send email,
+        # and a created release must not queue its body fetch: with no
+        # broker on the test machine one apply_async blocks ~108 s on
+        # reconnects, which spent the JevBudget's 240 s clock before the
+        # third release and failed the onboarding test for environmental
+        # reasons (2026-10-31). Every scrape and storage path enqueues one,
+        # so the guard sits here rather than in one test's run helper.
         for target in (patch.object(tasks_financing, 'auto_extraction_enabled', return_value=False),
-                       patch('core.notifications.send_financing_flag_notification')):
+                       patch('core.notifications.send_financing_flag_notification'),
+                       patch('core.tasks_news_bodies.enqueue_body_fetch')):
             target.start()
             self.addCleanup(target.stop)
         self.company = Company.objects.create(name='Discovery Silver Corp.', is_active=True,
@@ -314,14 +321,9 @@ class ScrapeLoopTests(Base):
         })
 
     def run_task(self, task, items, fake):
-        # The onboarding task enqueues a body fetch per created row; with no
-        # broker on the test machine one apply_async blocks ~108 s on
-        # reconnects, which spent the JevBudget's 240 s clock before the
-        # third release and failed this test for environmental reasons
-        # (test run 2026-10-31). The queue is not what is under test.
+        # The body-fetch queue is patched out in Base.setUp.
         with patch('core.tasks.crawl_news_releases', new=AsyncMock(return_value=(items, None))), \
                 patch('core.tasks._maybe_flag_report'), \
-                patch('core.tasks_news_bodies.enqueue_body_fetch'), \
                 patch('core.chromadb_isolated.process_company_news_isolated',
                       return_value={'success': True, 'result': {}}), \
                 patch('core.jev.ask', new=fake), \

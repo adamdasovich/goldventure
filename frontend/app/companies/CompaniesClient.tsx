@@ -151,12 +151,6 @@ export default function CompaniesClient({
     fetchCompanies();
   }, [fetchCompanies]);
 
-  // Reset to page 1 when filters change
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets pagination after a filter change; the fetch effect above runs first and discards the stale response
-    setCurrentPage(1);
-  }, [searchQuery, selectedCommodities]);
-
   // Seed the search box from ?search= so the sitelinks SearchAction in
   // app/layout.tsx (urlTemplate /companies?search={search_term_string})
   // lands on a filtered directory rather than the default grid. Read off
@@ -209,16 +203,20 @@ export default function CompaniesClient({
     }
   };
 
+  // Every filter change goes back to page 1 in the same update (the fetch
+  // effect then runs once, for the new filters on the first page).
   const toggleCommodity = (commodity: string) => {
     setSelectedCommodities((prev) =>
       prev.includes(commodity)
         ? prev.filter((c) => c !== commodity)
         : [...prev, commodity],
     );
+    setCurrentPage(1);
   };
 
   const clearCommodities = () => {
     setSelectedCommodities([]);
+    setCurrentPage(1);
   };
 
   const getExchangeBadgeVariant = (exchange: string) => {
@@ -316,7 +314,10 @@ export default function CompaniesClient({
                     type="text"
                     placeholder="Search by name or ticker..."
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setCurrentPage(1);
+                    }}
                     className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-400 focus:outline-none focus:border-gold-400 transition-colors"
                   />
                   <svg

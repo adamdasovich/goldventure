@@ -5,6 +5,7 @@ Fill Project.country (and province_state) where it is blank or 'Unknown'.
     manage.py backfill_project_locations                      # gazetteer pass, write
     manage.py backfill_project_locations --claude --dry-run   # + Claude pass, report + cost
     manage.py backfill_project_locations --claude             # + Claude pass, write
+    manage.py backfill_project_locations --company-id 432 --no-province  # one company, country only
 
 On 2026-09-22, 645 of 1,359 active projects had no country: 476 blank and
 169 literally 'Unknown' (the onboarding default, since removed). Only 62 of
@@ -194,6 +195,13 @@ class Command(BaseCommand):
         parser.add_argument('--claude', action='store_true',
                             help='Send unresolved projects with evidence to Claude (billable).')
         parser.add_argument('--limit', type=int, default=None, help='Cap projects considered.')
+        parser.add_argument('--company-id', type=int, default=None,
+                            help='Only this company (the onboarding backfill step).')
+        parser.add_argument('--no-province', action='store_true',
+                            help='Set the country only, never province_state. The evidence is '
+                                 "the company's releases as a whole, so the province is the one "
+                                 'the company mentions most: with projects in two states the '
+                                 'country is right and the state is likely wrong.')
 
     def handle(self, *args, **opts):
         candidates = (
@@ -203,6 +211,8 @@ class Command(BaseCommand):
             .select_related('company')
             .order_by('company_id', 'id')
         )
+        if opts.get('company_id'):
+            candidates = candidates.filter(company_id=opts['company_id'])
         if opts['limit']:
             candidates = candidates[: opts['limit']]
         candidates = list(candidates)
@@ -249,6 +259,9 @@ class Command(BaseCommand):
                 answer = claude_guess(client, project, evidence)
                 if answer and answer[0] and answer[2] >= CONFIDENCE_FLOOR:
                     resolved.append((project, answer[0], answer[1], f'claude {answer[2]:.2f}'))
+
+        if opts.get('no_province'):
+            resolved = [(project, country, '', how) for project, country, _province, how in resolved]
 
         if not opts['dry_run']:
             for project, country, province, _how in resolved:

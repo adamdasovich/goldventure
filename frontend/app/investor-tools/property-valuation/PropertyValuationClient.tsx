@@ -100,32 +100,54 @@ export default function PropertyValuationClient() {
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const fetchData = useCallback(async () => {
-    const seq = ++fetchSeq.current;
+  // A filter change shows the spinner and clears the old error in the same
+  // render; the effect below only starts the request (the page starts
+  // loading).
+  const fetchKey = `${mineral}|${country}`;
+  const [fetchedKey, setFetchedKey] = useState(fetchKey);
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
     setLoading(true);
     setError(null);
-    try {
-      const params: Record<string, string> = {};
-      if (mineral) params.mineral = mineral;
-      if (country) params.country = country;
+  }
 
-      const res = await toolsAPI.propertyValuation(params);
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res);
-      if (res.filters?.minerals?.length)
-        setAvailableMinerals(res.filters.minerals);
-      if (res.filters?.countries?.length)
-        setAvailableCountries(res.filters.countries);
-    } catch (err) {
-      if (seq !== fetchSeq.current) return;
-      setError((err as { message?: string } | undefined)?.message || "Failed to load valuation data");
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
+  // The request itself: state is set only in its handlers. reload() below
+  // adds the spinner for the retry buttons.
+  const fetchData = useCallback(() => {
+    const seq = ++fetchSeq.current;
+    const params: Record<string, string> = {};
+    if (mineral) params.mineral = mineral;
+    if (country) params.country = country;
+
+    return toolsAPI
+      .propertyValuation(params)
+      .then((res) => {
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(res);
+        if (res.filters?.minerals?.length)
+          setAvailableMinerals(res.filters.minerals);
+        if (res.filters?.countries?.length)
+          setAvailableCountries(res.filters.countries);
+      })
+      .catch((err) => {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (err as { message?: string } | undefined)?.message ||
+            "Failed to load valuation data",
+        );
+      })
+      .finally(() => {
+        if (seq === fetchSeq.current) setLoading(false);
+      });
   }, [mineral, country]);
 
+  const reload = () => {
+    setLoading(true);
+    setError(null);
+    return fetchData();
+  };
+
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 
@@ -158,7 +180,6 @@ export default function PropertyValuationClient() {
 
   return (
     <>
-
       {/* Filters */}
       <section className="px-4 sm:px-6 lg:px-8 pb-4">
         <div className="max-w-7xl mx-auto">
@@ -208,7 +229,7 @@ export default function PropertyValuationClient() {
                   variant="primary"
                   size="sm"
                   className="w-full"
-                  onClick={fetchData}
+                  onClick={reload}
                 >
                   Apply Filters
                 </Button>
@@ -267,7 +288,7 @@ export default function PropertyValuationClient() {
           {error && (
             <div className="glass-card rounded-xl p-6 text-center">
               <p className="text-red-400 mb-3">{error}</p>
-              <Button variant="secondary" size="sm" onClick={fetchData}>
+              <Button variant="secondary" size="sm" onClick={reload}>
                 Retry
               </Button>
             </div>

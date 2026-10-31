@@ -94,31 +94,42 @@ export default function NewsFlagsPage() {
   const authHeader = (): Record<string, string> =>
     accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
-  const fetchFlags = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/?status=${statusFilter}`,
-        {
-          headers: {
-            ...authHeader(),
-          },
+  // A status-tab change shows the spinner in the same render; the effect
+  // below only starts the request (the page starts loading).
+  const [fetchedStatus, setFetchedStatus] = useState(statusFilter);
+  if (fetchedStatus !== statusFilter) {
+    setFetchedStatus(statusFilter);
+    setLoading(true);
+  }
+
+  // The request itself: state is set only in its handlers. reloadFlags()
+  // below adds the spinner for the refetch after an action.
+  const fetchFlags = () =>
+    fetch(
+      `${process.env.NEXT_PUBLIC_API_URL}/news-flags/?status=${statusFilter}`,
+      {
+        headers: {
+          ...authHeader(),
         },
-      );
+      },
+    )
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Failed to fetch news flags");
 
-      if (!response.ok) throw new Error("Failed to fetch news flags");
+        const data = await response.json();
+        setFlags(data);
+      })
+      .catch((err) => {
+        setError((err as Error).message);
+      })
+      .finally(() => setLoading(false));
 
-      const data = await response.json();
-      setFlags(data);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setLoading(false);
-    }
+  const reloadFlags = () => {
+    setLoading(true);
+    return fetchFlags();
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchFlags shows the spinner before refetching; moving that would change the loading UI
     fetchFlags();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchFlags is recreated each render; depending on it would refetch in a loop
   }, [statusFilter]);
@@ -282,7 +293,7 @@ export default function NewsFlagsPage() {
             : ""),
       });
       setSelected(new Set(unmatched.map((u) => u.id)));
-      fetchFlags();
+      reloadFlags();
     } catch (err) {
       setNotice({ kind: "error", text: (err as Error).message });
     } finally {
@@ -350,7 +361,7 @@ export default function NewsFlagsPage() {
         text: `Flag linked to financing #${data.created_financing_id}.`,
       });
       closeSupersede();
-      fetchFlags();
+      reloadFlags();
     } catch (err) {
       // Shown in the modal too: a refusal (an open round) says which flow
       // to use instead, and the page notice sits behind the overlay.
@@ -394,7 +405,7 @@ export default function NewsFlagsPage() {
         text: `${data.dismissed ?? selected.size} flag(s) dismissed.`,
       });
       setSelected(new Set());
-      fetchFlags();
+      reloadFlags();
     } catch (err) {
       setNotice({ kind: "error", text: (err as Error).message });
     } finally {
@@ -420,7 +431,7 @@ export default function NewsFlagsPage() {
     if (message) setNotice({ kind: "ok", text: message });
     setShowFinancingModal(false);
     setSelectedFlag(null);
-    fetchFlags();
+    reloadFlags();
   };
 
   // Once the closing flag is reviewed it leaves the pending list, so the
@@ -455,7 +466,7 @@ export default function NewsFlagsPage() {
     if (text.trim()) setNotice({ kind: "ok", text: text.trim() });
     setShowClosedFinancingModal(false);
     setSelectedFlag(null);
-    fetchFlags();
+    reloadFlags();
   };
 
   const handleCloseFinancingModal = () => {
@@ -494,7 +505,7 @@ export default function NewsFlagsPage() {
       setShowDismissModal(false);
       setSelectedFlag(null);
       setDismissNotes("");
-      fetchFlags();
+      reloadFlags();
     } catch (err) {
       setNotice({ kind: "error", text: (err as Error).message });
     } finally {
@@ -534,7 +545,7 @@ export default function NewsFlagsPage() {
       setShowCloseFinancingModal(false);
       setSelectedFlag(null);
       setClosingDate("");
-      fetchFlags();
+      reloadFlags();
     } catch (err) {
       setNotice({ kind: "error", text: (err as Error).message });
     } finally {

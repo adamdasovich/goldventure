@@ -100,7 +100,6 @@ const METAL_ICONS: Record<string, string> = {
 /*  Skeleton                                                           */
 /* ------------------------------------------------------------------ */
 
-
 function Skeleton() {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 animate-pulse">
@@ -184,23 +183,30 @@ export default function SectorPulseClient() {
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const fetchData = useCallback(async () => {
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const fetchData = useCallback(() => {
     const seq = ++fetchSeq.current;
-    try {
-      const res = await toolsAPI.sectorPulse();
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res);
-      setError(null);
-    } catch (err) {
-      if (seq !== fetchSeq.current) return;
-      setError((err as { message?: string } | undefined)?.message || "Failed to load sector data");
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
+    return toolsAPI
+      .sectorPulse()
+      .then((res) => {
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(res);
+        setError(null);
+      })
+      .catch((err) => {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (err as { message?: string } | undefined)?.message ||
+            "Failed to load sector data",
+        );
+      })
+      .finally(() => {
+        if (seq === fetchSeq.current) setLoading(false);
+      });
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load plus a 5-minute refresh; state is set in the fetch's handlers
     fetchData();
     const interval = setInterval(fetchData, 5 * 60 * 1000);
     return () => clearInterval(interval);

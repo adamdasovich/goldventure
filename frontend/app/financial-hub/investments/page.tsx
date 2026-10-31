@@ -73,26 +73,27 @@ export default function InvestmentTracking() {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
-  const fetchTransactions = async () => {
-    try {
-      // apiFetch attaches the stored session token itself (and refreshes an
-      // expired one); an anonymous visitor sends no Authorization header.
-      const data = await apiFetch<
-        InvestmentTransaction[] | { results?: InvestmentTransaction[] }
-      >("/investments/transactions/");
-      // Paginated endpoint ({count, results}) — the bare-array parse left
-      // this page permanently empty
-      const txnsArray = Array.isArray(data) ? data : data.results || [];
-      setTransactions(txnsArray);
-      calculatePortfolioSummary(txnsArray);
-    } catch (error) {
-      console.error("Error fetching transactions:", error);
-      setTransactions([]);
-      calculatePortfolioSummary([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // State is set only in the response handlers, so the mount effect below
+  // can start the request without a synchronous state update.
+  const fetchTransactions = () =>
+    // apiFetch attaches the stored session token itself (and refreshes an
+    // expired one); an anonymous visitor sends no Authorization header.
+    apiFetch<InvestmentTransaction[] | { results?: InvestmentTransaction[] }>(
+      "/investments/transactions/",
+    )
+      .then((data) => {
+        // Paginated endpoint ({count, results}) — the bare-array parse left
+        // this page permanently empty
+        const txnsArray = Array.isArray(data) ? data : data.results || [];
+        setTransactions(txnsArray);
+        calculatePortfolioSummary(txnsArray);
+      })
+      .catch((error) => {
+        console.error("Error fetching transactions:", error);
+        setTransactions([]);
+        calculatePortfolioSummary([]);
+      })
+      .finally(() => setLoading(false));
 
   const calculatePortfolioSummary = (txns: InvestmentTransaction[]) => {
     // Flat transaction fields only — the payload carries PKs, not nested
@@ -130,7 +131,6 @@ export default function InvestmentTracking() {
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
     fetchTransactions();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchTransactions is a plain closure recreated every render; listing it would refetch on every render
   }, []);

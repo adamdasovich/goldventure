@@ -93,11 +93,12 @@ export default function InsiderHubPage() {
   const [marketFilter, setMarketFilter] = useState("");
   const [sort, setSort] = useState("conviction");
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [s, c] = await Promise.all([
+  // State is set only in the response handlers, so the mount effect can
+  // start the requests without a synchronous update (the page starts in
+  // the loading state).
+  const fetchBoard = useCallback(
+    () =>
+      Promise.all([
         fetch(`${API_URL}/admin/insider-pipeline/`, {
           headers: authHeader(),
           cache: "no-store",
@@ -106,28 +107,29 @@ export default function InsiderHubPage() {
           headers: authHeader(),
           cache: "no-store",
         }),
-      ]);
-      if (!s.ok || !c.ok) throw new Error(`HTTP ${s.status}/${c.status}`);
-      setStatus(await s.json());
-      setRows(await c.json());
-      const controller = new AbortController();
-      fetchInsiderJson<InsiderBoard>(
-        "/insiders/recent/?days=7&limit=6",
-        controller.signal,
-      )
-        .then(setBoard)
-        .catch(() => setBoard(null));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      ])
+        .then(async ([s, c]) => {
+          if (!s.ok || !c.ok) throw new Error(`HTTP ${s.status}/${c.status}`);
+          setStatus(await s.json());
+          setRows(await c.json());
+          const controller = new AbortController();
+          fetchInsiderJson<InsiderBoard>(
+            "/insiders/recent/?days=7&limit=6",
+            controller.signal,
+          )
+            .then(setBoard)
+            .catch(() => setBoard(null));
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : "Failed to load");
+        })
+        .finally(() => setLoading(false)),
+    [],
+  );
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is the page's async fetcher; its state updates follow the request, not the render
-    load();
-  }, [load]);
+    fetchBoard();
+  }, [fetchBoard]);
 
   const fetchNow = async (row?: CompanyRow) => {
     setBusy(row ? row.company_id : "all");

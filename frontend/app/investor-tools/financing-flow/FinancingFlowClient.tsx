@@ -154,30 +154,49 @@ export default function FinancingFlowClient() {
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const fetchData = useCallback(async () => {
-    const seq = ++fetchSeq.current;
+  // A filter change shows the spinner and clears the old error in the same
+  // render; the effect below only starts the request (the page starts
+  // loading).
+  const fetchKey = `${months}|${commodityFilter}|${typeFilter}`;
+  const [fetchedKey, setFetchedKey] = useState(fetchKey);
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
     setLoading(true);
     setError(null);
-    try {
-      const params: Record<string, string> = { months: String(months) };
-      if (commodityFilter) params.commodity = commodityFilter;
-      if (typeFilter) params.type = typeFilter;
-      const res = await toolsAPI.financingFlow(params);
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res as FlowData);
-    } catch (e) {
-      if (seq !== fetchSeq.current) return;
-      setError(
-        (e as { message?: string } | undefined)?.message ||
-          "Failed to load financing data.",
-      );
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
+  }
+
+  // The request itself: state is set only in its handlers. reload() below
+  // adds the spinner for the retry button.
+  const fetchData = useCallback(() => {
+    const seq = ++fetchSeq.current;
+    const params: Record<string, string> = { months: String(months) };
+    if (commodityFilter) params.commodity = commodityFilter;
+    if (typeFilter) params.type = typeFilter;
+    return toolsAPI
+      .financingFlow(params)
+      .then((res) => {
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(res as FlowData);
+      })
+      .catch((e) => {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (e as { message?: string } | undefined)?.message ||
+            "Failed to load financing data.",
+        );
+      })
+      .finally(() => {
+        if (seq === fetchSeq.current) setLoading(false);
+      });
   }, [months, commodityFilter, typeFilter]);
 
+  const reload = () => {
+    setLoading(true);
+    setError(null);
+    return fetchData();
+  };
+
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 
@@ -257,7 +276,7 @@ export default function FinancingFlowClient() {
           <div className="max-w-7xl mx-auto">
             <div className="glass-card rounded-xl p-8 text-center">
               <p className="text-red-400 mb-4">{error}</p>
-              <Button variant="secondary" size="sm" onClick={fetchData}>
+              <Button variant="secondary" size="sm" onClick={reload}>
                 Retry
               </Button>
             </div>

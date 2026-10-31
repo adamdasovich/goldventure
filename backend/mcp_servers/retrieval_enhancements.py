@@ -156,6 +156,28 @@ def _fts_terms(query: str, limit: int = 12) -> List[str]:
     return seen[:limit]
 
 
+def fts_query(terms, op: str = '&', config: str = 'english'):
+    """One Postgres full-text query over ``terms``: a plain SearchQuery per
+    term, combined with ``op`` ('&' / 'and' = every term must match,
+    '|' / 'or' = any term). None for no terms.
+
+    The three keyword searches (this module's BM25 candidate filter,
+    socrates_tools._news_search, people_tools._releases) build their tsquery
+    here, so the text search config or the search_type changes in one place."""
+    from django.contrib.postgres.search import SearchQuery
+    op = {'and': '&', 'or': '|'}.get(str(op).lower(), op)
+    if op not in ('&', '|'):
+        raise ValueError(f"fts_query: op must be '&' or '|', not {op!r}")
+    tsq = None
+    for term in terms:
+        part = SearchQuery(term, config=config)
+        if tsq is None:
+            tsq = part
+        else:
+            tsq = (tsq & part) if op == '&' else (tsq | part)
+    return tsq
+
+
 def _has_fts_index(model_class) -> bool:
     """Whether the model declares the full-text GIN index the candidate
     filter relies on (NewsChunk.FTS_INDEX_NAME). Without it the filter would
@@ -221,14 +243,10 @@ def bm25_search_postgres(query: str, model_class, top_k: int = 20,
         chunks = []
         terms = _fts_terms(query)
         if terms and _has_fts_index(model_class):
-            from django.contrib.postgres.search import SearchQuery, SearchVector
-            tsquery = None
-            for term in terms:
-                part = SearchQuery(term, config='english')
-                tsquery = part if tsquery is None else (tsquery | part)
+            from django.contrib.postgres.search import SearchVector
             chunks = list(
                 qs.annotate(_fts=SearchVector('text', config='english'))
-                  .filter(_fts=tsquery)
+                  .filter(_fts=fts_query(terms, op='|'))
                   .values('id', 'text', 'chunk_index')
                   .order_by('-id')[:2000]
             )

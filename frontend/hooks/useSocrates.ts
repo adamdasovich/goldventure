@@ -68,9 +68,13 @@ export function useSocrates(options: UseSocratesOptions) {
      answer itself, so the page never refetches the transcript to read them. */
   const [dialogueMeta, setDialogueMeta] =
     useState<SocratesDialogueBrief | null>(null);
-  const [scope, setScope] = useState<SocratesScope | null>(
+  /* The user's own @company choice, used by unscoped surfaces; a fixed
+     scope (the company page's dock) follows the prop instead, so the
+     company page can change company under the same hook. */
+  const [ownScope, setOwnScope] = useState<SocratesScope | null>(
     options.scope ?? null,
   );
+  const scope = options.scope !== undefined ? options.scope : ownScope;
   /* Sources that arrive mid-stream, before the answer has a message to
      hang them on. Folded into the assistant message on completion. */
   const [liveSources, setLiveSources] = useState<SocratesSource[]>([]);
@@ -89,12 +93,6 @@ export function useSocrates(options: UseSocratesOptions) {
       cancelled = true;
     };
   }, []);
-
-  // A fixed scope follows the prop (the company page can change company).
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- a fixed scope follows the prop (the company page can change company under the same hook) while an unscoped surface keeps the user's own @company choice in state
-    if (options.scope !== undefined) setScope(options.scope);
-  }, [options.scope]);
 
   const tier = subscription?.effective_tier || "explorer";
   const dailyLimit = subscription?.features?.daily_chat_limit ?? 3;
@@ -305,7 +303,7 @@ export function useSocrates(options: UseSocratesOptions) {
     setNeedsAccount(false);
     setLiveSources([]);
     setInput("");
-    if (options.scope === undefined) setScope(null);
+    if (options.scope === undefined) setOwnScope(null);
   }, [options.scope]);
 
   /** Load a saved dialogue into the conversation. */
@@ -333,7 +331,7 @@ export function useSocrates(options: UseSocratesOptions) {
       });
       setNeedsAccount(false);
       if (options.scope === undefined) {
-        setScope(
+        setOwnScope(
           d.company
             ? { companyId: d.company.id, companyName: d.company.name }
             : null,
@@ -362,7 +360,7 @@ export function useSocrates(options: UseSocratesOptions) {
 
   const setCompanyScope = useCallback(
     (company: SocratesCompanyBrief | null) => {
-      setScope(
+      setOwnScope(
         company ? { companyId: company.id, companyName: company.name } : null,
       );
     },

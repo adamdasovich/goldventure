@@ -36,6 +36,7 @@ class Command(BaseCommand):
             Financing.objects.filter(is_deleted=False, is_life=False)
             .filter(Q(financing_type__in=Financing.EQUITY_TYPES))
             .select_related('company', 'source_news_flag__news_release')
+            .defer('source_news_flag__news_release__search_vector')
         )
         hits = []
         for f in qs:

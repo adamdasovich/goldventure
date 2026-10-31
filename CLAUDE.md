@@ -296,7 +296,8 @@ Edit there, commit, then on the server: `cp` into `/etc/nginx/` per
 the first place. The `/admin/` location split (Django-admin URLs vs Next.js
 `/admin/*` pages) is load-bearing; see the README before touching it. The
 security headers (HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, nosniff)
-are set in nginx for both hosts since 2026-10-24, not in `next.config.ts`;
+are set in nginx for both hosts since 2026-10-24, not in `next.config.ts`
+(the deprecated `X-XSS-Protection` was dropped on 2026-10-31);
 both `/ws/` locations have `access_log off` because older clients still put
 the JWT in the URL.
 
@@ -353,7 +354,12 @@ goldventure-platform/
   has waited 48 h (`GPU_BATCH_DAYS` / `GPU_BATCH_MIN_PENDING` /
   `GPU_BATCH_MAX_WAIT_HOURS` in the orchestrator's environment). A nightly
   spin-up for one or two reports was mostly boot plus idle time.
-- **NEVER process documents on CPU** — causes 100% CPU, very slow
+- **NEVER process documents on CPU** — causes 100% CPU, very slow. Since
+  2026-10-31 docling is not in the main server venv at all:
+  `document_processor_hybrid.py`'s CPU path raises `CPU_PROCESSING_DISABLED`.
+- The droplet's cloud-init installs the pins in `deploy/requirements-gpu.txt`
+  (inlined by `_get_cloud_init_script`; torch from the CUDA index named by
+  `GPU_TORCH_INDEX_URL`, default cu126). `GPU_DROPLET_VPC_UUID` is optional.
 - Let GPU orchestrator handle all `DocumentProcessingJob` records
 
 ```bash
@@ -460,9 +466,12 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   `ShareCountSnapshot`. Share counts come from `Company.shares_outstanding`
   at each review (no history exists), so the back-history uses today's
   counts and `live_from` on the definition marks where real data starts.
-- Calendar: weekdays minus `TSX_HOLIDAYS` in `index_calc.py`. The price
-  feed stamps rows with the fetch date, so holiday rows exist and are
-  ignored; 2027 holidays should be checked against the TMX calendar.
+- Calendar: weekdays minus the TSX holidays, derived by rule in
+  `core/trading_calendar.py` (`tsx_holidays(year)`, since 2026-10-31;
+  `tests_trading_calendar.py` pins the former hand-typed 2026/2027 sets and
+  TMX's 2021-2023 closures). The price feed stamps rows with the fetch
+  date, so holiday rows exist and are ignored; check each new year's TMX
+  schedule (posted early December) against the rule's output.
 - Daily: `fetch_stock_prices_task` dispatches
   `tasks_indexes.calculate_indexes_task` (default queue) when the closes
   are in; 6:00 PM ET `retry_held_indexes_task` re-fetches once if the day
@@ -541,8 +550,12 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   with the exchange's 47.2M it is a C$153M TSX name, so on 2026-10-15
   its history was restated 35:1 through 2026-03-05, the count accepted,
   and it enters at the December review.
-- `/indexes/methodology` is the full rule page (thresholds duplicated from
-  `index_calc.py`; change both). `/indexes/<code>` has a Composition
+- `/indexes/methodology` is the full rule page; its numbers come from
+  `indexes/methodology/` (`methodology_rules()` in `core/views/indexes.py`,
+  read from `index_calc.py`'s constants and the definitions, cached with
+  `cache_version()`); the literals in `page.tsx` are only the fetch-failure
+  fallback, keep them in step. It also discloses the feed-age scaling of
+  the entry rules in the reconstructed period. `/indexes/<code>` has a Composition
   section from `indexes/<code>/composition/` (weight by commodity, exchange,
   cap band; concentration). `/admin/indexes` (sidebar + dashboard button)
   shows the next review as today's data would run it, flagged share
@@ -823,9 +836,10 @@ journalctl -u celery-scrape -n 50 --no-pager     # output goes to journald
 
 > **CRITICAL:** A task routed to a queue with no consumer is silently swallowed
 > — no error, it just never runs. If you add a queue to `CELERY_TASK_ROUTES`,
-> create its worker FIRST. Re-provision all three with
-> `bash backend/deploy/setup-celery-queues.sh` (idempotent; it writes the unit
-> files, reloads systemd, and prints which queues have live consumers).
+> create its worker FIRST. Re-provision all three workers and beat with
+> `bash backend/deploy/setup-celery-queues.sh` (idempotent; it writes the four
+> unit files, reloads systemd, and prints which queues have live consumers;
+> beat's unit has `EnvironmentFile=-` so a missing ga4.env cannot stop it).
 >
 > **CRITICAL:** Each worker needs a DISTINCT `-n` node name. Two sharing one
 > produces `DuplicateNodenameWarning` and silently breaks `celery inspect`

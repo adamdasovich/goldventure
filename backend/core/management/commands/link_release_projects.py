@@ -4,6 +4,7 @@ Set NewsRelease.project on releases that name one of their company's projects.
     manage.py link_release_projects                    # dry run: counts only
     manage.py link_release_projects --apply            # link, after a JSON backup
     manage.py link_release_projects --since 2026-06-01 # recent releases only
+    manage.py link_release_projects --company-id 432 --apply  # one company (onboarding)
 
 Dry run by default: after the core-name rules (project_linking rule 2) a
 read-only simulation on 2026-09-28 found ~800 releases it would link in one
@@ -45,18 +46,24 @@ class Command(BaseCommand):
                             help='Count only; write nothing. Wins over --apply.')
         parser.add_argument('--since', type=date.fromisoformat, default=None,
                             help='Only releases dated on/after this YYYY-MM-DD.')
+        parser.add_argument('--company-id', type=int, default=None,
+                            help='Only this company (the onboarding backfill step).')
 
     def handle(self, *args, **opts):
+        company_id = opts.get('company_id')
+        active_projects = Project.objects.filter(is_active=True)
+        if company_id:
+            active_projects = active_projects.filter(company_id=company_id)
         projects_by_company: dict[int, list[tuple[int, str]]] = defaultdict(list)
-        for cid, pid, name in Project.objects.filter(is_active=True).values_list(
-            'company_id', 'id', 'name',
-        ):
+        for cid, pid, name in active_projects.values_list('company_id', 'id', 'name'):
             projects_by_company[cid].append((pid, name))
         # The company name keeps "Gunnison Copper ..." headlines off the
         # Gunnison Project; the release type gates summary-only matches.
         company_names = dict(Company._base_manager.values_list('id', 'name'))
 
         qs = NewsRelease.objects.filter(project__isnull=True)
+        if company_id:
+            qs = qs.filter(company_id=company_id)
         if opts['since']:
             qs = qs.filter(release_date__gte=opts['since'])
         qs = qs.values_list('id', 'company_id', 'title', 'summary', 'release_type')

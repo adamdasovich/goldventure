@@ -503,7 +503,6 @@ if not DEBUG:
 
     # Security Headers
     SECURE_CONTENT_TYPE_NOSNIFF = True
-    SECURE_BROWSER_XSS_FILTER = True
     X_FRAME_OPTIONS = 'DENY'
 
     # Proxy Headers

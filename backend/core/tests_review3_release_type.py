@@ -338,8 +338,11 @@ class S6ScrapeLoopTests(TestCase):
         jev.reset_client()
         self.addCleanup(jev.reset_client)
         from core import tasks_financing
+        # Never queue a (billable) Claude read, an email, or a body fetch:
+        # with no broker on the test machine one apply_async blocks ~108 s.
         for target in (patch.object(tasks_financing, 'auto_extraction_enabled', return_value=False),
-                       patch('core.notifications.send_financing_flag_notification')):
+                       patch('core.notifications.send_financing_flag_notification'),
+                       patch('core.tasks_news_bodies.enqueue_body_fetch')):
             target.start()
             self.addCleanup(target.stop)
         self.company = Company.objects.create(name='Budget Gold Corp.', is_active=True, status='public',

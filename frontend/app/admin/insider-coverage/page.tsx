@@ -87,11 +87,13 @@ export default function InsiderCoveragePage() {
   const [marketFilter, setMarketFilter] = useState("");
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [s, c] = await Promise.all([
+  // The requests themselves: state is set only in their handlers, so the
+  // mount effect can start them without a synchronous update (the page
+  // starts in the loading state). load() below adds the spinner for later
+  // refreshes.
+  const fetchBoard = useCallback(
+    () =>
+      Promise.all([
         fetch(`${apiBase}/admin/insider-pipeline/`, {
           headers: authHeader(),
           cache: "no-store",
@@ -100,21 +102,28 @@ export default function InsiderCoveragePage() {
           headers: authHeader(),
           cache: "no-store",
         }),
-      ]);
-      if (!s.ok || !c.ok) throw new Error(`HTTP ${s.status}/${c.status}`);
-      setStatus(await s.json());
-      setCoverage(await c.json());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load");
-    } finally {
-      setLoading(false);
-    }
-  }, [apiBase]);
+      ])
+        .then(async ([s, c]) => {
+          if (!s.ok || !c.ok) throw new Error(`HTTP ${s.status}/${c.status}`);
+          setStatus(await s.json());
+          setCoverage(await c.json());
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : "Failed to load");
+        })
+        .finally(() => setLoading(false)),
+    [apiBase],
+  );
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    return fetchBoard();
+  };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is the page's async fetcher; its state updates follow the request, not the render
-    load();
-  }, [load]);
+    fetchBoard();
+  }, [fetchBoard]);
 
   const post = async (path: string, body: Record<string, unknown>) => {
     const res = await fetch(`${apiBase}/admin/insider-pipeline/${path}`, {
@@ -329,8 +338,8 @@ export default function InsiderCoveragePage() {
             Waiting for the next run ({coverage.pending.length})
           </h2>
           <p className="text-sm text-slate-400 mb-3">
-            A symbol override or re-enable lands here until the nightly run,
-            or until you press Fetch.
+            A symbol override or re-enable lands here until the nightly run, or
+            until you press Fetch.
           </p>
           <CoverageTable
             rows={coverage.pending}

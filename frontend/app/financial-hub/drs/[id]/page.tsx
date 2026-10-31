@@ -18,6 +18,7 @@ import {
   Mail,
   Info,
 } from "lucide-react";
+import { ApiError, apiFetch } from "@/lib/api";
 
 // Matches DRSDocumentSerializer: flat payload, subscription_agreement and
 // company are PK ints. The page previously expected a nested `agreement`
@@ -45,37 +46,26 @@ export default function DRSDocumentDetail() {
   const [document, setDocument] = useState<DRSDocumentDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchDocument = async (id: string) => {
-    try {
-      const token = localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/drs/documents/${id}/`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        setDocument(data);
-      } else {
-        alert("Failed to load DRS document details");
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const fetchDocument = (id: string) =>
+    // apiFetch sends the stored session token and refreshes it on a 401;
+    // a direct fetch here 401'd an hour after sign-in.
+    apiFetch<DRSDocumentDetail>(`/drs/documents/${id}/`)
+      .then((data) => setDocument(data))
+      .catch((error) => {
+        if (error instanceof ApiError) {
+          alert("Failed to load DRS document details");
+        } else {
+          console.error("Error fetching DRS document:", error);
+          alert("Error loading DRS document");
+        }
         router.push("/financial-hub/drs");
-      }
-    } catch (error) {
-      console.error("Error fetching DRS document:", error);
-      alert("Error loading DRS document");
-      router.push("/financial-hub/drs");
-    } finally {
-      setLoading(false);
-    }
-  };
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
     if (params.id) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch when the route id changes; state is set in the fetch's handlers
       fetchDocument(params.id as string);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchDocument is a plain closure recreated every render; listing it would refetch on every render

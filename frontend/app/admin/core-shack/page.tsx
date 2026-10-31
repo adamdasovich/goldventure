@@ -143,16 +143,20 @@ export default function CoreShackAdminPage() {
   >([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setList(await coreShackAPI.admin.list());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load");
-    }
-  }, []);
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const load = useCallback(
+    () =>
+      coreShackAPI.admin
+        .list()
+        .then((r) => setList(r))
+        .catch((e) => {
+          setError(e instanceof Error ? e.message : "Could not load");
+        }),
+    [],
+  );
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() sets state only after the API responds
     if (accessToken) load();
   }, [accessToken, load]);
 

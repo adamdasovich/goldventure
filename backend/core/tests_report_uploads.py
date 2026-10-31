@@ -78,6 +78,7 @@ class ReportUploadTests(TestCase):
             (_pdf(name='report.docx'), 'report_file must be a PDF'),
             (_pdf(body=b'<html>not a pdf</html>'), 'report_file must be a PDF'),
             (_pdf(body=PDF[:40]), 'not a complete PDF'),               # a download cut short
+            (_pdf(body=b'\x00' * 1024 + PDF), 'report_file must be a PDF'),  # header past the first 1,024 bytes
         ]
         for upload, message in cases:
             r = self.submit(flag, upload)
@@ -147,6 +148,15 @@ class ReportUploadTests(TestCase):
         with override_settings(SITE_URL='https://www.jmi.test'):
             self.assertEqual(report_uploads.purge_orphans(now + timedelta(days=2)), [paths['fresh']])
         self.assertEqual(len(self.stored()), 3)
+
+    def test_a_pdf_with_bytes_before_its_header_is_accepted(self):
+        # ISO 32000 allows a preamble before '%PDF-' within the first 1,024
+        # bytes (a BOM, a printer job header); the GPU worker reads these.
+        for body in (b'\xef\xbb\xbf' + b'%!PS-Adobe preamble\n' * 3 + PDF,
+                     b'\x00' * 1019 + PDF):                   # '%PDF-' ends exactly at byte 1,024
+            flag = self.flag(f'announced-{len(body)}')
+            r = self.submit(flag, _pdf(body=body))
+            self.assertEqual(r.status_code, 201, r.content)
 
     def test_a_pdf_with_data_after_its_end_marker_is_accepted(self):
         flag = self.flag('announced')

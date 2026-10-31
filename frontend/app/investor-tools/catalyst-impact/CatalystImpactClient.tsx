@@ -167,33 +167,48 @@ export default function CatalystImpactClient() {
     if (match) setSelected(match);
   }, [available, selected]);
 
-
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const runStudy = useCallback(async () => {
-    if (!selected) return;
+  // A company or window change shows the spinner and clears the old error
+  // in the same render; the effect below only starts the study.
+  const studyKey = `${selected?.id ?? ""}|${days}`;
+  const [studiedKey, setStudiedKey] = useState(studyKey);
+  if (studiedKey !== studyKey) {
+    setStudiedKey(studyKey);
+    if (selected) {
+      setLoading(true);
+      setError(null);
+    }
+  }
+
+  // State is set only in the response handlers.
+  const runStudy = useCallback(() => {
+    if (!selected) return Promise.resolve();
     const seq = ++fetchSeq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = (await toolsAPI.catalystImpact({
+    return toolsAPI
+      .catalystImpact({
         company_id: String(selected.id),
         days: String(days),
-      })) as CatalystData;
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res);
-    } catch (e) {
-      if (seq !== fetchSeq.current) return;
-      setError((e as { message?: string } | undefined)?.message || "Failed to run the catalyst study.");
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
+      })
+      .then((raw) => {
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(raw as CatalystData);
+      })
+      .catch((e) => {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (e as { message?: string } | undefined)?.message ||
+            "Failed to run the catalyst study.",
+        );
+      })
+      .finally(() => {
+        if (seq === fetchSeq.current) setLoading(false);
+      });
   }, [selected, days]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- re-run when the company or filters change; the loading flag must flip before the request is awaited
     if (selected) runStudy();
   }, [selected, days, runStudy]);
 

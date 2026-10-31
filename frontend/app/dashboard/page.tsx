@@ -52,7 +52,9 @@ interface RawInquiry {
 }
 
 interface NewsScrapeJob {
-  id: number;
+  // POST /news/scrape/ creates the NewsScrapeJob row and returns its id;
+  // null only on the legacy `status: queued` answer, found via findQueuedJob.
+  id: number | null;
   status: string;
   is_scheduled: boolean;
   triggered_by: string;
@@ -433,12 +435,19 @@ export default function DashboardPage() {
 
       const data = await response.json();
       // API returns job_id, normalize to id for consistency
-      const jobData = { ...data, id: data.job_id || data.id };
+      const jobData = { ...data, id: data.job_id ?? data.id ?? null };
       setScrapeJob(jobData);
 
-      // Poll for status if job is running
-      if (jobData.status === "running" || jobData.status === "pending") {
-        pollScrapeStatus(jobData.id);
+      if (jobData.id != null) {
+        // Poll for status if job is running
+        if (jobData.status === "running" || jobData.status === "pending") {
+          pollScrapeStatus(jobData.id);
+        }
+      } else if (jobData.status === "queued" && data.queued_at) {
+        // The scrape worker creates the NewsScrapeJob row when it picks
+        // the task up, so the trigger has no id yet: find the first
+        // manual job created since `queued_at`, show its id, then poll it.
+        findQueuedJob(data.queued_at);
       }
     } catch (err) {
       setScrapeError(
@@ -448,6 +457,58 @@ export default function DashboardPage() {
     } finally {
       setScrapeLoading(false);
     }
+  };
+
+  // Wait for the worker to create the job row for a queued trigger:
+  // GET /news/scrape/status/?since=<queued_at> lists the jobs created since
+  // the trigger; the first manual one is ours. Then hand over to
+  // pollScrapeStatus with its id. Gives up after ~2 minutes, which is
+  // longer than the scrape queue should ever hold a manual task.
+  const findQueuedJob = async (queuedAt: string) => {
+    const maxPolls = 40; // 40 * 3 seconds
+    let polls = 0;
+
+    const poll = async () => {
+      if (!pollActiveRef.current) return;
+      if (polls >= maxPolls) {
+        setScrapeError(
+          "The scrape worker has not picked the job up yet. Check the scrape queue.",
+        );
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          `${API_URL}/news/scrape/status/?since=${encodeURIComponent(queuedAt)}`,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+        );
+        if (!pollActiveRef.current) return;
+
+        if (response.ok) {
+          const data = await response.json();
+          const jobs: NewsScrapeJob[] = data.jobs || [];
+          const job = jobs
+            .filter((j) => !j.is_scheduled && j.id != null)
+            .sort((a, b) => (a.id as number) - (b.id as number))[0];
+          if (job) {
+            setScrapeJob(job);
+            if (job.status !== "completed" && job.status !== "failed") {
+              pollScrapeStatus(job.id as number);
+            }
+            return;
+          }
+        }
+
+        polls++;
+        setTimeout(poll, 3000);
+      } catch (err) {
+        console.error("Error looking up the queued scrape job:", err);
+        polls++;
+        if (pollActiveRef.current) setTimeout(poll, 3000);
+      }
+    };
+
+    poll();
   };
 
   // Poll scrape job status. pollActiveRef stops the loop on unmount — the
@@ -1414,9 +1475,19 @@ export default function DashboardPage() {
                         {scrapeJob.status.toUpperCase()}
                       </Badge>
                       <span className="text-slate-400">
-                        Job #{scrapeJob.id}
+                        {scrapeJob.id != null
+                          ? `Job #${scrapeJob.id}`
+                          : "Waiting for the scrape worker to create the job..."}
                       </span>
                     </div>
+                    {(scrapeJob.status === "queued" ||
+                      scrapeJob.status === "pending") && (
+                      <div className="text-sm text-blue-300">
+                        {scrapeJob.id != null
+                          ? `Job #${scrapeJob.id} is queued on the scrape worker.`
+                          : "Queued on the scrape worker; the job id appears once it starts."}
+                      </div>
+                    )}
                     {scrapeJob.status === "completed" && (
                       <div className="text-sm">
                         <span className="text-green-400 font-semibold">

@@ -65,7 +65,11 @@ find out from the error page.
   Next.js sent its own `X-Frame-Options`/`Referrer-Policy` with other values
   and HSTS came from Django alone, so only `/api/` carried it). Do not add
   them back to `next.config.ts`; Django's identical copies on API responses
-  are left as they are.
+  are left as they are. `X-XSS-Protection` was dropped deliberately on
+  2026-10-31: no current browser implements it (Chrome removed the
+  auditor in 2019, Firefox never had it) and Django's
+  `SECURE_BROWSER_XSS_FILTER` went with it for the same reason. Do not add
+  it back.
 - **Next.js is proxied at `127.0.0.1:3000`, not `localhost`.** pm2 starts
   it with `-H 127.0.0.1` (ecosystem.config.js) because the droplet has no
   host firewall and `next start` otherwise binds every interface — until

@@ -45,6 +45,11 @@ export class ApiError extends Error {
   /** Machine-readable tag some endpoints add (e.g. "invalid_token" from the
    *  password-reset confirm), so callers can branch without matching text. */
   code?: string;
+  /** The parsed error body ({} when it was not JSON), for callers that read
+   *  more than one line from it -- the financing lifecycle's
+   *  {error: 'validation', detail: {field: msg}} through apiErrorMessage,
+   *  or DRF's per-field errors. */
+  body?: unknown;
   constructor(
     message: string,
     status: number,
@@ -258,6 +263,15 @@ function readStoredToken(): string | null {
   }
 }
 
+/** True when a session token is stored, i.e. the visitor is signed in as far
+ *  as this tab knows. Synchronous, so usable before AuthContext has hydrated
+ *  `user` from storage (its `isAuthenticated` is false on the first render
+ *  after a hard load). Says nothing about whether the token is still valid:
+ *  apiFetch refreshes an expired one on the first 401. */
+export function hasStoredSession(): boolean {
+  return readStoredToken() !== null;
+}
+
 // Generic fetch wrapper with error handling
 export async function apiFetch<T>(
   endpoint: string,
@@ -333,12 +347,14 @@ export async function apiFetch<T>(
     };
     const defaultMessage =
       statusMessages[response.status] || `API Error: ${response.status}`;
-    throw new ApiError(
+    const apiError = new ApiError(
       error.error || error.detail || defaultMessage,
       response.status,
       error.limit_reached === true,
       typeof error.code === "string" ? error.code : undefined,
     );
+    apiError.body = error;
+    throw apiError;
   }
 
   // Handle 204 No Content responses (e.g., DELETE operations)

@@ -38,6 +38,7 @@ class Command(BaseCommand):
             .filter(review_notes__startswith=NOTE, created_financing__isnull=False,
                     created_financing__is_deleted=False)
             .select_related('news_release__company', 'created_financing')
+            .defer('news_release__search_vector')
             .order_by('news_release__company__name', 'news_release__release_date')
         )
         read_wrong, unread_titles, unread = [], [], []

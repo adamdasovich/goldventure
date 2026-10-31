@@ -68,27 +68,44 @@ export default function SocratesQualityAdminPage() {
   const [showText, setShowText] = useState(false);
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  const load = useCallback(async () => {
+  // Changing the window shows the spinner and clears the old error in the
+  // same render; the effect below only starts the request (the page starts
+  // in the loading state).
+  const [fetchedDays, setFetchedDays] = useState(days);
+  if (fetchedDays !== days) {
+    setFetchedDays(days);
     setLoading(true);
     setError(null);
-    try {
-      const res = await fetch(
-        `${apiBase}/admin/socrates-quality/?days=${days}`,
-        { headers: authHeader(), cache: "no-store" },
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setStats(await res.json());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load");
-    } finally {
-      setLoading(false);
-    }
-  }, [apiBase, days]);
+  }
+
+  // The request itself: state is set only in its handlers. load() below
+  // adds the spinner for the refresh button.
+  const fetchStats = useCallback(
+    () =>
+      fetch(`${apiBase}/admin/socrates-quality/?days=${days}`, {
+        headers: authHeader(),
+        cache: "no-store",
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          setStats(await res.json());
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : "Failed to load");
+        })
+        .finally(() => setLoading(false)),
+    [apiBase, days],
+  );
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    return fetchStats();
+  };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() shows the spinner before awaiting the API; moving that would change the loading UI
-    load();
-  }, [load]);
+    fetchStats();
+  }, [fetchStats]);
 
   if (!user?.is_superuser) {
     return (

@@ -77,27 +77,44 @@ export default function NewsBodiesAdminPage() {
   const [pasteUrl, setPasteUrl] = useState("");
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  const load = useCallback(async () => {
+  // Changing the window shows the spinner and clears the old error in the
+  // same render; the effect below only starts the request (the page starts
+  // in the loading state).
+  const [fetchedDays, setFetchedDays] = useState(days);
+  if (fetchedDays !== days) {
+    setFetchedDays(days);
     setLoading(true);
     setError(null);
-    try {
-      const res = await fetch(`${apiBase}/admin/news-bodies/?days=${days}`, {
+  }
+
+  // The request itself: state is set only in its handlers. load() below
+  // adds the spinner for the refresh button and the actions.
+  const fetchBoard = useCallback(
+    () =>
+      fetch(`${apiBase}/admin/news-bodies/?days=${days}`, {
         headers: authHeader(),
         cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setBoard(await res.json());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load");
-    } finally {
-      setLoading(false);
-    }
-  }, [apiBase, days]);
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          setBoard(await res.json());
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : "Failed to load");
+        })
+        .finally(() => setLoading(false)),
+    [apiBase, days],
+  );
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    return fetchBoard();
+  };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() shows the spinner before awaiting the API; moving that would change the loading UI
-    load();
-  }, [load]);
+    fetchBoard();
+  }, [fetchBoard]);
 
   const post = async (
     path: string,
@@ -334,7 +351,10 @@ export default function NewsBodiesAdminPage() {
                 </thead>
                 <tbody>
                   {releases.map((r) => (
-                    <tr key={r.id} className="border-t border-slate-700/60 hover:bg-slate-700/40">
+                    <tr
+                      key={r.id}
+                      className="border-t border-slate-700/60 hover:bg-slate-700/40"
+                    >
                       <td className="whitespace-nowrap px-2 py-1">{r.date}</td>
                       <td className="whitespace-nowrap">{r.company}</td>
                       <td>

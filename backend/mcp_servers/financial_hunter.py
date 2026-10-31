@@ -185,7 +185,7 @@ _NEGATIVE_HINT = re.compile(
     # and PFIC statements, XBRL archives, notice-and-access and request
     # cards, an offering document, climate/tailings reports, an 8-K.
     r'transcript|webcast|(?:conference|earnings)\s+call|'
-    r'(?<![a-z])estma|(?<![a-z])pfic(?![a-z])|(?<![a-z])xbrl(?![a-z])|'
+    r'(?<![a-z])estma|extractive\s+sector|(?<![a-z])pfic(?![a-z])|(?<![a-z])xbrl(?![a-z])|'
     r'(?<![a-z])(?:return|request|reply|ni|proxy|voting)\s*cards?(?![a-z])|'
     r'notice\s*(?:and|&)\s*access|offering\s+(?:document|memorandum)|'
     # Blue Lagoon's and Latin Metals' AGM 'Financial Statements Request
@@ -196,6 +196,15 @@ _NEGATIVE_HINT = re.compile(
     r'(?<![a-z0-9])(?:form\s*)?8\s*-?\s*k(?![a-z0-9])',
     re.IGNORECASE,
 )
+# An ESTMA report (Extractive Sector Transparency Measures Act: payments to
+# governments) sits on the financials page beside the annual report and is
+# often titled one ('ESTMA Annual Report for the year ended December 31,
+# 2023'). _NEGATIVE_HINT reads only the link text, and the filename only
+# through its dates, so NevGold's '...ESTMA...2023.pdf' behind an 'Annual
+# Report' row was catalogued as annual_report and queued to the GPU
+# (2026-10-31). This one is read in the filename too, and in the row or
+# heading the kind is taken from; it outranks every filing word beside it.
+_ESTMA = re.compile(r'(?<![a-z])estma|extractive\s+sector', re.IGNORECASE)
 # 'Results' alone is a results release (Orosur's 'Full-Year-2024-Results',
 # #5134, processed as annual statements); beside a filing word it is not.
 _RESULTS_RELEASE = re.compile(r'(?<![a-z])results?(?![a-z])', re.IGNORECASE)
@@ -959,14 +968,13 @@ def classify_candidate(link_text: str, url: str, context: str = '',
             reasons.append(f"the filename and the row name the {'statements' if has_fs else 'MD&A'}")
     names_kind = has_fs or has_mda or has_ar or has_aif or us_form or us_10q or us_10k
 
-    is_negative = (_hit(_NEGATIVE_HINT, own, own_norm) or bool(_RELEASE_PATH.search(path))
-                   or (not names_kind and _hit(_RESULTS_RELEASE, own, own_norm)))
-    if is_negative:
-        reasons.append('reads as a technical/presentation/news/governance document')
-        score -= 60
     is_french = (bool(_FRENCH_PATH.search(path)) or _hit(_FRENCH_WORDS, own, own_norm)
                  or (_hit(_FRENCH_WORDS, row) and not _hit(_ENGLISH_FILING, row)))
 
+    # The link's own words and its filename; the row or heading only when
+    # the kind is read from it (a row listing the annual report AND the
+    # ESTMA report keeps an 'Annual Report' link).
+    is_estma = _hit(_ESTMA, own, filename)
     from_context = False
     if not names_kind:
         for part in (row, heading):
@@ -974,7 +982,17 @@ def classify_candidate(link_text: str, url: str, context: str = '',
             if any(part_kinds):
                 has_fs, has_mda, has_ar, has_aif = part_kinds
                 from_context = True
+                is_estma = is_estma or _hit(_ESTMA, part)
                 break
+
+    is_negative = (is_estma or _hit(_NEGATIVE_HINT, own, own_norm) or bool(_RELEASE_PATH.search(path))
+                   or (not names_kind and _hit(_RESULTS_RELEASE, own, own_norm)))
+    if is_estma:
+        reasons.append('ESTMA report (payments to governments), not a financial filing')
+        score -= 60
+    elif is_negative:
+        reasons.append('reads as a technical/presentation/news/governance document')
+        score -= 60
 
     annual_hint = _hit(_ANNUAL_HINT, own, own_norm) or (not _hit(_INTERIM_HINT, own, own_norm)
                                                            and _hit(_ANNUAL_HINT, context, ctx_norm))

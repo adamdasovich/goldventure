@@ -268,5 +268,5 @@ from .exports import (  # noqa: F401
 )
 from .indexes import (  # noqa: F401
     indexes_list, index_history, index_constituents, index_events, index_composition,
-    company_benchmark, admin_index_review,
+    company_benchmark, admin_index_review, index_methodology,
 )

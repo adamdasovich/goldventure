@@ -74,55 +74,58 @@ export default function InvestmentInterestDetailPage() {
     }
   }, [user, authLoading, router]);
 
-  const fetchData = async () => {
+  // The requests themselves: state is set only in their handlers, so the
+  // mount effect can start them without a synchronous update (the page
+  // starts in the loading state). fetchData() below adds the spinner for
+  // later refreshes.
+  const loadData = () =>
+    // Fetch financing details
+    fetch(`${API_URL}/financings/${financingId}/`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then(async (financingRes) => {
+        if (financingRes.ok) {
+          const data = await financingRes.json();
+          setFinancing(data);
+        }
+
+        // Fetch investment interests list
+        const interestsRes = await fetch(
+          `${API_URL}/investment-interest/list/${financingId}/`,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          },
+        );
+        if (interestsRes.ok) {
+          const data = await interestsRes.json();
+          setInterests(data.results || data);
+        }
+
+        // Fetch aggregate data
+        const aggregateRes = await fetch(
+          `${API_URL}/investment-interest/aggregate/${financingId}/`,
+        );
+        if (aggregateRes.ok) {
+          const data = await aggregateRes.json();
+          setAggregate(data);
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to fetch data:", err);
+        setError("Failed to load investment interest data");
+      })
+      .finally(() => setLoading(false));
+
+  const fetchData = () => {
     setLoading(true);
-    try {
-      // Fetch financing details
-      const financingRes = await fetch(
-        `${API_URL}/financings/${financingId}/`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        },
-      );
-      if (financingRes.ok) {
-        const data = await financingRes.json();
-        setFinancing(data);
-      }
-
-      // Fetch investment interests list
-      const interestsRes = await fetch(
-        `${API_URL}/investment-interest/list/${financingId}/`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        },
-      );
-      if (interestsRes.ok) {
-        const data = await interestsRes.json();
-        setInterests(data.results || data);
-      }
-
-      // Fetch aggregate data
-      const aggregateRes = await fetch(
-        `${API_URL}/investment-interest/aggregate/${financingId}/`,
-      );
-      if (aggregateRes.ok) {
-        const data = await aggregateRes.json();
-        setAggregate(data);
-      }
-    } catch (err) {
-      console.error("Failed to fetch data:", err);
-      setError("Failed to load investment interest data");
-    } finally {
-      setLoading(false);
-    }
+    return loadData();
   };
 
   useEffect(() => {
     if (accessToken && financingId && user?.is_superuser) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- the fetch raises its own loading flag before the request it then awaits
-      fetchData();
+      loadData();
     }
-    // fetchData is recreated every render; it reads only accessToken and financingId.
+    // loadData is recreated every render; it reads only accessToken and financingId.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken, financingId, user]);
 

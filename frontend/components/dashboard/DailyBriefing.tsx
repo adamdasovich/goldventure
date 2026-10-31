@@ -569,22 +569,26 @@ export default function DailyBriefing() {
   const [weeklyEnabled, setWeeklyEnabled] = useState(true);
   const [weeklyBusy, setWeeklyBusy] = useState(false);
 
-  const fetchBriefing = useCallback(async () => {
-    if (!accessToken) return;
-    try {
-      const res = (await dashboardAPI.dailyBriefing(accessToken)) as Briefing;
-      setBriefing(res);
-      setEmailEnabled(!!res.email_briefing_enabled);
-      setWeeklyEnabled(res.email_weekly_industry_report_enabled !== false);
-    } catch (e) {
-      setError(
-        e instanceof Error && e.message
-          ? e.message
-          : "Couldn't load your briefing.",
-      );
-    } finally {
-      setLoading(false);
-    }
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const fetchBriefing = useCallback(() => {
+    if (!accessToken) return Promise.resolve();
+    return dashboardAPI
+      .dailyBriefing(accessToken)
+      .then((raw) => {
+        const res = raw as Briefing;
+        setBriefing(res);
+        setEmailEnabled(!!res.email_briefing_enabled);
+        setWeeklyEnabled(res.email_weekly_industry_report_enabled !== false);
+      })
+      .catch((e) => {
+        setError(
+          e instanceof Error && e.message
+            ? e.message
+            : "Couldn't load your briefing.",
+        );
+      })
+      .finally(() => setLoading(false));
   }, [accessToken]);
 
   const toggleEmail = async () => {
@@ -616,7 +620,6 @@ export default function DailyBriefing() {
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchBriefing is shared with the watchlist toggle; every setState in it runs after the response arrives
     fetchBriefing();
   }, [fetchBriefing]);
 

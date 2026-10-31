@@ -26,6 +26,7 @@ Thumbs.db
 
 # ChromaDB database files
 backend/chroma_db/
+chroma_db/
 
 # Celery
 backend/celerybeat-schedule

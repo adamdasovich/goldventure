@@ -54,6 +54,7 @@ class Command(BaseCommand):
         pending = list(
             NewsReleaseFlag.objects.filter(status='pending')
             .select_related('news_release__company')
+            .defer('news_release__search_vector')
             .order_by('news_release__release_date')
         )
         by_company = {}

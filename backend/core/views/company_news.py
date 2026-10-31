@@ -237,12 +237,19 @@ def company_news_releases(request, company_id):
     Returns:
         {
             "financial": [...5 most recent financing news from NewsRelease...],
-            "non_financial": [...10 most recent news...],
+            "non_financial": [...20 most recent news...],
             "last_updated": "2025-01-15T10:30:00Z"
         }
 
     Financial news is the company's releases typed 'financing'.
     Company updates come from NewsRelease (all news), with fallback to CompanyNews if empty.
+
+    `?fields=id,title,...` keeps only those keys on every item of both
+    buckets (unknown names are ignored; absent or empty, the items are
+    returned whole). The company profile's build-time fetch uses it: the
+    `financial` bucket carries `full_text`, which put one company's payload
+    at 3.3 MB, over Next's 2 MB fetch-cache ceiling, so the page re-fetched
+    the whole list on every revalidation.
     """
     from core.models import CompanyNews
 
@@ -286,6 +293,18 @@ def company_news_releases(request, company_id):
     if news_releases.exists():
         latest = news_releases.first()
         last_updated = str(latest.updated_at) if latest and latest.updated_at else None
+
+    wanted = {
+        f.strip() for f in (request.query_params.get('fields') or '').split(',')
+        if f.strip()
+    }
+    if wanted:
+        financial_data = [
+            {k: v for k, v in item.items() if k in wanted} for item in financial_data
+        ]
+        non_financial_data = [
+            {k: v for k, v in item.items() if k in wanted} for item in non_financial_data
+        ]
 
     return Response({
         'financial': financial_data,

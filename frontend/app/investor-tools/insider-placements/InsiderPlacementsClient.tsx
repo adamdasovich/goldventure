@@ -82,11 +82,18 @@ export default function InsiderPlacementsClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
+  // A filter change shows the spinner and clears the old error in the same
+  // render; the effect below only starts the request for the new filters.
+  const fetchKey = `${days}|${exchange}|${minShare}`;
+  const [fetchedKey, setFetchedKey] = useState(fetchKey);
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
     setLoading(true);
     setError(null);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
     const params: Record<string, string> = { days, limit: "150" };
     if (exchange) params.exchange = exchange;
     if (minShare !== "0") params.min_share = minShare;
@@ -191,7 +198,10 @@ export default function InsiderPlacementsClient() {
                 </thead>
                 <tbody className="divide-y divide-slate-800">
                   {rounds.map((r, i) => (
-                    <RoundRow key={r.financing_id ?? `${r.company_id}-${i}`} r={r} />
+                    <RoundRow
+                      key={r.financing_id ?? `${r.company_id}-${i}`}
+                      r={r}
+                    />
                   ))}
                 </tbody>
               </table>

@@ -49,37 +49,33 @@ export default function SubscriptionAgreements() {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
-  const checkQualification = async () => {
-    try {
-      // apiFetch attaches the stored session token itself (and refreshes an
-      // expired one); an anonymous visitor sends no Authorization header.
-      const data = await apiFetch<{ status: string }>(
-        "/qualifications/status/",
-      );
-      setQualified(data.status === "qualified");
-    } catch (error) {
-      console.error("Error checking qualification:", error);
-    }
-  };
+  // State is set only in the response handlers, so the mount effect below
+  // can start the requests without a synchronous state update.
+  const checkQualification = () =>
+    // apiFetch attaches the stored session token itself (and refreshes an
+    // expired one); an anonymous visitor sends no Authorization header.
+    apiFetch<{ status: string }>("/qualifications/status/")
+      .then((data) => setQualified(data.status === "qualified"))
+      .catch((error) => {
+        console.error("Error checking qualification:", error);
+      });
 
-  const fetchAgreements = async () => {
-    try {
-      const data = await apiFetch<
-        SubscriptionAgreement[] | { results?: SubscriptionAgreement[] }
-      >("/agreements/");
-      // Paginated endpoint ({count, results}) — the bare-array parse left
-      // this page permanently empty
-      setAgreements(Array.isArray(data) ? data : data.results || []);
-    } catch (error) {
-      console.error("Error fetching agreements:", error);
-      setAgreements([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const fetchAgreements = () =>
+    apiFetch<SubscriptionAgreement[] | { results?: SubscriptionAgreement[] }>(
+      "/agreements/",
+    )
+      .then((data) => {
+        // Paginated endpoint ({count, results}) — the bare-array parse left
+        // this page permanently empty
+        setAgreements(Array.isArray(data) ? data : data.results || []);
+      })
+      .catch((error) => {
+        console.error("Error fetching agreements:", error);
+        setAgreements([]);
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
     checkQualification();
     fetchAgreements();
   }, []);

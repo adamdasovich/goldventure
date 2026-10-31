@@ -48,6 +48,7 @@ class Command(BaseCommand):
         qs = (NewsReleaseFlag.objects
               .filter(status='reviewed_financing', review_notes__startswith='Superseded:')
               .select_related('news_release__company', 'created_financing')
+              .defer('news_release__search_vector')
               .order_by('news_release__company__name', 'news_release__release_date', 'id'))
         if opts['company']:
             qs = qs.filter(news_release__company_id__in=opts['company'])

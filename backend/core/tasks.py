@@ -952,6 +952,14 @@ def scrape_metals_prices_task(self):
 
         if result['success']:
             logger.info(f"Successfully scraped {result['scraped']} metals prices from Kitco")
+            if result.get('missing'):
+                # A row the parser could not reconcile is dropped, never
+                # stored as a 0.00 change: say which metals have no price
+                # this run so the break is visible without reading the DB.
+                logger.warning(
+                    f"Metals scrape: {len(result['missing'])} metal(s) missing from Kitco this run, "
+                    f"dropped as absent or misread: {', '.join(result['missing'])}"
+                )
             return result
         else:
             logger.error(f"Metals scrape failed: {result.get('error', 'Unknown error')}")
@@ -1544,6 +1552,11 @@ def scrape_single_company_news_task(self, company_id: int):
 
             if created:
                 created_count += 1
+                # The body, the moment the row exists (core/news_bodies.py),
+                # as at the other call site; NEWS_BODY_FETCH_AUTO is honoured
+                # inside enqueue_body_fetch.
+                from core.tasks_news_bodies import enqueue_body_fetch
+                enqueue_body_fetch(obj.id)
 
                 # RELEASE TYPE: one Jev call per new release, shared with the
                 # financing flagger; see the other call site.
@@ -1723,7 +1736,7 @@ def scrape_all_companies_news_task(self):
 
 
 @shared_task(bind=True, max_retries=3, retry_backoff=True, retry_backoff_max=600, retry_jitter=True, time_limit=600, soft_time_limit=580, on_failure=log_task_failure)
-def scrape_mining_news_task(self, user_id: int = None):
+def scrape_mining_news_task(self, user_id: int = None, job_id: int = None):
     """
     Background task to scrape mining news from configured sources.
     Runs the async news scraper and saves articles to the database.
@@ -1731,6 +1744,9 @@ def scrape_mining_news_task(self, user_id: int = None):
     Scheduled to run multiple times daily via Celery Beat; the manual
     trigger (news_scrape_trigger) passes the superuser's id so the job row
     records who asked and is_scheduled stays False. (review 2026-10-31)
+    Since 2026-10-31 the trigger also creates the NewsScrapeJob row itself
+    and passes `job_id`, so the admin page has the id to show and poll at
+    once; the task reuses that row instead of creating a second one.
     """
     from mcp_servers.news_scraper import run_scrape_job
     from .models import NewsScrapeJob
@@ -1738,13 +1754,24 @@ def scrape_mining_news_task(self, user_id: int = None):
     logger.info("Starting mining news scrape task...")
 
     try:
-        # Create a new scrape job record
-        job = NewsScrapeJob.objects.create(
-            status='pending',
-            is_scheduled=user_id is None,
-            triggered_by_id=user_id,
-        )
-        logger.info(f"Created scrape job {job.id}")
+        # Reuse the row the manual trigger created (it already carries
+        # triggered_by / is_scheduled); a retry re-executes this body, so
+        # the row is reset to pending rather than left as the last attempt
+        # wrote it. Scheduled runs have no row yet and create one.
+        job = NewsScrapeJob.objects.filter(id=job_id).first() if job_id else None
+        if job is None:
+            job = NewsScrapeJob.objects.create(
+                status='pending',
+                is_scheduled=user_id is None,
+                triggered_by_id=user_id,
+            )
+            logger.info(f"Created scrape job {job.id}")
+        elif job.status != 'pending' or job.started_at or job.completed_at:
+            job.status = 'pending'
+            job.started_at = None
+            job.completed_at = None
+            job.save(update_fields=['status', 'started_at', 'completed_at'])
+            logger.info(f"Reusing scrape job {job.id} (reset to pending)")
 
         # Run the async scraper
         result = asyncio.run(run_scrape_job(job_id=job.id))
@@ -3838,7 +3865,8 @@ def _report_job_conflict(job, flag):
         return (f'existing job {job.id} was created {job.created_at:%Y-%m-%d}, '
                 f'before this {release} release: an older document')
     span = timedelta(days=FILING_WINDOW_DAYS + FILING_GRACE_DAYS)
-    for other in job.source_report_flags.exclude(id=flag.id).select_related('news_release'):
+    for other in (job.source_report_flags.exclude(id=flag.id)
+                  .select_related('news_release').defer('news_release__search_vector')):
         other_release = other.news_release.release_date
         if other_release and abs(other_release - release) > span:
             return (f'existing job {job.id} already closed flag {other.id} '

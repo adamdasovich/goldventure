@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from 'next/navigation';
+import { useState, useEffect } from "react";
+import { useRouter, useParams } from "next/navigation";
 import {
   Calendar,
   Clock,
@@ -15,14 +15,14 @@ import {
   User,
   Send,
   Wifi,
-  WifiOff
-} from 'lucide-react';
-import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
+  WifiOff,
+} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
-import { LoginModal, RegisterModal } from '@/components/auth';
-import { useAuth } from '@/contexts/AuthContext';
-import { useEventWebSocket, EventQuestion } from '@/hooks/useEventWebSocket';
+import { LoginModal, RegisterModal } from "@/components/auth";
+import { useAuth } from "@/contexts/AuthContext";
+import { useEventWebSocket, EventQuestion } from "@/hooks/useEventWebSocket";
 
 interface Speaker {
   id: number;
@@ -65,7 +65,7 @@ interface SpeakerEvent {
   scheduled_start: string;
   scheduled_end: string;
   duration_minutes: number;
-  format: 'video' | 'text';
+  format: "video" | "text";
   status: string;
   max_participants: number | null;
   registered_count: number;
@@ -92,12 +92,11 @@ export default function EventDetailPage() {
   const [loading, setLoading] = useState(true);
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
-  const [questionContent, setQuestionContent] = useState('');
+  const [questionContent, setQuestionContent] = useState("");
   const [submittingQuestion, setSubmittingQuestion] = useState(false);
-  const [streamUrl, setStreamUrl] = useState('');
+  const [streamUrl, setStreamUrl] = useState("");
   const [submittingStreamUrl, setSubmittingStreamUrl] = useState(false);
   const [showStreamUrlForm, setShowStreamUrlForm] = useState(false);
-
 
   // WebSocket connection for real-time Q&A updates (only when event is live)
   const {
@@ -107,70 +106,78 @@ export default function EventDetailPage() {
     upvoteQuestion: wsUpvoteQuestion,
   } = useEventWebSocket({
     eventId: params.eventId ? Number(params.eventId) : 0,
-    token: accessToken ?? '',
-    enabled: event?.status === 'live', // Only connect when event is live
-    onError: (error) => console.error('WebSocket error:', error),
+    token: accessToken ?? "",
+    enabled: event?.status === "live", // Only connect when event is live
+    onError: (error) => console.error("WebSocket error:", error),
   });
 
   // Sync WebSocket questions with local state when they update
   useEffect(() => {
     if (wsQuestions.length > 0) {
       // Map WebSocket questions to local format
-      const mappedQuestions: Question[] = wsQuestions.map((q: EventQuestion) => ({
-        id: q.id,
-        user: {
-          username: q.user.username,
-          full_name: q.user.full_name,
-        },
-        content: q.content,
-        status: q.status,
-        answer: '', // WebSocket doesn't include answer
-        upvotes: q.upvotes,
-        is_featured: q.is_featured,
-        created_at: q.created_at,
-        answered_at: null,
-      }));
+      const mappedQuestions: Question[] = wsQuestions.map(
+        (q: EventQuestion) => ({
+          id: q.id,
+          user: {
+            username: q.user.username,
+            full_name: q.user.full_name,
+          },
+          content: q.content,
+          status: q.status,
+          answer: "", // WebSocket doesn't include answer
+          upvotes: q.upvotes,
+          is_featured: q.is_featured,
+          created_at: q.created_at,
+          answered_at: null,
+        }),
+      );
       // eslint-disable-next-line react-hooks/set-state-in-effect -- mirrors the WebSocket question list into the state the REST fetch also fills
       setQuestions(mappedQuestions);
     }
   }, [wsQuestions]);
 
-  const fetchEventDetails = async () => {
-    try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/`, {
+  // State is set only in the response handlers, so the effect below can
+  // start the requests without a synchronous state update.
+  const fetchEventDetails = () =>
+    fetch(
+      `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/`,
+      {
         headers: authHeaders(),
+      },
+    )
+      .then(async (response) => {
+        if (response.ok) {
+          const data = await response.json();
+          setEvent(data);
+        }
+      })
+      .catch((error) => {
+        console.error("Error fetching event:", error);
+      })
+      .finally(() => setLoading(false));
+
+  const fetchQuestions = () =>
+    fetch(
+      `${process.env.NEXT_PUBLIC_API_URL || "/api"}/event-questions/?event=${params.eventId}`,
+    )
+      .then(async (response) => {
+        if (response.ok) {
+          const data = await response.json();
+          // Handle both array response and paginated response
+          const questionsArray = Array.isArray(data)
+            ? data
+            : data.results || [];
+          setQuestions(questionsArray);
+        }
+      })
+      .catch((error) => {
+        console.error("Error fetching questions:", error);
       });
-
-      if (response.ok) {
-        const data = await response.json();
-        setEvent(data);
-      }
-    } catch (error) {
-      console.error('Error fetching event:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchQuestions = async () => {
-    try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/event-questions/?event=${params.eventId}`);
-      if (response.ok) {
-        const data = await response.json();
-        // Handle both array response and paginated response
-        const questionsArray = Array.isArray(data) ? data : (data.results || []);
-        setQuestions(questionsArray);
-      }
-    } catch (error) {
-      console.error('Error fetching questions:', error);
-    }
-  };
 
   useEffect(() => {
     // After the auth state has loaded from storage, so a signed-in visitor's
     // first request already carries the token (is_registered depends on it).
     if (params.eventId && !authLoading) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchEventDetails and fetchQuestions set state when their requests resolve
       fetchEventDetails();
       fetchQuestions();
     }
@@ -184,53 +191,62 @@ export default function EventDetailPage() {
     }
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/register/`, {
-        method: 'POST',
-        headers: authHeaders(),
-      });
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/register/`,
+        {
+          method: "POST",
+          headers: authHeaders(),
+        },
+      );
 
       if (response.ok) {
         fetchEventDetails();
       }
     } catch (error) {
-      console.error('Error registering for event:', error);
+      console.error("Error registering for event:", error);
     }
   };
 
   const handleUnregister = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/unregister/`, {
-        method: 'POST',
-        headers: authHeaders(),
-      });
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/unregister/`,
+        {
+          method: "POST",
+          headers: authHeaders(),
+        },
+      );
 
       if (response.ok) {
         fetchEventDetails();
       }
     } catch (error) {
-      console.error('Error unregistering from event:', error);
+      console.error("Error unregistering from event:", error);
     }
   };
 
   const handleEndEvent = async () => {
-    if (!confirm('Are you sure you want to end this live event?')) {
+    if (!confirm("Are you sure you want to end this live event?")) {
       return;
     }
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          status: 'ended',
-        }),
-      });
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          body: JSON.stringify({
+            status: "ended",
+          }),
+        },
+      );
 
       if (response.ok) {
         fetchEventDetails();
       }
     } catch (error) {
-      console.error('Error ending event:', error);
+      console.error("Error ending event:", error);
     }
   };
 
@@ -244,63 +260,74 @@ export default function EventDetailPage() {
       const input = streamUrl.trim();
       let videoId: string | undefined;
 
-      console.log('[Go Live] Input:', input);
+      console.log("[Go Live] Input:", input);
 
       // Check if input is just a video ID (11 characters, alphanumeric with - and _)
       if (/^[A-Za-z0-9_-]{11}$/.test(input)) {
         videoId = input;
-        console.log('[Go Live] Detected as video ID');
+        console.log("[Go Live] Detected as video ID");
       }
       // Extract from full URLs
-      else if (input.includes('youtube.com/watch?v=')) {
-        videoId = input.split('v=')[1]?.split('&')[0];
-        console.log('[Go Live] Extracted from watch URL');
-      } else if (input.includes('youtube.com/live/')) {
-        videoId = input.split('/live/')[1]?.split('?')[0];
-        console.log('[Go Live] Extracted from live URL');
-      } else if (input.includes('youtu.be/')) {
-        videoId = input.split('youtu.be/')[1]?.split('?')[0];
-        console.log('[Go Live] Extracted from short URL');
-      } else if (input.includes('youtube.com/embed/')) {
-        videoId = input.split('/embed/')[1]?.split('?')[0];
-        console.log('[Go Live] Extracted from embed URL');
+      else if (input.includes("youtube.com/watch?v=")) {
+        videoId = input.split("v=")[1]?.split("&")[0];
+        console.log("[Go Live] Extracted from watch URL");
+      } else if (input.includes("youtube.com/live/")) {
+        videoId = input.split("/live/")[1]?.split("?")[0];
+        console.log("[Go Live] Extracted from live URL");
+      } else if (input.includes("youtu.be/")) {
+        videoId = input.split("youtu.be/")[1]?.split("?")[0];
+        console.log("[Go Live] Extracted from short URL");
+      } else if (input.includes("youtube.com/embed/")) {
+        videoId = input.split("/embed/")[1]?.split("?")[0];
+        console.log("[Go Live] Extracted from embed URL");
       }
 
-      console.log('[Go Live] Extracted video ID:', videoId);
+      console.log("[Go Live] Extracted video ID:", videoId);
 
       // Validate video ID
-      if (!videoId || videoId.includes('undefined') || videoId.length !== 11) {
-        console.error('[Go Live] Invalid video ID:', videoId);
-        alert('Please enter a valid YouTube video ID or URL\n\nExamples:\n- Video ID: FpLUhtmuvXo\n- Watch URL: https://youtube.com/watch?v=FpLUhtmuvXo\n- Short URL: https://youtu.be/FpLUhtmuvXo');
+      if (!videoId || videoId.includes("undefined") || videoId.length !== 11) {
+        console.error("[Go Live] Invalid video ID:", videoId);
+        alert(
+          "Please enter a valid YouTube video ID or URL\n\nExamples:\n- Video ID: FpLUhtmuvXo\n- Watch URL: https://youtube.com/watch?v=FpLUhtmuvXo\n- Short URL: https://youtu.be/FpLUhtmuvXo",
+        );
         setSubmittingStreamUrl(false);
         return;
       }
 
       // Construct embed URL from video ID
       const embedUrl = `https://www.youtube.com/embed/${videoId}`;
-      console.log('[Go Live] Final embed URL:', embedUrl);
+      console.log("[Go Live] Final embed URL:", embedUrl);
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/events/${params.eventId}/`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          status: 'live',
-          stream_url: embedUrl,
-        }),
-      });
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          body: JSON.stringify({
+            status: "live",
+            stream_url: embedUrl,
+          }),
+        },
+      );
 
       if (response.ok) {
-        setStreamUrl('');
+        setStreamUrl("");
         setShowStreamUrlForm(false);
         fetchEventDetails();
       } else {
         // Show error message from backend
-        const errorData = await response.json().catch(() => ({ detail: 'Failed to start live stream' }));
-        alert(errorData.detail || errorData.stream_url?.[0] || 'Failed to start live stream. Please check your YouTube URL.');
+        const errorData = await response
+          .json()
+          .catch(() => ({ detail: "Failed to start live stream" }));
+        alert(
+          errorData.detail ||
+            errorData.stream_url?.[0] ||
+            "Failed to start live stream. Please check your YouTube URL.",
+        );
       }
     } catch (error) {
-      console.error('Error going live:', error);
-      alert('An error occurred while starting the live stream');
+      console.error("Error going live:", error);
+      alert("An error occurred while starting the live stream");
     } finally {
       setSubmittingStreamUrl(false);
     }
@@ -320,25 +347,28 @@ export default function EventDetailPage() {
       // Use WebSocket if connected for real-time updates
       if (wsConnected) {
         wsSubmitQuestion(questionContent);
-        setQuestionContent('');
+        setQuestionContent("");
       } else {
         // Fallback to HTTP if WebSocket not connected
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/event-questions/`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders() },
-          body: JSON.stringify({
-            event: params.eventId,
-            content: questionContent,
-          }),
-        });
+        const response = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL || "/api"}/event-questions/`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders() },
+            body: JSON.stringify({
+              event: params.eventId,
+              content: questionContent,
+            }),
+          },
+        );
 
         if (response.ok) {
-          setQuestionContent('');
+          setQuestionContent("");
           fetchQuestions();
         }
       }
     } catch (error) {
-      console.error('Error submitting question:', error);
+      console.error("Error submitting question:", error);
     } finally {
       setSubmittingQuestion(false);
     }
@@ -356,44 +386,63 @@ export default function EventDetailPage() {
         wsUpvoteQuestion(questionId);
       } else {
         // Fallback to HTTP if WebSocket not connected
-        await fetch(`${process.env.NEXT_PUBLIC_API_URL || '/api'}/event-questions/${questionId}/upvote/`, {
-          method: 'POST',
-          headers: authHeaders(),
-        });
+        await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL || "/api"}/event-questions/${questionId}/upvote/`,
+          {
+            method: "POST",
+            headers: authHeaders(),
+          },
+        );
         fetchQuestions();
       }
     } catch (error) {
-      console.error('Error upvoting question:', error);
+      console.error("Error upvoting question:", error);
     }
   };
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-      year: 'numeric',
+    return date.toLocaleDateString("en-US", {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
     });
   };
 
   const formatTime = (dateString: string) => {
     const date = new Date(dateString);
-    return date.toLocaleTimeString('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
+    return date.toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
       hour12: true,
-      timeZoneName: 'short',
+      timeZoneName: "short",
     });
   };
 
   const getStatusBadge = (status: string) => {
     const configs: Record<string, { color: string; label: string }> = {
-      draft: { color: 'bg-slate-500/20 text-slate-300 border-slate-500/30', label: 'Draft' },
-      scheduled: { color: 'bg-blue-500/20 text-blue-300 border-blue-500/30', label: 'Scheduled' },
-      live: { color: 'bg-green-500/20 text-green-300 border-green-500/30 animate-pulse', label: 'Live Now' },
-      ended: { color: 'bg-slate-500/20 text-slate-300 border-slate-500/30', label: 'Ended' },
-      cancelled: { color: 'bg-red-500/20 text-red-300 border-red-500/30', label: 'Cancelled' },
+      draft: {
+        color: "bg-slate-500/20 text-slate-300 border-slate-500/30",
+        label: "Draft",
+      },
+      scheduled: {
+        color: "bg-blue-500/20 text-blue-300 border-blue-500/30",
+        label: "Scheduled",
+      },
+      live: {
+        color:
+          "bg-green-500/20 text-green-300 border-green-500/30 animate-pulse",
+        label: "Live Now",
+      },
+      ended: {
+        color: "bg-slate-500/20 text-slate-300 border-slate-500/30",
+        label: "Ended",
+      },
+      cancelled: {
+        color: "bg-red-500/20 text-red-300 border-red-500/30",
+        label: "Cancelled",
+      },
     };
 
     const config = configs[status] || configs.scheduled;
@@ -420,9 +469,13 @@ export default function EventDetailPage() {
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
           <AlertCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
-          <h2 className="text-2xl font-bold text-white mb-2">Event Not Found</h2>
-          <p className="text-slate-300 mb-6">The event you&apos;re looking for doesn&apos;t exist.</p>
-          <Button variant="primary" onClick={() => router.push('/')}>
+          <h2 className="text-2xl font-bold text-white mb-2">
+            Event Not Found
+          </h2>
+          <p className="text-slate-300 mb-6">
+            The event you&apos;re looking for doesn&apos;t exist.
+          </p>
+          <Button variant="primary" onClick={() => router.push("/")}>
             Go Home
           </Button>
         </div>
@@ -462,9 +515,13 @@ export default function EventDetailPage() {
       {/* Hero Section */}
       <section className="relative py-20 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-slate-900 via-slate-900 to-slate-800 opacity-50"></div>
-        <div className="absolute inset-0" style={{
-          backgroundImage: 'radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)'
-        }}></div>
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)",
+          }}
+        ></div>
 
         <div className="relative max-w-7xl mx-auto">
           <button
@@ -479,9 +536,13 @@ export default function EventDetailPage() {
             {/* Left: Event Info */}
             <div className="md:col-span-2">
               <div className="flex items-center gap-3 mb-4">
-                <span className="text-gold-400 font-semibold">{event.company.name}</span>
+                <span className="text-gold-400 font-semibold">
+                  {event.company.name}
+                </span>
                 <span className="text-slate-600">•</span>
-                <span className="text-slate-400">{event.company.ticker_symbol}</span>
+                <span className="text-slate-400">
+                  {event.company.ticker_symbol}
+                </span>
                 <span className="text-slate-600">•</span>
                 {getStatusBadge(event.status)}
               </div>
@@ -509,7 +570,7 @@ export default function EventDetailPage() {
                   <span>{event.duration_minutes} minutes</span>
                 </div>
                 <div className="flex items-center gap-2 text-slate-300">
-                  {event.format === 'video' ? (
+                  {event.format === "video" ? (
                     <>
                       <Video className="w-5 h-5 text-gold-400" />
                       <span>Video Stream</span>
@@ -531,20 +592,24 @@ export default function EventDetailPage() {
             {/* Right: Registration Card */}
             <div>
               <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl p-6 sticky top-32">
-                <h3 className="text-xl font-bold text-white mb-4">Event Registration</h3>
+                <h3 className="text-xl font-bold text-white mb-4">
+                  Event Registration
+                </h3>
 
-                {event.status === 'live' && (
+                {event.status === "live" && (
                   <div className="mb-4 p-4 bg-green-500/10 border border-green-500/30 rounded-lg">
                     <div className="flex items-center gap-2 text-green-400 mb-2">
                       <div className="w-3 h-3 bg-green-400 rounded-full animate-pulse"></div>
                       <span className="font-semibold">Event is Live!</span>
                     </div>
-                    <p className="text-sm text-slate-300">Join now to participate</p>
+                    <p className="text-sm text-slate-300">
+                      Join now to participate
+                    </p>
                   </div>
                 )}
 
                 {/* Superuser Controls */}
-                {user?.is_superuser && event.status === 'scheduled' && (
+                {user?.is_superuser && event.status === "scheduled" && (
                   <div className="mb-4">
                     {!showStreamUrlForm ? (
                       <Button
@@ -579,14 +644,16 @@ export default function EventDetailPage() {
                             className="flex-1"
                             disabled={submittingStreamUrl || !streamUrl.trim()}
                           >
-                            {submittingStreamUrl ? 'Starting...' : 'Start Streaming'}
+                            {submittingStreamUrl
+                              ? "Starting..."
+                              : "Start Streaming"}
                           </Button>
                           <Button
                             type="button"
                             variant="secondary"
                             onClick={() => {
                               setShowStreamUrlForm(false);
-                              setStreamUrl('');
+                              setStreamUrl("");
                             }}
                             disabled={submittingStreamUrl}
                           >
@@ -598,7 +665,7 @@ export default function EventDetailPage() {
                   </div>
                 )}
 
-                {user?.is_superuser && event.status === 'live' && (
+                {user?.is_superuser && event.status === "live" && (
                   <div className="mb-4">
                     <Button
                       variant="secondary"
@@ -614,7 +681,9 @@ export default function EventDetailPage() {
                   <div className="space-y-4">
                     <div className="flex items-center gap-2 text-green-400 mb-2">
                       <CheckCircle className="w-5 h-5" />
-                      <span className="font-semibold">You&apos;re registered!</span>
+                      <span className="font-semibold">
+                        You&apos;re registered!
+                      </span>
                     </div>
                     <p className="text-sm text-slate-300 mb-4">
                       You&apos;ll receive a reminder before the event starts.
@@ -630,7 +699,8 @@ export default function EventDetailPage() {
                 ) : event.can_register ? (
                   <div className="space-y-4">
                     <p className="text-sm text-slate-300 mb-4">
-                      Register to receive notifications and participate in the Q&A session.
+                      Register to receive notifications and participate in the
+                      Q&A session.
                     </p>
                     <Button
                       variant="primary"
@@ -643,19 +713,24 @@ export default function EventDetailPage() {
                 ) : (
                   <div className="p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
                     <p className="text-sm text-yellow-300">
-                      {event.status === 'ended' ? 'This event has ended' : 'Registration is not available'}
+                      {event.status === "ended"
+                        ? "This event has ended"
+                        : "Registration is not available"}
                     </p>
                   </div>
                 )}
 
                 {event.max_participants && (
                   <div className="mt-4 text-xs text-slate-400">
-                    <p>{event.registered_count} / {event.max_participants} participants</p>
+                    <p>
+                      {event.registered_count} / {event.max_participants}{" "}
+                      participants
+                    </p>
                     <div className="w-full bg-slate-700/50 rounded-full h-2 mt-2">
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-gold-400 to-gold-500"
                         style={{
-                          width: `${(event.registered_count / event.max_participants) * 100}%`
+                          width: `${(event.registered_count / event.max_participants) * 100}%`,
                         }}
                       />
                     </div>
@@ -669,7 +744,7 @@ export default function EventDetailPage() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8 pb-16">
         {/* Live Video Stream Section */}
-        {event.status === 'live' && event.stream_url && (
+        {event.status === "live" && event.stream_url && (
           <div className="mb-12">
             <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl overflow-hidden">
               <div className="bg-gradient-to-r from-red-500/20 to-red-600/20 border-b border-red-500/30 px-6 py-4">
@@ -684,7 +759,10 @@ export default function EventDetailPage() {
                 </div>
               </div>
 
-              <div className="relative w-full" style={{ paddingBottom: '56.25%' }}>
+              <div
+                className="relative w-full"
+                style={{ paddingBottom: "56.25%" }}
+              >
                 <iframe
                   src={event.stream_url}
                   className="absolute top-0 left-0 w-full h-full"
@@ -700,7 +778,9 @@ export default function EventDetailPage() {
         {/* Speakers Section */}
         {event.speakers.length > 0 && (
           <div className="mb-12">
-            <h2 className="text-3xl font-bold text-white mb-6">Featured Speakers</h2>
+            <h2 className="text-3xl font-bold text-white mb-6">
+              Featured Speakers
+            </h2>
             <div className="grid md:grid-cols-2 gap-6">
               {event.speakers.map((speaker) => (
                 <div
@@ -722,8 +802,12 @@ export default function EventDetailPage() {
                           </Badge>
                         )}
                       </div>
-                      <p className="text-gold-400 text-sm mb-3">{speaker.title}</p>
-                      <p className="text-slate-300 text-sm leading-relaxed">{speaker.bio}</p>
+                      <p className="text-gold-400 text-sm mb-3">
+                        {speaker.title}
+                      </p>
+                      <p className="text-slate-300 text-sm leading-relaxed">
+                        {speaker.bio}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -749,14 +833,18 @@ export default function EventDetailPage() {
         {/* Q&A Section */}
         <div className="mb-12">
           <div className="flex items-center justify-between mb-6">
-            <h2 className="text-3xl font-bold text-white">Questions & Answers</h2>
+            <h2 className="text-3xl font-bold text-white">
+              Questions & Answers
+            </h2>
             {/* Real-time connection indicator - only show when event is live */}
-            {user && event.status === 'live' && (
-              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm ${
-                wsConnected
-                  ? 'bg-green-500/20 text-green-300 border border-green-500/30'
-                  : 'bg-slate-500/20 text-slate-400 border border-slate-500/30'
-              }`}>
+            {user && event.status === "live" && (
+              <div
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm ${
+                  wsConnected
+                    ? "bg-green-500/20 text-green-300 border border-green-500/30"
+                    : "bg-slate-500/20 text-slate-400 border border-slate-500/30"
+                }`}
+              >
                 {wsConnected ? (
                   <>
                     <Wifi className="w-4 h-4" />
@@ -774,24 +862,34 @@ export default function EventDetailPage() {
 
           {/* Submit Question Form */}
           <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl p-6 mb-6">
-            <h3 className="text-lg font-semibold text-white mb-4">Ask a Question</h3>
+            <h3 className="text-lg font-semibold text-white mb-4">
+              Ask a Question
+            </h3>
             <form onSubmit={handleSubmitQuestion}>
               <textarea
                 value={questionContent}
                 onChange={(e) => setQuestionContent(e.target.value)}
-                placeholder={user ? "Type your question here..." : "Please log in to ask a question"}
+                placeholder={
+                  user
+                    ? "Type your question here..."
+                    : "Please log in to ask a question"
+                }
                 disabled={!user || submittingQuestion}
                 className="w-full bg-slate-900/50 border border-slate-700 rounded-lg p-4 text-white placeholder-slate-500 focus:border-gold-400 focus:outline-none resize-none"
                 rows={3}
               />
               <div className="flex items-center justify-between mt-4">
                 <p className="text-xs text-slate-400">
-                  {user ? 'Your question will be reviewed before being displayed' : 'Please log in to ask questions'}
+                  {user
+                    ? "Your question will be reviewed before being displayed"
+                    : "Please log in to ask questions"}
                 </p>
                 <Button
                   type="submit"
                   variant="primary"
-                  disabled={!user || submittingQuestion || !questionContent.trim()}
+                  disabled={
+                    !user || submittingQuestion || !questionContent.trim()
+                  }
                   className="flex items-center gap-2"
                 >
                   <Send className="w-4 h-4" />
@@ -806,7 +904,9 @@ export default function EventDetailPage() {
             {questions.length === 0 ? (
               <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl p-12 text-center">
                 <MessageSquare className="w-16 h-16 text-slate-600 mx-auto mb-4" />
-                <p className="text-slate-400">No questions yet. Be the first to ask!</p>
+                <p className="text-slate-400">
+                  No questions yet. Be the first to ask!
+                </p>
               </div>
             ) : (
               questions.map((question) => (
@@ -821,12 +921,16 @@ export default function EventDetailPage() {
                       disabled={!user}
                     >
                       <ThumbsUp className="w-5 h-5" />
-                      <span className="text-sm font-semibold">{question.upvotes}</span>
+                      <span className="text-sm font-semibold">
+                        {question.upvotes}
+                      </span>
                     </button>
 
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="font-semibold text-white">{question.user.full_name}</span>
+                        <span className="font-semibold text-white">
+                          {question.user.full_name}
+                        </span>
                         <span className="text-xs text-slate-400">
                           {new Date(question.created_at).toLocaleDateString()}
                         </span>
@@ -835,7 +939,7 @@ export default function EventDetailPage() {
                             Featured
                           </Badge>
                         )}
-                        {question.status === 'answered' && (
+                        {question.status === "answered" && (
                           <Badge className="bg-green-500/20 text-green-300 border-green-500/30 text-xs">
                             Answered
                           </Badge>
@@ -846,11 +950,18 @@ export default function EventDetailPage() {
 
                       {question.answer && (
                         <div className="mt-4 pl-4 border-l-2 border-gold-400">
-                          <p className="text-sm font-semibold text-gold-400 mb-1">Answer:</p>
-                          <p className="text-slate-300 text-sm">{question.answer}</p>
+                          <p className="text-sm font-semibold text-gold-400 mb-1">
+                            Answer:
+                          </p>
+                          <p className="text-slate-300 text-sm">
+                            {question.answer}
+                          </p>
                           {question.answered_at && (
                             <p className="text-xs text-slate-400 mt-2">
-                              Answered on {new Date(question.answered_at).toLocaleDateString()}
+                              Answered on{" "}
+                              {new Date(
+                                question.answered_at,
+                              ).toLocaleDateString()}
                             </p>
                           )}
                         </div>
@@ -864,29 +975,44 @@ export default function EventDetailPage() {
         </div>
 
         {/* Recording/Transcript Section */}
-        {event.status === 'ended' && (event.recording_url || event.transcript_url) && (
-          <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl p-8">
-            <h2 className="text-2xl font-bold text-white mb-6">Event Recording & Resources</h2>
-            <div className="space-y-4">
-              {event.recording_url && (
-                <div>
-                  <h3 className="text-lg font-semibold text-white mb-2">Video Recording</h3>
-                  <Button variant="primary" onClick={() => window.open(event.recording_url, '_blank')}>
-                    Watch Recording
-                  </Button>
-                </div>
-              )}
-              {event.transcript_url && (
-                <div>
-                  <h3 className="text-lg font-semibold text-white mb-2">Event Transcript</h3>
-                  <Button variant="secondary" onClick={() => window.open(event.transcript_url, '_blank')}>
-                    View Transcript
-                  </Button>
-                </div>
-              )}
+        {event.status === "ended" &&
+          (event.recording_url || event.transcript_url) && (
+            <div className="backdrop-blur-sm bg-slate-800/50 border border-slate-700/50 rounded-xl p-8">
+              <h2 className="text-2xl font-bold text-white mb-6">
+                Event Recording & Resources
+              </h2>
+              <div className="space-y-4">
+                {event.recording_url && (
+                  <div>
+                    <h3 className="text-lg font-semibold text-white mb-2">
+                      Video Recording
+                    </h3>
+                    <Button
+                      variant="primary"
+                      onClick={() => window.open(event.recording_url, "_blank")}
+                    >
+                      Watch Recording
+                    </Button>
+                  </div>
+                )}
+                {event.transcript_url && (
+                  <div>
+                    <h3 className="text-lg font-semibold text-white mb-2">
+                      Event Transcript
+                    </h3>
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        window.open(event.transcript_url, "_blank")
+                      }
+                    >
+                      View Transcript
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
       </div>
     </div>
   );

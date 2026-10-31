@@ -1,7 +1,7 @@
 import { MetadataRoute } from "next";
 import { companyHref } from "@/lib/companyUrl";
 import { newsPageIndexable } from "@/lib/companyNewsIndexing";
-import { ALL_FACETS } from "@/lib/commodityFacets";
+import { ALL_FACETS, type FacetConfig } from "@/lib/commodityFacets";
 import {
   COMMODITY_FEED_DAYS,
   FEED_DAYS,
@@ -54,6 +54,11 @@ const API_BASE_URL = RESOLVED_API_BASE_URL || "http://localhost:8000/api";
 // Do NOT "fix" a stale sitemap by adding `rm -rf .next/cache` to the deploy —
 // that discards the whole incremental build cache and slows every deploy.
 export const revalidate = 3600;
+
+/** The commodity facet set from the last render whose fetches all answered;
+ *  resubmitted when a later render's facet fetch fails (see below). Module
+ *  scope, so it lives as long as the server process. */
+let lastGoodCommodityFacets: FacetConfig[] | null = null;
 
 /** The company list row, as far as the sitemap reads it. */
 interface SitemapCompany {
@@ -598,16 +603,34 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // same MIN_INDEXABLE bar they apply. A hardcoded list here drifted out of
   // sync and submitted facets that were noindexing themselves for having no
   // companies — submitted-plus-noindexed is a quality signal against the domain.
-  const commodityFacetRoutes: MetadataRoute.Sitemap = (
-    await indexableFacets()
-  ).map((facet) => ({
-    url: `${baseUrl}/companies/commodity/${facet.slug}`,
-    // No lastmod: a facet page's content changes whenever any listed company
-    // changes, which we cannot date honestly. Omitting is correct — Google
-    // falls back to its own heuristics rather than being told something false.
-    changeFrequency: "weekly" as const,
-    priority: 0.8,
-  }));
+  //
+  // indexableFacets throws when a facet fetch fails (an API outage used to
+  // read as "no companies" and would have dropped every facet from the
+  // sitemap). A throw here would 500 the whole sitemap, so the last set read
+  // in full is submitted again, or the block is omitted on a cold cache, and
+  // the next request tries again.
+  let commodityFacets: FacetConfig[] = lastGoodCommodityFacets ?? [];
+  try {
+    commodityFacets = await indexableFacets();
+    lastGoodCommodityFacets = commodityFacets;
+  } catch (err) {
+    console.error(
+      `sitemap: commodity facets unavailable, ${
+        lastGoodCommodityFacets ? "keeping the last good set" : "omitting them"
+      }:`,
+      err,
+    );
+  }
+  const commodityFacetRoutes: MetadataRoute.Sitemap = commodityFacets.map(
+    (facet) => ({
+      url: `${baseUrl}/companies/commodity/${facet.slug}`,
+      // No lastmod: a facet page's content changes whenever any listed company
+      // changes, which we cannot date honestly. Omitting is correct — Google
+      // falls back to its own heuristics rather than being told something false.
+      changeFrequency: "weekly" as const,
+      priority: 0.8,
+    }),
+  );
 
   // Glossary category pages — definitional long-tail ("mining geology terms",
   // "junior mining finance terms").

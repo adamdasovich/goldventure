@@ -3,7 +3,7 @@ API Views for GoldVenture Platform
 """
 
 import logging
-from datetime import timedelta
+from datetime import timedelta, timezone as dt_timezone
 
 from rest_framework import viewsets, status, permissions
 
@@ -372,20 +372,32 @@ def news_scrape_trigger(request):
 
     # Run it on the scrape worker, not in a daemon thread inside gunicorn:
     # the thread died with the worker and left the job `running` forever.
-    # The task creates and owns its NewsScrapeJob row, so there is no id to
-    # hand back yet; `status: queued` keeps the dashboard from polling an id
-    # it does not have. GET /api/news/scrape/status/ lists the row once the
-    # worker picks the task up.
+    # The row is created here so the response carries the id the dashboard
+    # shows and polls; the task reuses it (`job_id`) instead of creating its
+    # own. If the enqueue itself fails the row is marked failed, so it does
+    # not sit `pending` and block the next trigger for two hours.
     from ..tasks import scrape_mining_news_task
-    result = scrape_mining_news_task.apply_async(
-        kwargs={'user_id': request.user.id}, queue='scrape',
+    job = NewsScrapeJob.objects.create(
+        status='pending', is_scheduled=False, triggered_by=request.user,
     )
+    try:
+        result = scrape_mining_news_task.apply_async(
+            kwargs={'user_id': request.user.id, 'job_id': job.id}, queue='scrape',
+        )
+    except Exception as exc:
+        job.status = 'failed'
+        job.errors = [f'could not queue the scrape task: {exc}'[:500]]
+        job.completed_at = timezone.now()
+        job.save(update_fields=['status', 'errors', 'completed_at'])
+        raise
 
     return Response({
         'message': 'Scrape job queued on the scrape worker',
-        'job_id': None,
+        'job_id': job.id,
         'task_id': result.id,
-        'status': 'queued',
+        'status': job.status,
+        'queued_at': job.created_at.isoformat(),
+        'triggered_by': request.user.username,
     }, status=status.HTTP_202_ACCEPTED)
 
 
@@ -430,8 +442,23 @@ def news_scrape_status(request, job_id=None):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-    # Return recent jobs
-    jobs = NewsScrapeJob.objects.all()[:10]
+    # Return recent jobs. `?since=<iso datetime>` narrows them to rows created
+    # at or after that instant: the manual trigger returns `queued_at` and
+    # the dashboard asks for the jobs since then to learn the id of the row
+    # the worker created for it.
+    jobs = NewsScrapeJob.objects.all()
+    since_raw = request.query_params.get('since')
+    if since_raw:
+        from django.utils import timezone
+        from django.utils.dateparse import parse_datetime
+        since = parse_datetime(since_raw)
+        if since is None:
+            return Response({'error': 'since must be an ISO 8601 datetime'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if timezone.is_naive(since):
+            since = timezone.make_aware(since, dt_timezone.utc)
+        jobs = jobs.filter(created_at__gte=since)
+    jobs = jobs[:10]
     return Response({
         'jobs': [
             {

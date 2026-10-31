@@ -156,35 +156,50 @@ export default function UnusualActivityClient() {
     if (match) setSelected(match);
   }, [available, selected]);
 
-
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const runScan = useCallback(async () => {
-    if (!selected) return;
+  // A company or filter change shows the spinner and clears the old error
+  // in the same render; the effect below only starts the scan.
+  const scanKey = `${selected?.id ?? ""}|${days}|${multiple}`;
+  const [scannedKey, setScannedKey] = useState(scanKey);
+  if (scannedKey !== scanKey) {
+    setScannedKey(scanKey);
+    if (selected) {
+      setLoading(true);
+      setError(null);
+    }
+  }
+
+  // State is set only in the response handlers.
+  const runScan = useCallback(() => {
+    if (!selected) return Promise.resolve();
     const seq = ++fetchSeq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = (await toolsAPI.unusualActivity({
+    return toolsAPI
+      .unusualActivity({
         company_id: String(selected.id),
         days: String(days),
         volume_multiple: String(multiple),
-      })) as ActivityData;
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res);
-    } catch (e) {
-      if (seq !== fetchSeq.current) return;
-      setError((e as { message?: string } | undefined)?.message || "Failed to scan for unusual activity.");
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
+      })
+      .then((raw) => {
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(raw as ActivityData);
+      })
+      .catch((e) => {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (e as { message?: string } | undefined)?.message ||
+            "Failed to scan for unusual activity.",
+        );
+      })
+      .finally(() => {
+        if (seq === fetchSeq.current) setLoading(false);
+      });
   }, [selected, days, multiple]);
 
   // Re-scan whenever the company or filters change.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- re-run when the company or filters change; the loading flag must flip before the request is awaited
     if (selected) runScan();
   }, [selected, days, multiple, runScan]);
 
@@ -195,7 +210,6 @@ export default function UnusualActivityClient() {
 
   return (
     <>
-
       {/* Controls */}
       <section className="px-4 sm:px-6 lg:px-8 py-6">
         <div className="max-w-7xl mx-auto">
@@ -474,13 +488,18 @@ export default function UnusualActivityClient() {
                                       className={`text-xs ${t.is_buy ? "text-emerald-300" : "text-rose-300"}`}
                                       title={t.relationship}
                                     >
-                                      Insider {t.is_buy ? "buy" : "sell"}: {t.insider}
+                                      Insider {t.is_buy ? "buy" : "sell"}:{" "}
+                                      {t.insider}
                                       {t.units != null
                                         ? ` · ${Math.abs(t.units).toLocaleString()} sh`
                                         : ""}
-                                      {t.unit_price != null ? ` @ $${Number(t.unit_price).toFixed(2)}` : ""}
+                                      {t.unit_price != null
+                                        ? ` @ $${Number(t.unit_price).toFixed(2)}`
+                                        : ""}
                                       {t.date ? (
-                                        <span className="text-slate-600 ml-1">({t.date})</span>
+                                        <span className="text-slate-600 ml-1">
+                                          ({t.date})
+                                        </span>
                                       ) : null}
                                     </div>
                                   ))}

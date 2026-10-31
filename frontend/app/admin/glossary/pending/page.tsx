@@ -1,11 +1,16 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { useAuth } from '@/contexts/AuthContext';
-import { apiFetch } from '@/lib/api';
-import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
-import { Button } from '@/components/ui/Button';
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/lib/api";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
 
 interface GlossarySubmission {
   id: number;
@@ -17,7 +22,7 @@ interface GlossarySubmission {
   submitted_by: number;
   submitted_by_username: string;
   submitted_at: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: "pending" | "approved" | "rejected";
   status_display: string;
 }
 
@@ -32,95 +37,103 @@ export default function PendingGlossaryTermsPage() {
   const [actionLoading, setActionLoading] = useState<number | null>(null);
 
   const categories = [
-    { value: 'reporting', label: 'Reporting & Standards' },
-    { value: 'geology', label: 'Geology & Resources' },
-    { value: 'finance', label: 'Finance & Investment' },
-    { value: 'regulatory', label: 'Regulatory & Legal' },
-    { value: 'operations', label: 'Mining Operations' },
-    { value: 'general', label: 'General Terms' }
+    { value: "reporting", label: "Reporting & Standards" },
+    { value: "geology", label: "Geology & Resources" },
+    { value: "finance", label: "Finance & Investment" },
+    { value: "regulatory", label: "Regulatory & Legal" },
+    { value: "operations", label: "Mining Operations" },
+    { value: "general", label: "General Terms" },
   ];
 
   const getCategoryLabel = (category: string) => {
-    return categories.find(c => c.value === category)?.label || category;
+    return categories.find((c) => c.value === category)?.label || category;
   };
 
-  const fetchPendingSubmissions = async () => {
-    try {
-      if (!accessToken) {
-        setError('Unauthorized: Please log in');
-        setIsLoading(false);
-        router.push('/');
-        return;
-      }
-
-      // Kept as a raw fetch: the 403 branch below needs the status.
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/glossary/submissions/pending/`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`
+  // State is set only in the response handlers (the no-token case is a
+  // rejected request), so the mount effect below can start it without a
+  // synchronous state update.
+  const fetchPendingSubmissions = () =>
+    (accessToken
+      ? // Kept as a raw fetch: the 403 branch below needs the status.
+        fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/glossary/submissions/pending/`,
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          },
+        )
+      : Promise.reject(new Error("no-token"))
+    )
+      .then(async (response) => {
+        if (response.ok) {
+          const data = await response.json();
+          setSubmissions(data);
+          setError(null);
+        } else if (response.status === 403) {
+          setError("Unauthorized: Superuser access required");
+          router.push("/");
+        } else {
+          setError("Failed to load pending submissions");
         }
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setSubmissions(data);
-        setError(null);
-      } else if (response.status === 403) {
-        setError('Unauthorized: Superuser access required');
-        router.push('/');
-      } else {
-        setError('Failed to load pending submissions');
-      }
-    } catch (err) {
-      console.error('Error fetching pending submissions:', err);
-      setError('An error occurred while loading submissions');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.message === "no-token") {
+          setError("Unauthorized: Please log in");
+          router.push("/");
+          return;
+        }
+        console.error("Error fetching pending submissions:", err);
+        setError("An error occurred while loading submissions");
+      })
+      .finally(() => setIsLoading(false));
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount-only load; fetchPendingSubmissions sets state synchronously only on the no-token redirect path
     fetchPendingSubmissions();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPendingSubmissions is recreated each render; this runs once on mount
   }, []);
 
   const handleApprove = async (submissionId: number) => {
-    if (!confirm('Approve this glossary term submission?')) return;
+    if (!confirm("Approve this glossary term submission?")) return;
 
     setActionLoading(submissionId);
     try {
       // apiFetch carries the session token and surfaces the backend's
       // `error` text as the thrown message.
       await apiFetch(`/glossary/submissions/${submissionId}/approve/`, {
-        method: 'POST',
+        method: "POST",
       });
       // Remove from pending list
-      setSubmissions(prev => prev.filter(s => s.id !== submissionId));
-      alert('Term approved successfully!');
+      setSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
+      alert("Term approved successfully!");
     } catch (err) {
-      console.error('Error approving submission:', err);
-      alert(`Failed to approve: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      console.error("Error approving submission:", err);
+      alert(
+        `Failed to approve: ${err instanceof Error ? err.message : "Unknown error"}`,
+      );
     } finally {
       setActionLoading(null);
     }
   };
 
   const handleReject = async (submissionId: number) => {
-    const reason = prompt('Enter rejection reason (optional):');
+    const reason = prompt("Enter rejection reason (optional):");
     if (reason === null) return; // User cancelled
 
     setActionLoading(submissionId);
     try {
       await apiFetch(`/glossary/submissions/${submissionId}/reject/`, {
-        method: 'POST',
-        body: JSON.stringify({ reason: reason || 'No reason provided' }),
+        method: "POST",
+        body: JSON.stringify({ reason: reason || "No reason provided" }),
       });
       // Remove from pending list
-      setSubmissions(prev => prev.filter(s => s.id !== submissionId));
-      alert('Term rejected successfully');
+      setSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
+      alert("Term rejected successfully");
     } catch (err) {
-      console.error('Error rejecting submission:', err);
-      alert(`Failed to reject: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      console.error("Error rejecting submission:", err);
+      alert(
+        `Failed to reject: ${err instanceof Error ? err.message : "Unknown error"}`,
+      );
     } finally {
       setActionLoading(null);
     }
@@ -167,7 +180,7 @@ export default function PendingGlossaryTermsPage() {
             </div>
             <Button
               variant="ghost"
-              onClick={() => router.push('/admin/companies')}
+              onClick={() => router.push("/admin/companies")}
             >
               ← Back to Admin
             </Button>
@@ -190,7 +203,8 @@ export default function PendingGlossaryTermsPage() {
           <div className="space-y-6">
             <div className="flex items-center justify-between mb-4">
               <p className="text-slate-400">
-                {submissions.length} submission{submissions.length !== 1 ? 's' : ''} pending review
+                {submissions.length} submission
+                {submissions.length !== 1 ? "s" : ""} pending review
               </p>
             </div>
 
@@ -205,9 +219,15 @@ export default function PendingGlossaryTermsPage() {
                           {submission.term}
                         </CardTitle>
                         <div className="flex items-center gap-3 text-sm text-slate-400">
-                          <span>Submitted by: {submission.submitted_by_username}</span>
+                          <span>
+                            Submitted by: {submission.submitted_by_username}
+                          </span>
                           <span>•</span>
-                          <span>{new Date(submission.submitted_at).toLocaleDateString()}</span>
+                          <span>
+                            {new Date(
+                              submission.submitted_at,
+                            ).toLocaleDateString()}
+                          </span>
                           <span>•</span>
                           <span className="px-2 py-1 rounded bg-slate-700/50">
                             {getCategoryLabel(submission.category)}
@@ -218,7 +238,9 @@ export default function PendingGlossaryTermsPage() {
 
                     {/* Definition */}
                     <div className="bg-slate-800/50 rounded-lg p-4">
-                      <h3 className="text-sm font-medium text-slate-300 mb-2">Definition:</h3>
+                      <h3 className="text-sm font-medium text-slate-300 mb-2">
+                        Definition:
+                      </h3>
                       <p className="text-slate-200 leading-relaxed">
                         {submission.definition}
                       </p>
@@ -227,30 +249,37 @@ export default function PendingGlossaryTermsPage() {
                     {/* Keywords */}
                     {submission.keywords && (
                       <div>
-                        <h3 className="text-sm font-medium text-slate-300 mb-2">Keywords:</h3>
-                        <p className="text-slate-400 text-sm">{submission.keywords}</p>
+                        <h3 className="text-sm font-medium text-slate-300 mb-2">
+                          Keywords:
+                        </h3>
+                        <p className="text-slate-400 text-sm">
+                          {submission.keywords}
+                        </p>
                       </div>
                     )}
 
                     {/* Related Links */}
-                    {submission.related_links && submission.related_links.length > 0 && (
-                      <div>
-                        <h3 className="text-sm font-medium text-slate-300 mb-2">Related Links:</h3>
-                        <div className="flex flex-wrap gap-2">
-                          {submission.related_links.map((link, idx) => (
-                            <a
-                              key={idx}
-                              href={link.url}
-                              className="text-sm text-gold-400 hover:text-gold-300 underline"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {link.text} →
-                            </a>
-                          ))}
+                    {submission.related_links &&
+                      submission.related_links.length > 0 && (
+                        <div>
+                          <h3 className="text-sm font-medium text-slate-300 mb-2">
+                            Related Links:
+                          </h3>
+                          <div className="flex flex-wrap gap-2">
+                            {submission.related_links.map((link, idx) => (
+                              <a
+                                key={idx}
+                                href={link.url}
+                                className="text-sm text-gold-400 hover:text-gold-300 underline"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {link.text} →
+                              </a>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
                     {/* Action Buttons */}
                     <div className="flex items-center gap-3 pt-4 border-t border-slate-700">
@@ -260,7 +289,9 @@ export default function PendingGlossaryTermsPage() {
                         onClick={() => handleApprove(submission.id)}
                         disabled={actionLoading === submission.id}
                       >
-                        {actionLoading === submission.id ? 'Processing...' : '✓ Approve'}
+                        {actionLoading === submission.id
+                          ? "Processing..."
+                          : "✓ Approve"}
                       </Button>
                       <Button
                         variant="ghost"

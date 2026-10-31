@@ -8,6 +8,8 @@
  * both submitted and noindexed is a direct quality signal against the domain.
  */
 
+import { fetchOr404 } from "@/lib/apiFetch";
+
 const API_BASE_URL =
   process.env.API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
@@ -186,6 +188,15 @@ export type FacetCompany = {
 /**
  * Fetch every company holding a project in any of `query`, sorted by name.
  *
+ * Throws (`ApiUnavailable`, after fetchOr404's retries) when the API does not
+ * answer. It used to swallow that and return [], so an outage rendered the
+ * commodity pages as "no companies" with a 200 -- and cached that for the
+ * ISR window -- and would have had the sitemap drop every facet. An empty
+ * list now means the API answered and there are none. The page lets the
+ * throw propagate (ISR keeps the last good render; a build fails and
+ * deploy.sh keeps the previous one); the sitemap catches it and keeps its
+ * last good set.
+ *
  * `fresh` bypasses Next's fetch cache. Page rendering leaves it false: those
  * routes carry their own `revalidate`, and a facet listing an hour behind is
  * harmless. The sitemap passes true — see the note on indexableFacets.
@@ -199,21 +210,19 @@ export async function fetchFacetCompanies(
   let page = 1;
   let hasMore = true;
   while (hasMore) {
-    try {
-      const res = await fetch(
-        `${API_BASE_URL}/companies/?commodity=${commodity}&page=${page}&page_size=100`,
-        fresh ? { next: { revalidate: 60 } } : { next: { revalidate: 3600 } },
-      );
-      if (!res.ok) break;
-      const data = await res.json();
-      const results: FacetCompany[] =
-        data.results || (Array.isArray(data) ? data : []);
-      companies = [...companies, ...results];
-      hasMore = !!data.next;
-      page++;
-    } catch {
-      break;
-    }
+    const res = await fetchOr404(
+      `${API_BASE_URL}/companies/?commodity=${commodity}&page=${page}&page_size=100`,
+      fresh ? { next: { revalidate: 60 } } : { next: { revalidate: 3600 } },
+    );
+    // DRF answers 404 for a page past the last one. The loop follows `next`
+    // so it should not get here, but a 404 is "no more", not an outage.
+    if (!res) break;
+    const data = await res.json();
+    const results: FacetCompany[] =
+      data.results || (Array.isArray(data) ? data : []);
+    companies = [...companies, ...results];
+    hasMore = !!data.next;
+    page++;
   }
   return companies
     .filter((c) => c.name)
@@ -223,6 +232,10 @@ export async function fetchFacetCompanies(
 /**
  * Facets with enough companies to be worth submitting. Mirrors the page's own
  * `MIN_INDEXABLE` check, so the sitemap never lists a URL that noindexes itself.
+ *
+ * Throws when any facet's fetch fails (see fetchFacetCompanies): a set built
+ * from a half-answered API is not a smaller truth, and the caller decides
+ * whether to keep its last good set or omit the block.
  *
  * Reads live (`fresh`) because this feeds the sitemap. See the note in
  * app/sitemap.ts: Next persists fetch results across builds, so a cached read

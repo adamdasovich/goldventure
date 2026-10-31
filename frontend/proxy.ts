@@ -16,6 +16,12 @@ export const config = {
 const COMPANY_PATH = /^\/companies\/([^/]+)(\/news)?\/?$/;
 const NUMERIC_ONLY = /^\d+$/;
 const ID_WITH_SLUG = /^(\d+)-(.+)$/;
+// The page handler (lib/companyUrl.ts parseCompanyIdParam) reads the leading
+// digits of the segment and ignores the rest, so `123abc`, `123_x` and `123.`
+// all rendered company 123 with a 200 and a canonical link. Same anchor here:
+// a segment that starts with digits but is neither the bare id nor
+// `{id}-{slug}` is sent to the canonical URL instead.
+const LEADING_DIGITS = /^(\d+)/;
 
 /**
  * id -> canonical slug, cached in module scope.
@@ -89,11 +95,13 @@ async function lookupCanonicalSlug(id: string): Promise<Lookup> {
 function canonicalRedirect(
   request: NextRequest,
   id: string,
-  slug: string,
+  slug: string | null,
   suffix: string,
 ) {
+  // Same shape lib/companyUrl.ts companyHref builds: the bare id when the
+  // company has no slug on record.
   const canonical = new URL(
-    `/companies/${id}-${slug}${suffix}`,
+    `/companies/${slug ? `${id}-${slug}` : id}${suffix}`,
     request.nextUrl.origin,
   );
   // Preserve query + hash.
@@ -155,11 +163,26 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Not a number at all — let the page handler 404 it.
-  if (!NUMERIC_ONLY.test(segment)) return NextResponse.next();
+  if (NUMERIC_ONLY.test(segment)) {
+    const result = await lookupCanonicalSlug(segment);
+    if (result.status === "missing") return notFound(request);
+    if (result.status !== "found" || !result.slug) return NextResponse.next();
+    return canonicalRedirect(request, segment, result.slug, suffix);
+  }
 
-  const result = await lookupCanonicalSlug(segment);
-  if (result.status === "missing") return notFound(request);
-  if (result.status !== "found" || !result.slug) return NextResponse.next();
-  return canonicalRedirect(request, segment, result.slug, suffix);
+  // Leading digits followed by anything other than `-slug` (`123abc`,
+  // `123_x`, `123.`, `123-`): the page would render company 123 at that URL
+  // with a 200. Redirect to the canonical URL; an unknown id is a real 404
+  // and a failed lookup passes through, as for the other shapes.
+  const junk = LEADING_DIGITS.exec(segment);
+  if (junk) {
+    const [, id] = junk;
+    const result = await lookupCanonicalSlug(id);
+    if (result.status === "missing") return notFound(request);
+    if (result.status !== "found") return NextResponse.next();
+    return canonicalRedirect(request, id, result.slug, suffix);
+  }
+
+  // Not a number at all — let the page handler 404 it.
+  return NextResponse.next();
 }

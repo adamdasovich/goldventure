@@ -66,5 +66,113 @@
       "period_end": "2025-06-30"
     },
     "verified": true
+  },
+  {
+    "company": "NevGold Corp.",
+    "note": "ESTMA (payments to governments) is not a filing; the hunt drops it on is_negative.",
+    "text": "ESTMA Report 2023",
+    "url": "https://www.nevgold.com/site/assets/files/ESTMA-Report-2023.pdf",
+    "context": "Reports | ESTMA Report 2023",
+    "fye_month": 12,
+    "fye_day": 31,
+    "on_financials_page": true,
+    "expected": {
+      "kind": null,
+      "fiscal_year": 2023,
+      "fiscal_quarter": null,
+      "period_end": null,
+      "is_negative": true
+    },
+    "verified": true
+  },
+  {
+    "company": "NevGold Corp.",
+    "note": "The act spelled out, no 'ESTMA' anywhere.",
+    "text": "Extractive Sector Transparency Measures Act Report",
+    "url": "https://www.nevgold.com/site/assets/files/estma.pdf",
+    "context": "Reports | 2023",
+    "fye_month": 12,
+    "fye_day": 31,
+    "on_financials_page": true,
+    "expected": {
+      "kind": null,
+      "fiscal_year": 2023,
+      "fiscal_quarter": null,
+      "period_end": null,
+      "is_negative": true
+    },
+    "verified": true
+  },
+  {
+    "company": "NevGold Corp.",
+    "note": "'Annual Report' in the title and the row still reads annual_report, but ESTMA makes it negative, so it is never catalogued or queued (NevGold FY2023 was, 2026-10-31).",
+    "text": "ESTMA Annual Report for the year ended December 31, 2023",
+    "url": "https://www.nevgold.com/site/assets/files/NevGold-ESTMA-2023.pdf",
+    "context": "Annual Reports | 2023 Annual Report",
+    "fye_month": 12,
+    "fye_day": 31,
+    "on_financials_page": true,
+    "expected": {
+      "kind": "annual_report",
+      "fiscal_year": 2023,
+      "fiscal_quarter": 4,
+      "period_end": "2023-12-31",
+      "is_negative": true
+    },
+    "verified": true
+  },
+  {
+    "company": "NevGold Corp.",
+    "note": "Only the filename says ESTMA; the row names the annual report.",
+    "text": "Download",
+    "url": "https://www.nevgold.com/wp-content/uploads/2024/05/2023%20ESTMA%20Report.pdf",
+    "context": "Annual Reports | 2023 | Annual Report",
+    "fye_month": 12,
+    "fye_day": 31,
+    "on_financials_page": true,
+    "expected": {
+      "kind": "annual_report",
+      "fiscal_year": 2023,
+      "fiscal_quarter": 4,
+      "period_end": "2023-12-31",
+      "is_negative": true
+    },
+    "verified": true
+  },
+  {
+    "company": "NevGold Corp.",
+    "note": "Bare 'ESTMA' link text with an 'Annual Report' row.",
+    "text": "ESTMA",
+    "url": "https://www.nevgold.com/site/assets/files/2023-report.pdf",
+    "context": "Annual Reports | 2023 Annual Report",
+    "fye_month": 12,
+    "fye_day": 31,
+    "on_financials_page": true,
+    "expected": {
+      "kind": "annual_report",
+      "fiscal_year": 2023,
+      "fiscal_quarter": 4,
+      "period_end": "2023-12-31",
+      "is_negative": true
+    },
+    "verified": true
+  },
+  {
+    "company": "NevGold Corp.",
+    "note": "Control: a row listing both documents keeps the annual report, since the link's own words name the kind.",
+    "text": "Annual Report 2023",
+    "url": "https://www.nevgold.com/site/assets/files/annual-report-2023.pdf",
+    "context": "Reports | 2023 | Annual Report 2023 | ESTMA Report 2023",
+    "fye_month": 12,
+    "fye_day": 31,
+    "on_financials_page": true,
+    "expected": {
+      "kind": "annual_report",
+      "fiscal_year": 2023,
+      "fiscal_quarter": 4,
+      "period_end": "2023-12-31",
+      "is_negative": false
+    },
+    "verified": true
   }
 ]

@@ -73,9 +73,10 @@ class Command(BaseCommand):
         plan = []
         untrusted = []
         for financing in Financing.objects.filter(is_deleted=False, lead_agent='').select_related('company').order_by('id'):
-            flags = list(NewsReleaseFlag.objects.filter(created_financing=financing).select_related('news_release'))
+            flags = list(NewsReleaseFlag.objects.filter(created_financing=financing)
+                         .select_related('news_release').defer('news_release__search_vector'))
             if financing.source_news_flag_id and all(f.id != financing.source_news_flag_id for f in flags):
-                source = (NewsReleaseFlag.objects.select_related('news_release')
+                source = (NewsReleaseFlag.objects.select_related('news_release').defer('news_release__search_vector')
                           .filter(id=financing.source_news_flag_id).first())
                 if source is not None:
                     flags.append(source)

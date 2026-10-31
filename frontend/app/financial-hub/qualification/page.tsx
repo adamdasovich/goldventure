@@ -1,17 +1,17 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle,
   AlertCircle,
   DollarSign,
   Building2,
-  Shield
-} from 'lucide-react';
+  Shield,
+} from "lucide-react";
 import SiteHeader from "@/components/SiteHeader";
-import { apiFetch } from '@/lib/api';
+import { apiFetch } from "@/lib/api";
 
 interface QualificationData {
   investor_type: string;
@@ -36,27 +36,26 @@ export default function QualificationPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [existingQualification, setExistingQualification] = useState<QualificationStatus | null>(null);
+  const [existingQualification, setExistingQualification] =
+    useState<QualificationStatus | null>(null);
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState<QualificationData>({
-    investor_type: 'individual',
+    investor_type: "individual",
   });
 
-  const fetchExistingQualification = async () => {
-    try {
-      // apiFetch attaches the stored session token itself (and refreshes an
-      // expired one); an anonymous visitor sends no Authorization header.
-      const data = await apiFetch<QualificationStatus>('/qualifications/status/');
-      setExistingQualification(data);
-    } catch (error) {
-      console.error('Error fetching qualification:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // State is set only in the response handlers, so the mount effect below
+  // can start the request without a synchronous state update.
+  const fetchExistingQualification = () =>
+    // apiFetch attaches the stored session token itself (and refreshes an
+    // expired one); an anonymous visitor sends no Authorization header.
+    apiFetch<QualificationStatus>("/qualifications/status/")
+      .then((data) => setExistingQualification(data))
+      .catch((error) => {
+        console.error("Error fetching qualification:", error);
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
     fetchExistingQualification();
   }, []);
 
@@ -64,27 +63,33 @@ export default function QualificationPage() {
     field: keyof QualificationData,
     value: QualificationData[keyof QualificationData],
   ) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
   const determineCriteria = (): string | null => {
-    if (formData.investor_type === 'individual') {
-      if (formData.annual_income_individual && formData.annual_income_individual >= 200000) {
-        return 'income_individual';
+    if (formData.investor_type === "individual") {
+      if (
+        formData.annual_income_individual &&
+        formData.annual_income_individual >= 200000
+      ) {
+        return "income_individual";
       }
-      if (formData.annual_income_combined && formData.annual_income_combined >= 300000) {
-        return 'income_combined';
+      if (
+        formData.annual_income_combined &&
+        formData.annual_income_combined >= 300000
+      ) {
+        return "income_combined";
       }
       if (formData.has_financial_assets_1m) {
-        return 'financial_assets';
+        return "financial_assets";
       }
-    } else if (formData.investor_type === 'entity') {
+    } else if (formData.investor_type === "entity") {
       if (formData.has_net_assets_5m) {
-        return 'entity_assets';
+        return "entity_assets";
       }
-    } else if (formData.investor_type === 'professional') {
+    } else if (formData.investor_type === "professional") {
       if (formData.is_registered_dealer) {
-        return 'professional';
+        return "professional";
       }
     }
     return null;
@@ -97,26 +102,27 @@ export default function QualificationPage() {
     const qualified = criteria !== null;
 
     const payload = {
-      status: qualified ? 'qualified' : 'not_qualified',
+      status: qualified ? "qualified" : "not_qualified",
       criteria_met: criteria,
       questionnaire_responses: formData,
       qualified_at: qualified ? new Date().toISOString() : null,
     };
 
     try {
-      await apiFetch('/qualifications/', {
-        method: 'POST',
+      await apiFetch("/qualifications/", {
+        method: "POST",
         body: JSON.stringify(payload),
       });
       await fetchExistingQualification();
-      alert(qualified
-        ? 'Congratulations! You qualify as an accredited investor.'
-        : 'Based on your responses, you do not currently meet the accredited investor criteria.'
+      alert(
+        qualified
+          ? "Congratulations! You qualify as an accredited investor."
+          : "Based on your responses, you do not currently meet the accredited investor criteria.",
       );
-      router.push('/financial-hub');
+      router.push("/financial-hub");
     } catch (error) {
-      console.error('Error submitting qualification:', error);
-      alert('Failed to submit qualification. Please try again.');
+      console.error("Error submitting qualification:", error);
+      alert("Failed to submit qualification. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -135,63 +141,74 @@ export default function QualificationPage() {
   }
 
   // Show existing qualification status
-  if (existingQualification && existingQualification.status !== 'pending') {
+  if (existingQualification && existingQualification.status !== "pending") {
     return (
       <div className="min-h-screen">
         <section className="relative py-20 px-4 sm:px-6 lg:px-8 overflow-hidden">
           <div className="absolute inset-0 bg-linear-to-b from-slate-900 via-slate-900 to-slate-800 opacity-50"></div>
-          <div className="absolute inset-0" style={{
-            backgroundImage: 'radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)'
-          }}></div>
+          <div
+            className="absolute inset-0"
+            style={{
+              backgroundImage:
+                "radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)",
+            }}
+          ></div>
 
           <div className="relative max-w-3xl mx-auto">
             <button
-              onClick={() => router.push('/financial-hub')}
+              onClick={() => router.push("/financial-hub")}
               className="flex items-center gap-2 text-slate-300 hover:text-white mb-8 transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               Back to Financial Hub
             </button>
 
-            <div className={`p-8 rounded-xl backdrop-blur-sm border-2 ${
-              existingQualification.status === 'qualified'
-                ? 'bg-green-500/10 border-green-500/30'
-                : 'bg-yellow-500/10 border-yellow-500/30'
-            }`}>
+            <div
+              className={`p-8 rounded-xl backdrop-blur-sm border-2 ${
+                existingQualification.status === "qualified"
+                  ? "bg-green-500/10 border-green-500/30"
+                  : "bg-yellow-500/10 border-yellow-500/30"
+              }`}
+            >
               <div className="flex items-start gap-4 mb-6">
-                {existingQualification.status === 'qualified' ? (
+                {existingQualification.status === "qualified" ? (
                   <CheckCircle className="w-12 h-12 text-green-400" />
                 ) : (
                   <AlertCircle className="w-12 h-12 text-yellow-400" />
                 )}
                 <div className="flex-1">
                   <h1 className="text-2xl font-bold text-white mb-2">
-                    {existingQualification.status === 'qualified'
-                      ? 'Qualified as Accredited Investor'
-                      : 'Not Currently Qualified'
-                    }
+                    {existingQualification.status === "qualified"
+                      ? "Qualified as Accredited Investor"
+                      : "Not Currently Qualified"}
                   </h1>
                   <p className="text-slate-300">
-                    {existingQualification.status === 'qualified'
-                      ? 'You have been qualified as an accredited investor and can participate in financing opportunities.'
-                      : 'Based on your submitted information, you do not currently meet the accredited investor criteria.'
-                    }
+                    {existingQualification.status === "qualified"
+                      ? "You have been qualified as an accredited investor and can participate in financing opportunities."
+                      : "Based on your submitted information, you do not currently meet the accredited investor criteria."}
                   </p>
                 </div>
               </div>
 
-              {existingQualification.status === 'qualified' && existingQualification.qualified_at && (
-                <div className="mt-6 p-4 bg-slate-800/50 rounded-lg">
-                  <p className="text-sm text-slate-300">
-                    <strong>Qualified on:</strong> {new Date(existingQualification.qualified_at).toLocaleDateString()}
-                  </p>
-                  {existingQualification.criteria_met && (
-                    <p className="text-sm text-slate-300 mt-2">
-                      <strong>Criteria met:</strong> {existingQualification.criteria_met.replace(/_/g, ' ').toUpperCase()}
+              {existingQualification.status === "qualified" &&
+                existingQualification.qualified_at && (
+                  <div className="mt-6 p-4 bg-slate-800/50 rounded-lg">
+                    <p className="text-sm text-slate-300">
+                      <strong>Qualified on:</strong>{" "}
+                      {new Date(
+                        existingQualification.qualified_at,
+                      ).toLocaleDateString()}
                     </p>
-                  )}
-                </div>
-              )}
+                    {existingQualification.criteria_met && (
+                      <p className="text-sm text-slate-300 mt-2">
+                        <strong>Criteria met:</strong>{" "}
+                        {existingQualification.criteria_met
+                          .replace(/_/g, " ")
+                          .toUpperCase()}
+                      </p>
+                    )}
+                  </div>
+                )}
             </div>
           </div>
         </section>
@@ -204,13 +221,17 @@ export default function QualificationPage() {
       {/* Hero Section */}
       <section className="relative py-20 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-slate-900 via-slate-900 to-slate-800 opacity-50"></div>
-        <div className="absolute inset-0" style={{
-          backgroundImage: 'radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)'
-        }}></div>
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at 50% 50%, rgba(212, 161, 42, 0.1) 0%, transparent 50%)",
+          }}
+        ></div>
 
         <div className="relative max-w-3xl mx-auto">
           <button
-            onClick={() => router.push('/financial-hub')}
+            onClick={() => router.push("/financial-hub")}
             className="flex items-center gap-2 text-slate-300 hover:text-white mb-8 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -222,13 +243,15 @@ export default function QualificationPage() {
               Accredited Investor Qualification
             </h1>
             <p className="text-lg text-slate-300">
-              Complete this questionnaire to determine if you qualify as an accredited investor under Canadian securities regulations.
+              Complete this questionnaire to determine if you qualify as an
+              accredited investor under Canadian securities regulations.
             </p>
           </div>
         </div>
       </section>
 
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8">{/* Overlap section */}
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8">
+        {/* Overlap section */}
 
         {/* Progress Bar */}
         <div className="mb-8">
@@ -237,7 +260,7 @@ export default function QualificationPage() {
               Step {step} of 2
             </span>
             <span className="text-sm text-slate-400">
-              {step === 1 ? 'Investor Type' : 'Financial Information'}
+              {step === 1 ? "Investor Type" : "Financial Information"}
             </span>
           </div>
           <div className="w-full bg-slate-700/50 rounded-full h-2">
@@ -245,7 +268,7 @@ export default function QualificationPage() {
               className="h-2 rounded-full transition-all duration-300"
               style={{
                 width: `${(step / 2) * 100}%`,
-                background: 'linear-gradient(90deg, #d4af37 0%, #f4c430 100%)'
+                background: "linear-gradient(90deg, #d4af37 0%, #f4c430 100%)",
               }}
             />
           </div>
@@ -261,9 +284,24 @@ export default function QualificationPage() {
 
               <div className="space-y-4">
                 {[
-                  { value: 'individual', icon: DollarSign, label: 'Individual Investor', desc: 'Individual person investing personal funds' },
-                  { value: 'entity', icon: Building2, label: 'Entity/Corporation', desc: 'Company or organization making investments' },
-                  { value: 'professional', icon: Shield, label: 'Registered Professional', desc: 'Registered dealer or adviser' }
+                  {
+                    value: "individual",
+                    icon: DollarSign,
+                    label: "Individual Investor",
+                    desc: "Individual person investing personal funds",
+                  },
+                  {
+                    value: "entity",
+                    icon: Building2,
+                    label: "Entity/Corporation",
+                    desc: "Company or organization making investments",
+                  },
+                  {
+                    value: "professional",
+                    icon: Shield,
+                    label: "Registered Professional",
+                    desc: "Registered dealer or adviser",
+                  },
                 ].map((type) => {
                   const Icon = type.icon;
                   const isSelected = formData.investor_type === type.value;
@@ -271,24 +309,28 @@ export default function QualificationPage() {
                   return (
                     <button
                       key={type.value}
-                      onClick={() => handleInputChange('investor_type', type.value)}
+                      onClick={() =>
+                        handleInputChange("investor_type", type.value)
+                      }
                       className={`w-full p-6 rounded-lg border-2 transition-all text-left ${
                         isSelected
-                          ? 'border-gold-400 bg-gold-400/10'
-                          : 'border-slate-600 hover:border-slate-500'
+                          ? "border-gold-400 bg-gold-400/10"
+                          : "border-slate-600 hover:border-slate-500"
                       }`}
                     >
                       <div className="flex items-start gap-4">
-                        <div className={`p-3 rounded-lg ${isSelected ? 'bg-gold-400' : 'bg-slate-700'}`}>
-                          <Icon className={`w-6 h-6 ${isSelected ? 'text-slate-900' : 'text-slate-300'}`} />
+                        <div
+                          className={`p-3 rounded-lg ${isSelected ? "bg-gold-400" : "bg-slate-700"}`}
+                        >
+                          <Icon
+                            className={`w-6 h-6 ${isSelected ? "text-slate-900" : "text-slate-300"}`}
+                          />
                         </div>
                         <div className="flex-1">
                           <h3 className="font-semibold text-white mb-1">
                             {type.label}
                           </h3>
-                          <p className="text-sm text-slate-300">
-                            {type.desc}
-                          </p>
+                          <p className="text-sm text-slate-300">{type.desc}</p>
                         </div>
                         {isSelected && (
                           <CheckCircle className="w-6 h-6 text-gold-400" />
@@ -308,7 +350,7 @@ export default function QualificationPage() {
             </div>
           )}
 
-          {step === 2 && formData.investor_type === 'individual' && (
+          {step === 2 && formData.investor_type === "individual" && (
             <div>
               <h2 className="text-2xl font-semibold text-white mb-6">
                 Financial Information
@@ -321,8 +363,13 @@ export default function QualificationPage() {
                   </label>
                   <input
                     type="number"
-                    value={formData.annual_income_individual || ''}
-                    onChange={(e) => handleInputChange('annual_income_individual', parseFloat(e.target.value))}
+                    value={formData.annual_income_individual || ""}
+                    onChange={(e) =>
+                      handleInputChange(
+                        "annual_income_individual",
+                        parseFloat(e.target.value),
+                      )
+                    }
                     className="w-full px-4 py-2 border border-slate-600 rounded-lg bg-slate-700 text-white focus:border-gold-400 focus:ring-1 focus:ring-gold-400"
                     placeholder="e.g., 250000"
                   />
@@ -337,8 +384,13 @@ export default function QualificationPage() {
                   </label>
                   <input
                     type="number"
-                    value={formData.annual_income_combined || ''}
-                    onChange={(e) => handleInputChange('annual_income_combined', parseFloat(e.target.value))}
+                    value={formData.annual_income_combined || ""}
+                    onChange={(e) =>
+                      handleInputChange(
+                        "annual_income_combined",
+                        parseFloat(e.target.value),
+                      )
+                    }
                     className="w-full px-4 py-2 border border-slate-600 rounded-lg bg-slate-700 text-white focus:border-gold-400 focus:ring-1 focus:ring-gold-400"
                     placeholder="e.g., 350000"
                   />
@@ -352,7 +404,12 @@ export default function QualificationPage() {
                     <input
                       type="checkbox"
                       checked={formData.has_financial_assets_1m || false}
-                      onChange={(e) => handleInputChange('has_financial_assets_1m', e.target.checked)}
+                      onChange={(e) =>
+                        handleInputChange(
+                          "has_financial_assets_1m",
+                          e.target.checked,
+                        )
+                      }
                       className="mt-1 w-5 h-5 text-gold-400 border-slate-600 rounded focus:ring-gold-400"
                     />
                     <div>
@@ -379,13 +436,13 @@ export default function QualificationPage() {
                   disabled={submitting}
                   className="flex-1 px-6 py-3 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-500 transition-all disabled:opacity-50"
                 >
-                  {submitting ? 'Submitting...' : 'Submit Qualification'}
+                  {submitting ? "Submitting..." : "Submit Qualification"}
                 </button>
               </div>
             </div>
           )}
 
-          {step === 2 && formData.investor_type === 'entity' && (
+          {step === 2 && formData.investor_type === "entity" && (
             <div>
               <h2 className="text-2xl font-semibold text-white mb-6">
                 Entity Financial Information
@@ -397,7 +454,9 @@ export default function QualificationPage() {
                     <input
                       type="checkbox"
                       checked={formData.has_net_assets_5m || false}
-                      onChange={(e) => handleInputChange('has_net_assets_5m', e.target.checked)}
+                      onChange={(e) =>
+                        handleInputChange("has_net_assets_5m", e.target.checked)
+                      }
                       className="mt-1 w-5 h-5 text-gold-400 border-slate-600 rounded focus:ring-gold-400"
                     />
                     <div>
@@ -424,13 +483,13 @@ export default function QualificationPage() {
                   disabled={submitting}
                   className="flex-1 px-6 py-3 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-500 transition-all disabled:opacity-50"
                 >
-                  {submitting ? 'Submitting...' : 'Submit Qualification'}
+                  {submitting ? "Submitting..." : "Submit Qualification"}
                 </button>
               </div>
             </div>
           )}
 
-          {step === 2 && formData.investor_type === 'professional' && (
+          {step === 2 && formData.investor_type === "professional" && (
             <div>
               <h2 className="text-2xl font-semibold text-white mb-6">
                 Professional Registration
@@ -442,12 +501,18 @@ export default function QualificationPage() {
                     <input
                       type="checkbox"
                       checked={formData.is_registered_dealer || false}
-                      onChange={(e) => handleInputChange('is_registered_dealer', e.target.checked)}
+                      onChange={(e) =>
+                        handleInputChange(
+                          "is_registered_dealer",
+                          e.target.checked,
+                        )
+                      }
                       className="mt-1 w-5 h-5 text-gold-400 border-slate-600 rounded focus:ring-gold-400"
                     />
                     <div>
                       <span className="block font-medium text-white">
-                        I am a registered dealer or adviser under securities legislation
+                        I am a registered dealer or adviser under securities
+                        legislation
                       </span>
                       <span className="block text-sm text-slate-300 mt-1">
                         Registered with a Canadian securities regulator
@@ -469,7 +534,7 @@ export default function QualificationPage() {
                   disabled={submitting}
                   className="flex-1 px-6 py-3 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-500 transition-all disabled:opacity-50"
                 >
-                  {submitting ? 'Submitting...' : 'Submit Qualification'}
+                  {submitting ? "Submitting..." : "Submit Qualification"}
                 </button>
               </div>
             </div>
@@ -486,7 +551,9 @@ export default function QualificationPage() {
               </h3>
               <ul className="space-y-1 text-sm text-slate-300">
                 <li>• Your information is kept confidential and secure</li>
-                <li>• This assessment is based on Canadian securities regulations</li>
+                <li>
+                  • This assessment is based on Canadian securities regulations
+                </li>
                 <li>• Qualification may require document verification</li>
                 <li>• You can update your information at any time</li>
               </ul>

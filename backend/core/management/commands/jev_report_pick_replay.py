@@ -207,10 +207,12 @@ class Command(BaseCommand):
 
     def _flags(self, opts):
         qs = (NewsReportFlag.objects.select_related('news_release', 'news_release__company')
+              .defer('news_release__search_vector')
               .exclude(status='reviewed_processed').order_by('id'))
         if opts['flag_ids']:
-            qs = NewsReportFlag.objects.select_related('news_release', 'news_release__company').filter(
-                id__in=opts['flag_ids']).order_by('id')
+            qs = (NewsReportFlag.objects.select_related('news_release', 'news_release__company')
+                  .defer('news_release__search_vector')
+                  .filter(id__in=opts['flag_ids']).order_by('id'))
             return [f for f in qs if f.candidates]
         out = []
         for flag in qs:

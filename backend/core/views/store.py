@@ -84,6 +84,7 @@ from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
+from django.db import transaction
 from django.db.models import Count, Q
 from ..query_guard import GuardedListParamsMixin
 
@@ -249,6 +250,50 @@ class StoreProductViewSet(GuardedListParamsMixin, viewsets.ReadOnlyModelViewSet)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
+def merge_anonymous_cart(request, user):
+    """Fold the guest cart of this browser session into `user`'s cart.
+
+    The API is JWT-authenticated, but the guest cart is keyed by the Django
+    session cookie that `add` minted before the visitor signed in, and the
+    SPA keeps sending that cookie (same origin) once it has a token. So the
+    first authenticated cart request after login is where the two meet:
+    `get_or_create_cart` and `_existing_cart` call this before reading the
+    user's cart. Login itself is a token exchange and touches no cart.
+
+    Items move into the user's cart, quantities summed for the same
+    product/variant; the guest cart is then deleted. A user with no cart
+    adopts the guest cart (user set, session_key cleared). Returns the
+    user's cart when something was merged, else None, so the callers'
+    ordinary lookup runs only when there was nothing to do.
+    """
+    session_key = getattr(getattr(request, 'session', None), 'session_key', None)
+    if not session_key:
+        return None
+    guest = StoreCart.objects.filter(session_key=session_key, user=None).order_by('id').first()
+    if guest is None:
+        return None
+    guest_id = guest.pk  # delete() clears the instance's pk
+    with transaction.atomic():
+        user_cart = StoreCart.objects.filter(user=user).order_by('id').first()
+        if user_cart is None:
+            guest.user = user
+            guest.session_key = ''
+            guest.save(update_fields=['user', 'session_key', 'updated_at'])
+            return guest
+        for item in guest.items.all():
+            existing = user_cart.items.filter(
+                product_id=item.product_id, variant_id=item.variant_id,
+            ).first()
+            if existing is not None:
+                existing.quantity += item.quantity
+                existing.save(update_fields=['quantity'])
+            else:
+                item.cart = user_cart
+                item.save(update_fields=['cart'])
+        guest.delete()
+        user_cart.save()  # updated_at
+    logger.info('[STORE] merged guest cart %s into user %s cart %s', guest_id, user.pk, user_cart.pk)
+    return user_cart
 
 
 class StoreCartViewSet(GuardedListParamsMixin, viewsets.ViewSet):
@@ -277,7 +322,9 @@ class StoreCartViewSet(GuardedListParamsMixin, viewsets.ViewSet):
         a permanent 500 on every cart request for that user.
         """
         if request.user.is_authenticated:
-            cart = StoreCart.objects.filter(user=request.user).order_by('id').first()
+            cart = merge_anonymous_cart(request, request.user)
+            if cart is None:
+                cart = StoreCart.objects.filter(user=request.user).order_by('id').first()
             if cart is None:
                 cart = StoreCart.objects.create(user=request.user)
         else:
@@ -298,6 +345,9 @@ class StoreCartViewSet(GuardedListParamsMixin, viewsets.ViewSet):
         anonymous visitor (crawlers included). Carts are created on `add`.
         """
         if request.user.is_authenticated:
+            merged = merge_anonymous_cart(request, request.user)
+            if merged is not None:
+                return merged
             return StoreCart.objects.filter(user=request.user).order_by('id').first()
         session_key = request.session.session_key
         if not session_key:

@@ -62,26 +62,34 @@ export default function CompanyAccessAdminPage() {
   const [working, setWorking] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!accessToken) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await accessRequestAPI.getPending(accessToken);
-      setRequests(res.results || []);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load pending requests.",
-      );
-    } finally {
-      setLoading(false);
-    }
+  // The request itself: state is set only in its handlers, so the mount
+  // effect can start it without a synchronous update (the page starts in
+  // the loading state). load() below adds the spinner for later refreshes.
+  const fetchPending = useCallback(() => {
+    if (!accessToken) return Promise.resolve();
+    return accessRequestAPI
+      .getPending(accessToken)
+      .then((res) => setRequests(res.results || []))
+      .catch((err) => {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not load pending requests.",
+        );
+      })
+      .finally(() => setLoading(false));
   }, [accessToken]);
 
+  const load = () => {
+    if (!accessToken) return Promise.resolve();
+    setLoading(true);
+    setError(null);
+    return fetchPending();
+  };
+
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() shows the spinner before awaiting the API; the page starts in that state
-    load();
-  }, [load]);
+    fetchPending();
+  }, [fetchPending]);
 
   const review = async (
     request: CompanyAccessRequest,

@@ -30,6 +30,7 @@ class Command(BaseCommand):
 
         qs = (NewsReleaseFlag.objects.filter(jev_probability__isnull=True)
               .select_related('news_release', 'news_release__company')
+              .defer('news_release__search_vector')
               .order_by('-flagged_at'))
         if not opts['all_statuses']:
             qs = qs.filter(status='pending')

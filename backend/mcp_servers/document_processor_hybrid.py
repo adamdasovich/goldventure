@@ -23,17 +23,18 @@ import json
 import re
 from urllib.parse import urlparse
 
-# NOTE: docling is deliberately NOT imported at module level. That single
-# import costs ~806MB of RSS - it pulls in torch, torchvision, transformers,
-# scipy, sklearn, sympy and triton - and this module is reachable from
-# core/views (via claude_integration/client.py) and core/tasks.py, so every
-# gunicorn worker, all three celery workers and beat were each paying it.
-# Daphne, which imports neither, runs at 75MB; beat, which does nothing but
-# fire cron entries, was at 672MB. Documents are processed on the GPU worker,
-# so on this box the cost bought nothing. Imported lazily below instead:
-# DocumentConverter in the doc_converter property, TableItem in
-# _process_with_docling. ImageRefMode and PictureItem were imported here and
-# never used at all.
+# NOTE: docling is NOT installed on this server (dropped from requirements.txt
+# on 2026-10-31, ~1 GB of docling/accelerate out of the venv). It was only
+# ever here for the CPU fallback below, which policy forbids running ("NEVER
+# process documents on CPU", CLAUDE.md): a 300-page NI 43-101 does not fit a
+# Celery worker's memory cap, and when this module imported docling at module
+# level the ~806MB of torch/transformers it pulled in was paid by every
+# gunicorn worker, all three celery workers and beat (672MB for a process
+# that only fires cron entries). Documents are processed on the GPU droplet
+# (gpu_worker.py, which installs its own docling at boot from
+# deploy/requirements-gpu.txt). The two methods that used to convert PDFs in
+# this process raise RuntimeError(CPU_PROCESSING_DISABLED) instead, so a
+# caller fails at once with the reason rather than with an ImportError.
 
 from .base import BaseMCPServer
 from .rlm_processor import RLMProcessor, DecompositionStrategy
@@ -41,6 +42,12 @@ from django.conf import settings
 from core.models import Company, Project, Document, ResourceEstimate, EconomicStudy
 from core.security_utils import check_url_safety as is_safe_url
 from django.db.models import Q
+
+
+CPU_PROCESSING_DISABLED = (
+    "CPU document processing is disabled by policy; let the GPU orchestrator "
+    "process DocumentProcessingJob rows (docling is not installed on this server)."
+)
 
 
 def _to_int(value):
@@ -126,23 +133,18 @@ class HybridDocumentProcessor(BaseMCPServer):
         self.claude_client = anthropic.Anthropic(
             api_key=settings.ANTHROPIC_API_KEY
         )
-        self._doc_converter = None
         self.rlm_processor = RLMProcessor()
 
     @property
     def doc_converter(self):
-        """The Docling converter, built on first use.
+        """The Docling converter: refused on this server.
 
-        Constructing this eagerly in __init__ was what made the lazy import
-        pointless in practice: ClaudeClient builds a HybridDocumentProcessor
-        in its own __init__, so every AI chat request on the web server
-        loaded torch. Built here instead, so only a request that actually
-        converts a PDF pays for it.
+        Used to build a DocumentConverter on first use (ClaudeClient builds a
+        HybridDocumentProcessor in its own __init__, so building it eagerly
+        had every AI chat request loading torch). docling is no longer
+        installed here at all; see the note at the top of the module.
         """
-        if self._doc_converter is None:
-            from docling.document_converter import DocumentConverter
-            self._doc_converter = DocumentConverter()
-        return self._doc_converter
+        raise RuntimeError(CPU_PROCESSING_DISABLED)
 
     # Tools that download a PDF and run Docling in the calling process.
     # execute_tool is only reached from the chat clients (tasks.py and the
@@ -428,35 +430,15 @@ class HybridDocumentProcessor(BaseMCPServer):
         raise Exception(f"Failed to download PDF after {max_retries} attempts: {str(last_error)}")
 
     def _process_with_docling(self, pdf_path: Path) -> Dict:
-        """Extract structure and content using Docling"""
-        # Local import: see the note at the top of this module. By the time
-        # this runs the property below has already loaded docling anyway.
-        from docling_core.types.doc import TableItem
+        """Extract structure and content using Docling: refused on this server.
 
-        try:
-            # Convert document
-            result = self.doc_converter.convert(pdf_path)
-            doc = result.document
-
-            # Extract tables
-            tables = []
-            for item, _ in doc.iterate_items():
-                if isinstance(item, TableItem):
-                    tables.append({
-                        'caption': item.caption if hasattr(item, 'caption') else None,
-                        'data': item.export_to_markdown() if hasattr(item, 'export_to_markdown') else str(item)
-                    })
-
-            # Extract full text with structure
-            markdown_text = doc.export_to_markdown()
-
-            return {
-                'text': markdown_text,
-                'tables': tables,
-                'page_count': len(doc.pages) if hasattr(doc, 'pages') else 0
-            }
-        except Exception as e:
-            raise Exception(f"Docling processing failed: {str(e)}")
+        The GPU worker's equivalent is GPUDocumentProcessor in gpu_worker.py
+        (DocumentConverter + export_to_markdown, tables via TableItem). Every
+        caller of this method (process_general_document in core/tasks.py, the
+        _process_* tool methods below, the process_document_rlm command) gets
+        the policy error; the document belongs in a DocumentProcessingJob.
+        """
+        raise RuntimeError(CPU_PROCESSING_DISABLED)
 
     def _filter_resource_tables(self, tables: List[Dict]) -> List[Dict]:
         """Filter and prioritize tables that likely contain resource estimates"""

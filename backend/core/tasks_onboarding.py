@@ -225,53 +225,30 @@ def step_financial_documents(company) -> str:
 
 
 def step_release_projects(company) -> str:
-    from core.models import NewsRelease, Project
-    from core.project_linking import match_project
-    projects = list(Project.objects.filter(company=company, is_active=True)
-                    .values_list('id', 'name'))
-    if not projects:
+    """The command's loop, scoped to this company. Its summary line is
+    '<n> unlinked releases scanned, linked <l> of <m> matched (...)'."""
+    from core.models import Project
+    if not Project.objects.filter(company=company, is_active=True).exists():
         return 'skipped: no projects'
-    unlinked = NewsRelease.objects.filter(company=company, project__isnull=True)
-    scanned = linked = 0
-    for rid, title, summary, rtype in unlinked.values_list('id', 'title', 'summary', 'release_type'):
-        scanned += 1
-        pid = match_project(projects, title, summary, company_name=company.name, release_type=rtype)
-        if pid:
-            linked += NewsRelease.objects.filter(id=rid, project__isnull=True).update(project_id=pid)
-    return f'{linked} of {scanned} unlinked releases linked to a project'
+    return _command('link_release_projects', '--company-id', company.id, '--apply')
 
 
 def step_project_locations(company) -> str:
-    from core.management.commands.backfill_project_locations import (
-        MIN_EVIDENCE_CHARS, gather_evidence, gazetteer_guess,
-    )
-    from core.models import NewsRelease, Project
-    candidates = list(
-        Project.objects.filter(company=company, is_active=True)
-        .filter(Q(country='') | Q(country__iexact='unknown'))
-    )
-    if not candidates:
+    """The command's gazetteer pass, scoped to this company and country
+    only (`--no-province`): the evidence is the company's releases as a
+    whole, so the province is the one the company mentions most. NevGold's
+    Nutmeg Mountain (Idaho) came out Nevada on 2026-10-24. A wrong country
+    is rare; a wrong state is likely for any company with projects in two
+    of them. `pick` keeps the summary line and the per-project lines
+    ('<company> — <project>: <country>  [gazetteer]'), not the dry-run or
+    Claude cost lines."""
+    from core.models import Project
+    candidates = (Project.objects.filter(company=company, is_active=True)
+                  .filter(Q(country='') | Q(country__iexact='unknown')))
+    if not candidates.exists():
         return 'skipped: every project has a country'
-    rows = list(NewsRelease.objects.filter(company=company).order_by('-release_date')
-                .values_list('title', 'summary')[:60])
-    total = Project.objects.filter(company=company, is_active=True).count()
-    resolved = []
-    for project in candidates:
-        evidence = gather_evidence(project, rows, total)
-        if len(evidence) < MIN_EVIDENCE_CHARS:
-            continue
-        guess = gazetteer_guess(evidence, f'{project.name} {company.name}')
-        if guess:
-            # Country only. The evidence is the company's releases as a
-            # whole, so the province is the one the company mentions most:
-            # NevGold's Nutmeg Mountain (Idaho) came out Nevada on
-            # 2026-10-24. A wrong country is rare; a wrong state is likely
-            # for any company with projects in two of them.
-            Project.objects.filter(pk=project.pk).update(country=guess[0][:100])
-            resolved.append(f'{project.name} -> {guess[0]}')
-    if not resolved:
-        return f'{len(candidates)} project(s) without a country; nothing in the releases names one'
-    return f'{len(resolved)} of {len(candidates)} set: ' + '; '.join(resolved)
+    return _command('backfill_project_locations', '--company-id', company.id, '--no-province',
+                    pick=r'projects without a country|\]$')
 
 
 def step_duplicates(company) -> str:

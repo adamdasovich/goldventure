@@ -33,6 +33,17 @@ export default function IndexesClient({
   const [overlay, setOverlay] = useState(true);
   const [history, setHistory] = useState<IndexHistory | null>(initialHistory);
   const [loading, setLoading] = useState(false);
+  // Picking another index or range dims the chart in the same render; the
+  // history effect below only starts the fetch. With no server history the
+  // first render is already a fetch for the default selection.
+  const fetchKey = `${code}|${days}`;
+  const [fetchedKey, setFetchedKey] = useState<string | null>(
+    initialHistory ? fetchKey : null,
+  );
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
+    setLoading(true);
+  }
 
   useEffect(() => {
     if (initialList.length === 0) {
@@ -52,8 +63,6 @@ export default function IndexesClient({
     )
       return;
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the fetch this effect starts; the chart dims until it resolves
-    setLoading(true);
     indexesAPI
       .history(code, days, true)
       .then((h) => {
@@ -242,7 +251,10 @@ export default function IndexesClient({
           stored prices using the same rules and today&apos;s share counts, and
           are shaded on the chart. The full rules, including every threshold,
           how the divisor is adjusted and the review calendar, are on the{" "}
-          <Link href="/indexes/methodology" className="text-gold-400 hover:underline">
+          <Link
+            href="/indexes/methodology"
+            className="text-gold-400 hover:underline"
+          >
             methodology page
           </Link>
           ; each index&apos;s page shows its members, weights and composition.

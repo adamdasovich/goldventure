@@ -246,26 +246,46 @@ export default function CatalystCalendarClient() {
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const fetchData = useCallback(async () => {
-    const seq = ++fetchSeq.current;
+  // A filter change shows the spinner in the same render; the effect below
+  // only starts the request (the page starts loading).
+  const fetchKey = `${days}|${commodity}`;
+  const [fetchedKey, setFetchedKey] = useState(fetchKey);
+  if (fetchedKey !== fetchKey) {
+    setFetchedKey(fetchKey);
     setLoading(true);
-    try {
-      const params: Record<string, string> = { days: String(days) };
-      if (commodity) params.commodity = commodity;
-      const res = await toolsAPI.catalystCalendar(params);
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res);
-      setError(null);
-    } catch (err) {
-      if (seq !== fetchSeq.current) return;
-      setError((err as { message?: string } | undefined)?.message || "Failed to load catalyst calendar data");
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
+  }
+
+  // The request itself: state is set only in its handlers. reload() below
+  // adds the spinner for the retry button.
+  const fetchData = useCallback(() => {
+    const seq = ++fetchSeq.current;
+    const params: Record<string, string> = { days: String(days) };
+    if (commodity) params.commodity = commodity;
+    return toolsAPI
+      .catalystCalendar(params)
+      .then((res) => {
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(res);
+        setError(null);
+      })
+      .catch((err) => {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (err as { message?: string } | undefined)?.message ||
+            "Failed to load catalyst calendar data",
+        );
+      })
+      .finally(() => {
+        if (seq === fetchSeq.current) setLoading(false);
+      });
   }, [days, commodity]);
 
+  const reload = () => {
+    setLoading(true);
+    return fetchData();
+  };
+
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change; the loading flag must flip before the request is awaited
     fetchData();
   }, [fetchData]);
 
@@ -285,7 +305,7 @@ export default function CatalystCalendarClient() {
               Unable to load Catalyst Calendar
             </p>
             <p className="text-slate-400 text-sm mb-4">{error}</p>
-            <Button variant="secondary" size="sm" onClick={fetchData}>
+            <Button variant="secondary" size="sm" onClick={reload}>
               Retry
             </Button>
           </div>
@@ -581,7 +601,9 @@ export default function CatalystCalendarClient() {
                           {c.insider_trades ? (
                             <span
                               className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                                (c.insider_buys ?? 0) + (c.insider_placements ?? 0) >= (c.insider_sells ?? 0)
+                                (c.insider_buys ?? 0) +
+                                  (c.insider_placements ?? 0) >=
+                                (c.insider_sells ?? 0)
                                   ? "bg-emerald-500/15 text-emerald-300"
                                   : "bg-rose-500/15 text-rose-300"
                               }`}

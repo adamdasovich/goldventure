@@ -189,6 +189,19 @@ class GPUOrchestrator:
         "gpu-4000adax1-20gb",   # RTX 4000 Ada, $0.76/hr — capacity fallback
     ]
     GPU_IMAGE = "gpu-h100x1-base"  # GPU-optimized base image with CUDA drivers
+    # VPC for the droplet. Unset (the default) sends no vpc_uuid and DO puts
+    # the droplet in the region's default VPC (default-tor1, 10.118.0.0/20,
+    # the range pg_hba.conf and the Cloud Firewall trust). Set it only to
+    # pin another VPC; never hardcode a UUID here.
+    GPU_VPC_UUID = os.environ.get('GPU_DROPLET_VPC_UUID', '').strip()
+    # The Python packages the droplet installs at boot, exact pins, inlined
+    # into cloud-init by _get_cloud_init_script. torch comes from PyTorch's
+    # CUDA index (the main server pins the same version from the CPU index).
+    GPU_REQUIREMENTS_PATH = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'deploy', 'requirements-gpu.txt')
+    GPU_TORCH_INDEX_URL = os.environ.get(
+        'GPU_TORCH_INDEX_URL', 'https://download.pytorch.org/whl/cu126')
+    GPU_TORCH_PINS = 'torch==2.14.1 torchvision==0.29.1'
 
     # Timing
     POLL_INTERVAL = 60  # Check queue every 60 seconds
@@ -330,7 +343,13 @@ class GPUOrchestrator:
         logger.info("Creating GPU droplet...")
 
         # User data script to set up the GPU worker
-        user_data = self._get_cloud_init_script()
+        try:
+            user_data = self._get_cloud_init_script()
+        except OSError as e:
+            # No requirements file means an unpinned install, which is what
+            # this guards against: do not create a droplet at all.
+            logger.error(f"Cannot build cloud-init, GPU requirements unreadable: {e}")
+            return False
 
         # Walk the size list. A 422 from the droplets endpoint means DO has no
         # capacity for that size ("Size is not available in this region"), so
@@ -347,6 +366,10 @@ class GPUOrchestrator:
                 "user_data": user_data,
                 "monitoring": True
             }
+            # Only when set: without the key DO uses the region default VPC
+            # (see GPU_VPC_UUID).
+            if self.GPU_VPC_UUID:
+                droplet_config["vpc_uuid"] = self.GPU_VPC_UUID
 
             try:
                 response = self._api_request('POST', 'droplets', droplet_config)
@@ -1015,8 +1038,19 @@ class GPUOrchestrator:
 
         SECURITY: Credentials are NOT included here - they are transferred
         securely via SCP after the droplet boots (see _transfer_credentials).
+
+        Package versions come from deploy/requirements-gpu.txt (exact pins,
+        the versions the main server's requirements.txt proved against this
+        codebase), inlined here so the droplet needs no access to the repo.
+        Until 2026-10-31 every boot installed docling, crawl4ai, torch and
+        playwright unpinned, so one bad upstream release would have broken
+        the nightly batch. Raises OSError when the file cannot be read.
         """
-        return '''#!/bin/bash
+        with open(self.GPU_REQUIREMENTS_PATH, encoding='utf-8') as f:
+            requirements = f.read().strip()
+        if 'REQS' in requirements.splitlines():
+            raise OSError(f"{self.GPU_REQUIREMENTS_PATH} contains the heredoc terminator")
+        head = '''#!/bin/bash
 set -e
 
 # Update system
@@ -1032,20 +1066,26 @@ cd /opt/goldventure
 python3 -m venv venv
 source venv/bin/activate
 
-# Install dependencies
+# Install dependencies, exact pins (deploy/requirements-gpu.txt, inlined).
 # chromadb dropped: the worker writes chunks to Postgres and no longer embeds
 # or talks to the vector store. sentence-transformers is kept for now only
 # because docling's GPU path needs torch and this is where it comes from on
 # this image; dropping it needs a droplet cycle to verify, not a guess.
 pip install --upgrade pip
-pip install psycopg2-binary requests tiktoken sentence-transformers pypdfium2 docling
+cat > /opt/goldventure/requirements-gpu.txt <<'REQS'
+''' + requirements + '''
+REQS
 
-# Install scraping dependencies
-pip install crawl4ai beautifulsoup4 playwright
+# PyTorch with CUDA first, from PyTorch's own index, so the resolver below
+# finds the pinned torch already satisfied and never swaps in PyPI's build.
+# The old line used the cu121 index with no version: cu121 stops at torch
+# 2.5, and because the unpinned `pip install docling` above it had already
+# brought PyPI's torch in, that line was a no-op ("already satisfied").
+pip install ''' + self.GPU_TORCH_PINS + ''' --index-url ''' + self.GPU_TORCH_INDEX_URL + '''
+pip install -r /opt/goldventure/requirements-gpu.txt
+# Browser binaries are installed per playwright version; the pin above and
+# this line move together.
 playwright install chromium
-
-# Install PyTorch with CUDA
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
 
 # Create placeholder for credentials (will be transferred via SCP)
 touch /opt/goldventure/.env
@@ -1054,6 +1094,7 @@ chmod 600 /opt/goldventure/.env
 # Signal ready for credential transfer
 touch /opt/goldventure/.ready
 '''
+        return head
 
     # Main server's external IP for GPU workers to connect back
     # Use environment variable with fallback to current production IP

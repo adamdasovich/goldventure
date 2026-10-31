@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/Card";
 import { useDialog } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
+import { ApiError, apiFetch, hasStoredSession } from "@/lib/api";
 
 interface GlossarySubmissionFormProps {
   isOpen: boolean;
@@ -94,21 +95,17 @@ export default function GlossarySubmissionForm({
         }
       }
 
-      const token = localStorage.getItem("accessToken");
-      if (!token) {
+      if (!hasStoredSession()) {
         setSubmitError("You must be logged in to submit terms");
         setIsSubmitting(false);
         return;
       }
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/glossary/submissions/`,
-        {
+      try {
+        // apiFetch sends the stored session token and refreshes it on a
+        // 401; a direct fetch here 401'd an hour after sign-in.
+        await apiFetch<unknown>(`/glossary/submissions/`, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
           body: JSON.stringify({
             term: formData.term.trim(),
             definition: formData.definition.trim(),
@@ -116,23 +113,10 @@ export default function GlossarySubmissionForm({
             keywords: formData.keywords.trim(),
             related_links: relatedLinksArray,
           }),
-        },
-      );
-
-      if (response.ok) {
-        // Success - reset form and close modal
-        setFormData({
-          term: "",
-          definition: "",
-          category: "general",
-          keywords: "",
-          relatedLinks: "",
         });
-        setErrors({});
-        onSubmitSuccess();
-        onClose();
-      } else {
-        const errorData = await response.json();
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
+        const errorData = (err.body ?? {}) as { term?: string | string[] };
         if (errorData.term) {
           setSubmitError(
             Array.isArray(errorData.term) ? errorData.term[0] : errorData.term,
@@ -140,7 +124,20 @@ export default function GlossarySubmissionForm({
         } else {
           setSubmitError("Failed to submit term. Please try again.");
         }
+        return;
       }
+
+      // Success - reset form and close modal
+      setFormData({
+        term: "",
+        definition: "",
+        category: "general",
+        keywords: "",
+        relatedLinks: "",
+      });
+      setErrors({});
+      onSubmitSuccess();
+      onClose();
     } catch (error) {
       console.error("Error submitting term:", error);
       setSubmitError("An error occurred while submitting. Please try again.");

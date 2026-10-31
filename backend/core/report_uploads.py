@@ -33,6 +33,12 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 
+# The header may sit anywhere in the first 1,024 bytes (ISO 32000 §7.5.2);
+# the window and the search are upload_validation's, so the portal uploads
+# and the reviewer's report uploads accept the same files the GPU worker
+# reads. upload_validation imports nothing of Django or core.
+from core.upload_validation import _PDF_HEADER_WINDOW, _magic_matches
+
 logger = logging.getLogger(__name__)
 
 UPLOAD_DIR = 'report_uploads'
@@ -57,11 +63,11 @@ def problem(upload) -> str:
         return 'report_file must be a PDF'
     if upload.size > MAX_UPLOAD_BYTES:
         return f'report_file is over the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit'
-    head = upload.read(5)
+    head = upload.read(_PDF_HEADER_WINDOW)
     upload.seek(max(0, upload.size - _TAIL_BYTES))
     tail = upload.read()
     upload.seek(0)
-    if head != b'%PDF-':
+    if not _magic_matches('.pdf', head):
         return 'report_file must be a PDF'
     if b'%%EOF' not in tail:
         # A download cut short: it would close the flag as processed and

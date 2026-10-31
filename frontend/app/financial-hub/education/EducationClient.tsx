@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
+import { ApiError, apiFetch } from "@/lib/api";
 
 interface EducationalModule {
   id: number;
@@ -49,33 +50,27 @@ export default function EducationHub({
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
-  const fetchModules = async () => {
-    try {
-      const token = localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"}/education/modules/`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      if (response.ok) {
-        const data = await response.json();
+  // State is set only in the response handlers, so the mount effect below
+  // can start the request without a synchronous state update.
+  const fetchModules = () =>
+    // apiFetch sends the stored session token and refreshes it on a 401;
+    // a direct fetch here 401'd an hour after sign-in.
+    apiFetch<EducationalModule[] | { results?: EducationalModule[] }>(
+      `/education/modules/`,
+    )
+      .then((data) => {
         // Paginated endpoint: setting the raw {count, results} object made
         // modules.filter() throw and crashed the page for signed-in users
         setModules(Array.isArray(data) ? data : data.results || []);
-      }
-    } catch (error) {
-      console.error("Error fetching modules:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+      })
+      .catch((error) => {
+        // A non-2xx used to leave the server-seeded modules in place in silence.
+        if (!(error instanceof ApiError))
+          console.error("Error fetching modules:", error);
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on mount; state is set in the fetch's handlers
     fetchModules();
   }, []);
 

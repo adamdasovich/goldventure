@@ -52,7 +52,8 @@ class Command(BaseCommand):
             if after != before:
                 fin_changes.append((f, before, after, repaired))
 
-        for flag in NewsReleaseFlag.objects.filter(extracted_terms__isnull=False).select_related('news_release__company'):
+        for flag in (NewsReleaseFlag.objects.filter(extracted_terms__isnull=False)
+                     .select_related('news_release__company').defer('news_release__search_vector')):
             terms = flag.extracted_terms or {}
             if not any(_contaminated(terms.get(name)) for name in FIELDS):
                 continue

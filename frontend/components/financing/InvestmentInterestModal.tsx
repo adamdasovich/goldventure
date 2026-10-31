@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { useDialog } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/contexts/AuthContext";
+import { ApiError, apiFetch } from "@/lib/api";
 
 interface Financing {
   id: number;
@@ -28,17 +29,13 @@ interface InvestmentInterestModalProps {
   onSuccess: () => void;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
-
 export function InvestmentInterestModal({
   financing,
   company,
   onClose,
   onSuccess,
 }: InvestmentInterestModalProps) {
-  const { user } = useAuth();
-  const accessToken =
-    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+  const { user, isAuthenticated } = useAuth();
   const { panelRef, onKeyDown } = useDialog({ onClose });
 
   // Form state
@@ -68,18 +65,16 @@ export function InvestmentInterestModal({
   }, [user]);
 
   const handleSubmit = async () => {
-    if (!accessToken) return;
+    if (!isAuthenticated) return;
 
     setLoading(true);
     setError(null);
 
     try {
-      const response = await fetch(`${API_URL}/investment-interest/register/`, {
+      // apiFetch sends the stored session token and refreshes it on a 401;
+      // a direct fetch here 401'd an hour after sign-in.
+      await apiFetch<unknown>(`/investment-interest/register/`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
         body: JSON.stringify({
           financing: financing.id,
           is_accredited_investor: isAccredited,
@@ -90,17 +85,18 @@ export function InvestmentInterestModal({
           contact_phone: contactPhone,
           risk_acknowledged: riskAcknowledged,
         }),
-      });
-
-      if (!response.ok) {
-        const data = await response.json();
+      }).catch((err: unknown) => {
+        if (!(err instanceof ApiError)) throw err;
+        const data = (err.body ?? {}) as Record<string, unknown>;
         throw new Error(
-          data.detail ||
-            data.error ||
-            Object.values(data).flat().join(", ") ||
-            "Failed to register interest",
+          String(
+            data.detail ||
+              data.error ||
+              Object.values(data).flat().join(", ") ||
+              "Failed to register interest",
+          ),
         );
-      }
+      });
 
       setStep("success");
       setTimeout(() => {

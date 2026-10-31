@@ -7,6 +7,7 @@ Public (cached 10 minutes):
   GET /api/indexes/<code>/constituents/     the current basket with weights
   GET /api/indexes/<code>/events/           reconstitutions, deletions, restatements
   GET /api/companies/<id>/benchmark/        the company's return against its index
+  GET /api/indexes/methodology/             the rule thresholds, from index_calc's constants
 
 Superuser:
   GET  /api/admin/indexes/review/           flagged share counts and companies no sub-index can take
@@ -24,13 +25,15 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from .. import index_calc as ic
 from ..index_calc import (
     accept_count, accept_price, benchmark, build_candidates, bump_index_cache, cache_version,
     composition, constituents_on, ensure_definitions, incumbents_by_index, index_summary,
-    next_reviews, pending_reference_date, propose, screen, today_et,
+    next_reviews, pending_reference_date, propose, screen, today_et, trading_days,
 )
 from ..models import IndexConstituent
 from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project
+from ..models.indexes import BASE_DATE, BASE_VALUE
 
 logger = logging.getLogger(__name__)
 
@@ -353,3 +356,111 @@ def admin_index_review(request):
         'definitions': [{'code': d.code, 'live_from': d.live_from.isoformat() if d.live_from else None,
                          'is_published': d.is_published} for d in defs],
     })
+
+
+# ---------------------------------------------------------------------------
+# Methodology: the rule constants, served so /indexes/methodology cannot drift
+# from core/index_calc.py (INDEX_REVIEW_3 C31 / C32)
+# ---------------------------------------------------------------------------
+
+def _first_trading_day_where(pred, start: date, horizon_days: int = 400):
+    for d in trading_days(start, start + timedelta(days=horizon_days)):
+        if pred(d):
+            return d
+    return None
+
+
+def methodology_rules(today=None) -> dict:
+    """Every threshold the methodology page states, read from index_calc's
+    constants and the index definitions, plus the reconstructed period's
+    feed-age scaling: `history_required` and `continuity_required` ask for
+    fewer closes while the feed is younger than their windows, so the
+    entry tests in the back-history were lighter than the live rule until
+    the dates in `reconstructed.*_full_rule_from`."""
+    today = today or today_et()
+    defs = ensure_definitions()
+    published = [d for d in defs if d.is_published]
+    master = next((d for d in defs if d.is_master), None)
+    subs = [d for d in defs if not d.is_master]
+    live_from = (master.live_from if master and master.live_from else
+                 min((d.live_from for d in defs if d.live_from), default=None))
+    carried = []
+    if master is not None:
+        q = IndexValue.objects.filter(index=master, status='carried')
+        if live_from:
+            q = q.filter(date__lt=live_from)
+        carried = [d.isoformat() for d in q.order_by('date').values_list('date', flat=True)]
+    history_full = _first_trading_day_where(
+        lambda d: ic.history_required(d) >= ic.MIN_HISTORY_CLOSES, ic.FEED_START)
+    continuity_full = _first_trading_day_where(
+        lambda d: ic.continuity_required(d, False) >= ic.CONTINUITY_MIN, ic.FEED_START)
+    return {
+        'as_of': today.isoformat(),
+        'source': 'core/index_calc.py',
+        'exchanges': list(ic.EXCHANGES),
+        'currency': 'CAD',
+        'base': {'date': BASE_DATE.isoformat(), 'value': float(BASE_VALUE)},
+        'market_cap': {
+            'entry_min': float(ic.CAP_MIN), 'entry_max': float(ic.CAP_MAX),
+            'stay_min': float(ic.CAP_MIN_INCUMBENT), 'stay_max': float(ic.CAP_MAX_INCUMBENT),
+        },
+        'price': {'entry_min': float(ic.PRICE_MIN), 'stay_min': float(ic.PRICE_MIN_INCUMBENT)},
+        'history': {
+            'closes': ic.MIN_HISTORY_CLOSES, 'feed_start': ic.FEED_START.isoformat(),
+            # The fraction of the feed's trading days asked for while the
+            # feed is younger than `closes` (index_calc.history_required).
+            'young_feed_fraction': 0.9,
+        },
+        'continuity': {
+            'window': ic.CONTINUITY_WINDOW, 'entry_min': ic.CONTINUITY_MIN,
+            'stay_min': ic.CONTINUITY_MIN_INCUMBENT,
+        },
+        'liquidity': {
+            'from': ic.LIQUIDITY_FROM.isoformat(), 'days': ic.LIQUIDITY_DAYS,
+            'entry_min': float(ic.LIQUIDITY_MIN), 'stay_min': float(ic.LIQUIDITY_MIN_INCUMBENT),
+            'active': today >= ic.LIQUIDITY_FROM,
+        },
+        'weighting': {
+            'master_cap': float(master.cap_weight) if master else None,
+            'sub_index_cap': float(subs[0].cap_weight) if subs else None,
+            'equal_weight_below': subs[0].equal_weight_below if subs else None,
+            'min_members': subs[0].min_members if subs else None,
+        },
+        'checks': {
+            'coverage_min': float(ic.COVERAGE_MIN), 'index_move_max': float(ic.INDEX_MOVE_MAX),
+            'freeze_ratio': float(ic.FREEZE_RATIO), 'stale_remove_days': ic.STALE_REMOVE_DAYS,
+        },
+        'reviews': {
+            'months': [3, 6, 9, 12], 'reference_friday': 2, 'effective_friday': 3,
+            'next': next_reviews(today),
+        },
+        'reconstructed': {
+            'from': BASE_DATE.isoformat(),
+            'live_from': live_from.isoformat() if live_from else None,
+            'history_required_at_base': ic.history_required(BASE_DATE),
+            'continuity_required_at_base': ic.continuity_required(BASE_DATE, False),
+            'continuity_required_incumbent_at_base': ic.continuity_required(BASE_DATE, True),
+            'history_full_rule_from': history_full.isoformat() if history_full else None,
+            'continuity_full_rule_from': continuity_full.isoformat() if continuity_full else None,
+            'carried_days': carried,
+        },
+        'cap_bands': [{'label': label, 'min': float(lo), 'max': float(hi) if hi is not None else None}
+                      for label, lo, hi in ic.CAP_BANDS],
+        'indexes': [{
+            'code': d.code, 'name': d.name, 'cap_weight': float(d.cap_weight),
+            'equal_weight_below': d.equal_weight_below, 'min_members': d.min_members,
+            'base_date': d.base_date.isoformat(), 'base_value': float(d.base_value),
+            'live_from': d.live_from.isoformat() if d.live_from else None,
+        } for d in published],
+    }
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def index_methodology(request):
+    key = f'indexes:{cache_version()}:methodology:{today_et().isoformat()}'
+    data = cache.get(key)
+    if data is None:
+        data = methodology_rules()
+        cache.set(key, data, CACHE_TTL)
+    return Response(data)

@@ -24,12 +24,14 @@ from core.financial_sections import (
 )
 from core.resource_guard import check_headroom
 from mcp_servers.financial_hunter import (
+    CATALOGUE_THRESHOLD,
     classify_candidate,
     extract_financial_candidates,
     fiscal_position,
     learn_fiscal_year_end,
     parse_period,
     parse_period_end,
+    rank_financial_candidates,
     schedule_next_visit,
 )
 
@@ -175,6 +177,11 @@ class RecordedCaseTests(SimpleTestCase):
                 'fiscal_quarter': v['fiscal_quarter'],
                 'period_end': v['period_end'].isoformat() if v['period_end'] else None,
             }
+            if 'is_negative' in case['expected']:
+                # A non-filing (an ESTMA report) is dropped by the hunt and
+                # archived by reclassify on this bit, whatever kind the row
+                # beside it named.
+                got['is_negative'] = v['is_negative']
             self.assertEqual(got, case['expected'], f"{case.get('company')}: {case['text']!r} {case['url']}")
             checked += 1
         self.assertGreater(checked, 0)
@@ -261,6 +268,42 @@ class CandidateClassificationTests(SimpleTestCase):
                                context='Financial Statements')
         self.assertTrue(v['is_negative'])
         self.assertLess(v['score'], 0)
+
+    def test_estma_report_is_negative_wherever_the_word_stands(self):
+        # NevGold's FY2023 ESTMA report was catalogued as annual_report and
+        # queued to the GPU (2026-10-31): the filename and the row were not
+        # read for it, and 'Annual Report' beside it named a kind.
+        cases = [
+            ('ESTMA Report 2023', 'https://x.com/docs/ESTMA-Report-2023.pdf', ''),
+            ('Extractive Sector Transparency Measures Act Report', 'https://x.com/d?id=9', ''),
+            ('ESTMA Annual Report for the year ended December 31, 2023', 'https://x.com/ar-2023.pdf',
+             'Annual Reports | 2023 Annual Report'),
+            ('Download', 'https://x.com/wp-content/uploads/2024/05/2023%20ESTMA%20Report.pdf',
+             'Annual Reports | 2023 | Annual Report'),                      # filename
+            ('Annual Report', 'https://x.com/files/NevGold-ESTMA-2023.pdf', ''),  # filename
+            ('ESTMA', 'https://x.com/files/report-2023.pdf', 'Reports | 2023 Annual Report'),
+            ('2023', 'https://x.com/files/report-2023.pdf', 'Reports | ESTMA Annual Report 2023'),  # row
+            ('2023', 'https://x.com/files/report-2023.pdf', 'ESTMA Annual Reports | 2023'),  # heading
+        ]
+        for text, url, context in cases:
+            v = classify_candidate(text, url, context=context, fye_month=12, on_financials_page=True)
+            self.assertTrue(v['is_negative'], (text, url, context, v['score_reasons']))
+            self.assertLess(v['score'], CATALOGUE_THRESHOLD, (text, url, context))
+            self.assertIn('ESTMA report (payments to governments), not a financial filing', v['score_reasons'])
+        # A row listing the annual report beside the ESTMA report keeps the
+        # annual report: the link's own words name the kind, so the row is
+        # not read for it.
+        v = classify_candidate('Annual Report 2023', 'https://x.com/files/annual-report-2023.pdf',
+                               context='Reports | 2023 | Annual Report 2023 | ESTMA Report 2023', fye_month=12)
+        self.assertEqual((v['kind'], v['is_negative']), ('annual_report', False))
+        # The hunt drops a negative candidate before the catalogue.
+        ranked = rank_financial_candidates([
+            {'text': 'ESTMA Annual Report 2023', 'url': 'https://x.com/files/estma-2023.pdf',
+             'context': 'Annual Reports | 2023', 'on_financials_page': True},
+            {'text': 'Annual Report 2023', 'url': 'https://x.com/files/annual-report-2023.pdf',
+             'context': 'Annual Reports | 2023', 'on_financials_page': True},
+        ], fye_month=12)
+        self.assertEqual([c['url'] for c in ranked], ['https://x.com/files/annual-report-2023.pdf'])
 
     def test_presentation_is_not_a_filing(self):
         v = classify_candidate('Corporate Presentation', 'https://x.com/deck.pdf')

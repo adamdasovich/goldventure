@@ -12,32 +12,21 @@ import {
   getFacet,
   type FacetConfig,
 } from "@/lib/commodityFacets";
-import { fetchOr404 } from "@/lib/apiFetch";
 import SiteHeader from "@/components/SiteHeader";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
 import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
-const API_BASE_URL =
-  process.env.API_BASE_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  "http://localhost:8000/api";
 
 /**
- * fetchFacetCompanies returns [] both for a facet with no companies and for
- * an API that did not answer, and this page would then cache the empty
- * result for the ISR window as a noindexed "still building" page. Probe the
- * facet's first page through fetchOr404 first: it retries and throws when
- * the API is unavailable, so ISR keeps the previous render (or a build
- * fails and deploy.sh keeps the previous one). Same URL and cache options
- * as the facet fetch, so the probe's response is the one it then reads.
+ * fetchFacetCompanies retries and then throws when the API does not answer
+ * (it used to return [] for that too, and this page probed the first page
+ * itself to tell the two apart). The throw is wanted here, not caught: an
+ * empty list would be cached for the ISR window as a noindexed "still
+ * building" page with a 200, while a thrown render keeps the previous one
+ * (or fails the build, and deploy.sh keeps the previous build).
  */
 async function loadFacetCompanies(facet: FacetConfig) {
-  const commodity = encodeURIComponent(facet.query.join(","));
-  await fetchOr404(
-    `${API_BASE_URL}/companies/?commodity=${commodity}&page=1&page_size=100`,
-    { next: { revalidate: 3600 } },
-  );
   return fetchFacetCompanies(facet.query);
 }
 

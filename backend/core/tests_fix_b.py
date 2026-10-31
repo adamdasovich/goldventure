@@ -268,6 +268,11 @@ class UpsertCreateOnlyTests(TestCase):
 @override_settings(TYPESAFE_API_KEY='')
 class ScrapeTaskTests(TestCase):
     def setUp(self):
+        # Both scrape tasks enqueue a body fetch per created row; with no
+        # broker on the test machine one apply_async blocks ~108 s.
+        p = patch('core.tasks_news_bodies.enqueue_body_fetch')
+        p.start()
+        self.addCleanup(p.stop)
         self.company = _company(name='Discovery Silver Corp.', website='https://discoverysilver.com')
         self.project = Project.objects.create(
             company=self.company, name='Pamour', country='Canada', primary_commodity='gold',
@@ -400,6 +405,13 @@ class ScrapeTaskTests(TestCase):
 
 @override_settings(TYPESAFE_API_KEY='')  # keyword path, no network (see ScrapeTaskTests)
 class ManualStorageTests(TestCase):
+    def setUp(self):
+        # store_news_releases enqueues a body fetch per created row (see
+        # ScrapeTaskTests.setUp).
+        p = patch('core.tasks_news_bodies.enqueue_body_fetch')
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_store_news_releases_classifies(self):
         from mcp_servers.news_release_storage import store_news_releases
         company = _company(name='King Copper Discovery')
@@ -718,6 +730,11 @@ class SquarespacePairingTests(TestCase):
 
 class _CommandTestBase(TestCase):
     def setUp(self):
+        # The merge test re-runs both scrape tasks; neither may reach the
+        # broker (see ScrapeTaskTests.setUp).
+        p = patch('core.tasks_news_bodies.enqueue_body_fetch')
+        p.start()
+        self.addCleanup(p.stop)
         self.backup_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.backup_dir, ignore_errors=True)
 

@@ -12,6 +12,11 @@
 #                must never queue behind `scrape`.
 #   default      health checks, cleanups, prices, emails, reports. Light.
 #
+# celery-beat.service is written here too (2026-10-31). It had only ever been
+# written by hand on the server, with `EnvironmentFile=/etc/goldventure/ga4.env`
+# and no `-`, so a missing GA4 file would have stopped beat from starting at
+# all; the workers below have carried the `-` since 2026-10-24.
+#
 # Memory: written when the box was 7.8 GB with ~2 GB free and had OOM-killed
 # Celery twice (2026-08-03, 2026-08-10). The old single unit capped at
 # MemoryMax=3G; these three summed to 3.55G rather than tripling it. Chromium
@@ -172,6 +177,46 @@ write_unit celery-worker.service \
   "Celery Worker (default queue) for GoldVenture" \
   "default" "default@%%h" 2 "650M" "850M" 200
 
+# Beat is the scheduler, not a worker: it consumes no queue and runs no task,
+# so none of the worker machinery above applies (no -Q, no node name, no
+# `control shutdown`, no memory ceiling -- it idles at ~130M now that
+# document_processor_hybrid stopped importing docling at module level).
+# Scheduler is Celery's default PersistentScheduler (CELERY_BEAT_SCHEDULER is
+# not set; django_celery_beat is installed but not in INSTALLED_APPS); its
+# state file is the gitignored backend/celerybeat-schedule that settings.py
+# says to delete after a CELERY_TIMEZONE change. The pidfile lives in a
+# RuntimeDirectory systemd creates at start and removes at stop, so a crash
+# never leaves a stale pidfile for beat to refuse to start over.
+echo "==> Writing /etc/systemd/system/celery-beat.service"
+cat > /etc/systemd/system/celery-beat.service <<UNIT
+[Unit]
+Description=Celery Beat (scheduler) for GoldVenture
+After=network.target redis.service postgresql.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${WORKDIR}
+Environment=DJANGO_SETTINGS_MODULE=config.settings
+# The leading - makes a missing file a no-op rather than a unit that will not start
+EnvironmentFile=-/etc/goldventure/ga4.env
+RuntimeDirectory=celery-beat
+ExecStart=${VENV} -A config beat \\
+    --schedule=${WORKDIR}/celerybeat-schedule \\
+    --pidfile=/run/celery-beat/celery-beat.pid \\
+    --logfile=/var/log/celery-beat.log
+
+Restart=always
+RestartSec=10
+
+KillMode=control-group
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
 echo "==> daemon-reload"
 systemctl daemon-reload
 
@@ -179,12 +224,12 @@ echo "==> Enabling + starting"
 # celery-worker was missing from this enable line: on a box where it was never
 # enabled, a reboot left the default queue with NO consumer — health checks,
 # prices, emails and reports silently swallowed (see the header warning).
-systemctl enable celery-worker celery-scrape celery-interactive >/dev/null
+systemctl enable celery-worker celery-scrape celery-interactive celery-beat >/dev/null
 # restart, NOT start: `start` on an already-running unit is a no-op, so on a
 # re-provision the new unit files would be written and daemon-reloaded but never
 # actually picked up -- the script would report success while the old config
 # kept running. ACKS_LATE=True means in-flight tasks are redelivered, not lost.
-systemctl restart celery-worker celery-scrape celery-interactive
+systemctl restart celery-worker celery-scrape celery-interactive celery-beat
 
 sleep 12
 
@@ -196,7 +241,7 @@ for u in celery-worker celery-scrape celery-interactive celery-beat; do
 done
 
 echo
-echo "==> Queues with a live consumer"
+echo "==> Queues with a live consumer (beat consumes none; its check is is-active above)"
 cd "$WORKDIR"
 # shellcheck disable=SC1091
 source venv/bin/activate

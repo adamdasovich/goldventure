@@ -1,14 +1,14 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { Card } from '@/components/ui/Card';
-import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { Card } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
-import { useAuth } from '@/contexts/AuthContext';
+import { useAuth } from "@/contexts/AuthContext";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || '/api';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
 interface PendingListing {
   id: number;
@@ -44,35 +44,34 @@ export default function PropertyReviewPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rejectingSlug, setRejectingSlug] = useState<string | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
+  const [rejectReason, setRejectReason] = useState("");
 
-  const fetchPendingListings = async () => {
-    try {
-      const response = await fetch(`${API_URL}/properties/listings/pending/`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setListings(data);
-      } else if (response.status === 403) {
-        setError('You do not have permission to view pending listings');
-      } else {
-        setError('Failed to fetch pending listings');
-      }
-    } catch (err) {
-      console.error('Failed to fetch pending listings:', err);
-      setError('Failed to fetch pending listings');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const fetchPendingListings = () =>
+    fetch(`${API_URL}/properties/listings/pending/`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    })
+      .then(async (response) => {
+        if (response.ok) {
+          const data = await response.json();
+          setListings(data);
+        } else if (response.status === 403) {
+          setError("You do not have permission to view pending listings");
+        } else {
+          setError("Failed to fetch pending listings");
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to fetch pending listings:", err);
+        setError("Failed to fetch pending listings");
+      })
+      .finally(() => setLoading(false));
 
   useEffect(() => {
     if (!authLoading && accessToken) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch once the session is known; state is set in the fetch's handlers
       fetchPendingListings();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchPendingListings is a plain closure recreated every render; listing it would refetch on every render
@@ -81,22 +80,25 @@ export default function PropertyReviewPage() {
   const handleApprove = async (slug: string) => {
     setActionLoading(slug);
     try {
-      const response = await fetch(`${API_URL}/properties/listings/${slug}/approve/`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
+      const response = await fetch(
+        `${API_URL}/properties/listings/${slug}/approve/`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
         },
-      });
+      );
 
       if (response.ok) {
-        setListings(listings.filter(l => l.slug !== slug));
+        setListings(listings.filter((l) => l.slug !== slug));
       } else {
         const error = await response.json();
-        alert(error.detail || 'Failed to approve listing');
+        alert(error.detail || "Failed to approve listing");
       }
     } catch (err) {
-      console.error('Failed to approve listing:', err);
-      alert('Failed to approve listing');
+      console.error("Failed to approve listing:", err);
+      alert("Failed to approve listing");
     } finally {
       setActionLoading(null);
     }
@@ -105,54 +107,61 @@ export default function PropertyReviewPage() {
   const handleReject = async (slug: string) => {
     setActionLoading(slug);
     try {
-      const response = await fetch(`${API_URL}/properties/listings/${slug}/reject/`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
+      const response = await fetch(
+        `${API_URL}/properties/listings/${slug}/reject/`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ reason: rejectReason }),
         },
-        body: JSON.stringify({ reason: rejectReason }),
-      });
+      );
 
       if (response.ok) {
-        setListings(listings.filter(l => l.slug !== slug));
+        setListings(listings.filter((l) => l.slug !== slug));
         setRejectingSlug(null);
-        setRejectReason('');
+        setRejectReason("");
       } else {
         const error = await response.json();
-        alert(error.detail || 'Failed to reject listing');
+        alert(error.detail || "Failed to reject listing");
       }
     } catch (err) {
-      console.error('Failed to reject listing:', err);
-      alert('Failed to reject listing');
+      console.error("Failed to reject listing:", err);
+      alert("Failed to reject listing");
     } finally {
       setActionLoading(null);
     }
   };
 
   const handleDelete = async (slug: string) => {
-    if (!confirm('Are you sure you want to permanently delete this listing? This cannot be undone.')) {
+    if (
+      !confirm(
+        "Are you sure you want to permanently delete this listing? This cannot be undone.",
+      )
+    ) {
       return;
     }
 
     setActionLoading(slug);
     try {
       const response = await fetch(`${API_URL}/properties/listings/${slug}/`, {
-        method: 'DELETE',
+        method: "DELETE",
         headers: {
-          'Authorization': `Bearer ${accessToken}`,
+          Authorization: `Bearer ${accessToken}`,
         },
       });
 
       if (response.ok) {
-        setListings(listings.filter(l => l.slug !== slug));
+        setListings(listings.filter((l) => l.slug !== slug));
       } else {
         const error = await response.json();
-        alert(error.detail || 'Failed to delete listing');
+        alert(error.detail || "Failed to delete listing");
       }
     } catch (err) {
-      console.error('Failed to delete listing:', err);
-      alert('Failed to delete listing');
+      console.error("Failed to delete listing:", err);
+      alert("Failed to delete listing");
     } finally {
       setActionLoading(null);
     }
@@ -164,8 +173,10 @@ export default function PropertyReviewPage() {
       <div className="min-h-screen flex items-center justify-center">
         <Card className="p-8 text-center max-w-md">
           <h1 className="text-2xl font-bold text-white mb-4">Access Denied</h1>
-          <p className="text-slate-300 mb-6">You need administrator access to view this page.</p>
-          <Button variant="primary" onClick={() => router.push('/properties')}>
+          <p className="text-slate-300 mb-6">
+            You need administrator access to view this page.
+          </p>
+          <Button variant="primary" onClick={() => router.push("/properties")}>
             Go to Properties
           </Button>
         </Card>
@@ -188,7 +199,9 @@ export default function PropertyReviewPage() {
 
       <div className="max-w-6xl mx-auto px-4 py-8">
         <div className="mb-8">
-          <h1 className="text-3xl font-bold text-white mb-2">Pending Property Listings</h1>
+          <h1 className="text-3xl font-bold text-white mb-2">
+            Pending Property Listings
+          </h1>
           <p className="text-slate-400">
             Review and approve property listings submitted by prospectors
           </p>
@@ -202,11 +215,25 @@ export default function PropertyReviewPage() {
 
         {listings.length === 0 ? (
           <Card className="p-12 text-center">
-            <svg className="w-16 h-16 mx-auto text-slate-600 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            <svg
+              className="w-16 h-16 mx-auto text-slate-600 mb-4"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={1.5}
+                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+              />
             </svg>
-            <h3 className="text-xl font-semibold text-white mb-2">No Pending Listings</h3>
-            <p className="text-slate-400">All property listings have been reviewed.</p>
+            <h3 className="text-xl font-semibold text-white mb-2">
+              No Pending Listings
+            </h3>
+            <p className="text-slate-400">
+              All property listings have been reviewed.
+            </p>
           </Card>
         ) : (
           <div className="space-y-4">
@@ -227,35 +254,52 @@ export default function PropertyReviewPage() {
                           </a>
                         </h3>
                         <p className="text-slate-400 text-sm">
-                          Submitted by <span className="text-gold-400">{listing.prospector_name}</span>
-                          {' '}&bull;{' '}
+                          Submitted by{" "}
+                          <span className="text-gold-400">
+                            {listing.prospector_name}
+                          </span>{" "}
+                          &bull;{" "}
                           {new Date(listing.created_at).toLocaleDateString()}
                         </p>
                       </div>
-                      <Badge variant="copper">{listing.listing_type_display}</Badge>
+                      <Badge variant="copper">
+                        {listing.listing_type_display}
+                      </Badge>
                     </div>
 
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                       <div>
-                        <p className="text-slate-500 text-xs uppercase">Location</p>
-                        <p className="text-white">{listing.province_state}, {listing.country_display}</p>
+                        <p className="text-slate-500 text-xs uppercase">
+                          Location
+                        </p>
+                        <p className="text-white">
+                          {listing.province_state}, {listing.country_display}
+                        </p>
                       </div>
                       <div>
-                        <p className="text-slate-500 text-xs uppercase">Primary Mineral</p>
-                        <p className="text-white">{listing.primary_mineral_display}</p>
+                        <p className="text-slate-500 text-xs uppercase">
+                          Primary Mineral
+                        </p>
+                        <p className="text-white">
+                          {listing.primary_mineral_display}
+                        </p>
                       </div>
                       <div>
                         <p className="text-slate-500 text-xs uppercase">Size</p>
                         <p className="text-white">
-                          {listing.total_hectares ? `${listing.total_hectares.toLocaleString()} ha` : 'N/A'}
+                          {listing.total_hectares
+                            ? `${listing.total_hectares.toLocaleString()} ha`
+                            : "N/A"}
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-500 text-xs uppercase">Price</p>
+                        <p className="text-slate-500 text-xs uppercase">
+                          Price
+                        </p>
                         <p className="text-white">
                           {listing.asking_price
                             ? `${listing.price_currency} ${listing.asking_price.toLocaleString()}`
-                            : 'Contact for Price'}
+                            : "Contact for Price"}
                         </p>
                       </div>
                     </div>
@@ -279,7 +323,7 @@ export default function PropertyReviewPage() {
                             size="sm"
                             onClick={() => {
                               setRejectingSlug(null);
-                              setRejectReason('');
+                              setRejectReason("");
                             }}
                           >
                             Cancel
@@ -290,7 +334,9 @@ export default function PropertyReviewPage() {
                             onClick={() => handleReject(listing.slug)}
                             disabled={actionLoading === listing.slug}
                           >
-                            {actionLoading === listing.slug ? 'Rejecting...' : 'Confirm Reject'}
+                            {actionLoading === listing.slug
+                              ? "Rejecting..."
+                              : "Confirm Reject"}
                           </Button>
                         </div>
                       </div>
@@ -302,7 +348,9 @@ export default function PropertyReviewPage() {
                           onClick={() => handleApprove(listing.slug)}
                           disabled={actionLoading === listing.slug}
                         >
-                          {actionLoading === listing.slug ? 'Approving...' : 'Approve'}
+                          {actionLoading === listing.slug
+                            ? "Approving..."
+                            : "Approve"}
                         </Button>
                         <Button
                           variant="secondary"
@@ -315,7 +363,9 @@ export default function PropertyReviewPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => window.open(`/properties/${listing.slug}`, '_blank')}
+                          onClick={() =>
+                            window.open(`/properties/${listing.slug}`, "_blank")
+                          }
                         >
                           View Details
                         </Button>

@@ -20,6 +20,7 @@ import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { Modal } from "@/components/ui/Modal";
 import { useAuth } from "@/contexts/AuthContext";
+import { ApiError, apiFetch, hasStoredSession } from "@/lib/api";
 import { companyHref } from "@/lib/companyUrl";
 
 interface OpenFinancing {
@@ -64,8 +65,6 @@ export interface OpenFinancingsResponse {
 interface OpenFinancingsClientProps {
   initialData?: OpenFinancingsResponse | null;
 }
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 const STATUS_OPTIONS = [
   { value: "announced", label: "Announced" },
@@ -195,9 +194,6 @@ export default function OpenFinancingsClient({
   // still saved the way it always was.
   const [structureTerms, setStructureTerms] = useState<StructureTerms[]>([]);
 
-  const accessToken =
-    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
-
   // Monotonic request counter: a slow earlier response must not overwrite
   // the result of a later filter change; only the newest request writes state.
   const fetchSeq = useRef(0);
@@ -216,23 +212,15 @@ export default function OpenFinancingsClient({
         params.append("financing_type", financingType);
       }
 
-      const headers: Record<string, string> = {};
-      if (accessToken) {
-        headers["Authorization"] = `Bearer ${accessToken}`;
-      }
-
-      const response = await fetch(
-        `${API_URL}/open-financings/?${params.toString()}`,
-        {
-          headers,
-        },
-      );
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch open financings");
-      }
-
-      const json: OpenFinancingsResponse = await response.json();
+      // apiFetch attaches the stored session token and refreshes it on a
+      // 401; a direct fetch here went dark an hour after sign-in.
+      const json = await apiFetch<OpenFinancingsResponse>(
+        `/open-financings/?${params.toString()}`,
+      ).catch((err: unknown) => {
+        if (err instanceof ApiError)
+          throw new Error("Failed to fetch open financings");
+        throw err;
+      });
       if (seq !== fetchSeq.current) return; // stale response
       setData(json);
       setError(null);
@@ -301,15 +289,10 @@ export default function OpenFinancingsClient({
     setFormError(null);
     setSubmitting(true);
     try {
-      const token = accessToken || localStorage.getItem("accessToken");
-      const response = await fetch(
-        `${API_URL}/closed-financings/${editingFinancing.id}/update/`,
+      await apiFetch<unknown>(
+        `/closed-financings/${editingFinancing.id}/update/`,
         {
           method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
           body: JSON.stringify({
             financing_type: formData.financing_type,
             status: formData.status,
@@ -339,15 +322,15 @@ export default function OpenFinancingsClient({
               : {}),
           }),
         },
-      );
-
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
+      ).catch((err: unknown) => {
+        if (!(err instanceof ApiError)) throw err;
         // The lifecycle returns {error: 'validation', detail: {field: msg}}.
         // Reading body.error alone showed the superuser the bare word
         // "validation" with no clue what the round refused.
-        throw new Error(apiErrorMessage(body, "Failed to save the financing."));
-      }
+        throw new Error(
+          apiErrorMessage(err.body, "Failed to save the financing."),
+        );
+      });
 
       handleCloseEdit();
       // A row marked closed leaves this list, so refetch rather than patching
@@ -368,7 +351,7 @@ export default function OpenFinancingsClient({
     // unlocked rows, or (b) they change a filter.
     const isFilterChange = didMountRef.current;
     didMountRef.current = true;
-    if (!seeded || isFilterChange || accessToken) {
+    if (!seeded || isFilterChange || hasStoredSession()) {
       fetchOpenFinancings({ silent: seeded && !isFilterChange });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

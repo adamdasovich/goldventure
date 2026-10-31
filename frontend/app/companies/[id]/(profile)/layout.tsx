@@ -22,6 +22,10 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
+// Same list in page.tsx, so both fetches ask for the same URL.
+const NEWS_RELEASE_FIELDS =
+  "id,title,release_date,release_type,url,summary,updated_at";
+
 type Props = {
   params: Promise<{ id: string }>;
   children: React.ReactNode;
@@ -42,9 +46,14 @@ export default async function CompanyProfileLayout({
       fetch(`${API_BASE_URL}/companies/${numericId}/`, {
         next: { revalidate: 3600 },
       }),
-      fetch(`${API_BASE_URL}/companies/${numericId}/news-releases/`, {
-        next: { revalidate: 1800 },
-      }),
+      // `fields=`: the `financial` bucket's serializer carries `full_text`,
+      // which put one company's payload at 3.3 MB -- over the 2 MB Next will
+      // cache for a fetch, so the page re-fetched it on every revalidation.
+      // These are the keys the JSON-LD below and the profile page read.
+      fetch(
+        `${API_BASE_URL}/companies/${numericId}/news-releases/?fields=${NEWS_RELEASE_FIELDS}`,
+        { next: { revalidate: 1800 } },
+      ),
     ]);
     if (cRes.ok) company = await cRes.json();
     if (nRes.ok) {

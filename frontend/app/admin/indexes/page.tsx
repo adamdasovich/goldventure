@@ -30,17 +30,26 @@ export default function IndexesAdminPage() {
   const [saving, setSaving] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async (recompute = false) => {
+  // The request itself: state is set only in its handlers, so the mount
+  // effect can start it without a synchronous update (the page starts in
+  // the loading state). load() below adds the spinner for later refreshes.
+  const fetchReview = useCallback(
+    (recompute = false) =>
+      indexesAdminAPI
+        .review(recompute)
+        .then((d) => setData(d))
+        .catch((e) => {
+          setError(e instanceof Error ? e.message : "Failed to load");
+        })
+        .finally(() => setLoading(false)),
+    [],
+  );
+
+  const load = (recompute = false) => {
     setLoading(true);
     setError(null);
-    try {
-      setData(await indexesAdminAPI.review(recompute));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    return fetchReview(recompute);
+  };
 
   const act = async (
     label: string,
@@ -61,9 +70,8 @@ export default function IndexesAdminPage() {
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is the page's async fetcher; its state updates follow the request, not the render
-    if (user?.is_superuser) load();
-  }, [user?.is_superuser, load]);
+    if (user?.is_superuser) fetchReview();
+  }, [user?.is_superuser, fetchReview]);
 
   const save = async (companyId: number, commodity: string) => {
     setSaving(companyId);

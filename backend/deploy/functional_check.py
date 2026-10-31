@@ -248,13 +248,25 @@ def scraper_imports():
 check('scraper / assistant module imports', scraper_imports)
 
 
-def docling_lazy():
-    from importlib.metadata import version
-    from docling.document_converter import DocumentConverter  # noqa: F401
-    return f"docling {version('docling')} docling-core {version('docling-core')} (import only)"
+def docling_absent():
+    # docling left requirements.txt on 2026-10-31: CPU processing is forbidden
+    # and the GPU droplet installs its own copy (deploy/requirements-gpu.txt).
+    # A venv built from the current file must not carry it, and the CPU
+    # fallback must refuse with the policy message, not an ImportError.
+    import importlib.util
+    from mcp_servers.document_processor_hybrid import HybridDocumentProcessor, CPU_PROCESSING_DISABLED
+    if importlib.util.find_spec('docling') is not None:
+        raise AssertionError('docling is installed: this venv was not built from the current requirements.txt')
+    try:
+        HybridDocumentProcessor.__new__(HybridDocumentProcessor).doc_converter
+    except RuntimeError as e:
+        if CPU_PROCESSING_DISABLED not in str(e):
+            raise
+        return 'docling absent; CPU fallback raises the policy error'
+    raise AssertionError('doc_converter did not raise')
 
 
-check('docling import (CPU fallback path)', docling_lazy)
+check('docling absent, CPU fallback refuses', docling_absent)
 
 
 def misc_libs():

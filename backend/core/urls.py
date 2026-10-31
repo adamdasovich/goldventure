@@ -188,6 +188,7 @@ urlpatterns = [
 
     # JMI market indexes (core/views/indexes.py)
     path('indexes/', views.indexes_list, name='indexes_list'),
+    path('indexes/methodology/', views.index_methodology, name='index_methodology'),
     path('indexes/<slug:code>/history/', views.index_history, name='index_history'),
     path('indexes/<slug:code>/constituents/', views.index_constituents, name='index_constituents'),
     path('indexes/<slug:code>/events/', views.index_events, name='index_events'),

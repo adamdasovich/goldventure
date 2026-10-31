@@ -6,39 +6,36 @@ Supports Gold, Silver, Platinum, and Palladium
 
 import re
 import requests
-from bs4 import BeautifulSoup
-from decimal import Decimal, InvalidOperation
+from bs4 import BeautifulSoup, Tag
+from decimal import Decimal
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 import logging
 
 logger = logging.getLogger(__name__)
 
-# One Kitco grid row, with its cells concatenated by get_text(), has the
-# positional shape
-#     {Bid}{Ask}{Change}{Pct}%{Low}{High}
-# with no separators. Bid / Ask / Low / High / Pct carry two decimals,
-# Change three (and is absent for rhodium). Direction was once only a CSS
-# class on the change cells (changeUp / changeDown / changeNeutral); since
-# 2026-10-30 a down day's Change and Pct also carry their sign in the text.
-# A sign may be ASCII, the typographic minus (U+2212) or an en dash.
+# One Kitco grid row (``BidAskGrid_gridifier``) is a flat run of cells:
+#     <span>{Metal}</span> <span>{Date}</span> <span>{Time}</span>
+#     <span>{Bid}</span> <span>{Ask}</span>
+#     <div BidAskGrid_changeRow>
+#         <div BidAskGrid_change><div changeUp|changeDown|changeNeutral>{Change}</div></div>
+#         <div BidAskGrid_change><div changeUp|changeDown|changeNeutral>{Pct}%</div></div>
+#     </div>
+#     <span>{Low}</span> <span>{High}</span>
+# Each value is its own element, so the cells are read from the DOM; the
+# earlier read of the row's concatenated text was re-broken by four format
+# changes (silver without a thousands comma, rhodium with no change cell,
+# direction as a CSS class only, a signed change cell). Direction was once
+# only the CSS class on the change cells; since 2026-10-30 a down day's
+# Change and Pct also carry their sign in the text. A sign may be ASCII, the
+# typographic minus (U+2212) or an en dash.
 SIGN_RE = r'[+\-−–]?'
-PRICE_RE = r'\d{1,3}(?:,\d{3})*\.\d{2}'
-CHANGE_RE = r'\d{1,3}(?:,\d{3})*\.\d{3}'
-SIGNED_PRICE_RE = SIGN_RE + PRICE_RE
-SIGNED_CHANGE_RE = SIGN_RE + CHANGE_RE
-# Mobile row text: "Gold3,874.40-146.100 (-3.63%)" (2026) or the older
-# "Gold4364.5033.10(0.76%)"; the bid is the first two-decimal number.
-MOBILE_ROW_RE = re.compile(
-    r'(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s*'
-    r'(' + SIGN_RE + r'\d[\d,]*\.\d+)?\s*'
-    r'\(\s*(' + SIGN_RE + r'\d[\d,]*\.\d+)\s*%\s*\)'
-)
-MOBILE_BID_RE = re.compile(r'\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}')
+PRICE_RE = re.compile(r'\d{1,3}(?:,\d{3})*\.\d{2}')
+NUMBER_RE = re.compile(SIGN_RE + r'\d{1,3}(?:,\d{3})*(?:\.\d+)?|' + SIGN_RE + r'\d+(?:\.\d+)?')
 
 # A spot metal does not move this much in a day. A larger value is a parse
 # error (on 2026-10-30 the dollar change landed in the percent column and
-# the homepage showed gold down 143%) and is zeroed and logged, not stored.
+# the homepage showed gold down 143%).
 MAX_DAY_PERCENT = Decimal('30')
 # Change and percent must agree: change / (bid - change) is the percent
 # Kitco prints, to rounding. A wider gap means a field was misread.
@@ -65,16 +62,19 @@ def _apply_direction(amount: Decimal, percent: Decimal, is_down: bool) -> Tuple[
     return amount, percent
 
 
-def _sane_change(amount: Decimal, percent: Decimal, bid: Optional[Decimal], label: str) -> Tuple[Decimal, Decimal]:
+def _sane_change(amount: Decimal, percent: Decimal, bid: Optional[Decimal],
+                 label: str, cells=None) -> Optional[Tuple[Decimal, Decimal]]:
     """
     Return (amount, percent) if they describe a plausible day's move for a
-    spot price at `bid`, else (0, 0) with a warning. Zero is what the row
-    stores when Kitco prints no change, and it is the reading every
-    consumer already handles; a misread field is not.
+    spot price at `bid`, else None with a warning naming the raw `cells`.
+    None drops the metal from the run so the task reports the break; it is
+    never stored as 0 / 0, which is the reading a metal gets when Kitco
+    prints no change for it.
     """
+    detail = f" (row cells {cells!r})" if cells is not None else ""
     if abs(percent) > MAX_DAY_PERCENT or (bid and abs(amount) >= bid):
-        logger.warning(f"{label}: implausible change {amount} ({percent}%) at bid {bid}; storing 0")
-        return Decimal('0'), Decimal('0')
+        logger.warning(f"{label}: implausible change {amount} ({percent}%) at bid {bid}{detail}; metal dropped")
+        return None
     if amount and bid:
         previous = bid - amount
         if previous > 0:
@@ -82,10 +82,21 @@ def _sane_change(amount: Decimal, percent: Decimal, bid: Optional[Decimal], labe
             if abs(implied - percent) > PERCENT_TOLERANCE:
                 logger.warning(
                     f"{label}: change {amount} at bid {bid} implies {implied:.2f}%, "
-                    f"page says {percent}%; storing 0"
+                    f"page says {percent}%{detail}; metal dropped"
                 )
-                return Decimal('0'), Decimal('0')
+                return None
     return amount, percent
+
+
+def _cell_text(cell: Tag) -> str:
+    return cell.get_text().strip()
+
+
+def _parse_change_cell(text: str) -> Optional[Decimal]:
+    """A change cell's number, or None when the cell holds anything else."""
+    if NUMBER_RE.fullmatch(text):
+        return _dec(text)
+    return None
 
 
 class KitcoScraper:
@@ -141,8 +152,6 @@ class KitcoScraper:
             soup = BeautifulSoup(response.text, 'html.parser')
             prices = []
 
-            # Find price tables/sections
-            # Kitco typically uses tables or divs with metal names
             for metal_name, symbol in self.METAL_MAPPING.items():
                 try:
                     price_data = self._extract_metal_price(soup, metal_name, symbol)
@@ -157,149 +166,93 @@ class KitcoScraper:
             logger.error(f"Failed to fetch Kitco page: {e}")
             return []
 
+    @staticmethod
+    def _find_row(soup: BeautifulSoup, metal_name: str) -> Optional[Tag]:
+        """The ``BidAskGrid_gridifier`` row whose first cell names the metal."""
+        for row in soup.find_all('div', class_=lambda c: c and 'BidAskGrid_gridifier' in str(c)):
+            first = row.find(recursive=False)
+            if first is not None and _cell_text(first).lower() == metal_name.lower():
+                return row
+        return None
+
     def _extract_metal_price(self, soup: BeautifulSoup, metal_name: str, symbol: str) -> Optional[Dict]:
         """
-        Extract price data for a specific metal from the parsed HTML
+        Read one metal's row cell by cell (shape at module level).
 
-        Kitco's current structure uses BidAskGrid divs with class like 'BidAskGrid_gridifier__l1T1o'
-        Format: "GoldDec 30, 202511:364,366.104,368.1034.7000.80%4,323.804,404.70"
-        Structure: Metal | Date | Time | Bid | Ask | Change | Percent | Low | High
+        Returns the price dict, or None when the row is absent or any cell
+        cannot be reconciled: a dropped metal is reported by the caller,
+        never stored as a zero.
         """
-        price_data = {
+        row = self._find_row(soup, metal_name)
+        if row is None:
+            logger.warning(f"{metal_name}: no BidAskGrid row on the page; metal dropped")
+            return None
+
+        # Bid and ask are the row's own <span> cells holding a two-decimal
+        # price before the change-row <div>; low and high the ones after it.
+        # The name, date and time spans do not match the price shape.
+        before, after, change_cells = [], [], []
+        for child in row.find_all(recursive=False):
+            if child.name == 'div':
+                change_cells = [
+                    _cell_text(cell)
+                    for cell in child.find_all('div', class_=lambda c: c and 'BidAskGrid_change__' in str(c))
+                ]
+                continue
+            text = _cell_text(child)
+            if PRICE_RE.fullmatch(text):
+                (after if change_cells or child.find_previous_sibling('div') else before).append(text)
+        raw = {'bid_ask': before, 'change': change_cells, 'low_high': after}
+
+        if len(before) != 2:
+            logger.warning(f"{metal_name}: bid/ask cells not found, row cells {raw!r}; metal dropped")
+            return None
+        if len(change_cells) != 2:
+            logger.warning(f"{metal_name}: expected 2 change cells, row cells {raw!r}; metal dropped")
+            return None
+
+        bid, ask = _dec(before[0]), _dec(before[1])
+        low = _dec(after[0]) if len(after) >= 2 else None
+        high = _dec(after[1]) if len(after) >= 2 else None
+
+        # The percent cell is the one ending in '%'; the other is the dollar
+        # change. An empty cell is Kitco printing no change (rhodium's dollar
+        # cell every day), and reads as 0.
+        amount_text, percent_text = change_cells
+        if amount_text.endswith('%') and not percent_text.endswith('%'):
+            amount_text, percent_text = percent_text, amount_text
+        if amount_text.endswith('%') or (percent_text and not percent_text.endswith('%')):
+            logger.warning(f"{metal_name}: unrecognised change cells {change_cells!r}; metal dropped")
+            return None
+        amount = Decimal('0') if not amount_text else _parse_change_cell(amount_text)
+        percent = Decimal('0') if not percent_text else _parse_change_cell(percent_text[:-1].strip())
+        if amount is None or percent is None:
+            logger.warning(f"{metal_name}: unrecognised change cells {change_cells!r}; metal dropped")
+            return None
+
+        # The changeDown class is the only sign on a pre-2026-10-30 row.
+        # Substring-match the rendered HTML: the class appears only on this
+        # metal's change cells, and it sidesteps BS4's version-dependent
+        # class_ filter behaviour.
+        amount, percent = _apply_direction(amount, percent, 'changeDown' in str(row))
+        change = _sane_change(amount, percent, bid, metal_name, raw)
+        if change is None:
+            return None
+
+        if bid <= 0:
+            logger.warning(f"{metal_name}: bid {bid} is not a price, row cells {raw!r}; metal dropped")
+            return None
+
+        return {
             'metal': symbol,
             'metal_name': metal_name.capitalize(),
-            'bid_price': None,
-            'ask_price': None,
-            'change_amount': Decimal('0'),
-            'change_percent': Decimal('0'),
-            'high_price': None,
-            'low_price': None,
+            'bid_price': bid,
+            'ask_price': ask,
+            'change_amount': change[0],
+            'change_percent': change[1],
+            'high_price': high,
+            'low_price': low,
         }
-
-        # Method 1: Look for BidAskGrid_gridifier divs (current Kitco structure as of 2025)
-        grid_divs = soup.find_all('div', class_=lambda c: c and 'BidAskGrid_gridifier' in str(c))
-
-        for div in grid_divs:
-            text = div.get_text()
-            # Skip the header row
-            if 'DateTime' in text or 'Bid' in text:
-                continue
-
-            # Check if this div contains our metal
-            if text.lower().startswith(metal_name.lower()):
-                # Format is like:
-                # "GoldDec 30, 202511:374,364.004,366.0032.6000.75%4,323.804,404.70"
-                # Structure: Metal + Date + Time + Bid + Ask + Change + Percent + Low + High
-
-                # Remove the metal name, date and time portion first
-                # Time is in format HH:MM (11:37) which gets concatenated with bid price
-                # We need to split after the time pattern
-                time_match = re.search(r'\d{2}:\d{2}', text)
-                if time_match:
-                    # Get everything after the time
-                    price_text = text[time_match.end():]
-                else:
-                    price_text = text
-
-                # Positional read (shapes and regexes at module level): bid
-                # and ask are the first two prices before the single '%',
-                # then the three-decimal change (optional) and the percent,
-                # both matched at the start of what remains so a misread
-                # cannot land the dollar change in the percent column.
-                left, _, right = price_text.partition('%')
-
-                left_prices = list(re.finditer(PRICE_RE, left))
-                if len(left_prices) >= 2:
-                    price_data['bid_price'] = _dec(left_prices[0].group())
-                    price_data['ask_price'] = _dec(left_prices[1].group())
-
-                    tail = left[left_prices[1].end():]
-                    amount = Decimal('0')
-                    percent = Decimal('0')
-                    change_m = re.match(SIGNED_CHANGE_RE, tail)
-                    if change_m:
-                        amount = _dec(change_m.group())
-                        tail = tail[change_m.end():]
-                    pct_m = re.match(SIGNED_PRICE_RE, tail)
-                    if pct_m and not tail[pct_m.end():].strip():
-                        percent = _dec(pct_m.group())
-                    elif tail.strip():
-                        # Either nothing matched, or something is left after
-                        # the percent: a two-decimal change cell reads as the
-                        # percent and leaves the real percent behind.
-                        logger.warning(f"{metal_name}: unrecognised change cells {tail!r}; storing 0")
-                        amount = Decimal('0')
-                        percent = Decimal('0')
-
-                    # The changeDown class is the only sign on a pre-2026-10-30
-                    # row. Substring-match the rendered HTML: the class appears
-                    # only on this metal's change cells, and it sidesteps BS4's
-                    # version-dependent class_ filter behaviour.
-                    amount, percent = _apply_direction(amount, percent, 'changeDown' in str(div))
-                    price_data['change_amount'], price_data['change_percent'] = _sane_change(
-                        amount, percent, price_data['bid_price'], metal_name)
-
-                    # Low / High are the first two prices after '%'.
-                    right_prices = re.findall(PRICE_RE, right)
-                    if len(right_prices) >= 2:
-                        price_data['low_price'] = _dec(right_prices[0])
-                        price_data['high_price'] = _dec(right_prices[1])
-
-                break
-
-        # Method 2: Fallback to the mobile grid (BidAskGridMobile_rowGrid
-        # today, BidAskGridMobile_gridder on older builds). Its row text is
-        # "Gold3,874.40-146.100 (-3.63%)" and carries no ask, low or high.
-        if not price_data['bid_price']:
-            mobile_divs = soup.find_all(
-                'div',
-                class_=lambda c: c and ('BidAskGridMobile_rowGrid' in str(c)
-                                        or 'BidAskGridMobile_gridder' in str(c)),
-            )
-
-            for div in mobile_divs:
-                text = div.get_text()
-                if not text.lower().startswith(metal_name.lower()):
-                    continue
-                rest = text[len(metal_name):]
-                try:
-                    row_m = MOBILE_ROW_RE.search(rest)
-                    if row_m:
-                        price_data['bid_price'] = _dec(row_m.group(1))
-                        amount = _dec(row_m.group(2)) if row_m.group(2) else Decimal('0')
-                        percent = _dec(row_m.group(3))
-                        amount, percent = _apply_direction(amount, percent, 'changeDown' in str(div))
-                        price_data['change_amount'], price_data['change_percent'] = _sane_change(
-                            amount, percent, price_data['bid_price'], metal_name)
-                    else:
-                        bid_m = MOBILE_BID_RE.search(rest)
-                        if bid_m:
-                            price_data['bid_price'] = _dec(bid_m.group())
-                    if price_data['bid_price']:
-                        price_data['ask_price'] = price_data['bid_price'] * Decimal('1.0005')
-                except (ValueError, TypeError, InvalidOperation) as e:
-                    logger.warning(f"{metal_name}: mobile row {rest!r} did not parse: {e}")
-                break
-
-        # Method 3: Search all text for price patterns near metal names
-        if not price_data['bid_price']:
-            text = soup.get_text()
-            pattern = rf'{metal_name}[^\d]*(\d{{1,3}}(?:,\d{{3}})*\.\d{{2}})[^\d]*(\d{{1,3}}(?:,\d{{3}})*\.\d{{2}})'
-            match = re.search(pattern, text, re.I)
-            if match:
-                price_data['bid_price'] = self._parse_price(match.group(1))
-                price_data['ask_price'] = self._parse_price(match.group(2))
-
-        # Validate we have minimum required data
-        if price_data['bid_price'] and price_data['bid_price'] > 0:
-            # If no ask price, estimate from bid
-            if not price_data['ask_price']:
-                spread_multiplier = Decimal('1.0005')
-                price_data['ask_price'] = price_data['bid_price'] * spread_multiplier
-
-            return price_data
-
-        return None
 
     def scrape_with_fallback(self) -> List[Dict]:
         """
@@ -310,9 +263,19 @@ class KitcoScraper:
         fetched the same page again (another 30 s) and always returned [].
         """
         prices = self.scrape_all_prices() or []
-        if len(prices) < 4:
-            logger.warning(f"Kitco scrape incomplete: {len(prices)}/4 metals parsed")
+        missing = self.missing_metals(prices)
+        if missing:
+            logger.warning(
+                f"Kitco scrape incomplete: {len(prices)}/{len(self.METAL_MAPPING)} metals parsed, "
+                f"missing {', '.join(missing)}"
+            )
         return prices
+
+    @classmethod
+    def missing_metals(cls, prices: List[Dict]) -> List[str]:
+        """Symbols of METAL_MAPPING with no parsed row in `prices`."""
+        found = {p.get('metal') for p in prices}
+        return [symbol for symbol in cls.METAL_MAPPING.values() if symbol not in found]
 
     def save_to_database(self, prices: List[Dict]) -> int:
         """
@@ -354,10 +317,12 @@ def scrape_and_save_metals_prices() -> Dict:
     Call this from scheduled task or management command.
 
     Returns:
-        Dict with scrape results
+        Dict with scrape results. `missing` lists the symbols whose row was
+        absent or could not be reconciled (dropped, not stored as zero).
     """
     scraper = KitcoScraper()
     prices = scraper.scrape_with_fallback()
+    missing = scraper.missing_metals(prices)
 
     if prices:
         saved = scraper.save_to_database(prices)
@@ -366,11 +331,13 @@ def scrape_and_save_metals_prices() -> Dict:
             'scraped': len(prices),
             'saved': saved,
             'timestamp': datetime.now().isoformat(),
-            'metals': [p['metal'] for p in prices]
+            'metals': [p['metal'] for p in prices],
+            'missing': missing,
         }
     else:
         return {
             'success': False,
             'error': 'No prices scraped',
-            'timestamp': datetime.now().isoformat()
+            'timestamp': datetime.now().isoformat(),
+            'missing': missing,
         }

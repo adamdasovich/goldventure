@@ -157,9 +157,10 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         window = timedelta(days=opts['window_days'])
-        qs = NewsReleaseFlag.objects.filter(status='pending').select_related('news_release__company').order_by(
+        qs = (NewsReleaseFlag.objects.filter(status='pending').select_related('news_release__company')
+              .defer('news_release__search_vector').order_by(
             'news_release__company__name', 'news_release__release_date',
-        )
+        ))
         if opts['company']:
             qs = qs.filter(news_release__company_id__in=opts['company'])
 
