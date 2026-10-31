@@ -6,6 +6,7 @@ three quarters the size of the body), and serialize=False keeps it out of
 the repair commands' JSON backups."""
 
 from datetime import date
+from unittest.mock import patch
 
 from django.contrib.postgres.search import SearchQuery
 from django.db import connection
@@ -69,6 +70,15 @@ class SearchVectorColumnTests(TestCase):
 
     # --- Python never writes it ------------------------------------------
 
+    def test_insert_sql_does_not_return_the_column(self):
+        # GeneratedField has db_returning=True; NonReturningGeneratedField
+        # keeps the ~13 kB vector out of every INSERT ... RETURNING.
+        with CaptureQueriesContext(connection) as ctx:
+            self._release()
+        inserts = [q['sql'] for q in ctx.captured_queries if q['sql'].startswith('INSERT')]
+        self.assertEqual(len(inserts), 1)
+        self.assertNotIn('search_vector', inserts[0])
+
     def test_save_sql_never_names_the_column(self):
         nr = self._release()
         loaded = NewsRelease.objects.get(pk=nr.pk)
@@ -88,7 +98,10 @@ class SearchVectorColumnTests(TestCase):
 
     def test_forward_foreign_key_defers_the_column(self):
         nr = self._release()
-        flag = NewsReleaseFlag.objects.create(news_release=nr, detection_source='keywords')
+        # A new flag's post_save receiver counts against the real daily
+        # extraction cap in the shared cache; keep it quiet here.
+        with patch('core.tasks_financing.auto_extraction_enabled', return_value=False):
+            flag = NewsReleaseFlag.objects.create(news_release=nr, detection_source='keywords')
         flag = NewsReleaseFlag.objects.get(pk=flag.pk)
         self.assertIn('search_vector', flag.news_release.get_deferred_fields())
 

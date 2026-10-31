@@ -267,6 +267,20 @@ class ScrapedNewsMixin:
 # COMMUNICATIONS & DOCUMENTS
 # ============================================================================
 
+class NonReturningGeneratedField(models.GeneratedField):
+    """A GeneratedField that an INSERT does not RETURN.
+
+    Django's GeneratedField has db_returning = True, so every insert would
+    end with RETURNING "search_vector" and ship the ~13 kB vector back to
+    Python for nothing. deconstruct() reports the stock class so the
+    migrations (0125) are unchanged by this subclass."""
+    db_returning = False
+
+    def deconstruct(self):
+        name, path, args, kwargs = super().deconstruct()
+        return name, 'django.db.models.GeneratedField', args, kwargs
+
+
 class NewsReleaseManager(models.Manager):
     """Leaves search_vector out of every default read.
 
@@ -383,10 +397,12 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     # free and, for a common term, re-parsed every body in a sequential
     # scan (83 s a pass, 2026-10-31); a column is read, not parsed. The
     # expression cannot be altered in place: a change is RemoveField +
-    # AddField, and the AddField rewrites the table under a full lock.
-    # serialize=False keeps it out of dumpdata and the repair commands'
-    # JSON backups. Tests: core/tests_news_search_vector.py.
-    search_vector = models.GeneratedField(
+    # AddField, and the AddField rewrites the table under a full lock;
+    # deploy the code BEFORE such a migration (old code names the column
+    # in its INSERTs, which a generated column rejects). serialize=False
+    # keeps it out of dumpdata and the repair commands' JSON backups.
+    # Tests: core/tests_news_search_vector.py.
+    search_vector = NonReturningGeneratedField(
         expression=SearchVector('full_text', config='english'),
         output_field=SearchVectorField(),
         db_persist=True,

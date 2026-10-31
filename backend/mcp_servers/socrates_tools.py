@@ -563,7 +563,7 @@ class SocratesToolsServer(BaseMCPServer):
             # the old expression index, re-parsed every body (83 s a pass,
             # 2026-10-31). Resolved to ids first it scans only the two short
             # columns (~0.1 s) and the OR is a BitmapOr over two indexes.
-            # search_vector is the stored tsvector (migration 0121), so even
+            # search_vector is a generated tsvector column (migration 0125), so even
             # a sequential scan for a common term reads vectors, not text.
             # Past MAX_ID_LIST matches the list is not worth shipping (and
             # Postgres binds at most 65,535 parameters): the regex goes back

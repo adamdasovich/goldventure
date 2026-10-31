@@ -199,7 +199,7 @@ class PeopleToolsServer(BaseMCPServer):
         from django.contrib.postgres.search import SearchQuery
         from mcp_servers.socrates_tools import MAX_ID_LIST
 
-        # The stored tsvector (search_vector, migration 0121) narrows the
+        # The generated tsvector column (search_vector, migration 0125) narrows the
         # candidates first, as _news_search does; the whole-word regex then
         # decides, so "Dan" still does not find "Daniel". Without the
         # pre-filter the regex scanned every release body (audit 2026-10-24).

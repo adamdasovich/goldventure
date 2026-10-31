@@ -8,12 +8,13 @@ people_search_person) finds only title hits for rows this backfill has
 not reached yet, with no error. Run migrate to completion before the
 gunicorn reload; a worker recycled by --max-requests inside the window
 (about four minutes on 19k rows, 2026-10-31) serves thin results until it
-ends. drop_invalid_index before the build makes a re-run work after a
-migrate that died mid-build and left the index INVALID (otherwise
-'relation already exists'); a valid index from an earlier run is kept.
+ends. create_index_if_missing makes a re-run work after a migrate that
+died mid-build (an INVALID index is dropped and rebuilt) or after the
+build (a valid index is kept; Django's own CREATE INDEX CONCURRENTLY has
+no IF NOT EXISTS and would fail with 'relation already exists').
 """
 from django.contrib.postgres.indexes import GinIndex
-from django.contrib.postgres.operations import AddIndexConcurrently, RemoveIndexConcurrently
+from django.contrib.postgres.operations import RemoveIndexConcurrently
 from django.contrib.postgres.search import SearchVector
 from django.db import migrations, transaction
 
@@ -38,7 +39,7 @@ def backfill(apps, schema_editor):
                 )
 
 
-def drop_invalid_index(apps, schema_editor):
+def create_index_if_missing(apps, schema_editor):
     if schema_editor.connection.vendor != 'postgresql':
         return
     with schema_editor.connection.cursor() as cur:
@@ -46,8 +47,19 @@ def drop_invalid_index(apps, schema_editor):
             "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('news_releases_search_gin')"
         )
         row = cur.fetchone()
-        if row is not None and not row[0]:
+        if row is not None and row[0]:
+            return
+        if row is not None:
             cur.execute('DROP INDEX CONCURRENTLY IF EXISTS news_releases_search_gin')
+        cur.execute('CREATE INDEX CONCURRENTLY news_releases_search_gin '
+                    'ON news_releases USING gin (search_vector)')
+
+
+def drop_index(apps, schema_editor):
+    if schema_editor.connection.vendor != 'postgresql':
+        return
+    with schema_editor.connection.cursor() as cur:
+        cur.execute('DROP INDEX CONCURRENTLY IF EXISTS news_releases_search_gin')
 
 
 class Migration(migrations.Migration):
@@ -59,10 +71,16 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunPython(backfill, migrations.RunPython.noop),
-        migrations.RunPython(drop_invalid_index, migrations.RunPython.noop),
-        AddIndexConcurrently(
-            model_name='newsrelease',
-            index=GinIndex(fields=['search_vector'], name='news_releases_search_gin'),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddIndex(
+                    model_name='newsrelease',
+                    index=GinIndex(fields=['search_vector'], name='news_releases_search_gin'),
+                ),
+            ],
+            database_operations=[
+                migrations.RunPython(create_index_if_missing, drop_index),
+            ],
         ),
         RemoveIndexConcurrently(
             model_name='newsrelease',

@@ -493,7 +493,8 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
         notes = (request.data.get('notes') or '')[:500]
 
         linked, skipped, unmatched = 0, 0, []
-        flags = NewsReleaseFlag.objects.filter(id__in=ids).select_related('news_release__company')
+        flags = (NewsReleaseFlag.objects.filter(id__in=ids)
+                 .select_related('news_release__company').defer('news_release__search_vector'))
         for flag in flags:
             if flag.status != 'pending':
                 skipped += 1

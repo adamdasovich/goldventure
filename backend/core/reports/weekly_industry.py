@@ -339,6 +339,7 @@ def get_financings_in_window(week_ending: date) -> dict[str, Any]:
         Financing.objects
         .filter(announced_date__gt=start, announced_date__lte=end, is_deleted=False)
         .select_related('company', 'source_news_flag__news_release')
+        .defer('source_news_flag__news_release__search_vector')
         .order_by('-amount_raised_usd')
     )
 
@@ -975,6 +976,7 @@ def get_reports_due(week_ending: date) -> list[dict[str, Any]]:
                                    'awaiting_approval', 'approved'])
                 | Q(status='reviewed_processed'))
         .select_related('news_release', 'news_release__company')
+        .defer('news_release__search_vector')
         .order_by('expected_filing_by')
     )
     for flag in qs:

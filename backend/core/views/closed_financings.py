@@ -136,6 +136,7 @@ def closed_financings_list(request):
     queryset = (
         Financing.objects.filter(is_closed=True, is_deleted=False)
         .select_related('company', 'closed_by', 'source_news_flag__news_release')
+        .defer('source_news_flag__news_release__search_vector')
         .prefetch_related('structures', 'amendments__source_news_flag__news_release', 'amendments__created_by')
     )
 
