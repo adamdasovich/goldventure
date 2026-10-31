@@ -37,6 +37,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
+from django.db import connection, transaction
 from django.db.models import Count, Q
 
 from .base import BaseMCPServer
@@ -558,16 +559,25 @@ class SocratesToolsServer(BaseMCPServer):
             for t in terms:
                 word &= Q(title__iregex=r'\m' + re.escape(t) + r'\M') | Q(summary__iregex=r'\m' + re.escape(t) + r'\M')
             # The title/summary regex cannot use an index. ORed straight into
-            # the full-text filter it stopped Postgres from using the GIN
-            # index, so every row's body was re-vectorised: 83 s a pass, run
-            # twice (count + rows), measured 2026-10-31 with no company scope.
+            # the full-text filter it kept Postgres off the GIN index, so
+            # every stored body was re-vectorised: 83 s a pass, run twice
+            # (count + rows), measured 2026-10-31 with no company scope.
             # Resolved to ids first it scans only the two short columns
             # (~0.1 s) and the OR becomes a BitmapOr over two indexes.
             word_ids = list(qs.filter(word).values_list('id', flat=True))
             qs = qs.annotate(_fts=SearchVector('full_text', config='english')).filter(
                 Q(_fts=tsq) | Q(id__in=word_ids))
-        total = qs.count()
-        rows = list(qs.order_by('-release_date', '-id')[:limit])
+        # Postgres costs to_tsvector() as if it were free, so for a common
+        # term ("gold" matches half the table) it still plans a sequential
+        # scan and re-parses every body: 48 s for the rows, 86 s for the
+        # count (2026-10-31). With sequential scans off it takes the GIN
+        # index for the same query in 0.2 s. SET LOCAL lasts only to the end
+        # of this transaction; the on-demand fetch below runs outside it.
+        with transaction.atomic():
+            with connection.cursor() as cur:
+                cur.execute('SET LOCAL enable_seqscan = off')
+            total = qs.count()
+            rows = list(qs.order_by('-release_date', '-id')[:limit])
 
         fetched = []
         if fetch_missing and rows:
