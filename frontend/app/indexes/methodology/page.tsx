@@ -58,6 +58,7 @@ const FALLBACK: IndexMethodology = {
     index_move_max: 0.08,
     freeze_ratio: 5,
     stale_remove_days: 10,
+    fresh_window_days: 5,
   },
   reviews: {
     months: [3, 6, 9, 12],
@@ -390,12 +391,17 @@ export default async function IndexMethodologyPage() {
           Every TSX trading day, as soon as the platform&apos;s 4:30 PM ET price
           fetch finishes. Exchange holidays are skipped. A day is published only
           when: members carrying at least {pct(checks.coverage_min)} of the
-          weight have a close dated that day; no member&apos;s close is{" "}
-          {checks.freeze_ratio}× or more away from its previous close (the
-          freeze described below); the index itself moved less than{" "}
-          {pct(checks.index_move_max)}; and the return reconciles to the
-          weighted member returns. A day that fails is marked on the chart as
-          carried or held rather than guessed, and the next day resumes from it.
+          weight have a close dated that day (an equal-weighted basket of fewer
+          than {equalBelow} members counts a close from the last{" "}
+          {checks.fresh_window_days ?? FALLBACK.checks.fresh_window_days}{" "}
+          trading days, because one thin name that did not trade would otherwise
+          fail it, and only on a day the master index itself published); no
+          member&apos;s close is {checks.freeze_ratio}× or more away from its
+          previous close (the freeze described below); the index itself moved
+          less than {pct(checks.index_move_max)}; and the return reconciles to
+          the weighted member returns. A day that fails is marked on the chart
+          as carried or held rather than guessed, and the next day resumes from
+          it.
         </p>
         <p className={P}>
           A member that is halted stays in at its last close. A member whose

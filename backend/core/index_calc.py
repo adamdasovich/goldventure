@@ -97,6 +97,15 @@ LIQUIDITY_MIN = Decimal('10000')
 LIQUIDITY_MIN_INCUMBENT = Decimal('5000')
 STALE_REMOVE_DAYS = 10
 COVERAGE_MIN = Decimal('0.90')
+# An equal-weighted basket (under `equal_weight_below` members, 7-20% of the
+# weight each) fails the coverage gate on any day one thin member does not
+# trade, now that the feed writes no row for a no-trade day (C29). For such
+# a basket a member counts as fresh with a close inside the last
+# FRESH_WINDOW_DAYS trading days (today and the four before it), and only on
+# a day the master itself published: the master's own gate is the
+# feed-alive check, so a feed outage still carries every index. Owner's
+# choice of 2026-10-31 (N days rather than a persisted quoted-through date).
+FRESH_WINDOW_DAYS = 5
 # A close this far from the previous close in use is a different instrument
 # or an unrestated consolidation, not a trade. One number with the feed's
 # plausibility band (stock_price_scraper.MAX_PRICE_RATIO), kept in the
@@ -938,6 +947,22 @@ def restate_closed_spells(index: IndexDefinition, day: date) -> List[dict]:
     return changed
 
 
+def fresh_window_from(index: IndexDefinition, rows, day: date) -> Optional[date]:
+    """The first day of the freshness window for `day`, or None when the
+    strict rule (a close dated that day) applies: the master, a cap-weighted
+    basket, and any basket on a day the master did not publish."""
+    if index.is_master or not rows or rows[0].weighting != 'equal':
+        return None
+    if not IndexValue.objects.filter(index__commodity='', date=day, status='published').exists():
+        return None
+    start = day
+    for _ in range(FRESH_WINDOW_DAYS - 1):
+        start -= timedelta(days=1)
+        while not is_trading_day(start):
+            start -= timedelta(days=1)
+    return start
+
+
 def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Optional[IndexValue]:
     """The level for `day`. Returns None when the day is not a trading day,
     the index has no base yet, or its basket is empty. A published day is
@@ -1005,6 +1030,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
         carried = 0
         held = []
         priced = []
+        window_from = fresh_window_from(index, rows, day)
         for r in rows:
             p, pd, _ = closes.get(r.company_id, (None, None, ''))
             if p is None:
@@ -1050,7 +1076,7 @@ def calculate_day(index: IndexDefinition, day: date, force: bool = False) -> Opt
             shares = _shares_on(r, corrections) or Decimal(r.shares)
             v = price * shares * Decimal(r.cap_factor)
             mv += v
-            if pd == day:
+            if pd == day or (window_from is not None and pd is not None and pd >= window_from):
                 fresh_mv += v
             if pp:
                 pv = pp * shares * Decimal(r.cap_factor)

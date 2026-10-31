@@ -609,7 +609,10 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   restated count. An accept is dated to the day whose divisor it adjusted and a
   forced recompute of that day replays it. An accepted share count is
   snapshotted at the pending review's reference date and is the baseline
-  there. Moves inside 5x flow. A share-count sanity flag excludes the
+  there. Moves inside 5x flow. Since C29 (2026-10-31) a no-trade day has no
+  price row, so an equal-weighted basket counts a close inside the last
+  `FRESH_WINDOW_DAYS` (5) trading days as fresh for the coverage gate, and
+  only on a day the master published. A share-count sanity flag excludes the
   name until the admin page accepts the count (a dated snapshot).
 - Every reader uses `trading_calendar.today_et()` (Toronto), never
   `date.today()`: the droplet is UTC and a day ahead from 8 PM ET. Public

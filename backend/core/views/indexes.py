@@ -429,6 +429,7 @@ def methodology_rules(today=None) -> dict:
         'checks': {
             'coverage_min': float(ic.COVERAGE_MIN), 'index_move_max': float(ic.INDEX_MOVE_MAX),
             'freeze_ratio': float(ic.FREEZE_RATIO), 'stale_remove_days': ic.STALE_REMOVE_DAYS,
+            'fresh_window_days': ic.FRESH_WINDOW_DAYS,
         },
         'reviews': {
             'months': [3, 6, 9, 12], 'reference_friday': 2, 'effective_friday': 3,

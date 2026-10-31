@@ -1097,6 +1097,32 @@ class DailyChainTests(TestCase):
         self.assertEqual(top['company'].name, 'A Corp')
         self.assertAlmostEqual(float(top['weight']), 50 / 171, places=6)
 
+    def test_equal_weighted_basket_fresh_window_and_feed_outage(self):
+        """A silent member keeps an equal-weighted basket published for
+        FRESH_WINDOW_DAYS trading days and carries it after; a day the
+        master itself could not publish (no closes: the feed was down)
+        falls back to the strict rule and carries the basket too."""
+        ic.set_base(BASE)
+        flat = [('A', '1.00'), ('B', '0.50'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]
+        day = BASE
+        statuses = []
+        for _ in range(ic.FRESH_WINDOW_DAYS):
+            day = ic.next_trading_day(day)
+            for t, p in flat:
+                self.close(t, day, p)
+            values = ic.run_day(day)
+            statuses.append((values['jmi'].status, values['jmi-gold'].status))
+        # C's last close is the base day: inside the window on the first
+        # four days after it, outside on the fifth.
+        self.assertEqual(statuses[:-1], [('published', 'published')] * (ic.FRESH_WINDOW_DAYS - 1))
+        self.assertEqual(statuses[-1], ('published', 'carried'))
+        # The feed is down the next day: nobody has a close, the master is
+        # carried, and the window does not rescue the basket.
+        day = ic.next_trading_day(day)
+        values = ic.run_day(day)
+        self.assertEqual((values['jmi'].status, values['jmi-gold'].status), ('carried', 'carried'))
+        self.assertEqual(ic.verify(values['jmi-gold'].index), [])
+
     def test_a_thin_member_with_no_trade_is_carried_at_its_last_close(self):
         """Since the feed stamps trade days (2026-10-31, review 3 C29) a
         name that did not trade has no row that day. It is priced at its
@@ -1115,10 +1141,12 @@ class DailyChainTests(TestCase):
         self.assertAlmostEqual(float(v.fresh_weight), 170 / 176, places=3)
         self.assertAlmostEqual(float(v.level), 1000 * 176 / 171, places=3)
         # The equal-weighted gold sub-index (5 members, 20% each) has 80%
-        # of its weight fresh and is carried: the exposure the owner is to
-        # decide on (docs/INDEX_REVIEW_3.md, C29). Its level is right.
+        # of its weight dated today, but C's close is inside the
+        # FRESH_WINDOW_DAYS window and the master published, so it
+        # publishes too (owner's choice 2026-10-31, docs/INDEX_REVIEW_3.md C29).
         gold = values['jmi-gold']
-        self.assertEqual(gold.status, 'carried')
+        self.assertEqual(gold.status, 'published')
+        self.assertEqual(float(gold.fresh_weight), 1.0)
         self.assertAlmostEqual(float(gold.level), 1000 * (1 + 0.1 / 5), places=3)
         # C trades the next day at the same print: nothing moves.
         d3 = ic.next_trading_day(d2)

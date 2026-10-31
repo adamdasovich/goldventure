@@ -293,7 +293,11 @@ export interface AdminReview {
       held: { name: string; reason?: string }[];
     } | null
   >;
-  definitions: { code: string; live_from: string | null; is_published: boolean }[];
+  definitions: {
+    code: string;
+    live_from: string | null;
+    is_published: boolean;
+  }[];
 }
 
 export const indexesAdminAPI = {
@@ -306,7 +310,11 @@ export const indexesAdminAPI = {
       "/admin/indexes/review/",
       {
         method: "POST",
-        body: JSON.stringify({ action: "override", company_id, index_commodity }),
+        body: JSON.stringify({
+          action: "override",
+          company_id,
+          index_commodity,
+        }),
       },
     ),
   acceptPrice: (company_id: number) =>
@@ -364,6 +372,7 @@ export interface IndexMethodology {
     index_move_max: number;
     freeze_ratio: number;
     stale_remove_days: number;
+    fresh_window_days: number;
   };
   reviews: {
     months: number[];

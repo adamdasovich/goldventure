@@ -124,7 +124,7 @@ Replace with one explicit state:
     name would no longer get a row every day), so the coverage test and the stale
     alarm would need re-tuning. Worth a separate, owner-approved change.
 
-    **Built 2026-10-31.** `parse_last_trade` reads the `Last Tr` cell (a time of
+    **Built 2026-10-31. Owner's decision the same evening on the coverage gate for equal-weighted baskets: N days (`FRESH_WINDOW_DAYS = 5`, a close inside the last five trading days counts as fresh, only on a day the master published), not a persisted quoted-through date.** `parse_last_trade` reads the `Last Tr` cell (a time of
     day = the fetch day; `Sep 28` / `May 07` = the most recent such date on or
     before today; ISO and month-day-year accepted too; anything else = None and
     the fetch day is stamped, logged) into `quote['trade_date']`. `save_price`
