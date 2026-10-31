@@ -2,6 +2,15 @@
 drop the expression index it replaces. Non-atomic: each chunk is its own
 short transaction (row locks only), and CREATE INDEX CONCURRENTLY cannot
 run inside one. Rows the triggers from 0121 already filled are skipped.
+
+Deploy order matters: code that filters on search_vector (news_search,
+people_search_person) finds only title hits for rows this backfill has
+not reached yet, with no error. Run migrate to completion before the
+gunicorn reload; a worker recycled by --max-requests inside the window
+(about four minutes on 19k rows, 2026-10-31) serves thin results until it
+ends. The DROP INDEX before the build makes a re-run work after a migrate
+that died mid-build and left the index INVALID (otherwise 'relation
+already exists').
 """
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.operations import AddIndexConcurrently, RemoveIndexConcurrently
@@ -38,6 +47,10 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunPython(backfill, migrations.RunPython.noop),
+        migrations.RunSQL(
+            'DROP INDEX CONCURRENTLY IF EXISTS news_releases_search_gin',
+            reverse_sql=migrations.RunSQL.noop,
+        ),
         AddIndexConcurrently(
             model_name='newsrelease',
             index=GinIndex(fields=['search_vector'], name='news_releases_search_gin'),

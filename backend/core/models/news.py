@@ -267,6 +267,22 @@ class ScrapedNewsMixin:
 # COMMUNICATIONS & DOCUMENTS
 # ============================================================================
 
+class NewsReleaseManager(models.Manager):
+    """Leaves search_vector out of every default read.
+
+    The stored tsvector is about three quarters the size of the body
+    (151 MB against 208 MB across the table, 2026-10-31) and no Python
+    reads it: the two keyword searches filter on it in SQL. Deferring it
+    here keeps it out of list endpoints, the scrape loop and the admin,
+    and makes save() of a loaded instance write only the loaded columns,
+    so the vector is never overwritten from Python. .only() still wins
+    where a caller names its columns; values()/filter() are unaffected.
+    Related managers (company.news_releases) are built from this class."""
+
+    def get_queryset(self):
+        return super().get_queryset().defer('search_vector')
+
+
 class NewsRelease(ScrapedNewsMixin, models.Model):
     """Press releases and news"""
     RELEASE_TYPES = [
@@ -357,16 +373,21 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    # to_tsvector('english', full_text), written by database triggers
-    # (migration 0121) on insert and whenever full_text changes, so it is
-    # right however the body is stored (save(), update(), bulk_create()).
-    # Stored rather than an expression index because Postgres costs
-    # to_tsvector() as free and, for a common term, re-parsed every body in
-    # a sequential scan (83 s a pass, 2026-10-31). Never set it from Python.
+    # to_tsvector('english', full_text), written by database triggers on
+    # insert (0121) and on any update that changes full_text or would
+    # leave the vector NULL (0124), so it is right however the body is
+    # stored (save(), update(), bulk_create()). Stored rather than an
+    # expression index because Postgres costs to_tsvector() as free and,
+    # for a common term, re-parsed every body in a sequential scan (83 s a
+    # pass, 2026-10-31). Never set it from Python; the default manager
+    # defers it, and serialize=False keeps it out of dumpdata and the
+    # repair commands' JSON backups. Tests: core/tests_news_search_vector.py.
     search_vector = SearchVectorField(
-        null=True, editable=False,
-        help_text="to_tsvector('english', full_text), kept by database triggers (migration 0121)",
+        null=True, editable=False, serialize=False,
+        help_text="to_tsvector('english', full_text), kept by database triggers (migrations 0121/0124)",
     )
+
+    objects = NewsReleaseManager()
 
     # Full-text index on the body, for keyword search by name or rare term.
     FTS_INDEX_NAME = 'news_releases_search_gin'
