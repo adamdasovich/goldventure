@@ -202,12 +202,17 @@ class PeopleToolsServer(BaseMCPServer):
         # candidates first, as _news_search does; the whole-word regex then
         # decides, so "Dan" still does not find "Daniel". Without the
         # pre-filter the regex scanned every release body (audit 2026-10-24).
+        # The title regex is resolved to ids on its own first: ORed straight
+        # into the tsvector match it kept Postgres off the GIN index and the
+        # query was a 457 ms sequential scan (2026-10-31); as two id sets it
+        # is a BitmapOr over the index and a scan of the short title column.
         tsq = None
         for tok in tokens:
             part = SearchQuery(tok, config="english")
             tsq = part if tsq is None else (tsq & part)
+        title_ids = list(NewsRelease.objects.filter(name_q("title", tokens)).values_list("id", flat=True))
         qs = (NewsRelease.objects
-              .filter(Q(search_vector=tsq) | name_q("title", tokens))
+              .filter(Q(search_vector=tsq) | Q(id__in=title_ids))
               .filter(name_q("title", tokens) | name_q("full_text", tokens))
               .select_related("company", "financing_flag", "financing_flag__created_financing"))
         total = qs.count()
