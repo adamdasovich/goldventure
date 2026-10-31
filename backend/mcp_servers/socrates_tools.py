@@ -557,7 +557,15 @@ class SocratesToolsServer(BaseMCPServer):
             word = Q()
             for t in terms:
                 word &= Q(title__iregex=r'\m' + re.escape(t) + r'\M') | Q(summary__iregex=r'\m' + re.escape(t) + r'\M')
-            qs = qs.annotate(_fts=SearchVector('full_text', config='english')).filter(Q(_fts=tsq) | word)
+            # The title/summary regex cannot use an index. ORed straight into
+            # the full-text filter it stopped Postgres from using the GIN
+            # index, so every row's body was re-vectorised: 83 s a pass, run
+            # twice (count + rows), measured 2026-10-31 with no company scope.
+            # Resolved to ids first it scans only the two short columns
+            # (~0.1 s) and the OR becomes a BitmapOr over two indexes.
+            word_ids = list(qs.filter(word).values_list('id', flat=True))
+            qs = qs.annotate(_fts=SearchVector('full_text', config='english')).filter(
+                Q(_fts=tsq) | Q(id__in=word_ids))
         total = qs.count()
         rows = list(qs.order_by('-release_date', '-id')[:limit])
 
