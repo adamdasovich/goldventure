@@ -159,6 +159,15 @@ class MobileRowTests(SimpleTestCase):
         self.assertEqual(d['change_amount'], Decimal('-33.10'))
         self.assertEqual(d['change_percent'], Decimal('-0.75'))
 
+    def test_mobile_row_with_percent_only_keeps_the_percent(self):
+        # The dollar group is optional in MOBILE_ROW_RE; a printed percent
+        # is the page's reading and is stored, not zeroed as a misread.
+        html = '<div class="BidAskGridMobile_gridder__x"><span>Gold</span><span>4364.50</span><span class="changeUp">(0.76%)</span></div>'
+        d = _extract(html)
+        self.assertEqual(d['bid_price'], Decimal('4364.50'))
+        self.assertEqual(d['change_amount'], Decimal('0'))
+        self.assertEqual(d['change_percent'], Decimal('0.76'))
+
     def test_mobile_row_without_change_keeps_bid(self):
         html = '<div class="BidAskGridMobile_rowGrid__x"><span>Gold</span><span>3,874.40</span></div>'
         d = _extract(html)
@@ -167,21 +176,20 @@ class MobileRowTests(SimpleTestCase):
 
 
 class FallbackTests(SimpleTestCase):
-    def test_partial_scrape_survives_an_empty_alternative(self):
+    def test_partial_scrape_is_kept_and_logged(self):
         three = [{'metal': 'XAU'}, {'metal': 'XPT'}, {'metal': 'XPD'}]
         scraper = KitcoScraper()
         with patch.object(scraper, 'scrape_all_prices', return_value=three), \
-                patch.object(scraper, '_scrape_alternative', return_value=[]), \
+                patch.object(scraper.session, 'get') as get, \
                 self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):
             self.assertEqual(scraper.scrape_with_fallback(), three)
+        get.assert_not_called()
 
-    def test_alternative_replaces_a_worse_main_scrape(self):
-        four = [{'metal': m} for m in ('XAU', 'XAG', 'XPT', 'XPD')]
+    def test_failed_scrape_is_an_empty_list(self):
         scraper = KitcoScraper()
         with patch.object(scraper, 'scrape_all_prices', return_value=None), \
-                patch.object(scraper, '_scrape_alternative', return_value=four), \
                 self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):
-            self.assertEqual(scraper.scrape_with_fallback(), four)
+            self.assertEqual(scraper.scrape_with_fallback(), [])
 
 
 class HelperTests(SimpleTestCase):
@@ -206,12 +214,6 @@ class HelperTests(SimpleTestCase):
             self.assertEqual(
                 kitco_scraper._sane_change(Decimal(amount), Decimal(percent), Decimal(bid), 'x'),
                 (Decimal(amount), Decimal(percent)))
-
-    def test_sane_change_rejects_a_percent_with_no_dollar_change(self):
-        with self.assertLogs('mcp_servers.kitco_scraper', level='WARNING'):
-            self.assertEqual(
-                kitco_scraper._sane_change(Decimal('0'), Decimal('-3.04'), Decimal('49.00'), 'x'),
-                (Decimal('0'), Decimal('0')))
 
     def test_sane_change_keeps_a_tiny_move_that_rounds_to_zero_percent(self):
         self.assertEqual(

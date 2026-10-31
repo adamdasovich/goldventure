@@ -568,7 +568,10 @@ class SocratesToolsServer(BaseMCPServer):
             # Past MAX_ID_LIST matches the list is not worth shipping (and
             # Postgres binds at most 65,535 parameters): the regex goes back
             # into the OR and the scan reads stored vectors, not bodies.
-            word_ids = list(qs.filter(word).values_list('id', flat=True)[:MAX_ID_LIST + 1])
+            # order_by() clears Meta.ordering, so the LIMIT can stop the
+            # regex scan at MAX_ID_LIST + 1 instead of scanning and sorting
+            # every match first.
+            word_ids = list(qs.order_by().filter(word).values_list('id', flat=True)[:MAX_ID_LIST + 1])
             word_q = Q(id__in=word_ids) if len(word_ids) <= MAX_ID_LIST else word
             qs = qs.filter(Q(search_vector=tsq) | word_q)
         total = qs.count()

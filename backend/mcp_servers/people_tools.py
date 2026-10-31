@@ -50,9 +50,6 @@ def name_tokens(name: str) -> List[str]:
     return tokens
 
 
-MAX_ID_LIST = 10000  # ids shipped in an IN list before the regex goes back into the OR
-
-
 def name_q(field: str, tokens: List[str]) -> Q:
     """Every token as a whole word in ``field``, in any order.
 
@@ -200,6 +197,7 @@ class PeopleToolsServer(BaseMCPServer):
         the financing the release belongs to where one is on file."""
         from core.models import NewsRelease
         from django.contrib.postgres.search import SearchQuery
+        from mcp_servers.socrates_tools import MAX_ID_LIST
 
         # The stored tsvector (search_vector, migration 0121) narrows the
         # candidates first, as _news_search does; the whole-word regex then
@@ -216,12 +214,14 @@ class PeopleToolsServer(BaseMCPServer):
         # Past MAX_ID_LIST title matches (Postgres binds at most 65,535
         # parameters) the regex goes back into the OR; the stored vector
         # keeps that scan a read of vectors, not bodies.
-        title_ids = list(NewsRelease.objects.filter(name_q("title", tokens))
+        # order_by() clears Meta.ordering so the LIMIT can stop the scan.
+        title_ids = list(NewsRelease.objects.order_by().filter(name_q("title", tokens))
                          .values_list("id", flat=True)[:MAX_ID_LIST + 1])
         title_q = Q(id__in=title_ids) if len(title_ids) <= MAX_ID_LIST else name_q("title", tokens)
+        # (vector OR title) AND (title OR body) == title OR (vector AND body),
+        # which sends the id list once instead of twice.
         qs = (NewsRelease.objects
-              .filter(Q(search_vector=tsq) | title_q)
-              .filter(title_q | name_q("full_text", tokens))
+              .filter(title_q | (Q(search_vector=tsq) & name_q("full_text", tokens)))
               .select_related("company", "financing_flag", "financing_flag__created_financing"))
         total = qs.count()
         out = []

@@ -75,11 +75,6 @@ def _sane_change(amount: Decimal, percent: Decimal, bid: Optional[Decimal], labe
     if abs(percent) > MAX_DAY_PERCENT or (bid and abs(amount) >= bid):
         logger.warning(f"{label}: implausible change {amount} ({percent}%) at bid {bid}; storing 0")
         return Decimal('0'), Decimal('0')
-    if amount == 0 and percent != 0:
-        # A change of 0.000 cannot move the price by a hundredth of a
-        # percent; the percent cell was read from something else.
-        logger.warning(f"{label}: percent {percent}% with no dollar change at bid {bid}; storing 0")
-        return Decimal('0'), Decimal('0')
     if amount and bid:
         previous = bid - amount
         if previous > 0:
@@ -308,50 +303,16 @@ class KitcoScraper:
 
     def scrape_with_fallback(self) -> List[Dict]:
         """
-        Scrape prices with fallback to alternative method if main scraping fails
+        Scrape prices; a partial result is kept and logged.
+
+        One metal's row changing shape must not take the other three with
+        it. There is no second source: the "alternative" this used to call
+        fetched the same page again (another 30 s) and always returned [].
         """
         prices = self.scrape_all_prices() or []
-
         if len(prices) < 4:
-            # One metal's row changing shape must not take the other three
-            # with it: the alternative replaces the list only when it did
-            # better (today it returns nothing at all).
-            logger.warning(f"Main scrape incomplete ({len(prices)}/4), trying alternative method")
-            alternative = self._scrape_alternative() or []
-            if len(alternative) > len(prices):
-                prices = alternative
-
+            logger.warning(f"Kitco scrape incomplete: {len(prices)}/4 metals parsed")
         return prices
-
-    def _scrape_alternative(self) -> List[Dict]:
-        """
-        Alternative scraping method using Kitco's widget/API endpoints
-        """
-        # Try Kitco's JSON feed if available
-        try:
-            # Kitco sometimes has JSON data embedded in the page
-            response = self.session.get(self.BASE_URL, timeout=30)
-            text = response.text
-
-            # Look for JSON data in script tags
-            import json
-            script_pattern = r'<script[^>]*>([^<]*"price"[^<]*)</script>'
-            matches = re.findall(script_pattern, text, re.I)
-
-            for match in matches:
-                try:
-                    # Try to find JSON object
-                    json_match = re.search(r'\{[^{}]*"price"[^{}]*\}', match)
-                    if json_match:
-                        data = json.loads(json_match.group())
-                        # Process JSON data...
-                except json.JSONDecodeError:
-                    continue
-
-        except Exception as e:
-            logger.error(f"Alternative scrape failed: {e}")
-
-        return []
 
     def save_to_database(self, prices: List[Dict]) -> int:
         """
