@@ -652,7 +652,9 @@ in `claude_integration/client_optimized.py` streams it.
   `manage.py fetch_release_bodies` (dry run by default), `/admin/news-bodies`
   (coverage by age, outcomes, retry with browser, run the sweep),
   `NEWS_BODY_FETCH_AUTO=0` switches the per-release enqueue off.
-- **Full-text indexes:** GIN on `news_chunks.text`, `news_releases.full_text`
+- **Full-text indexes:** GIN on `news_chunks.text`, `news_releases.search_vector`
+  (a stored tsvector of `full_text` kept by triggers, 0121/0122; the
+  expression index re-parsed every body on a sequential scan, 83 s)
   and `document_chunks.text` (migrations 0111/0112); the BM25 arm of the
   retrievers filters candidates through them (`_has_fts_index`).
 - **Quality:** every turn stores `duration_ms`, `rounds`, tokens, `tool_log`

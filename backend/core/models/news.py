@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from django.db import models
 from django.contrib.postgres.indexes import GinIndex
-from django.contrib.postgres.search import SearchVector
+from django.contrib.postgres.search import SearchVector, SearchVectorField
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
 from decimal import Decimal
@@ -357,15 +357,26 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # to_tsvector('english', full_text), written by database triggers
+    # (migration 0121) on insert and whenever full_text changes, so it is
+    # right however the body is stored (save(), update(), bulk_create()).
+    # Stored rather than an expression index because Postgres costs
+    # to_tsvector() as free and, for a common term, re-parsed every body in
+    # a sequential scan (83 s a pass, 2026-10-31). Never set it from Python.
+    search_vector = SearchVectorField(
+        null=True, editable=False,
+        help_text="to_tsvector('english', full_text), kept by database triggers (migration 0121)",
+    )
+
     # Full-text index on the body, for keyword search by name or rare term.
-    FTS_INDEX_NAME = 'news_releases_fulltext_gin'
+    FTS_INDEX_NAME = 'news_releases_search_gin'
 
     class Meta:
         db_table = 'news_releases'
         ordering = ['-release_date']
         indexes = [
             models.Index(fields=['company', '-release_date']),
-            GinIndex(SearchVector('full_text', config='english'), name='news_releases_fulltext_gin'),
+            GinIndex(fields=['search_vector'], name='news_releases_search_gin'),
         ]
 
 

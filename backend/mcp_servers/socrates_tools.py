@@ -37,7 +37,6 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from django.db import connection, transaction
 from django.db.models import Count, Q
 
 from .base import BaseMCPServer
@@ -520,7 +519,7 @@ class SocratesToolsServer(BaseMCPServer):
                      start_date: str = None, end_date: str = None, release_type: str = None,
                      limit: int = 10, fetch_missing: bool = True) -> Dict[str, Any]:
         from core.models import NewsRelease
-        from django.contrib.postgres.search import SearchQuery, SearchVector
+        from django.contrib.postgres.search import SearchQuery
 
         c, err = self._resolve_or_error(company)
         if err:
@@ -559,25 +558,16 @@ class SocratesToolsServer(BaseMCPServer):
             for t in terms:
                 word &= Q(title__iregex=r'\m' + re.escape(t) + r'\M') | Q(summary__iregex=r'\m' + re.escape(t) + r'\M')
             # The title/summary regex cannot use an index. ORed straight into
-            # the full-text filter it kept Postgres off the GIN index, so
-            # every stored body was re-vectorised: 83 s a pass, run twice
-            # (count + rows), measured 2026-10-31 with no company scope.
-            # Resolved to ids first it scans only the two short columns
-            # (~0.1 s) and the OR becomes a BitmapOr over two indexes.
+            # the full-text match it kept Postgres off the GIN index and, on
+            # the old expression index, re-parsed every body (83 s a pass,
+            # 2026-10-31). Resolved to ids first it scans only the two short
+            # columns (~0.1 s) and the OR is a BitmapOr over two indexes.
+            # search_vector is the stored tsvector (migration 0121), so even
+            # a sequential scan for a common term reads vectors, not text.
             word_ids = list(qs.filter(word).values_list('id', flat=True))
-            qs = qs.annotate(_fts=SearchVector('full_text', config='english')).filter(
-                Q(_fts=tsq) | Q(id__in=word_ids))
-        # Postgres costs to_tsvector() as if it were free, so for a common
-        # term ("gold" matches half the table) it still plans a sequential
-        # scan and re-parses every body: 48 s for the rows, 86 s for the
-        # count (2026-10-31). With sequential scans off it takes the GIN
-        # index for the same query in 0.2 s. SET LOCAL lasts only to the end
-        # of this transaction; the on-demand fetch below runs outside it.
-        with transaction.atomic():
-            with connection.cursor() as cur:
-                cur.execute('SET LOCAL enable_seqscan = off')
-            total = qs.count()
-            rows = list(qs.order_by('-release_date', '-id')[:limit])
+            qs = qs.filter(Q(search_vector=tsq) | Q(id__in=word_ids))
+        total = qs.count()
+        rows = list(qs.order_by('-release_date', '-id')[:limit])
 
         fetched = []
         if fetch_missing and rows:
