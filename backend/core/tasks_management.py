@@ -648,6 +648,7 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
     failure backoff), whoever ran it. Returns a result dict: outcome, people
     (as cleaned), dropped, pages, usage, save stats.
     """
+    from mcp_servers.egress_proxy import proxy_url_for
     from mcp_servers.management_scraper import content_hash, gather_team_pages, release_keys
 
     from .management_extraction import (
@@ -726,11 +727,13 @@ def refresh_company(company, force: bool = False, dry_run: bool = False, preview
         moved = (state.team_urls_website or '') != (company.website or '')
         known = [] if override or moved else list(state.team_urls or [])
         exclude = release_keys(_release_urls(company), company.website)
+        proxy_url = proxy_url_for(company, 'team pages')
         if crawler is not None:
-            crawl = crawler.gather(company.website, override, known, exclude=exclude, deadline=deadline)
+            crawl = crawler.gather(company.website, override, known, exclude=exclude, deadline=deadline,
+                                   proxy_url=proxy_url)
         else:
             crawl = asyncio.run(gather_team_pages(company.website, override, known,
-                                                  exclude=exclude, deadline=deadline))
+                                                  exclude=exclude, deadline=deadline, proxy_url=proxy_url))
         out['pages'] = [{'url': p.url, 'chars': len(p.text), 'roles': p.role_hits} for p in crawl.pages]
         if crawl.refused:
             logger.info(f"[MGMT] {company.name}: release page(s) dropped from the team pages: "

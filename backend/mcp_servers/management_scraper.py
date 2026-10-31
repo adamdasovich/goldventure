@@ -54,6 +54,7 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 from bs4 import BeautifulSoup, NavigableString
 
+from .egress_proxy import crawl4ai_proxy_config, requests_proxies
 from .financial_hunter import _dominant_link_host, _ir_parent
 from .report_hunter import is_safe_candidate_url
 
@@ -677,16 +678,19 @@ _PLAIN_MAX_BYTES = 3_000_000
 _PLAIN_MAX_REDIRECTS = 5
 
 
-def _fetch_plain(url: str) -> Optional[Tuple[str, str]]:
+def _fetch_plain(url: str, proxy_url: str = '') -> Optional[Tuple[str, str]]:
     """(html, served URL) from a plain HTTP request, or None. The second
     route for a page the browser was served a bot challenge on: some hosts
     challenge headless Chromium and answer an ordinary request (Chesapeake
     Gold, 2026-10-04). Redirects are followed by hand so every hop passes
     the SSRF gate. A body over _PLAIN_MAX_BYTES or past _PLAIN_BUDGET_S is
-    no answer: a page cut short is not the page. Never raises."""
+    no answer: a page cut short is not the page. Never raises.
+    `proxy_url`: the company's egress proxy (egress_proxy.proxy_url_for),
+    '' for the direct route; with one, every hop goes through it."""
     import requests
     from bs4.dammit import UnicodeDammit
 
+    transport = {'proxies': requests_proxies(proxy_url)} if proxy_url else {}
     current, started = url, time.monotonic()
     try:
         for _ in range(_PLAIN_MAX_REDIRECTS + 1):
@@ -694,7 +698,7 @@ def _fetch_plain(url: str) -> Optional[Tuple[str, str]]:
             if left <= 0 or not is_safe_candidate_url(current):
                 return None
             resp = requests.get(current, headers=_PLAIN_HEADERS, timeout=min(_PLAIN_TIMEOUT_S, left),
-                                allow_redirects=False, stream=True)
+                                allow_redirects=False, stream=True, **transport)
             try:
                 location = resp.headers.get('Location')
                 if resp.is_redirect and location:
@@ -749,10 +753,33 @@ def _unusable(soup) -> str:
     return 'not_found' if looks_like_not_found(text) else ''
 
 
+def _run_configs(proxy_url: str = ''):
+    """(crawler_config, patient_config) for one company's page loads. With
+    a proxy URL both carry a crawl4ai ProxyConfig. crawl4ai keeps one
+    Playwright context per distinct run-config proxy_config
+    (BrowserManager._make_config_signature, both 0.7 and 0.9), so on the
+    run's shared browser a proxied company browses in a context of its own
+    and the next company, whose configs carry no proxy_config, is back on
+    the run's direct context: nothing of the proxy outlives the company."""
+    from crawl4ai import CacheMode, CrawlerRunConfig
+
+    transport = {}
+    proxy = crawl4ai_proxy_config(proxy_url)
+    if proxy is not None:
+        transport['proxy_config'] = proxy
+    crawler_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS, **transport)
+    # For a page that came back as a bot challenge: the same load, held open
+    # long enough for the challenge's own script to pass.
+    patient_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS,
+                                      delay_before_return_html=_CHALLENGE_WAIT_S, **transport)
+    return crawler_config, patient_config
+
+
 async def gather_team_pages(website: str, override: str = '',
                             known_urls: Optional[List[str]] = None, crawler=None,
                             exclude: Optional[Set[str]] = None,
-                            deadline: Optional[float] = None) -> TeamPages:
+                            deadline: Optional[float] = None,
+                            proxy_url: str = '') -> TeamPages:
     """
     Fetch a company's team page(s). Returns the pages that read as team pages
     (at most _MAX_TEAM_PAGES), within _MAX_PAGES_PER_COMPANY page loads.
@@ -760,14 +787,16 @@ async def gather_team_pages(website: str, override: str = '',
     across companies); otherwise one is started and closed here.
     `exclude`: page_keys that are never a team page (the company's own news
     releases); not loaded. `deadline`: a time.monotonic() after which no page
-    is loaded, and the result says out_of_time.
+    is loaded, and the result says out_of_time. `proxy_url`: the company's
+    egress proxy (egress_proxy.proxy_url_for) or '' for the direct route;
+    every page load and plain request of this read goes through it.
     """
     result = TeamPages()
     if not website:
         return result
     if not website.startswith(('http://', 'https://')):
         website = 'https://' + website
-    args = (website, override, known_urls or [], exclude or set(), deadline, result)
+    args = (website, override, known_urls or [], exclude or set(), deadline, result, proxy_url)
 
     if crawler is None:
         from crawl4ai import AsyncWebCrawler, BrowserConfig
@@ -777,14 +806,8 @@ async def gather_team_pages(website: str, override: str = '',
 
 
 async def _gather(crawler, website: str, override: str, known_urls: List[str], exclude: Set[str],
-                  deadline: Optional[float], result: TeamPages) -> TeamPages:
-    from crawl4ai import CacheMode, CrawlerRunConfig
-
-    crawler_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS)
-    # For a page that came back as a bot challenge: the same load, held open
-    # long enough for the challenge's own script to pass.
-    patient_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, page_timeout=_PAGE_TIMEOUT_MS,
-                                      delay_before_return_html=_CHALLENGE_WAIT_S)
+                  deadline: Optional[float], result: TeamPages, proxy_url: str = '') -> TeamPages:
+    crawler_config, patient_config = _run_configs(proxy_url)
     waits_left = [_CHALLENGE_WAITS_PER_READ]
     plain_left = [_CHALLENGE_WAITS_PER_READ]
     # Every page asked for or served, by page_key: its _Visit, or None when it
@@ -846,7 +869,7 @@ async def _gather(crawler, website: str, override: str, known_urls: List[str], e
                     return soup, waited[1], 'wait'
         if plain_left[0] > 0 and in_time(_PLAIN_BUDGET_S + _PLAIN_TIMEOUT_S):
             plain_left[0] -= 1
-            plain = await asyncio.to_thread(_fetch_plain, url)
+            plain = await asyncio.to_thread(_fetch_plain, url, proxy_url)
             soup = parse_html(plain[0]) if plain else None
             if soup is not None and not _unusable(soup):
                 # A plain answer counts only with the team in it. A page
@@ -1104,20 +1127,24 @@ class SharedCrawler:
         except Exception:
             return False
 
-    def _run(self, website, override, known_urls, exclude, deadline) -> TeamPages:
+    def _run(self, website, override, known_urls, exclude, deadline, proxy_url='') -> TeamPages:
         return self.loop.run_until_complete(gather_team_pages(
-            website, override, known_urls, crawler=self.crawler, exclude=exclude, deadline=deadline))
+            website, override, known_urls, crawler=self.crawler, exclude=exclude, deadline=deadline,
+            proxy_url=proxy_url))
 
     def gather(self, website: str, override: str = '', known_urls=None, exclude=None,
-               deadline: Optional[float] = None) -> TeamPages:
+               deadline: Optional[float] = None, proxy_url: str = '') -> TeamPages:
+        """`proxy_url`: this company's egress proxy or ''. It goes on the
+        read's run configs, never on the shared browser, so it reaches the
+        company's own Playwright context only (see _run_configs)."""
         if not self.alive():
             self._restart('it had died')
         elif time.monotonic() - self.started > self.RECYCLE_AFTER_S:
             self._restart('due for replacement')
-        result = self._run(website, override, known_urls, exclude, deadline)
+        result = self._run(website, override, known_urls, exclude, deadline, proxy_url)
         if not result.reached_site and not self.alive():
             self._restart('it died during a read')
-            result = self._run(website, override, known_urls, exclude, deadline)
+            result = self._run(website, override, known_urls, exclude, deadline, proxy_url)
         return result
 
     def close(self):

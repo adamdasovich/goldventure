@@ -769,6 +769,16 @@ is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   management news". Onboarding queues `scrape_company_management_task` +60 s
   on the `scrape` queue. One run at a time (`mgmt-run-lock`); a held change is
   confirmed only by a read at least 12 h after the one that saw it.
+- Sites that block datacenter IPs (SiteGround's `sg-captcha` stub, pair
+  Networks dropping the connection): since 2026-10-31 the reads can go
+  through a paid residential proxy. `SCRAPER_EGRESS_PROXY_URL` in the server
+  `.env` (`http://user:pass@host:port`) plus `Company.use_egress_proxy` in the
+  Django admin; `mcp_servers/egress_proxy.py` is the decision point, the
+  proxy rides on the per-read `CrawlerRunConfig` (own Playwright context, so
+  it never leaks to the next company) and on the company news crawl's own
+  browser and aiohttp session. One INFO `[EGRESS]` line per proxied fetch,
+  never the credentials. No proxy is bought yet; until the URL is set every
+  company takes the direct route. Doc: `docs/MANAGEMENT_DATA.md` §6.
 - `ManagementScrapeState.enabled` is the admin's switch (no read writes it);
   `status` is the last read's outcome. Reads take a per-company cache lock.
 - `manage.py scrape_management --status | --company X [--preview | --apply]

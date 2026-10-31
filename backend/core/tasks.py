@@ -20,6 +20,7 @@ from .news_classification import (
     VALID_RELEASE_TYPES,
 )
 from mcp_servers.document_processor_hybrid import HybridDocumentProcessor
+from mcp_servers.egress_proxy import proxy_url_for
 from mcp_servers.website_crawler import crawl_news_releases
 from django.db.models import Q
 from django.core.cache import cache
@@ -665,7 +666,8 @@ def scrape_company_news_task(self, company_id):
                     url=company.website,
                     months=NEWS_SCRAPE_MONTHS_ONBOARDING,  # Use constant for consistency
                     max_depth=2,
-                    custom_news_url=company.news_url if company.news_url else None
+                    custom_news_url=company.news_url if company.news_url else None,
+                    proxy_url=proxy_url_for(company, 'news crawl'),
                 )
             )
         finally:
@@ -1469,7 +1471,8 @@ def scrape_single_company_news_task(self, company_id: int):
                         months=NEWS_SCRAPE_MONTHS_DAILY,
                         max_depth=2,
                         custom_news_url=company.news_url if company.news_url else None,
-                        cached_news_url=company.last_working_news_url if company.last_working_news_url else None
+                        cached_news_url=company.last_working_news_url if company.last_working_news_url else None,
+                        proxy_url=proxy_url_for(company, 'news crawl'),
                     ),
                     timeout=ASYNC_SCRAPE_TIMEOUT
                 )

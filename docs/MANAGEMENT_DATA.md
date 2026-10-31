@@ -657,6 +657,34 @@ python manage.py scrape_management --all --apply             # a whole pass (~$1
 Local runs on Windows: crawl4ai's logger crashes on the cp1252 console; set
 `PYTHONIOENCODING=utf-8 PYTHONUTF8=1`.
 
+### Egress proxy
+
+A few sites refuse the droplet's datacenter IP outright, and no parser can
+help: SiteGround-hosted sites (Golden Cariboo, Gold X2, Lafleur, Liberty
+Gold) answer every request with a 170-byte `sg-captcha: challenge` 202 stub
+keyed to the IP, and Solitario Resources' host (pair Networks) never opens
+TCP 443 to the server. The owner approved paying for a residential / ISP
+proxy on 2026-10-10; the hook for it is `mcp_servers/egress_proxy.py`:
+
+- `SCRAPER_EGRESS_PROXY_URL` in `.env` (`http://user:pass@host:port`,
+  empty until one is bought; read by `config/settings.py`), and
+- `Company.use_egress_proxy`, ticked in the Django admin (Companies, also a
+  list filter) for those companies only.
+
+`proxy_url_for(company)` answers the URL only when both are set; every
+other company keeps the direct route and nothing else changes for them.
+Proxied: the management read (every page load of `gather_team_pages` and
+the plain-request fallback `_fetch_plain`) and the company news crawl
+(`crawl_news_releases`: the browser and the aiohttp API requests). Each
+proxied fetch logs one INFO line `[EGRESS] <company>: <what> through the
+egress proxy <host:port>`; the credentials are never logged. On the nightly
+run's shared browser the proxy goes on the read's `CrawlerRunConfig`, not
+the browser: crawl4ai keeps one Playwright context per distinct
+`proxy_config`, so a proxied company browses in a context of its own and
+the next company is back on the direct one. The outcome shows where it
+always did (`status`, `content_outcome`, `last_result`); nothing new is
+recorded. Restart celery after setting the URL.
+
 ## 7. Limits
 
 - Bios that live only on a per-person page ("Read bio" to `/team/jane-doe`)

@@ -141,6 +141,18 @@ class Company(models.Model):
     website = models.URLField(blank=True)
     news_url = models.URLField(blank=True, default='', help_text="Custom news page URL if different from standard patterns")
     last_working_news_url = models.URLField(blank=True, default='', help_text="Auto-cached: URL pattern that last successfully found news")
+    # The few sites that refuse the droplet's datacenter IP outright (the
+    # SiteGround sg-captcha stub, pair Networks' closed 443). With this
+    # ticked AND settings.SCRAPER_EGRESS_PROXY_URL set, the news crawl and
+    # the management read go through the paid residential proxy
+    # (mcp_servers/egress_proxy.py). Either one missing: the direct route.
+    use_egress_proxy = models.BooleanField(
+        default=False,
+        help_text=("Fetch this company's site through the paid egress proxy "
+                   "(SCRAPER_EGRESS_PROXY_URL). Only for a site that blocks the server's IP: "
+                   "SiteGround's sg-captcha stub, a host that never opens 443 to us. "
+                   "Does nothing until the proxy URL is configured."),
+    )
     # When the weekly document-discovery crawl last visited this company's
     # site. The discovery task orders by this (nulls first) and stamps it after
     # every visit — including failed crawls, so a broken site cannot pin itself

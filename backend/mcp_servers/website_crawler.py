@@ -23,6 +23,7 @@ from core.security_utils import check_url_safety as is_safe_url
 # ID_PARAM_WORDS (the query-param tokens that identify an article) lives with
 # extract_url_slug so the slug and the URL normaliser agree on them.
 from core.api_utils import extract_url_slug, is_script_slug, ID_PARAM_WORDS
+from mcp_servers.egress_proxy import aiohttp_proxy, crawl4ai_proxy_config
 
 try:
     # RSS comes from third-party servers; the stdlib parser expands entities
@@ -2136,7 +2137,8 @@ async def crawl_company_website(url: str, max_depth: int = 2) -> List[Dict]:
     return documents
 
 
-async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, custom_news_url: str = None, cached_news_url: str = None) -> tuple:
+async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, custom_news_url: str = None,
+                              cached_news_url: str = None, proxy_url: str = '') -> tuple:
     """
     Crawl a company website for NEWS RELEASES.
     OPTIMIZED: Only uses HTML news extraction for speed.
@@ -2148,6 +2150,9 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
         max_depth: How deep to crawl (default 2) - unused, kept for API compatibility
         custom_news_url: Optional custom news page URL for sites with non-standard patterns
         cached_news_url: Optional previously successful URL to try first (auto-cached)
+        proxy_url: The company's egress proxy (mcp_servers.egress_proxy.proxy_url_for),
+                   '' for the direct route. Every page load and API request of
+                   this crawl goes through it.
 
     Returns:
         Tuple of (List of news releases, successful_url or None)
@@ -2157,7 +2162,8 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
     # runs; ambiguous ones are then read the same way (one reading per site).
     evidence_token = _DATE_ORDER_EVIDENCE.set(Counter())
     try:
-        html_news, successful_url = await crawl_html_news_pages(url, months=months, custom_news_url=custom_news_url, cached_news_url=cached_news_url)
+        html_news, successful_url = await crawl_html_news_pages(url, months=months, custom_news_url=custom_news_url,
+                                                                cached_news_url=cached_news_url, proxy_url=proxy_url)
         evidence = _DATE_ORDER_EVIDENCE.get()
     finally:
         _DATE_ORDER_EVIDENCE.reset(evidence_token)
@@ -2702,7 +2708,19 @@ def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: dateti
     return False
 
 
-async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str = None, cached_news_url: str = None) -> tuple:
+def _news_browser_config(proxy_url: str = '') -> BrowserConfig:
+    """The browser for one company's news crawl. crawl_html_news_pages starts
+    and closes it, no other company shares the process, so the company's
+    egress proxy goes on the browser itself (Playwright's launch proxy, with
+    its credentials) and every page load of the crawl uses it."""
+    proxy = crawl4ai_proxy_config(proxy_url)
+    if proxy is None:
+        return BrowserConfig(headless=True, verbose=False)
+    return BrowserConfig(headless=True, verbose=False, proxy_config=proxy)
+
+
+async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str = None, cached_news_url: str = None,
+                                proxy_url: str = '') -> tuple:
     """
     Crawl HTML news pages from a company website.
     Supports: external news wires, multiple date formats, various HTML layouts.
@@ -2713,6 +2731,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         custom_news_url: Optional custom news page URL for sites with non-standard patterns
                         (e.g., /en/puma-news/ instead of /en/news/)
         cached_news_url: Optional previously successful URL to try first (auto-cached)
+        proxy_url: The company's egress proxy URL or '' (see crawl_news_releases)
 
     Returns:
         Tuple of (List of news releases, successful_url or None)
@@ -2727,10 +2746,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     structured_api_items = 0
     cutoff_date = datetime.now() - timedelta(days=months * 30)
 
-    browser_config = BrowserConfig(
-        headless=True,
-        verbose=False
-    )
+    browser_config = _news_browser_config(proxy_url)
+    # The structured sources (WordPress REST, RSS, Strapi) are read with
+    # aiohttp: the same proxy, credentials split off the URL as aiohttp wants.
+    http_proxy, http_proxy_auth = aiohttp_proxy(proxy_url)
 
     # Fast config for daily news scraping - no delays, short timeout
     # The slow config (5s delay, networkidle) caused 2+ hour scrapes
@@ -2745,7 +2764,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
     scrape_start_time = datetime.now()
 
     async with AsyncWebCrawler(config=browser_config) as crawler, \
-            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http_session:
+            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
+                                  proxy=http_proxy, proxy_auth=http_proxy_auth) as http_session:
         current_year = datetime.now().year
 
         # Normalize URL - remove trailing slashes to avoid double slashes

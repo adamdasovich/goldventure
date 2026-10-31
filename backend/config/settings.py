@@ -1088,6 +1088,18 @@ MANAGEMENT_PIPELINE = {
 }
 MANAGEMENT_EXTRACTION_MODEL = os.environ.get('MANAGEMENT_EXTRACTION_MODEL', 'claude-sonnet-5-5')
 
+# ----------------------------------------------------------------------------
+# Scraper egress proxy (mcp_servers/egress_proxy.py). A paid residential /
+# ISP proxy for the handful of company sites that refuse the droplet's
+# datacenter IP outright: SiteGround's `sg-captcha: challenge` stub (Golden
+# Cariboo, Gold X2, Lafleur, Liberty Gold) and pair Networks never opening
+# 443 to us (Solitario). Format `http://user:pass@host:port`. Empty (the
+# default, nothing bought yet) means nothing is proxied. Even when set it is
+# used only for companies with Company.use_egress_proxy ticked in the admin;
+# every other company keeps the direct route. Approved 2026-10-10.
+# ----------------------------------------------------------------------------
+SCRAPER_EGRESS_PROXY_URL = os.environ.get('SCRAPER_EGRESS_PROXY_URL', '').strip()
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,

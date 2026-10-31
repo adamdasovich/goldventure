@@ -46,7 +46,7 @@ class UserAdmin(BaseUserAdmin):
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):
     list_display = ['name', 'ticker_symbol', 'exchange', 'status', 'is_active']
-    list_filter = ['status', 'exchange', 'is_active']
+    list_filter = ['status', 'exchange', 'is_active', 'use_egress_proxy']
     search_fields = ['name', 'former_names', 'ticker_symbol']
     readonly_fields = ['shares_outstanding_source', 'shares_outstanding_as_of']
 

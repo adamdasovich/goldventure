@@ -513,7 +513,7 @@ def _gather(pages, website='https://x.com', override='', known=None, exclude=Non
     served when it waits out a challenge (the same page again by default)."""
     fetched = []
 
-    def fake_plain(url):
+    def fake_plain(url, proxy_url=''):
         return ((plain or {})[url], url) if url in (plain or {}) else None
 
     async def fake_fetch(crawler, url, config):
@@ -1053,7 +1053,8 @@ class ApplyPeopleTests(TestCase):
 
 
 def _crawl_returning(pages, calls=None, failed=(), reached=True, refused=()):
-    async def crawl(website, override='', known_urls=None, crawler=None, exclude=None, deadline=None):
+    async def crawl(website, override='', known_urls=None, crawler=None, exclude=None, deadline=None,
+                    proxy_url=''):
         if calls is not None:
             calls.append({'website': website, 'known': list(known_urls or [])})
         return TeamPages(pages=pages, pages_fetched=max(1, len(pages)), reached_site=reached,
