@@ -88,8 +88,8 @@ export default function EvidencePanel({
         {sources.length === 0 ? (
           <p className="px-1 py-2 text-sm leading-relaxed text-slate-500">
             {working
-              ? "Socrates is reading. What he reads will appear here."
-              : "Every source Socrates reads for an answer lands here: the release, the report, the filing. Click any of them to check him."}
+              ? "Socrates is reading…"
+              : "What Socrates reads for an answer lands here."}
           </p>
         ) : (
           <ul className="space-y-1.5">

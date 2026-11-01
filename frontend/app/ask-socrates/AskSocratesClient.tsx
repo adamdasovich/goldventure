@@ -211,23 +211,28 @@ export default function AskSocratesClient() {
   const receipt = receiptLine(lastAssistant?.toolsCalled);
 
   return (
-    <div className="flex min-h-screen flex-col">
+    /* From lg the page is exactly the viewport under the beta banner (its
+       height is --beta-banner-h, set by BetaBanner while it shows), so the
+       conversation column, not the window, scrolls and the composer is
+       always in view. A fixed calc() here was 11rem against ~15.5rem of
+       chrome, which put the composer under the fold. */
+    <div className="flex min-h-screen flex-col lg:h-[calc(100dvh-var(--beta-banner-h,0px))] lg:min-h-0">
       <SiteHeader
         active={ASK_SOCRATES_PATH}
         onLoginClick={() => setShowLogin(true)}
         onRegisterClick={() => setShowRegister(true)}
       />
 
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 pb-4 pt-4 sm:px-6 lg:px-8">
-        {/* ── Page header ── */}
-        <div className="mb-3 flex items-center gap-3 sm:gap-4">
+      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 pb-4 pt-4 sm:px-6 lg:min-h-0 lg:px-8 lg:pt-3">
+        {/* ── Page header: one line from lg ── */}
+        <div className="mb-3 flex items-center gap-3 sm:gap-4 lg:mb-2">
           <SocratesMascot
-            className="w-14 sm:w-16"
+            className="w-14 sm:w-16 lg:w-11"
             surface="page"
             onAsk={() => composerRef.current?.focus()}
           />
-          <div className="min-w-0 flex-1">
-            <h1 className="font-display text-xl font-semibold italic tracking-tight text-gold-400 sm:text-2xl">
+          <div className="min-w-0 flex-1 lg:flex lg:items-baseline lg:gap-3">
+            <h1 className="font-display text-xl font-semibold italic tracking-tight text-gold-400 sm:text-2xl lg:shrink-0 lg:text-xl">
               Ask Socrates
             </h1>
             <p className="truncate text-sm text-slate-400">
@@ -327,7 +332,7 @@ export default function AskSocratesClient() {
         {/* grid-cols-1 is minmax(0,1fr): an auto track took the column's
             min-content width (720px on a 320px phone) and the page scrolled
             sideways. */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-[230px_minmax(0,1fr)_300px] lg:h-[calc(100dvh-11rem)]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-[230px_minmax(0,1fr)_300px]">
           <DialoguesRail
             className="hidden lg:flex"
             rows={rows}
