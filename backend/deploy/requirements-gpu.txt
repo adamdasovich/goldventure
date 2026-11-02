@@ -4,7 +4,11 @@
 # cloud-init, which builds a fresh venv from it at every boot; the droplet never
 # sees the repo. Exact pins, same versions as backend/requirements.txt where the
 # two overlap (the set the main venv resolved and ran on 2026-10-23), so a new
-# upstream release cannot break the nightly batch. Bump the two files together.
+# upstream release cannot break the nightly batch. Bump the two files together,
+# with one check first: the GPU image (gpu-h100x1-base, Ubuntu 22.04) runs
+# Python 3.10, the main server 3.12, so every pin here must support 3.10.
+# Pillow==13.0.0 (3.11+) in this file failed cloud-init on 2026-11-02 and the
+# orchestrator cycled 47 droplets at $0.29 each before anyone looked.
 #
 # torch/torchvision are listed here so the resolver sees them pinned, but
 # cloud-init installs them FIRST from PyTorch's CUDA index (GPU_TORCH_INDEX_URL,
@@ -28,7 +32,7 @@ tokenizers==0.23.3
 safetensors==0.8.0
 sentence-transformers==5.6.0
 numpy==2.2.6
-Pillow==13.0.0
+Pillow==12.3.0   # 13.0.0 needs Python 3.11; the image is 3.10
 pypdfium2==5.14.0
 
 # Worker (gpu_worker.py imports requests + psycopg2; tiktoken has always been
