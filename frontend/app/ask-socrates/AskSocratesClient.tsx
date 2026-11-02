@@ -211,12 +211,12 @@ export default function AskSocratesClient() {
   const receipt = receiptLine(lastAssistant?.toolsCalled);
 
   return (
-    /* From lg the page is the space left under the banner: ClientLayout's
-       wrapper is a viewport-tall flex column, and flex-1 min-h-0 takes the
-       remainder, so the conversation column, not the window, scrolls and
-       the composer is always in view. A fixed calc() here was 11rem against
-       ~15.5rem of chrome, which put the composer under the fold. */
-    <div className="flex min-h-screen flex-col lg:min-h-0 lg:flex-1">
+    /* From lg the page is exactly the viewport under the beta banner (its
+       height is --beta-banner-h, set by BetaBanner while it shows), so the
+       conversation column, not the window, scrolls and the composer is
+       always in view. A fixed calc() here was 11rem against ~15.5rem of
+       chrome, which put the composer under the fold. */
+    <div className="flex min-h-screen flex-col lg:h-[calc(100dvh-var(--beta-banner-h,0px))] lg:min-h-0">
       <SiteHeader
         active={ASK_SOCRATES_PATH}
         onLoginClick={() => setShowLogin(true)}

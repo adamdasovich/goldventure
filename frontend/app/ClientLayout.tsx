@@ -18,13 +18,8 @@ export default function ClientLayout({
       <IdleTimeoutProvider>
         <CartProvider>
           <AssistantProvider>
-            {/* A flex column at least the viewport tall: a page that wants
-                exactly the space under the banner and header (/ask-socrates
-                from lg) takes it with flex-1 min-h-0, with no measuring. */}
-            <div className="flex min-h-dvh flex-col">
-              <BetaBanner />
-              {children}
-            </div>
+            <BetaBanner />
+            {children}
             <CartSidebar />
             <IdleWarningModal />
           </AssistantProvider>
