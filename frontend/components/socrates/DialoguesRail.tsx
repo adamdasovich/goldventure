@@ -1,8 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { MessageSquarePlus, Trash2 } from "lucide-react";
+import { ChevronDown, History, MessageSquarePlus, Trash2 } from "lucide-react";
 import type { SocratesDialogueRow } from "@/lib/api";
+
+/** Rows shown before "All dialogues" is pressed. */
+const RECENT = 3;
 
 interface DialoguesRailProps {
   /** The caller's dialogues; the page fetches them once and hands them to
@@ -46,6 +49,15 @@ export default function DialoguesRail({
   className = "",
 }: DialoguesRailProps) {
   const [busy, setBusy] = useState<number | null>(null);
+  const [showAll, setShowAll] = useState(false);
+
+  /* The three most recent, plus the open one if it is older than those (a
+     ?dialogue= link to an old dialogue), so the active row is never hidden. */
+  const recent = rows.slice(0, RECENT);
+  const active = rows.find((r) => r.id === activeId);
+  if (active && !recent.includes(active)) recent.push(active);
+  const shown = showAll ? rows : recent;
+  const hidden = rows.length - recent.length;
 
   const remove = async (id: number) => {
     if (!window.confirm("Delete this dialogue? Socrates forgets it entirely."))
@@ -87,7 +99,7 @@ export default function DialoguesRail({
           </p>
         ) : (
           <ul className="space-y-0.5">
-            {rows.map((r) => (
+            {shown.map((r) => (
               <li key={r.id} className="group relative">
                 <button
                   type="button"
@@ -118,6 +130,27 @@ export default function DialoguesRail({
                 </button>
               </li>
             ))}
+            {hidden > 0 && (
+              <li className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAll((s) => !s)}
+                  aria-expanded={showAll}
+                  className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-dashed border-slate-700 px-2.5 py-2 text-left text-xs font-medium text-slate-400 transition-colors hover:border-gold-500/40 hover:bg-gold-500/5 hover:text-gold-300"
+                >
+                  {showAll ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 rotate-180" />
+                  ) : (
+                    <History className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">
+                    {showAll
+                      ? "Show recent only"
+                      : `All dialogues (${rows.length})`}
+                  </span>
+                </button>
+              </li>
+            )}
           </ul>
         )}
       </div>
