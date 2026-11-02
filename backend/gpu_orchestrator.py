@@ -25,6 +25,7 @@ import logging
 import requests
 import subprocess
 import fcntl
+import hashlib
 import atexit
 import re
 import ipaddress
@@ -232,11 +233,14 @@ class GPUOrchestrator:
     # would not transfer, the worker died at start. On 2026-11-02 a pin that
     # needed Python 3.11 failed every cloud-init at ~140 s; this loop waited
     # the full 600 s each time, destroyed the droplet, created the next, and
-    # cycled 60 times at ~$0.28 before anyone looked. After MAX_BOOT_FAILURES
-    # in a row no droplet is created for BOOT_FAILURE_HOLD_HOURS, or until
-    # deploy/requirements-gpu.txt or this file changes on disk (a pull is the
-    # fix path). Both live in the state file, so the restart every deploy
-    # performs does not reset them.
+    # cycled 58 times at ~$0.28 (about $17) before anyone looked. After
+    # MAX_BOOT_FAILURES in a row no droplet is created for
+    # BOOT_FAILURE_HOLD_HOURS, or until something that could have fixed it
+    # changes: deploy/requirements-gpu.txt or this file on disk (a pull),
+    # gpu_orchestrator.env (an operator edit), or BOOT_RETRY_MARKER is
+    # touched (a fix made elsewhere, such as the DO console). Counter and
+    # hold live in the state file, so the restart every deploy performs
+    # does not reset them.
     MAX_BOOT_FAILURES = int(os.environ.get('GPU_MAX_BOOT_FAILURES', '3'))
     BOOT_FAILURE_HOLD_HOURS = float(os.environ.get('GPU_BOOT_FAILURE_HOLD_HOURS', '12'))
 
@@ -275,6 +279,8 @@ class GPUOrchestrator:
         self.boot_failures = 0
         self.boot_hold_until: Optional[datetime] = None
         self.boot_hold_set_at: Optional[datetime] = None
+        self.boot_hold_env_hash = ''
+        self._boot_started_at: Optional[datetime] = None
         self._hold_logged_at = None
 
         # Load state from file if exists
@@ -306,6 +312,7 @@ class GPUOrchestrator:
                     self.boot_hold_until = datetime.fromisoformat(state['boot_hold_until'])
                 if state.get('boot_hold_set_at'):
                     self.boot_hold_set_at = datetime.fromisoformat(state['boot_hold_set_at'])
+                self.boot_hold_env_hash = state.get('boot_hold_env_hash') or ''
                 logger.info(
                     f"Loaded state: droplet_id={self.gpu_droplet_id} "
                     f"boot_failures={self.boot_failures} hold_until={self.boot_hold_until}"
@@ -324,6 +331,7 @@ class GPUOrchestrator:
             'boot_failures': self.boot_failures,
             'boot_hold_until': self.boot_hold_until.isoformat() if self.boot_hold_until else None,
             'boot_hold_set_at': self.boot_hold_set_at.isoformat() if self.boot_hold_set_at else None,
+            'boot_hold_env_hash': self.boot_hold_env_hash,
         }
         with open(state_file, 'w') as f:
             json.dump(state, f)
@@ -369,6 +377,9 @@ class GPUOrchestrator:
     def create_gpu_droplet(self) -> bool:
         """Create a new GPU droplet"""
         logger.info("Creating GPU droplet...")
+        # A fix dated after this moment lifts a boot hold this droplet
+        # contributes to: it is already what the next create would use.
+        self._boot_started_at = datetime.now()
 
         # User data script to set up the GPU worker
         try:
@@ -958,12 +969,23 @@ class GPUOrchestrator:
                 return True
             return False
 
-    # Files whose change on disk ends a boot hold early: the fix for a boot
-    # that fails the same way every time is a pull that touches one of them.
+    # What ends a boot hold early, each being how a boot that fails the same
+    # way every time gets fixed: these two files (a pull), the service's
+    # environment file (an operator edit), or a marker the operator touches
+    # after a fix made elsewhere, such as the DO console.
     BOOT_FIX_FILES = (
         os.path.abspath(__file__),
         os.path.join(os.path.dirname(os.path.abspath(__file__)), 'deploy', 'requirements-gpu.txt'),
     )
+    BOOT_ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gpu_orchestrator.env')
+    BOOT_RETRY_MARKER = '/var/run/gpu_orchestrator_retry'
+
+    def _env_file_hash(self) -> str:
+        try:
+            with open(self.BOOT_ENV_FILE, 'rb') as f:
+                return hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            return ''
 
     def _record_boot_failure(self, reason: str) -> None:
         """Count a droplet that never reached a running worker; after
@@ -972,52 +994,85 @@ class GPUOrchestrator:
         logger.error(
             f"GPU boot failure {self.boot_failures}/{self.MAX_BOOT_FAILURES}: {reason}"
         )
-        if self.boot_failures >= self.MAX_BOOT_FAILURES and not self.boot_hold_until:
+        tripped = self.boot_failures >= self.MAX_BOOT_FAILURES and not self.boot_hold_until
+        if tripped:
             now = datetime.now()
             self.boot_hold_until = now + timedelta(hours=self.BOOT_FAILURE_HOLD_HOURS)
-            self.boot_hold_set_at = now
-            pending = self.get_pending_heavy_jobs()
-            text = (
-                f"{self.boot_failures} GPU droplets in a row failed to boot; the last reason:\n"
-                f"{reason}\n\n"
-                f"No GPU droplet will be created until {self.boot_hold_until:%Y-%m-%d %H:%M} "
-                f"(server time) or until deploy/requirements-gpu.txt or gpu_orchestrator.py "
-                f"changes on the server. {pending} heavy job(s) are pending.\n\n"
-                f"Read /var/log/gpu_orchestrator.log; the cloud-init error lines are logged "
-                f"there. To clear the hold by hand, remove boot_failures / boot_hold_until "
-                f"from /var/run/gpu_orchestrator_state.json and restart gpu-orchestrator."
-            )
-            logger.error(f"GPU boot hold until {self.boot_hold_until}: {text}")
+            # Dated to the failing droplet's creation, not to now: a pull
+            # that landed while it booted is a fix the next create would use.
+            self.boot_hold_set_at = self._boot_started_at or now
+            self.boot_hold_env_hash = self._env_file_hash()
+            # A marker left from before this hold would lift it at once.
             try:
-                from core.email_service import EmailService
-                EmailService.send_admin_notice('GPU droplets are not booting', text)
-            except Exception as e:
-                logger.error(f"Could not send the boot-hold notice: {e}")
+                os.remove(self.BOOT_RETRY_MARKER)
+            except OSError:
+                pass
+        # The counter and the hold are what stop the loop: write them before
+        # anything that can raise. The pending count below is a database
+        # query after up to ten minutes of ssh waits on a connection nothing
+        # has checked since the top of the loop.
         self._save_state()
+        if not tripped:
+            return
+        try:
+            pending = self.get_pending_heavy_jobs()
+        except Exception as e:
+            logger.warning(f"Could not count pending jobs for the boot-hold notice: {e}")
+            pending = '?'
+        text = (
+            f"{self.boot_failures} GPU droplets in a row failed to boot; the last reason:\n"
+            f"{reason}\n\n"
+            f"No GPU droplet will be created until {self.boot_hold_until:%Y-%m-%d %H:%M} "
+            f"(server time). {pending} heavy job(s) are pending.\n\n"
+            f"The hold lifts on its own when a fix arrives: a pull that changes "
+            f"deploy/requirements-gpu.txt or gpu_orchestrator.py, or an edit to "
+            f"gpu_orchestrator.env. After a fix made elsewhere (the DO console), run\n"
+            f"    touch {self.BOOT_RETRY_MARKER}\n"
+            f"on the server; the next poll tries one droplet. No restart is needed.\n\n"
+            f"Read /var/log/gpu_orchestrator.log; the cloud-init error lines are logged there."
+        )
+        logger.error(f"GPU boot hold until {self.boot_hold_until}: {text}")
+        try:
+            from core.email_service import EmailService
+            EmailService.send_admin_notice('GPU droplets are not booting', text)
+        except Exception as e:
+            logger.error(f"Could not send the boot-hold notice: {e}")
 
     def _record_boot_success(self) -> None:
-        """A worker is running on a fresh droplet: the streak is over."""
-        if self.boot_failures or self.boot_hold_until:
-            logger.info(f"GPU boot succeeded after {self.boot_failures} failure(s); hold cleared")
-        self.boot_failures = 0
+        """A worker is running: the streak is over. Called from the create
+        path and from the health-check restart, which can rescue a droplet
+        whose first worker start failed."""
+        if not (self.boot_failures or self.boot_hold_until):
+            return
+        self._clear_boot_hold(
+            f"a worker is running after {self.boot_failures} failed boot(s)", reset_count=True)
+
+    def _clear_boot_hold(self, reason: str, reset_count: bool = False) -> None:
+        log = logger.info if reset_count else logger.warning
+        log(f"GPU boot hold cleared: {reason}")
+        if reset_count:
+            self.boot_failures = 0
         self.boot_hold_until = None
         self.boot_hold_set_at = None
+        self.boot_hold_env_hash = ''
+        self._hold_logged_at = None
         self._save_state()
 
     def _boot_hold_active(self) -> bool:
-        """True while the boot-failure hold stands. The hold ends when it
-        expires or when one of BOOT_FIX_FILES changed after it was set."""
+        """True while the boot-failure hold stands."""
         if not self.boot_hold_until:
             return False
         now = datetime.now()
         if now >= self.boot_hold_until:
-            logger.warning(
-                f"GPU boot hold expired; trying one droplet again "
-                f"(failures so far: {self.boot_failures})"
-            )
-            self.boot_hold_until = None
-            self.boot_hold_set_at = None
-            self._save_state()
+            self._clear_boot_hold(
+                f"hold expired; trying one droplet again (failures so far: {self.boot_failures})")
+            return False
+        if os.path.exists(self.BOOT_RETRY_MARKER):
+            try:
+                os.remove(self.BOOT_RETRY_MARKER)
+            except OSError as e:
+                logger.warning(f"Could not remove {self.BOOT_RETRY_MARKER}: {e}")
+            self._clear_boot_hold(f"{self.BOOT_RETRY_MARKER} was touched")
             return False
         if self.boot_hold_set_at:
             for f in self.BOOT_FIX_FILES:
@@ -1026,11 +1081,11 @@ class GPUOrchestrator:
                 except OSError:
                     continue
                 if changed:
-                    logger.warning(f"GPU boot hold lifted: {os.path.basename(f)} changed on disk")
-                    self.boot_hold_until = None
-                    self.boot_hold_set_at = None
-                    self._save_state()
+                    self._clear_boot_hold(f"{os.path.basename(f)} changed on disk")
                     return False
+        if self.boot_hold_env_hash and self._env_file_hash() != self.boot_hold_env_hash:
+            self._clear_boot_hold(f"{os.path.basename(self.BOOT_ENV_FILE)} changed")
+            return False
         if self._hold_logged_at is None or time.time() - self._hold_logged_at > 3600:
             logger.warning(
                 f"GPU boot hold until {self.boot_hold_until:%Y-%m-%d %H:%M}: not creating a droplet"
@@ -1228,6 +1283,9 @@ touch /opt/goldventure/.ready
         Returns:
             True if cloud-init completed, False if timed out
         """
+        # Each boot reports its own failure: the last droplet's message
+        # must not become this one's reason.
+        self._last_cloud_init_error = ''
         if not self.gpu_droplet_ip:
             return False
 
@@ -1246,11 +1304,14 @@ touch /opt/goldventure/.ready
                     ['ssh', *self._ssh_opts(), '-o', 'ConnectTimeout=10',
                      f'root@{self.gpu_droplet_ip}',
                      # cloud-init reports 'error' the moment the script
-                     # exits non-zero (set -e), and 'done' when it ended
-                     # without writing .ready; both are final.
+                     # exits non-zero (set -e), and 'done' / 'degraded
+                     # done' when it ended without writing .ready; those
+                     # are final. 'degraded running' (cloud-init >= 23.4)
+                     # is a recoverable warning from an earlier stage with
+                     # the script still going, so it is not matched.
                      'test -f /opt/goldventure/.ready && echo READY || '
                      '{ s=$(cloud-init status 2>/dev/null | head -1); '
-                     'case "$s" in *error*|*degraded*|*done*) echo "FAILED $s";; '
+                     'case "$s" in *error*|*done*) echo "FAILED $s";; '
                      '*) echo WAITING;; esac; }'],
                     capture_output=True,
                     text=True,
@@ -1575,6 +1636,10 @@ DB_PASSWORD={db_password}
                             logger.warning(f"Released {released} orphaned processing job(s) back to pending")
                         if self.start_gpu_worker():
                             self.worker_start_failures = 0  # Reset on success
+                            # A droplet whose first worker start failed
+                            # was counted as a boot failure; a worker
+                            # running on it now says the boot was fine.
+                            self._record_boot_success()
                         else:
                             self.worker_start_failures += 1
                             logger.error(f"Worker start failed ({self.worker_start_failures}/{self.MAX_WORKER_FAILURES})")

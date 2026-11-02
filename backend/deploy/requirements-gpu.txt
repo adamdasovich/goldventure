@@ -8,7 +8,8 @@
 # with one check first: the GPU image (gpu-h100x1-base, Ubuntu 22.04) runs
 # Python 3.10, the main server 3.12, so every pin here must support 3.10.
 # Pillow==13.0.0 (3.11+) in this file failed cloud-init on 2026-11-02 and the
-# orchestrator cycled 47 droplets at $0.29 each before anyone looked.
+# orchestrator cycled 58 droplets at ~$0.28 each (about $17) before anyone
+# looked.
 #
 # torch/torchvision are listed here so the resolver sees them pinned, but
 # cloud-init installs them FIRST from PyTorch's CUDA index (GPU_TORCH_INDEX_URL,
