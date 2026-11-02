@@ -64,8 +64,12 @@ interface SocratesConversationProps {
  *  followed only from there, so a reader who scrolled up to read the start
  *  of a long answer is not dragged to its end on every delta. */
 const FOLLOW_THRESHOLD = 80;
-/** Scroll events within this many ms of our own scroll are ours. */
-const OWN_SCROLL_MS = 150;
+/** Tailwind's lg, where the page's conversation column takes over
+ *  scrolling from the window. Kept as the CSS has it (rem), so a browser
+ *  with a larger root font size switches both at the same width. */
+const LG_QUERY = "(min-width: 64rem)";
+/** Clearance under the sticky site header when the window scrolls. */
+const HEADER_CLEARANCE = 80;
 
 function Avatar({ size = 28 }: { size?: number }) {
   return (
@@ -123,7 +127,8 @@ function InlineSources({
  *
  * On the page, before the first question, the composer sits at the top and
  * the suggestions under it; once there are messages it moves to the bottom
- * and the list scrolls above it.
+ * (the same node, re-ordered, so focus and an open picker survive) and the
+ * list scrolls above it.
  */
 export default function SocratesConversation({
   chat,
@@ -167,50 +172,76 @@ export default function SocratesConversation({
 
   // The page below lg scrolls the window, not the list.
   const windowScrolls = useCallback(
-    () => variant === "page" && window.innerWidth < 1024,
+    () => variant === "page" && !window.matchMedia(LG_QUERY).matches,
     [variant],
   );
 
-  /* Whether the stream is followed. True until the reader asks a question
-     (the question is then scrolled to the top so the answer reads from its
-     first line); the reader scrolling to the end turns it back on, scrolling
-     up turns it off. A loaded dialogue opens at its end. */
+  /* Three facts about where the reader is:
+     - followRef: the stream is followed to its end. True until a question
+       is sent; the reader scrolling to the end turns it back on, scrolling
+       up turns it off. A loaded dialogue opens at its end.
+     - pinRef: from a send until the question has reached the top of the
+       view. A list with little below the question cannot scroll it there
+       yet, so each delta re-pins until the answer below it is tall enough.
+     - ownTopRef: the position our last programmatic scroll produced. A
+       scroll event that lands anywhere else is the reader's. */
   const followRef = useRef(true);
-  const ownScrollAt = useRef(0);
+  const pinRef = useRef(false);
+  const ownTopRef = useRef<number | null>(null);
+
+  const currentTop = useCallback(
+    () =>
+      windowScrolls() ? window.scrollY : (listRef.current?.scrollTop ?? 0),
+    [windowScrolls],
+  );
 
   const scrollToBottom = useCallback(() => {
     const el = listRef.current;
     if (!el) return;
-    ownScrollAt.current = Date.now();
-    el.scrollTop = el.scrollHeight;
     if (windowScrolls()) {
       window.scrollTo({ top: document.documentElement.scrollHeight });
+    } else {
+      el.scrollTop = el.scrollHeight;
     }
-  }, [windowScrolls]);
+    ownTopRef.current = currentTop();
+  }, [windowScrolls, currentTop]);
 
-  const scrollQuestionToTop = useCallback(() => {
+  /** Scrolls the latest question to the top of the view. Returns true once
+   *  it is there; false when the scroll clamped short of it. */
+  const scrollQuestionToTop = useCallback((): boolean => {
     const el = listRef.current;
-    if (!el) return;
+    if (!el) return true;
     const nodes = el.querySelectorAll<HTMLElement>('[data-role="user"]');
     const q = nodes[nodes.length - 1];
-    if (!q) return;
-    ownScrollAt.current = Date.now();
+    if (!q) return true;
+    let target: number;
     if (windowScrolls()) {
-      // Under the sticky site header (64px) with a little air.
-      window.scrollTo({
-        top: q.getBoundingClientRect().top + window.scrollY - 80,
-      });
+      target = Math.max(
+        0,
+        q.getBoundingClientRect().top + window.scrollY - HEADER_CLEARANCE,
+      );
+      window.scrollTo({ top: target });
     } else {
-      el.scrollTop =
+      target = Math.max(
+        0,
         q.getBoundingClientRect().top -
-        el.getBoundingClientRect().top +
-        el.scrollTop -
-        8;
+          el.getBoundingClientRect().top +
+          el.scrollTop -
+          8,
+      );
+      el.scrollTop = target;
     }
-  }, [windowScrolls]);
+    const got = currentTop();
+    ownTopRef.current = got;
+    return Math.abs(got - target) < 2;
+  }, [windowScrolls, currentTop]);
 
   const onUserScroll = useCallback(() => {
-    if (Date.now() - ownScrollAt.current < OWN_SCROLL_MS) return;
+    const top = currentTop();
+    if (ownTopRef.current !== null && Math.abs(top - ownTopRef.current) < 2) {
+      return; // the scroll we just made
+    }
+    pinRef.current = false;
     let distance: number;
     if (windowScrolls()) {
       distance =
@@ -223,7 +254,7 @@ export default function SocratesConversation({
       distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     }
     followRef.current = distance < FOLLOW_THRESHOLD;
-  }, [windowScrolls]);
+  }, [windowScrolls, currentTop]);
 
   useEffect(() => {
     if (variant !== "page") return;
@@ -239,15 +270,21 @@ export default function SocratesConversation({
       prevLen.current = messages.length;
       if (messages.length === 0) {
         followRef.current = true;
+        pinRef.current = false;
       } else if (grew && last?.role === "user") {
         followRef.current = false;
-        scrollQuestionToTop();
+        pinRef.current = !scrollQuestionToTop();
+      } else if (pinRef.current) {
+        pinRef.current = !scrollQuestionToTop();
       } else if (followRef.current) {
         scrollToBottom();
       }
-    } else if (isLoading && followRef.current) {
-      // Streaming: follow the text after React commits it.
-      requestAnimationFrame(scrollToBottom);
+    } else if (isLoading) {
+      // Streaming: place the text after React commits it.
+      requestAnimationFrame(() => {
+        if (pinRef.current) pinRef.current = !scrollQuestionToTop();
+        else if (followRef.current) scrollToBottom();
+      });
     }
   }, [messages, isLoading, scrollToBottom, scrollQuestionToTop]);
 
@@ -299,8 +336,9 @@ export default function SocratesConversation({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (scopePicking) return; // CompanyScope owns Enter/Escape while open
-    if (e.key === "Tab" && !e.shiftKey && followUp) {
-      // Tab takes the follow-up into the composer; Enter then sends it.
+    if (e.key === "ArrowUp" && !input && followUp) {
+      // Up in an empty box takes the follow-up in; Enter then sends it.
+      // (Not Tab: that must keep moving focus for keyboard readers.)
       e.preventDefault();
       setInput(followUp);
       return;
@@ -349,115 +387,8 @@ export default function SocratesConversation({
 
   const composerOnTop = variant === "page" && messages.length === 0;
 
-  const composerBlock = (
-    <div
-      className={
-        composerOnTop
-          ? "px-1 pb-2 pt-1 sm:px-2"
-          : variant === "page"
-            ? "sticky bottom-0 z-10 rounded-b-2xl border-t border-slate-700/50 bg-slate-900/95 px-1 pb-3 pt-3 backdrop-blur sm:px-2"
-            : "border-t border-slate-700/50 px-4 pb-3 pt-3"
-      }
-    >
-      {scope && !scopeLocked && (
-        <div className="mb-2 flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-500/40 bg-gold-500/10 py-1 pl-3 pr-1.5 text-xs text-gold-200">
-            Socrates on:{" "}
-            <strong className="font-semibold">{scope.companyName}</strong>
-            <button
-              type="button"
-              onClick={() => setCompanyScope(null)}
-              aria-label="Remove company scope"
-              className="rounded-full p-1 text-gold-300/80 hover:bg-gold-500/20 hover:text-white"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </span>
-        </div>
-      )}
-      {followUp && (
-        <button
-          type="button"
-          onClick={() => {
-            trackSocrates("follow_up");
-            send(followUp);
-          }}
-          title="Ask this next (Tab puts it in the box first)"
-          className="group mb-2 flex min-h-10 w-full items-center gap-2 rounded-lg border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in"
-        >
-          <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
-            Next
-          </span>
-          <span className="min-w-0 flex-1 truncate">{followUp}</span>
-          <kbd className="hidden shrink-0 rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 group-hover:text-slate-400 sm:inline">
-            Tab
-          </kbd>
-          <CornerDownLeft className="hidden h-3.5 w-3.5 shrink-0 text-slate-600 group-hover:text-gold-400 sm:inline" />
-        </button>
-      )}
-      <div className="relative flex items-end gap-2">
-        {scopePicking && (
-          <CompanyScope
-            query={input.slice(1)}
-            onPick={(c) => {
-              setCompanyScope(c);
-              setInput("");
-              composer.current?.focus();
-            }}
-            onDismiss={() => setInput("")}
-            placement={composerOnTop ? "below" : "above"}
-          />
-        )}
-        {!scopeLocked && !scope && (
-          <button
-            type="button"
-            onClick={() => {
-              setInput("@");
-              composer.current?.focus();
-            }}
-            title="Scope to a company"
-            aria-label="Scope to a company"
-            className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-slate-600 text-slate-400 transition-colors hover:border-gold-500/50 hover:text-gold-300 sm:inline-flex"
-          >
-            <AtSign className="h-4 w-4" />
-          </button>
-        )}
-        <textarea
-          ref={composer}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          rows={1}
-          maxLength={8000}
-          placeholder={placeholder}
-          disabled={isLoading || limitReached}
-          aria-label="Your question for Socrates"
-          className="glass-light min-h-11 flex-1 resize-none rounded-[var(--radius-sm)] border border-slate-600 px-4 py-2.5 text-[15px] text-slate-100 placeholder-slate-500 transition-smooth focus:border-gold-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-        />
-        <Button
-          onClick={() => send(input)}
-          disabled={isLoading || !input.trim() || limitReached || scopePicking}
-          variant="primary"
-          aria-label="Send"
-          className="h-11 px-4"
-        >
-          <SendHorizonal className="h-4 w-4" />
-          <span className="ml-1.5 hidden sm:inline">Ask</span>
-        </Button>
-      </div>
-      {(variant !== "page" || quotaHint) && (
-        <div className="mt-1.5 flex items-baseline justify-between gap-3 text-[11px] text-slate-500">
-          <span>{variant !== "page" ? CITES_NOT_RECOMMENDS : ""}</span>
-          {quotaHint && <span className="shrink-0">{quotaHint}</span>}
-        </div>
-      )}
-    </div>
-  );
-
   return (
     <div className={`flex min-h-0 flex-1 flex-col ${className}`}>
-      {composerOnTop && composerBlock}
-
       {/* ── Messages ── */}
       <div
         ref={listRef}
@@ -481,6 +412,7 @@ export default function SocratesConversation({
               }
             }}
             full={variant === "page"}
+            prefill={variant === "page"}
             companyName={scope?.companyName}
           />
         ) : (
@@ -639,7 +571,112 @@ export default function SocratesConversation({
         </div>
       )}
 
-      {!composerOnTop && composerBlock}
+      {/* ── Composer ── one node, ordered first before the first question
+          and last after it, so React moves it rather than remounting it. */}
+      <div
+        className={`${composerOnTop ? "order-first" : "order-last"} ${
+          composerOnTop
+            ? "px-1 pb-2 pt-1 sm:px-2"
+            : variant === "page"
+              ? "sticky bottom-0 z-10 rounded-b-2xl border-t border-slate-700/50 bg-slate-900/95 px-1 pb-3 pt-3 backdrop-blur sm:px-2"
+              : "border-t border-slate-700/50 px-4 pb-3 pt-3"
+        }`}
+      >
+        {scope && !scopeLocked && (
+          <div className="mb-2 flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-500/40 bg-gold-500/10 py-1 pl-3 pr-1.5 text-xs text-gold-200">
+              Socrates on:{" "}
+              <strong className="font-semibold">{scope.companyName}</strong>
+              <button
+                type="button"
+                onClick={() => setCompanyScope(null)}
+                aria-label="Remove company scope"
+                className="rounded-full p-1 text-gold-300/80 hover:bg-gold-500/20 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          </div>
+        )}
+        {followUp && (
+          <button
+            type="button"
+            onClick={() => {
+              trackSocrates("follow_up");
+              send(followUp);
+            }}
+            title="Ask this next (↑ in the empty box puts it there first)"
+            className="group mb-2 flex min-h-10 w-full items-center gap-2 rounded-lg border border-slate-700/60 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:bg-gold-500/5 hover:text-gold-200 animate-fade-in"
+          >
+            <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-gold-500">
+              Next
+            </span>
+            <span className="min-w-0 flex-1 truncate">{followUp}</span>
+            <kbd className="hidden shrink-0 rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 group-hover:text-slate-400 sm:inline">
+              ↑
+            </kbd>
+            <CornerDownLeft className="hidden h-3.5 w-3.5 shrink-0 text-slate-600 group-hover:text-gold-400 sm:inline" />
+          </button>
+        )}
+        <div className="relative flex items-end gap-2">
+          {scopePicking && (
+            <CompanyScope
+              query={input.slice(1)}
+              onPick={(c) => {
+                setCompanyScope(c);
+                setInput("");
+                composer.current?.focus();
+              }}
+              onDismiss={() => setInput("")}
+              placement={composerOnTop ? "below" : "above"}
+            />
+          )}
+          {!scopeLocked && !scope && (
+            <button
+              type="button"
+              onClick={() => {
+                setInput("@");
+                composer.current?.focus();
+              }}
+              title="Scope to a company"
+              aria-label="Scope to a company"
+              className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-slate-600 text-slate-400 transition-colors hover:border-gold-500/50 hover:text-gold-300 sm:inline-flex"
+            >
+              <AtSign className="h-4 w-4" />
+            </button>
+          )}
+          <textarea
+            ref={composer}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            rows={1}
+            maxLength={8000}
+            placeholder={placeholder}
+            disabled={isLoading || limitReached}
+            aria-label="Your question for Socrates"
+            className="glass-light min-h-11 flex-1 resize-none rounded-[var(--radius-sm)] border border-slate-600 px-4 py-2.5 text-[15px] text-slate-100 placeholder-slate-500 transition-smooth focus:border-gold-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <Button
+            onClick={() => send(input)}
+            disabled={
+              isLoading || !input.trim() || limitReached || scopePicking
+            }
+            variant="primary"
+            aria-label="Send"
+            className="h-11 px-4"
+          >
+            <SendHorizonal className="h-4 w-4" />
+            <span className="ml-1.5 hidden sm:inline">Ask</span>
+          </Button>
+        </div>
+        {(variant !== "page" || quotaHint) && (
+          <div className="mt-1.5 flex items-baseline justify-between gap-3 text-[11px] text-slate-500">
+            <span>{variant !== "page" ? CITES_NOT_RECOMMENDS : ""}</span>
+            {quotaHint && <span className="shrink-0">{quotaHint}</span>}
+          </div>
+        )}
+      </div>
 
       {showLogin && (
         <LoginModal

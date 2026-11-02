@@ -1,13 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 
 const DISMISS_KEY = "beta-banner-dismissed-at";
 const REDISPLAY_AFTER_MS = 7 * 24 * 60 * 60 * 1000; // resurface after a week
-/** Set on <html> while the banner shows; a page that fills the viewport
- *  (/ask-socrates from lg) subtracts it. Removed on dismiss. */
-const HEIGHT_VAR = "--beta-banner-h";
 
 /**
  * Site-wide open-beta ribbon, mounted once in ClientLayout while
@@ -17,25 +14,6 @@ const HEIGHT_VAR = "--beta-banner-h";
  */
 export default function BetaBanner() {
   const [visible, setVisible] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const el = ref.current;
-    if (!visible || !el) {
-      root.style.removeProperty(HEIGHT_VAR);
-      return;
-    }
-    const set = () =>
-      root.style.setProperty(HEIGHT_VAR, `${el.offsetHeight}px`);
-    set();
-    const ro = new ResizeObserver(set);
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      root.style.removeProperty(HEIGHT_VAR);
-    };
-  }, [visible]);
 
   useEffect(() => {
     if (!BETA_FREE_ACCESS) return;
@@ -63,7 +41,6 @@ export default function BetaBanner() {
 
   return (
     <div
-      ref={ref}
       role="region"
       aria-label="Beta announcement"
       className="relative bg-gradient-to-r from-gold-600 via-gold-500 to-gold-600 text-slate-900"

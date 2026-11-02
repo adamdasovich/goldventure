@@ -23,6 +23,9 @@ interface SocratesEmptyStateProps {
   /** The full page shows the question of the day and the Agora behind
    *  collapsed rows; the modal and the dock keep to the chips, open. */
   full?: boolean;
+  /** True when onAsk prefills rather than sends: the analytics events are
+   *  then the *_prefill ones, so the funnel's "question" stays a send. */
+  prefill?: boolean;
   /** Company scope, if any: the chips become company questions. */
   companyName?: string | null;
 }
@@ -153,6 +156,7 @@ function DisclosureRow({
 export default function SocratesEmptyState({
   onAsk,
   full = false,
+  prefill = false,
   companyName,
 }: SocratesEmptyStateProps) {
   // Picked once per mount; the dependency-free memo is the point.
@@ -160,8 +164,12 @@ export default function SocratesEmptyState({
   const [qotd, setQotd] = useState<SocratesQuestionOfTheDay | null>(null);
   const [agora, setAgora] = useState<SocratesAgoraRow[]>([]);
   const [agoraLoaded, setAgoraLoaded] = useState(false);
+  const [agoraError, setAgoraError] = useState(false);
+  /* 0 = not requested; each increment is a request (the first open, then
+     every "Try again"). Closing and reopening the row does not refetch. */
+  const [agoraRequest, setAgoraRequest] = useState(0);
   const [tryOpen, toggleTry] = useDisclosure("socrates-row-try");
-  const [agoraOpen, toggleAgora] = useDisclosure("socrates-row-agora");
+  const [agoraOpen, toggleAgoraRow] = useDisclosure("socrates-row-agora");
 
   useEffect(() => {
     if (!full) return;
@@ -178,23 +186,39 @@ export default function SocratesEmptyState({
   }, [full]);
 
   // The Agora is fetched the first time its row is opened, not on every
-  // page load.
+  // page load; a failure says so and offers a retry instead of posing as
+  // an empty Agora.
   useEffect(() => {
-    if (!full || !agoraOpen || agoraLoaded) return;
+    if (!full || agoraRequest === 0) return;
     let cancelled = false;
     socratesAPI
       .agora()
       .then((r) => {
-        if (!cancelled) setAgora(r.results ?? []);
+        if (cancelled) return;
+        setAgora(r.results ?? []);
+        setAgoraLoaded(true);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setAgoraLoaded(true);
+      .catch(() => {
+        if (!cancelled) setAgoraError(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [full, agoraOpen, agoraLoaded]);
+  }, [full, agoraRequest]);
+
+  // A row remembered open requests on mount; a row opened by hand requests
+  // on the click.
+  useEffect(() => {
+    if (full && agoraOpen && !agoraLoaded && !agoraError) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the request counter is what the fetch effect keys on; it moves 0 -> 1 once
+      setAgoraRequest((n) => (n === 0 ? 1 : n));
+    }
+  }, [full, agoraOpen, agoraLoaded, agoraError]);
+
+  const retryAgora = () => {
+    setAgoraError(false);
+    setAgoraRequest((n) => n + 1);
+  };
 
   const chips = companyName ? companyPrompts(companyName) : EXAMPLE_PROMPTS;
 
@@ -232,6 +256,12 @@ export default function SocratesEmptyState({
     );
   }
 
+  const agoraHint = agoraError
+    ? undefined
+    : agoraLoaded
+      ? String(agora.length)
+      : undefined;
+
   return (
     <div className="flex flex-col items-center gap-3 py-2">
       <p className="max-w-md text-center font-display text-base italic leading-snug text-gold-300/90 text-balance sm:text-lg">
@@ -243,7 +273,9 @@ export default function SocratesEmptyState({
           <button
             type="button"
             onClick={() => {
-              trackSocrates("qotd", { company: qotd.company?.name });
+              trackSocrates(prefill ? "qotd_prefill" : "qotd", {
+                company: qotd.company?.name,
+              });
               onAsk(qotd.question!);
             }}
             title={
@@ -278,11 +310,22 @@ export default function SocratesEmptyState({
         <DisclosureRow
           id="socrates-agora"
           label="The Agora · what others asked"
-          hint={agoraLoaded ? String(agora.length) : undefined}
+          hint={agoraHint}
           open={agoraOpen}
-          onToggle={toggleAgora}
+          onToggle={toggleAgoraRow}
         >
-          {!agoraLoaded ? (
+          {agoraError ? (
+            <p className="px-2 py-2 text-sm text-slate-500">
+              The Agora could not be loaded.{" "}
+              <button
+                type="button"
+                onClick={retryAgora}
+                className="text-gold-400 underline-offset-2 hover:underline"
+              >
+                Try again
+              </button>
+            </p>
+          ) : !agoraLoaded ? (
             <p className="px-2 py-2 text-sm text-slate-500">Loading…</p>
           ) : agora.length === 0 ? (
             <p className="px-2 py-2 text-sm text-slate-500">
@@ -296,7 +339,7 @@ export default function SocratesEmptyState({
                     <button
                       type="button"
                       onClick={() => {
-                        trackSocrates("agora_pick");
+                        trackSocrates(prefill ? "agora_prefill" : "agora_pick");
                         onAsk(row.question);
                       }}
                       className="flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left text-sm text-slate-300 transition-colors hover:bg-slate-800/60 hover:text-gold-300"

@@ -59,6 +59,10 @@ export type SocratesEvent =
   | "dialogue_open"
   | "qotd"
   | "agora_pick"
+  /* The page prefills the composer on a pick instead of sending, so these
+     are not questions asked; the funnel counts "question" separately. */
+  | "qotd_prefill"
+  | "agora_prefill"
   | "guide_prompt"
   | "fart";
 
