@@ -405,6 +405,7 @@ export default function SocratesConversation({
               composer.current?.focus();
             }}
             onDismiss={() => setInput("")}
+            placement={composerOnTop ? "below" : "above"}
           />
         )}
         {!scopeLocked && !scope && (

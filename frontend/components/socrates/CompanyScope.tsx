@@ -8,10 +8,14 @@ interface CompanyScopeProps {
   query: string;
   onPick: (company: SocratesCompanyBrief) => void;
   onDismiss: () => void;
+  /** "above" when the composer is at the bottom of its column (the default);
+   *  "below" when it sits at the top, where a list opening upward lands
+   *  outside the column's overflow and is clipped. */
+  placement?: "above" | "below";
 }
 
 /**
- * The "@company" typeahead above the composer. Typing "@" at the start of
+ * The "@company" typeahead on the composer. Typing "@" at the start of
  * the composer opens it; picking a company scopes the conversation to it
  * (the company endpoint and a scope pill), like mentioning someone in chat.
  */
@@ -19,6 +23,7 @@ export default function CompanyScope({
   query,
   onPick,
   onDismiss,
+  placement = "above",
 }: CompanyScopeProps) {
   const [rows, setRows] = useState<SocratesCompanyBrief[]>([]);
   const [highlight, setHighlight] = useState(0);
@@ -80,7 +85,9 @@ export default function CompanyScope({
     <div
       role="listbox"
       aria-label="Scope to a company"
-      className="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl border border-gold-500/40 bg-slate-900 shadow-2xl shadow-black/60"
+      className={`absolute left-0 right-0 z-20 overflow-hidden rounded-xl border border-gold-500/40 bg-slate-900 shadow-2xl shadow-black/60 ${
+        placement === "below" ? "top-full mt-2" : "bottom-full mb-2"
+      }`}
     >
       <div className="flex items-center justify-between border-b border-slate-700 px-3 py-2 text-[11px] uppercase tracking-widest text-slate-500">
         <span>Scope the dialogue to a company</span>
