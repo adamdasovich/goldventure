@@ -331,10 +331,13 @@ export default function AskSocratesClient() {
         {/* ── Three columns ── */}
         {/* grid-cols-1 is minmax(0,1fr): an auto track took the column's
             min-content width (720px on a 320px phone) and the page scrolled
-            sideways. */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-[230px_minmax(0,1fr)_300px]">
+            sideways. The lg row is minmax(0,1fr) for the same reason
+            vertically: an auto row grows to a long answer and pushed the
+            composer under the fold; a 1fr row is exactly the space left, so
+            each column clips and scrolls inside itself. */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-[230px_minmax(0,1fr)_300px] lg:grid-rows-[minmax(0,1fr)]">
           <DialoguesRail
-            className="hidden lg:flex"
+            className="hidden lg:flex lg:min-h-0 lg:overflow-hidden"
             rows={rows}
             loaded={rowsLoaded}
             activeId={dialogueId}
@@ -362,7 +365,7 @@ export default function AskSocratesClient() {
           </main>
 
           <EvidencePanel
-            className="hidden lg:flex"
+            className="hidden lg:flex lg:min-h-0 lg:overflow-hidden"
             sources={allSources}
             receipt={receipt}
             working={isLoading}
