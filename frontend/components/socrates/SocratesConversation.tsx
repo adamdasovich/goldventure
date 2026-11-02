@@ -302,14 +302,6 @@ export default function SocratesConversation({
     if (autoFocus) composer.current?.focus();
   }, [autoFocus, composer]);
 
-  // Auto-grow the composer to four lines.
-  useEffect(() => {
-    const el = composer.current;
-    if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
-  }, [input, composer]);
-
   const scopePicking = !scopeLocked && input.startsWith("@");
 
   const lastUserMode = useMemo(() => {
@@ -369,6 +361,17 @@ export default function SocratesConversation({
         : scopeLocked
           ? "Ask a question…"
           : "Ask about a company, a financing, a report… (@ to scope to a company)";
+
+  // Auto-grow the composer to four lines. The placeholder is a dependency
+  // too: an empty box is as tall as its placeholder, and "New dialogue"
+  // swaps the one-line "reading" placeholder for the two-line default
+  // without changing the (empty) text.
+  useEffect(() => {
+    const el = composer.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [input, placeholder, composer]);
 
   /* What a question costs, next to where it is spent. Before the first
      answer the limit is the tier's; after it, the server's count. */
