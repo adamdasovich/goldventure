@@ -49,6 +49,7 @@ from ..models import (
     GlossaryTerm, GlossaryTermSubmission,
 )
 
+from claude_integration import billing
 from claude_integration.client_optimized import OptimizedClaudeClient
 from claude_integration.socrates import merge_sources, socrates_system_prompt, socrates_turn_context
 # The injection patterns moved to mcp_servers.data_filter on 2026-10-24 so the
@@ -442,47 +443,10 @@ def _log_assistant_turn(tag, user_id, tools_called, usage_dict):
 # and every chat call came back 400 "Your credit balance is too low".
 # The views treated any non-429/529 status as "An error occurred ... Please
 # try again", so the page told the owner to retry something no retry could
-# fix, and nothing told anyone to top up the account. This classifies the
-# status once for the three views and mails the Socrates report recipients
-# (once every BILLING_ALERT_TTL seconds) when the balance is the cause.
+# fix, and nothing told anyone to top up the account. The out-of-credit
+# case is recognised and alerted by claude_integration.billing (shared with
+# every other Claude caller); this classifies the status for the three views.
 # ---------------------------------------------------------------------------
-
-BILLING_PAUSE_MESSAGE = (
-    "Socrates is paused: the platform's AI account is out of credit. "
-    "The site owner has been notified; retrying will not help until it is topped up."
-)
-BILLING_ALERT_KEY = 'socrates:billing-alert-sent'
-BILLING_ALERT_TTL = 6 * 3600
-
-
-def _is_billing_error(e) -> bool:
-    return e.status_code == 400 and 'credit balance' in str(e).lower()
-
-
-def _alert_billing(tag, user_id, e):
-    """Mail the report recipients once per BILLING_ALERT_TTL; never raises."""
-    from django.core.cache import cache
-    try:
-        if not cache.add(BILLING_ALERT_KEY, time.time(), BILLING_ALERT_TTL):
-            return
-        from core.notifications import _deliver
-        from core.socrates_quality import report_recipients
-        subject = 'Ask Socrates is down: the Anthropic account is out of credit'
-        text = (
-            f"Every Claude call is being refused by the Anthropic API:\n\n{e}\n\n"
-            f"First seen from {tag} (user {user_id}). Socrates, company chat, financing "
-            "auto-fill, management reads and release typing all share this key.\n\n"
-            "Add credit (or turn on auto-reload) at https://console.anthropic.com/settings/billing\n"
-            f"This alert is sent at most once every {BILLING_ALERT_TTL // 3600} hours."
-        )
-        html = '<pre style="font: 13px/1.4 monospace">' + text.replace('<', '&lt;') + '</pre>'
-        for email in report_recipients():
-            try:
-                _deliver(subject, text, html, email)
-            except Exception:  # noqa: BLE001
-                logger.exception('[SOCRATES BILLING] could not mail %s', email)
-    except Exception:  # noqa: BLE001
-        logger.exception('[SOCRATES BILLING] alert failed')
 
 
 def _provider_error(tag, user_id, e):
@@ -491,10 +455,8 @@ def _provider_error(tag, user_id, e):
     The status is relayed to the browser (the stream's `code`, the blocking
     views' response status) so it can react without matching the text; 402
     marks the billing pause, which the page shows without a retry hint."""
-    if _is_billing_error(e):
-        logger.error(f"[SOCRATES BILLING] {tag} user {user_id}: Anthropic credit exhausted: {e}")
-        _alert_billing(tag, user_id, e)
-        return BILLING_PAUSE_MESSAGE, status.HTTP_402_PAYMENT_REQUIRED
+    if billing.notice(tag, e, user_id=user_id):
+        return billing.PAUSE_MESSAGE, status.HTTP_402_PAYMENT_REQUIRED
     logger.error(f"{tag} API error for user {user_id}: {e.status_code} {str(e)}")
     if e.status_code == 529:
         return ('The AI service is temporarily busy. Please try again in a moment.',

@@ -307,6 +307,9 @@ def _ask(client, company_name: str, website: str, pages, budget: float, deadline
                 # time out on again. The brief one is a fraction of it.
                 raise _TooLong('timed out waiting for the full answer', reason='timeout') from exc
             status = getattr(exc, 'status_code', None)
+            from claude_integration import billing
+            if billing.notice('management_extraction', exc):
+                raise ManagementExtractionError('The Anthropic account is out of credit') from exc
             if not _retryable(exc):
                 raise ManagementExtractionError(
                     f'Claude API error {status}: {getattr(exc, "message", exc)}') from exc

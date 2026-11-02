@@ -658,8 +658,9 @@ async function streamChat(
         } else if (event.type === "sources" && Array.isArray(event.items)) {
           callbacks.onSources?.(event.items, String(event.tool || ""));
         } else if (event.type === "error") {
-          // The server relays the upstream HTTP status as `code` (429 provider
-          // rate limit, 529 overloaded, 500 otherwise).
+          // `code` is the status the server chose for the failure (its
+          // _provider_error): 429 provider rate limit, 529 overloaded, 402
+          // the AI account is out of credit, 500 for anything else.
           throw new ApiError(
             event.error || "Streaming failed",
             typeof event.code === "number" ? event.code : 500,

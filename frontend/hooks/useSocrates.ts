@@ -58,6 +58,9 @@ export function useSocrates(options: UseSocratesOptions) {
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [limitReached, setLimitReached] = useState(false);
+  // The server answered 402: the AI account is out of credit. Holds the
+  // composer like limitReached, for this page load; a reload asks again.
+  const [paused, setPaused] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [needsAccount, setNeedsAccount] = useState(false);
   const [usageRemaining, setUsageRemaining] = useState<UsageRemaining | null>(
@@ -254,6 +257,7 @@ export function useSocrates(options: UseSocratesOptions) {
             limitDayRef.current = dayKey();
             setLimitReached(true);
           }
+          if (outcome.paused) setPaused(true);
           applyAssistant({
             content: outcome.partialText
               ? `${outcome.partialText}\n\n_[Interrupted: ${outcome.message}]_`
@@ -391,6 +395,7 @@ export function useSocrates(options: UseSocratesOptions) {
     isLoading,
     streamStatus,
     limitReached,
+    paused,
     needsAccount,
     setNeedsAccount,
     usageRemaining,

@@ -213,15 +213,21 @@ class GPUOrchestrator:
     # three documents most nights, and each spin-up cost $0.30-0.50 of
     # which boot plus the idle timeout was most: $46 for 29 h over the 30
     # days to 2026-10-22. A pending queue now starts the droplet only on
-    # the batch days (Toronto weekdays, Monday = 0), unless the queue has
-    # grown past GPU_BATCH_MIN_PENDING or its oldest job has waited
-    # longer than GPU_BATCH_MAX_WAIT_HOURS. Set GPU_BATCH_DAYS to
-    # 0,1,2,3,4,5,6 to go back to every day.
-    GPU_BATCH_DAYS = {
-        int(d) for d in os.environ.get('GPU_BATCH_DAYS', '0,2,4').split(',') if d.strip()
-    }
-    GPU_BATCH_MIN_PENDING = int(os.environ.get('GPU_BATCH_MIN_PENDING', '10'))
-    GPU_BATCH_MAX_WAIT_HOURS = int(os.environ.get('GPU_BATCH_MAX_WAIT_HOURS', '48'))
+    # the batch days (Toronto weekdays, Monday = 0), from
+    # GPU_BATCH_START_HOUR (Toronto) and once no job has been queued for
+    # GPU_BATCH_SETTLE_MINUTES: the weekday alone started one droplet at
+    # midnight for the weekend's leftovers and a second after the 04:00 /
+    # 04:05 hunts queued theirs. Any day, the queue runs once it has grown
+    # past GPU_BATCH_MIN_PENDING or its oldest never-retried job has waited
+    # longer than GPU_BATCH_MAX_WAIT_HOURS (a retried job's created_at is
+    # its first attempt's, so it rides with the next batch day instead).
+    # Set GPU_BATCH_DAYS to 0,1,2,3,4,5,6 to go back to every day. The env
+    # values are read in __init__ (a malformed one falls back to these).
+    GPU_BATCH_DAYS = {0, 2, 4}
+    GPU_BATCH_START_HOUR = 5
+    GPU_BATCH_SETTLE_MINUTES = 15
+    GPU_BATCH_MIN_PENDING = 10
+    GPU_BATCH_MAX_WAIT_HOURS = 48
     MAX_GPU_RUNTIME = 7200  # Soft cap: destroy after 2h ONLY if no job is processing
     # Absolute ceiling: destroy even mid-job. Exists so a pathological document
     # (or a wedged worker that still counts as 'processing') cannot bill
@@ -267,6 +273,7 @@ class GPUOrchestrator:
             raise ValueError("DO_API_TOKEN environment variable not set")
 
         self.ssh_key_id = os.environ.get('DO_SSH_KEY_ID')
+        self._read_batch_settings()
         self.worker_start_failures = 0  # Track consecutive worker start failures
         self._runtime_defer_logged_at = None  # Throttle for soft-cap deferral logs
         self.MAX_WORKER_FAILURES = 3  # Destroy droplet after this many failures
@@ -294,6 +301,35 @@ class GPUOrchestrator:
         # left were cleared once, by hand-equivalent code, on 2026-10-23; an
         # unmarked line now is treated as hand-maintained and left alone.
         self._prune_pg_hba()
+
+    def _read_batch_settings(self):
+        """The GPU_BATCH_* environment overrides, each falling back to the
+        class default with a logged warning when it does not parse: a typo
+        in gpu_orchestrator.env must not stop the service from polling."""
+        def _int(name):
+            raw = os.environ.get(name)
+            if raw is None or not raw.strip():
+                return getattr(self, name)
+            try:
+                return int(raw)
+            except ValueError:
+                logger.warning(f"{name}={raw!r} is not a number; using {getattr(self, name)}")
+                return getattr(self, name)
+
+        raw_days = os.environ.get('GPU_BATCH_DAYS')
+        if raw_days and raw_days.strip():
+            try:
+                days = {int(d) for d in raw_days.split(',') if d.strip()}
+                if not days or any(d < 0 or d > 6 for d in days):
+                    raise ValueError(raw_days)
+                self.GPU_BATCH_DAYS = days
+            except ValueError:
+                logger.warning(f"GPU_BATCH_DAYS={raw_days!r} is not weekday numbers 0-6; "
+                               f"using {sorted(self.GPU_BATCH_DAYS)}")
+        self.GPU_BATCH_START_HOUR = _int('GPU_BATCH_START_HOUR')
+        self.GPU_BATCH_SETTLE_MINUTES = _int('GPU_BATCH_SETTLE_MINUTES')
+        self.GPU_BATCH_MIN_PENDING = _int('GPU_BATCH_MIN_PENDING')
+        self.GPU_BATCH_MAX_WAIT_HOURS = _int('GPU_BATCH_MAX_WAIT_HOURS')
 
     def _load_state(self):
         """Load orchestrator state from file"""
@@ -1112,7 +1148,9 @@ class GPUOrchestrator:
         if self._deferred_pending != pending:
             logger.info(
                 f"{pending} job(s) pending; waiting for a batch day "
-                f"(GPU_BATCH_DAYS={sorted(self.GPU_BATCH_DAYS)}), "
+                f"(GPU_BATCH_DAYS={sorted(self.GPU_BATCH_DAYS)} from "
+                f"{self.GPU_BATCH_START_HOUR:02d}:00 Toronto, queue quiet "
+                f"{self.GPU_BATCH_SETTLE_MINUTES} min), "
                 f"{self.GPU_BATCH_MIN_PENDING} pending or "
                 f"{self.GPU_BATCH_MAX_WAIT_HOURS}h of waiting"
             )
@@ -1125,18 +1163,25 @@ class GPUOrchestrator:
         """Why the queue should run now, or None to keep waiting."""
         from zoneinfo import ZoneInfo
         from django.utils import timezone as dj_tz
+        now = dj_tz.now()
         today = datetime.now(ZoneInfo('America/Toronto'))
-        if today.weekday() in self.GPU_BATCH_DAYS:
-            return f"batch day ({today:%A}), {pending} pending"
+        pending_jobs = DocumentProcessingJob.objects.filter(
+            status='pending', document_type__in=self.HEAVY_JOB_TYPES,
+        )
+        if today.weekday() in self.GPU_BATCH_DAYS and today.hour >= self.GPU_BATCH_START_HOUR:
+            newest = pending_jobs.order_by('-created_at').values_list('created_at', flat=True).first()
+            quiet_for = (now - newest).total_seconds() / 60 if newest else None
+            if quiet_for is None or quiet_for >= self.GPU_BATCH_SETTLE_MINUTES:
+                return f"batch day ({today:%A}), {pending} pending"
+            return None  # jobs are still arriving; one droplet for all of them
         if pending >= self.GPU_BATCH_MIN_PENDING:
             return f"{pending} pending >= {self.GPU_BATCH_MIN_PENDING}"
         oldest = (
-            DocumentProcessingJob.objects.filter(
-                status='pending', document_type__in=self.HEAVY_JOB_TYPES,
-            ).order_by('created_at').values_list('created_at', flat=True).first()
+            pending_jobs.filter(retry_count=0)
+            .order_by('created_at').values_list('created_at', flat=True).first()
         )
         if oldest is not None:
-            waited = (dj_tz.now() - oldest).total_seconds() / 3600
+            waited = (now - oldest).total_seconds() / 3600
             if waited >= self.GPU_BATCH_MAX_WAIT_HOURS:
                 return f"oldest job has waited {waited:.0f}h"
         return None

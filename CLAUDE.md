@@ -362,10 +362,14 @@ goldventure-platform/
 - GPU Worker processes with Docling + GPU, stores chunks in PostgreSQL + ChromaDB
 - Auto-destroyed after 5min idle
 - Batched since 2026-10-22: a pending queue starts the droplet only on
-  Mon/Wed/Fri (Toronto), or any day once 10 jobs are pending or the oldest
-  has waited 48 h (`GPU_BATCH_DAYS` / `GPU_BATCH_MIN_PENDING` /
-  `GPU_BATCH_MAX_WAIT_HOURS` in the orchestrator's environment). A nightly
-  spin-up for one or two reports was mostly boot plus idle time.
+  Mon/Wed/Fri (Toronto) from 05:00 once no job has been queued for 15 min
+  (so the weekend's leftovers and the 04:00/04:05 hunts' jobs share one
+  droplet), or any day once 10 jobs are pending or the oldest never-retried
+  job has waited 48 h (`GPU_BATCH_DAYS` / `GPU_BATCH_START_HOUR` /
+  `GPU_BATCH_SETTLE_MINUTES` / `GPU_BATCH_MIN_PENDING` /
+  `GPU_BATCH_MAX_WAIT_HOURS` in `gpu_orchestrator.env`, read at start, a
+  malformed value logged and defaulted). A nightly spin-up for one or two
+  reports was mostly boot plus idle time.
 - **NEVER process documents on CPU** — causes 100% CPU, very slow. Since
   2026-10-31 docling is not in the main server venv at all:
   `document_processor_hybrid.py`'s CPU path raises `CPU_PROCESSING_DISABLED`.

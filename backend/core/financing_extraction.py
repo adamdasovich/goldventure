@@ -550,6 +550,9 @@ def _call_claude(text: str, title: str, company_name: str, release_date) -> tupl
     except anthropic.RateLimitError as exc:
         raise ExtractionError('Claude rate limit; try again in a minute') from exc
     except anthropic.APIStatusError as exc:
+        from claude_integration import billing
+        if billing.notice('financing_extraction', exc):
+            raise ExtractionError('The Anthropic account is out of credit') from exc
         raise ExtractionError(f'Claude API error {exc.status_code}: {exc.message}') from exc
     except anthropic.APIConnectionError as exc:
         raise ExtractionError('Could not reach the Claude API') from exc

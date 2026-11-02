@@ -291,7 +291,12 @@ def submit(requests: list[dict], note: str = "") -> list:
     rows = []
     for i in range(0, len(requests), BATCH_SIZE):
         chunk = requests[i:i + BATCH_SIZE]
-        batch = client.messages.batches.create(requests=chunk)
+        try:
+            batch = client.messages.batches.create(requests=chunk)
+        except Exception as exc:  # noqa: BLE001
+            from claude_integration import billing
+            billing.notice('news_summaries', exc)
+            raise
         row = NewsSummaryBatch.objects.create(
             batch_id=batch.id,
             request_count=len(chunk),

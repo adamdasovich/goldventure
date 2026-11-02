@@ -163,6 +163,7 @@ export default function SocratesConversation({
     isLoading,
     streamStatus,
     limitReached,
+    paused,
     needsAccount,
     offer,
     tier,
@@ -405,8 +406,10 @@ export default function SocratesConversation({
         ? "lg:hidden"
         : "hidden";
 
-  const placeholder = limitReached
-    ? "Socrates has said enough for today"
+  const placeholder = paused
+    ? "Socrates is paused until the account is topped up"
+    : limitReached
+      ? "Socrates has said enough for today"
     : isLoading
       ? "Socrates is reading…"
       : scope
@@ -527,14 +530,14 @@ export default function SocratesConversation({
             rows={1}
             maxLength={8000}
             placeholder={placeholder}
-            disabled={isLoading || limitReached}
+            disabled={isLoading || limitReached || paused}
             aria-label="Your question for Socrates"
             className="glass-light min-h-11 flex-1 resize-none rounded-[var(--radius-sm)] border border-slate-600 px-4 py-2.5 text-[15px] text-slate-100 placeholder-slate-500 transition-smooth focus:border-gold-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
           />
           <Button
             onClick={() => send(input)}
             disabled={
-              isLoading || !input.trim() || limitReached || scopePicking
+              isLoading || !input.trim() || limitReached || paused || scopePicking
             }
             variant="primary"
             aria-label="Send"
