@@ -372,6 +372,18 @@ goldventure-platform/
 - The droplet's cloud-init installs the pins in `deploy/requirements-gpu.txt`
   (inlined by `_get_cloud_init_script`; torch from the CUDA index named by
   `GPU_TORCH_INDEX_URL`, default cu126). `GPU_DROPLET_VPC_UUID` is optional.
+  The image is Ubuntu 22.04 / **Python 3.10** (the main server is 3.12):
+  every pin in that file must support 3.10, checked on PyPI before a bump.
+  Pillow 13.0.0 (3.11+) killed every cloud-init on 2026-11-02 and the
+  orchestrator cycled ~60 droplets at $0.28 each. Since then the cloud-init
+  wait reads `cloud-init status` and gives up the moment it says error (the
+  error lines of cloud-init-output.log go to the orchestrator log), and
+  after `GPU_MAX_BOOT_FAILURES` (3) consecutive droplets that never reached a
+  running worker no droplet is created for `GPU_BOOT_FAILURE_HOLD_HOURS` (12)
+  or until `requirements-gpu.txt` / `gpu_orchestrator.py` changes on disk
+  (a pull lifts it); ADMIN_EMAIL gets one notice. Both counters live in
+  `/var/run/gpu_orchestrator_state.json`, so the restart every deploy does
+  not reset them; delete the `boot_*` keys there to clear a hold by hand.
 - Let GPU orchestrator handle all `DocumentProcessingJob` records
 
 ```bash
