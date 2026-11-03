@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { openAskEditor } from "@/components/AskEditorWidget";
 import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
 import { ASK_SOCRATES_PATH } from "@/lib/socrates";
+import { trackSocrates } from "@/lib/analytics";
 import {
   PLATFORM_STATS_FALLBACK,
   fmtCount,
@@ -13,10 +15,11 @@ import {
 } from "@/lib/platformStats";
 
 /* ─── The Platform Map ───
-   One diagram for the whole product: Ask Socrates sits at the top with the
-   library he reads, the sources listed inside his card, and every
-   user-facing feature hangs below it in five job-based clusters. The shape
-   is the argument — everything on the site draws from the one library.
+   One diagram for the whole product: Ask Socrates sits at the top as the
+   way into the library, with the sources he reads listed inside his card,
+   and every user-facing feature hangs below in five job-based clusters.
+   The connector means the features draw on the same library he answers
+   from, not that he runs them; the card's copy says so in those terms.
 
    The top card was "The Intelligence Engine" until 2026-11-03: a second
    name pitching what Socrates does, above a flagship "Ask Socrates" card
@@ -205,11 +208,11 @@ const HOW_IT_WORKS: { lead: string; body: string }[] = [
   },
   {
     lead: "Point-and-click when you prefer it.",
-    body: "Screeners, the financing trackers, the news archive and company pages all draw from the same library, so you never need to type a question to use it.",
+    body: "The screeners, the financing trackers, the news archive and company pages draw on the same library Socrates reads, for when you would rather browse than ask.",
   },
   {
     lead: "Take it with you.",
-    body: "Any list you build can be exported as CSV for your own models.",
+    body: "Any list you build can be exported as CSV for your own models, from the same library his answers come from.",
   },
   {
     lead: "See exactly what is inside.",
@@ -225,6 +228,7 @@ export default function PlatformMap({
 }) {
   const s = stats ?? PLATFORM_STATS_FALLBACK;
   const [expanded, setExpanded] = useState(false);
+  const pathname = usePathname();
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7">
@@ -235,17 +239,19 @@ export default function PlatformMap({
       />
 
       {/* ── Ask Socrates ── */}
-      {/* Collapsed: three sentences and one live line. It used to print six
-          counts and the crawl schedule, which took most of a phone screen
-          and said nothing about what the thing does for a reader. The
+      {/* Collapsed: three sentences, one live line and a row of two pills
+          (ask, see how it works), which wraps to two rows on a 320px phone.
+          It used to print six counts and the crawl schedule, which took most
+          of a phone screen and said nothing about what the thing does for a
+          reader. The
           sources it reads now sit inside the expanded view; before that they
           were a row of pills above the card, which wrapped to four rows on a
           phone and pushed the card — the point of the map — off the first
           screen. */}
       <div className="relative mx-auto max-w-2xl rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-5 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] sm:px-6">
-        <span className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
+        <h2 className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
           Ask Socrates
-        </span>
+        </h2>
         <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-slate-300">
           Hundreds of junior mining companies, with their press releases,
           financings and technical reports, in one library refreshed every
@@ -271,9 +277,15 @@ export default function PlatformMap({
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
           <Link
             href={ASK_SOCRATES_PATH}
+            onClick={() =>
+              trackSocrates("open", {
+                surface: pathname === "/platform" ? "platform" : "home",
+                via: "platform_map",
+              })
+            }
             className="inline-flex min-h-11 items-center rounded-full border border-gold-500/60 bg-gold-500/10 px-4 py-2 text-sm font-semibold text-gold-200 transition-colors hover:bg-gold-500/20"
           >
-            Ask Socrates →
+            Ask a question →
           </Link>
           <button
             type="button"
@@ -292,32 +304,33 @@ export default function PlatformMap({
           </button>
         </div>
 
-        {expanded && (
-          <div
-            id="socrates-details"
-            className="mt-4 border-t border-gold-500/20 pt-4 text-left"
-          >
-            <ul className="space-y-3 text-sm leading-relaxed text-slate-300">
-              {HOW_IT_WORKS.map(({ lead, body }) => (
-                <li key={lead}>
-                  <span className="font-semibold text-slate-100">{lead}</span>{" "}
-                  {body}
-                </li>
-              ))}
-            </ul>
+        {/* Always rendered, hidden when collapsed, so the button's
+            aria-controls names an element that exists. */}
+        <div
+          id="socrates-details"
+          hidden={!expanded}
+          className="mt-4 border-t border-gold-500/20 pt-4 text-left"
+        >
+          <ul className="space-y-3 text-sm leading-relaxed text-slate-300">
+            {HOW_IT_WORKS.map(({ lead, body }) => (
+              <li key={lead}>
+                <span className="font-semibold text-slate-100">{lead}</span>{" "}
+                {body}
+              </li>
+            ))}
+          </ul>
 
-            {/* The last bullet's proof: what it reads, and on what schedule. */}
-            <div className="mt-4 border-t border-gold-500/20 pt-3 text-center text-xs leading-relaxed text-slate-400">
-              <p>
-                Refreshed every morning at 7 AM ET · share prices at every close
-                · industry media three times a day
-              </p>
-              <p className="mt-1 font-mono text-[11px] text-slate-500">
-                {SOURCES.join(" · ")}
-              </p>
-            </div>
+          {/* The last bullet's proof: what it reads, and on what schedule. */}
+          <div className="mt-4 border-t border-gold-500/20 pt-3 text-center text-xs leading-relaxed text-slate-400">
+            <p>
+              Refreshed every morning at 7 AM ET · share prices at every close ·
+              industry media three times a day
+            </p>
+            <p className="mt-1 font-mono text-[11px] text-slate-500">
+              {SOURCES.join(" · ")}
+            </p>
           </div>
-        )}
+        </div>
       </div>
 
       <div

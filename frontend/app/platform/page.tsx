@@ -156,8 +156,8 @@ export default async function PlatformPage() {
             the library by the next morning&rsquo;s crawl, summarised the
             morning after, and searchable through Ask Socrates from then on.
             Nothing here is described as real-time, because it is not; it is
-            daily, and the timestamps on the Socrates card above show when each
-            part last ran.
+            daily, and the stamps on the Socrates card above show when the
+            latest release was filed and the latest close recorded.
           </p>
         </section>
 

@@ -185,8 +185,9 @@ export default function HomeClient({
       {/* ════════ The Platform Map ════════ */}
       {/* Replaced the tabbed feature directory 2026-09-06. Same slot, same
           job, one difference: the map leads with WHY the features exist — the
-          database at the centre — instead of listing them flat. Every card
-          links straight to its page. */}
+          library at the top, through Socrates's card since 2026-11-03 —
+          instead of listing them flat. Every card links straight to its
+          page. */}
       <section
         id="features"
         className="pt-4 md:pt-6 pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"

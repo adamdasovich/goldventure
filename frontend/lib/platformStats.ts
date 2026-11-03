@@ -28,9 +28,10 @@ export interface PlatformStats {
   price_records: number;
   /** GlossaryTerm rows, printed on the platform map's Glossary card. */
   glossary_terms: number;
-  /** ISO timestamps, or null. The platform map's Socrates card prints these
-   *  in place of the word "real-time": the data is refreshed on a schedule,
-   *  and a stamp is more convincing than an adjective. */
+  /** ISO timestamps, or null. The platform map's Socrates card prints the
+   *  release and price stamps in place of the word "real-time": the data is
+   *  refreshed on a schedule, and a stamp is more convincing than an
+   *  adjective. Nothing prints last_article_at yet. */
   last_release_added: string | null;
   last_price_date: string | null;
   last_article_at: string | null;

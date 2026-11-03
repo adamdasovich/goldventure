@@ -25,7 +25,7 @@
  * back to its own heuristics rather than being told something false.
  */
 export const ROUTE_LAST_MODIFIED: Record<string, string> = {
-  "/": "2026-05-28",
+  "/": "2026-11-03",
   "/companies": "2026-08-09",
   "/glossary": "2026-08-04",
   "/metals": "2026-08-04",
@@ -46,7 +46,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/open-financings": "2026-08-04",
   "/about": "2026-01-05",
   "/privacy": "2026-09-13",
-  "/platform": "2026-09-06",
+  "/platform": "2026-11-03",
   "/daily-briefing": "2026-08-26",
 
   // Guides

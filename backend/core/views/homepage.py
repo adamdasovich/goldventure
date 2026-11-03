@@ -112,9 +112,9 @@ def platform_stats(request):
     # Key is versioned: the payload gained fields on 2026-08-31 and the old
     # 10-minute cache would otherwise keep serving the previous shape, which
     # looks exactly like a deploy that did not take.
-    # v3 (2026-09-15): corpus-size and freshness fields for the platform map's
-    # top card (the Socrates card since 2026-11-03), so the numbers printed
-    # there are read, never typed.
+    # v3 (2026-09-15): corpus-size and freshness fields, so the numbers
+    # printed are read, never typed. The counts are on /platform's step list;
+    # the release and price stamps on the map's Socrates card.
     # v4 (2026-09-15): glossary_terms, printed on the platform map's Glossary
     # card, which was hardcoded at 110 for about an hour.
     cached = cache.get(PLATFORM_STATS_CACHE_KEY)
@@ -150,7 +150,8 @@ def platform_stats(request):
 
     # Freshness, as timestamps rather than the word "real-time": when the
     # newest press release was filed, the latest price close on record, and
-    # the last industry article scraped. The card prints these.
+    # the last industry article scraped. The map's Socrates card prints the
+    # first two; nothing prints the third yet.
     last_release_added = NewsRelease.objects.aggregate(t=Max('created_at'))['t']
     last_price_date = MarketData.objects.aggregate(d=Max('date'))['d']
     last_article_at = NewsArticle.objects.aggregate(t=Max('scraped_at'))['t']
