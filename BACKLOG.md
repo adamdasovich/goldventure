@@ -73,6 +73,11 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [~] scraping -- AIM listings: Yahoo quotes in pence ('GBp'), which the scraper's three-letter upper-casing relabels GBP (100x); 'aim' is in `YAHOO_SUFFIXES` while CLAUDE.md says ASX / US; divide by 100 or drop the suffix when an AIM issuer is added (owner: not now) <!-- 2026-10-15 -->
 - [~] scraping -- a class-share ticker stored with a dot ('ABC.A') is sent to Yahoo bare instead of 'ABC-A.TO'; none exists today (owner: not now) <!-- 2026-10-15 -->
 - [~] scraping -- US / ASX names miss a session on every TSX holiday: the fetch refuses on Toronto holidays and the daily path takes only the latest bar; `backfill_price_history --company ID` fills a gap by hand (owner: Canadian site, ignore) <!-- 2026-10-15 -->
+- [ ] frontend -- `last_article_at` is returned by `/api/platform-stats/` (an aggregate on every cache miss) but nothing prints it: add "industry media to <stamp>" to the platform map's Socrates card live line, or drop the field and its query <!-- 2026-11-03 -->
+- [ ] frontend -- `AskSocratesPanel`'s three preset questions on /platform fire no `trackSocrates` event (the guide chips fire `guide_prompt`, the map CTA `open` with `via=platform_map`), so its clicks are invisible in GA4 <!-- 2026-11-03 -->
+- [ ] frontend -- the homepage's first screens link to /ask-socrates three times (mascot, hero CTA, the map's Socrates card CTA); after a few weeks of `socrates_open` with `via=platform_map`, drop the map CTA if it draws next to nothing <!-- 2026-11-03 -->
+- [ ] frontend -- the gold CTA pill's class string is hand-copied in PlatformMap.tsx, HomeClient.tsx (hero), CoreShackTeaser.tsx and CoreShackCard.tsx, differing only in rounding, padding and border alpha; fold it into a `components/ui/Button` variant <!-- 2026-11-03 -->
+- [ ] frontend -- `components/AskSocratesPanel.tsx` sits in `components/` while every other Socrates surface is in `components/socrates/`; move it (one import, app/platform/page.tsx) <!-- 2026-11-03 -->
 
 ## Done
 
