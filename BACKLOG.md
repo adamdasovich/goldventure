@@ -84,14 +84,13 @@ One line per item. Newest sections at top, `Done` at the bottom.
 ### 2026-11
 
 - [x] frontend -- `AskSocratesPanel`'s three preset questions on /platform fire no `trackSocrates` event (the guide chips fire `guide_prompt`, the map CTA `open` with `via=platform_map`), so its clicks are invisible in GA4 <!-- 2026-11-03 --> Done 2026-11-03: `socrates_preset` with `via=platform`
-- [x] frontend -- engagement overhaul from the 2026-11-03 review (artifact "Engagement review"), built 2026-11-03, NOT committed or deployed:
+- [x] frontend -- engagement overhaul from the 2026-11-03 review (artifact "Engagement review"), built and deployed 2026-11-03 (229387d; migration 0127 applied, Celery restarted, gunicorn reloaded, frontend deploy.sh with every asset 200):
   - Question and Watch kept through sign-up; registration lands on /dashboard.
   - Published-answers library, homepage hero questions, contextual Ask Socrates chips, tool links in sources, "Ask this every Saturday".
   - Dashboard "Start here" and role order, broker sign-up type, notification settings, daily alerts digest.
   - Grouped Tools menu and re-clustered platform map, financing pages renamed (Placement Portal, Closed Financings, Weekly Financing Roundup).
   - Owner calls the same day: watchlist briefing moved to Saturday 8 AM ET with the postal address in its footer, the About page says "lightning fast" instead of "real-time", "unlimited AI chat" removed from the post-beta welcome email, directory insider conviction stays public (the profile already shows the score and label).
   - Tool fixes and events; project pages, reports list, financing timeline, MD&A sections, similar companies.
-  - Deploy needs migration 0127, a Celery restart, then the frontend.
   - See CLAUDE.md "Watchlist, dashboard and return emails". <!-- 2026-11-03 -->
 
 - [x] docs -- `docs/CLAUDE.md` was a 230-line stale copy of the root guide from before the three-queue split (`systemctl restart celery-worker celery-beat`); nothing referenced it. Deleted 2026-11-01 <!-- 2026-11-01 -->
