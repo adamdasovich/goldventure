@@ -184,11 +184,16 @@ export default function HomeClient({
                 that prefill Socrates, and one answer he has already given,
                 readable without an account. The button row under them came
                 off 2026-11-03 for vertical room: the label is now the empty
-                entry to /ask-socrates (its padding, cancelled by the negative
-                margin, is the 44px phone target without adding height), and
-                the news link sits in the chip row in slate so it does not
-                read as a fourth question. */}
-            <p className="mb-2 text-xs uppercase tracking-[0.14em]">
+                entry to /ask-socrates. Its padding, cancelled by the negative
+                margin, makes a 44px target at every width (tablets included:
+                it is the hero's only real link there); the paragraph's mb-3.5
+                equals the padding below the text, so the target stops at the
+                chip row instead of running under the first chip. The focus
+                ring is drawn inside that box (the `!` beats globals.css's
+                unlayered *:focus-visible) so it crosses neither. The news
+                link sits in the chip row in slate so it does not read as a
+                fourth question. */}
+            <p className="mb-3.5 text-xs uppercase tracking-[0.14em]">
               <Link
                 href={ASK_SOCRATES_PATH}
                 onClick={() =>
@@ -197,7 +202,7 @@ export default function HomeClient({
                     via: "home_hero_label",
                   })
                 }
-                className="-my-3.5 inline-flex items-center gap-1 py-3.5 text-slate-400 transition-colors hover:text-gold-300 md:my-0 md:py-0"
+                className="-my-3.5 inline-flex items-center gap-1 py-3.5 text-slate-400 transition-colors hover:text-gold-300 focus-visible:-outline-offset-2!"
               >
                 Ask Socrates
                 <span aria-hidden="true">&rarr;</span>
