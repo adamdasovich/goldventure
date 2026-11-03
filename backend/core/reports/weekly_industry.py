@@ -22,6 +22,7 @@ from django.db.models import Avg, Count, Sum, Q
 from django.utils import timezone
 
 from core.reports.financial_filings import get_financial_filings
+from core.reports.ga4 import EXCLUDED_COUNTRIES
 from core.reports.insider_activity import get_insider_activity
 from core.reports.scoring import dedupe_releases
 
@@ -1208,6 +1209,9 @@ def collect_weekly_data(week_ending: date) -> dict[str, Any]:
             for a in attention
         ],
         'attention': attention,
+        # What `attention` left out, for the methodology line: reports built
+        # before 2026-11-03 lack the key, and their rows include Singapore.
+        'attention_excluded_countries': list(EXCLUDED_COUNTRIES),
         'breadth': breadth,
         'open_financings': get_open_financings(week_ending),
         'warrant_radar': get_warrant_radar(week_ending),

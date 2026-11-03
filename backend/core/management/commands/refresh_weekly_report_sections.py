@@ -61,6 +61,11 @@ class Command(BaseCommand):
             if not fresh.get('attention') and old.get('attention'):
                 fresh['attention'] = old['attention']
                 fresh['ga4_top_companies'] = old.get('ga4_top_companies', [])
+                # The kept rows were counted under the old exclusion, if any.
+                if 'attention_excluded_countries' in old:
+                    fresh['attention_excluded_countries'] = old['attention_excluded_countries']
+                else:
+                    fresh.pop('attention_excluded_countries', None)
             report.data_snapshot = fresh
             fields = ['data_snapshot', 'updated_at']
 

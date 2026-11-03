@@ -294,6 +294,9 @@ export interface WeeklyData {
     had_news: boolean;
     ret: number | null;
   }[];
+  // Countries left out of `attention` (since 2026-11-03); absent on reports
+  // whose rows were counted without an exclusion.
+  attention_excluded_countries?: string[];
   open_financings?: {
     items: {
       financing_id: number;
@@ -819,6 +822,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
       r.release_type === "study_results",
   );
   const attention = (data.attention || []).slice(0, 10);
+  const attentionExcluded = data.attention_excluded_countries || [];
   const mixOrder = [
     "drill_results",
     "financing",
@@ -2496,8 +2500,10 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
         {attention.length > 0 && (
           <p className="mb-2 break-inside-avoid">
             <strong>Attention.</strong> Page views of company profiles over the
-            window, excluding visits from Singapore, where cloud crawler farms
-            geolocate.
+            window
+            {attentionExcluded.length > 0 &&
+              `, excluding visits from ${attentionExcluded.join(" and ")}, where cloud crawler farms geolocate`}
+            .
           </p>
         )}
         <p className="mb-2 break-inside-avoid">
