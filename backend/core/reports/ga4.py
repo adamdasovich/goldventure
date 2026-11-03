@@ -24,6 +24,13 @@ logger = logging.getLogger(__name__)
 
 COMPANY_PATH_RE = re.compile(r'^/companies/(\d+)(?:-([\w\-]+))?/?$')
 
+# Countries whose views are left out of the ranking. Singapore is where the
+# cloud crawler farms geolocate (Alibaba until 2026-08-14, Tencent from
+# 2026-09-14): one-page, 2.6 s, zero-engagement sessions that were 590 of 708
+# company-page views in the week to 2026-11-03. nginx blocks the ranges now;
+# this keeps the attention rows clean if the farm rotates again first.
+EXCLUDED_COUNTRIES = ('Singapore',)
+
 
 def _enabled() -> bool:
     return bool(
@@ -55,6 +62,7 @@ def fetch_top_company_pageviews(
             Metric,
             RunReportRequest,
             FilterExpression,
+            FilterExpressionList,
             Filter,
         )
         from google.oauth2 import service_account
@@ -77,13 +85,23 @@ def fetch_top_company_pageviews(
                 end_date=end.isoformat(),
             )],
             dimension_filter=FilterExpression(
-                filter=Filter(
-                    field_name='pagePath',
-                    string_filter=Filter.StringFilter(
-                        match_type=Filter.StringFilter.MatchType.BEGINS_WITH,
-                        value='/companies/',
-                    ),
-                ),
+                and_group=FilterExpressionList(expressions=[
+                    FilterExpression(filter=Filter(
+                        field_name='pagePath',
+                        string_filter=Filter.StringFilter(
+                            match_type=Filter.StringFilter.MatchType.BEGINS_WITH,
+                            value='/companies/',
+                        ),
+                    )),
+                    FilterExpression(not_expression=FilterExpression(
+                        filter=Filter(
+                            field_name='country',
+                            in_list_filter=Filter.InListFilter(
+                                values=list(EXCLUDED_COUNTRIES),
+                            ),
+                        ),
+                    )),
+                ]),
             ),
             limit=200,
         )
