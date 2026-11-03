@@ -56,14 +56,18 @@ export default function MdaSections({
           >
             From the latest MD&amp;A
           </h3>
-          <a
-            href={doc.source_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-11 sm:min-h-0 items-center text-xs text-slate-500 hover:text-slate-300 underline underline-offset-2"
-          >
-            {doc.period_label}
-          </a>
+          {/^https?:\/\//i.test(doc.source_url || "") ? (
+            <a
+              href={doc.source_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 sm:min-h-0 items-center text-xs text-slate-500 hover:text-slate-300 underline underline-offset-2"
+            >
+              {doc.period_label}
+            </a>
+          ) : (
+            <span className="text-xs text-slate-500">{doc.period_label}</span>
+          )}
         </div>
         <div className="divide-y divide-slate-800">
           {data.sections.map((s) => (

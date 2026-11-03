@@ -296,6 +296,7 @@ class FinancialDataServer(BaseMCPServer):
             for f in financings[:50]:  # Limit to 50 results
                 result["financings"].append({
                     "company": f.company.name,
+                    "company_id": f.company_id,
                     "ticker": f.company.ticker_symbol,
                     "type": f.financing_type,
                     "amount_raised": float(f.amount_raised_usd),

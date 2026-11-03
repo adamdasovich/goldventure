@@ -743,8 +743,10 @@ in `claude_integration/client_optimized.py` streams it.
       6:00 AM ET on the **`scrape`** queue (the RAG manager does not fit
       celery-worker's memory cap). The re-ask turn is saved with
       `mode='recurring'`, counts against that day's cap, and is idempotent
-      per Toronto week.
-    - `recurring_answers(user)` feeds the 8:00 AM Saturday email.
+      per Toronto week. It stops at 7:50 AM whenever it started (the scrape
+      queue can be busy at 6:00).
+    - `recurring_answers(user)` feeds the 8:00 AM Saturday email, reading
+      answers since 00:00 on the most recent Saturday.
     - `manage.py run_recurring_socrates` is a dry run by default.
     - Shared pipeline: `views/ai_chat.answer_question`.
 

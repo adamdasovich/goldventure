@@ -9,6 +9,8 @@ import requests
 import anthropic
 from datetime import datetime
 
+from celery.exceptions import SoftTimeLimitExceeded
+
 from django.http import StreamingHttpResponse
 
 from rest_framework import viewsets, status, permissions
@@ -247,12 +249,14 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
         _release_if_unrecorded(usage, False)
         raise
 
+    recorded = False
     try:
         # Record the real cost of the whole tool loop as the API reported it.
         usage.record_usage(
             result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
             reserved=True,
         )
+        recorded = True
         tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
         _log_assistant_turn(log_tag, user.id, tools_called, result.get('usage', {}))
 
@@ -262,7 +266,16 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
             result.get('sources'), result.get('follow_up'), tools_called,
             stats=_turn_stats(started, result),
         )
+    except SoftTimeLimitExceeded:
+        # A Celery soft limit is the caller's signal to stop, not a save
+        # failure: let it through (the recurring run stops on it).
+        _release_if_unrecorded(usage, recorded)
+        raise
     except Exception as e:
+        # If the usage could not be recorded the reader is not charged for
+        # an answer they never see, as before; once it is recorded, the
+        # question counts.
+        _release_if_unrecorded(usage, recorded)
         raise AnsweredButNotSaved(str(e)) from e
     result['dialogue'] = saved
     result['dialogue_id'] = saved['id'] if saved else None

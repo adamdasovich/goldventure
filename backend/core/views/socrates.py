@@ -12,6 +12,7 @@ import logging
 import re
 from datetime import date, timedelta
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
@@ -142,6 +143,10 @@ def persist_turns(user, options: dict, company, question: str, answer: str,
             )
             dialogue.save(update_fields=['company', 'updated_at'])
             return dialogue_brief(dialogue)
+    except SoftTimeLimitExceeded:
+        # A Celery task's signal to stop (the Saturday re-ask), not a save
+        # failure to log and swallow.
+        raise
     except Exception:  # noqa: BLE001
         logger.exception("Could not save Socrates turns for user %s", getattr(user, 'id', None))
         return None
@@ -279,6 +284,15 @@ def socrates_dialogue_detail(request, dialogue_id):
         with transaction.atomic():
             if 'recurring_weekly' in request.data:
                 recurring = _as_bool(request.data.get('recurring_weekly'))
+                if recurring:
+                    # The row as it is now, locked: `d` was read before the
+                    # transaction, and a publish landing in between (which
+                    # switches the flag off) must not be overwritten.
+                    fresh = (SocratesDialogue.objects.select_for_update()
+                             .filter(pk=d.pk).values('is_public', 'recurring_weekly').first())
+                    if fresh:
+                        d.is_public = fresh['is_public']
+                        d.recurring_weekly = fresh['recurring_weekly']
                 if recurring and not d.recurring_weekly:
                     error = _recurring_refusal(request.user, d)
                     if error:

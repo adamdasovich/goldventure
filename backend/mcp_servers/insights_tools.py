@@ -760,6 +760,7 @@ class InsightsToolsServer(BaseMCPServer):
 
         return {
             "company": company.name,
+            "company_id": company.id,
             "found": True,
             "projects": project_reports,
             "note": (
@@ -1158,6 +1159,7 @@ class InsightsToolsServer(BaseMCPServer):
 
         return {
             "company": company.name,
+            "company_id": company.id,
             "ticker": self._ticker_display(company),
             "found": True,
             "current_shares_outstanding": shares_outstanding,

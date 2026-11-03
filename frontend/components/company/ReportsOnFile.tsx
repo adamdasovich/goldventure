@@ -51,14 +51,22 @@ export default function ReportsOnFile({
             className="py-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
           >
             <div className="min-w-0">
-              <a
-                href={r.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-200 hover:text-gold-400 leading-snug break-words"
-              >
-                {r.title}
-              </a>
+              {/* A link only to an absolute URL, as on the project page: a
+                  scraped site-relative path resolves to this site and 404s. */}
+              {/^https?:\/\//i.test(r.url || "") ? (
+                <a
+                  href={r.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-slate-200 hover:text-gold-400 leading-snug break-words"
+                >
+                  {r.title}
+                </a>
+              ) : (
+                <span className="text-slate-200 leading-snug break-words">
+                  {r.title}
+                </span>
+              )}
               <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-slate-500">
                 <span>{r.document_type_label}</span>
                 {r.document_date && (

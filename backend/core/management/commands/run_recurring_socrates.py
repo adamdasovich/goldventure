@@ -26,6 +26,24 @@ PRICE_PER_MTOK = (2.0, 10.0)
 TOKEN_HISTORY_DAYS = 30
 
 
+def _message_limit(user, usage, chat_limit_for):
+    """The daily message limit try_reserve_message will enforce for `user`,
+    worked out as views.ai_chat.get_or_create_ai_usage sets it, without
+    writing: the subscription's limit, else the free tier's, except that a
+    superuser without a subscription keeps the usage row's own limit (or
+    the model default for a new row). 0 means unlimited."""
+    from core.models import PlatformSubscription, UserAIUsage
+
+    sub = PlatformSubscription.objects.filter(user=user).first()
+    if sub is not None:
+        return sub.daily_chat_limit
+    if not user.is_superuser:
+        return chat_limit_for(user)
+    if usage is not None:
+        return usage.daily_message_limit
+    return UserAIUsage._meta.get_field('daily_message_limit').default
+
+
 class Command(BaseCommand):
     help = 'Ask the recurring Socrates questions due this week (dry run unless --apply)'
 
@@ -86,7 +104,7 @@ class Command(BaseCommand):
                 continue
             usage = UserAIUsage.objects.filter(user=u).first()
             used = usage.messages_today if usage and usage.last_reset_date >= today else 0
-            limit = chat_limit_for(u)
+            limit = _message_limit(u, usage, chat_limit_for)
             left[u.pk] = (None if limit == 0 else max(0, limit - used), limit, used)
 
         taken = defaultdict(int)

@@ -76,13 +76,13 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const TOKEN_REFRESH_INTERVAL = 50 * 60 * 1000;
 
 /** The front-door pages: registering from one of these lands on the
- *  dashboard. From anywhere else the page reloads in place (see register). */
+ *  dashboard. From anywhere else the page reloads in place (see register).
+ *  /pricing is not one: a visitor there signed up to choose a plan. */
 const SIGNUP_TO_DASHBOARD_PATHS = new Set([
   "/",
   "/platform",
   "/daily-briefing",
   "/about",
-  "/pricing",
   "/dashboard",
 ]);
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";

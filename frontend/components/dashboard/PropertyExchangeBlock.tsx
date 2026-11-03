@@ -29,7 +29,9 @@ export interface RecentInquiry {
 }
 
 /** Prospectors and companies list ground; everyone else sees the block
- *  only once they have a listing or an inquiry of their own. */
+ *  once they have a listing, an inquiry or a saved property of their own.
+ *  Saved properties count: the block holds the only link to them, and an
+ *  investor who saved a few lost it when it went role-only. */
 const PROPERTY_ROLES = new Set(["prospector", "mining_company", "company"]);
 
 export function showPropertyBlock(
@@ -39,7 +41,8 @@ export function showPropertyBlock(
   return (
     PROPERTY_ROLES.has(userType ?? "") ||
     stats.totalListings > 0 ||
-    stats.totalInquiries > 0
+    stats.totalInquiries > 0 ||
+    stats.savedProperties > 0
   );
 }
 

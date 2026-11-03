@@ -292,10 +292,25 @@ def _query_profiles(company_id, n):
     return ids
 
 
+# A hung Chroma leaves each lookup's thread blocked in the HTTP client (it
+# has no timeout of its own), and the failure cache is per company, so
+# every other company page rendered would start one more. Two bounds: at
+# most SIMILAR_MAX_INFLIGHT lookups per worker at once, and after a timeout
+# Chroma is skipped for every company for SIMILAR_FAILURE_CACHE_S.
+SIMILAR_MAX_INFLIGHT = 2
+_similar_slots = threading.BoundedSemaphore(SIMILAR_MAX_INFLIGHT)
+CHROMA_UNAVAILABLE_KEY = 'similar-companies:chroma-unavailable'
+
+
 def _nearest_company_ids(company_id, n):
     # Imported before the clock starts: a worker's first import of chromadb
     # takes seconds, which is not the server being slow.
     import chromadb  # noqa: F401
+
+    if cache.get(CHROMA_UNAVAILABLE_KEY):
+        raise TimeoutError('company_profiles marked unavailable after a recent timeout')
+    if not _similar_slots.acquire(blocking=False):
+        raise TimeoutError('earlier company_profiles lookups are still running')
 
     box = {}
 
@@ -304,11 +319,18 @@ def _nearest_company_ids(company_id, n):
             box['ids'] = _query_profiles(company_id, n)
         except Exception as exc:  # noqa: BLE001 - reported by the caller
             box['error'] = exc
+        finally:
+            _similar_slots.release()
 
     thread = threading.Thread(target=work, name=f'similar-companies-{company_id}', daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except Exception:
+        _similar_slots.release()
+        raise
     thread.join(SIMILAR_TIMEOUT_S)
     if thread.is_alive():
+        cache.set(CHROMA_UNAVAILABLE_KEY, True, SIMILAR_FAILURE_CACHE_S)
         raise TimeoutError(f'company_profiles query took over {SIMILAR_TIMEOUT_S}s')
     if 'error' in box:
         raise box['error']

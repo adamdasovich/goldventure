@@ -193,6 +193,13 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
             raise _BillingPaused() from e
         logger.warning('[SOCRATES RECURRING] dialogue %s: API error %s', dialogue.pk, e.status_code)
         return 'api_error'
+    except anthropic.APIConnectionError as e:
+        # Network failures and timeouts (APITimeoutError is a subclass):
+        # counted as API errors so an outage trips the run's stop after
+        # MAX_CONSECUTIVE_API_ERRORS instead of grinding through the list.
+        unclaim()
+        logger.warning('[SOCRATES RECURRING] dialogue %s: connection error %s', dialogue.pk, type(e).__name__)
+        return 'api_error'
     except Exception:  # noqa: BLE001
         unclaim()
         logger.exception('[SOCRATES RECURRING] dialogue %s failed', dialogue.pk)
@@ -204,6 +211,17 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
         logger.warning('[SOCRATES RECURRING] dialogue %s: answered but the turns were not saved', dialogue.pk)
         return 'unsaved'
     return 'answered'
+
+
+def last_saturday_start() -> datetime:
+    """00:00 Toronto on the most recent Saturday (today if it is one), the
+    day the weekly re-ask runs and the briefing email goes out."""
+    from django.utils import timezone
+
+    from core.trading_calendar import today_et
+    today = today_et()
+    saturday = today - timedelta(days=(today.weekday() - 5) % 7)
+    return datetime.combine(saturday, dtime.min, tzinfo=timezone.get_default_timezone())
 
 
 def recurring_deadline() -> datetime:
@@ -306,17 +324,17 @@ def run_recurring_socrates_questions_task(limit: int = MAX_RECURRING_PER_RUN) ->
 def recurring_answers(user, since: Optional[datetime] = None) -> List[Dict]:
     """
     This week's recurring answers for one user, for the Saturday email: one
-    row per recurring dialogue answered since ``since`` (default: the last
-    seven days, so a briefing re-run on a later day still finds Saturday's
-    answers, which a since-Monday window lost), the newest re-ask's answer.
-    A turn the reader typed in the same dialogue on Saturday is not mistaken
-    for it: the answer is the assistant turn that follows the 'recurring'
-    user turn.
+    row per recurring dialogue answered since ``since`` (default: 00:00 on
+    the most recent Saturday, Toronto, today included). A briefing re-run
+    later in the week still finds that Saturday's answers (a since-Monday
+    window lost them), and an answer from an earlier Saturday is never
+    mailed again as this week's when this week's re-ask was skipped (a
+    rolling seven days did that). The newest re-ask's answer; a turn the
+    reader typed in the same dialogue is not mistaken for it: the answer is
+    the assistant turn that follows the 'recurring' user turn.
     """
-    from django.utils import timezone
-
     from core.models import SocratesDialogue
-    since = since or (timezone.now() - timedelta(days=7))
+    since = since or last_saturday_start()
     rows = []
     for d in (SocratesDialogue.objects.filter(user=user, recurring_weekly=True)
               .select_related('company').order_by('id')):

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { dashboardAPI } from "@/lib/api";
+import { notificationsAPI } from "@/lib/accountApi";
 import { trackWatch } from "@/lib/analytics";
 import { WATCH_ADDED_EVENT, type WatchAddedDetail } from "@/hooks/useWatch";
 
@@ -37,9 +38,24 @@ export default function WatchEmailPrompt() {
       } catch {
         /* storage blocked: ask anyway */
       }
-      setCompany(detail);
-      setState("ask");
-      trackWatch("email_prompt_shown", { company_id: detail.companyId });
+      /* The session's flag is a snapshot from sign-in; the dashboard
+         switch, Start here or the settings page may have turned the email
+         on since. Ask the server before offering it (one request, made
+         only when the offer would otherwise show). */
+      notificationsAPI
+        .get()
+        .then((s) => {
+          if (s.email_briefing_enabled) {
+            setEnabledHere(true);
+            return;
+          }
+          setCompany(detail);
+          setState("ask");
+          trackWatch("email_prompt_shown", { company_id: detail.companyId });
+        })
+        .catch(() => {
+          /* unknown: do not interrupt the reader with a maybe-wrong offer */
+        });
     };
     window.addEventListener(WATCH_ADDED_EVENT, onAdded);
     return () => window.removeEventListener(WATCH_ADDED_EVENT, onAdded);
@@ -104,8 +120,8 @@ export default function WatchEmailPrompt() {
               : "Added to your watchlist."}
           </p>
           <p className="mt-1 text-sm leading-relaxed text-slate-300">
-            Get a briefing on your watched companies every Saturday morning: price
-            moves, releases, financings and insider trades.
+            Get a briefing on your watched companies every Saturday morning:
+            price moves, releases, financings and insider trades.
           </p>
           {state === "error" && (
             <p className="mt-2 text-xs text-red-300">

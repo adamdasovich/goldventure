@@ -14,6 +14,7 @@ import os
 import re
 from django.conf import settings
 from django.utils.html import escape, strip_tags
+from celery.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -1175,6 +1176,9 @@ class EmailService:
             )
             return True
 
+        except SoftTimeLimitExceeded:
+            # The task's signal to stop, not a failed email.
+            raise
         except Exception as e:
             logger.error(
                 f"Failed to send weekly briefing to {recipient_email}: {str(e)}"
@@ -1369,20 +1373,35 @@ class EmailService:
             )
             return False
 
+        html_content = add_utm(
+            EmailService._render_watchlist_alerts_html(
+                user, digest, unsubscribe_url, postal_address,
+            ),
+            'alerts_digest',
+        )
+        text_content = strip_tags(html_content) + (
+            f"\n\nUnsubscribe: {unsubscribe_url}\n"
+            f"Junior Mining Intelligence, {postal_address}\n"
+        )
+        return EmailService._send_html(
+            recipient_email, EmailService.watchlist_alerts_subject(digest),
+            html_content, text_content, log_label=f'watchlist alerts to user {user.pk}',
+        )
+
+    @staticmethod
+    def _send_html(to_email, subject, html_content, text_content, log_label):
+        """
+        One SendGrid send from DEFAULT_FROM_EMAIL; True on success.
+
+        The shared sender for new emails. The older senders above each
+        repeat this (the From parsing, Mail, send, the error log); moving
+        them onto it is a BACKLOG item. A Celery soft time limit raised
+        mid-send is re-raised, not logged as a failed email: the calling
+        task's loop stops on it instead of running on until the hard limit.
+        """
         try:
             from sendgrid import SendGridAPIClient
             from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
-
-            html_content = add_utm(
-                EmailService._render_watchlist_alerts_html(
-                    user, digest, unsubscribe_url, postal_address,
-                ),
-                'alerts_digest',
-            )
-            text_content = strip_tags(html_content) + (
-                f"\n\nUnsubscribe: {unsubscribe_url}\n"
-                f"Junior Mining Intelligence, {postal_address}\n"
-            )
 
             from_email_setting = getattr(
                 settings, 'DEFAULT_FROM_EMAIL',
@@ -1397,21 +1416,18 @@ class EmailService:
 
             message = Mail(
                 from_email=Email(from_email, from_name),
-                to_emails=To(recipient_email),
-                subject=EmailService.watchlist_alerts_subject(digest),
+                to_emails=To(to_email),
+                subject=subject,
                 plain_text_content=Content('text/plain', text_content),
                 html_content=HtmlContent(html_content),
             )
-            sg = SendGridAPIClient(_get_sendgrid_api_key())
-            response = sg.send(message)
-            logger.info(
-                f"Watchlist alerts sent to user {user.pk} "
-                f"(status: {response.status_code})"
-            )
+            response = SendGridAPIClient(_get_sendgrid_api_key()).send(message)
+            logger.info(f"Sent {log_label} (status: {response.status_code})")
             return True
-
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
-            logger.error(f"Failed to send watchlist alerts to user {user.pk}: {e}")
+            logger.error(f"Failed to send {log_label}: {e}")
             return False
 
     @staticmethod
@@ -1640,7 +1656,7 @@ class EmailService:
             Your Saturday questions
           </div>
           <p style="color:#64748b;font-size:12px;margin:0 0 4px;">
-            Asked again this morning because you chose &ldquo;Ask this every Saturday&rdquo;.
+            Asked again on Saturday because you chose &ldquo;Ask this every Saturday&rdquo;.
           </p>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
             {items}

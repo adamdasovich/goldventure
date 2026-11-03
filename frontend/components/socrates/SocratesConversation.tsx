@@ -467,6 +467,13 @@ export default function SocratesConversation({
      examination). Taught in place instead of a tour before the first
      question; marked seen the moment it shows. */
   const [hintFor, setHintFor] = useState<string | null>(null);
+  /* Only an answer this page waited for: a saved dialogue opened from the
+     rail (or ?dialogue=) also ends on an assistant turn, and the hint used
+     to land under that old answer and spend its one showing there. */
+  const askedHere = useRef(false);
+  useEffect(() => {
+    if (isLoading) askedHere.current = true;
+  }, [isLoading]);
   const lastMessage = messages[messages.length - 1];
   const firstAnswerId =
     !isLoading &&
@@ -476,7 +483,7 @@ export default function SocratesConversation({
       ? lastMessage.id
       : null;
   useEffect(() => {
-    if (!firstAnswerId || hintFor) return;
+    if (!firstAnswerId || hintFor || !askedHere.current) return;
     try {
       if (localStorage.getItem(FIRST_ANSWER_HINT_KEY)) return;
       localStorage.setItem(FIRST_ANSWER_HINT_KEY, "1");

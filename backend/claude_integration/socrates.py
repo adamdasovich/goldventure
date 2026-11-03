@@ -363,17 +363,21 @@ def tool_links(tool_name: str, result: Any) -> List[Dict]:
         ins = result.get("insiders")
         insiders = isinstance(ins, dict) and bool(ins.get("filings_on_record"))
     elif tool_name == "insights_dilution_history" and result.get("found"):
-        company_name = result.get("company")
+        company_id, company_name = result.get("company_id"), result.get("company")
         pages += ["dilution", "warrants"]
     elif tool_name == "insights_resource_growth" and result.get("found"):
-        company_name = result.get("company")
+        company_id, company_name = result.get("company_id"), result.get("company")
         pages.append("resources")
     elif tool_name == "financial_list_financings":
         # Linked only when every row is one company's: a market-wide list
-        # has no one company to open the tracker on.
-        names = {r.get("company") for r in _rows(result, "financings") if r.get("company")}
+        # has no one company to open the tracker on. The tools return the
+        # id since 2026-11-03; the name is the fallback for an older result.
+        rows = [r for r in _rows(result, "financings") if r.get("company")]
+        names = {r.get("company") for r in rows}
         if len(names) == 1:
             company_name = names.pop()
+            ids = {r.get("company_id") for r in rows if r.get("company_id")}
+            company_id = ids.pop() if len(ids) == 1 else None
             pages += ["dilution", "warrants"]
     elif tool_name.startswith("insiders_"):
         insiders = True

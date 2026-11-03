@@ -524,7 +524,10 @@ export function toolSocratesQuestion(
   prompt: ToolSocratesPrompt,
   companyName?: string | null,
 ): string {
+  // A replacer function, not a string: in a replacement string "$&", "$'"
+  // and "$$" are patterns, and a company name containing one would splice
+  // the template into the question.
   return companyName
-    ? prompt.company.replace(/\{company\}/g, companyName)
+    ? prompt.company.replace(/\{company\}/g, () => companyName)
     : prompt.sector;
 }

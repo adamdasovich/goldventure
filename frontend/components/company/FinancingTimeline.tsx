@@ -1,3 +1,5 @@
+import { scaledAmount } from "@/lib/financing";
+
 /**
  * One financing round's history: announced, then every FinancingAmendment
  * (upsize, tranche, closing ...) in date order.
@@ -40,12 +42,11 @@ function num(v?: string | number | null): number | null {
   return n === null || n === undefined || Number.isNaN(n) ? null : n;
 }
 
+/* The shared scale (lib/financing.ts), so a round reads the same here
+   and on the dashboard. */
 function money(v: number | null, prefix: string): string | null {
   if (v === null || v <= 0) return null;
-  if (v >= 1_000_000_000) return `${prefix}${(v / 1_000_000_000).toFixed(2)}B`;
-  if (v >= 1_000_000) return `${prefix}${(v / 1_000_000).toFixed(2)}M`;
-  if (v >= 1_000) return `${prefix}${(v / 1_000).toFixed(0)}K`;
-  return `${prefix}${Math.round(v).toLocaleString("en-US")}`;
+  return `${prefix}${scaledAmount(v)}`;
 }
 
 function fmtDate(iso?: string | null): string {

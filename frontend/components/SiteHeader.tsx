@@ -12,11 +12,19 @@ import { useAssistant } from "@/contexts/AssistantContext";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { apiFetch } from "@/lib/api";
 import { trackToolsMenuClick } from "@/lib/analytics";
-import {
-  AVAILABLE_COUNT,
-  QUESTION_MAP,
-  toolBySlug,
-} from "@/app/investor-tools/tools";
+import dynamic from "next/dynamic";
+
+/* The tool count and the question column read the investor-tools
+   registry; loaded with the menu's first opening (ToolsMenuExtras), so the
+   registry is not in every page's bundle. The fallbacks show meanwhile. */
+const ToolCountDesc = dynamic(
+  () => import("@/components/ToolsMenuExtras").then((m) => m.ToolCountDesc),
+  { ssr: false, loading: () => <>Screeners &amp; analyzers</> },
+);
+const MenuQuestions = dynamic(
+  () => import("@/components/ToolsMenuExtras").then((m) => m.MenuQuestions),
+  { ssr: false, loading: () => null },
+);
 
 export interface NavLink {
   href: string;
@@ -107,8 +115,9 @@ export const TOOLS_MENU: ToolsLink[] = [
   {
     href: "/investor-tools",
     label: "Investor Tools",
-    // Derived from the registry: the typed "10" sat here while it held 21.
-    desc: `${AVAILABLE_COUNT} screeners & analyzers`,
+    // The desktop menu shows the registry's count in place of this
+    // (ToolCountDesc): the typed "10" sat here while it held 21.
+    desc: "Screeners & analyzers",
     group: "Research",
   },
   {
@@ -137,18 +146,9 @@ export const TOOLS_MENU: ToolsLink[] = [
   },
 ];
 
-/** Where the investor tools page lists every question with its tool. */
+/** Where the investor tools page lists every question with its tool
+ *  (also in ToolsMenuExtras, which the menu loads on first opening). */
 const ALL_QUESTIONS_HREF = "/investor-tools#questions";
-
-/* The desktop menu's second column: the first four of the investor tools'
-   search-intent questions, each linked to the tool that answers it, for a
-   reader who knows what they want to know but not which screener does it.
-   Taken from QUESTION_MAP rather than typed here, so its order and wording
-   stay the tools page's. */
-const MENU_QUESTIONS = QUESTION_MAP.slice(0, 4).map((q) => ({
-  question: q.question,
-  href: toolBySlug(q.slugs[0])?.href ?? ALL_QUESTIONS_HREF,
-}));
 
 /* The Dashboard link's count of watchlist items since the user last opened
    the dashboard. Every page renders its own header, so a fetch per mount
@@ -379,7 +379,11 @@ export default function SiteHeader({
                                     {item.label}
                                   </p>
                                   <p className="text-xs text-slate-400">
-                                    {item.desc}
+                                    {item.href === "/investor-tools" ? (
+                                      <ToolCountDesc />
+                                    ) : (
+                                      item.desc
+                                    )}
                                   </p>
                                 </Link>
                               ))}
@@ -390,19 +394,12 @@ export default function SiteHeader({
                         <p className="px-3 pt-2 pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-slate-500">
                           Start from a question
                         </p>
-                        {MENU_QUESTIONS.map((q) => (
-                          <Link
-                            key={q.question}
-                            href={q.href}
-                            onClick={() => {
-                              onToolsClick(q.href, "question");
-                              setToolsOpen(false);
-                            }}
-                            className="block rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-gold-500/10 hover:text-gold-300 transition-colors"
-                          >
-                            {q.question}
-                          </Link>
-                        ))}
+                        <MenuQuestions
+                          onPick={(href) => {
+                            onToolsClick(href, "question");
+                            setToolsOpen(false);
+                          }}
+                        />
                         <Link
                           href={ALL_QUESTIONS_HREF}
                           onClick={() => {

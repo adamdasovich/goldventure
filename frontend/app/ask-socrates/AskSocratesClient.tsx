@@ -108,7 +108,19 @@ export default function AskSocratesClient() {
         setInput(q);
         composerRef.current?.focus();
       }
-      if (q || company || dialogue) router.replace(ASK_SOCRATES_PATH);
+      // A ?dialogue= link (the Saturday email's "Read the full answer") for
+      // a visitor who is not signed in: keep it in the address and ask them
+      // to sign in. Sign-in reloads this URL, and the dialogue then opens.
+      // Stripping it, as for the other parameters, left an empty page.
+      const keepDialogue = Boolean(dialogue && !isSignedIn);
+      if (keepDialogue) setShowLogin(true);
+      if (q || company || (dialogue && !keepDialogue)) {
+        router.replace(
+          keepDialogue
+            ? `${ASK_SOCRATES_PATH}?dialogue=${encodeURIComponent(dialogue!)}`
+            : ASK_SOCRATES_PATH,
+        );
+      }
     })();
     // The ref guards this to one run; params are read, not depended on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -353,9 +365,9 @@ export default function AskSocratesClient() {
                         )}
                       </span>
                       <span className="block text-xs text-slate-500">
-                        Asked again early each Saturday. The answer is added here
-                        and to your Saturday email if you get it. Counts toward
-                        that day&apos;s questions.
+                        Asked again early each Saturday. The answer is added
+                        here and to your Saturday email if you get it. Counts
+                        toward that day&apos;s questions.
                       </span>
                     </button>
                     {recurringError && (

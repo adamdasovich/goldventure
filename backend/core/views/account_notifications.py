@@ -93,7 +93,10 @@ def account_notifications(request):
         if not isinstance(incoming, dict):
             errors['alert_preferences'] = 'Must be an object.'
         else:
-            prefs = user.alert_settings()
+            # Merged into what the reader has stored, not into the filled-in
+            # settings: saving one switch used to write every default too,
+            # freezing that reader on today's defaults.
+            prefs = dict(user.alert_preferences or {}) if isinstance(user.alert_preferences, dict) else {}
             unknown = set(incoming) - set(ALERT_BOOL_KEYS) - {'price_move_pct'}
             for key in sorted(unknown):
                 errors[f'alert_preferences.{key}'] = 'Unknown setting.'
@@ -109,7 +112,14 @@ def account_notifications(request):
                     errors['alert_preferences.price_move_pct'] = error
                 else:
                     prefs['price_move_pct'] = value
-            updates['alert_preferences'] = prefs
+            # A value equal to the default is not a choice: leaving it out
+            # keeps the reader on the default if the default later changes
+            # (the settings page sends every field on each save).
+            defaults = user.ALERT_PREFERENCE_DEFAULTS
+            updates['alert_preferences'] = {
+                k: v for k, v in prefs.items()
+                if k in defaults and v != defaults[k]
+            }
 
     if errors:
         return Response(

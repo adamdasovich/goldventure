@@ -45,6 +45,7 @@ from django.utils import timezone
 from .tasks import (
     WEEKLY_MAIL_SOFT_LIMIT, WEEKLY_MAIL_TIME_LIMIT, _log_weekly_mail, log_task_failure,
 )
+from .money import financing_amount as _money, scaled as _scaled
 from .trading_calendar import PRICE_JUMP_RATIO, today_et
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,6 @@ INSIDER_TRANSACTION_MAX_AGE_DAYS = 60
 FINANCING_EVENT_MAX_AGE_DAYS = 7
 PER_COMPANY_LIMIT = 5
 PRICE_LOOKBACK_DAYS = 10
-CANADIAN_EXCHANGES = {'tsx', 'tsxv', 'cse'}
 
 AMENDMENT_VERBS = {
     'upsize': 'Upsized',
@@ -97,27 +97,6 @@ def digest_window(user, today, now):
     else:
         since = until - DEFAULT_WINDOW
     return max(since, until - MAX_WINDOW), until
-
-
-def _scaled(value) -> str:
-    """4.5M / 750K / 1,250, no currency."""
-    v = float(value)
-    if v >= 1_000_000_000:
-        return f'{v / 1_000_000_000:.2f}B'
-    if v >= 1_000_000:
-        return f'{v / 1_000_000:.1f}M'
-    if v >= 1_000:
-        return f'{v / 1_000:.0f}K'
-    return f'{v:,.0f}'
-
-
-def _money(value, exchange: str) -> str:
-    """C$4.5M / C$750K. Financing amounts are in the round's own currency,
-    CAD for the TSX, TSX-V and CSE issuers that make up the table."""
-    if value is None:
-        return 'amount not stated'
-    prefix = 'C$' if (exchange or '').lower() in CANADIAN_EXCHANGES else '$'
-    return f'{prefix}{_scaled(value)}'
 
 
 def _when(dt) -> str:
@@ -159,7 +138,10 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
     ids = [c.id for c in companies]
     exchange_of = {c.id: c.exchange for c in companies}
     blocks = {
-        c.id: {'company_id': c.id, 'name': c.name, 'ticker': _ticker_display(c),
+        # No ticker means no ticker: _ticker_display falls back to the name,
+        # which the email printed twice beside the name.
+        c.id: {'company_id': c.id, 'name': c.name,
+               'ticker': _ticker_display(c) if (c.ticker_symbol or '').strip() else '',
                'website': (c.website or '').strip(),
                'news': [], 'financings': [], 'insiders': [], 'price_move': None}
         for c in companies
@@ -214,9 +196,13 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
                 closed_by_amendment.add(f.id)
         for f in Financing.objects.filter(company_id__in=ids, is_deleted=False,
                                           announced_date__gte=recent, **window):
+            # The amount as announced: amount_raised_usd is rewritten in
+            # place by an upsize or a close (financing_lifecycle), which
+            # kept the original in original_amount.
+            announced = f.original_amount if f.original_amount is not None else f.amount_raised_usd
             events[f.company_id].append(
                 (f.announced_date, f'Announced: {f.get_financing_type_display()}, '
-                                   f'{_money(f.amount_raised_usd, exchange_of.get(f.company_id))}'))
+                                   f'{_money(announced, exchange_of.get(f.company_id))}'))
         for f in (Financing.objects
                   .filter(company_id__in=ids, is_deleted=False, is_closed=True,
                           closed_at__gt=since, closed_at__lte=until)
@@ -360,7 +346,11 @@ def run_alerts(apply: bool = False, user_id: Optional[int] = None,
                 if digest is None:
                     skipped += 1
                     continue
-                line = f"user {user.id} <{user.email}>: {_describe(digest)}"
+                # The address only on the command's screen (an operator asked
+                # for it); the beat run logs ids, so journald holds no
+                # subscriber list.
+                who = f"user {user.id} <{user.email}>" if report else f"user {user.id}"
+                line = f"{who}: {_describe(digest)}"
                 if not apply:
                     would_send += 1
                     say(f"would send to {line}")

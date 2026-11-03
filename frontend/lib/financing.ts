@@ -305,17 +305,27 @@ export function amountPrefix(exchange?: string | null): string {
   return CAD_EXCHANGES.includes((exchange ?? "").toLowerCase()) ? "C$" : "$";
 }
 
-/** "C$4.5M" / "C$750K" / "C$1,250"; "Amount not stated" when absent. */
+/** 4.5M / 1.25M / 3M / 750K / 950 / 1.2B, no currency: up to two
+ *  decimals with trailing zeros dropped, so a C$1.25M tranche is not
+ *  rounded away and a C$4.5M round does not read C$4.50M. The one
+ *  front-end scale for financing amounts (the profile timeline, the
+ *  dashboard panel). */
+export function scaledAmount(v: number): string {
+  const trim = (x: number) => x.toFixed(2).replace(/\.?0+$/, "");
+  if (v >= 1_000_000_000) return `${trim(v / 1_000_000_000)}B`;
+  if (v >= 1_000_000) return `${trim(v / 1_000_000)}M`;
+  if (v >= 1_000) return `${Math.round(v / 1_000)}K`;
+  return Math.round(v).toLocaleString("en-US");
+}
+
+/** "C$4.5M" / "C$750K" / "C$950"; "Amount not stated" when absent. */
 export function shortAmount(
   raw: string | number | null | undefined,
   exchange?: string | null,
 ): string {
   const v = raw == null ? NaN : typeof raw === "number" ? raw : parseFloat(raw);
   if (!Number.isFinite(v) || v <= 0) return "Amount not stated";
-  const prefix = amountPrefix(exchange);
-  if (v >= 1_000_000) return `${prefix}${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1_000) return `${prefix}${Math.round(v / 1_000)}K`;
-  return `${prefix}${Math.round(v).toLocaleString()}`;
+  return `${amountPrefix(exchange)}${scaledAmount(v)}`;
 }
 
 export function moneyLabel(value: number | string | null | undefined): string {
