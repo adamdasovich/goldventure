@@ -308,11 +308,11 @@ export default function PlatformMap({
           were a row of pills above the card, which wrapped to four rows on a
           phone and pushed the card — the point of the map — off the first
           screen. */}
-      <div className="relative mx-auto max-w-2xl rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-5 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] sm:px-6">
+      <div className="relative rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-5 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] sm:px-6">
         <h2 className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
           Ask Socrates
         </h2>
-        <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-slate-300">
+        <p className="mx-auto mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">
           Hundreds of junior mining companies, with their press releases,
           financings and technical reports, in one library refreshed every
           morning. Ask Socrates a question in plain English and get a sourced

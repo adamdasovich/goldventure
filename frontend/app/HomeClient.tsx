@@ -150,7 +150,7 @@ export default function HomeClient({
       {/* Four stacked decorative layers came off here — a grid overlay, a
           pulsing radial wash and a particle field. Depth now comes from
           spacing and scale, which is what the 2026 reference work does. */}
-      <section className="relative pt-6 md:pt-8 pb-4 md:pb-6 px-4 sm:px-6 lg:px-8 overflow-hidden">
+      <section className="relative pt-6 md:pt-8 pb-2 md:pb-3 px-4 sm:px-6 lg:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
         {/* One composition filling the zone between the ticker and the map
@@ -182,7 +182,9 @@ export default function HomeClient({
             </h1>
             {/* Show what to ask, not only that you can: three questions
                 that prefill Socrates, and one answer he has already given,
-                readable without an account. */}
+                readable without an account. The news link shares the chips'
+                row and size; the separate button row under it came off
+                2026-11-03 for vertical room. */}
             <p className="mb-2 text-xs uppercase tracking-[0.14em] text-slate-500">
               Ask Socrates
             </p>
@@ -196,6 +198,12 @@ export default function HomeClient({
                   {q.label}
                 </AskSocratesLink>
               ))}
+              <Link
+                href="/news"
+                className="inline-flex min-h-11 md:min-h-9 items-center rounded-full border border-gold-500/40 px-3 py-1 text-xs font-medium text-gold-300 transition-colors hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200"
+              >
+                Recent Company News →
+              </Link>
             </div>
             {latestAnswer && (
               <Link
@@ -206,7 +214,7 @@ export default function HomeClient({
                     via: "home_hero",
                   })
                 }
-                className="mb-4 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-0"
+                className="inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-0"
               >
                 <span className="shrink-0">Read an answer:</span>
                 <span className="truncate text-slate-300">
@@ -215,20 +223,6 @@ export default function HomeClient({
                 <span aria-hidden="true">&rarr;</span>
               </Link>
             )}
-            <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-              <Link
-                href="/ask-socrates"
-                className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/60 bg-gold-500/10 px-5 py-2.5 text-sm font-semibold text-gold-200 transition-colors hover:bg-gold-500/20"
-              >
-                Ask Socrates →
-              </Link>
-              <Link
-                href="/news"
-                className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
-              >
-                Recent Company News →
-              </Link>
-            </div>
           </div>
         </div>
       </section>
@@ -253,7 +247,7 @@ export default function HomeClient({
           page. */}
       <section
         id="features"
-        className="pt-4 md:pt-6 pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
+        className="pt-2 md:pt-3 pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
       >
         <div className="max-w-5xl mx-auto">
           <PlatformMap stats={stats} />
