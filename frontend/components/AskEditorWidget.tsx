@@ -33,7 +33,15 @@ interface AskEditorWidgetProps {
   /** Opens the site's login modal — the widget needs a signed-in user so a
    *  reply has somewhere to go. */
   onSignInClick?: () => void;
+  /** Below sm, keep the launcher hidden until the page has scrolled
+   *  REVEAL_SCROLL_PX. On the homepage it otherwise sits on the hero's
+   *  "Recent Company News" pill at first paint on a 375x812 phone. */
+  revealOnScroll?: boolean;
 }
+
+/** Past this the hero pill has cleared the launcher at every phone size the
+ *  mobile suite covers (it overlapped by 24px at 375x812). */
+const REVEAL_SCROLL_PX = 64;
 
 function formatTime(iso: string) {
   const d = new Date(iso);
@@ -48,9 +56,12 @@ function formatTime(iso: string) {
 
 export default function AskEditorWidget({
   onSignInClick,
+  revealOnScroll = false,
 }: AskEditorWidgetProps) {
   const { isAuthenticated, accessToken } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
+  // Latched: once shown it stays, so scrolling back up does not hide it.
+  const [revealed, setRevealed] = useState(!revealOnScroll);
   /* Latched: once opened, keep the socket alive while the page lives so a
      reply still arrives (and badges the launcher) after the panel is shut. */
   const [hasOpened, setHasOpened] = useState(false);
@@ -118,6 +129,17 @@ export default function AskEditorWidget({
     return () => window.removeEventListener(ASK_EDITOR_OPEN_EVENT, open);
   }, [open]);
 
+  // Checked once on mount too: a reload restores the scroll position.
+  useEffect(() => {
+    if (revealed) return;
+    const onScroll = () => {
+      if (window.scrollY > REVEAL_SCROLL_PX) setRevealed(true);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [revealed]);
+
   const handleSend = useCallback(() => {
     const body = draft.trim();
     if (!body) return;
@@ -156,17 +178,18 @@ export default function AskEditorWidget({
   return (
     <>
       {/* ─── Launcher ───────────────────────────────────────────────────
-          Bottom-right, above the mobile safe area. The homepage has no other
-          floating UI, so nothing to dodge. */}
+          Bottom-right, above the mobile safe area. No other floating UI to
+          dodge; the page content under it at first paint is what
+          revealOnScroll is for. */}
       {!isOpen && (
         <button
           type="button"
           onClick={open}
           aria-label="Message the editor a question about this site"
-          className="group fixed z-40 right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] sm:right-6 sm:bottom-6
-                     flex items-center gap-2.5 rounded-full border border-gold-500/50 bg-slate-900/95
+          className={`group fixed z-40 right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] sm:right-6 sm:bottom-6
+                     ${revealed ? "flex" : "hidden sm:flex"} items-center gap-2.5 rounded-full border border-gold-500/50 bg-slate-900/95
                      px-4 py-3 min-h-12 shadow-xl shadow-black/40 backdrop-blur
-                     transition-colors hover:border-gold-500 hover:bg-slate-800"
+                     transition-colors hover:border-gold-500 hover:bg-slate-800`}
         >
           <span className="relative flex h-6 w-6 shrink-0 items-center justify-center">
             <svg

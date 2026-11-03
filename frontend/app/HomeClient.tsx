@@ -456,7 +456,10 @@ export default function HomeClient({
 
       {/* Live line to a human, distinct from the AI assistant in the hero.
           Floats bottom-right; the homepage has no other fixed UI there. */}
-      <AskEditorWidget onSignInClick={() => setShowLogin(true)} />
+      <AskEditorWidget
+        onSignInClick={() => setShowLogin(true)}
+        revealOnScroll
+      />
     </div>
   );
 }
