@@ -57,8 +57,8 @@ export default function InvestorToolsLayout({
   return (
     <>
       {/* Renders itself only when the last tool response came back tier-gated.
-          Lives here rather than in each page because the 17 tools render their
-          results in 17 different shapes. */}
+          Lives here rather than in each page because every tool renders its
+          results in a shape of its own. */}
       <TierGateBanner />
       {children}
     </>

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import BriefingAccountCTA from "./BriefingAccountCTA";
 import {
   RelatedResources,
   COMPANY_DATABASE,
@@ -58,6 +59,7 @@ export default function DailyBriefingPage() {
             opposite of a news feed: it watches only the companies you have
             chosen, and it tells you what changed.
           </p>
+          <BriefingAccountCTA />
         </div>
       </section>
 

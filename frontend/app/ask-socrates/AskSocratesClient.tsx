@@ -3,13 +3,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Globe, History, MoreHorizontal, X } from "lucide-react";
+import { Check, Globe, History, MoreHorizontal, X } from "lucide-react";
 import SiteHeader from "@/components/SiteHeader";
 import { useAuth } from "@/contexts/AuthContext";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useSocrates } from "@/hooks/useSocrates";
 import { useGlossaryTerms } from "@/hooks/useGlossaryTerms";
-import { companyAPI, socratesAPI, type SocratesDialogueRow } from "@/lib/api";
+import {
+  ApiError,
+  companyAPI,
+  socratesAPI,
+  type SocratesDialogueRow,
+} from "@/lib/api";
 import { revalidatePublicAnswer } from "./actions";
 import { receiptLine, ASK_SOCRATES_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
@@ -47,6 +52,9 @@ export default function AskSocratesClient() {
   const [rowsLoaded, setRowsLoaded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  /* The server's refusal of "Ask this every Saturday" (the three-question
+     limit), shown under the item until the menu is next opened. */
+  const [recurringError, setRecurringError] = useState<string | null>(null);
 
   const {
     setInput,
@@ -184,6 +192,35 @@ export default function AskSocratesClient() {
     }
   };
 
+  /* The answer's dialogue brief carries the flag; a dialogue opened from
+     the rail has it on its list row instead. */
+  const recurringOn =
+    dialogueMeta?.recurring_weekly ??
+    rows.find((r) => r.id === dialogueId)?.recurring_weekly ??
+    false;
+
+  const toggleRecurring = async () => {
+    if (!dialogueId || !dialogueMeta) return;
+    const next = !recurringOn;
+    setRecurringError(null);
+    setDialogueMeta({ ...dialogueMeta, recurring_weekly: next });
+    try {
+      await socratesAPI.updateDialogue(dialogueId, { recurring_weekly: next });
+      setRows((prev) =>
+        prev.map((r) =>
+          r.id === dialogueId ? { ...r, recurring_weekly: next } : r,
+        ),
+      );
+    } catch (e) {
+      setDialogueMeta({ ...dialogueMeta, recurring_weekly: !next });
+      setRecurringError(
+        e instanceof ApiError && e.status === 400
+          ? e.message
+          : "Could not change it. Try again.",
+      );
+    }
+  };
+
   const togglePublish = async () => {
     if (!dialogueId || !dialogueMeta) return;
     setPublishing(true);
@@ -198,6 +235,7 @@ export default function AskSocratesClient() {
         listed_in_agora: d.listed_in_agora,
         is_public: d.is_public,
         public_slug: d.public_slug,
+        recurring_weekly: d.recurring_weekly,
       });
       bumpDialogues();
       if (!d.is_public) await revalidatePublicAnswer(d.public_slug);
@@ -260,7 +298,10 @@ export default function AskSocratesClient() {
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setMenuOpen((o) => !o)}
+                  onClick={() => {
+                    setMenuOpen((o) => !o);
+                    setRecurringError(null);
+                  }}
                   aria-haspopup="menu"
                   aria-expanded={menuOpen}
                   aria-label="Dialogue options"
@@ -295,6 +336,36 @@ export default function AskSocratesClient() {
                         The Agora shows questions only, never who asked.
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={recurringOn}
+                      onClick={toggleRecurring}
+                      className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800"
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        Ask this every Saturday
+                        {recurringOn && (
+                          <Check
+                            className="h-4 w-4 shrink-0 text-gold-400"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
+                      <span className="block text-xs text-slate-500">
+                        Asked again early each Saturday. The answer is added here
+                        and to your Saturday email if you get it. Counts toward
+                        that day&apos;s questions.
+                      </span>
+                    </button>
+                    {recurringError && (
+                      <p
+                        role="alert"
+                        className="px-4 pb-2.5 text-xs text-red-300"
+                      >
+                        {recurringError}
+                      </p>
+                    )}
                     {isStaff && (
                       <button
                         type="button"

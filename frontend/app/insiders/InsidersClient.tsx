@@ -12,6 +12,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
+import WatchButton from "@/components/WatchButton";
 import { exchangeLabel } from "@/lib/companySeo";
 import { companyHref } from "@/lib/companyUrl";
 import {
@@ -108,9 +109,20 @@ export default function InsidersClient() {
         <h1 className="text-4xl font-bold text-gold-400 mb-3">
           Insider Buying &amp; Selling
         </h1>
-        <p className="text-xs text-slate-500 mb-2">
-          <Link href="/insiders/people" className="text-gold-400 hover:underline">
+        {/* Placements are left off this board (see the note below it); the
+            tracker is where they are read. */}
+        <p className="text-xs text-slate-500 mb-2 flex flex-wrap gap-x-4 gap-y-1">
+          <Link
+            href="/insiders/people"
+            className="text-gold-400 hover:underline"
+          >
             Most active insiders →
+          </Link>
+          <Link
+            href="/investor-tools/insider-placements"
+            className="text-gold-400 hover:underline"
+          >
+            Which insiders took part in their own company&apos;s placements? →
           </Link>
         </p>
         <p className="text-slate-400 max-w-3xl">
@@ -221,7 +233,11 @@ export default function InsidersClient() {
                       className="rounded-lg border border-slate-700 bg-slate-800/30 p-4 opacity-70"
                     >
                       <Link
-                        href={companyHref({ id: c.company_id, slug: c.company_slug, name: c.company_name })}
+                        href={companyHref({
+                          id: c.company_id,
+                          slug: c.company_slug,
+                          name: c.company_name,
+                        })}
                         className="text-slate-200 hover:text-gold-300 font-medium"
                       >
                         {c.company_name}
@@ -240,16 +256,21 @@ export default function InsidersClient() {
                         {c.company_name}
                       </Link>
                       {c.ticker_symbol && (
-                        <span className="ml-2 text-xs text-slate-500">{c.ticker_symbol}</span>
+                        <span className="ml-2 text-xs text-slate-500">
+                          {c.ticker_symbol}
+                        </span>
                       )}
                       <div className="mt-1 text-sm text-emerald-300">
-                        {c.insiders} insiders · {c.filings} buys · {formatMoney(c.value)}
+                        {c.insiders} insiders · {c.filings} buys ·{" "}
+                        {formatMoney(c.value)}
                       </div>
                       <div className="text-xs text-slate-500">
                         {formatDate(c.first_date)} – {formatDate(c.last_date)}
                       </div>
                       {c.names && (
-                        <div className="mt-1 text-xs text-slate-400">{c.names.join(" · ")}</div>
+                        <div className="mt-1 text-xs text-slate-400">
+                          {c.names.join(" · ")}
+                        </div>
                       )}
                     </div>
                   ),
@@ -324,7 +345,12 @@ function Section({
                 <th className="px-3 py-2 text-right">Net</th>
                 <th className="px-3 py-2 text-right">Insiders</th>
                 <th className="px-3 py-2 text-right">Last trade</th>
-                <th className="px-3 py-2 text-right" title="Insider conviction score, 0-100, 50 neutral">Conviction</th>
+                <th
+                  className="px-3 py-2 text-right"
+                  title="Insider conviction score, 0-100, 50 neutral"
+                >
+                  Conviction
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
@@ -350,14 +376,19 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
     return (
       <tr className="opacity-70">
         <td className="px-3 py-2">
-          <Link href={href} className="text-slate-200 hover:text-gold-300">
-            {r.company_name}
-          </Link>
-          {r.ticker_symbol && (
-            <span className="ml-2 text-xs text-slate-500">
-              {r.ticker_symbol}
-            </span>
-          )}
+          <div className="flex items-center gap-1">
+            <WatchStar r={r} />
+            <div>
+              <Link href={href} className="text-slate-200 hover:text-gold-300">
+                {r.company_name}
+              </Link>
+              {r.ticker_symbol && (
+                <span className="ml-2 text-xs text-slate-500">
+                  {r.ticker_symbol}
+                </span>
+              )}
+            </div>
+          </div>
         </td>
         <td className="px-3 py-2 text-slate-400">{market}</td>
         {Array.from({ length: 8 }).map((_, i) => (
@@ -373,23 +404,30 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
   return (
     <tr>
       <td className="px-3 py-2">
-        <Link
-          href={href}
-          className="text-slate-100 hover:text-gold-300 font-medium"
-        >
-          {r.company_name}
-        </Link>
-        {r.ticker_symbol && (
-          <span className="ml-2 text-xs text-slate-500">{r.ticker_symbol}</span>
-        )}
-        {foreign && (
-          <span
-            className="ml-2 text-[10px] uppercase text-amber-300"
-            title={foreign}
-          >
-            +{r.foreign_count} non-CAD
-          </span>
-        )}
+        <div className="flex items-center gap-1">
+          <WatchStar r={r} />
+          <div>
+            <Link
+              href={href}
+              className="text-slate-100 hover:text-gold-300 font-medium"
+            >
+              {r.company_name}
+            </Link>
+            {r.ticker_symbol && (
+              <span className="ml-2 text-xs text-slate-500">
+                {r.ticker_symbol}
+              </span>
+            )}
+            {foreign && (
+              <span
+                className="ml-2 text-[10px] uppercase text-amber-300"
+                title={foreign}
+              >
+                +{r.foreign_count} non-CAD
+              </span>
+            )}
+          </div>
+        </div>
       </td>
       <td className="px-3 py-2 text-slate-400">{market}</td>
       <td className="px-3 py-2 text-right font-mono text-emerald-300">
@@ -427,10 +465,25 @@ function BoardRow({ r }: { r: InsiderBoardRow }) {
       <td className="px-3 py-2 text-right text-slate-400 whitespace-nowrap">
         {formatDate(r.last_transaction_date)}
       </td>
-      <td className={`px-3 py-2 text-right font-mono ${convictionTone(r.conviction_score)}`}>
+      <td
+        className={`px-3 py-2 text-right font-mono ${convictionTone(r.conviction_score)}`}
+      >
         {r.conviction_score ?? "—"}
       </td>
     </tr>
   );
 }
 
+/** Locked rows keep the company identity, so they can be watched too. The
+ *  negative margins keep the 36px button from adding to the row height. */
+function WatchStar({ r }: { r: InsiderBoardRow }) {
+  return (
+    <WatchButton
+      companyId={r.company_id}
+      companyName={r.company_name}
+      surface="insiders"
+      variant="star"
+      className="-my-2 -ml-2"
+    />
+  );
+}

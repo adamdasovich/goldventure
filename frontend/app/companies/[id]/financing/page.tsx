@@ -15,7 +15,12 @@ import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { InvestmentInterestModal } from "@/components/financing";
+import FinancingTimeline, {
+  hasFinancingTimeline,
+  type TimelineAmendment,
+} from "@/components/company/FinancingTimeline";
 import { useAuth } from "@/contexts/AuthContext";
+import { listingPrefix } from "@/lib/companyFormat";
 
 interface Company {
   id: number;
@@ -55,6 +60,10 @@ interface Financing {
   lead_agent: string;
   press_release_url: string;
   notes: string;
+  original_amount?: string | number | null;
+  is_closed?: boolean;
+  /** Upsizes, tranches and the closing, oldest first (FinancingAmendment). */
+  amendments?: TimelineAmendment[];
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -636,6 +645,20 @@ export default function CompanyFinancingPage() {
                         ) : null}
                       </div>
 
+                      {/* How the round got here: upsizes, tranches, the
+                          closing. Target Raise above is the current figure. */}
+                      {hasFinancingTimeline(selectedFinancing) && (
+                        <div>
+                          <h4 className="font-semibold text-white mb-2">
+                            Round history
+                          </h4>
+                          <FinancingTimeline
+                            financing={selectedFinancing}
+                            prefix={listingPrefix(company?.exchange)}
+                          />
+                        </div>
+                      )}
+
                       {/* Warrants Info */}
                       {selectedFinancing.has_warrants && (
                         <div className="bg-slate-800/30 rounded-lg p-4 border border-slate-700">
@@ -1090,15 +1113,15 @@ export default function CompanyFinancingPage() {
                     Learn About Private Placements
                   </h3>
                   <p className="text-sm text-slate-400 mb-4">
-                    New to private placements? Visit our Financial Hub to learn
-                    about the process, requirements, and what to expect.
+                    New to private placements? The Placement Portal explains the
+                    process, the requirements and what to expect.
                   </p>
                   <Button
                     variant="secondary"
                     className="w-full"
                     onClick={() => router.push("/financial-hub")}
                   >
-                    Visit Financial Hub
+                    Visit the Placement Portal
                   </Button>
                 </CardContent>
               </Card>

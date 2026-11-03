@@ -1,13 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ExternalLink } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { useSocrates } from "@/hooks/useSocrates";
 import { useGlossaryTerms } from "@/hooks/useGlossaryTerms";
-import { ASK_SOCRATES_PATH } from "@/lib/socrates";
+import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
+import { socratesAPI } from "@/lib/api";
+import { trackSocrates } from "@/lib/analytics";
 import SocratesConversation from "@/components/socrates/SocratesConversation";
 
 interface CompanyChatbotProps {
@@ -29,8 +31,32 @@ export default function CompanyChatbot({
     () => ({ companyId, companyName }),
     [companyId, companyName],
   );
-  const chat = useSocrates({ scope, surface: "dock" });
+  // A question asked here before signing up is sent after the reload; the
+  // dock opens itself so the reader sees it answered.
+  const chat = useSocrates({
+    scope,
+    surface: "dock",
+    onReplay: () => setIsOpen(true),
+  });
   const glossary = useGlossaryTerms(isOpen);
+
+  /* Published answers about this company, readable without an account:
+     what an answer looks like before spending a question. Fetched when the
+     dock first opens, not on every profile view. */
+  const [answerCount, setAnswerCount] = useState(0);
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    socratesAPI
+      .publicList(companyId)
+      .then((r) => {
+        if (!cancelled) setAnswerCount(r.results?.length ?? 0);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, companyId]);
 
   if (!isOpen) {
     return (
@@ -69,6 +95,22 @@ export default function CompanyChatbot({
             <p className="truncate text-xs text-slate-400">
               about {companyName}
             </p>
+            {answerCount > 0 && (
+              <Link
+                href={`${SOCRATES_ANSWERS_PATH}?company=${companyId}`}
+                onClick={() =>
+                  trackSocrates("answers_open", {
+                    via: "dock",
+                    company_id: companyId,
+                  })
+                }
+                className="mt-0.5 inline-block text-xs text-gold-400 hover:text-gold-300"
+              >
+                {answerCount === 1
+                  ? "1 published answer about it →"
+                  : `${answerCount} published answers about it →`}
+              </Link>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <Link

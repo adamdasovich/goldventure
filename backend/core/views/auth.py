@@ -106,7 +106,7 @@ def register_user(request):
         "email": "string",
         "password": "string",
         "full_name": "string",
-        "user_type": "investor|mining_company|prospector|student" (required)
+        "user_type": "investor|mining_company|prospector|broker|student" (required)
     }
     Returns: {
         "user": {...},
@@ -133,10 +133,10 @@ def register_user(request):
         )
 
     # Validate user_type is required and valid
-    valid_user_types = ['investor', 'mining_company', 'prospector', 'student']
+    valid_user_types = ['investor', 'mining_company', 'prospector', 'broker', 'student']
     if not user_type:
         return Response(
-            {'error': 'User type is required. Please select: Investor, Mining Company, Prospector, or Student'},
+            {'error': 'User type is required. Please select: Investor, Mining Company, Prospector, or Broker / Advisor'},
             status=status.HTTP_400_BAD_REQUEST
         )
     if user_type not in valid_user_types:
@@ -208,6 +208,7 @@ def register_user(request):
                 'email': user.email,
                 'full_name': user_full_name,
                 'user_type': user.user_type,
+                'email_briefing_enabled': user.email_briefing_enabled,
             },
             'access': str(refresh.access_token),
             'refresh': str(refresh),
@@ -285,6 +286,7 @@ def login_user(request):
             'email': user.email,
             'full_name': user_full_name,
             'user_type': user.user_type,
+            'email_briefing_enabled': user.email_briefing_enabled,
             'is_staff': user.is_staff,
             'is_superuser': user.is_superuser,
             'subscription': login_sub_data,
@@ -348,6 +350,8 @@ def get_current_user(request):
         'email': user.email,
         'full_name': user_full_name,
         'user_type': user.user_type,
+        'email_briefing_enabled': user.email_briefing_enabled,
+        'date_joined': user.date_joined.isoformat() if user.date_joined else None,
         'is_staff': user.is_staff,
         'is_superuser': user.is_superuser,
         'company_id': user.company_id,

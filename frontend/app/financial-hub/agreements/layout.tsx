@@ -6,7 +6,7 @@ import type { Metadata } from "next";
  * This page shows the signed-in user's own subscription agreements. It is an account page, not a content page — the
  * same category as /dashboard and /account/orders, which are permanently
  * noindex, nofollow. It renders nothing to a crawler because there is nothing
- * a crawler should see, and that will not change when the Financial Hub gains
+ * a crawler should see, and that will not change when the Placement Portal gains
  * content elsewhere.
  *
  * Do not remove the robots block. If this page ever needs a public,
@@ -18,7 +18,7 @@ import type { Metadata } from "next";
  * layout, which declared five distinct pages duplicates of one another.
  */
 export const metadata: Metadata = {
-  title: "Your Subscription Agreements — Financial Hub",
+  title: "Your Subscription Agreements — Placement Portal",
   description:
     "The subscription agreements attached to financings you are taking part in.",
   alternates: {

@@ -127,22 +127,46 @@ export default function WarrantRadarClient() {
   const [search, setSearch] = useState("");
   const [onlyITM, setOnlyITM] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
+  // One company's warrant book when the page was opened from another tool's
+  // chips (?company_id=), the whole market otherwise. undefined until the URL
+  // has been read, so the first request is already the scoped one rather
+  // than a sector-wide fetch thrown away a moment later.
+  const [scopeId, setScopeId] = useState<string | null | undefined>(undefined);
 
-  // A coverage change shows the spinner and clears the old error in the same
-  // render; the effect below only starts the request for the new filter.
-  const [fetchedCoverage, setFetchedCoverage] = useState(coverage);
-  if (fetchedCoverage !== coverage) {
-    setFetchedCoverage(coverage);
+  // Read straight off window.location rather than useSearchParams, as
+  // DilutionTrackerClient does: the page is statically prerendered, and the
+  // hook forces the whole client tree into a Suspense boundary.
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get(
+      "company_id",
+    );
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_id= once on mount; "Show every company" owns the same state
+    setScopeId(requested && /^\d+$/.test(requested) ? requested : null);
+  }, []);
+
+  // A coverage or scope change shows the spinner and clears the old error in
+  // the same render; the effect below only starts the request.
+  const requestKey = `${coverage}|${scopeId ?? ""}`;
+  const [fetchedKey, setFetchedKey] = useState(requestKey);
+  if (fetchedKey !== requestKey) {
+    setFetchedKey(requestKey);
     setLoading(true);
     setError(null);
   }
 
   useEffect(() => {
+    if (scopeId === undefined) return;
     let cancelled = false;
     toolsAPI
-      .warrantRadar({ coverage })
+      .warrantRadar({
+        coverage,
+        ...(scopeId ? { company_id: scopeId } : {}),
+      })
       .then((d) => {
-        if (!cancelled) setData(d);
+        if (cancelled) return;
+        setData(d);
+        // Scoped, the one company's tranches are the point: open them.
+        if (scopeId) setExpanded(Number(scopeId));
       })
       .catch((e) => {
         if (!cancelled) setError(e?.message || "Could not load warrant data.");
@@ -153,7 +177,7 @@ export default function WarrantRadarClient() {
     return () => {
       cancelled = true;
     };
-  }, [coverage]);
+  }, [coverage, scopeId]);
 
   const companies = useMemo(() => {
     if (!data) return [];
@@ -174,11 +198,36 @@ export default function WarrantRadarClient() {
   );
 
   const s = data?.summary;
+  const scopedName = scopeId
+    ? (data?.companies.find((c) => String(c.company_id) === scopeId)
+        ?.company_name ?? null)
+    : null;
 
   return (
     <>
       <section className="px-4 sm:px-6 lg:px-8 pb-16">
         <div className="max-w-7xl mx-auto">
+          {scopeId && (
+            <div className="glass-card rounded-xl p-4 mb-6 flex flex-wrap items-center gap-3">
+              <span className="text-xs uppercase tracking-wider text-slate-500">
+                Showing
+              </span>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-gold-500/15 border border-gold-500/30 text-sm text-gold-300">
+                {scopedName ?? (loading ? "Loading…" : "One company")}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setScopeId(null);
+                  setExpanded(null);
+                }}
+                className="inline-flex min-h-11 items-center text-sm text-slate-400 hover:text-gold-400"
+              >
+                Show every company
+              </button>
+            </div>
+          )}
+
           {loading && (
             <div className="glass-card rounded-xl p-10 text-center text-slate-400">
               Loading warrant book…
@@ -554,7 +603,9 @@ export default function WarrantRadarClient() {
 
                 {companies.length === 0 && (
                   <div className="p-8 text-center text-slate-400 text-sm">
-                    No companies match those filters.
+                    {scopeId && data.companies.length === 0
+                      ? "This company has no live warrants on record."
+                      : "No companies match those filters."}
                   </div>
                 )}
               </div>

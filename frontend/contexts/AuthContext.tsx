@@ -10,6 +10,7 @@ import {
   ReactNode,
 } from "react";
 import { trackSignUp } from "@/lib/analytics";
+import { hasPendingAction } from "@/lib/pendingAction";
 import {
   refreshAccessToken as refreshStoredSession,
   SESSION_EVENT,
@@ -36,6 +37,10 @@ interface User {
   email: string;
   full_name: string;
   user_type: string;
+  /** The Monday watchlist email's opt-in; offered at the first Watch. */
+  email_briefing_enabled?: boolean;
+  /** ISO timestamp; on /auth/me only. */
+  date_joined?: string | null;
   is_staff?: boolean;
   is_superuser?: boolean;
   company_id?: number | null;
@@ -197,9 +202,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // before analytics.js can dispatch it.
   useEffect(() => {
     try {
-      if (sessionStorage.getItem("jmi_pending_signup") === "1") {
+      const pending = sessionStorage.getItem("jmi_pending_signup");
+      if (pending) {
         sessionStorage.removeItem("jmi_pending_signup");
-        trackSignUp("email");
+        // "1" from before the user type was recorded; otherwise the type.
+        trackSignUp("email", pending === "1" ? undefined : pending);
       }
     } catch {
       // sessionStorage unavailable — nothing to do.
@@ -391,14 +398,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Defer to the next page load — the reload below would otherwise wipe the
     // event from gtag's queue before it's sent. The effect above fires it.
     try {
-      sessionStorage.setItem("jmi_pending_signup", "1");
+      sessionStorage.setItem("jmi_pending_signup", userType || "1");
     } catch {
       // sessionStorage unavailable — fall back to firing inline (best effort).
-      trackSignUp("email");
+      trackSignUp("email", userType);
     }
 
-    // Force reload to ensure fresh state
-    window.location.reload();
+    // A question or a Watch the account wall interrupted is carried out on
+    // the page it came from (lib/pendingAction.ts), so stay there. Anyone
+    // else lands on the dashboard, where "Start here" takes a new account
+    // through its first steps. Either way a full load gives fresh state.
+    if (hasPendingAction()) {
+      window.location.reload();
+    } else {
+      // A full load on purpose, as the reload above: every provider starts
+      // from the new session instead of patching the signed-out state.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.href = "/dashboard";
+    }
   };
 
   const DEFAULT_SUB: SubscriptionInfo = {

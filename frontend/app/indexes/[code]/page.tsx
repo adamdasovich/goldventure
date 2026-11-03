@@ -5,6 +5,7 @@ import { ApiUnavailable, fetchJsonOr404 } from "@/lib/apiFetch";
 import SiteHeader from "@/components/SiteHeader";
 import IndexChart from "@/components/indexes/IndexChart";
 import Composition from "@/components/indexes/Composition";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import { exchangeLabel } from "@/lib/companySeo";
 import { titleCase } from "@/lib/companyFormat";
 import {
@@ -184,6 +185,14 @@ export default async function IndexDetailPage({ params }: Params) {
               Values are reconstructed from stored closes with today&apos;s
               share counts until the index goes live.
             </p>
+          )}
+          {latest && (
+            <div className="mt-4">
+              <AskSocratesLink
+                question={`Which members moved the ${idx.name} this week?`}
+                via="index_page"
+              />
+            </div>
           )}
         </header>
 

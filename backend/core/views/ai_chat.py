@@ -184,58 +184,82 @@ def claude_chat(request):
     if error_response is not None:
         return error_response
     options = chat_options(request)
-    recorded = False
 
     try:
-        started = time.monotonic()
-        client = OptimizedClaudeClient(user=request.user)
-
-        # Server-built prompt only: Socrates; the date, the entities the
-        # question names and the cross-examine directive open the user turn.
-        # The body's system_prompt is ignored (see _validate_chat_request).
-        result = client.chat(
-            message=message,
-            conversation_history=conversation_history,
-            system_prompt=socrates_system_prompt(),
-            turn_context=socrates_turn_context(message, user=request.user, mode=options['mode']),
-        )
-
-        # Record the real cost of the whole tool loop as the API reported it;
-        # the message itself was reserved in _validate_chat_request.
-        usage.record_usage(
-            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
-            reserved=True,
-        )
-        recorded = True
-        tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
-        _log_assistant_turn('claude_chat', request.user.id, tools_called, result.get('usage', {}))
-
-        # Add usage info to response
-        result['usage_remaining'] = _usage_remaining(usage)
-        saved = persist_turns(
-            request.user, options, None, message, result.get('message', ''),
-            result.get('sources'), result.get('follow_up'), tools_called,
-            stats=_turn_stats(started, result),
-        )
-        result['dialogue'] = saved
-        result['dialogue_id'] = saved['id'] if saved else None
-        # Tool inputs/results are the model's business, not the browser's.
-        result.pop('conversation_history', None)
-        result['tool_calls'] = [{'tool': tc.get('tool')} for tc in result.get('tool_calls', [])]
-
-        return Response(result)
+        # answer_question gives the reserved message back if the model
+        # call fails, so the handlers below only shape the response.
+        return Response(answer_question(
+            request.user, message, usage=usage, options=options,
+            conversation_history=conversation_history, log_tag='claude_chat',
+        ))
 
     except anthropic.APIStatusError as e:
-        _release_if_unrecorded(usage, recorded)
         msg, http_status = _provider_error('claude_chat', request.user.id, e)
         return Response({'error': msg}, status=http_status)
     except Exception as e:
-        _release_if_unrecorded(usage, recorded)
         logger.error(f"Claude chat error for user {request.user.id}: {str(e)}")
         return Response(
             {'error': 'An error occurred processing your request. Please try again.'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
+
+
+def answer_question(user, message: str, *, usage, options: dict, company=None,
+                    conversation_history=None, log_tag: str = 'claude_chat') -> dict:
+    """
+    One blocking Socrates answer, end to end: the tool loop, the tokens
+    recorded against the message the caller already reserved
+    (usage.try_reserve_message()), the log line and the saved turns.
+    Returns the payload the blocking views send (answer, follow-up, sources,
+    the dialogue brief, the quota left; tool inputs and results stripped).
+
+    Shared by claude_chat, company_chat and the Monday re-ask of recurring
+    dialogues (core/tasks_socrates.py), so the pipeline a scheduled question
+    runs through cannot drift from the one a reader's question does.
+
+    If the client or the model call raises, the reservation is given back
+    (a request that produced nothing stays free) and the exception goes to
+    the caller, which classifies it (_provider_error, billing.notice). Once
+    the model has answered, the message counts.
+    """
+    started = time.monotonic()
+    try:
+        client = (OptimizedClaudeClient(company_id=company.id, user=user) if company is not None
+                  else OptimizedClaudeClient(user=user))
+        # Server-built prompt only: Socrates (with the company block when the
+        # dialogue is scoped); the date, the entities the question names and
+        # the cross-examine directive open the user turn. A request body's
+        # system_prompt is never read (see _validate_chat_request).
+        result = client.chat(
+            message=message,
+            conversation_history=conversation_history or [],
+            system_prompt=_company_system_prompt(company) if company is not None else socrates_system_prompt(),
+            turn_context=socrates_turn_context(message, company=company, user=user, mode=options.get('mode')),
+        )
+    except Exception:
+        _release_if_unrecorded(usage, False)
+        raise
+
+    # Record the real cost of the whole tool loop as the API reported it.
+    usage.record_usage(
+        result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
+        reserved=True,
+    )
+    tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
+    _log_assistant_turn(log_tag, user.id, tools_called, result.get('usage', {}))
+
+    result['usage_remaining'] = _usage_remaining(usage)
+    saved = persist_turns(
+        user, options, company, message, result.get('message', ''),
+        result.get('sources'), result.get('follow_up'), tools_called,
+        stats=_turn_stats(started, result),
+    )
+    result['dialogue'] = saved
+    result['dialogue_id'] = saved['id'] if saved else None
+    # Tool inputs/results are the model's business, not the browser's.
+    result.pop('conversation_history', None)
+    result['tool_calls'] = [{'tool': tc.get('tool')} for tc in result.get('tool_calls', [])]
+    return result
 
 
 def _release_if_unrecorded(usage, recorded: bool):
@@ -717,63 +741,28 @@ def company_chat(request, company_id):
     if error_response is not None:
         return error_response
     options = chat_options(request)
-    recorded = False
 
     try:
-        # Get company for context
         company = Company.objects.get(pk=company_id)
-        started = time.monotonic()
-        system_prompt = _company_system_prompt(company)
-
-        # Initialize Claude client with company context
-        user = request.user if request.user.is_authenticated else None
-        client = OptimizedClaudeClient(company_id=company_id, user=user)
-
-        # Get response
-        result = client.chat(
-            message=message,
-            conversation_history=conversation_history,
-            system_prompt=system_prompt,
-            turn_context=socrates_turn_context(message, company=company, user=user, mode=options['mode']),
-        )
-
-        # Record the real cost of the whole tool loop as the API reported it;
-        # the message itself was reserved in _validate_chat_request.
-        usage.record_usage(
-            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
-            reserved=True,
-        )
-        recorded = True
-        tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
-        _log_assistant_turn(f'company_chat[{company_id}]', request.user.id,
-                            tools_called, result.get('usage', {}))
-
-        # Add usage info to response
-        result['usage_remaining'] = _usage_remaining(usage)
-        saved = persist_turns(
-            request.user, options, company, message, result.get('message', ''),
-            result.get('sources'), result.get('follow_up'), tools_called,
-            stats=_turn_stats(started, result),
-        )
-        result['dialogue'] = saved
-        result['dialogue_id'] = saved['id'] if saved else None
-        result.pop('conversation_history', None)
-        result['tool_calls'] = [{'tool': tc.get('tool')} for tc in result.get('tool_calls', [])]
-
-        return Response(result)
-
     except Company.DoesNotExist:
-        _release_if_unrecorded(usage, recorded)
+        _release_if_unrecorded(usage, False)
         return Response(
             {'error': 'Company not found'},
             status=status.HTTP_404_NOT_FOUND
         )
+
+    try:
+        # answer_question gives the reserved message back if the model
+        # call fails, so the handlers below only shape the response.
+        return Response(answer_question(
+            request.user, message, usage=usage, options=options, company=company,
+            conversation_history=conversation_history, log_tag=f'company_chat[{company_id}]',
+        ))
+
     except anthropic.APIStatusError as e:
-        _release_if_unrecorded(usage, recorded)
         msg, http_status = _provider_error(f'company_chat[{company_id}]', request.user.id, e)
         return Response({'error': msg}, status=http_status)
     except Exception as e:
-        _release_if_unrecorded(usage, recorded)
         logger.error(f"company_chat error for company {company_id}: {str(e)}")
         return Response(
             {'error': 'An error occurred processing your request. Please try again.'},

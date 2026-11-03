@@ -8,13 +8,19 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import {
   socratesAPI,
   type SocratesAgoraRow,
   type SocratesQuestionOfTheDay,
 } from "@/lib/api";
-import { APHORISMS, EXAMPLE_PROMPTS, pickOne } from "@/lib/socrates";
+import {
+  APHORISMS,
+  EXAMPLE_PROMPTS,
+  SOCRATES_ANSWERS_PATH,
+  pickOne,
+} from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 
 interface SocratesEmptyStateProps {
@@ -73,22 +79,30 @@ function ago(iso: string) {
 
 /**
  * Open/closed state of a disclosure row, remembered per browser so a
- * regular who likes the Agora open finds it open and a first visit sees
- * the composer and nothing else. Storage can be absent or throw (private
- * windows, blocked site data); the row then just starts closed.
+ * regular who likes the Agora open finds it open. `defaultOpen` is what a
+ * browser that has never toggled the row sees: the example questions start
+ * open, because of 26 people who opened Socrates in two weeks of October
+ * only 7 asked anything, and a first visit used to see an empty composer.
+ * Storage can be absent or throw (private windows, blocked site data); the
+ * row then takes its default.
  */
-function useDisclosure(storageKey: string): [boolean, () => void] {
+function useDisclosure(
+  storageKey: string,
+  defaultOpen = false,
+): [boolean, () => void] {
   const [open, setOpen] = useState(false);
   useEffect(() => {
+    let stored: string | null = null;
     try {
-      if (localStorage.getItem(storageKey) === "1") {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- read after mount so the server HTML (closed) matches the first client render
-        setOpen(true);
-      }
+      stored = localStorage.getItem(storageKey);
     } catch {
-      /* closed */
+      /* the default */
     }
-  }, [storageKey]);
+    if (stored === "1" || (stored === null && defaultOpen)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read after mount so the server HTML (closed) matches the first client render
+      setOpen(true);
+    }
+  }, [storageKey, defaultOpen]);
   const toggle = useCallback(() => {
     setOpen((o) => {
       const next = !o;
@@ -164,7 +178,7 @@ export default function SocratesEmptyState({
   const [agoraLoaded, setAgoraLoaded] = useState(false);
   const [agoraError, setAgoraError] = useState(false);
   const agoraInFlight = useRef(false);
-  const [tryOpen, toggleTry] = useDisclosure("socrates-row-try");
+  const [tryOpen, toggleTry] = useDisclosure("socrates-row-try", true);
   const [agoraOpen, toggleAgoraRow] = useDisclosure("socrates-row-agora");
 
   useEffect(() => {
@@ -334,6 +348,22 @@ export default function SocratesEmptyState({
             </>
           )}
         </DisclosureRow>
+
+        {/* Answers staff published, readable without an account: what an
+            answer looks like, with its sources, before spending a question. */}
+        <Link
+          href={SOCRATES_ANSWERS_PATH}
+          onClick={() => trackSocrates("answers_open", { via: "empty_state" })}
+          className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs uppercase tracking-[0.14em] text-slate-500 transition-colors hover:bg-slate-800/50 hover:text-slate-300"
+        >
+          <span className="w-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">
+            Read answers he has given
+          </span>
+          <span className="shrink-0 font-mono text-[11px] normal-case tracking-normal text-slate-600">
+            →
+          </span>
+        </Link>
       </div>
     </div>
   );

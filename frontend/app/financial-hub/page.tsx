@@ -13,9 +13,12 @@ import {
   Clock,
   ArrowRight,
   ClipboardList,
+  LogIn,
 } from "lucide-react";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
+import { useAuth } from "@/contexts/AuthContext";
+import { useAuthModal } from "@/contexts/AuthModalContext";
 import { apiFetch } from "@/lib/api";
 
 interface QualificationStatus {
@@ -26,6 +29,8 @@ interface QualificationStatus {
 
 export default function FinancialHub() {
   const router = useRouter();
+  const { user, isLoading: authLoading } = useAuth();
+  const { openLogin } = useAuthModal();
   const [qualificationStatus, setQualificationStatus] =
     useState<QualificationStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -158,12 +163,12 @@ export default function FinancialHub() {
           {/* Header */}
           <div className="text-center mb-12">
             <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold mb-6 text-gold-400 animate-fade-in leading-tight tracking-tight italic">
-              Financial Hub
+              Placement Portal
             </h1>
             <p className="text-xl text-slate-300 max-w-3xl mx-auto">
-              Your comprehensive platform for participating in mining company
-              financing rounds. Complete your education, get qualified, and
-              invest in opportunities.
+              Qualify as an accredited investor, sign subscription agreements
+              for junior mining private placements, and track the placements you
+              have joined.
             </p>
           </div>
         </div>
@@ -172,8 +177,36 @@ export default function FinancialHub() {
       {/* Main Content Section */}
       <section className="py-12 px-4 sm:px-6 lg:px-8 -mt-8">
         <div className="max-w-7xl mx-auto">
+          {/* Signed out, the status request fails and the banner below used
+              to read "Not Qualified", which is a verdict on an account the
+              visitor has not shown us. Ask them to sign in instead. */}
+          {!authLoading && !user && (
+            <div className="mb-8 p-6 rounded-xl backdrop-blur-sm border-2 bg-gold-500/10 border-gold-400/30">
+              <div className="flex items-start gap-4">
+                <LogIn className="w-6 h-6 text-gold-400 mt-1 shrink-0" />
+                <div className="flex-1">
+                  <h3 className="font-semibold text-lg text-white mb-1">
+                    Sign in to see your qualification status
+                  </h3>
+                  <p className="text-slate-300">
+                    Your accredited investor status is kept with your account.
+                    Sign in to see it, or to start the questionnaire.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={openLogin}
+                    className="mt-3 inline-flex min-h-11 items-center gap-2 px-4 py-2 bg-gold-400 text-slate-900 font-semibold rounded-lg hover:bg-gold-500 transition-colors"
+                  >
+                    Sign in
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Qualification Status Banner */}
-          {!loading && (
+          {!loading && !authLoading && user && (
             <div
               className={`mb-8 p-6 rounded-xl backdrop-blur-sm border-2 ${
                 qualificationStatus?.status === "qualified"

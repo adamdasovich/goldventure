@@ -289,7 +289,7 @@ restarts**. A failed deploy costs a restart rather than an outage.
 > orchestrator and pm2 stay root. A `manage.py` run as root that writes under
 > `media/` or `data_backups/` leaves root-owned files the services cannot
 > touch: run such commands as `runuser -u goldventure -- venv/bin/python
-> manage.py ...` or chown afterwards. Code stays root-owned on purpose.
+manage.py ...` or chown afterwards. Code stays root-owned on purpose.
 >
 > **NOTE:** `backend/deploy/gunicorn.service` is the canonical unit file
 > (tracked since 2026-09-16, when it went to 3 workers and
@@ -607,7 +607,7 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   day / 7-day / since-base change per published index with an open
   basket) and each watched company an `index` block (its week against
   its own index, via `index_calc.benchmark`); the headline writers, the
-  dashboard card and the Monday briefing email all read them. An index
+  dashboard card and the Saturday briefing email all read them. An index
   is `is_new` for `NEW_FOR_DAYS` (30) after `live_from`: both surfaces
   then carry a "new" tag and a one-paragraph introduction.
 - The price fetch skips TSX holidays and weekends
@@ -721,6 +721,82 @@ in `claude_integration/client_optimized.py` streams it.
   runs `supersede_recorded_flags --apply`, `backfill_closing_flags --apply`,
   reopens confirmed flags that produced no record, and counts rounds with no
   close amendment or source flag (listed in the weekly quality mail).
+- **Since 2026-11-03 (engagement overhaul):**
+  - A signed-out visitor's question survives sign-up. `useSocrates` saves it
+    (`lib/pendingAction.ts`, sessionStorage, 30 min) and fires
+    `socrates_signin_prompt`. Registration then reloads the same page, or
+    goes to `/dashboard` when nothing is pending. After the reload, the same
+    surface (page, modal via `AssistantProvider`, a company's dock, the
+    NI 43-101 embed) sends it, counted against the cap.
+  - `/ask-socrates/answers` lists published answers (`socrates/public/`,
+    `?company=` filter). It is linked from the empty state, the dock, the
+    homepage hero, the map card and the sitemap.
+  - `components/socrates/AskSocratesLink.tsx` is the contextual "Ask
+    Socrates" chip, a `?q=` prefill that never sends, tagged `via`. It sits
+    on news, financing, insider, index, tool, report, MD&A and briefing
+    rows.
+  - Sources gain kind `tool`: links to the investor tool filtered to the
+    company (`tool_links()` in `claude_integration/socrates.py`).
+  - "Ask this every Saturday": `SocratesDialogue.recurring_weekly`, at most 3
+    per user.
+    - `tasks_socrates.run_recurring_socrates_questions_task` runs Saturdays at
+      6:00 AM ET on the **`scrape`** queue (the RAG manager does not fit
+      celery-worker's memory cap). The re-ask turn is saved with
+      `mode='recurring'`, counts against that day's cap, and is idempotent
+      per Toronto week.
+    - `recurring_answers(user)` feeds the 8:00 AM Saturday email.
+    - `manage.py run_recurring_socrates` is a dry run by default.
+    - Shared pipeline: `views/ai_chat.answer_question`.
+
+---
+
+## Watchlist, dashboard and return emails (2026-11-03)
+
+The engagement layer on top of the company watchlist (`Watchlist`, one
+default list per user).
+
+- **Watch anywhere:** `components/WatchButton.tsx` (`variant` link/star)
+  over `hooks/useWatch.ts`. The watchlist is fetched once per tab and the
+  state is shared, so every star agrees.
+  - Stars are on the profile, `/companies`, `/insiders`, financing rows,
+    `/news`, the tools (`CompanyActions`) and the Core Shack card.
+  - A signed-out Watch is saved and added after sign-in, wherever the page
+    is (`components/PendingActions.tsx`, in `ClientLayout`).
+  - The first Watch offers the Saturday email (`components/WatchEmailPrompt.tsx`).
+    It stays opt-in (CASL).
+  - `contexts/AuthModalContext.tsx` (`useAuthModal()`) opens sign-in or
+    registration from anywhere.
+- **Dashboard:**
+  - "Start here" for new accounts: metals → watch suggestions
+    (`dashboard/suggestions/`), Saturday email, a prefilled Socrates
+    question. It is derived from the briefing's `onboarding` block, so it
+    needs no new fields.
+  - Role-aware order by `user_type`; `broker` was added to sign-up.
+  - The property-exchange block shows only for sellers.
+  - The briefing carries release summaries and insider conviction.
+  - Watchlist movers, and staged hints (index comparison, Portfolio X-Ray on
+    the watchlist, per-card Socrates).
+  - The header's Dashboard link shows a count from
+    `dashboard/since-last-visit/` (never moves `last_briefing_seen`).
+- **Settings:** `/account/notifications` ↔ `GET/PATCH account/notifications/`
+  covers the Saturday briefing (opt-in), the Friday Weekly Snapshot (opt-out)
+  and the daily alerts digest with `alert_preferences` (news, financings,
+  insiders, `price_move_pct`).
+- **Alerts digest:** `tasks_alerts.send_watchlist_alerts_task` runs daily at
+  6:15 PM ET on `default`.
+  - It goes only to `email_alerts_enabled` users (opt-in) and covers since
+    the previous digest.
+  - De-duplicated with `WeeklyMailLog(kind='alerts')`.
+  - One-click unsubscribe; it refuses to send without `OUTREACH_POSTAL_ADDRESS`.
+  - `manage.py send_watchlist_alerts` is a dry run by default.
+- **Email links** to the site carry `utm_source=email&utm_medium=email&utm_campaign=…`
+  (`email_service.add_utm`).
+- **GA4 events:** `watch_*`, `dashboard_*`, `tool_*` (view/run/chip/related/
+  ask_socrates), `map_click`, `tools_menu_click`, `notifications_*`, and
+  `sign_up` with `user_type`.
+- **Financing page names:** Open Financings, Placement Portal
+  (`/financial-hub`), Closed Financings, Weekly Financing Roundup
+  (`/reports/financings`), Financing Flow Tracker (tool). Routes are unchanged.
 
 ---
 
@@ -846,21 +922,24 @@ status, POST run); `manage.py backfill_company --company ID [--steps a,b]`.
 
 ## Celery Beat Schedule
 
-| Task                                                 | Schedule                            |
-| ---------------------------------------------------- | ----------------------------------- |
-| `scrape_all_companies_news_task`                     | 7 AM ET                             |
-| `scrape_mining_news_task`                            | 8 AM, 1 PM, 6 PM ET                 |
-| `scrape_metals_prices_task`                          | 9 AM, 4 PM ET                       |
-| `fetch_stock_prices_task`                            | 4:30 PM ET (weekdays)               |
-| `cleanup_stuck_jobs_task`                            | Every 15 min                        |
-| `auto_discover_and_process_documents_task`           | Monday 2 AM                         |
-| `hunt_technical_reports_task`                        | 4 AM ET (chains discovery)          |
-| `tasks_financials.hunt_financial_documents_task`     | 4:05 AM ET (shares the GPU droplet) |
-| `tasks_financials.finalize_financial_documents_task` | Every 30 min                        |
-| `tasks_insiders.fetch_insider_filings_task`          | 9:30 PM ET (`default` queue)        |
-| `tasks_share_counts.refresh_share_counts_task`       | Saturday 7 AM ET (`default` queue)  |
-| `tasks_management.refresh_management_task`           | 1:30 AM ET (`scrape` queue)         |
-| `flush_expired_tokens_task` (JWT blacklist tables)   | Sunday 5:10 AM ET (`default` queue) |
+| Task                                                    | Schedule                              |
+| ------------------------------------------------------- | ------------------------------------- |
+| `scrape_all_companies_news_task`                        | 7 AM ET                               |
+| `scrape_mining_news_task`                               | 8 AM, 1 PM, 6 PM ET                   |
+| `scrape_metals_prices_task`                             | 9 AM, 4 PM ET                         |
+| `fetch_stock_prices_task`                               | 4:30 PM ET (weekdays)                 |
+| `cleanup_stuck_jobs_task`                               | Every 15 min                          |
+| `auto_discover_and_process_documents_task`              | Monday 2 AM                           |
+| `hunt_technical_reports_task`                           | 4 AM ET (chains discovery)            |
+| `tasks_financials.hunt_financial_documents_task`        | 4:05 AM ET (shares the GPU droplet)   |
+| `tasks_financials.finalize_financial_documents_task`    | Every 30 min                          |
+| `tasks_insiders.fetch_insider_filings_task`             | 9:30 PM ET (`default` queue)          |
+| `tasks_share_counts.refresh_share_counts_task`          | Saturday 7 AM ET (`default` queue)    |
+| `tasks_management.refresh_management_task`              | 1:30 AM ET (`scrape` queue)           |
+| `flush_expired_tokens_task` (JWT blacklist tables)      | Sunday 5:10 AM ET (`default` queue)   |
+| `tasks_socrates.run_recurring_socrates_questions_task`  | Saturday 6:00 AM ET (`scrape` queue)  |
+| `send_weekly_briefings_task` (watchlist briefing email) | Saturday 8:00 AM ET (`default` queue) |
+| `tasks_alerts.send_watchlist_alerts_task`               | 6:15 PM ET daily (`default` queue)    |
 
 ### Celery Workers — three queues, one worker each
 

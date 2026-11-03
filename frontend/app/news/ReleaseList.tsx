@@ -1,4 +1,6 @@
 import Link from "next/link";
+import WatchButton from "@/components/WatchButton";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import { companyHref } from "@/lib/companyUrl";
 import { tickerLine } from "@/lib/companySeo";
 import type { FeedRelease } from "@/lib/newsFeed";
@@ -108,6 +110,17 @@ export default function ReleaseList({ releases }: { releases: FeedRelease[] }) {
               return (
                 <li key={r.id} className="py-4">
                   <div className="text-sm text-slate-400 mb-1 flex flex-wrap items-center gap-x-2">
+                    {/* Client islands in a server list: the star and the
+                        Socrates chip hydrate, the headlines stay in the HTML.
+                        The margins keep the 36px star from heightening the
+                        line. */}
+                    <WatchButton
+                      companyId={r.company.id}
+                      companyName={r.company.name}
+                      surface="news"
+                      variant="star"
+                      className="-my-2 -ml-2 -mr-1"
+                    />
                     <Link
                       href={profile}
                       className="text-slate-300 hover:text-gold-400 font-medium"
@@ -152,14 +165,21 @@ export default function ReleaseList({ releases }: { releases: FeedRelease[] }) {
                       {r.excerpt}
                     </p>
                   ) : null}
-                  <p className="mt-1 text-xs">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                    {/* The question lands on /ask-socrates with no row
+                        beside it, so it names the release it means. */}
+                    <AskSocratesLink
+                      question={`What does this release add to what ${r.company.name} said before? The release: "${r.title}"${r.release_date ? ` (${fmtDate(r.release_date)})` : ""}.`}
+                      companyId={r.company.id}
+                      via="news_row"
+                    />
                     <Link
                       href={`${profile}/news`}
                       className="text-slate-500 hover:text-gold-400"
                     >
                       All {r.company.name} releases &rarr;
                     </Link>
-                  </p>
+                  </div>
                 </li>
               );
             })}

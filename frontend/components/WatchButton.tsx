@@ -1,13 +1,20 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useAuth } from "@/contexts/AuthContext";
-import { watchlistAPI } from "@/lib/api";
+import { useWatch } from "@/hooks/useWatch";
 
 interface WatchButtonProps {
   companyId: number;
-  /** Called when an unauthenticated user clicks — parent opens a login modal. */
+  companyName?: string;
+  /** Where the star sits, for the `watch_*` events. Defaults to "profile". */
+  surface?: string;
+  /** Called when an unauthenticated user clicks — parent opens a login
+   *  modal. Without it the registration form opens. The click is saved and
+   *  carried out after sign-in either way (lib/pendingAction.ts). */
   onRequireLogin?: () => void;
+  /** "link": star and word, for the profile header's link row. "star": the
+   *  star alone, for list rows and cards. */
+  variant?: "link" | "star";
+  className?: string;
 }
 
 const STAR_PATH =
@@ -15,87 +22,87 @@ const STAR_PATH =
 
 /**
  * "Watch" toggle — adds/removes a company from the user's watchlist, which
- * powers the dashboard Daily Briefing.
+ * powers the dashboard briefing, the Saturday email and the alerts digest.
  *
- * Styled as a text link so it sits in the company header's link row
- * (Website · Presentation · ...) rather than as a button among links; the
- * filled star and gold colour carry the watched state.
+ * The "link" variant is styled as a text link so it sits in the company
+ * header's link row (Website · Presentation · ...) rather than as a button
+ * among links; the filled star and gold colour carry the watched state.
+ * State is shared (hooks/useWatch.ts), so a star on a list row and the
+ * profile header agree.
  */
 export default function WatchButton({
   companyId,
+  companyName,
+  surface = "profile",
   onRequireLogin,
+  variant = "link",
+  className = "",
 }: WatchButtonProps) {
-  const { accessToken } = useAuth();
-  const [watched, setWatched] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const { watched, toggle, busy, signedIn } = useWatch(companyId, {
+    surface,
+    companyName,
+    onRequireLogin,
+  });
+  const on = watched === true;
+  const label = !signedIn
+    ? `Sign in to watch ${companyName ?? "this company"}`
+    : on
+      ? `Remove ${companyName ?? "this company"} from your watchlist`
+      : `Add ${companyName ?? "this company"} to your watchlist`;
 
-  // Resolve the initial watched state from the user's watchlist.
-  useEffect(() => {
-    if (!accessToken) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await watchlistAPI.get(accessToken);
-        if (!cancelled) {
-          const ids = (res.companies || []).map((c) => c.id);
-          setWatched(ids.includes(companyId));
-        }
-      } catch {
-        /* non-critical — leave as not watched */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, companyId]);
+  const star = (
+    <svg
+      className="w-4 h-4 shrink-0"
+      viewBox="0 0 24 24"
+      fill={on ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth={1.8}
+      aria-hidden="true"
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" d={STAR_PATH} />
+    </svg>
+  );
 
-  const handleClick = async () => {
-    if (!accessToken) {
-      onRequireLogin?.();
-      return;
-    }
-    if (loading) return;
-    setLoading(true);
-    try {
-      const res = await watchlistAPI.toggle(companyId, accessToken);
-      setWatched(res.watched);
-    } catch {
-      /* swallow — the button simply won't change state */
-    } finally {
-      setLoading(false);
-    }
-  };
+  if (variant === "star") {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          // Rows are often links; the star must not follow them.
+          e.preventDefault();
+          e.stopPropagation();
+          void toggle();
+        }}
+        disabled={busy}
+        aria-pressed={on ? "true" : "false"}
+        aria-label={label}
+        title={label}
+        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 ${
+          on
+            ? "text-gold-400 hover:text-gold-300"
+            : "text-slate-500 hover:text-gold-400"
+        } ${className}`}
+      >
+        {star}
+      </button>
+    );
+  }
 
   return (
     <button
       type="button"
-      onClick={handleClick}
-      disabled={loading}
-      aria-pressed={watched ? "true" : "false"}
-      title={
-        !accessToken
-          ? "Log in to watch this company"
-          : watched
-            ? "Remove from your watchlist"
-            : "Add to your watchlist"
-      }
+      onClick={() => void toggle()}
+      disabled={busy}
+      aria-pressed={on ? "true" : "false"}
+      title={label}
       className={`inline-flex items-center gap-1.5 text-sm font-medium transition-colors disabled:opacity-60 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 rounded ${
-        watched
+        on
           ? "text-gold-400 hover:text-gold-300"
           : "text-slate-300 hover:text-gold-400"
-      }`}
+      } ${className}`}
     >
-      <svg
-        className="w-4 h-4"
-        viewBox="0 0 24 24"
-        fill={watched ? "currentColor" : "none"}
-        stroke="currentColor"
-        strokeWidth={1.8}
-        aria-hidden="true"
-      >
-        <path strokeLinecap="round" strokeLinejoin="round" d={STAR_PATH} />
-      </svg>
-      {watched ? "Watching" : "Watch"}
+      {star}
+      {on ? "Watching" : "Watch"}
     </button>
   );
 }

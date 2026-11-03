@@ -18,7 +18,12 @@ export default function DilutionTrackerPage() {
       title="Dilution Tracker"
       intro="Follow a company's share count through its entire financing history — how many shares each raise issued, what it cost per share, and how much of your ownership has been quietly transferred to later investors."
       tool={<DilutionTrackerClient />}
-      related={["warrant-radar", "financing-flow", "resource-growth"]}
+      related={[
+        "warrant-radar",
+        "insider-placements",
+        "financing-flow",
+        "resource-growth",
+      ]}
       relatedNote={
         <>
           Shares already issued are only part of the story — the{" "}

@@ -11,8 +11,6 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## In progress
 
-
-
 ## Waiting on someone else
 
 - [?] infra -- Wednesday 2026-11-04 morning: check `/var/log/gpu_orchestrator.log` for a "Cloud-init completed" line on the first batch-day droplet since the Pillow 12.3.0 pin (2e7a3bd). The pin already booted once on 2026-11-02 (cloud-init 209 s, 11 jobs processed, $0.55); a repeat of the loop now stops after three droplets and mails ADMIN_EMAIL. Two jobs are pending for that batch <!-- 2026-11-03 -->
@@ -51,6 +49,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [ ] financials -- 40 failed jobs are dead at the source and should be cancelled or re-found rather than retried: Golden Arrow (now GRG Resources) moved 15 filings (404, the hunter should re-find them under the new site), Prismo 10 / CaNickel 1 / North Peak 1 / CanAlaska 1 (404), GR Silver 6 + Fortuna 2 (403 from datacenter and residential IPs alike; the GPU worker's download does not use the egress proxy), Globex's lebleu.co host is gone (3), Wolfden's Q4 2023 FS is a .docx (1). Probed 2026-11-02 <!-- 2026-11-02 -->
 
 ## Someday
+
 - [~] frontend -- /ask-socrates takes `calc(100dvh - var(--beta-banner-h))`, with BetaBanner publishing its height; a viewport-tall site shell with the page as flex-1 would remove the variable, but the shell needs a definite `h-dvh`, not `min-h-dvh` (flex-1 is a percentage basis and resolved to content size on 2026-11-02, growing with the answer), and `h-dvh` on every page's wrapper is untested <!-- 2026-11-02 -->
 - [ ] frontend -- GA4: the page's suggestion picks now log `socrates_qotd_prefill` / `socrates_agora_prefill` (they prefill, not send); `qotd` and `agora_pick` are no longer fired anywhere. Update any funnel report reading the old names, then drop them from `SocratesEvent` <!-- 2026-11-02 -->
 - [ ] frontend -- `tests/mobile/README.md`: note that scattered 30 s timeouts on varying pages are local bandwidth (665 KB/s on 2026-11-02 failed 8-28 tests; `--workers 1` passed 236/236) and how to tell them from an assertion failure <!-- 2026-11-02 -->
@@ -71,11 +70,11 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [~] jev -- `queue_approved_picks` checks cancelled URLs against one set loaded at the hunt's start, so a job cancelled in the seconds the approved picks are queued at 04:00 is missed unless it is the row `existing_job()` returns (review of 89286ca, skipped as a seconds-wide window) <!-- 2026-10-03 -->
 
 ---
+
 - [~] scraping -- AIM listings: Yahoo quotes in pence ('GBp'), which the scraper's three-letter upper-casing relabels GBP (100x); 'aim' is in `YAHOO_SUFFIXES` while CLAUDE.md says ASX / US; divide by 100 or drop the suffix when an AIM issuer is added (owner: not now) <!-- 2026-10-15 -->
 - [~] scraping -- a class-share ticker stored with a dot ('ABC.A') is sent to Yahoo bare instead of 'ABC-A.TO'; none exists today (owner: not now) <!-- 2026-10-15 -->
 - [~] scraping -- US / ASX names miss a session on every TSX holiday: the fetch refuses on Toronto holidays and the daily path takes only the latest bar; `backfill_price_history --company ID` fills a gap by hand (owner: Canadian site, ignore) <!-- 2026-10-15 -->
 - [ ] frontend -- `last_article_at` is returned by `/api/platform-stats/` (an aggregate on every cache miss) but nothing prints it: add "industry media to <stamp>" to the platform map's Socrates card live line, or drop the field and its query <!-- 2026-11-03 -->
-- [ ] frontend -- `AskSocratesPanel`'s three preset questions on /platform fire no `trackSocrates` event (the guide chips fire `guide_prompt`, the map CTA `open` with `via=platform_map`), so its clicks are invisible in GA4 <!-- 2026-11-03 -->
 - [ ] frontend -- the homepage's first screens link to /ask-socrates three times (mascot, hero CTA, the map's Socrates card CTA); after a few weeks of `socrates_open` with `via=platform_map`, drop the map CTA if it draws next to nothing <!-- 2026-11-03 -->
 - [ ] frontend -- the gold CTA pill's class string is hand-copied in PlatformMap.tsx, HomeClient.tsx (hero), CoreShackTeaser.tsx and CoreShackCard.tsx, differing only in rounding, padding and border alpha; fold it into a `components/ui/Button` variant <!-- 2026-11-03 -->
 - [ ] frontend -- `components/AskSocratesPanel.tsx` sits in `components/` while every other Socrates surface is in `components/socrates/`; move it (one import, app/platform/page.tsx) <!-- 2026-11-03 -->
@@ -83,6 +82,17 @@ One line per item. Newest sections at top, `Done` at the bottom.
 ## Done
 
 ### 2026-11
+
+- [x] frontend -- `AskSocratesPanel`'s three preset questions on /platform fire no `trackSocrates` event (the guide chips fire `guide_prompt`, the map CTA `open` with `via=platform_map`), so its clicks are invisible in GA4 <!-- 2026-11-03 --> Done 2026-11-03: `socrates_preset` with `via=platform`
+- [x] frontend -- engagement overhaul from the 2026-11-03 review (artifact "Engagement review"), built 2026-11-03, NOT committed or deployed:
+  - Question and Watch kept through sign-up; registration lands on /dashboard.
+  - Published-answers library, homepage hero questions, contextual Ask Socrates chips, tool links in sources, "Ask this every Saturday".
+  - Dashboard "Start here" and role order, broker sign-up type, notification settings, daily alerts digest.
+  - Grouped Tools menu and re-clustered platform map, financing pages renamed (Placement Portal, Closed Financings, Weekly Financing Roundup).
+  - Owner calls the same day: watchlist briefing moved to Saturday 8 AM ET with the postal address in its footer, the About page says "lightning fast" instead of "real-time", "unlimited AI chat" removed from the post-beta welcome email, directory insider conviction stays public (the profile already shows the score and label).
+  - Tool fixes and events; project pages, reports list, financing timeline, MD&A sections, similar companies.
+  - Deploy needs migration 0127, a Celery restart, then the frontend.
+  - See CLAUDE.md "Watchlist, dashboard and return emails". <!-- 2026-11-03 -->
 
 - [x] docs -- `docs/CLAUDE.md` was a 230-line stale copy of the root guide from before the three-queue split (`systemctl restart celery-worker celery-beat`); nothing referenced it. Deleted 2026-11-01 <!-- 2026-11-01 -->
 

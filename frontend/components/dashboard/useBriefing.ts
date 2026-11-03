@@ -1,0 +1,266 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { dashboardAPI } from "@/lib/api";
+import { trackDashboard } from "@/lib/analytics";
+import { BRIEFING_EMAIL_ENABLED_EVENT } from "@/components/WatchEmailPrompt";
+
+/* ---------- the daily-briefing response (views/dashboard.py) ---------- */
+
+export interface PriceBlock {
+  latest: number;
+  currency: string;
+  as_of: string;
+  change_pct: number | null;
+}
+export interface NewsItem {
+  title: string;
+  /** The release's Haiku summary; "" where none has been written. */
+  summary?: string;
+  date: string;
+  type: string;
+  release_type: string;
+  url: string;
+  is_material: boolean;
+}
+export interface FinancingItem {
+  type: string;
+  amount_usd: number;
+  status: string;
+  date: string;
+}
+export interface DocItem {
+  title: string;
+  type: string;
+  date: string | null;
+}
+export interface InsiderItem {
+  date: string | null;
+  insider: string;
+  relationship: string;
+  category: string;
+  is_buy: boolean;
+  value: number | null;
+  units: number | null;
+  currency: string;
+}
+export interface InsiderBlock {
+  items: InsiderItem[];
+  cluster?: {
+    insiders: number;
+    filings: number;
+    value: number | null;
+    first_date: string;
+    last_date: string;
+  } | null;
+  buy_count: number;
+  sell_count: number;
+  placement_count: number;
+  buy_value: number;
+  sell_value: number;
+  net_value: number;
+}
+/** The insider conviction score (core/insider_conviction.py): 0-100, 50
+ *  is no lean. The profile's free teaser; the breakdown stays there. */
+export interface Conviction {
+  score: number;
+  label: string | null;
+  window_days: number;
+}
+/** The company's week against its own JMI index (core/index_briefing.py). */
+export interface VsIndex {
+  code: string;
+  name: string;
+  short_name: string;
+  from: string;
+  to: string;
+  company_pct: number;
+  index_pct: number;
+  small_sample: boolean;
+}
+/** One JMI index on the briefing's strip. */
+export interface IndexRow {
+  code: string;
+  name: string;
+  short_name: string;
+  date: string;
+  level: number;
+  day_change_pct: number | null;
+  week_change_pct: number | null;
+  since_base_pct: number | null;
+  /** "1,000 on March 2, 2026", from the index's own base fields. */
+  base_label: string;
+  members: number;
+  small_sample: boolean;
+  status: string;
+  is_new: boolean;
+}
+export interface CompanyBlock {
+  company_id: number;
+  name: string;
+  ticker: string;
+  price: PriceBlock | null;
+  news: NewsItem[];
+  financings: FinancingItem[];
+  documents: DocItem[];
+  insider?: InsiderBlock;
+  conviction?: Conviction | null;
+  index?: VsIndex | null;
+  activity_score: number;
+  has_activity: boolean;
+}
+export interface Mover {
+  company_id: number;
+  ticker: string;
+  name: string;
+  change_pct: number;
+}
+export interface Stats {
+  movers_up: number;
+  movers_down: number;
+  news_count: number;
+  financing_count: number;
+  document_count: number;
+  insider_buy_count?: number;
+  insider_sell_count?: number;
+  insider_net_value?: number;
+  insider_cluster_count?: number;
+  top_insider_buyer?: {
+    ticker: string;
+    name: string;
+    value: number;
+    buy_count: number;
+  } | null;
+  active_company_count: number;
+  top_gainer: Mover | null;
+  top_loser: Mover | null;
+}
+/** Read fresh on every request (outside the briefing's 30-minute cache):
+ *  what the "Start here" block and the staged hints go by. */
+export interface Onboarding {
+  watch_count: number;
+  email_briefing_enabled: boolean;
+  has_dialogue: boolean;
+  briefing_emails_received: number;
+  account_age_days: number;
+  user_type: string;
+  first_company: { id: number; name: string } | null;
+}
+export interface Briefing {
+  has_watchlist: boolean;
+  date: string;
+  last_visit: string | null;
+  email_briefing_enabled?: boolean;
+  email_weekly_industry_report_enabled?: boolean;
+  window_days: number;
+  watchlist_name: string;
+  company_count: number;
+  headline: string | null;
+  stats: Stats;
+  companies: CompanyBlock[];
+  indexes?: IndexRow[];
+  onboarding?: Onboarding;
+}
+
+export type EmailKind = "briefing" | "weekly_report";
+
+/**
+ * The dashboard's one briefing request, shared by the heading, the "Start
+ * here" block, the movers strip and the briefing card.
+ *
+ * daily_briefing moves the "last visit" marker on every call, so it is
+ * called once per load; a refresh after a watchlist change would otherwise
+ * report the visit as "earlier today". The marker the FIRST response
+ * carried is kept for the heading and never replaced by a refresh.
+ *
+ * The two email switches live here too: the "Start here" step and the
+ * briefing card show the same Saturday opt-in and must agree.
+ */
+export function useBriefing() {
+  const { accessToken } = useAuth();
+  const [briefing, setBriefing] = useState<Briefing | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [firstLastVisit, setFirstLastVisit] = useState<
+    { value: string | null } | undefined
+  >(undefined);
+  const [briefingEmail, setBriefingEmail] = useState(false);
+  const [weeklyEmail, setWeeklyEmail] = useState(true);
+  const [emailBusy, setEmailBusy] = useState<EmailKind | null>(null);
+
+  // State is set only in the response handlers, so the effect below can
+  // start the request without a synchronous state update.
+  const refresh = useCallback(() => {
+    if (!accessToken) return Promise.resolve();
+    return dashboardAPI
+      .dailyBriefing(accessToken)
+      .then((raw) => {
+        const res = raw as Briefing;
+        setBriefing(res);
+        setError(null);
+        setFirstLastVisit((prev) => prev ?? { value: res.last_visit });
+        setBriefingEmail(!!res.email_briefing_enabled);
+        // Opt-out: on unless the reader turned it off.
+        setWeeklyEmail(res.email_weekly_industry_report_enabled !== false);
+      })
+      .catch((e) => {
+        setError(
+          e instanceof Error && e.message
+            ? e.message
+            : "Couldn't load your briefing.",
+        );
+      })
+      .finally(() => setLoading(false));
+  }, [accessToken]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  // The first-Watch email offer (components/WatchEmailPrompt.tsx) can turn
+  // the Saturday email on while the dashboard is open.
+  useEffect(() => {
+    const onEnabled = () => setBriefingEmail(true);
+    window.addEventListener(BRIEFING_EMAIL_ENABLED_EVENT, onEnabled);
+    return () =>
+      window.removeEventListener(BRIEFING_EMAIL_ENABLED_EVENT, onEnabled);
+  }, []);
+
+  /** Set one email on or off: optimistic, reverted on failure. */
+  const setEmail = useCallback(
+    async (kind: EmailKind, enabled: boolean) => {
+      if (!accessToken || emailBusy) return;
+      const apply = kind === "briefing" ? setBriefingEmail : setWeeklyEmail;
+      apply(enabled);
+      setEmailBusy(kind);
+      try {
+        if (kind === "briefing") {
+          await dashboardAPI.setBriefingEmail(enabled, accessToken);
+        } else {
+          await dashboardAPI.setWeeklyReportEmail(enabled, accessToken);
+        }
+        trackDashboard("email_toggle", { email: kind, enabled });
+      } catch {
+        apply(!enabled);
+      } finally {
+        setEmailBusy(null);
+      }
+    },
+    [accessToken, emailBusy],
+  );
+
+  return {
+    briefing,
+    loading,
+    error,
+    refresh,
+    /** The visit marker as this page load found it; undefined until the
+     *  first response, null on a first visit. */
+    lastVisit: firstLastVisit?.value,
+    briefingEmail,
+    weeklyEmail,
+    emailBusy,
+    setEmail,
+  };
+}

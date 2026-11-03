@@ -15,10 +15,17 @@ import { Card, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
+import WatchButton from "@/components/WatchButton";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
-import { ApiError, apiFetch } from "@/lib/api";
+import { useAuthModal } from "@/contexts/AuthModalContext";
+import { ApiError, apiFetch, hasStoredSession } from "@/lib/api";
 import { companyHref } from "@/lib/companyUrl";
+
+/** Thrown inside the fetch chain on a 401 so the handler below can tell
+ *  "signed out" from "the request failed". */
+class SignedOutError extends Error {}
 
 interface Company {
   id: number;
@@ -57,13 +64,18 @@ interface ClosedFinancing {
 }
 
 export default function ClosedFinancingsClient() {
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
 
   const [financings, setFinancings] = useState<ClosedFinancing[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
+  // The endpoint is IsAuthenticated. A visitor without a session, or whose
+  // session the API rejected, gets an explanation of the page and the two
+  // ways in, rather than a login modal popping open and an error line.
+  const [sessionRejected, setSessionRejected] = useState(false);
+  const signedOut = sessionRejected || (!authLoading && !user);
 
   // Filters and sorting
   const [sortBy, setSortBy] = useState<string>("closed_at");
@@ -130,8 +142,7 @@ export default function ClosedFinancingsClient() {
     )
       .catch((err: unknown) => {
         if (err instanceof ApiError && err.status === 401) {
-          if (seq === fetchSeq.current) setShowLogin(true);
-          throw new Error("Please sign in to view closed financings");
+          throw new SignedOutError();
         }
         throw new Error("Failed to fetch closed financings");
       })
@@ -142,6 +153,10 @@ export default function ClosedFinancingsClient() {
       })
       .catch((err) => {
         if (seq !== fetchSeq.current) return;
+        if (err instanceof SignedOutError) {
+          setSessionRejected(true);
+          return;
+        }
         setError(
           err instanceof Error
             ? err.message
@@ -159,6 +174,9 @@ export default function ClosedFinancingsClient() {
   };
 
   useEffect(() => {
+    // No stored session: the request can only 401, and the signed-out
+    // panel renders from AuthContext alone.
+    if (!hasStoredSession()) return;
     fetchClosedFinancings();
     // fetchClosedFinancings is recreated every render; it reads only these three filters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -445,6 +463,23 @@ export default function ClosedFinancingsClient() {
             — covers private placements, bought deals, flow-through shares,
             warrants, and the dilution math.
           </p>
+          <nav
+            aria-label="Other financing pages"
+            className="flex flex-wrap justify-center gap-x-6 text-sm mb-4"
+          >
+            <Link
+              href="/open-financings"
+              className="inline-flex min-h-11 items-center text-gold-400 hover:underline"
+            >
+              Open Financings →
+            </Link>
+            <Link
+              href="/reports/financings"
+              className="inline-flex min-h-11 items-center text-gold-400 hover:underline"
+            >
+              Weekly Financing Roundup →
+            </Link>
+          </nav>
           {user?.is_superuser && (
             <Button variant="primary" size="lg" onClick={handleOpenAddModal}>
               + Add Past Financing
@@ -453,102 +488,106 @@ export default function ClosedFinancingsClient() {
         </div>
       </section>
 
-      {/* Filters Section */}
-      <section className="py-6 px-4 sm:px-6 lg:px-8 border-b border-slate-800">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
-            {/* Search */}
-            <div className="flex-1 max-w-md">
-              <input
-                type="text"
-                placeholder="Search by company name or ticker..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-gold-400"
-              />
-            </div>
+      {/* Filters Section (nothing to filter while signed out) */}
+      {!signedOut && (
+        <section className="py-6 px-4 sm:px-6 lg:px-8 border-b border-slate-800">
+          <div className="max-w-7xl mx-auto">
+            <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
+              {/* Search */}
+              <div className="flex-1 max-w-md">
+                <input
+                  type="text"
+                  placeholder="Search by company name or ticker..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-gold-400"
+                />
+              </div>
 
-            {/* Filters */}
-            <div className="flex flex-wrap gap-3">
-              {/* Financing Type Filter */}
-              <select
-                value={financingType}
-                onChange={(e) => setFinancingType(e.target.value)}
-                className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-gold-400"
-              >
-                {financingTypes.map((type) => (
-                  <option key={type.value} value={type.value}>
-                    {type.label}
-                  </option>
-                ))}
-              </select>
+              {/* Filters */}
+              <div className="flex flex-wrap gap-3">
+                {/* Financing Type Filter */}
+                <select
+                  value={financingType}
+                  onChange={(e) => setFinancingType(e.target.value)}
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-gold-400"
+                >
+                  {financingTypes.map((type) => (
+                    <option key={type.value} value={type.value}>
+                      {type.label}
+                    </option>
+                  ))}
+                </select>
 
-              {/* Sort By */}
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-gold-400"
-              >
-                <option value="closed_at">Date Closed</option>
-                {/* Values the backend sort map actually knows — the old
+                {/* Sort By */}
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-gold-400"
+                >
+                  <option value="closed_at">Date Closed</option>
+                  {/* Values the backend sort map actually knows — the old
                     amount_raised_usd / company_name values silently fell
                     back to date ordering */}
-                <option value="amount">Amount Raised</option>
-                <option value="company">Company Name</option>
-              </select>
+                  <option value="amount">Amount Raised</option>
+                  <option value="company">Company Name</option>
+                </select>
 
-              {/* Sort Order */}
-              <button
-                onClick={() =>
-                  setSortOrder(sortOrder === "asc" ? "desc" : "asc")
-                }
-                className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white hover:bg-slate-700 focus:outline-none focus:border-gold-400 flex items-center gap-2"
-              >
-                {sortOrder === "desc" ? (
-                  <>
-                    <svg
-                      className="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12"
-                      />
-                    </svg>
-                    Newest First
-                  </>
-                ) : (
-                  <>
-                    <svg
-                      className="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M3 4h13M3 8h9m-9 4h9m5-4v12m0 0l-4-4m4 4l4-4"
-                      />
-                    </svg>
-                    Oldest First
-                  </>
-                )}
-              </button>
+                {/* Sort Order */}
+                <button
+                  onClick={() =>
+                    setSortOrder(sortOrder === "asc" ? "desc" : "asc")
+                  }
+                  className="px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white hover:bg-slate-700 focus:outline-none focus:border-gold-400 flex items-center gap-2"
+                >
+                  {sortOrder === "desc" ? (
+                    <>
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12"
+                        />
+                      </svg>
+                      Newest First
+                    </>
+                  ) : (
+                    <>
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M3 4h13M3 8h9m-9 4h9m5-4v12m0 0l-4-4m4 4l4-4"
+                        />
+                      </svg>
+                      Oldest First
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Main Content */}
       <section className="py-8 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto">
-          {loading ? (
+          {signedOut ? (
+            <SignedOutPanel />
+          ) : loading ? (
             <div className="flex items-center justify-center py-12">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gold-400"></div>
             </div>
@@ -569,8 +608,13 @@ export default function ClosedFinancingsClient() {
                   />
                 </svg>
                 <p className="text-red-400 mb-4">{error}</p>
-                <Button variant="primary" onClick={() => setShowLogin(true)}>
-                  Sign In
+                {/* A 401 goes to the signed-out panel, so this is a failed
+                    request, not a missing session. */}
+                <Button
+                  variant="primary"
+                  onClick={() => void reloadClosedFinancings()}
+                >
+                  Try again
                 </Button>
               </CardContent>
             </Card>
@@ -634,7 +678,9 @@ export default function ClosedFinancingsClient() {
                           </div>
                         )}
                         <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
+                          {/* Wraps, so on a phone the badge and star drop
+                              under a long name instead of squeezing it. */}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1">
                             <Link
                               href={companyHref({
                                 id: financing.company_id,
@@ -648,6 +694,13 @@ export default function ClosedFinancingsClient() {
                               {financing.company_exchange}:
                               {financing.company_ticker}
                             </Badge>
+                            <WatchButton
+                              companyId={financing.company_id}
+                              companyName={financing.company_name}
+                              surface="financings"
+                              variant="star"
+                              className="-my-2"
+                            />
                           </div>
                           <div className="flex items-center gap-2 mb-2">
                             <Badge variant="gold">
@@ -662,6 +715,16 @@ export default function ClosedFinancingsClient() {
                               {financing.use_of_proceeds}
                             </p>
                           )}
+                          <div className="mt-3">
+                            <AskSocratesLink
+                              question={closedFinancingQuestion(
+                                financing,
+                                formatCurrency,
+                              )}
+                              companyId={financing.company_id}
+                              via="financing_row"
+                            />
+                          </div>
                         </div>
                       </div>
 
@@ -1184,5 +1247,58 @@ export default function ClosedFinancingsClient() {
         </div>
       </footer>
     </div>
+  );
+}
+
+/** The spec's question plus the round itself: it lands on /ask-socrates
+ *  with no card beside it, so "these terms" has to carry them. */
+function closedFinancingQuestion(
+  f: ClosedFinancing,
+  formatCurrency: (amount: number) => string,
+): string {
+  const terms = [
+    f.financing_type_display,
+    f.amount_raised_usd ? formatCurrency(f.amount_raised_usd) : null,
+    f.price_per_share
+      ? `at $${Number(f.price_per_share).toFixed(3)} a share`
+      : null,
+    f.has_warrants ? "with warrants" : null,
+    f.closing_date ? `closed ${f.closing_date}` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return `How do these terms compare with ${f.company_name}'s previous raises? The round: ${terms}.`;
+}
+
+/** What a signed-out visitor sees in place of the list: what the page
+ *  holds, that it takes a free account, and both ways in. */
+function SignedOutPanel() {
+  const { openLogin, openRegister } = useAuthModal();
+  return (
+    <Card variant="glass-card" className="max-w-2xl mx-auto">
+      <CardContent className="p-6 sm:p-8 text-center">
+        <h2 className="text-xl font-semibold text-white mb-3">
+          Closed financings need a free account
+        </h2>
+        <p className="text-slate-300 mb-3">
+          This page lists the rounds junior mining companies have closed: the
+          amount raised, the price per share, warrant strike and expiry, the
+          closing date, what the money is for, how much the company&apos;s own
+          insiders took up according to their SEDI filings, and a link to each
+          press release.
+        </p>
+        <p className="text-sm text-slate-400 mb-6">
+          Sign in to see the list, or create a free account.
+        </p>
+        <div className="flex flex-col sm:flex-row justify-center gap-3">
+          <Button variant="primary" onClick={openRegister}>
+            Create a free account
+          </Button>
+          <Button variant="secondary" onClick={openLogin}>
+            Sign in
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

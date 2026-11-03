@@ -41,8 +41,12 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         # SECURITY: Do not expose is_staff/is_superuser to prevent admin enumeration
         fields = ['id', 'username', 'email', 'first_name', 'last_name', 'full_name',
-                  'user_type', 'company', 'phone', 'linkedin_url', 'created_at']
-        read_only_fields = ['id', 'created_at', 'full_name']
+                  'user_type', 'company', 'phone', 'linkedin_url', 'created_at',
+                  'email_briefing_enabled']
+        # The email switch is changed through dashboard/briefing-email/ and
+        # account/notifications/, which carry the CASL handling; it is here
+        # so the client knows whether to offer it.
+        read_only_fields = ['id', 'created_at', 'full_name', 'email_briefing_enabled']
 
     def get_full_name(self, obj):
         """Get user's full name"""

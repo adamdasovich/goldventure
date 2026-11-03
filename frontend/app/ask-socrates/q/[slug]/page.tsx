@@ -153,7 +153,9 @@ export default async function PublicAnswerPage({
             Ask Socrates
           </Link>
           <span className="mx-1.5">/</span>
-          <span className="text-slate-400">Published answer</span>
+          <Link href="/ask-socrates/answers" className="hover:text-gold-300">
+            Published answers
+          </Link>
         </nav>
 
         <header className="mb-8 flex items-start gap-4">
@@ -194,6 +196,11 @@ export default async function PublicAnswerPage({
                   {t.mode === "cross_examine" && (
                     <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-white/80">
                       Cross-examination
+                    </div>
+                  )}
+                  {t.mode === "recurring" && (
+                    <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-white/80">
+                      Asked again on Saturday
                     </div>
                   )}
                   <p className="whitespace-pre-wrap text-[15px] leading-relaxed">

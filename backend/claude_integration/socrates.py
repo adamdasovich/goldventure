@@ -285,11 +285,113 @@ def extract_sources(tool_name: str, parameters: Dict, result: Any) -> List[Dict]
     """
     The clickable sources behind one tool result. Empty for tools whose
     result is a computation rather than a document (market data, comparisons).
+    Followed by links to the platform's investor tools that chart the same
+    data for the same company (``tool_links``).
     """
     try:
-        return _extract(tool_name, parameters or {}, result)
+        out = _extract(tool_name, parameters or {}, result)
     except Exception:  # noqa: BLE001
+        out = []
+    try:
+        out = out + tool_links(tool_name, result)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+# --------------------------------------------------------------------------
+# Investor tools behind an answer
+#
+# An answer that reads a company's financings or resources from a tool
+# result is the same data the Dilution Tracker, Warrant Radar and Resource
+# Growth pages chart, and the reader had no way from the answer to the page.
+# These rows (kind "tool") open the page on that company (each page adopts
+# ?company_id=). The insider placement board has no company filter, so it is
+# linked bare. The JMI index pages are already linked as kind "index".
+# Nothing here reaches the model: the answer text and the prompt are unchanged.
+# --------------------------------------------------------------------------
+
+_TOOL_PAGES = {
+    "dilution": ("Dilution Tracker", "/investor-tools/dilution-tracker",
+                 "Shares issued and capital raised, financing by financing"),
+    "warrants": ("Warrant Radar", "/investor-tools/warrant-radar",
+                 "Warrants outstanding, strikes and expiries"),
+    "resources": ("Resource Growth", "/investor-tools/resource-growth",
+                  "The resource estimate by estimate, by category"),
+}
+INSIDER_PLACEMENTS_PAGE = ("Insider Placement Tracker", "/investor-tools/insider-placements",
+                           "Insiders taking up private placements, every company")
+
+
+def _tool_row(page: str, company_id, company_name: str) -> Optional[Dict]:
+    title, path, subtitle = _TOOL_PAGES[page]
+    if not company_id or not company_name:
+        return None
+    return _source("tool", f"{title}: {company_name}", f"{path}?company_id={int(company_id)}", None, subtitle)
+
+
+def _company_id_by_name(name: Optional[str]) -> Optional[int]:
+    """The id of the one live company with exactly this name. The insights
+    and financing tools return the stored name (company.name) but no id;
+    a name two rows share gets no link rather than a wrong one."""
+    if not name:
+        return None
+    try:
+        from core.models import Company
+        ids = list(Company.objects.filter(name=name, is_deleted=False).values_list("id", flat=True)[:2])
+    except Exception:  # noqa: BLE001 — the panel is decoration, never a failure
+        return None
+    return ids[0] if len(ids) == 1 else None
+
+
+def tool_links(tool_name: str, result: Any) -> List[Dict]:
+    """Investor-tool pages for the company a tool result is about (see above)."""
+    if not isinstance(result, dict) or result.get("error") or result.get("found") is False:
         return []
+    pages: List[str] = []
+    company_id = company_name = None
+    insiders = False
+
+    if tool_name == "company_dossier" and result.get("found"):
+        company_id, company_name = result.get("company_id"), result.get("company")
+        fins = result.get("financings")
+        if isinstance(fins, dict) and (fins.get("total_on_file") or fins.get("open") or fins.get("recent_closed")):
+            pages += ["dilution", "warrants"]
+        res = result.get("resources")
+        if isinstance(res, dict) and res and not res.get("error"):
+            pages.append("resources")
+        ins = result.get("insiders")
+        insiders = isinstance(ins, dict) and bool(ins.get("filings_on_record"))
+    elif tool_name == "insights_dilution_history" and result.get("found"):
+        company_name = result.get("company")
+        pages += ["dilution", "warrants"]
+    elif tool_name == "insights_resource_growth" and result.get("found"):
+        company_name = result.get("company")
+        pages.append("resources")
+    elif tool_name == "financial_list_financings":
+        # Linked only when every row is one company's: a market-wide list
+        # has no one company to open the tracker on.
+        names = {r.get("company") for r in _rows(result, "financings") if r.get("company")}
+        if len(names) == 1:
+            company_name = names.pop()
+            pages += ["dilution", "warrants"]
+    elif tool_name.startswith("insiders_"):
+        insiders = True
+
+    out: List[Dict] = []
+    if pages:
+        if company_id is None:
+            company_id = _company_id_by_name(company_name)
+        for page in pages:
+            row = _tool_row(page, company_id, company_name)
+            if row:
+                out.append(row)
+    if insiders:
+        title, path, subtitle = INSIDER_PLACEMENTS_PAGE
+        row = _source("tool", title, path, None, subtitle)
+        if row:
+            out.append(row)
+    return out
 
 
 _TOOL_RESULT_LABELS = {

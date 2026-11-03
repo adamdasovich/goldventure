@@ -11,10 +11,132 @@ Uses SendGrid Web API for reliable email delivery.
 
 import logging
 import os
+import re
 from django.conf import settings
 from django.utils.html import escape, strip_tags
 
 logger = logging.getLogger(__name__)
+
+SITE_URL = 'https://juniorminingintelligence.com'
+
+# An href into the site, in either quote style; the URL stops at the quote.
+_SITE_HREF = re.compile(
+    r'href=(["\'])(https://(?:www\.)?juniorminingintelligence\.com(?:[/?#][^"\']*)?)\1'
+)
+
+
+def utm_url(url, campaign):
+    """`url` with utm_source=email, utm_medium=email and utm_campaign added,
+    for GA4 to tell a visit from an email apart from direct traffic.
+
+    Left alone: unsubscribe links (a click there is not a visit, and the
+    token must reach the view untouched), /api/ URLs (served by Django, which
+    runs no analytics), and a URL that already carries utm_ tags. Written
+    with &amp; because the result goes into an HTML attribute."""
+    if '/unsubscribe' in url or '/api/' in url or 'utm_' in url:
+        return url
+    base, hash_mark, fragment = url.partition('#')
+    if base.rstrip('/') == SITE_URL or base.rstrip('/') == SITE_URL.replace('://', '://www.'):
+        base = base.rstrip('/') + '/'
+    joiner = '&amp;' if '?' in base else '?'
+    tagged = (f'{base}{joiner}utm_source=email&amp;utm_medium=email'
+              f'&amp;utm_campaign={campaign}')
+    return f'{tagged}{hash_mark}{fragment}'
+
+
+def add_utm(html, campaign):
+    """utm_url() applied to every link into the site in an email's HTML."""
+    return _SITE_HREF.sub(
+        lambda m: f'href={m.group(1)}{utm_url(m.group(2), campaign)}{m.group(1)}',
+        html or '',
+    )
+
+
+# A recurring Socrates answer in the Saturday email is cut to about this much
+# text; the full answer is one link away.
+RECURRING_ANSWER_CHARS = 1200
+
+_MD_LINK = re.compile(r'\[([^\]]+)\]\([^)]*\)')
+_MD_CODE = re.compile(r'`([^`]+)`')
+_MD_BOLD = re.compile(r'\*\*(.+?)\*\*')
+_MD_HEADING = re.compile(r'^\s{0,3}#{1,6}\s+(.*)$')
+_MD_BULLET = re.compile(r'^\s*[-*+]\s+(.*)$')
+_MD_NUMBERED = re.compile(r'^\s*(\d+)[.)]\s+(.*)$')
+# A horizontal rule or a table's |---|:--:| separator row.
+_MD_RULE = re.compile(r'^\s*\|?[\s:|-]*-{2,}[\s:|-]*\|?\s*$')
+
+_MD_BLOCK_HTML = {
+    'h': '<div style="color:#f1f5f9;font-weight:600;margin:10px 0 4px;">{}</div>',
+    'p': '<p style="margin:0 0 8px;">{}</p>',
+    'li': '<div style="margin:0 0 4px;padding-left:10px;">{}</div>',
+}
+
+
+def _md_plain(text):
+    """Inline markdown dropped: link text kept, code and bold marks removed."""
+    return _MD_CODE.sub(r'\1', _MD_LINK.sub(r'\1', text)).replace('**', '')
+
+
+def _md_inline_html(text):
+    """Escaped text with **bold** kept. Links become their text: an email
+    full of the answer's sources reads as a link farm, and the dialogue one
+    click away has them all."""
+    out = escape(_MD_CODE.sub(r'\1', _MD_LINK.sub(r'\1', text)))
+    return _MD_BOLD.sub(r'<strong style="color:#f1f5f9;">\1</strong>', out).replace('**', '')
+
+
+def _markdown_email_html(md, limit):
+    """(html, truncated): a Socrates markdown answer (the subset
+    SocratesMarkdown renders: headings, bold, lists, tables, links) as
+    inline-styled paragraphs and lines a mail client shows as written, cut
+    at a word boundary after about `limit` characters of text. A table
+    becomes one line per row, cells separated by middots."""
+    blocks, para = [], []
+
+    def flush():
+        if para:
+            blocks.append(('p', ' '.join(para)))
+            para.clear()
+
+    for raw in (md or '').splitlines():
+        line = raw.strip()
+        if not line:
+            flush()
+            continue
+        if line.startswith('[[follow-up]]') or _MD_RULE.match(line):
+            continue
+        heading = _MD_HEADING.match(line)
+        bullet = _MD_BULLET.match(line)
+        numbered = _MD_NUMBERED.match(line)
+        if heading:
+            flush()
+            blocks.append(('h', heading.group(1)))
+        elif bullet:
+            flush()
+            blocks.append(('li', '• ' + bullet.group(1)))
+        elif numbered:
+            flush()
+            blocks.append(('li', f'{numbered.group(1)}. {numbered.group(2)}'))
+        elif line.startswith('|'):
+            flush()
+            cells = [c.strip() for c in line.strip('|').split('|')]
+            blocks.append(('li', ' · '.join(c for c in cells if c)))
+        else:
+            para.append(line)
+    flush()
+
+    html, used = [], 0
+    for kind, text in blocks:
+        plain = _md_plain(text)
+        if used + len(plain) > limit:
+            room = limit - used
+            if room > 40:
+                cut = plain[:room].rsplit(' ', 1)[0].rstrip(',;:.') + '…'
+                html.append(_MD_BLOCK_HTML[kind].format(escape(cut)))
+            return ''.join(html), True
+        html.append(_MD_BLOCK_HTML[kind].format(_md_inline_html(text)))
+        used += len(plain)
+    return ''.join(html), False
 
 
 def _get_sendgrid_api_key():
@@ -700,9 +822,12 @@ class EmailService:
                 if getattr(django_settings, 'BETA_FREE_ACCESS', False)
                 else 'welcome_email_draft.html'
             )
-            html_content = render_to_string(
-                template_name,
-                {'first_name': first_name, 'welcome_heading': welcome_heading},
+            html_content = add_utm(
+                render_to_string(
+                    template_name,
+                    {'first_name': first_name, 'welcome_heading': welcome_heading},
+                ),
+                'welcome',
             )
             text_content = strip_tags(html_content)
 
@@ -947,7 +1072,7 @@ class EmailService:
     # ----------------------------------------------------------------------
 
     @staticmethod
-    def send_weekly_briefing(user, briefing, unsubscribe_url):
+    def send_weekly_briefing(user, briefing, unsubscribe_url, recurring=None):
         """
         Send the weekly watchlist briefing email.
 
@@ -955,6 +1080,10 @@ class EmailService:
             user: the recipient User
             briefing: the dict from core.views.dashboard.build_briefing()
             unsubscribe_url: a one-click unsubscribe URL for this user
+            recurring: this week's "Ask this every Saturday" answers, from
+                core.tasks_socrates.recurring_answers(); rendered as "Your
+                Saturday questions". With an empty watchlist the email is that
+                section alone.
         Returns True on success.
         """
         if not EmailService.is_configured():
@@ -966,14 +1095,34 @@ class EmailService:
             logger.warning(f"No email address for user {getattr(user, 'id', '?')}")
             return False
 
+        # CASL: a commercial message carries the sender's mailing address,
+        # as the Friday report and the alerts digest do; none goes out
+        # without it (added to this email 2026-11-03).
+        postal_address = os.getenv('OUTREACH_POSTAL_ADDRESS', '').strip()
+        if not postal_address:
+            logger.error(
+                "Weekly briefing not sent to user %s: OUTREACH_POSTAL_ADDRESS "
+                "is required (CASL)", getattr(user, 'id', '?'),
+            )
+            return False
+
         try:
             from sendgrid import SendGridAPIClient
             from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
 
-            html_content = EmailService._render_weekly_briefing_html(
-                user, briefing, unsubscribe_url,
+            html_content = add_utm(
+                EmailService._render_weekly_briefing_html(
+                    user, briefing, unsubscribe_url, recurring or [],
+                    postal_address=postal_address,
+                ),
+                'saturday_briefing',
             )
             text_content = strip_tags(html_content)
+            subject = (
+                "Your Saturday watchlist briefing"
+                if briefing.get('has_watchlist')
+                else "Your Saturday questions, answered by Socrates"
+            )
 
             from_email_setting = getattr(
                 settings, 'DEFAULT_FROM_EMAIL',
@@ -989,7 +1138,7 @@ class EmailService:
             message = Mail(
                 from_email=Email(from_email, from_name),
                 to_emails=To(recipient_email),
-                subject="Your GoldVenture weekly briefing",
+                subject=subject,
                 plain_text_content=Content("text/plain", text_content),
                 html_content=HtmlContent(html_content),
             )
@@ -1064,7 +1213,7 @@ class EmailService:
                 f'<div style="margin-top:16px;padding-top:10px;border-top:1px solid '
                 f'#ddd;font-family:Helvetica,Arial,sans-serif;font-size:11px;'
                 f'color:#777;line-height:1.6;">'
-                f'You are receiving GoldVenture Weekly because you have a '
+                f'You are receiving the Weekly Snapshot because you have a '
                 f'Junior Mining Intelligence account. '
                 f'<a href="{escape(unsubscribe_url)}" style="color:#555;">'
                 f'Unsubscribe</a> &middot; '
@@ -1078,6 +1227,9 @@ class EmailService:
                 html_content = html_content.replace('</body>', footer + '</body>', 1)
             else:
                 html_content += footer
+            # Last, so the footer's dashboard link is tagged too; the
+            # unsubscribe and /api/ browser-view links are left alone.
+            html_content = add_utm(html_content, 'weekly_report')
 
             text_content = strip_tags(html_content) + (
                 f"\n\nUnsubscribe: {unsubscribe_url}\n"
@@ -1096,7 +1248,7 @@ class EmailService:
                 from_name = 'Junior Gold Mining Intelligence'
 
             subject = (
-                f'GoldVenture Weekly — week ending {report.week_ending.isoformat()}'
+                f'Weekly Snapshot — week ending {report.week_ending.isoformat()}'
             )
 
             message = Mail(
@@ -1130,6 +1282,239 @@ class EmailService:
             return '—'
         color = '#34d399' if v > 0 else '#f87171' if v < 0 else '#94a3b8'
         return f'<span style="color:{color};font-weight:700;">{_fmt_pct(round(v, 1))}</span>'
+
+    @staticmethod
+    def _clip(text, limit=220):
+        """`text` cut at a word boundary to about `limit` characters."""
+        text = ' '.join((text or '').split())
+        if len(text) <= limit:
+            return text
+        return text[:limit].rsplit(' ', 1)[0].rstrip(',;:.') + '…'
+
+    @staticmethod
+    def _conviction_line(conviction, company_id):
+        """The insider conviction score (0-100, 50 = no lean) as one small
+        line linking to the profile's Insiders tab. Empty without a score."""
+        if not conviction or conviction.get('score') is None:
+            return ''
+        score = conviction['score']
+        color = '#34d399' if score >= 60 else '#f87171' if score <= 40 else '#94a3b8'
+        label = escape(conviction.get('label') or '')
+        days = conviction.get('window_days') or 90
+        return (
+            f'<div style="color:#94a3b8;font-size:12px;margin-top:5px;">'
+            f'<a href="{SITE_URL}/companies/{company_id}?tab=insiders" '
+            f'style="color:#94a3b8;text-decoration:none;">Insider conviction: '
+            f'<strong style="color:{color};">{score}</strong>'
+            f'{" · " + label if label else ""} ({days} days)</a></div>'
+        )
+
+    # ----------------------------------------------------------------------
+    # Daily watchlist alerts digest (core/tasks_alerts.py)
+    # ----------------------------------------------------------------------
+
+    @staticmethod
+    def send_watchlist_alerts(user, digest, unsubscribe_url):
+        """
+        Send one user's daily watchlist alerts digest.
+
+        Args:
+            user: recipient User (email_alerts_enabled)
+            digest: the dict from core.tasks_alerts.collect_alerts()
+            unsubscribe_url: one-click unsubscribe URL for this user
+        The digest is opt-in, but every commercial message needs an
+        unsubscribe link and the sender's postal address (CASL): the send is
+        refused without either, as the Friday report's is. Returns True on
+        success.
+        """
+        if not EmailService.is_configured():
+            logger.warning("Email not configured, skipping watchlist alerts")
+            return False
+
+        recipient_email = getattr(user, 'email', None)
+        if not recipient_email:
+            logger.warning(f"No email address for user {getattr(user, 'id', '?')}")
+            return False
+
+        postal_address = os.getenv('OUTREACH_POSTAL_ADDRESS', '').strip()
+        if not unsubscribe_url or not postal_address:
+            logger.error(
+                "Watchlist alerts not sent to user %s: an unsubscribe URL and "
+                "OUTREACH_POSTAL_ADDRESS are both required (CASL)",
+                getattr(user, 'id', '?'),
+            )
+            return False
+
+        try:
+            from sendgrid import SendGridAPIClient
+            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
+
+            html_content = add_utm(
+                EmailService._render_watchlist_alerts_html(
+                    user, digest, unsubscribe_url, postal_address,
+                ),
+                'alerts_digest',
+            )
+            text_content = strip_tags(html_content) + (
+                f"\n\nUnsubscribe: {unsubscribe_url}\n"
+                f"Junior Mining Intelligence, {postal_address}\n"
+            )
+
+            from_email_setting = getattr(
+                settings, 'DEFAULT_FROM_EMAIL',
+                'noreply@juniorminingintelligence.com',
+            )
+            if '<' in from_email_setting and '>' in from_email_setting:
+                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
+                from_name = from_email_setting.split('<')[0].strip()
+            else:
+                from_email = from_email_setting
+                from_name = 'Junior Mining Intelligence'
+
+            message = Mail(
+                from_email=Email(from_email, from_name),
+                to_emails=To(recipient_email),
+                subject=EmailService.watchlist_alerts_subject(digest),
+                plain_text_content=Content('text/plain', text_content),
+                html_content=HtmlContent(html_content),
+            )
+            sg = SendGridAPIClient(_get_sendgrid_api_key())
+            response = sg.send(message)
+            logger.info(
+                f"Watchlist alerts sent to user {user.pk} "
+                f"(status: {response.status_code})"
+            )
+            return True
+
+        except Exception as e:
+            logger.error(f"Failed to send watchlist alerts to user {user.pk}: {e}")
+            return False
+
+    @staticmethod
+    def watchlist_alerts_subject(digest):
+        """'Watchlist alerts: ABC, DEF and 2 more' — the companies with news,
+        busiest first, so the inbox line says whose day it was."""
+        names = [c['ticker'] or c['name'] for c in digest.get('companies', [])]
+        if not names:
+            return 'Your watchlist alerts'
+        shown = ', '.join(names[:2])
+        more = len(names) - 2
+        return f"Watchlist alerts: {shown}{f' and {more} more' if more > 0 else ''}"
+
+    @staticmethod
+    def _render_watchlist_alerts_html(user, digest, unsubscribe_url, postal_address):
+        """The digest as dark, inline-styled HTML, matching the Saturday
+        briefing: one block per company, its events in a fixed order (price
+        move, financings, insider trades, releases)."""
+        first_name = (user.get_full_name() or user.username or 'there').split(' ')[0]
+        day_label = digest.get('date_label') or ''
+
+        blocks = ''
+        for c in digest.get('companies', []):
+            lines = ''
+            move = c.get('price_move')
+            if move:
+                lines += (
+                    f'<div style="font-size:13px;color:#e2e8f0;margin-top:6px;">'
+                    f'Closed at {move["close"]:.3f} {escape(move["currency"])}, '
+                    f'{EmailService._signed_pct(move["change_pct"])} on the day '
+                    f'<span style="color:#64748b;">(previous close {move["previous_close"]:.3f}, '
+                    f'{escape(move["previous_date"])})</span></div>'
+                )
+            for f in c.get('financings', []):
+                lines += (
+                    f'<div style="font-size:13px;color:#d4af37;margin-top:6px;">'
+                    f'{escape(f["text"])}</div>'
+                )
+            for t in c.get('insiders', []):
+                color = '#34d399' if t['is_buy'] else '#f87171'
+                lines += (
+                    f'<div style="font-size:13px;color:#cbd5e1;margin-top:6px;">'
+                    f'<span style="color:{color};font-weight:600;">'
+                    f'{"Insider buy" if t["is_buy"] else "Insider sell"}</span> · '
+                    f'{escape(t["text"])}</div>'
+                )
+            for n in c.get('news', []):
+                title = escape(n['title'])
+                if n.get('url'):
+                    title = (f'<a href="{escape(n["url"])}" style="color:#f1f5f9;'
+                             f'text-decoration:none;">{title}</a>')
+                summary = (
+                    f'<div style="color:#94a3b8;font-size:12px;line-height:1.5;margin-top:2px;">'
+                    f'{escape(EmailService._clip(n["summary"]))}</div>'
+                    if n.get('summary') else ''
+                )
+                lines += (
+                    f'<div style="font-size:13px;color:#f1f5f9;margin-top:8px;line-height:1.5;">'
+                    f'{title} <span style="color:#64748b;font-size:12px;">'
+                    f'{escape(n["date"])}</span>{summary}</div>'
+                )
+            blocks += f'''
+            <tr><td style="padding:14px 0;border-bottom:1px solid #1e293b;">
+              <div style="font-size:15px;">
+                <a href="{SITE_URL}/companies/{c["company_id"]}"
+                   style="color:#f8fafc;font-weight:600;text-decoration:none;">{escape(c["name"])}</a>
+                <span style="color:#64748b;font-size:13px;">&nbsp;{escape(c.get("ticker") or "")}</span>
+              </div>
+              {lines}
+            </td></tr>'''
+
+        withheld = ''
+        if digest.get('insider_values_withheld'):
+            withheld = (
+                '<p style="color:#64748b;font-size:12px;margin:8px 0 0;">'
+                'Insider trade values are shown on the Prospector plan.</p>'
+            )
+
+        return f'''<!doctype html>
+<html><head><meta charset="utf-8"></head>
+<body style="margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+         style="background:#0f172a;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0"
+             style="max-width:600px;background:#111827;border:1px solid #1e293b;
+                    border-radius:16px;overflow:hidden;">
+        <tr><td style="padding:28px 32px 8px;">
+          <div style="color:#d4af37;font-size:12px;letter-spacing:2px;
+                      text-transform:uppercase;">Watchlist alerts · {escape(day_label)}</div>
+          <div style="color:#ffffff;font-size:20px;font-weight:700;margin-top:6px;">
+            {escape(first_name)}, here is what changed at your watched companies.
+          </div>
+          <p style="color:#64748b;font-size:12px;margin:8px 0 0;">
+            Recorded on the platform since {escape(digest.get('since_label') or 'your last alert')}.
+            Prices are the day&#39;s closes.
+          </p>
+        </td></tr>
+        <tr><td style="padding:8px 32px 16px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            {blocks}
+          </table>
+          {withheld}
+        </td></tr>
+        <tr><td style="padding:8px 32px 28px;" align="center">
+          <a href="{SITE_URL}/dashboard"
+             style="display:inline-block;background:#d4af37;color:#0f172a;
+                    font-weight:700;font-size:14px;text-decoration:none;
+                    padding:12px 28px;border-radius:10px;">
+            Open your dashboard →
+          </a>
+        </td></tr>
+        <tr><td style="padding:20px 32px;background:#0c1322;
+                       border-top:1px solid #1e293b;">
+          <p style="color:#64748b;font-size:12px;margin:0;line-height:1.6;">
+            You're receiving this because you switched on daily watchlist alerts
+            for your Junior Mining Intelligence account.<br>
+            <a href="{escape(unsubscribe_url)}" style="color:#94a3b8;">Unsubscribe</a>
+            &nbsp;·&nbsp;
+            <a href="{SITE_URL}/account/notifications" style="color:#94a3b8;">Choose what the alerts include</a><br>
+            Junior Mining Intelligence &middot; {escape(postal_address)}
+          </p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>'''
 
     @staticmethod
     def _render_briefing_indexes_html(indexes, window_days):
@@ -1189,13 +1574,64 @@ class EmailService:
         </td></tr>'''
 
     @staticmethod
-    def _render_weekly_briefing_html(user, briefing, unsubscribe_url):
-        """Render the weekly briefing email as dark-themed, inline-styled HTML."""
+    def _render_recurring_answers_html(recurring):
+        """The "Your Saturday questions" section: each "Ask this every Saturday"
+        dialogue's question, its answer as simple HTML cut to about
+        RECURRING_ANSWER_CHARS with a link to the full dialogue, and how many
+        sources it rested on. Empty when there are none."""
+        if not recurring:
+            return ''
+        items = ''
+        for row in recurring:
+            body, truncated = _markdown_email_html(row.get('answer') or '', RECURRING_ANSWER_CHARS)
+            path = row.get('url') or '/ask-socrates'
+            full_url = escape(path if path.startswith('http') else f'{SITE_URL}{path}')
+            n_sources = len(row.get('sources') or [])
+            meta = [f'{n_sources} source{"" if n_sources == 1 else "s"}']
+            if row.get('company'):
+                meta.insert(0, escape(row['company']))
+            if row.get('partial'):
+                meta.append('partial answer')
+            items += f'''
+            <tr><td style="padding:14px 0;border-bottom:1px solid #1e293b;">
+              <div style="color:#f8fafc;font-size:14px;font-weight:600;line-height:1.5;">
+                {escape(row.get('question') or row.get('title') or '')}
+              </div>
+              <div style="color:#64748b;font-size:12px;margin-top:2px;">{' · '.join(meta)}</div>
+              <div style="color:#cbd5e1;font-size:13px;line-height:1.6;margin-top:8px;">{body}</div>
+              <div style="margin-top:8px;font-size:13px;">
+                <a href="{full_url}" style="color:#d4af37;text-decoration:none;">
+                  {'Read the full answer' if truncated else 'Open the dialogue'} →</a>
+              </div>
+            </td></tr>'''
+        return f'''
+        <!-- recurring Socrates questions -->
+        <tr><td style="padding:8px 32px 16px;">
+          <div style="color:#d4af37;font-size:11px;letter-spacing:2px;
+                      text-transform:uppercase;margin-bottom:4px;">
+            Your Saturday questions
+          </div>
+          <p style="color:#64748b;font-size:12px;margin:0 0 4px;">
+            Asked again this morning because you chose &ldquo;Ask this every Saturday&rdquo;.
+          </p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            {items}
+          </table>
+        </td></tr>'''
+
+    @staticmethod
+    def _render_weekly_briefing_html(user, briefing, unsubscribe_url, recurring=(),
+                                     postal_address=''):
+        """Render the weekly briefing email as dark-themed, inline-styled HTML.
+        Without a watchlist (sent only when `recurring` has answers) it is
+        the "Your Saturday questions" section alone."""
         from django.utils.html import escape
 
         first_name = (
             (user.get_full_name() or user.username or 'there').split(' ')[0]
         )
+        has_watchlist = bool(briefing.get('has_watchlist'))
+        questions_html = EmailService._render_recurring_answers_html(recurring)
         stats = briefing.get('stats', {}) or {}
         headline = briefing.get('headline') or ''
         active = [
@@ -1226,7 +1662,13 @@ class EmailService:
                 )
             news_html = ''.join(
                 f'<li style="margin:3px 0;color:#cbd5e1;font-size:13px;">'
-                f'{escape(n["title"])}</li>'
+                f'{escape(n["title"])}'
+                + (
+                    f'<div style="color:#94a3b8;font-size:12px;line-height:1.5;margin-top:2px;">'
+                    f'{escape(EmailService._clip(n["summary"]))}</div>'
+                    if n.get('summary') else ''
+                )
+                + '</li>'
                 for n in c.get('news', [])[:3]
             )
             extras = []
@@ -1248,6 +1690,9 @@ class EmailService:
                     f'{EmailService._signed_pct(vs.get("company_pct"))} against the index&#39;s '
                     f'{EmailService._signed_pct(vs.get("index_pct"))}</div>'
                 )
+            conviction_html = EmailService._conviction_line(
+                c.get('conviction'), c['company_id'],
+            )
             rows += f'''
             <tr><td style="padding:14px 0;border-bottom:1px solid #1e293b;">
               <div style="font-size:15px;">
@@ -1260,6 +1705,7 @@ class EmailService:
               {f'<ul style="margin:6px 0 0;padding-left:20px;">{news_html}</ul>' if news_html else ''}
               {extra_html}
               {vs_html}
+              {conviction_html}
             </td></tr>'''
 
         if not active:
@@ -1272,6 +1718,25 @@ class EmailService:
         indexes_html = EmailService._render_briefing_indexes_html(
             briefing.get('indexes') or [], briefing.get('window_days') or 7,
         )
+
+        watchlist_html = f'''
+        <!-- headline -->
+        <tr><td style="padding:8px 32px 16px;">
+          <p style="color:#e2e8f0;font-size:15px;line-height:1.6;margin:0;">
+            {escape(headline)}
+          </p>
+          <p style="color:#64748b;font-size:12px;margin:12px 0 0;">
+            {escape(' · '.join(stat_bits))} · across
+            {briefing.get('company_count', 0)} watched companies
+          </p>
+        </td></tr>
+        {indexes_html}
+        <!-- companies -->
+        <tr><td style="padding:8px 32px 16px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            {rows}
+          </table>
+        </td></tr>''' if has_watchlist else ''
 
         return f'''<!doctype html>
 <html><head><meta charset="utf-8"></head>
@@ -1290,23 +1755,8 @@ class EmailService:
             Good morning, {escape(first_name)}.
           </div>
         </td></tr>
-        <!-- headline -->
-        <tr><td style="padding:8px 32px 16px;">
-          <p style="color:#e2e8f0;font-size:15px;line-height:1.6;margin:0;">
-            {escape(headline)}
-          </p>
-          <p style="color:#64748b;font-size:12px;margin:12px 0 0;">
-            {escape(' · '.join(stat_bits))} · across
-            {briefing.get('company_count', 0)} watched companies
-          </p>
-        </td></tr>
-        {indexes_html}
-        <!-- companies -->
-        <tr><td style="padding:8px 32px 16px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-            {rows}
-          </table>
-        </td></tr>
+        {watchlist_html}
+        {questions_html}
         <!-- CTA -->
         <tr><td style="padding:8px 32px 28px;" align="center">
           <a href="{dash_url}"
@@ -1321,10 +1771,11 @@ class EmailService:
                        border-top:1px solid #1e293b;">
           <p style="color:#64748b;font-size:12px;margin:0;line-height:1.6;">
             You're receiving this because you enabled the weekly briefing for
-            your GoldVenture watchlist.<br>
+            your Junior Mining Intelligence watchlist.<br>
             <a href="{unsubscribe_url}" style="color:#94a3b8;">Unsubscribe</a>
             &nbsp;·&nbsp;
-            <a href="{dash_url}" style="color:#94a3b8;">Manage on your dashboard</a>
+            <a href="{SITE_URL}/account/notifications" style="color:#94a3b8;">Notification settings</a><br>
+            Junior Mining Intelligence &middot; {escape(postal_address)}
           </p>
         </td></tr>
       </table>

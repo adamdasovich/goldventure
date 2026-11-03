@@ -13,7 +13,12 @@ export default function FinancingFlowPage() {
       title="Financing Flow Tracker"
       intro="Follow where capital is actually entering junior mining — by month, by commodity and by financing type — because money moves into a theme before prices do."
       tool={<FinancingFlowClient />}
-      related={["warrant-radar", "dilution-tracker", "sector-pulse"]}
+      related={[
+        "warrant-radar",
+        "dilution-tracker",
+        "insider-placements",
+        "sector-pulse",
+      ]}
       relatedNote={
         <>
           For the individual deals rather than the aggregate, see{" "}

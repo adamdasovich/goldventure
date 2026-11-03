@@ -505,7 +505,6 @@ export default function GlossaryPage() {
   const { isAuthenticated } = useAuth();
   const [showSuccessMessage, setShowSuccessMessage] = useState(false);
 
-
   // Fetch glossary terms from API
   useEffect(() => {
     const fetchGlossaryTerms = async () => {
@@ -892,7 +891,7 @@ export default function GlossaryPage() {
               </Card>
               <Card variant="glass-card">
                 <CardHeader>
-                  <CardTitle>Financial Hub</CardTitle>
+                  <CardTitle>Placement Portal</CardTitle>
                   <CardDescription>
                     Learn about private placements, accredited investor
                     requirements, and mining investment fundamentals.
@@ -901,7 +900,7 @@ export default function GlossaryPage() {
                     href="/financial-hub"
                     className="text-gold-400 hover:text-gold-300 mt-4 inline-block"
                   >
-                    Explore Financial Hub →
+                    Open the Placement Portal →
                   </Link>
                 </CardHeader>
               </Card>

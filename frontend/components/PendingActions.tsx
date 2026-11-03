@@ -1,0 +1,70 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { watchlistAPI } from "@/lib/api";
+import { takePendingAction } from "@/lib/pendingAction";
+import { trackWatch } from "@/lib/analytics";
+import { announceWatchAdded, setWatchedLocally } from "@/hooks/useWatch";
+import WatchEmailPrompt from "@/components/WatchEmailPrompt";
+
+/**
+ * Carries out a Watch the account wall interrupted, on the page load that
+ * follows sign-in or registration, wherever that page is. (A pending
+ * Socrates question is sent by the surface that held it; see useSocrates.)
+ * Also hosts the Saturday-email offer that follows any first Watch.
+ */
+export default function PendingActions() {
+  const { accessToken, isLoading } = useAuth();
+  const ran = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (ran.current || isLoading || !accessToken) return;
+    ran.current = true;
+    const action = takePendingAction((a) => a.kind === "watch");
+    if (!action || action.kind !== "watch") return;
+    (async () => {
+      try {
+        // Toggle is the only write the API has, so check first: the company
+        // may already be on the list (watched on another device).
+        const list = await watchlistAPI.get(accessToken);
+        const already = (list.companies || []).some(
+          (c) => c.id === action.companyId,
+        );
+        if (!already) {
+          const res = await watchlistAPI.toggle(action.companyId, accessToken);
+          if (!res.watched) return;
+        }
+        setWatchedLocally(action.companyId, true);
+        trackWatch("pending_added", { company_id: action.companyId });
+        setNotice(
+          `${action.companyName ?? "The company"} is on your watchlist.`,
+        );
+        window.setTimeout(() => setNotice(null), 5000);
+        if (!already) {
+          announceWatchAdded({
+            companyId: action.companyId,
+            companyName: action.companyName,
+          });
+        }
+      } catch {
+        /* the star simply stays empty; nothing else depends on it */
+      }
+    })();
+  }, [accessToken, isLoading]);
+
+  return (
+    <>
+      {notice && (
+        <div
+          role="status"
+          className="fixed right-4 top-[calc(5rem+env(safe-area-inset-top))] z-50 max-w-[calc(100vw-2rem)] rounded-lg border border-gold-500/40 bg-slate-900/95 px-4 py-2.5 text-sm text-gold-200 shadow-xl animate-fade-in"
+        >
+          {notice}
+        </div>
+      )}
+      <WatchEmailPrompt />
+    </>
+  );
+}

@@ -26,9 +26,12 @@ function track(
   }
 }
 
-/** Free-account registration completed. */
-export function trackSignUp(method = "email"): void {
-  track("sign_up", { method }, process.env.NEXT_PUBLIC_ADS_SIGNUP_SEND_TO);
+/** Free-account registration completed. `userType` is what the visitor
+ *  picked at sign-up (investor, prospector, mining_company, broker). */
+export function trackSignUp(method = "email", userType?: string): void {
+  const params: GtagParams = { method };
+  if (userType) params.user_type = userType;
+  track("sign_up", params, process.env.NEXT_PUBLIC_ADS_SIGNUP_SEND_TO);
 }
 
 /** Paid subscription completed (Stripe checkout returned success). */
@@ -64,6 +67,16 @@ export type SocratesEvent =
   | "qotd_prefill"
   | "agora_prefill"
   | "guide_prompt"
+  /* A signed-out visitor pressed Ask and got the account card: the gap
+     between `open` and `question` that was invisible before. */
+  | "signin_prompt"
+  /* A question kept through sign-up and sent after the reload. */
+  | "pending_sent"
+  /* One of the /platform panel's preset questions. */
+  | "preset"
+  /* The published-answers library, and one answer opened from it. */
+  | "answers_open"
+  | "answer_click"
   | "fart";
 
 export function trackSocrates(
@@ -98,4 +111,79 @@ export function trackCoreShack(
   params: GtagParams = {},
 ): void {
   track(`core_shack_${name}`, params);
+}
+
+/**
+ * The company watchlist: `watch_<name>`. `surface` says where the star was
+ * (profile, directory, insiders, financings, news, tool, start_here,
+ * core_shack); `signin_prompt` is a signed-out click, kept and carried out
+ * after sign-in (`pending_added`); the email pair is the Saturday-briefing
+ * offer shown at the first Watch.
+ */
+export type WatchEvent =
+  | "add"
+  | "remove"
+  | "signin_prompt"
+  | "pending_added"
+  | "email_prompt_shown"
+  | "email_prompt_accept"
+  | "email_prompt_dismiss";
+
+export function trackWatch(name: WatchEvent, params: GtagParams = {}): void {
+  track(`watch_${name}`, params);
+}
+
+/**
+ * The dashboard: `dashboard_<name>`. `start_here_step` carries `step`
+ * (metals / watch / email / ask); `email_toggle` carries `email`
+ * (briefing / weekly_report / alerts) and `enabled`.
+ */
+export type DashboardEvent =
+  | "view"
+  | "start_here_step"
+  | "start_here_done"
+  | "email_toggle"
+  | "panel_click"
+  | "hint_click";
+
+export function trackDashboard(
+  name: DashboardEvent,
+  params: GtagParams = {},
+): void {
+  track(`dashboard_${name}`, params);
+}
+
+/**
+ * The investor tools: `tool_<name>`, always with `tool` (the slug from
+ * app/investor-tools/tools.ts). `run` is a data request the tool made,
+ * `chip` a CompanyActions link, `related` a Related-tools card,
+ * `ask_socrates` the tool page's Socrates link.
+ */
+export type ToolEvent = "view" | "run" | "chip" | "related" | "ask_socrates";
+
+export function trackTool(name: ToolEvent, params: GtagParams = {}): void {
+  track(`tool_${name}`, params);
+}
+
+/** Platform map cards and the Tools menu: `map_click` / `tools_menu_click`,
+ *  with `key` (the card or the route). */
+export function trackMapClick(key: string, params: GtagParams = {}): void {
+  track("map_click", { key, ...params });
+}
+
+export function trackToolsMenuClick(
+  key: string,
+  params: GtagParams = {},
+): void {
+  track("tools_menu_click", { key, ...params });
+}
+
+/** Account notification settings: `notifications_<name>`. */
+export type NotificationsEvent = "view" | "save";
+
+export function trackNotifications(
+  name: NotificationsEvent,
+  params: GtagParams = {},
+): void {
+  track(`notifications_${name}`, params);
 }

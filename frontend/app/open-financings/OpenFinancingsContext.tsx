@@ -190,13 +190,13 @@ export default function OpenFinancingsContext() {
               href="/closed-financings"
               className="px-4 py-2 rounded-lg border border-gold-500/30 text-gold-300 hover:bg-gold-500/10 transition-colors text-sm"
             >
-              Recently closed financings →
+              Closed Financings →
             </Link>
             <Link
               href="/reports/financings"
               className="inline-flex min-h-11 items-center px-4 py-2 rounded-lg border border-slate-600 text-slate-300 hover:bg-slate-700/40 transition-colors text-sm"
             >
-              Weekly financing roundups →
+              Weekly Financing Roundup →
             </Link>
             <Link
               href="/guides/private-placements-and-warrants"

@@ -10,6 +10,7 @@ import {
   Rss,
   Search,
   Users,
+  Wrench,
 } from "lucide-react";
 import {
   CITES_NOT_RECOMMENDS,
@@ -39,6 +40,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   company: Building2,
   link: LinkIcon,
   checked: Search,
+  tool: Wrench,
 };
 
 function fmtDate(d: string | null) {

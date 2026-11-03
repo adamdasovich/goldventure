@@ -594,6 +594,10 @@ CELERY_TASK_ROUTES = {
     # queries and a few Claude reads, no browser.
     'core.tasks_financing_hygiene.financing_hygiene_task':      {'queue': 'default'},
     'core.tasks_socrates.socrates_quality_report_task':         {'queue': 'default'},
+    # "Ask this every Monday": real Socrates answers, whose tools can build
+    # the RAG manager (~780MB with torch), which does not fit under
+    # celery-worker's 850M MemoryMax. Same reason as import_guides below.
+    'core.tasks_socrates.run_recurring_socrates_questions_task': {'queue': 'scrape'},
     # Batches API calls and a poll loop; no browser, so it must not queue
     # behind the morning crawl.
     'core.tasks.summarize_news_releases_task':          {'queue': 'default'},
@@ -627,6 +631,9 @@ CELERY_TASK_ROUTES = {
     'core.tasks_indexes.retry_held_indexes_task':              {'queue': 'default'},
     'core.tasks_indexes.propose_reconstitution_task':          {'queue': 'default'},
     'core.tasks_indexes.apply_reconstitution_task':            {'queue': 'default'},
+    # Daily watchlist alerts digest (core/tasks_alerts.py): queries and
+    # SendGrid calls, no browser.
+    'core.tasks_alerts.send_watchlist_alerts_task':            {'queue': 'default'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from
@@ -998,10 +1005,28 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': crontab(minute='*/5'),
     },
 
-    # Weekly watchlist briefing email to opted-in users (Monday 7 AM ET)
+    # Weekly watchlist briefing email to opted-in users. Saturday since
+    # 2026-11-03 (was Monday): the trading week is complete, and 8 AM is
+    # after the 7 AM share-count refresh and the 6 AM Socrates re-ask.
     'send-weekly-briefings': {
         'task': 'core.tasks.send_weekly_briefings_task',
-        'schedule': crontab(hour=7, minute=0, day_of_week=1),  # Mon 7 AM ET
+        'schedule': crontab(hour=8, minute=0, day_of_week=6),  # Sat 8 AM ET
+    },
+    # Daily watchlist alerts digest to opted-in users (core/tasks_alerts.py).
+    # After the 4:30 PM price fetch and the 6 PM index retry, so the day's
+    # closes are in; every day, since releases and filings land on weekends
+    # too (a reader with nothing new gets no email).
+    'send-watchlist-alerts-daily': {
+        'task': 'core.tasks_alerts.send_watchlist_alerts_task',
+        'schedule': crontab(hour=18, minute=15),  # 6:15 PM ET daily
+    },
+    # "Ask this every Saturday" (core/tasks_socrates.py): each recurring
+    # dialogue's first question asked again, two hours before the briefing
+    # email above carries the answers. Stops itself by 6:50, before the
+    # 7 AM company-news scrape takes the same queue.
+    'socrates-recurring-questions': {
+        'task': 'core.tasks_socrates.run_recurring_socrates_questions_task',
+        'schedule': crontab(hour=6, minute=0, day_of_week=6),  # Sat 6 AM ET
     },
     # What Ask Socrates did last week: answers, wall time, rounds, tools that
     # found nothing, the answers that said "no data", repeated questions.

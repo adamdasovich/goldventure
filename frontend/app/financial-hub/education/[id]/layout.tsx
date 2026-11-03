@@ -10,7 +10,7 @@ const API_BASE_URL =
  *
  * Without this, every module page inherited the education layout's canonical
  * and declared itself a duplicate of /financial-hub/education — the same fault
- * that had five Financial Hub routes claiming to be copies of the parent. Four
+ * that had five Placement Portal routes claiming to be copies of the parent. Four
  * distinct modules pointing at one URL would have made expanding any of them
  * pointless.
  *
@@ -61,7 +61,7 @@ export async function generateMetadata({
 
   if (!mod) {
     return {
-      title: "Module — Financial Hub",
+      title: "Module — Placement Portal",
       alternates: { canonical },
       robots: { index: false, follow: true },
     };

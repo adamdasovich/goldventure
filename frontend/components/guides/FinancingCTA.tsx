@@ -91,7 +91,7 @@ export function FinancingCTA({ heading, children }: FinancingCTAProps) {
         Registering interest is open to anyone with an account — it tells the
         company how much of an allocation you want, and is not a subscription
         agreement. Accredited status unlocks additional deals and can be set in
-        the Financial Hub.
+        the Placement Portal.
       </p>
     </aside>
   );

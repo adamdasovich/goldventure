@@ -24,6 +24,7 @@ class User(AbstractUser):
         ('analyst', 'Analyst'),
         ('mining_company', 'Mining Company'),
         ('prospector', 'Prospector'),
+        ('broker', 'Broker / Advisor'),
         ('student', 'Student'),
     ]
     user_type = models.CharField(max_length=20, choices=USER_TYPES, default='investor')
@@ -41,6 +42,13 @@ class User(AbstractUser):
     # address (CASL), and the dashboard has a switch. Migration 0081 turned it
     # on for every account that existed on 2026-09-22.
     email_weekly_industry_report_enabled = models.BooleanField(default=True)
+    # Opt-in (default off, CASL) for the daily watchlist alerts digest: one
+    # email an evening listing what happened at watched companies that day.
+    email_alerts_enabled = models.BooleanField(default=False)
+    # Which events the digest carries. Keys: news, financings, insiders
+    # (booleans) and price_move_pct (a number, or null for no price alerts).
+    # Missing keys take ALERT_PREFERENCE_DEFAULTS.
+    alert_preferences = models.JSONField(default=dict, blank=True)
     # When the one-time welcome email was sent — guards against double-sends
     # and makes the existing-user backfill batch safe to re-run.
     welcome_email_sent_at = models.DateTimeField(null=True, blank=True)
@@ -49,6 +57,20 @@ class User(AbstractUser):
 
     class Meta:
         db_table = 'users'
+
+    ALERT_PREFERENCE_DEFAULTS = {
+        'news': True,
+        'financings': True,
+        'insiders': True,
+        'price_move_pct': 10,
+    }
+
+    def alert_settings(self):
+        """alert_preferences with the defaults filled in."""
+        prefs = dict(self.ALERT_PREFERENCE_DEFAULTS)
+        if isinstance(self.alert_preferences, dict):
+            prefs.update({k: v for k, v in self.alert_preferences.items() if k in prefs})
+        return prefs
 
 
 class WeeklyMailLog(models.Model):
@@ -62,6 +84,8 @@ class WeeklyMailLog(models.Model):
     KINDS = [
         ('briefing', 'Weekly watchlist briefing'),
         ('industry_report', 'Weekly industry report'),
+        # Daily: week_ending holds the digest's date.
+        ('alerts', 'Daily watchlist alerts'),
     ]
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='weekly_mail_logs')
     kind = models.CharField(max_length=20, choices=KINDS)

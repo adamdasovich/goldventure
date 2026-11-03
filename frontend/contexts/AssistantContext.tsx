@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import dynamic from "next/dynamic";
@@ -13,6 +14,8 @@ import { usePathname } from "next/navigation";
 import { Modal } from "@/components/ui/Modal";
 import { ASK_SOCRATES_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import { takePendingAction } from "@/lib/pendingAction";
+import { useAuth } from "./AuthContext";
 
 /* Lazy so Socrates does not sit in the shared bundle on every route.
    It is a large client component and most page loads never open it. */
@@ -51,6 +54,27 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const close = useCallback(() => setIsOpen(false), []);
+
+  /* A question asked in the modal by a signed-out visitor, kept through the
+     sign-up reload (lib/pendingAction.ts): reopen the modal on the same
+     page with it, and the conversation sends it on mount. */
+  const { accessToken } = useAuth();
+  const replayed = useRef(false);
+  useEffect(() => {
+    if (replayed.current || !accessToken) return;
+    replayed.current = true;
+    const action = takePendingAction(
+      (a) =>
+        a.kind === "socrates" &&
+        a.surface === "modal" &&
+        a.path === window.location.pathname,
+    );
+    if (!action || action.kind !== "socrates") return;
+    trackSocrates("pending_sent", { surface: "modal" });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the session is restored from storage after mount; this runs once when it appears
+    setPrompt(action.question);
+    setIsOpen(true);
+  }, [accessToken]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

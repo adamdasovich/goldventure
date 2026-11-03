@@ -1,13 +1,41 @@
-"""Weekly Socrates quality report (core/socrates_quality.py): Monday 7:30 AM
-ET on the default queue, mailed to the superusers and written to the log."""
+"""Ask Socrates on a schedule.
+
+- Weekly quality report (core/socrates_quality.py): Monday 7:30 AM ET on the
+  default queue, mailed to the superusers and written to the log.
+- Recurring questions ("Ask this every Saturday"): Saturday 6:00 AM ET on the
+  scrape queue, each recurring dialogue's first question asked again so the
+  7:00 AM briefing email can carry the answer. See
+  run_recurring_socrates_questions_task.
+"""
 
 from __future__ import annotations
 
 import logging
+import time
+from collections import Counter
+from datetime import datetime, timedelta
+from datetime import time as dtime
+from typing import Dict, List, Optional
 
 from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
+
+# The user turn of a scheduled re-ask carries this mode (SocratesTurn.mode),
+# so the email, the Agora (mode='' only) and the page can tell it apart from
+# a question the reader typed.
+RECURRING_MODE = 'recurring'
+# Safety cap per run. At ~30 s an answer, more than ~100 do not finish
+# before the 7:00 AM email; the budget below stops the run in time.
+MAX_RECURRING_PER_RUN = 200
+# Wall clock for the questions of one run: 6:00 + 50 min ends before the
+# 7:00 AM briefing email reads the answers. What is left over is not asked
+# (and not charged) this week; the oldest-run dialogues go first next time.
+RECURRING_RUN_BUDGET_S = 50 * 60
+# Provider errors in a row (busy, rate limit) before the run stops: the
+# rest would fail the same way, and each was a reserved question given back.
+MAX_CONSECUTIVE_API_ERRORS = 3
 
 
 @shared_task(queue='default', soft_time_limit=300, time_limit=360)
@@ -30,3 +58,246 @@ def socrates_quality_report_task(days: int = 7, send: bool = True) -> dict:
             except Exception:  # noqa: BLE001
                 logger.exception('[SOCRATES QUALITY] could not mail %s', email)
     return {'answers': stats['answers'], 'negative': stats['negative_answers'], 'sent': sent}
+
+
+# --------------------------------------------------------------------------
+# Recurring questions ("Ask this every Saturday")
+# --------------------------------------------------------------------------
+
+class _BillingPaused(Exception):
+    """The Anthropic account is out of credit: every further question would
+    fail the same way, so the run stops (claude_integration.billing has
+    already logged it and mailed the alert)."""
+
+
+def recurring_week_start(now: Optional[datetime] = None) -> datetime:
+    """Monday 00:00 in Toronto (settings.TIME_ZONE) of the current week, as
+    an aware datetime. A dialogue whose recurring_last_run_at is at or after
+    it has had this week's question; the briefing email reads answers
+    created since it. ``now`` is for tests."""
+    from django.utils import timezone
+
+    from core.trading_calendar import today_et
+    tz = timezone.get_default_timezone()
+    today = timezone.localtime(now, tz).date() if now else today_et()
+    monday = today - timedelta(days=today.weekday())
+    return datetime.combine(monday, dtime.min, tzinfo=tz)
+
+
+def due_recurring_dialogues(limit: int = MAX_RECURRING_PER_RUN, dialogue_id: Optional[int] = None,
+                            week_start: Optional[datetime] = None) -> list:
+    """Recurring dialogues of active users not yet asked this week, the
+    longest-waiting first (never run, then oldest run), at most ``limit``."""
+    from django.db.models import F, Q
+
+    from core.models import SocratesDialogue
+    week_start = week_start or recurring_week_start()
+    qs = (SocratesDialogue.objects
+          .filter(recurring_weekly=True, user__is_active=True)
+          .filter(Q(recurring_last_run_at__isnull=True) | Q(recurring_last_run_at__lt=week_start))
+          .select_related('user', 'company')
+          .order_by(F('recurring_last_run_at').asc(nulls_first=True), 'id'))
+    if dialogue_id:
+        qs = qs.filter(pk=dialogue_id)
+    return list(qs[:max(0, min(int(limit), MAX_RECURRING_PER_RUN))])
+
+
+def first_question(dialogue) -> Optional[str]:
+    """The question a recurring dialogue asks again: its first user turn."""
+    turn = (dialogue.turns.filter(role='user').exclude(mode='cross_examine')
+            .order_by('id').values_list('content', flat=True).first())
+    return turn.strip() if turn and turn.strip() else None
+
+
+def ask_recurring(dialogue, week_start: datetime) -> str:
+    """
+    Ask one recurring dialogue's first question again and append the
+    exchange to it. Returns the outcome: 'answered', 'unsaved' (answered
+    and charged, but the turns could not be saved), 'taken' (another run
+    claimed it, or the owner switched it off), 'no_question', 'refused'
+    (the stored question fails today's length or injection check), 'cap'
+    (the owner's questions for the day are used), 'api_error', 'error'.
+    Raises _BillingPaused when the account is out of credit.
+
+    The dialogue is claimed for the week (recurring_last_run_at) before the
+    model is called, with a conditional UPDATE, so two runs (the beat and a
+    manual --apply, or a redelivery after a restart) cannot both ask it.
+    A question that produced no answer gives the claim back, and
+    answer_question gives back the reserved question.
+    """
+    import anthropic
+    from django.db.models import Q
+    from django.utils import timezone
+
+    from claude_integration import billing
+    from core.models import SocratesDialogue
+    from core.views.ai_chat import MAX_CHAT_MESSAGE_CHARS, answer_question, get_or_create_ai_usage
+    from mcp_servers.data_filter import check_prompt_injection
+
+    question = first_question(dialogue)
+    if not question:
+        return 'no_question'
+    # The question passed these checks when it was typed; the patterns may
+    # have grown since, and a scheduled run must not be the way around them.
+    if len(question) > MAX_CHAT_MESSAGE_CHARS or not check_prompt_injection(question)[0]:
+        return 'refused'
+
+    claimed_at = timezone.now()
+    previous = dialogue.recurring_last_run_at
+    claimed = (SocratesDialogue.objects
+               .filter(pk=dialogue.pk, recurring_weekly=True)
+               .filter(Q(recurring_last_run_at__isnull=True) | Q(recurring_last_run_at__lt=week_start))
+               .update(recurring_last_run_at=claimed_at))
+    if not claimed:
+        return 'taken'
+
+    def unclaim():
+        SocratesDialogue.objects.filter(pk=dialogue.pk, recurring_last_run_at=claimed_at).update(
+            recurring_last_run_at=previous)
+
+    user = dialogue.user
+    # Counted like a question the owner typed: one of the day's messages,
+    # taken atomically; a day already used up is skipped, not overdrawn.
+    usage = get_or_create_ai_usage(user)
+    reserved, _limit_error = usage.try_reserve_message()
+    if not reserved:
+        unclaim()
+        return 'cap'
+
+    tag = f'socrates_recurring[{dialogue.pk}]'
+    try:
+        result = answer_question(
+            user, question, usage=usage, company=dialogue.company, log_tag=tag,
+            options={'mode': RECURRING_MODE, 'dialogue_id': dialogue.pk, 'save': True},
+        )
+    except SoftTimeLimitExceeded:
+        unclaim()
+        raise
+    except anthropic.APIStatusError as e:
+        unclaim()
+        if billing.notice(tag, e, user_id=user.pk):
+            raise _BillingPaused() from e
+        logger.warning('[SOCRATES RECURRING] dialogue %s: API error %s', dialogue.pk, e.status_code)
+        return 'api_error'
+    except Exception:  # noqa: BLE001
+        unclaim()
+        logger.exception('[SOCRATES RECURRING] dialogue %s failed', dialogue.pk)
+        return 'error'
+
+    if not result.get('dialogue'):
+        # The claim stays: the question was answered and charged, and
+        # asking again would charge it twice.
+        logger.warning('[SOCRATES RECURRING] dialogue %s: answered but the turns were not saved', dialogue.pk)
+        return 'unsaved'
+    return 'answered'
+
+
+def run_recurring_questions(limit: int = MAX_RECURRING_PER_RUN, dialogue_id: Optional[int] = None,
+                            budget_s: float = RECURRING_RUN_BUDGET_S) -> Dict:
+    """Ask every due recurring dialogue once, in series, within the budget.
+    Stops on the billing pause, on MAX_CONSECUTIVE_API_ERRORS provider
+    errors in a row, on the time budget or the task's soft time limit.
+    Writes one summary line to the log and returns the counts."""
+    started = time.monotonic()
+    week_start = recurring_week_start()
+    due = due_recurring_dialogues(limit=limit, dialogue_id=dialogue_id, week_start=week_start)
+    counts: Counter = Counter()
+    stopped = ''
+    api_errors_in_row = 0
+    asked = 0
+    for dialogue in due:
+        if time.monotonic() - started > budget_s:
+            stopped = 'time budget'
+            break
+        asked += 1
+        try:
+            outcome = ask_recurring(dialogue, week_start)
+        except _BillingPaused:
+            counts['billing_paused'] += 1
+            stopped = 'billing paused'
+            break
+        except SoftTimeLimitExceeded:
+            stopped = 'soft time limit'
+            break
+        counts[outcome] += 1
+        api_errors_in_row = api_errors_in_row + 1 if outcome == 'api_error' else 0
+        if api_errors_in_row >= MAX_CONSECUTIVE_API_ERRORS:
+            stopped = f'{api_errors_in_row} API errors in a row'
+            break
+    not_reached = len(due) - asked
+    elapsed = time.monotonic() - started
+    logger.info(
+        '[SOCRATES RECURRING] week of %s: %d due, %d answered, %s; %d not reached%s; %.0f s',
+        week_start.date().isoformat(), len(due), counts['answered'],
+        ', '.join(f'{k} {v}' for k, v in sorted(counts.items()) if k != 'answered') or 'no other outcomes',
+        not_reached, f' (stopped: {stopped})' if stopped else '', elapsed,
+    )
+    return {'week_start': week_start.isoformat(), 'due': len(due), 'outcomes': dict(counts),
+            'not_reached': not_reached, 'stopped': stopped or None, 'seconds': round(elapsed)}
+
+
+@shared_task(queue='scrape', soft_time_limit=RECURRING_RUN_BUDGET_S + 600,
+             time_limit=RECURRING_RUN_BUDGET_S + 900)
+def run_recurring_socrates_questions_task(limit: int = MAX_RECURRING_PER_RUN) -> Dict:
+    """
+    "Ask this every Saturday": Saturday 6:00 AM ET (CELERY_BEAT_SCHEDULE), an
+    hour before the 7:00 AM watchlist briefing email.
+
+    For each SocratesDialogue with recurring_weekly=True whose owner is
+    active and which has not run this Toronto week: its first user question
+    is asked again through the chat's own pipeline (core.views.ai_chat.
+    answer_question: the same tools, sources, company scope and quota),
+    counted as one of that day's questions (skipped if the day's cap is
+    used), and the exchange is appended to the dialogue. Idempotent per week
+    (recurring_last_run_at).
+
+    On the scrape queue, not default with the quality report: an answer can
+    build the RAG manager (documents_search, people_search_person; ~780 MB
+    with the torch import), which does not fit under celery-worker's 850M
+    MemoryMax. The scrape worker already carries that import.
+
+    Contract with the Saturday briefing email (read with recurring_answers()):
+    the re-ask is a user turn with mode RECURRING_MODE ('recurring') and the
+    answer is the assistant turn right after it, with the answer text (the
+    follow-up line removed) in ``content``, the Evidence rows in
+    ``sources``, the follow-up question in ``follow_up``, and an ordinary
+    ``created_at``. A dialogue answered this week has both turns created at
+    or after recurring_week_start() (Monday 00:00 Toronto). A dialogue the
+    run did not reach, or whose owner had no question left, has none.
+    """
+    return run_recurring_questions(limit=limit)
+
+
+def recurring_answers(user, since: Optional[datetime] = None) -> List[Dict]:
+    """
+    This week's recurring answers for one user, for the Saturday email: one
+    row per recurring dialogue answered since ``since`` (default
+    recurring_week_start()), the newest re-ask's answer. A turn the reader
+    typed in the same dialogue on Saturday is not mistaken for it: the answer
+    is the assistant turn that follows the 'recurring' user turn.
+    """
+    from core.models import SocratesDialogue
+    since = since or recurring_week_start()
+    rows = []
+    for d in (SocratesDialogue.objects.filter(user=user, recurring_weekly=True)
+              .select_related('company').order_by('id')):
+        asked = (d.turns.filter(role='user', mode=RECURRING_MODE, created_at__gte=since)
+                 .order_by('-id').first())
+        if asked is None:
+            continue
+        answer = d.turns.filter(role='assistant', id__gt=asked.id).order_by('id').first()
+        if answer is None or not (answer.content or '').strip():
+            continue
+        rows.append({
+            'dialogue_id': d.pk,
+            'title': d.title,
+            'company': d.company.name if d.company_id else None,
+            'question': asked.content,
+            'answer': answer.content,
+            'follow_up': answer.follow_up or None,
+            'sources': answer.sources or [],
+            'partial': answer.partial,
+            'answered_at': answer.created_at,
+            'url': f'/ask-socrates?dialogue={d.pk}',
+        })
+    return rows

@@ -14,7 +14,7 @@ import type { Metadata } from "next";
  * else. Delete the robots block below once there is content to index.
  */
 export const metadata: Metadata = {
-  title: "Mining Investment Education — Financial Hub",
+  title: "Mining Investment Education — Placement Portal",
   description:
     "Learn how junior mining financings work before taking part: placement structures, subscription agreements, hold periods and what accredited status changes.",
   alternates: {
@@ -23,7 +23,7 @@ export const metadata: Metadata = {
   // See the note above: remove this once the page renders content.
   robots: { index: false, follow: true },
   openGraph: {
-    title: "Mining Investment Education — Financial Hub",
+    title: "Mining Investment Education — Placement Portal",
     description:
       "Learn how junior mining financings work before taking part: placement structures, subscription agreements, hold periods and what accredited status changes.",
     url: "https://juniorminingintelligence.com/financial-hub/education",

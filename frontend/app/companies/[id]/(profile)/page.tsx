@@ -12,6 +12,10 @@ import {
 } from "@/lib/newsReleases";
 import { fetchWithRetry } from "@/lib/newsFeed";
 import { relatedCompanies } from "@/lib/relatedCompanies";
+import {
+  fetchCompanyReports,
+  fetchSimilarCompanies,
+} from "@/lib/companyExtrasApi";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -53,28 +57,39 @@ export default async function CompanyDetailPage({ params }: Props) {
   // recoverable; a 404 on a listed company is not, until someone notices.
   // Only an API 404 means the company is gone.
   const opts = { next: { revalidate: 3600 } };
-  const [companyRes, projectsRes, newsRes, resourcesRes, insiderRes] =
-    await Promise.all([
-      fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/`, opts),
-      fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/projects/`, opts),
-      // `fields=` drops `full_text` (3.3 MB for one company, over Next's
-      // 2 MB fetch-cache ceiling); see the note in (profile)/layout.tsx.
-      fetchWithRetry(
-        `${API_BASE_URL}/companies/${numericId}/news-releases/?fields=${PROFILE_NEWS_RELEASE_FIELDS}`,
-        opts,
-      ),
-      fetchWithRetry(
-        `${API_BASE_URL}/resources/?company=${numericId}&page_size=200`,
-        opts,
-      ),
-      // Anonymous, so the tier gate leaves the 30-day counts: enough for a key
-      // fact. Optional, so no retry: a failure must not hold the page for the
-      // retry pause the other four are allowed.
-      fetch(
-        `${API_BASE_URL}/companies/${numericId}/insider-activity/?summary=1`,
-        opts,
-      ).catch(() => null),
-    ]);
+  const [
+    companyRes,
+    projectsRes,
+    newsRes,
+    resourcesRes,
+    insiderRes,
+    reports,
+    similar,
+  ] = await Promise.all([
+    fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/`, opts),
+    fetchWithRetry(`${API_BASE_URL}/companies/${numericId}/projects/`, opts),
+    // `fields=` drops `full_text` (3.3 MB for one company, over Next's
+    // 2 MB fetch-cache ceiling); see the note in (profile)/layout.tsx.
+    fetchWithRetry(
+      `${API_BASE_URL}/companies/${numericId}/news-releases/?fields=${PROFILE_NEWS_RELEASE_FIELDS}`,
+      opts,
+    ),
+    fetchWithRetry(
+      `${API_BASE_URL}/resources/?company=${numericId}&page_size=200`,
+      opts,
+    ),
+    // Anonymous, so the tier gate leaves the 30-day counts: enough for a key
+    // fact. Optional, so no retry: a failure must not hold the page for the
+    // retry pause the other four are allowed.
+    fetch(
+      `${API_BASE_URL}/companies/${numericId}/insider-activity/?summary=1`,
+      opts,
+    ).catch(() => null),
+    // Reports on file and similar companies: optional the same way, an
+    // empty list on any failure (lib/companyExtrasApi.ts).
+    fetchCompanyReports(numericId),
+    fetchSimilarCompanies(numericId),
+  ]);
 
   if (!companyRes) {
     throw new Error(
@@ -94,9 +109,11 @@ export default async function CompanyDetailPage({ params }: Props) {
     sells: number;
     latest: string | null;
   } | null = null;
+  let hasInsiderFilings = false;
   try {
     if (insiderRes?.ok) {
       const ins = await insiderRes.json();
+      hasInsiderFilings = (ins?.total_filings ?? 0) > 0;
       const w30 = ins?.summary?.windows?.["30"];
       if (w30 && (ins.total_filings ?? 0) > 0) {
         insiderSummary = {
@@ -171,6 +188,9 @@ export default async function CompanyDetailPage({ params }: Props) {
         resources={resources}
         related={related}
         insiderSummary={insiderSummary}
+        hasInsiderFilings={hasInsiderFilings}
+        reports={reports}
+        similar={similar}
       />
     </>
   );

@@ -572,6 +572,8 @@ export interface SocratesDialogueBrief {
   listed_in_agora: boolean;
   is_public: boolean;
   public_slug: string | null;
+  /** "Ask this every Saturday". Absent from servers before 2026-11-03. */
+  recurring_weekly?: boolean;
 }
 
 /**
@@ -751,6 +753,7 @@ export interface SocratesDialogueRow {
   listed_in_agora: boolean;
   is_public: boolean;
   public_slug: string | null;
+  recurring_weekly?: boolean;
   turn_count: number;
   created_at: string;
   updated_at: string;
@@ -805,7 +808,12 @@ export const socratesAPI = {
     apiFetch<SocratesDialogueDetail>(`/socrates/dialogues/${id}/`),
   updateDialogue: (
     id: number,
-    patch: { title?: string; listed_in_agora?: boolean },
+    patch: {
+      title?: string;
+      listed_in_agora?: boolean;
+      /** "Ask this every Saturday" (answered into the Saturday email). */
+      recurring_weekly?: boolean;
+    },
   ) =>
     apiFetch<SocratesDialogueDetail>(`/socrates/dialogues/${id}/`, {
       method: "PATCH",
@@ -823,8 +831,14 @@ export const socratesAPI = {
     apiFetch<SocratesQuestionOfTheDay>("/socrates/question-of-the-day/"),
   glossaryTerms: () =>
     apiFetch<{ results: SocratesGlossaryRow[] }>("/socrates/glossary-terms/"),
-  publicList: () =>
-    apiFetch<{ results: SocratesPublicRow[] }>("/socrates/public/"),
+  /** Published answers, newest first; `companyId` keeps one company's. */
+  publicList: (companyId?: number) =>
+    apiFetch<{ results: SocratesPublicRow[] }>(
+      companyId
+        ? `/socrates/public/?company=${companyId}`
+        : "/socrates/public/",
+      { anonymous: true },
+    ),
 };
 
 // Metals Pricing API
@@ -911,117 +925,73 @@ export const marketAPI = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- per-tool payloads are narrowed by each tool page in app/investor-tools
 export type ToolPayload = any;
 
+// Imported here rather than at the top: this block is its only user, and the
+// import travels with it.
+import { trackTool } from "@/lib/analytics";
+
+/**
+ * One tool request: `tool_run` with the tool's slug from
+ * app/investor-tools/tools.ts (not always the endpoint's name:
+ * stock-comparison is the stock-comparator tool), then the fetch and the
+ * tier-gate check. Every tool page goes through toolsAPI, so counting here
+ * covers all of them, including the list-loading call some make on mount.
+ */
+function runTool(
+  slug: string,
+  endpoint: string,
+  params: Record<string, string> = {},
+) {
+  const companyId = params.company_id;
+  trackTool("run", {
+    tool: slug,
+    ...(companyId && /^\d+$/.test(companyId)
+      ? { company_id: Number(companyId) }
+      : {}),
+  });
+  const q = new URLSearchParams(params).toString();
+  return apiFetch<ToolPayload>(`/tools/${endpoint}/${q ? `?${q}` : ""}`).then(
+    applyTierGate,
+  );
+}
+
 export const toolsAPI = {
-  gradeRanker: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/grade-ranker/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  peerComparison: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/peer-comparison/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  financingFlow: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/financing-flow/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  sectorPulse: () =>
-    apiFetch<ToolPayload>("/tools/sector-pulse/").then(applyTierGate),
-  drillScanner: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/drill-scanner/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  catalystCalendar: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/catalyst-calendar/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  portfolioXray: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/portfolio-xray/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  propertyValuation: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/property-valuation/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  stockComparison: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/stock-comparison/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  resourceGrowth: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/resource-growth/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  dilutionTracker: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/dilution-tracker/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  unusualActivity: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/unusual-activity/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  catalystImpact: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/catalyst-impact/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  dueDiligence: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/due-diligence/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  metalCorrelation: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/metal-correlation/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  liquidityScreener: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/liquidity-screener/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  signalToNoise: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/signal-to-noise/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  warrantRadar: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/warrant-radar/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
-  insiderPlacements: (params: Record<string, string> = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return apiFetch<ToolPayload>(
-      `/tools/insider-placements/${q ? `?${q}` : ""}`,
-    ).then(applyTierGate);
-  },
+  gradeRanker: (params: Record<string, string> = {}) =>
+    runTool("grade-ranker", "grade-ranker", params),
+  peerComparison: (params: Record<string, string> = {}) =>
+    runTool("peer-comparison", "peer-comparison", params),
+  financingFlow: (params: Record<string, string> = {}) =>
+    runTool("financing-flow", "financing-flow", params),
+  sectorPulse: () => runTool("sector-pulse", "sector-pulse"),
+  drillScanner: (params: Record<string, string> = {}) =>
+    runTool("drill-scanner", "drill-scanner", params),
+  catalystCalendar: (params: Record<string, string> = {}) =>
+    runTool("catalyst-calendar", "catalyst-calendar", params),
+  portfolioXray: (params: Record<string, string> = {}) =>
+    runTool("portfolio-xray", "portfolio-xray", params),
+  propertyValuation: (params: Record<string, string> = {}) =>
+    runTool("property-valuation", "property-valuation", params),
+  stockComparison: (params: Record<string, string> = {}) =>
+    runTool("stock-comparator", "stock-comparison", params),
+  resourceGrowth: (params: Record<string, string> = {}) =>
+    runTool("resource-growth", "resource-growth", params),
+  dilutionTracker: (params: Record<string, string> = {}) =>
+    runTool("dilution-tracker", "dilution-tracker", params),
+  unusualActivity: (params: Record<string, string> = {}) =>
+    runTool("unusual-activity", "unusual-activity", params),
+  catalystImpact: (params: Record<string, string> = {}) =>
+    runTool("catalyst-impact", "catalyst-impact", params),
+  dueDiligence: (params: Record<string, string> = {}) =>
+    runTool("due-diligence", "due-diligence", params),
+  metalCorrelation: (params: Record<string, string> = {}) =>
+    runTool("metal-correlation", "metal-correlation", params),
+  liquidityScreener: (params: Record<string, string> = {}) =>
+    runTool("liquidity-screener", "liquidity-screener", params),
+  signalToNoise: (params: Record<string, string> = {}) =>
+    runTool("signal-to-noise", "signal-to-noise", params),
+  warrantRadar: (params: Record<string, string> = {}) =>
+    runTool("warrant-radar", "warrant-radar", params),
+  insiderPlacements: (params: Record<string, string> = {}) =>
+    runTool("insider-placements", "insider-placements", params),
 };
 
 // Watchlist API (company watchlist powering the dashboard daily briefing)

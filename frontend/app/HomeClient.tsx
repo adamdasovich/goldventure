@@ -18,6 +18,9 @@ import IndexTicker from "@/components/indexes/IndexTicker";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import type { PlatformStats } from "@/lib/platformStats";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import { ASK_SOCRATES_PATH } from "@/lib/socrates";
+import { trackSocrates } from "@/lib/analytics";
 
 interface HomeClientProps {
   initialArticles?: ComponentProps<typeof NewsArticles>["initialArticles"];
@@ -29,7 +32,31 @@ interface HomeClientProps {
   /** The Live Now section's data (server-fetched); HeroCards fetches it
    *  itself when absent. */
   hero?: HeroData;
+  /** The newest published Socrates answer (server-fetched), or null. */
+  latestAnswer?: { slug: string; title: string } | null;
 }
+
+/* The hero's three example questions: answerable from data the library
+   always has (insider filings, the month's placements, the JMI Gold
+   index), so they do not go stale. Each prefills /ask-socrates and never
+   sends; the reader presses Ask. */
+const HERO_QUESTIONS = [
+  {
+    label: "Who is buying their own stock?",
+    question:
+      "Which companies had the most net insider buying in the last 90 days?",
+  },
+  {
+    label: "This month's private placements",
+    question:
+      "What private placements were announced in the last 30 days, and at what price per share?",
+  },
+  {
+    label: "How are gold juniors doing?",
+    question:
+      "How is the JMI Gold index doing this month, and which members moved it?",
+  },
+];
 
 export default function HomeClient({
   initialArticles,
@@ -37,6 +64,7 @@ export default function HomeClient({
   stats,
   coreShack,
   hero,
+  latestAnswer,
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
@@ -152,6 +180,41 @@ export default function HomeClient({
             <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
               Junior mining research, in minutes
             </h1>
+            {/* Show what to ask, not only that you can: three questions
+                that prefill Socrates, and one answer he has already given,
+                readable without an account. */}
+            <p className="mb-2 text-xs uppercase tracking-[0.14em] text-slate-500">
+              Ask Socrates
+            </p>
+            <div className="mb-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+              {HERO_QUESTIONS.map((q) => (
+                <AskSocratesLink
+                  key={q.label}
+                  question={q.question}
+                  via="home_hero"
+                >
+                  {q.label}
+                </AskSocratesLink>
+              ))}
+            </div>
+            {latestAnswer && (
+              <Link
+                href={`${ASK_SOCRATES_PATH}/q/${latestAnswer.slug}`}
+                onClick={() =>
+                  trackSocrates("answer_click", {
+                    slug: latestAnswer.slug,
+                    via: "home_hero",
+                  })
+                }
+                className="mb-4 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-0"
+              >
+                <span className="shrink-0">Read an answer:</span>
+                <span className="truncate text-slate-300">
+                  {latestAnswer.title}
+                </span>
+                <span aria-hidden="true">&rarr;</span>
+              </Link>
+            )}
             <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
               <Link
                 href="/ask-socrates"

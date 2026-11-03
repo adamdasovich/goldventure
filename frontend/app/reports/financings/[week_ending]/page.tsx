@@ -104,14 +104,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   if (!week || week.count === 0) {
     return {
-      title: "Financing Roundup Not Found",
+      title: "Weekly Financing Roundup Not Found",
       alternates: { canonical },
       robots: { index: false, follow: true },
     };
   }
 
   const dateLabel = formatWeekEnding(week.week_ending);
-  const title = `Junior Mining Financings — Week of ${dateLabel}: ${formatCAD(week.total_amount_usd)} Across ${week.count} Deals`;
+  // "Junior Mining" stays in the full title: the root template appends
+  // "| Junior Mining Intelligence".
+  const title = `Weekly Financing Roundup — Week of ${dateLabel}: ${formatCAD(week.total_amount_usd)} Across ${week.count} Deals`;
   const description = `${week.count} junior mining financings totalling ${formatCAD(week.total_amount_usd, false)} were announced in the week ending ${dateLabel} — private placements, bought deals and flow-through raises across gold, silver, copper, lithium and critical minerals.`;
 
   return {
@@ -147,7 +149,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
   const articleJsonLd = {
     "@context": "https://schema.org",
     "@type": "Article",
-    headline: `Junior Mining Financings — Week of ${dateLabel}`,
+    headline: `Weekly Financing Roundup — Week of ${dateLabel}`,
     description: `${week.count} junior mining financings totalling ${formatCAD(week.total_amount_usd, false)} announced in the week ending ${dateLabel}.`,
     datePublished: week.week_ending,
     dateModified: week.week_ending,
@@ -176,7 +178,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
       {
         "@type": "ListItem",
         position: 2,
-        name: "Financing Roundup",
+        name: "Weekly Financing Roundup",
         item: `${BASE}/reports/financings`,
       },
       {
@@ -198,7 +200,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
-      <SiteHeader active="/open-financings" />
+      <SiteHeader active="/reports/financings" />
       {/* The site body is slate-900; these pages are light documents, so
           they carry their own surface. */}
       <div className="min-h-screen bg-slate-50">
@@ -209,7 +211,7 @@ export default async function FinancingRoundupPage({ params }: Props) {
             </Link>
             <span className="mx-2">/</span>
             <Link href="/reports/financings" className="hover:text-amber-800">
-              Financing Roundup
+              Weekly Financing Roundup
             </Link>
             <span className="mx-2">/</span>
             <span className="text-slate-700">Week of {dateLabel}</span>
@@ -217,10 +219,10 @@ export default async function FinancingRoundupPage({ params }: Props) {
 
           <header className="mb-8 border-b border-amber-700/40 pb-6">
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">
-              Weekly Financing Roundup
+              Junior mining financings
             </p>
             <h1 className="text-3xl font-bold text-slate-900 sm:text-4xl">
-              Junior Mining Financings — Week of {dateLabel}
+              Weekly Financing Roundup — Week of {dateLabel}
             </h1>
             {week.count === 0 ? (
               <p className="mt-3 text-base text-slate-600">
@@ -472,9 +474,9 @@ export default async function FinancingRoundupPage({ params }: Props) {
               href="/open-financings"
               className="text-amber-800 hover:underline"
             >
-              live open financings
+              Open Financings
             </Link>{" "}
-            for deals still accepting subscriptions.
+            for rounds still raising money.
           </footer>
         </main>
       </div>

@@ -21,6 +21,7 @@ import {
   type SocratesSource,
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import { savePendingAction, takePendingAction } from "@/lib/pendingAction";
 
 export interface SocratesScope {
   companyId: number;
@@ -34,6 +35,9 @@ export interface UseSocratesOptions {
   surface: "page" | "modal" | "dock" | "embed";
   /** false = keep nothing server-side (the turns still render). */
   save?: boolean;
+  /** Called just before a question kept through sign-up is sent here, so a
+   *  closed surface (the company dock) can open itself to show it. */
+  onReplay?: () => void;
 }
 
 let nextId = 1;
@@ -130,9 +134,16 @@ export function useSocrates(options: UseSocratesOptions) {
   }, []);
 
   const send = useCallback(
-    async (text: string, mode: ChatMode = "") => {
+    async (
+      text: string,
+      mode: ChatMode = "",
+      /** A scope to use instead of the current one: a replayed question
+       *  sets its company in the same tick, before state has caught up. */
+      scopeOverride?: SocratesScope | null,
+    ) => {
       const msg = text.trim();
       if (!msg || sendingRef.current) return;
+      const activeScope = scopeOverride !== undefined ? scopeOverride : scope;
 
       if (!accessToken) {
         // Keep their question on screen — it is the reason they are here,
@@ -143,6 +154,20 @@ export function useSocrates(options: UseSocratesOptions) {
         ]);
         setNeedsAccount(true);
         setInput("");
+        // Registration and sign-in end in a full reload, which used to
+        // wipe this question; it is kept and sent once they are signed in
+        // (the replay effect below, or AssistantProvider for the modal).
+        savePendingAction({
+          kind: "socrates",
+          question: msg,
+          surface: options.surface,
+          companyId: activeScope?.companyId,
+          companyName: activeScope?.companyName,
+        });
+        trackSocrates("signin_prompt", {
+          surface: options.surface,
+          scoped: activeScope ? 1 : 0,
+        });
         return;
       }
       if (limitReached) {
@@ -162,7 +187,7 @@ export function useSocrates(options: UseSocratesOptions) {
       setLiveSources([]);
       trackSocrates(mode === "cross_examine" ? "cross_examine" : "question", {
         surface: options.surface,
-        scoped: scope ? 1 : 0,
+        scoped: activeScope ? 1 : 0,
       });
 
       // The history is read from the ref; the list itself is only ever
@@ -197,7 +222,7 @@ export function useSocrates(options: UseSocratesOptions) {
           history: history(before),
           accessToken,
           refreshAccessToken,
-          companyId: scope?.companyId,
+          companyId: activeScope?.companyId,
           mode,
           dialogueId,
           save: options.save !== false,
@@ -294,6 +319,41 @@ export function useSocrates(options: UseSocratesOptions) {
     [send],
   );
 
+  /* A question the account wall interrupted, sent once the visitor is
+     signed in, by the same kind of surface that held it: the page on any
+     visit to it, the NI 43-101 embed on the same page, a company's dock
+     for the same company. The modal is replayed by AssistantProvider,
+     which has to open it first. The visitor pressed Ask, so this sends;
+     it counts against the daily cap like any question. */
+  const replayed = useRef(false);
+  useEffect(() => {
+    if (replayed.current || !accessToken || options.surface === "modal") return;
+    replayed.current = true;
+    const fixedCompany = options.scope?.companyId;
+    const action = takePendingAction(
+      (a) =>
+        a.kind === "socrates" &&
+        a.surface === options.surface &&
+        (options.surface === "page" || a.path === window.location.pathname) &&
+        (options.surface !== "dock" || a.companyId === fixedCompany),
+    );
+    if (!action || action.kind !== "socrates") return;
+    let replayScope: SocratesScope | null | undefined;
+    if (options.scope === undefined && action.companyId) {
+      replayScope = {
+        companyId: action.companyId,
+        companyName: action.companyName || "this company",
+      };
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the session appears after mount (restored from storage); the scope shows the chip for the replayed question
+      setOwnScope(replayScope);
+    }
+    options.onReplay?.();
+    trackSocrates("pending_sent", { surface: options.surface });
+    void send(action.question, "", replayScope);
+    // Once, when the session appears; the ref is the control.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessToken]);
+
   const reset = useCallback(() => {
     // A stream still running would re-add its message to the emptied list.
     abortRef.current?.abort();
@@ -319,7 +379,7 @@ export function useSocrates(options: UseSocratesOptions) {
           id: `t${t.id}`,
           role: t.role,
           content: t.content,
-          mode: (t.mode as ChatMode) || "",
+          mode: (t.mode as SocratesMessage["mode"]) || "",
           sources: t.sources,
           followUp: t.follow_up,
           toolsCalled: t.tools_called,
@@ -332,6 +392,7 @@ export function useSocrates(options: UseSocratesOptions) {
         listed_in_agora: d.listed_in_agora,
         is_public: d.is_public,
         public_slug: d.public_slug,
+        recurring_weekly: d.recurring_weekly,
       });
       setNeedsAccount(false);
       if (options.scope === undefined) {

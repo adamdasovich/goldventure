@@ -247,7 +247,7 @@ export default function InvestmentTracking() {
             className="flex items-center gap-2 text-slate-400 hover:text-gold-400 mb-6 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Financial Hub
+            Back to Placement Portal
           </button>
 
           <Badge variant="gold" className="mb-4">

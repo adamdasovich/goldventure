@@ -121,7 +121,7 @@ export default function PrivacyPolicyPage() {
           </p>
           <p>
             <strong className="text-slate-100">
-              If you use the Financial Hub.
+              If you use the Placement Portal (formerly the Financial Hub).
             </strong>{" "}
             Completing an accredited-investor questionnaire means telling us
             which qualification criteria you meet. Signing a subscription
@@ -182,7 +182,7 @@ export default function PrivacyPolicyPage() {
             </li>
             <li>
               To meet legal obligations, such as tax records for purchases and
-              securities-law requirements for the Financial Hub.
+              securities-law requirements for the Placement Portal.
             </li>
           </ul>
           <p className="mt-4">
@@ -237,8 +237,8 @@ export default function PrivacyPolicyPage() {
               requires.
             </li>
             <li>
-              Financial Hub records: as long as securities regulations require
-              us to keep them.
+              Placement Portal records: as long as securities regulations
+              require us to keep them.
             </li>
             <li>
               Server logs: rotated on a short schedule, typically within weeks.

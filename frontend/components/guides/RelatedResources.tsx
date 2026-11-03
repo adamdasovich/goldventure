@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { TOOLS } from "@/app/investor-tools/tools";
+import { AVAILABLE_COUNT, TOOLS } from "@/app/investor-tools/tools";
 
 /**
  * Contextual "what to do next" block for the guides.
@@ -117,14 +117,15 @@ export const COMPANY_DATABASE: ExtraLink = {
 
 export const WEEKLY_REPORT: ExtraLink = {
   href: "/reports/weekly",
-  title: "Weekly Mining Report",
+  title: "Weekly Snapshot",
   description:
     "Every Friday after the close: top movers with the catalysts behind them, new NI 43-101 reports, financings closed, and the themes emerging across the sector.",
 };
 
 export const ALL_TOOLS: ExtraLink = {
   href: "/investor-tools",
-  title: "All 19 Investor Tools",
+  // Counted from the catalogue, so it moves when a tool is added or retired.
+  title: `All ${AVAILABLE_COUNT} Investor Tools`,
   description:
     "Screeners and analysers built for junior mining — grade ranking, peer comparison, dilution and warrant tracking, drill-result scanning, and portfolio analytics.",
 };

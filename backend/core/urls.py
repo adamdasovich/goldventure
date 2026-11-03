@@ -2,6 +2,8 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
 from . import views
+from .views import account_notifications as account_notifications_views, dashboard as dashboard_views
+from .views import company_extras as company_extras_views
 
 # Create router for ViewSets
 router = DefaultRouter()
@@ -101,6 +103,15 @@ urlpatterns = [
     path('companies/<int:company_id>/management/', views.company_management, name='company_management'),
     path('companies/<int:company_id>/financial-statements/', views.company_financial_statements,
          name='company_financial_statements'),
+    # Profile extras (core/views/company_extras.py): technical reports on file,
+    # MD&A excerpts (same gate as the balance sheet), similar companies, and the
+    # project pages' releases and documents plus their sitemap feed.
+    path('companies/<int:company_id>/reports/', company_extras_views.company_reports, name='company_reports'),
+    path('companies/<int:company_id>/mda/', company_extras_views.company_mda, name='company_mda'),
+    path('companies/<int:company_id>/similar/', company_extras_views.company_similar, name='company_similar'),
+    path('companies/<int:company_id>/projects/<int:project_id>/disclosures/',
+         company_extras_views.project_disclosures, name='project_disclosures'),
+    path('project-pages/', company_extras_views.project_pages, name='project_pages'),
     path('insiders/recent/', views.insider_activity_board, name='insider_activity_board'),
     # Insider profile pages (public, indexable): index, sitemap feed, one person.
     path('insiders/people/', views.insider_people_index, name='insider_people_index'),
@@ -139,6 +150,10 @@ urlpatterns = [
     path('briefing-email/unsubscribe/', views.briefing_email_unsubscribe, name='briefing_email_unsubscribe'),
     path('dashboard/weekly-report-email/', views.weekly_report_email_toggle, name='weekly_report_email_toggle'),
     path('weekly-report-email/unsubscribe/', views.weekly_report_email_unsubscribe, name='weekly_report_email_unsubscribe'),
+    path('dashboard/suggestions/', dashboard_views.dashboard_suggestions, name='dashboard_suggestions'),
+    path('dashboard/since-last-visit/', dashboard_views.since_last_visit, name='dashboard_since_last_visit'),
+    path('alerts-email/unsubscribe/', dashboard_views.alerts_email_unsubscribe, name='alerts_email_unsubscribe'),
+    path('account/notifications/', account_notifications_views.account_notifications, name='account_notifications'),
 
     # Company Forum Discussion endpoint
     path('companies/<int:company_id>/discussion/', views.get_company_discussion, name='get_company_discussion'),

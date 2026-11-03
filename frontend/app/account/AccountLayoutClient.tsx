@@ -8,12 +8,14 @@ export default function AccountLayoutClient({
 }: {
   children: React.ReactNode;
 }) {
-
   return (
     <div className="min-h-screen bg-slate-900">
       {/* Navigation */}
       <SiteHeader
-        userLinks={[{ href: "/account/orders", label: "My Orders" }]}
+        userLinks={[
+          { href: "/account/orders", label: "My Orders" },
+          { href: "/account/notifications", label: "Notifications" },
+        ]}
       />
 
       {/* Breadcrumb */}

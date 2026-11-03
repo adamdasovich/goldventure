@@ -64,6 +64,8 @@ interface SocratesConversationProps {
  *  followed only from there, so a reader who scrolled up to read the start
  *  of a long answer is not dragged to its end on every delta. */
 const FOLLOW_THRESHOLD = 80;
+/** localStorage key: the first-answer hint has been shown in this browser. */
+const FIRST_ANSWER_HINT_KEY = "socrates-first-answer-hint";
 /** Tailwind's lg, where the page's conversation column takes over
  *  scrolling from the window. Kept as the CSS has it (rem), so a browser
  *  with a larger root font size switches both at the same width. */
@@ -410,13 +412,13 @@ export default function SocratesConversation({
     ? "Socrates is paused until the account is topped up"
     : limitReached
       ? "Socrates has said enough for today"
-    : isLoading
-      ? "Socrates is reading…"
-      : scope
-        ? `Ask about ${scope.companyName}…`
-        : scopeLocked
-          ? "Ask a question…"
-          : "Ask about a company, a financing, a report… (@ to scope to a company)";
+      : isLoading
+        ? "Socrates is reading…"
+        : scope
+          ? `Ask about ${scope.companyName}…`
+          : scopeLocked
+            ? "Ask a question…"
+            : "Ask about a company, a financing, a report… (@ to scope to a company)";
 
   // Auto-grow the composer to four lines. The placeholder is a dependency
   // too: an empty box is as tall as its placeholder, and "New dialogue"
@@ -445,6 +447,31 @@ export default function SocratesConversation({
   }, [isSignedIn, usageRemaining, dailyLimit]);
 
   const composerOnTop = variant === "page" && messages.length === 0;
+
+  /* Under a reader's first finished answer, once per browser: a line on the
+     two things that make him different (the sources and the cross-
+     examination). Taught in place instead of a tour before the first
+     question; marked seen the moment it shows. */
+  const [hintFor, setHintFor] = useState<string | null>(null);
+  const lastMessage = messages[messages.length - 1];
+  const firstAnswerId =
+    !isLoading &&
+    lastMessage?.role === "assistant" &&
+    !lastMessage.error &&
+    lastMessage.content.trim()
+      ? lastMessage.id
+      : null;
+  useEffect(() => {
+    if (!firstAnswerId || hintFor) return;
+    try {
+      if (localStorage.getItem(FIRST_ANSWER_HINT_KEY)) return;
+      localStorage.setItem(FIRST_ANSWER_HINT_KEY, "1");
+    } catch {
+      return; // no storage: it would show on every answer
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shown once, after the answer finishes; storage decides and is read only on the client
+    setHintFor(firstAnswerId);
+  }, [firstAnswerId, hintFor]);
 
   return (
     <div className={`flex min-h-0 flex-1 flex-col ${className}`}>
@@ -537,7 +564,11 @@ export default function SocratesConversation({
           <Button
             onClick={() => send(input)}
             disabled={
-              isLoading || !input.trim() || limitReached || paused || scopePicking
+              isLoading ||
+              !input.trim() ||
+              limitReached ||
+              paused ||
+              scopePicking
             }
             variant="primary"
             aria-label="Send"
@@ -597,6 +628,11 @@ export default function SocratesConversation({
                           <Scale className="h-3 w-3" /> Cross-examination
                         </div>
                       )}
+                      {m.mode === "recurring" && (
+                        <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-white/80">
+                          Asked again on Saturday
+                        </div>
+                      )}
                       <div className="whitespace-pre-wrap text-[15px] leading-relaxed">
                         {m.content}
                       </div>
@@ -642,6 +678,16 @@ export default function SocratesConversation({
                         <InlineSources message={m} className={inlineClass} />
                       )}
                     </div>
+
+                    {hintFor === m.id && (
+                      <p className="mt-2 rounded-lg border border-gold-500/20 bg-gold-500/5 px-3 py-2 text-xs leading-relaxed text-slate-300 animate-fade-in">
+                        {variant === "page"
+                          ? "Every source he checked is listed under Evidence; open one to read it yourself. "
+                          : "Every source he checked is listed under the answer; open one to read it yourself. "}
+                        <span className="text-gold-300">Cross-examine</span>{" "}
+                        asks him what the evidence does not support.
+                      </p>
+                    )}
 
                     {/* Cross-examine, under the last answer only. The
                         follow-up question lives on the composer. */}

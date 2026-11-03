@@ -12,12 +12,14 @@ const API_BASE_URL =
 export const revalidate = 3600;
 
 export const metadata: Metadata = {
-  title: "Weekly Mining Industry Report — GoldVenture",
+  // The root template appends "| Junior Mining Intelligence", the brand;
+  // "Weekly Snapshot" is the report's own name.
+  title: "Weekly Snapshot: the Week in Junior Mining",
   description:
     "Friday weekly snapshot of junior mining industry activity: top stock moves with catalysts, new NI 43-101 reports, financings closed, metal price changes, and emerging themes.",
   alternates: { canonical: CANONICAL },
   openGraph: {
-    title: "Weekly Mining Industry Report",
+    title: "Weekly Snapshot | Junior Mining Intelligence",
     description:
       "Top movers with catalysts, new NI 43-101 reports, financings closed, metal prices, emerging themes — every Friday after the close.",
     type: "website",
@@ -75,10 +77,10 @@ export default async function WeeklyReportsArchivePage() {
         <main className="mx-auto max-w-4xl px-4 py-10 sm:py-14">
           <header className="mb-10 border-b border-amber-700/40 pb-6">
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">
-              Weekly Report Archive
+              Junior Mining Intelligence · Archive
             </p>
             <h1 className="text-3xl font-bold text-slate-900 sm:text-4xl">
-              Weekly Mining Industry Report
+              Weekly Snapshot
             </h1>
             <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-600">
               A Friday afternoon snapshot of the junior mining industry — top

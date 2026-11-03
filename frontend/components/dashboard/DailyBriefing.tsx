@@ -1,144 +1,19 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
-import { dashboardAPI, watchlistAPI, companyAPI } from "@/lib/api";
-
-/* ---------- types ---------- */
-
-interface PriceBlock {
-  latest: number;
-  currency: string;
-  as_of: string;
-  change_pct: number | null;
-}
-interface NewsItem {
-  title: string;
-  date: string;
-  type: string;
-  release_type: string;
-  url: string;
-  is_material: boolean;
-}
-interface FinancingItem {
-  type: string;
-  amount_usd: number;
-  status: string;
-  date: string;
-}
-interface DocItem {
-  title: string;
-  type: string;
-  date: string | null;
-}
-interface InsiderItem {
-  date: string | null;
-  insider: string;
-  relationship: string;
-  category: string;
-  is_buy: boolean;
-  value: number | null;
-  units: number | null;
-  currency: string;
-}
-interface InsiderBlock {
-  items: InsiderItem[];
-  cluster?: {
-    insiders: number;
-    filings: number;
-    value: number | null;
-    first_date: string;
-    last_date: string;
-  } | null;
-  buy_count: number;
-  sell_count: number;
-  placement_count: number;
-  buy_value: number;
-  sell_value: number;
-  net_value: number;
-}
-/** The company's week against its own JMI index (core/index_briefing.py). */
-interface VsIndex {
-  code: string;
-  name: string;
-  short_name: string;
-  from: string;
-  to: string;
-  company_pct: number;
-  index_pct: number;
-  small_sample: boolean;
-}
-/** One JMI index on the briefing's strip. */
-interface IndexRow {
-  code: string;
-  name: string;
-  short_name: string;
-  date: string;
-  level: number;
-  day_change_pct: number | null;
-  week_change_pct: number | null;
-  since_base_pct: number | null;
-  /** "1,000 on March 2, 2026", from the index's own base fields. */
-  base_label: string;
-  members: number;
-  small_sample: boolean;
-  status: string;
-  is_new: boolean;
-}
-interface CompanyBlock {
-  company_id: number;
-  name: string;
-  ticker: string;
-  price: PriceBlock | null;
-  news: NewsItem[];
-  financings: FinancingItem[];
-  documents: DocItem[];
-  insider?: InsiderBlock;
-  index?: VsIndex | null;
-  activity_score: number;
-  has_activity: boolean;
-}
-interface Mover {
-  company_id: number;
-  ticker: string;
-  name: string;
-  change_pct: number;
-}
-interface Stats {
-  movers_up: number;
-  movers_down: number;
-  news_count: number;
-  financing_count: number;
-  document_count: number;
-  insider_buy_count?: number;
-  insider_sell_count?: number;
-  insider_net_value?: number;
-  insider_cluster_count?: number;
-  top_insider_buyer?: {
-    ticker: string;
-    name: string;
-    value: number;
-    buy_count: number;
-  } | null;
-  active_company_count: number;
-  top_gainer: Mover | null;
-  top_loser: Mover | null;
-}
-interface Briefing {
-  has_watchlist: boolean;
-  date: string;
-  last_visit: string | null;
-  email_briefing_enabled?: boolean;
-  email_weekly_industry_report_enabled?: boolean;
-  window_days: number;
-  watchlist_name: string;
-  company_count: number;
-  headline: string | null;
-  stats: Stats;
-  companies: CompanyBlock[];
-  indexes?: IndexRow[];
-}
+import { watchlistAPI, companyAPI } from "@/lib/api";
+import { trackDashboard } from "@/lib/analytics";
+import { setWatchedLocally } from "@/hooks/useWatch";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import EmailSwitch from "@/components/dashboard/EmailSwitch";
+import type {
+  Briefing,
+  CompanyBlock,
+  EmailKind,
+  IndexRow,
+} from "@/components/dashboard/useBriefing";
 
 interface SearchCompany {
   id: number;
@@ -203,6 +78,18 @@ function fmtPct(v: number | null | undefined): string {
   if (v == null) return "—";
   return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
 }
+
+/** Conviction is 0-100 with 50 neutral; the profile's own bands. */
+function convictionClass(score: number): string {
+  if (score >= 60) return "text-emerald-400";
+  if (score <= 40) return "text-red-400";
+  return "text-slate-300";
+}
+
+/* The staged hints switch on as an account grows into them. */
+const HINT_INDEX_MIN_WATCHED = 3;
+const HINT_XRAY_MIN_BRIEFING_EMAILS = 1;
+const HINT_ASK_MIN_ACCOUNT_DAYS = 7;
 
 /* ---------- watchlist manager (search + add/remove) ---------- */
 
@@ -411,9 +298,17 @@ function IndexStrip({
 
 /* ---------- company activity card ---------- */
 
-function CompanyCard({ company }: { company: CompanyBlock }) {
+function CompanyCard({
+  company,
+  askHint,
+}: {
+  company: CompanyBlock;
+  /** Show "What changed at X this week?" (accounts a week old or more). */
+  askHint: boolean;
+}) {
   const change = company.price?.change_pct;
   const vs = company.index;
+  const conviction = company.conviction;
   return (
     <div className="rounded-lg bg-slate-800/40 border border-slate-700/40 p-4">
       <div className="flex items-start justify-between gap-3">
@@ -461,6 +356,26 @@ function CompanyCard({ company }: { company: CompanyBlock }) {
         </p>
       )}
 
+      {/* insider conviction over the trailing 90 days */}
+      {conviction && (
+        <p className="mt-1 text-[11px] text-slate-500">
+          <Link
+            href={`/companies/${company.company_id}?tab=insiders`}
+            className="hover:text-gold-400"
+            title={`Insider conviction score over the last ${conviction.window_days} days: 0 to 100, 50 means no lean`}
+          >
+            Insider conviction{" "}
+            <span
+              className={`font-semibold ${convictionClass(conviction.score)}`}
+            >
+              {conviction.score}
+            </span>
+            {conviction.label ? ` · ${conviction.label}` : ""} (
+            {conviction.window_days} days)
+          </Link>
+        </p>
+      )}
+
       {/* news */}
       {company.news.length > 0 && (
         <ul className="mt-3 space-y-1.5">
@@ -488,6 +403,11 @@ function CompanyCard({ company }: { company: CompanyBlock }) {
                   {" "}
                   · {n.type} · {relativeDate(n.date)}
                 </span>
+                {n.summary && (
+                  <span className="mt-0.5 block text-xs leading-relaxed text-slate-400 line-clamp-2">
+                    {n.summary}
+                  </span>
+                )}
               </span>
             </li>
           ))}
@@ -549,86 +469,66 @@ function CompanyCard({ company }: { company: CompanyBlock }) {
           ))}
         </div>
       )}
+
+      {askHint && (
+        <span
+          className="mt-3 inline-flex"
+          onClick={() => trackDashboard("hint_click", { hint: "ask_company" })}
+        >
+          <AskSocratesLink
+            question={`What changed at ${company.name} this week?`}
+            companyId={company.company_id}
+            via="briefing_card"
+            className="min-h-11 lg:min-h-9"
+          >
+            What changed at {company.ticker || company.name} this week?
+          </AskSocratesLink>
+        </span>
+      )}
     </div>
   );
 }
 
 /* ---------- main component ---------- */
 
-export default function DailyBriefing() {
+interface DailyBriefingProps {
+  briefing: Briefing | null;
+  loading: boolean;
+  error: string | null;
+  /** The visit marker as this page load found it (useBriefing). */
+  lastVisit: string | null | undefined;
+  /** Re-read the briefing after a watchlist change. */
+  onRefresh: () => Promise<void> | void;
+  briefingEmail: boolean;
+  weeklyEmail: boolean;
+  emailBusy: EmailKind | null;
+  onSetEmail: (kind: EmailKind, enabled: boolean) => void;
+}
+
+export default function DailyBriefing({
+  briefing,
+  loading,
+  error,
+  lastVisit,
+  onRefresh,
+  briefingEmail,
+  weeklyEmail,
+  emailBusy,
+  onSetEmail,
+}: DailyBriefingProps) {
   const { user, accessToken } = useAuth();
-  const [briefing, setBriefing] = useState<Briefing | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [emailEnabled, setEmailEnabled] = useState(false);
-  const [emailBusy, setEmailBusy] = useState(false);
-  // Friday industry report email — opt-out, so it reads true until the
-  // user turns it off (or unsubscribes from the email itself).
-  const [weeklyEnabled, setWeeklyEnabled] = useState(true);
-  const [weeklyBusy, setWeeklyBusy] = useState(false);
-
-  // State is set only in the response handlers, so the effect below can
-  // start the request without a synchronous state update.
-  const fetchBriefing = useCallback(() => {
-    if (!accessToken) return Promise.resolve();
-    return dashboardAPI
-      .dailyBriefing(accessToken)
-      .then((raw) => {
-        const res = raw as Briefing;
-        setBriefing(res);
-        setEmailEnabled(!!res.email_briefing_enabled);
-        setWeeklyEnabled(res.email_weekly_industry_report_enabled !== false);
-      })
-      .catch((e) => {
-        setError(
-          e instanceof Error && e.message
-            ? e.message
-            : "Couldn't load your briefing.",
-        );
-      })
-      .finally(() => setLoading(false));
-  }, [accessToken]);
-
-  const toggleEmail = async () => {
-    if (!accessToken || emailBusy) return;
-    const next = !emailEnabled;
-    setEmailEnabled(next); // optimistic
-    setEmailBusy(true);
-    try {
-      await dashboardAPI.setBriefingEmail(next, accessToken);
-    } catch {
-      setEmailEnabled(!next); // revert on failure
-    } finally {
-      setEmailBusy(false);
-    }
-  };
-
-  const toggleWeekly = async () => {
-    if (!accessToken || weeklyBusy) return;
-    const next = !weeklyEnabled;
-    setWeeklyEnabled(next); // optimistic
-    setWeeklyBusy(true);
-    try {
-      await dashboardAPI.setWeeklyReportEmail(next, accessToken);
-    } catch {
-      setWeeklyEnabled(!next); // revert on failure
-    } finally {
-      setWeeklyBusy(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchBriefing();
-  }, [fetchBriefing]);
 
   const handleToggle = async (companyId: number) => {
     if (!accessToken || busy) return;
     setBusy(true);
     try {
-      await watchlistAPI.toggle(companyId, accessToken);
-      await fetchBriefing();
+      const res = await watchlistAPI.toggle(companyId, accessToken);
+      // Keep every Watch star on the page (the "Start here" list among
+      // them) in step with the change made here.
+      setWatchedLocally(companyId, res.watched);
+      await onRefresh();
     } catch {
       /* ignore */
     } finally {
@@ -658,12 +558,25 @@ export default function DailyBriefing() {
     return null; // fail quietly — the dashboard still works without the briefing
   }
 
+  const onboarding = briefing.onboarding;
   const activeCompanies = briefing.companies.filter((c) => c.has_activity);
   const quietCompanies = briefing.companies.filter((c) => !c.has_activity);
   const standout =
     briefing.stats.top_gainer && briefing.stats.top_gainer.change_pct >= 3
       ? briefing.stats.top_gainer
       : null;
+
+  const watchCount = onboarding?.watch_count ?? briefing.company_count;
+  const showIndexHint =
+    watchCount >= HINT_INDEX_MIN_WATCHED &&
+    activeCompanies.some((c) => c.index);
+  const showXrayHint =
+    (onboarding?.briefing_emails_received ?? 0) >= HINT_XRAY_MIN_BRIEFING_EMAILS;
+  const showAskHint =
+    (onboarding?.account_age_days ?? 0) >= HINT_ASK_MIN_ACCOUNT_DAYS;
+  const xrayHref = `/investor-tools/portfolio-xray?company_ids=${briefing.companies
+    .map((c) => c.company_id)
+    .join(",")}`;
 
   return (
     <div className="glass-card rounded-2xl p-6 mb-8 border border-gold-500/20 relative overflow-hidden">
@@ -679,17 +592,16 @@ export default function DailyBriefing() {
           <h2 className="text-2xl font-bold text-white">
             {greeting()}, {firstName}.
           </h2>
-          {briefing.last_visit && (
+          {lastVisit && (
             <p className="text-sm text-slate-400 mt-0.5">
-              Welcome back — your last briefing was{" "}
-              {sinceLastVisit(briefing.last_visit)}.
+              Your last briefing was {sinceLastVisit(lastVisit)}.
             </p>
           )}
         </div>
         <button
           type="button"
           onClick={() => setManaging((m) => !m)}
-          className="text-sm text-slate-400 hover:text-gold-400 border border-slate-700/50 hover:border-gold-500/40 rounded-lg px-3 py-1.5 transition-all"
+          className="min-h-11 lg:min-h-0 text-sm text-slate-400 hover:text-gold-400 border border-slate-700/50 hover:border-gold-500/40 rounded-lg px-3 py-1.5 transition-all"
         >
           {managing ? "Done" : "Manage watchlist"}
         </button>
@@ -824,11 +736,33 @@ export default function DailyBriefing() {
             />
           )}
 
+          {/* staged hint: what the "vs" line on each card means */}
+          {showIndexHint && (
+            <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
+              The &ldquo;vs&rdquo; line on a card sets the company&apos;s week
+              against its own JMI index over the same two closes: ahead of the
+              index means it beat its commodity peers, not just the market.{" "}
+              <Link
+                href="/indexes/methodology"
+                onClick={() =>
+                  trackDashboard("hint_click", { hint: "index_compare" })
+                }
+                className="text-gold-400 hover:text-gold-300"
+              >
+                How the indexes are built
+              </Link>
+            </p>
+          )}
+
           {/* active company cards */}
           {activeCompanies.length > 0 ? (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {activeCompanies.map((c) => (
-                <CompanyCard key={c.company_id} company={c} />
+                <CompanyCard
+                  key={c.company_id}
+                  company={c}
+                  askHint={showAskHint}
+                />
               ))}
             </div>
           ) : (
@@ -856,59 +790,59 @@ export default function DailyBriefing() {
             </p>
           )}
 
-          {/* weekly email opt-in */}
-          <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-800/40 border border-slate-700/40 px-4 py-3">
-            <span className="text-sm text-slate-300">
-              ✉️ Email me this briefing every Monday morning
-            </span>
-            <button
-              type="button"
-              onClick={toggleEmail}
-              disabled={emailBusy}
-              className={`relative w-11 h-6 rounded-full transition-colors shrink-0 disabled:opacity-60 ${
-                emailEnabled ? "bg-gold-500" : "bg-slate-700"
-              }`}
-              aria-label={
-                emailEnabled
-                  ? "Turn off weekly briefing email"
-                  : "Turn on weekly briefing email"
+          {/* staged hint: the watchlist through Portfolio X-Ray, once the
+              reader has had a Saturday email */}
+          {showXrayHint && (
+            <Link
+              href={xrayHref}
+              onClick={() =>
+                trackDashboard("hint_click", { hint: "portfolio_xray" })
               }
+              className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-gold-500/25 bg-gold-500/5 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:border-gold-500/50"
             >
-              <span
-                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
-                  emailEnabled ? "translate-x-5" : ""
-                }`}
-              />
-            </button>
-          </div>
+              <span>
+                Run Portfolio X-Ray on your watchlist: concentration by
+                commodity, stage and jurisdiction.
+              </span>
+              <span className="shrink-0 text-gold-400">Open →</span>
+            </Link>
+          )}
         </div>
       )}
 
-      {/* Friday industry report email — shown with or without a watchlist,
-          because it does not depend on one. Opt-out. */}
-      <div className="relative mt-3 flex items-center justify-between gap-3 rounded-lg bg-slate-800/40 border border-slate-700/40 px-4 py-3">
-        <span className="text-sm text-slate-300">
-          📰 Email me the GoldVenture Weekly industry report every Friday
-        </span>
-        <button
-          type="button"
-          onClick={toggleWeekly}
-          disabled={weeklyBusy}
-          className={`relative w-11 h-6 rounded-full transition-colors shrink-0 disabled:opacity-60 ${
-            weeklyEnabled ? "bg-gold-500" : "bg-slate-700"
-          }`}
-          aria-label={
-            weeklyEnabled
-              ? "Turn off weekly industry report email"
-              : "Turn on weekly industry report email"
+      {/* The email switches, with or without a watchlist: the Saturday email
+          is worth turning on before the first company is added, and the
+          Friday report does not depend on a watchlist at all. */}
+      <div className="relative mt-5 space-y-2">
+        <EmailSwitch
+          label="✉️ Email me my watchlist briefing every Saturday morning"
+          description={
+            briefing.has_watchlist
+              ? undefined
+              : "It starts with the first company you watch."
           }
-        >
-          <span
-            className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
-              weeklyEnabled ? "translate-x-5" : ""
-            }`}
-          />
-        </button>
+          checked={briefingEmail}
+          busy={emailBusy === "briefing"}
+          onChange={(next) => onSetEmail("briefing", next)}
+          name="Saturday watchlist briefing email"
+        />
+        <EmailSwitch
+          label="📰 Email me the Weekly Snapshot every Friday"
+          checked={weeklyEmail}
+          busy={emailBusy === "weekly_report"}
+          onChange={(next) => onSetEmail("weekly_report", next)}
+          name="Friday Weekly Snapshot email"
+        />
+        <p className="text-xs text-slate-500">
+          Daily alerts and what they include are in{" "}
+          <Link
+            href="/account/notifications"
+            className="text-gold-400 hover:text-gold-300"
+          >
+            notification settings
+          </Link>
+          .
+        </p>
       </div>
     </div>
   );

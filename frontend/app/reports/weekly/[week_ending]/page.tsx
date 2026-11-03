@@ -56,7 +56,8 @@ export async function generateMetadata({
   if (!isValidDate(week_ending)) return {};
 
   const canonical = `${SITE_URL}/reports/weekly/${week_ending}`;
-  const title = `Weekly Mining Industry Report — Week ending ${formatWeekEnding(week_ending)}`;
+  // The root template appends the brand (Junior Mining Intelligence).
+  const title = `Weekly Snapshot — Week ending ${formatWeekEnding(week_ending)}`;
   // Dated, so the 19 reports stop sharing one description.
   const description = `Junior mining, week ending ${formatWeekEnding(week_ending)}: market breadth by commodity, top movers and their catalysts, financings with terms, drill results and metal prices.`;
 
@@ -110,10 +111,10 @@ export default async function WeeklyReportDetailPage({ params }: PageProps) {
                 &larr; All weekly reports
               </Link>
               <p className="mt-2 text-xs font-semibold uppercase tracking-[0.2em] text-gold-700">
-                Junior Mining Intelligence · Friday snapshot
+                Junior Mining Intelligence
               </p>
               <h1 className="font-display mt-1 text-3xl font-bold text-slate-900 sm:text-4xl">
-                GoldVenture Weekly
+                Weekly Snapshot
               </h1>
               <p className="mt-1 text-sm text-slate-500">
                 Week ending {formatWeekEnding(week_ending)}

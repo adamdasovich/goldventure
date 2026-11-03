@@ -16,7 +16,9 @@ export interface SocratesMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  mode?: ChatMode;
+  /** "recurring": a saved user turn the Saturday re-ask wrote ("Ask this
+   *  every Saturday"); only ever loaded, never sent. */
+  mode?: ChatMode | "recurring";
   sources?: SocratesSource[];
   followUp?: string | null;
   toolsCalled?: string[];
@@ -33,6 +35,21 @@ export const CROSS_EXAMINE_MESSAGE = "Cross-examine that.";
 
 /** The route of the full page. */
 export const ASK_SOCRATES_PATH = "/ask-socrates";
+
+/** The published-answers library. */
+export const SOCRATES_ANSWERS_PATH = "/ask-socrates/answers";
+
+/**
+ * A link to the full page with a question prefilled and, optionally, the
+ * dialogue scoped to a company. The page never sends a ?q= question by
+ * itself (AskSocratesClient), so following one costs nothing until the
+ * reader presses Ask.
+ */
+export function askSocratesHref(question: string, companyId?: number | null) {
+  const params = new URLSearchParams({ q: question });
+  if (companyId) params.set("company", String(companyId));
+  return `${ASK_SOCRATES_PATH}?${params.toString()}`;
+}
 
 /* Empty-state aphorisms. One is picked per mount; they rotate on reload. */
 export const APHORISMS: string[] = [
@@ -184,4 +201,7 @@ export const SOURCE_KIND_LABEL: Record<string, string> = {
   company: "Company",
   link: "Link",
   checked: "Checked",
+  /* The investor tool showing the same data, filtered to the company
+     (claude_integration/socrates.py tool_links). */
+  tool: "Investor tool",
 };

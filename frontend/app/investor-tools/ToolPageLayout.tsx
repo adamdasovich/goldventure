@@ -1,8 +1,12 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { toolBySlug } from "./tools";
+import {
+  RelatedToolLink,
+  ToolAskSocrates,
+  ToolViewTracker,
+} from "./ToolPageClient";
 import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
@@ -58,6 +62,7 @@ export default function ToolPageLayout({
   relatedNote,
 }: Props) {
   const canonical = `${BASE}/investor-tools/${slug}`;
+  const socratesPrompt = toolBySlug(slug)?.socratesPrompt;
 
   const faqJsonLd = {
     "@context": "https://schema.org",
@@ -94,6 +99,7 @@ export default function ToolPageLayout({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
+      <ToolViewTracker tool={slug} />
 
       {/* Nav */}
       <SiteHeader />
@@ -110,6 +116,9 @@ export default function ToolPageLayout({
           <p className="text-slate-300 max-w-2xl mx-auto leading-relaxed">
             {intro}
           </p>
+          {socratesPrompt && (
+            <ToolAskSocrates tool={slug} prompt={socratesPrompt} />
+          )}
         </div>
       </section>
 
@@ -134,13 +143,19 @@ export default function ToolPageLayout({
             <h2 className="text-2xl font-bold text-gold-400 mb-5">
               Related tools
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Four cards sit two by two; three in a row would strand the
+                fourth on a line of its own. */}
+            <div
+              className={`grid grid-cols-1 gap-4 ${related.length === 4 ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}
+            >
               {related.map((s) => {
                 const t = toolBySlug(s);
                 if (!t) return null;
                 return (
-                  <Link
+                  <RelatedToolLink
                     key={s}
+                    tool={s}
+                    from={slug}
                     href={t.href}
                     className="glass-card rounded-xl p-5 border border-slate-700 hover:border-gold-400/30 transition-colors"
                   >
@@ -150,7 +165,7 @@ export default function ToolPageLayout({
                     <p className="text-sm text-slate-400 leading-relaxed">
                       {t.description}
                     </p>
-                  </Link>
+                  </RelatedToolLink>
                 );
               })}
             </div>

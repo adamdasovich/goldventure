@@ -9,11 +9,12 @@
  * Fetches /api/companies/<id>/financial-statements/ with the signed-in token
  * so the Prospector gate applies (free during the beta). The filings are the
  * company's own public PDFs and are always listed; below Prospector only the
- * balance-sheet figures are withheld.
+ * balance-sheet figures and the MD&A excerpts (MdaSections) are withheld.
  */
 
 import { useMemo, useState } from "react";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
+import MdaSections from "@/components/company/MdaSections";
 import { useCompanyTab } from "@/hooks/useCompanyTab";
 import {
   formatDate,
@@ -199,6 +200,12 @@ export default function FinancialStatementsPanel({
               body="Cash and working capital from the latest statements, for every company on the platform."
             />
           )}
+
+          <MdaSections
+            companyId={companyId}
+            companyName={companyName}
+            showUnlockBanner={!data.latest_balance_sheet}
+          />
 
           <div className="space-y-8">
             {visibleYears.map((year) => (

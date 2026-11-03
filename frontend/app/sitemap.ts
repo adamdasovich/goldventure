@@ -16,6 +16,12 @@ import { lastModifiedFor, safeLastModified } from "@/lib/routeLastModified";
 import { TOOLS } from "./investor-tools/tools";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import { insiderPageIndexable } from "@/lib/insiderIndexing";
+import {
+  fetchProjectPages,
+  projectHref,
+  projectPageIndexable,
+  type ProjectPageRow,
+} from "@/lib/companyExtrasApi";
 
 const RESOLVED_API_BASE_URL =
   process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL;
@@ -246,6 +252,24 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly",
       priority: 0.9,
     },
+    // The published-answers library changes when an answer is published or
+    // edited, so its lastmod is the newest answer's; listed only once there
+    // is something in it.
+    ...(publicAnswers.length > 0
+      ? [
+          {
+            url: `${baseUrl}/ask-socrates/answers`,
+            lastModified: safeLastModified(
+              publicAnswers
+                .map((a) => a.updated_at)
+                .sort()
+                .at(-1),
+            ),
+            changeFrequency: "weekly" as const,
+            priority: 0.7,
+          },
+        ]
+      : []),
     {
       url: `${baseUrl}/glossary`,
       lastModified: lastModifiedFor("/glossary"),
@@ -531,6 +555,28 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.6,
     }));
 
+  // Project pages (/companies/{id}-{slug}/projects/{projectId}). Same bar as
+  // the page's own robots rule (projectPageIndexable): a resource, a study,
+  // a document or a few releases filed under the project. lastmod is the
+  // newest of those, the only dates on which the page changes. A failed
+  // fetch omits the block, like the other API-backed blocks.
+  let projectPages: ProjectPageRow[] = [];
+  try {
+    projectPages = await fetchProjectPages(60);
+  } catch (error) {
+    console.error("Failed to fetch project pages for sitemap:", error);
+  }
+  const projectRoutes: MetadataRoute.Sitemap = projectPages
+    .filter(projectPageIndexable)
+    .map((p) => ({
+      url: `${baseUrl}${projectHref({ id: p.company_id, slug: p.company_slug }, p.id)}`,
+      ...(safeLastModified(p.lastmod)
+        ? { lastModified: safeLastModified(p.lastmod) }
+        : {}),
+      changeFrequency: "monthly" as const,
+      priority: 0.6,
+    }));
+
   // /news and /news/{commodity}. lastmod is the newest release in the
   // window, which is when the page last gained a row. Commodity pages use
   // the same bar as their own robots rule (lib/newsFeed.ts).
@@ -745,6 +791,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...financingRoundupRoutes,
     ...weeklyReportRoutes,
     ...companyRoutes,
+    ...projectRoutes,
     ...newsFeedRoutes,
     ...companyNewsRoutes,
     ...propertyRoutes,

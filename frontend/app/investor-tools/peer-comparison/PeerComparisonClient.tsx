@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { formatMoney } from "@/lib/insiders";
 import CompanyMultiPicker from "@/components/ui/CompanyMultiPicker";
 import type { PickableCompany } from "@/components/ui/CompanyPicker";
@@ -189,8 +189,11 @@ export default function PeerComparisonClient() {
       setError(null);
       setData(null);
       try {
-        const result = await toolsAPI.peerComparison(params);
-        setData(result as PeerComparisonResponse);
+        const result = (await toolsAPI.peerComparison(
+          params,
+        )) as PeerComparisonResponse;
+        setData(result);
+        return result;
       } catch (err: unknown) {
         setError(
           err instanceof Error
@@ -203,6 +206,31 @@ export default function PeerComparisonClient() {
     },
     [],
   );
+
+  // Adopt ?company_id= so the chips on other tools (CompanyActions) land on
+  // that company's peer table instead of an empty search box. Read off
+  // window.location rather than useSearchParams for the reason
+  // DilutionTrackerClient gives: the hook forces a Suspense boundary on a
+  // statically prerendered page.
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get(
+      "company_id",
+    );
+    if (!requested || !/^\d+$/.test(requested)) return;
+    let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_id= once on mount; the search box owns the same state
+    fetchComparison({ company_id: requested }).then((result) => {
+      // Show the company's name in the box, so "Compare" re-runs the same
+      // search rather than an empty one.
+      const target = result?.peers.find(
+        (p) => p.company_id === result.target_id,
+      );
+      if (!cancelled && target) setSearchInput(target.company_name);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchComparison]);
 
   const handleCompare = () => {
     const trimmed = searchInput.trim();
@@ -221,7 +249,6 @@ export default function PeerComparisonClient() {
 
   return (
     <>
-
       {/* Search Controls */}
       <section className="px-4 sm:px-6 lg:px-8 pb-6">
         <div className="max-w-5xl mx-auto space-y-4">

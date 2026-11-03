@@ -18,8 +18,10 @@ import { UpgradeCtaButton } from "@/components/UpgradeCta";
  * Upgrade prompt for tier-gated investor tools.
  *
  * Mounted once in the investor-tools layout rather than in each tool page: the
- * pages render their results in 17 different shapes, and the API layer already
- * knows when a response came back gated. Styling mirrors the open-financings
+ * pages render their results in a different shape each, and the API layer
+ * already knows when a response came back gated. The button is
+ * UpgradeCtaButton, which opens the registration form for a signed-out
+ * visitor during the beta. Styling mirrors the open-financings
  * UpgradeBanner so the two paywalls read as one thing.
  */
 export default function TierGateBanner() {

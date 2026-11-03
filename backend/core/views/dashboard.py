@@ -24,6 +24,7 @@ from ..entitlements import FREE_PREVIEW_COUNT, tier_gated
 from ..index_briefing import company_vs_index, index_strip
 from ..models import (
     Company, Watchlist, StockPrice, NewsRelease, Financing, Document, User,
+    InsiderCoverageState, InsiderFiling, Project, SocratesDialogue,
 )
 from ..models.indexes import ensure_definitions
 from ..trading_calendar import today_et
@@ -373,8 +374,10 @@ def watchlist_toggle(request):
         watchlist.companies.add(company)
         watched = True
 
-    # The briefing depends on watchlist membership — invalidate its cache.
+    # The briefing depends on watchlist membership — invalidate its cache,
+    # and the header badge's count with it.
     cache.delete(f'daily_briefing_{request.user.id}')
+    cache.delete(_since_cache_key(request.user))
 
     return Response({'company_id': company.id, 'watched': watched})
 
@@ -446,6 +449,15 @@ def build_briefing(user):
     # keeps the same line.
     from ..entitlements import meets_tier
     entitled = meets_tier(user)
+    # The insider conviction score per company, one query. The score and its
+    # label are the profile's free teaser (company_insider_activity strips
+    # only the breakdown below Prospector), so no tier check here.
+    from ..insider_conviction import WINDOW_DAYS as CONVICTION_WINDOW_DAYS, label_for
+    conviction_by_company = dict(
+        InsiderCoverageState.objects.filter(
+            company_id__in=[c.id for c in companies], conviction_score__isnull=False,
+        ).values_list('company_id', 'conviction_score')
+    )
 
     for company in companies:
         # --- price move over the window ---
@@ -482,6 +494,8 @@ def build_briefing(user):
 
         news_items = [{
             'title': n.title,
+            # The Haiku summary where one has been written; '' otherwise.
+            'summary': (n.summary or '').strip(),
             'date': n.release_date.isoformat(),
             'type': n.get_release_type_display(),
             'release_type': n.release_type,
@@ -562,6 +576,13 @@ def build_briefing(user):
             except Exception as e:
                 logger.warning("Index benchmark failed for company %s (%s).", company.id, e)
 
+        score_90d = conviction_by_company.get(company.id)
+        conviction = None if score_90d is None else {
+            'score': score_90d,
+            'label': label_for(score_90d),
+            'window_days': CONVICTION_WINDOW_DAYS,
+        }
+
         block = _company_brief(company)
         block.update({
             'company_id': company.id,
@@ -570,6 +591,7 @@ def build_briefing(user):
             'financings': financing_items,
             'documents': document_items,
             'insider': insider,
+            'conviction': conviction,
             'index': vs_index,
             'activity_score': round(score, 1),
             'has_activity': has_activity,
@@ -706,7 +728,194 @@ def daily_briefing(request):
         'email_weekly_industry_report_enabled': (
             user.email_weekly_industry_report_enabled
         ),
+        # Outside the cached part: the email switches and the first Watch
+        # change it, and a "Start here" step that stays unticked for half
+        # an hour after it was done reads as broken.
+        'onboarding': _onboarding(user),
     })
+
+
+def _onboarding(user):
+    """
+    What the dashboard's "Start here" block and its staged hints read, all
+    from rows that already exist: the watchlist, the email opt-in, any Ask
+    Socrates dialogue, the Saturday emails delivered (WeeklyMailLog) and the
+    account's age. A handful of indexed counts per request.
+    """
+    from ..models.users import WeeklyMailLog
+
+    watchlist = _get_default_watchlist(user)
+    watched = watchlist.companies.filter(is_deleted=False)
+    # The first company added: the through table's id is the order of adds.
+    first = (
+        Watchlist.companies.through.objects
+        .filter(watchlist=watchlist, company__is_deleted=False)
+        .select_related('company').order_by('id').first()
+    )
+    joined = user.date_joined or getattr(user, 'created_at', None)
+    return {
+        'watch_count': watched.count(),
+        'email_briefing_enabled': user.email_briefing_enabled,
+        'has_dialogue': SocratesDialogue.objects.filter(user=user).exists(),
+        'briefing_emails_received': WeeklyMailLog.objects.filter(
+            user=user, kind='briefing',
+        ).count(),
+        'account_age_days': (timezone.now() - joined).days if joined else 0,
+        'user_type': user.user_type,
+        'first_company': (
+            {'id': first.company.id, 'name': first.company.name} if first else None
+        ),
+    }
+
+
+# --------------------------------------------------------------------------
+# "Start here" suggestions: the biggest names per metal
+# --------------------------------------------------------------------------
+
+SUGGESTION_CACHE_SECONDS = 6 * 3600
+SUGGESTION_DEFAULT_LIMIT = 6
+SUGGESTION_MAX_LIMIT = 12
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def dashboard_suggestions(request):
+    """
+    GET /api/dashboard/suggestions/?commodity=gold&limit=6
+    The largest active companies (by market cap) whose main commodity is the
+    one asked for, for the dashboard's "Start here" block.
+
+    The companies list API filters on any project in the commodity and sorts
+    by name, which would offer a copper producer with one gold claim as a
+    gold name, alphabetically. Here a company counts for the commodity the
+    JMI indexes assign it (index_calc.assign_commodity: the admin override,
+    the flagship, the majority of projects); companies that merely hold a
+    project in it fill any places left over.
+    """
+    commodity = (request.query_params.get('commodity') or '').strip().lower()
+    valid = {key for key, _ in Project.COMMODITY_TYPES}
+    if commodity not in valid:
+        return Response(
+            {'error': 'Unknown commodity.', 'valid': sorted(valid)},
+            status=http_status.HTTP_400_BAD_REQUEST,
+        )
+    limit = int_param(
+        request.query_params, 'limit', SUGGESTION_DEFAULT_LIMIT, 1, SUGGESTION_MAX_LIMIT,
+    )
+
+    cache_key = f'dashboard_suggestions_{commodity}_{limit}'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return Response(cached)
+
+    from django.db.models import F, Prefetch, Q
+    from ..index_calc import assign_commodity
+
+    candidates = list(
+        Company.objects.filter(
+            is_active=True, is_deleted=False, approval_status='approved',
+        )
+        .filter(
+            Q(index_commodity=commodity)
+            | Q(projects__primary_commodity=commodity, projects__is_active=True)
+        )
+        .distinct()
+        .order_by(F('market_cap_usd').desc(nulls_last=True), 'name')
+        .prefetch_related(Prefetch(
+            'projects', queryset=Project.objects.filter(is_active=True),
+            to_attr='active_projects',
+        ))
+    )
+    primary = [c for c in candidates if assign_commodity(c, c.active_projects)[0] == commodity]
+    picked = primary[:limit]
+    if len(picked) < limit:
+        chosen = {c.id for c in picked}
+        picked += [c for c in candidates if c.id not in chosen][:limit - len(picked)]
+
+    data = {
+        'commodity': commodity,
+        'companies': [
+            {
+                **_company_brief(c),
+                'market_cap_usd': float(c.market_cap_usd) if c.market_cap_usd else None,
+            }
+            for c in picked
+        ],
+    }
+    cache.set(cache_key, data, SUGGESTION_CACHE_SECONDS)
+    return Response(data)
+
+
+# --------------------------------------------------------------------------
+# Header badge: what is new at watched companies since the last briefing
+# --------------------------------------------------------------------------
+
+SINCE_LAST_VISIT_CACHE_SECONDS = 300
+# Bounds on the activity dates, so each count rides the (company, date)
+# indexes instead of reading every row a company ever had. A backfill of
+# last year's releases for a newly onboarded company is not "new since your
+# last visit" either.
+SINCE_NEWS_RELEASE_DAYS = 14
+SINCE_INSIDER_TRANSACTION_DAYS = 60
+
+
+def _since_cache_key(user):
+    # Keyed on the marker itself: opening the dashboard moves it, and the
+    # badge must drop to zero then rather than five minutes later.
+    seen = user.last_briefing_seen
+    return f'since_last_visit_{user.id}_{int(seen.timestamp()) if seen else 0}'
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def since_last_visit(request):
+    """
+    GET /api/dashboard/since-last-visit/
+    {"count": int, "since": iso|null}: releases, financings and insider
+    filings recorded for the user's watched companies after the user last
+    opened the dashboard briefing. 0 when they never have. Read-only: it
+    never moves last_briefing_seen (only daily_briefing does). Cached per
+    user for five minutes.
+    """
+    user = request.user
+    since = user.last_briefing_seen
+    if since is None:
+        return Response({'count': 0, 'since': None})
+
+    key = _since_cache_key(user)
+    cached = cache.get(key)
+    if cached is not None:
+        return Response(cached)
+
+    # The briefing's own watchlist, found without creating one: this is a
+    # read on every page load and must not write.
+    watchlist = (
+        Watchlist.objects.filter(user=user, is_default=True).first()
+        or Watchlist.objects.filter(user=user).first()
+    )
+    ids = list(
+        watchlist.companies.filter(is_deleted=False).values_list('id', flat=True)
+    ) if watchlist else []
+    count = 0
+    if ids:
+        since_day = timezone.localtime(since).date()
+        count += NewsRelease.objects.filter(
+            company_id__in=ids,
+            release_date__gte=since_day - timedelta(days=SINCE_NEWS_RELEASE_DAYS),
+            created_at__gt=since,
+        ).count()
+        count += Financing.objects.filter(
+            company_id__in=ids, is_deleted=False, created_at__gt=since,
+        ).count()
+        count += InsiderFiling.objects.filter(
+            company_id__in=ids,
+            transaction_date__gte=since_day - timedelta(days=SINCE_INSIDER_TRANSACTION_DAYS),
+            first_seen_at__gt=since,
+        ).count()
+
+    data = {'count': count, 'since': since.isoformat()}
+    cache.set(key, data, SINCE_LAST_VISIT_CACHE_SECONDS)
+    return Response(data)
 
 
 # --------------------------------------------------------------------------
@@ -807,6 +1016,35 @@ def weekly_report_email_unsubscribe(request):
     """
     return _unsubscribe_response(
         request, _WEEKLY_REPORT_UNSUBSCRIBE_SALT, 'email_weekly_industry_report_enabled',
-        "You've been unsubscribed from the GoldVenture Weekly industry "
-        "report email. You can turn it back on any time from your dashboard.",
+        "You've been unsubscribed from the Weekly Snapshot email. You can "
+        "turn it back on any time from your dashboard.",
+    )
+
+
+# --------------------------------------------------------------------------
+# Daily watchlist alerts digest — one-click unsubscribe
+#
+# Opt-in (User.email_alerts_enabled, default off); switched on and tuned
+# at /account/notifications (views/account_notifications.py). Sent by
+# core/tasks_alerts.py.
+# --------------------------------------------------------------------------
+
+_ALERTS_UNSUBSCRIBE_SALT = 'alerts-email-unsubscribe'
+
+
+def alerts_email_token(user):
+    """Signed token identifying a user for one-click alerts unsubscribe."""
+    return signing.dumps({'uid': user.id}, salt=_ALERTS_UNSUBSCRIBE_SALT)
+
+
+@require_GET
+def alerts_email_unsubscribe(request):
+    """
+    GET /api/alerts-email/unsubscribe/?token=...
+    One-click unsubscribe from the daily alerts digest — no login required.
+    """
+    return _unsubscribe_response(
+        request, _ALERTS_UNSUBSCRIBE_SALT, 'email_alerts_enabled',
+        "You've been unsubscribed from the daily watchlist alerts email. "
+        "You can turn it back on any time in your notification settings.",
     )

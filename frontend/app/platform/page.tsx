@@ -13,11 +13,11 @@ const BASE = "https://juniorminingintelligence.com";
 export const metadata: Metadata = {
   title: "Platform Map: The Junior Mining Database Behind Every Feature",
   description:
-    "Everything Junior Mining Intelligence does, in one view: a private database of the junior mining sector refreshed every morning, Ask Socrates, a research assistant that cites its sources, financing tracking, investor tools, briefings, events, forums and a property marketplace.",
+    "Everything Junior Mining Intelligence does, in one view: a private database of the junior mining sector refreshed every morning, Ask Socrates, a research assistant that cites its sources, open and closed financings, investor tools, market indexes, briefings, events and a property marketplace.",
   openGraph: {
     title: "Platform Map - Junior Mining Intelligence",
     description:
-      "One library, everything you need: how the database powers Ask Socrates, the financing tracker, investor tools and the rest of the platform.",
+      "One library, everything you need: how the database powers Ask Socrates, Open and Closed Financings, the investor tools and the rest of the platform.",
     url: `${BASE}/platform`,
     type: "website",
     images: [
@@ -175,7 +175,7 @@ export default async function PlatformPage() {
             {[
               { href: "/companies", label: "Browse the companies" },
               { href: "/news", label: "This week's press releases" },
-              { href: "/open-financings", label: "See open financings" },
+              { href: "/open-financings", label: "See Open Financings" },
               { href: "/insiders", label: "Who is buying their own stock" },
               { href: "/investor-tools", label: "Try the investor tools" },
               { href: "/guides", label: "New to mining? Start here" },

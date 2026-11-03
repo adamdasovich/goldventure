@@ -6,14 +6,19 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ||
   "http://localhost:8000/api";
 
-// Tight matcher: the company page and its news archive only, not the other
-// sub-routes (/companies/123/financing keeps working via the numeric id the
-// page handler strips itself).
+// Tight matcher: the company page, its news archive and its project pages,
+// not the other sub-routes (/companies/123/financing keeps working via the
+// numeric id the page handler strips itself).
 export const config = {
-  matcher: ["/companies/:id", "/companies/:id/news"],
+  matcher: [
+    "/companies/:id",
+    "/companies/:id/news",
+    "/companies/:id/projects/:projectId",
+  ],
 };
 
 const COMPANY_PATH = /^\/companies\/([^/]+)(\/news)?\/?$/;
+const PROJECT_PATH = /^\/companies\/([^/]+)\/projects\/([^/]+)\/?$/;
 const NUMERIC_ONLY = /^\d+$/;
 const ID_WITH_SLUG = /^(\d+)-(.+)$/;
 // The page handler (lib/companyUrl.ts parseCompanyIdParam) reads the leading
@@ -92,6 +97,87 @@ async function lookupCanonicalSlug(id: string): Promise<Lookup> {
   }
 }
 
+/**
+ * project id -> owning company id, cached like the slugs above. The project
+ * route renders on demand too (generateStaticParams is empty), so it has the
+ * same soft-404 problem over an even larger space: every company segment
+ * times every project id. A project the API does not have, or one filed
+ * under another company, gets a real 404 here.
+ */
+const projectCache = new Map<string, { companyId: string; at: number }>();
+const projectMissing = new Map<string, number>();
+
+type ProjectLookup =
+  | { status: "found"; companyId: string }
+  | { status: "missing" }
+  | { status: "unavailable" };
+
+async function lookupProjectCompany(projectId: string): Promise<ProjectLookup> {
+  const hit = projectCache.get(projectId);
+  if (hit && Date.now() - hit.at < SLUG_TTL_MS) {
+    return { status: "found", companyId: hit.companyId };
+  }
+  const missedAt = projectMissing.get(projectId);
+  if (missedAt && Date.now() - missedAt < MISSING_TTL_MS) {
+    return { status: "missing" };
+  }
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/projects/${projectId}/`, {
+      next: { revalidate: 3600 },
+    });
+    if (res.status === 404) {
+      // Bounded the same way as missingCache.
+      if (projectMissing.size >= MISSING_CACHE_MAX) projectMissing.clear();
+      projectMissing.set(projectId, Date.now());
+      return { status: "missing" };
+    }
+    if (!res.ok) return { status: "unavailable" };
+    const project = await res.json();
+    // ProjectDetailSerializer nests the company; a bare id is accepted too.
+    const owner = project?.company?.id ?? project?.company;
+    if (owner === undefined || owner === null) return { status: "unavailable" };
+    const companyId = String(owner);
+    projectCache.set(projectId, { companyId, at: Date.now() });
+    projectMissing.delete(projectId);
+    return { status: "found", companyId };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+async function projectProxy(
+  request: NextRequest,
+  segment: string,
+  projectSegment: string,
+) {
+  const lead = LEADING_DIGITS.exec(segment);
+  // Not a number at all: the page handler 404s it, as for the profile.
+  if (!lead) return NextResponse.next();
+  const id = lead[1];
+  // The project segment is the bare id; anything else names no project.
+  if (!NUMERIC_ONLY.test(projectSegment)) return notFound(request);
+
+  const [company, project] = await Promise.all([
+    lookupCanonicalSlug(id),
+    lookupProjectCompany(projectSegment),
+  ]);
+  if (company.status === "missing" || project.status === "missing")
+    return notFound(request);
+  if (project.status === "found" && project.companyId !== id)
+    return notFound(request);
+  // A failed lookup passes through and lets the route decide.
+  if (company.status !== "found" || !company.slug) return NextResponse.next();
+  if (segment !== `${id}-${company.slug}`)
+    return canonicalRedirect(
+      request,
+      id,
+      company.slug,
+      `/projects/${projectSegment}`,
+    );
+  return NextResponse.next();
+}
+
 function canonicalRedirect(
   request: NextRequest,
   id: string,
@@ -141,6 +227,10 @@ function notFound(request: NextRequest) {
 // build warned on every run); the function name follows. Same matcher, same
 // behaviour.
 export async function proxy(request: NextRequest) {
+  const projectMatch = PROJECT_PATH.exec(request.nextUrl.pathname);
+  if (projectMatch)
+    return projectProxy(request, projectMatch[1], projectMatch[2]);
+
   const match = COMPANY_PATH.exec(request.nextUrl.pathname);
   if (!match) return NextResponse.next();
   const [, segment, suffix = ""] = match;

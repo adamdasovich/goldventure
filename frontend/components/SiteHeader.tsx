@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import LogoMono from "@/components/LogoMono";
@@ -10,6 +10,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import AskAssistantButton from "@/components/AskAssistantButton";
 import { useAssistant } from "@/contexts/AssistantContext";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { apiFetch } from "@/lib/api";
+import { trackToolsMenuClick } from "@/lib/analytics";
+import {
+  AVAILABLE_COUNT,
+  QUESTION_MAP,
+  toolBySlug,
+} from "@/app/investor-tools/tools";
 
 export interface NavLink {
   href: string;
@@ -18,8 +25,19 @@ export interface NavLink {
   onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
+/** The Tools menu's headings, in the order they render. */
+export const TOOLS_GROUPS = [
+  "Markets",
+  "Financings",
+  "Research",
+  "Learn",
+] as const;
+
+export type ToolsGroup = (typeof TOOLS_GROUPS)[number];
+
 export interface ToolsLink extends NavLink {
   desc: string;
+  group: ToolsGroup;
 }
 
 /* Top-level nav is kept to four items. Secondary destinations live in the
@@ -37,59 +55,120 @@ export const PRIMARY_NAV: NavLink[] = [
   { href: "/#news-section", label: "Media" },
 ];
 
+/* One flat list, because the homepage footer maps PRIMARY_NAV and this
+   together; `group` decides only where an item sits in the menu. Eleven
+   items in one column read as a pile, and the four financing pages were
+   scattered through it under three unrelated names. They now sit together
+   in the order a round lives (raising, subscribing, closed, the week's
+   report), each named for what it lists. */
 export const TOOLS_MENU: ToolsLink[] = [
   {
-    href: "/platform",
-    label: "Platform Map",
-    desc: "Everything on the platform, in one view",
+    href: "/metals",
+    label: "Metals Prices",
+    desc: "Gold, silver, copper & more",
+    group: "Markets",
   },
-  {
-    href: "/investor-tools",
-    label: "Investor Tools",
-    desc: "10 screeners & analyzers",
-  },
-  { href: "/metals", label: "Metals Prices", desc: "Live gold, silver & more" },
   {
     href: "/indexes",
     label: "JMI Indexes",
     desc: "Junior mining benchmarks by metal",
+    group: "Markets",
   },
   {
     href: "/insiders",
     label: "Insider Activity",
     desc: "Who is buying their own stock",
+    group: "Markets",
   },
   {
     href: "/open-financings",
     label: "Open Financings",
-    desc: "Capital raises you can still join",
-  },
-  {
-    href: "/closed-financings",
-    label: "Financing Tracker",
-    desc: "Private placements & deals",
+    desc: "Rounds still raising money",
+    group: "Financings",
   },
   {
     href: "/financial-hub",
-    label: "Financial Hub",
-    desc: "Invest in private deals",
+    label: "Placement Portal",
+    desc: "Accredited investors: qualify and subscribe",
+    group: "Financings",
+  },
+  {
+    href: "/closed-financings",
+    label: "Closed Financings",
+    desc: "Every closed round, with its terms",
+    group: "Financings",
+  },
+  {
+    href: "/reports/financings",
+    label: "Weekly Financing Roundup",
+    desc: "The week's raises in one report",
+    group: "Financings",
+  },
+  {
+    href: "/investor-tools",
+    label: "Investor Tools",
+    // Derived from the registry: the typed "10" sat here while it held 21.
+    desc: `${AVAILABLE_COUNT} screeners & analyzers`,
+    group: "Research",
+  },
+  {
+    href: "/platform",
+    label: "Platform Map",
+    desc: "Everything on the platform, in one view",
+    group: "Research",
   },
   {
     href: "/reports/weekly",
     label: "Weekly Snapshot",
     desc: "The industry's week in one report",
+    group: "Research",
   },
   {
     href: "/guides",
     label: "Guides",
     desc: "How junior mining investing works",
+    group: "Learn",
   },
   {
     href: "/glossary",
     label: "Glossary",
     desc: "Mining and financing terms explained",
+    group: "Learn",
   },
 ];
+
+/** Where the investor tools page lists every question with its tool. */
+const ALL_QUESTIONS_HREF = "/investor-tools#questions";
+
+/* The desktop menu's second column: the first four of the investor tools'
+   search-intent questions, each linked to the tool that answers it, for a
+   reader who knows what they want to know but not which screener does it.
+   Taken from QUESTION_MAP rather than typed here, so its order and wording
+   stay the tools page's. */
+const MENU_QUESTIONS = QUESTION_MAP.slice(0, 4).map((q) => ({
+  question: q.question,
+  href: toolBySlug(q.slugs[0])?.href ?? ALL_QUESTIONS_HREF,
+}));
+
+/* The Dashboard link's count of watchlist items since the user last opened
+   the dashboard. Every page renders its own header, so a fetch per mount
+   would fire on every click; this keeps it to one per page load. Failure
+   (signed out, endpoint missing, network) reads as zero: the pill is a
+   hint, and a header that throws is worse than one without it. */
+let sinceLastVisit: Promise<number> | null = null;
+
+function loadSinceLastVisit(): Promise<number> {
+  sinceLastVisit ??= apiFetch<{ count: number; since: string | null }>(
+    "/dashboard/since-last-visit/",
+  )
+    .then((d) => (typeof d?.count === "number" && d.count > 0 ? d.count : 0))
+    .catch(() => 0);
+  return sinceLastVisit;
+}
+
+function newItemsLabel(n: number): string {
+  return `${n} new item${n === 1 ? "" : "s"} for your watchlist since your last visit`;
+}
 
 export interface SiteHeaderProps {
   links?: NavLink[];
@@ -179,11 +258,39 @@ export default function SiteHeader({
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  /* The dashboard is where those items are listed, so on it the pill goes,
+     and stays gone for the rest of the page load. */
+  const signedIn = !!user;
+  const onDashboard = pathname === "/dashboard";
+  const [newCount, setNewCount] = useState(0);
+  useEffect(() => {
+    if (!signedIn) return;
+    if (onDashboard) {
+      sinceLastVisit = Promise.resolve(0);
+      return;
+    }
+    let live = true;
+    loadSinceLastVisit().then((n) => {
+      if (live) setNewCount(n);
+    });
+    return () => {
+      live = false;
+    };
+  }, [signedIn, onDashboard]);
+  const badgeCount = signedIn && !onDashboard ? newCount : 0;
+  const badgeText = badgeCount > 99 ? "99+" : String(badgeCount);
+
   const closeMenu = () => setMenuOpen(false);
 
   // A page inside the Tools menu lights the Tools button, the way a
   // top-level page lights its own.
   const toolsActive = toolsMenu.some((item) => item.href === active);
+  const toolsGroups = TOOLS_GROUPS.filter((g) =>
+    toolsMenu.some((item) => item.group === g),
+  );
+  const onToolsClick = (href: string, group: string) => {
+    trackToolsMenuClick(href, { group });
+  };
 
   return (
     <>
@@ -245,21 +352,68 @@ export default function SiteHeader({
                       />
                     </svg>
                   </Button>
+                  {/* Anchored at the button's right edge: the panel is wider
+                      than the space to Tools' right at 1024px, and opening
+                      leftward keeps it on screen whoever is signed in. */}
                   {toolsOpen && (
-                    <div className="absolute left-0 mt-2 w-64 bg-slate-800/95 border border-slate-700/50 rounded-xl shadow-2xl backdrop-blur-sm overflow-hidden">
-                      {toolsMenu.map((item) => (
+                    <div className="absolute right-0 mt-2 flex w-[40rem] bg-slate-800/95 border border-slate-700/50 rounded-xl shadow-2xl backdrop-blur-sm overflow-hidden">
+                      <div className="grid flex-1 grid-cols-2 content-start gap-x-1 p-2">
+                        {toolsGroups.map((group) => (
+                          <div key={group} className="pb-1">
+                            <p className="px-3 pt-2 pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-slate-500">
+                              {group}
+                            </p>
+                            {toolsMenu
+                              .filter((item) => item.group === group)
+                              .map((item) => (
+                                <Link
+                                  key={item.href}
+                                  href={item.href}
+                                  onClick={() => {
+                                    onToolsClick(item.href, group);
+                                    setToolsOpen(false);
+                                  }}
+                                  className="block rounded-lg px-3 py-2 hover:bg-gold-500/10 transition-colors"
+                                >
+                                  <p className="text-sm font-medium text-slate-200">
+                                    {item.label}
+                                  </p>
+                                  <p className="text-xs text-slate-400">
+                                    {item.desc}
+                                  </p>
+                                </Link>
+                              ))}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex w-44 shrink-0 flex-col border-l border-slate-700/50 bg-slate-900/40 p-2">
+                        <p className="px-3 pt-2 pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-slate-500">
+                          Start from a question
+                        </p>
+                        {MENU_QUESTIONS.map((q) => (
+                          <Link
+                            key={q.question}
+                            href={q.href}
+                            onClick={() => {
+                              onToolsClick(q.href, "question");
+                              setToolsOpen(false);
+                            }}
+                            className="block rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-gold-500/10 hover:text-gold-300 transition-colors"
+                          >
+                            {q.question}
+                          </Link>
+                        ))}
                         <Link
-                          key={item.href}
-                          href={item.href}
-                          onClick={() => setToolsOpen(false)}
-                          className="block px-4 py-3 hover:bg-gold-500/10 transition-colors"
+                          href={ALL_QUESTIONS_HREF}
+                          onClick={() => {
+                            onToolsClick(ALL_QUESTIONS_HREF, "question");
+                            setToolsOpen(false);
+                          }}
+                          className="mt-auto block rounded-lg px-3 py-2 text-sm font-medium text-gold-400 hover:bg-gold-500/10 hover:text-gold-300 transition-colors"
                         >
-                          <p className="text-sm font-medium text-slate-200">
-                            {item.label}
-                          </p>
-                          <p className="text-xs text-slate-400">{item.desc}</p>
+                          All questions &rarr;
                         </Link>
-                      ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -271,12 +425,28 @@ export default function SiteHeader({
                 </Link>
               )}
 
+              {/* The count sits over the link's corner rather than beside
+                  the word: the row has ~20px to spare at 1024px. */}
               {user && (
                 <Link
                   href="/dashboard"
-                  className={buttonClasses("ghost", "sm")}
+                  className={buttonClasses("ghost", "sm", "relative")}
+                  aria-label={
+                    badgeCount > 0
+                      ? `Dashboard, ${newItemsLabel(badgeCount)}`
+                      : undefined
+                  }
+                  title={badgeCount > 0 ? newItemsLabel(badgeCount) : undefined}
                 >
                   Dashboard
+                  {badgeCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-2 -right-1 z-10 h-[18px] min-w-[18px] rounded-full bg-gold-500 px-1 text-center text-[10px] font-bold leading-[18px] text-slate-900"
+                    >
+                      {badgeText}
+                    </span>
+                  )}
                 </Link>
               )}
 
@@ -395,19 +565,41 @@ export default function SiteHeader({
 
               {toolsMenu.length > 0 && (
                 <>
-                  <p className="px-4 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Tools
-                  </p>
-                  {toolsMenu.map((item) => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={closeMenu}
-                      className="block px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
-                    >
-                      {item.label}
-                    </Link>
+                  {toolsGroups.map((group) => (
+                    <Fragment key={group}>
+                      <p className="px-4 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        {group}
+                      </p>
+                      {toolsMenu
+                        .filter((item) => item.group === group)
+                        .map((item) => (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            onClick={() => {
+                              onToolsClick(item.href, group);
+                              closeMenu();
+                            }}
+                            className="block px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
+                          >
+                            {item.label}
+                          </Link>
+                        ))}
+                    </Fragment>
                   ))}
+                  <p className="px-4 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Start from a question
+                  </p>
+                  <Link
+                    href={ALL_QUESTIONS_HREF}
+                    onClick={() => {
+                      onToolsClick(ALL_QUESTIONS_HREF, "question");
+                      closeMenu();
+                    }}
+                    className="block px-4 py-3 rounded-lg text-gold-400 hover:text-gold-300 hover:bg-slate-800/50 transition-colors"
+                  >
+                    All questions &rarr;
+                  </Link>
                 </>
               )}
 
@@ -425,9 +617,22 @@ export default function SiteHeader({
                 <Link
                   href="/dashboard"
                   onClick={closeMenu}
-                  className="block px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
+                  aria-label={
+                    badgeCount > 0
+                      ? `Dashboard, ${newItemsLabel(badgeCount)}`
+                      : undefined
+                  }
+                  className="flex items-center gap-2 px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
                 >
                   Dashboard
+                  {badgeCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="h-[18px] min-w-[18px] rounded-full bg-gold-500 px-1 text-center text-[10px] font-bold leading-[18px] text-slate-900"
+                    >
+                      {badgeText}
+                    </span>
+                  )}
                 </Link>
               )}
 

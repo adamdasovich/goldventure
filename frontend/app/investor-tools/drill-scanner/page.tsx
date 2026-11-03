@@ -3,6 +3,11 @@ import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import DrillScannerClient from "./DrillScannerClient";
 import { toolBySlug } from "../tools";
+import {
+  RelatedToolLink,
+  ToolAskSocrates,
+  ToolViewTracker,
+} from "../ToolPageClient";
 import { jsonLd } from "@/lib/jsonLd";
 
 const BASE = "https://juniorminingintelligence.com";
@@ -26,6 +31,8 @@ export const revalidate = 3600;
  */
 
 const RELATED = ["catalyst-calendar", "signal-to-noise", "resource-growth"];
+
+const socratesPrompt = toolBySlug("drill-scanner")?.socratesPrompt;
 
 const FAQS = [
   {
@@ -87,6 +94,7 @@ export default function DrillScannerPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
+      <ToolViewTracker tool="drill-scanner" />
 
       {/* Nav */}
       <SiteHeader />
@@ -105,6 +113,9 @@ export default function DrillScannerPage() {
             assays in one place, filter by commodity and period, and see which
             companies are drilling hardest right now.
           </p>
+          {socratesPrompt && (
+            <ToolAskSocrates tool="drill-scanner" prompt={socratesPrompt} />
+          )}
         </div>
       </section>
 
@@ -304,8 +315,10 @@ export default function DrillScannerPage() {
               const tool = toolBySlug(slug);
               if (!tool) return null;
               return (
-                <Link
+                <RelatedToolLink
                   key={slug}
+                  tool={slug}
+                  from="drill-scanner"
                   href={tool.href}
                   className="glass-card rounded-xl p-5 border border-slate-700 hover:border-gold-400/30 transition-colors"
                 >
@@ -315,7 +328,7 @@ export default function DrillScannerPage() {
                   <p className="text-sm text-slate-400 leading-relaxed">
                     {tool.description}
                   </p>
-                </Link>
+                </RelatedToolLink>
               );
             })}
           </div>

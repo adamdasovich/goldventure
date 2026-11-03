@@ -11,7 +11,9 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import { companyHref } from "@/lib/companyUrl";
+import { displayInsiderName } from "@/lib/insiderIndexing";
 import { exchangeLabel } from "@/lib/companySeo";
 import {
   fetchInsiderJson,
@@ -61,7 +63,7 @@ export default function InsiderPersonClient({
         </Link>
       </nav>
       <h1 className="text-4xl font-bold text-gold-400 mb-1">{data.name}</h1>
-      <p className="text-slate-400 mb-6">
+      <p className="text-slate-400 mb-3">
         SEDI insider {data.insider_number}
         {data.other_names.length > 0 && (
           <> · also filed as {data.other_names.join(", ")}</>
@@ -74,6 +76,14 @@ export default function InsiderPersonClient({
           </>
         )}
       </p>
+      <div className="mb-6">
+        <AskSocratesLink
+          question={`What else has ${displayInsiderName(data.name)} bought or sold, and in which companies?`}
+          via="insider_person"
+        >
+          Ask Socrates about this insider&apos;s trades
+        </AskSocratesLink>
+      </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
         <Tile

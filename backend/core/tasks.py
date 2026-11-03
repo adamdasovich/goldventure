@@ -3193,12 +3193,17 @@ def _log_weekly_mail(user, kind: str, week_ending) -> None:
              on_failure=log_task_failure)
 def send_weekly_briefings_task(self):
     """
-    Email the weekly watchlist briefing to every opted-in user (runs Mondays).
-    Skips users whose watchlist is empty, and users already mailed today.
+    Email the weekly watchlist briefing to every opted-in user (runs Saturdays).
+    It carries the reader's "Ask this every Saturday" Socrates answers too
+    (tasks_socrates.recurring_answers, asked at 6 AM), so a reader with an
+    empty watchlist still gets the email when there are answers: that
+    section alone. Skips readers with neither, and readers already mailed
+    for this week.
     """
     from core.models import User
     from core.views.dashboard import build_briefing, briefing_email_token
     from core.email_service import EmailService
+    from core.tasks_socrates import recurring_answers
 
     users = User.objects.filter(
         email_briefing_enabled=True, is_active=True,
@@ -3217,7 +3222,13 @@ def send_weekly_briefings_task(self):
                 continue
             try:
                 briefing = build_briefing(user)
-                if not briefing.get('has_watchlist'):
+                try:
+                    recurring = recurring_answers(user)
+                except Exception as e:
+                    # The watchlist part still goes out without them.
+                    logger.error(f"Recurring answers failed for user {user.id}: {e}")
+                    recurring = []
+                if not briefing.get('has_watchlist') and not recurring:
                     skipped += 1
                     continue
                 token = briefing_email_token(user)
@@ -3225,7 +3236,8 @@ def send_weekly_briefings_task(self):
                     'https://juniorminingintelligence.com'
                     f'/api/briefing-email/unsubscribe/?token={token}'
                 )
-                if EmailService.send_weekly_briefing(user, briefing, unsubscribe_url):
+                if EmailService.send_weekly_briefing(user, briefing, unsubscribe_url,
+                                                     recurring=recurring):
                     _log_weekly_mail(user, 'briefing', week)
                     sent += 1
                 else:
@@ -4901,3 +4913,5 @@ from . import tasks_socrates  # noqa: E402,F401
 from . import tasks_share_counts  # noqa: E402,F401
 # Per-company backfill after onboarding (core/tasks_onboarding.py).
 from . import tasks_onboarding  # noqa: E402,F401
+# Daily watchlist alerts digest (core/tasks_alerts.py).
+from . import tasks_alerts  # noqa: E402,F401

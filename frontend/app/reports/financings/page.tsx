@@ -12,12 +12,12 @@ const API_BASE_URL =
 export const revalidate = 3600;
 
 export const metadata: Metadata = {
-  title: "Junior Mining Financing Roundup — Weekly Private Placements & Raises",
+  title: "Weekly Financing Roundup — Junior Mining Private Placements & Raises",
   description:
-    "Weekly roundup of junior mining financings: private placements, bought deals, and flow-through raises across gold, silver, copper, lithium and critical minerals. Amounts raised, deal counts, and the companies behind each raise.",
+    "The Weekly Financing Roundup: junior mining private placements, bought deals, and flow-through raises across gold, silver, copper, lithium and critical minerals. Amounts raised, deal counts, and the companies behind each raise.",
   alternates: { canonical: CANONICAL },
   openGraph: {
-    title: "Weekly Junior Mining Financing Roundup",
+    title: "Weekly Financing Roundup — Junior Mining Raises",
     description:
       "Every week's junior mining raises — private placements, bought deals, flow-through — with amounts, deal counts, and the companies behind them.",
     type: "website",
@@ -27,7 +27,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Weekly Junior Mining Financing Roundup",
+    title: "Weekly Financing Roundup — Junior Mining Raises",
     description:
       "Junior mining raises each week — private placements, bought deals, flow-through — with amounts and companies.",
     images: ["/og-image.png"],
@@ -80,7 +80,7 @@ function formatCAD(amount: number): string {
 const collectionJsonLd = {
   "@context": "https://schema.org",
   "@type": "CollectionPage",
-  name: "Weekly Junior Mining Financing Roundup",
+  name: "Weekly Financing Roundup",
   url: CANONICAL,
   description:
     "Archive of weekly junior mining financing roundups covering private placements, bought deals, and flow-through raises.",
@@ -99,17 +99,17 @@ export default async function FinancingRoundupArchivePage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd(collectionJsonLd) }}
       />
-      <SiteHeader active="/open-financings" />
+      <SiteHeader active="/reports/financings" />
       {/* The site body is slate-900; these pages are light documents, so
           they carry their own surface. */}
       <div className="min-h-screen bg-slate-50">
         <main className="mx-auto max-w-4xl px-4 py-10 sm:py-14">
           <header className="mb-10 border-b border-amber-700/40 pb-6">
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-700">
-              Financing Roundup
+              Junior mining financings
             </p>
             <h1 className="text-3xl font-bold text-slate-900 sm:text-4xl">
-              Weekly Junior Mining Financing Roundup
+              Weekly Financing Roundup
             </h1>
             <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-600">
               Junior miners fund exploration through the market — private
@@ -161,21 +161,21 @@ export default async function FinancingRoundupArchivePage() {
 
           <footer className="mt-12 border-t border-slate-200 pt-6 text-sm text-slate-500">
             Roundups cover the trailing 7 days through each Friday close. See
-            also the{" "}
+            also{" "}
             <Link
               href="/open-financings"
               className="text-amber-800 hover:underline"
             >
-              live open financings
+              Open Financings
             </Link>{" "}
-            and the full{" "}
+            for rounds still raising money, and the{" "}
             <Link
               href="/reports/weekly"
               className="text-amber-800 hover:underline"
             >
-              weekly industry report
-            </Link>
-            .
+              Weekly Snapshot
+            </Link>{" "}
+            for the industry&apos;s whole week.
           </footer>
         </main>
       </div>

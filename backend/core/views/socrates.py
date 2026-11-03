@@ -29,6 +29,10 @@ TITLE_MAX = 120
 AGORA_QUESTION_MAX = 200
 AGORA_LIMIT = 24
 PUBLIC_LIST_LIMIT = 200
+# "Ask this every Saturday" (core/tasks_socrates.py). Each one is a question
+# against the owner's daily cap, and the free tier is three a day.
+MAX_RECURRING_PER_USER = 3
+RECURRING_LIMIT_MESSAGE = "You can have three Saturday questions. Turn one off first."
 
 
 # --------------------------------------------------------------------------
@@ -87,6 +91,7 @@ def dialogue_brief(d) -> dict:
         'publish_consent': d.publish_consent,
         'is_public': d.is_public,
         'public_slug': d.public_slug or None,
+        'recurring_weekly': d.recurring_weekly,
     }
 
 
@@ -161,10 +166,27 @@ def _dialogue_row(d, turn_count=None):
         'publish_consent': d.publish_consent,
         'is_public': d.is_public,
         'public_slug': d.public_slug or None,
+        'recurring_weekly': d.recurring_weekly,
+        'recurring_last_run_at': d.recurring_last_run_at.isoformat() if d.recurring_last_run_at else None,
         'turn_count': turn_count if turn_count is not None else d.turns.count(),
         'created_at': d.created_at.isoformat(),
         'updated_at': d.updated_at.isoformat(),
     }
+
+
+def _recurring_refusal(user, d):
+    """Why ``d`` cannot be switched to "Ask this every Saturday", or None.
+    Call inside a transaction: the owner's row is locked so two PATCHes
+    cannot both take the last place."""
+    from django.contrib.auth import get_user_model
+    get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+    if not d.turns.filter(role='user').exists():
+        return "Ask a question in this dialogue first."
+    others = (SocratesDialogue.objects.filter(user=user, recurring_weekly=True)
+              .exclude(pk=d.pk).count())
+    if others >= MAX_RECURRING_PER_USER:
+        return RECURRING_LIMIT_MESSAGE
+    return None
 
 
 def _turn_row(t):
@@ -216,8 +238,12 @@ def socrates_dialogues(request):
 def socrates_dialogue_detail(request, dialogue_id):
     """
     GET    one dialogue with its turns
-    PATCH  {title?, listed_in_agora?, publish_consent?}
+    PATCH  {title?, listed_in_agora?, publish_consent?, recurring_weekly?}
     DELETE remove it (and its turns)
+
+    ``recurring_weekly`` ("Ask this every Saturday"): at most
+    MAX_RECURRING_PER_USER per owner; switching on one more is a 400 with
+    RECURRING_LIMIT_MESSAGE, and a dialogue with no question yet is a 400.
     """
     d = (SocratesDialogue.objects.select_related('company')
          .filter(pk=dialogue_id, user=request.user).first())
@@ -243,8 +269,21 @@ def socrates_dialogue_detail(request, dialogue_id):
         if 'publish_consent' in request.data:
             d.publish_consent = _as_bool(request.data.get('publish_consent'))
             fields.append('publish_consent')
+        # One transaction, so the count of the owner's recurring dialogues
+        # and the save cannot interleave with a second PATCH switching on
+        # another one (_recurring_refusal locks the owner's row).
+        with transaction.atomic():
+            if 'recurring_weekly' in request.data:
+                recurring = _as_bool(request.data.get('recurring_weekly'))
+                if recurring and not d.recurring_weekly:
+                    error = _recurring_refusal(request.user, d)
+                    if error:
+                        return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+                d.recurring_weekly = recurring
+                fields.append('recurring_weekly')
+            if fields:
+                d.save(update_fields=fields + ['updated_at'])
         if fields:
-            d.save(update_fields=fields + ['updated_at'])
             cache.delete('socrates:agora')
 
     turns = list(d.turns.all())
@@ -356,7 +395,8 @@ def _public_qs():
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def socrates_public_list(request):
-    """Published dialogues: slug, title, company, dates. Feeds the sitemap."""
+    """Published dialogues: slug, title, company, dates. Feeds the sitemap,
+    the answers library and, with ?company=<id>, the company dock."""
     rows = cache.get('socrates:public_list')
     if rows is None:
         rows = [{
@@ -367,6 +407,10 @@ def socrates_public_list(request):
             'updated_at': d.updated_at.isoformat(),
         } for d in _public_qs()[:PUBLIC_LIST_LIMIT]]
         cache.set('socrates:public_list', rows, 300)
+    company = request.query_params.get('company')
+    if company and company.isdigit():
+        cid = int(company)
+        rows = [r for r in rows if (r.get('company') or {}).get('id') == cid]
     return Response({'results': rows})
 
 

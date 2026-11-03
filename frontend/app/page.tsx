@@ -87,6 +87,27 @@ async function fetchHeroData(): Promise<HeroData | undefined> {
   }
 }
 
+/* The newest published Socrates answer, for the hero's "Read an answer"
+   link: what an answer looks like, readable without an account. */
+async function fetchLatestAnswer(): Promise<{
+  slug: string;
+  title: string;
+} | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/socrates/public/`, {
+      next: { revalidate: 600 },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      results?: { slug: string; title: string }[];
+    };
+    const first = data.results?.[0];
+    return first ? { slug: first.slug, title: first.title } : null;
+  } catch {
+    return null;
+  }
+}
+
 export default async function Home() {
   let initialArticles: NonNullable<
     ComponentProps<typeof HomeClient>["initialArticles"]
@@ -97,9 +118,10 @@ export default async function Home() {
   // The Core Shack: today's paid featured company, or nothing. Ten-minute
   // ISR matches the backend cache; the card itself is the platform's data.
   // Independent of each other: fetched together, one round-trip not two.
-  const [coreShack, hero] = await Promise.all([
+  const [coreShack, hero, latestAnswer] = await Promise.all([
     fetchCoreShack(),
     fetchHeroData(),
+    fetchLatestAnswer(),
   ]);
 
   try {
@@ -130,6 +152,7 @@ export default async function Home() {
         hero={hero}
         initialArticlesTotal={initialArticlesTotal}
         stats={stats}
+        latestAnswer={latestAnswer}
       />
     </>
   );

@@ -6,7 +6,7 @@ const API_BASE_URL =
   "http://localhost:8000/api";
 
 /**
- * Server shell for the Financial Hub education page.
+ * Server shell for the Placement Portal education page.
  *
  * The page was a client component that fetched its modules on mount, so a
  * crawler received a spinner and the words "Loading modules...". Four

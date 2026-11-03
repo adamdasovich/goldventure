@@ -43,6 +43,7 @@ class CompanySerializer(serializers.ModelSerializer):
     latest_news_date = serializers.SerializerMethodField()
     news_count = serializers.SerializerMethodField()
     insider_activity = serializers.SerializerMethodField()
+    insider_conviction = serializers.SerializerMethodField()
 
     # The JMI sub-index override (core/index_calc.py); set through the
     # superuser review endpoint, read-only here.
@@ -65,7 +66,7 @@ class CompanySerializer(serializers.ModelSerializer):
             'approval_status', 'company_size', 'industry', 'contact_email',
             'brief_description', 'is_user_submitted',
             'created_at', 'updated_at', 'project_count', 'latest_news_date', 'news_count',
-            'insider_activity',
+            'insider_activity', 'insider_conviction',
         ]
         read_only_fields = ['id', 'slug', 'former_names', 'created_at', 'updated_at', 'data_completeness_score',
                             # Provenance is written by the refresh and the admin, never by a client.
@@ -94,6 +95,22 @@ class CompanySerializer(serializers.ModelSerializer):
         """
         from core.insider_signals import activity_json
         return activity_json(getattr(obj, '_insider_activity', None))
+
+    def get_insider_conviction(self, obj):
+        """{'score': 0-100, 'label': 'Buying'} for the directory row, or None.
+
+        Read off the score attach_insider_activity already put on the page
+        (no extra query), labelled by insider_conviction.label_for so the
+        directory and the profile name a score the same way. Score and label
+        only: the profile treats those two as public and gates the
+        components, and the components never reach this payload.
+        """
+        activity = getattr(obj, '_insider_activity', None)
+        score = activity.get('conviction_score') if activity else None
+        if score is None:
+            return None
+        from core.insider_conviction import label_for
+        return {'score': score, 'label': label_for(score)}
 
     def get_latest_news_date(self, obj):
         """Date of the most recent press release, or None.

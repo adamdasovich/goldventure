@@ -1,6 +1,6 @@
 import Link from "next/link";
-import ChatInterface from "@/components/ChatInterface";
 import ToolPageLayout from "../ToolPageLayout";
+import AnalyzerChat from "./AnalyzerChat";
 
 export const revalidate = 3600;
 
@@ -14,10 +14,11 @@ const EXAMPLE_QUERIES = [
 ];
 
 /**
- * No "use client" needed here — ChatInterface carries its own client
- * boundary, so the whole page renders on the server. It previously declared
- * "use client" without using a single hook, which pushed 86 words of
- * indexable content behind a client render for no reason.
+ * No "use client" needed here — AnalyzerChat (the example buttons and the
+ * Socrates embed) carries its own client boundary, so the rest of the page
+ * renders on the server. It previously declared "use client" without using
+ * a single hook, which pushed 86 words of indexable content behind a client
+ * render for no reason.
  */
 export default function NI43101AnalyzerPage() {
   return (
@@ -26,33 +27,7 @@ export default function NI43101AnalyzerPage() {
       badge="AI-Powered"
       title="NI 43-101 Report Analyzer"
       intro="Ask a question about any technical report in the database and get an answer drawn from the report itself, with the source passages attached — rather than reading three hundred pages to find one number."
-      tool={
-        <>
-          <section className="px-4 sm:px-6 lg:px-8 pb-4">
-            <div className="max-w-4xl mx-auto">
-              <p className="text-xs text-slate-500 mb-2 text-center">
-                Try asking:
-              </p>
-              <div className="flex flex-wrap gap-2 justify-center">
-                {EXAMPLE_QUERIES.map((q) => (
-                  <span
-                    key={q}
-                    className="text-xs px-3 py-1.5 rounded-full bg-slate-800/50 border border-slate-700/50 text-slate-400"
-                  >
-                    {q}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          <section className="py-6 px-4 sm:px-6 lg:px-8">
-            <div className="max-w-4xl mx-auto">
-              <ChatInterface />
-            </div>
-          </section>
-        </>
-      }
+      tool={<AnalyzerChat examples={EXAMPLE_QUERIES} />}
       related={["due-diligence", "peer-comparison", "resource-growth"]}
       relatedNote={
         <>

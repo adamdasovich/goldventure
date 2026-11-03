@@ -190,8 +190,11 @@ export default async function InvestorToolsPage() {
       </section>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 flex flex-col gap-20">
-        {/* ============ Which tool answers which question ============ */}
-        <section id="which-tool" className="scroll-mt-20">
+        {/* ============ Which tool answers which question ============
+            First on the page, straight under the hero: most visitors arrive
+            with a question rather than a tool name. The header menu links
+            here as /investor-tools#questions. */}
+        <section id="questions" className="scroll-mt-20">
           <h2 className="text-3xl font-bold text-gold-400 mb-4">
             Which tool answers which question
           </h2>
@@ -201,7 +204,7 @@ export default async function InvestorToolsPage() {
             where each one gets answered.
           </p>
 
-          <div className="flex flex-col gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {QUESTION_MAP.map((row) => (
               <div
                 key={row.question}

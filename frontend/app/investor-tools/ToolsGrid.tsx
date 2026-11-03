@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import UpgradeModal from "@/components/UpgradeModal";
 import { useAuth } from "@/contexts/AuthContext";
+import { BETA_FREE_ACCESS } from "@/lib/beta";
 import {
   AVAILABLE_COUNT,
   FREE_TOOL_SLUGS,
@@ -23,7 +24,7 @@ import {
  * headings at all.
  */
 export default function ToolsGrid() {
-  const { subscription } = useAuth();
+  const { subscription, isAuthenticated, isLoading } = useAuth();
   const [showUpgrade, setShowUpgrade] = useState(false);
   const tier = subscription?.effective_tier || "explorer";
   // 'miner' still appears on legacy rows; the backend resolves it to
@@ -33,12 +34,19 @@ export default function ToolsGrid() {
   const isToolFree = (slug: string) => FREE_TOOL_SLUGS.includes(slug);
 
   /** True when this tool needs a plan the user doesn't have. Since Miner was
-   *  retired there is only one paid tier, so this is a boolean, not a ladder. */
-  const isToolLocked = (slug: string) => !isToolFree(slug) && !hasFullAccess;
+   *  retired there is only one paid tier, so this is a boolean, not a ladder.
+   *  Never true before the stored session has been read: until then every
+   *  visitor looks like a signed-out explorer, and a subscriber's cards
+   *  flashed their locks on every load. */
+  const isToolLocked = (slug: string) =>
+    !isLoading && !isToolFree(slug) && !hasFullAccess;
 
+  // Only a signed-in account short of the plan gets the upgrade dialog. A
+  // signed-out visitor follows the card to the tool page, which shows the
+  // first rows and the gate banner, as every other link to a tool does.
   const handleToolClick = (e: React.MouseEvent, tool: Tool) => {
     if (!tool.available) return;
-    if (isToolLocked(tool.slug)) {
+    if (isToolLocked(tool.slug) && isAuthenticated) {
       e.preventDefault();
       setShowUpgrade(true);
     }
@@ -46,6 +54,17 @@ export default function ToolsGrid() {
 
   const renderCard = (tool: Tool) => {
     const isLocked = tool.available && isToolLocked(tool.slug);
+    const isFree = isToolFree(tool.slug);
+    const lockLabel = isAuthenticated
+      ? "Requires an upgrade"
+      : BETA_FREE_ACCESS
+        ? "Full results with a free account"
+        : "Full results with Prospector";
+    const actionLabel = !isLocked
+      ? "Launch Tool →"
+      : isAuthenticated
+        ? "Upgrade to Access →"
+        : "Preview the tool →";
 
     return (
       <Link
@@ -63,7 +82,7 @@ export default function ToolsGrid() {
                 className="w-4 h-4 text-slate-500"
                 fill="currentColor"
                 viewBox="0 0 20 20"
-                aria-label="Requires an upgrade"
+                aria-label={lockLabel}
                 role="img"
               >
                 <path
@@ -92,12 +111,19 @@ export default function ToolsGrid() {
                 />
               </svg>
             </div>
-            <Badge
-              variant={tool.available ? "gold" : "slate"}
-              className="text-[10px]"
-            >
-              {tool.badge}
-            </Badge>
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {isFree && tool.available && (
+                <Badge variant="success" className="text-[10px]">
+                  Free
+                </Badge>
+              )}
+              <Badge
+                variant={tool.available ? "gold" : "slate"}
+                className="text-[10px]"
+              >
+                {tool.badge}
+              </Badge>
+            </div>
           </div>
 
           {/* h4: the group heading above this grid is the h3, and the page
@@ -112,7 +138,7 @@ export default function ToolsGrid() {
           {tool.available && (
             <div className="mt-4 pt-3 border-t border-slate-700/50">
               <span className="text-sm text-gold-400 font-medium group-hover:underline">
-                {isLocked ? "Upgrade to Access →" : "Launch Tool →"}
+                {actionLabel}
               </span>
             </div>
           )}

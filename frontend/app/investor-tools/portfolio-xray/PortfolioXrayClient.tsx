@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -152,6 +152,9 @@ function ExposureChart({
 
 /* ---------- page ---------- */
 
+/** The picker's ceiling, also applied to a ?company_ids= list. */
+const MAX_HOLDINGS = 25;
+
 export default function PortfolioXrayClient() {
   const { companies, loading: companiesLoading } = useCompanyList();
   const [selected, setSelected] = useState<PickableCompany[]>([]);
@@ -159,12 +162,12 @@ export default function PortfolioXrayClient() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleAnalyze() {
-    if (selected.length === 0) {
+  const analyze = useCallback(async (holdings: PickableCompany[]) => {
+    if (holdings.length === 0) {
       setError("Add at least one company to analyze.");
       return;
     }
-    const cleaned = selected.map((c) => c.id).join(",");
+    const cleaned = holdings.map((c) => c.id).join(",");
 
     setLoading(true);
     setError(null);
@@ -172,17 +175,52 @@ export default function PortfolioXrayClient() {
       const res = await toolsAPI.portfolioXray({ company_ids: cleaned });
       setData(res as XrayData);
     } catch (e) {
-      setError((e as { message?: string } | undefined)?.message || "Failed to analyze portfolio.");
+      setError(
+        (e as { message?: string } | undefined)?.message ||
+          "Failed to analyze portfolio.",
+      );
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
+
+  const handleAnalyze = () => analyze(selected);
+
+  // ?company_ids=1,2,3 (the dashboard links here with the watchlist): put
+  // those companies in the picker and analyze them, once the company list
+  // has loaded to name them. Read off window.location rather than
+  // useSearchParams for the reason DilutionTrackerClient gives.
+  const adoptedIds = useRef(false);
+  useEffect(() => {
+    if (adoptedIds.current || companies.length === 0) return;
+    adoptedIds.current = true;
+    const raw = new URLSearchParams(window.location.search).get("company_ids");
+    if (!raw) return;
+    const byId = new Map(companies.map((c) => [c.id, c]));
+    const ids = Array.from(
+      new Set(
+        raw
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => /^\d+$/.test(s))
+          .map(Number),
+      ),
+    );
+    // The picker holds at most 25; an unknown or inactive id is dropped.
+    const picks = ids
+      .map((id) => byId.get(id))
+      .filter((c): c is PickableCompany => Boolean(c))
+      .slice(0, MAX_HOLDINGS);
+    if (picks.length === 0) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_ids= once the list has loaded; the picker owns the same state
+    setSelected(picks);
+    analyze(picks);
+  }, [companies, analyze]);
 
   const dilutionCount = data?.dilution_risks?.length ?? 0;
 
   return (
     <>
-
       {/* Input */}
       <section className="px-4 sm:px-6 lg:px-8 py-6">
         <div className="max-w-7xl mx-auto">
@@ -198,7 +236,7 @@ export default function PortfolioXrayClient() {
                   selected={selected}
                   onChange={setSelected}
                   label="Portfolio"
-                  max={25}
+                  max={MAX_HOLDINGS}
                   disabled={companiesLoading}
                 />
               </div>

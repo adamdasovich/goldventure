@@ -10,6 +10,18 @@
 export type ToolGroupId =
   "screen" | "value" | "capital" | "quality" | "diligence";
 
+/**
+ * The question a tool page offers to Ask Socrates (ToolPageLayout). `company`
+ * is used when the page was opened with ?company_id= and carries a
+ * `{company}` placeholder for the name; `sector` is the wording otherwise.
+ * Both ask about what the tool measures, so the answer and the tool's table
+ * can be read side by side.
+ */
+export type ToolSocratesPrompt = {
+  company: string;
+  sector: string;
+};
+
 export type Tool = {
   title: string;
   slug: string;
@@ -19,6 +31,7 @@ export type Tool = {
   icon: string;
   available: boolean;
   group: ToolGroupId | null;
+  socratesPrompt: ToolSocratesPrompt;
 };
 
 /** Tools any signed-out visitor can open. */
@@ -41,6 +54,12 @@ export const TOOLS: Tool[] = [
     icon: "M3 3v18h18M18.5 9.5l-5 5-3-3-4 4",
     available: true,
     group: "value",
+    socratesPrompt: {
+      company:
+        "How has {company}'s share price done against its peers this year, and what moved it?",
+      sector:
+        "Which junior miners have outperformed this year, and what moved them?",
+    },
   },
   {
     title: "Metal Leverage Analyzer",
@@ -52,6 +71,12 @@ export const TOOLS: Tool[] = [
     icon: "M3 12h3l3-9 4 18 3-9h5",
     available: true,
     group: "value",
+    socratesPrompt: {
+      company:
+        "How closely does {company}'s share price follow the metal it explores for?",
+      sector:
+        "Which junior miners have moved most with the gold price this year?",
+    },
   },
   {
     title: "Resource Growth Tracker",
@@ -63,6 +88,12 @@ export const TOOLS: Tool[] = [
     icon: "M3 17l6-6 4 4 8-8M17 7h4v4",
     available: true,
     group: "value",
+    socratesPrompt: {
+      company:
+        "Has {company}'s mineral resource grown from one technical report to the next, or been restated?",
+      sector:
+        "Which juniors have added the most ounces in their recent technical reports?",
+    },
   },
   {
     title: "Liquidity & Days to Exit",
@@ -74,6 +105,12 @@ export const TOOLS: Tool[] = [
     icon: "M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z",
     available: true,
     group: "quality",
+    socratesPrompt: {
+      company:
+        "How much of {company} trades each day, and how long would a position take to sell?",
+      sector:
+        "Which junior miners trade too thinly to sell a position quickly?",
+    },
   },
   {
     title: "Signal-to-Noise Ratio",
@@ -85,6 +122,11 @@ export const TOOLS: Tool[] = [
     icon: "M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3",
     available: true,
     group: "quality",
+    socratesPrompt: {
+      company:
+        "How many of {company}'s recent releases report an actual result, like drill holes or a resource update?",
+      sector: "Which juniors put out the most news with actual results in it?",
+    },
   },
   {
     title: "Warrant Overhang Radar",
@@ -96,6 +138,12 @@ export const TOOLS: Tool[] = [
     icon: "M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33",
     available: true,
     group: "capital",
+    socratesPrompt: {
+      company:
+        "What warrants does {company} have outstanding, at what strike prices, and when do they expire?",
+      sector:
+        "Which juniors have the most warrants close to their current share price?",
+    },
   },
   {
     title: "Insider Placement Tracker",
@@ -107,6 +155,12 @@ export const TOOLS: Tool[] = [
     icon: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z",
     available: true,
     group: "capital",
+    socratesPrompt: {
+      company:
+        "Did {company}'s insiders buy into its recent financings, and how much did they put in?",
+      sector:
+        "Which recent placements did insiders put the most of their own money into?",
+    },
   },
   {
     title: "Dilution Tracker",
@@ -118,6 +172,10 @@ export const TOOLS: Tool[] = [
     icon: "M12 3l8 4-8 4-8-4 8-4zM4 11l8 4 8-4M4 15l8 4 8-4",
     available: true,
     group: "capital",
+    socratesPrompt: {
+      company: "Why has {company}'s share count grown, and on what terms?",
+      sector: "Which juniors have diluted the most this year, and why?",
+    },
   },
   {
     title: "Unusual Activity Detector",
@@ -129,6 +187,12 @@ export const TOOLS: Tool[] = [
     icon: "M3 12h4l3 8 4-16 3 8h4",
     available: true,
     group: "quality",
+    socratesPrompt: {
+      company:
+        "Has {company} traded on unusual volume lately, and is there news behind it?",
+      sector:
+        "Which junior miners are trading on unusual volume, and is there news behind it?",
+    },
   },
   {
     title: "Catalyst Impact Analyzer",
@@ -140,6 +204,10 @@ export const TOOLS: Tool[] = [
     icon: "M13 10V3L4 14h7v7l9-11h-7z",
     available: true,
     group: "quality",
+    socratesPrompt: {
+      company: "Which kinds of news have moved {company}'s share price most?",
+      sector: "Which kinds of news move junior mining share prices most?",
+    },
   },
   {
     title: "Project Due-Diligence Assistant",
@@ -151,6 +219,12 @@ export const TOOLS: Tool[] = [
     icon: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z",
     available: true,
     group: "diligence",
+    socratesPrompt: {
+      company:
+        "What risks does {company}'s latest technical report list, and how serious are they?",
+      sector:
+        "What should I check first when reading an NI 43-101 technical report?",
+    },
   },
   {
     title: "Resource Grade Ranker",
@@ -162,6 +236,11 @@ export const TOOLS: Tool[] = [
     icon: "M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12",
     available: true,
     group: "screen",
+    socratesPrompt: {
+      company:
+        "How does the grade of {company}'s deposit compare with other juniors of its size?",
+      sector: "Which deposits have the best grade for their size?",
+    },
   },
   {
     title: "Peer Comparison Engine",
@@ -173,6 +252,12 @@ export const TOOLS: Tool[] = [
     icon: "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
     available: true,
     group: "value",
+    socratesPrompt: {
+      company:
+        "How does {company} compare with its peers on market cap per ounce and P/NAV?",
+      sector:
+        "Which gold juniors trade at the lowest market cap per ounce against their peers?",
+    },
   },
   {
     title: "Financing Flow Tracker",
@@ -184,17 +269,26 @@ export const TOOLS: Tool[] = [
     icon: "M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
     available: true,
     group: "screen",
+    socratesPrompt: {
+      company: "How has {company} raised money, and on what terms?",
+      sector:
+        "Which commodities have juniors raised the most money for in recent months?",
+    },
   },
   {
     title: "Sector Pulse Dashboard",
     slug: "sector-pulse",
     description:
-      "Real-time sector overview: metals prices, market breadth, top gainers/losers, financing activity, and news volume.",
+      "One view of the sector: metals prices, market breadth, top gainers/losers, financing activity, and news volume.",
     href: "/investor-tools/sector-pulse",
     badge: "Dashboard",
     icon: "M13 7h8m0 0v8m0-8l-8 8-4-4-6 6",
     available: true,
     group: "screen",
+    socratesPrompt: {
+      company: "What has happened at {company} this week?",
+      sector: "How has the junior mining sector done this week, and why?",
+    },
   },
   {
     title: "NI 43-101 Report Analyzer",
@@ -205,7 +299,13 @@ export const TOOLS: Tool[] = [
     badge: "AI",
     icon: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z",
     available: true,
-    group: "value",
+    group: "diligence",
+    socratesPrompt: {
+      company:
+        "Summarize {company}'s latest NI 43-101 report: the resource, the economics and the assumptions behind them.",
+      sector:
+        "Which recent NI 43-101 studies reported the strongest project economics?",
+    },
   },
   {
     title: "Drill Result Scanner",
@@ -217,6 +317,11 @@ export const TOOLS: Tool[] = [
     icon: "M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z",
     available: true,
     group: "screen",
+    socratesPrompt: {
+      company:
+        "What has {company} reported from its recent drilling, and how do the intercepts compare?",
+      sector: "Which juniors have reported the best drill results recently?",
+    },
   },
   {
     title: "News Catalyst Calendar",
@@ -228,6 +333,11 @@ export const TOOLS: Tool[] = [
     icon: "M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z",
     available: true,
     group: "quality",
+    socratesPrompt: {
+      company:
+        "What has {company} announced lately, and has its news gone quiet?",
+      sector: "Which juniors have gone quiet on news, and why might it matter?",
+    },
   },
   {
     title: "Insider Activity Dashboard",
@@ -239,6 +349,10 @@ export const TOOLS: Tool[] = [
     icon: "M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z",
     available: true,
     group: "capital",
+    socratesPrompt: {
+      company: "Have {company}'s insiders been buying or selling lately?",
+      sector: "Which junior miners have the most insider buying this month?",
+    },
   },
   {
     title: "Property Valuation Tool",
@@ -250,6 +364,12 @@ export const TOOLS: Tool[] = [
     icon: "M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z",
     available: true,
     group: "diligence",
+    socratesPrompt: {
+      company:
+        "What did {company} pay for its properties, and how does that compare per hectare?",
+      sector:
+        "What is a mineral claim worth per hectare, and what drives the price?",
+    },
   },
   {
     title: "Portfolio X-Ray",
@@ -261,6 +381,12 @@ export const TOOLS: Tool[] = [
     icon: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2",
     available: true,
     group: "diligence",
+    socratesPrompt: {
+      company:
+        "What are the main risks of holding {company}: commodity, jurisdiction, stage and dilution?",
+      sector:
+        "How should a junior mining portfolio be spread across commodities and jurisdictions?",
+    },
   },
 ];
 
@@ -313,12 +439,31 @@ export const TOOL_GROUPS: {
   },
 ];
 
-/** Search-intent phrasing mapped to the tool that answers it. */
+/**
+ * Search-intent phrasing mapped to the tool that answers it.
+ *
+ * Rendered first on /investor-tools (section id "questions") and exported for
+ * the header menu, which links to /investor-tools#questions and can list the
+ * same questions. The two free tools come first: they are the only rows a
+ * signed-out visitor can follow to a full answer.
+ */
 export const QUESTION_MAP: {
   question: string;
   slugs: string[];
   answer: string;
 }[] = [
+  {
+    question: "How is the sector doing today?",
+    slugs: ["sector-pulse"],
+    answer:
+      "Metals prices, market breadth, the day's biggest movers, financing activity and news volume on one screen. Open to everyone, no account needed.",
+  },
+  {
+    question: "Which deposits have the best grade for their size?",
+    slugs: ["grade-ranker"],
+    answer:
+      "Rank every company's resource by grade and contained size, filtered by commodity and development stage. Open to everyone, no account needed.",
+  },
   {
     question: "Am I about to be diluted?",
     slugs: ["warrant-radar", "dilution-tracker"],
@@ -371,4 +516,15 @@ export const QUESTION_MAP: {
 
 export function toolBySlug(slug: string): Tool | undefined {
   return TOOLS.find((t) => t.slug === slug);
+}
+
+/** The tool page's Socrates question: the company wording when a company is
+ *  in scope, the sector wording otherwise. */
+export function toolSocratesQuestion(
+  prompt: ToolSocratesPrompt,
+  companyName?: string | null,
+): string {
+  return companyName
+    ? prompt.company.replace(/\{company\}/g, companyName)
+    : prompt.sector;
 }

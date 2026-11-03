@@ -191,7 +191,7 @@ export default function DRSDocuments() {
             className="flex items-center gap-2 text-slate-300 hover:text-white mb-8 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Financial Hub
+            Back to Placement Portal
           </button>
 
           <div className="text-center mb-12">

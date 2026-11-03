@@ -70,9 +70,12 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
             'tools': t.tools_called, 'answer': (t.content or '')[:240],
             'duration_ms': t.duration_ms, 'rounds': t.rounds,
         })
+    # Monday re-asks ("Ask this every Monday", mode 'recurring') repeat by
+    # design; counting them would bury the questions readers keep asking.
     questions = Counter(
         (c or '').strip().lower()[:120]
-        for c in SocratesTurn.objects.filter(role='user', created_at__gte=since).values_list('content', flat=True)
+        for c in SocratesTurn.objects.filter(role='user', created_at__gte=since)
+        .exclude(mode='recurring').values_list('content', flat=True)
     )
     repeats = [{'question': q, 'times': k} for q, k in questions.most_common(10) if k > 1]
     slow = list(turns.filter(duration_ms__isnull=False).order_by('-duration_ms')[:5]

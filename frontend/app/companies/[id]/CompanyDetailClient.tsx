@@ -47,6 +47,11 @@ import InsiderQuickStat from "@/components/company/InsiderQuickStat";
 import HeaderStat from "@/components/company/HeaderStat";
 import { stageLabel } from "@/lib/projectStages";
 import { listingPrefix, titleCase } from "@/lib/companyFormat";
+import { projectHref } from "@/lib/companyExtrasApi";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import FinancingTimeline, {
+  hasFinancingTimeline,
+} from "@/components/company/FinancingTimeline";
 
 interface StockQuote {
   ticker: string;
@@ -1476,6 +1481,8 @@ export default function CompanyDetailClient({
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm shrink-0 lg:pt-3 lg:justify-end lg:max-w-md">
                   <WatchButton
                     companyId={company.id}
+                    companyName={company.name}
+                    surface="profile"
                     onRequireLogin={() => setShowLogin(true)}
                   />
                   {company.website && (
@@ -2208,7 +2215,12 @@ export default function CompanyDetailClient({
                             >
                               <td className="px-4 py-2.5">
                                 <div className="text-slate-100 font-medium">
-                                  {project.name}
+                                  <Link
+                                    href={projectHref(company, project.id)}
+                                    className="hover:text-gold-400 hover:underline"
+                                  >
+                                    {project.name}
+                                  </Link>
                                   {project.is_flagship && (
                                     <span className="ml-2 text-[10px] uppercase tracking-wider text-gold-400">
                                       flagship
@@ -2981,29 +2993,39 @@ export default function CompanyDetailClient({
                                   <p className="text-slate-300 text-sm mb-3">
                                     {release.summary}
                                   </p>
-                                  {release.url && (
-                                    <a
-                                      href={release.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-gold-400 hover:text-gold-300 text-sm flex items-center gap-1"
-                                    >
-                                      <span>Read Full Release</span>
-                                      <svg
-                                        className="w-3 h-3"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                                    {release.url && (
+                                      <a
+                                        href={release.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-gold-400 hover:text-gold-300 text-sm flex items-center gap-1"
                                       >
-                                        <path
-                                          strokeLinecap="round"
-                                          strokeLinejoin="round"
-                                          strokeWidth={2}
-                                          d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                                        />
-                                      </svg>
-                                    </a>
-                                  )}
+                                        <span>Read Full Release</span>
+                                        <svg
+                                          className="w-3 h-3"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          viewBox="0 0 24 24"
+                                        >
+                                          <path
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            strokeWidth={2}
+                                            d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
+                                          />
+                                        </svg>
+                                      </a>
+                                    )}
+                                    {/* The headline goes into the question:
+                                        "this release" alone would leave
+                                        Socrates guessing which one. */}
+                                    <AskSocratesLink
+                                      question={`What does the release "${release.title}" add to what ${company.name} said before?`}
+                                      companyId={company.id}
+                                      via="profile_news"
+                                    />
+                                  </div>
                                 </CardContent>
                               </Card>
                             ))}
@@ -3157,6 +3179,23 @@ export default function CompanyDetailClient({
                                   {f.use_of_proceeds}
                                 </p>
                               )}
+                              {hasFinancingTimeline(f) && (
+                                <FinancingTimeline
+                                  financing={f}
+                                  prefix={listingPrefix(company.exchange)}
+                                  className="mt-4"
+                                />
+                              )}
+                              <AskSocratesLink
+                                question={`How do the terms of ${company.name}'s ${(
+                                  f.financing_type_display ||
+                                  f.financing_type ||
+                                  "financing"
+                                ).toLowerCase()} announced ${f.announced_date} compare with its previous raises?`}
+                                companyId={company.id}
+                                via="profile_financing"
+                                className="mt-4"
+                              />
                             </CardContent>
                           </Card>
                         );

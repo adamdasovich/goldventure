@@ -18,7 +18,12 @@ export default function WarrantRadarPage() {
       title="Warrant Overhang Radar"
       intro="See every live warrant tranche in the market: the price a stock must reach before warrants become exercisable, the shares that hit the market when they are, the cash that lands in treasury, and when the overhang expires."
       tool={<WarrantRadarClient />}
-      related={["dilution-tracker", "financing-flow", "peer-comparison"]}
+      related={[
+        "dilution-tracker",
+        "insider-placements",
+        "financing-flow",
+        "peer-comparison",
+      ]}
       relatedNote={
         <>
           Warrants are only half the dilution picture. The{" "}

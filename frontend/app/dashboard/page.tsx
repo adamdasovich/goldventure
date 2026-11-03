@@ -10,34 +10,30 @@ import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
 import DailyBriefing from "@/components/dashboard/DailyBriefing";
+import StartHere from "@/components/dashboard/StartHere";
+import WatchlistMovers from "@/components/dashboard/WatchlistMovers";
+import PropertyExchangeBlock, {
+  showPropertyBlock,
+  type PropertyStats,
+  type RecentInquiry,
+} from "@/components/dashboard/PropertyExchangeBlock";
+import {
+  OpenFinancingsPanel,
+  YourCompanyPanel,
+} from "@/components/dashboard/RolePanels";
+import { useBriefing } from "@/components/dashboard/useBriefing";
 import { PropertyListingListItem } from "@/types/property";
 import { accessRequestAPI } from "@/lib/api";
+import { trackDashboard } from "@/lib/analytics";
 import type { CompanyAccessRequest } from "@/types/api";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 // Base URL for Django admin (strip /api suffix if present)
 const ADMIN_BASE_URL = API_URL.replace(/\/api\/?$/, "");
 
-interface DashboardStats {
-  totalListings: number;
-  activeListings: number;
-  totalViews: number;
-  totalInquiries: number;
-  pendingInquiries: number;
-  watchlistCount: number;
-}
-
-interface RecentInquiry {
-  id: number;
-  listing_title: string;
-  listing_slug: string;
-  inquiry_type_display: string;
-  status: string;
-  status_display: string;
-  subject: string;
-  created_at: string;
-  is_received: boolean;
-}
+/* Who sees the Prospectors Exchange block above the briefing rather than
+   below it: the accounts that list ground. */
+const PROPERTY_FIRST_ROLES = new Set(["prospector", "mining_company"]);
 
 /** The inquiries endpoint's row as this page reads it (nested listing optional). */
 interface RawInquiry {
@@ -68,14 +64,16 @@ export default function DashboardPage() {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
-  const [stats, setStats] = useState<DashboardStats>({
+  const [stats, setStats] = useState<PropertyStats>({
     totalListings: 0,
     activeListings: 0,
     totalViews: 0,
     totalInquiries: 0,
     pendingInquiries: 0,
-    watchlistCount: 0,
+    savedProperties: 0,
   });
+  const brief = useBriefing();
+  const onboarding = brief.briefing?.onboarding;
   const [recentListings, setRecentListings] = useState<
     PropertyListingListItem[]
   >([]);
@@ -328,7 +326,7 @@ export default function DashboardPage() {
           totalViews,
           totalInquiries: inquiries.length,
           pendingInquiries,
-          watchlistCount: watchlist.length,
+          savedProperties: watchlist.length,
         });
 
         // Set recent listings (last 5)
@@ -379,6 +377,23 @@ export default function DashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken, authLoading, user?.id, user?.is_superuser]);
 
+  // One `dashboard_view` per load, once the briefing has answered, so it
+  // can say whose dashboard it was: role, watchlist size, first visit.
+  const viewSent = useRef(false);
+  const userType = onboarding?.user_type ?? user?.user_type;
+  useEffect(() => {
+    if (viewSent.current || !user || brief.loading) return;
+    viewSent.current = true;
+    trackDashboard("view", {
+      user_type: userType ?? "unknown",
+      watch_count: onboarding?.watch_count ?? null,
+      first_visit: brief.lastVisit === null,
+    });
+  }, [user, userType, brief.loading, brief.lastVisit, onboarding?.watch_count]);
+
+  const propertyFirst = PROPERTY_FIRST_ROLES.has(userType ?? "");
+  const showProperty = showPropertyBlock(userType, stats);
+
   // Handle approve/reject access request
   const handleAccessRequestReview = async (
     requestId: number,
@@ -399,15 +414,6 @@ export default function DashboardPage() {
     } finally {
       setProcessingRequestId(null);
     }
-  };
-
-  const formatPrice = (price: number | null, currency: string) => {
-    if (!price) return "Contact for Price";
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: currency || "CAD",
-      maximumFractionDigits: 0,
-    }).format(price);
   };
 
   // Trigger news scrape
@@ -670,285 +676,98 @@ export default function DashboardPage() {
 
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 py-8">
-        {/* Welcome Header */}
+        {/* Welcome Header: "Welcome" on the first visit (the briefing had
+            no previous visit marker), "Welcome back" after. */}
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-white mb-2">
-            Welcome back, {user?.full_name || user?.username}
+            {brief.loading ? (
+              <span
+                className="inline-block h-9 w-64 max-w-full animate-pulse rounded bg-slate-700/50 align-middle"
+                aria-hidden="true"
+              />
+            ) : (
+              `${brief.lastVisit === null ? "Welcome" : "Welcome back"}, ${
+                user?.full_name || user?.username
+              }`
+            )}
           </h1>
           <p className="text-slate-400">
             Here&apos;s an overview of your activity on GoldVenture
           </p>
         </div>
 
-        {/* Personalized Daily Briefing */}
-        <DailyBriefing />
+        {/* An approved company representative's own company */}
+        {user?.company_id ? (
+          <YourCompanyPanel
+            companyId={user.company_id}
+            companyName={user.company_name}
+          />
+        ) : null}
 
-        {/* Loading State */}
-        {loading && (
-          <div className="flex justify-center py-12">
-            <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-gold-500"></div>
-          </div>
+        {/* New accounts: three first steps, until all three are done */}
+        {!brief.loading && brief.briefing && (
+          <StartHere
+            onboarding={onboarding}
+            briefingEmail={brief.briefingEmail}
+            emailBusy={brief.emailBusy === "briefing"}
+            onSetBriefingEmail={(enabled) =>
+              brief.setEmail("briefing", enabled)
+            }
+            onWatchlistChanged={brief.refresh}
+          />
         )}
+
+        {/* Brokers and advisors: the newest open rounds */}
+        {userType === "broker" && <OpenFinancingsPanel />}
+
+        {/* Accounts that list ground: their listings before the briefing */}
+        {propertyFirst &&
+          (loading ? (
+            <div className="flex justify-center py-12">
+              <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-gold-500"></div>
+            </div>
+          ) : (
+            showProperty && (
+              <PropertyExchangeBlock
+                stats={stats}
+                recentListings={recentListings}
+                recentInquiries={recentInquiries}
+              />
+            )
+          ))}
+
+        {/* The watchlist's biggest moves over the briefing window */}
+        {brief.briefing?.has_watchlist && (
+          <WatchlistMovers
+            companies={brief.briefing.companies}
+            windowDays={brief.briefing.window_days}
+          />
+        )}
+
+        {/* Personalized Daily Briefing */}
+        <DailyBriefing
+          briefing={brief.briefing}
+          loading={brief.loading}
+          error={brief.error}
+          lastVisit={brief.lastVisit}
+          onRefresh={brief.refresh}
+          briefingEmail={brief.briefingEmail}
+          weeklyEmail={brief.weeklyEmail}
+          emailBusy={brief.emailBusy}
+          onSetEmail={brief.setEmail}
+        />
 
         {!loading && (
           <>
-            {/* Stats Grid */}
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
-              <Card
-                className="p-4 text-center hover:border-gold-500/50 transition-colors cursor-pointer"
-                onClick={() => router.push("/properties/my-listings")}
-              >
-                <div className="text-3xl font-bold text-gold-400">
-                  {stats.totalListings}
-                </div>
-                <div className="text-sm text-slate-400">Total Listings</div>
-              </Card>
-              <Card
-                className="p-4 text-center hover:border-green-500/50 transition-colors cursor-pointer"
-                onClick={() => router.push("/properties/my-listings")}
-              >
-                <div className="text-3xl font-bold text-green-400">
-                  {stats.activeListings}
-                </div>
-                <div className="text-sm text-slate-400">Active Listings</div>
-              </Card>
-              <Card className="p-4 text-center">
-                <div className="text-3xl font-bold text-blue-400">
-                  {stats.totalViews}
-                </div>
-                <div className="text-sm text-slate-400">Total Views</div>
-              </Card>
-              <Card
-                className="p-4 text-center hover:border-purple-500/50 transition-colors cursor-pointer"
-                onClick={() => router.push("/properties/inbox")}
-              >
-                <div className="text-3xl font-bold text-purple-400">
-                  {stats.totalInquiries}
-                </div>
-                <div className="text-sm text-slate-400">Inquiries</div>
-              </Card>
-              <Card
-                className="p-4 text-center hover:border-orange-500/50 transition-colors cursor-pointer"
-                onClick={() => router.push("/properties/inbox")}
-              >
-                <div className="text-3xl font-bold text-orange-400">
-                  {stats.pendingInquiries}
-                </div>
-                <div className="text-sm text-slate-400">Pending</div>
-              </Card>
-              <Card
-                className="p-4 text-center hover:border-pink-500/50 transition-colors cursor-pointer"
-                onClick={() => router.push("/properties/watchlist")}
-              >
-                <div className="text-3xl font-bold text-pink-400">
-                  {stats.watchlistCount}
-                </div>
-                <div className="text-sm text-slate-400">Watchlist</div>
-              </Card>
-            </div>
-
-            {/* Quick Actions */}
-            <Card className="p-6 mb-8">
-              <h2 className="text-xl font-semibold text-white mb-4">
-                Quick Actions
-              </h2>
-              <div className="flex flex-wrap gap-3">
-                <Button
-                  variant="primary"
-                  onClick={() => router.push("/properties/new")}
-                >
-                  + Create New Listing
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => router.push("/properties/my-listings")}
-                >
-                  Manage My Listings
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => router.push("/properties/inbox")}
-                >
-                  View Inbox
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => router.push("/properties/watchlist")}
-                >
-                  My Watchlist
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => router.push("/properties")}
-                >
-                  Browse Properties
-                </Button>
-              </div>
-            </Card>
-
-            {/* Two Column Layout */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-              {/* Recent Listings */}
-              <Card className="p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-xl font-semibold text-white">
-                    My Recent Listings
-                  </h2>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => router.push("/properties/my-listings")}
-                  >
-                    View All
-                  </Button>
-                </div>
-
-                {recentListings.length === 0 ? (
-                  <div className="text-center py-8">
-                    <p className="text-slate-400 mb-4">
-                      You haven&apos;t created any listings yet.
-                    </p>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => router.push("/properties/new")}
-                    >
-                      Create Your First Listing
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {recentListings.map((listing) => (
-                      <div
-                        key={listing.id}
-                        className="flex items-center gap-4 p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 cursor-pointer transition-colors"
-                        onClick={() =>
-                          router.push(`/properties/${listing.slug}`)
-                        }
-                      >
-                        <div className="w-16 h-16 rounded-lg bg-slate-700 overflow-hidden flex-shrink-0">
-                          {listing.hero_image ? (
-                            // eslint-disable-next-line @next/next/no-img-element -- external/dynamic host, not in remotePatterns
-                            <img
-                              src={listing.hero_image}
-                              alt={listing.title}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-slate-500">
-                              <svg
-                                className="w-8 h-8"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                              >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth={1}
-                                  d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"
-                                />
-                              </svg>
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <h3 className="text-white font-medium truncate">
-                            {listing.title}
-                          </h3>
-                          <p className="text-sm text-slate-400">
-                            {listing.province_state}, {listing.country_display}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <Badge
-                              variant={
-                                listing.status === "active" ? "gold" : "slate"
-                              }
-                              className="text-xs"
-                            >
-                              {listing.status}
-                            </Badge>
-                            <span className="text-xs text-slate-500">
-                              {listing.views_count || 0} views
-                            </span>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-gold-400 font-semibold text-sm">
-                            {formatPrice(
-                              listing.asking_price,
-                              listing.price_currency,
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              {/* Recent Inquiries */}
-              <Card className="p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-xl font-semibold text-white">
-                    Recent Inquiries
-                  </h2>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => router.push("/properties/inbox")}
-                  >
-                    View All
-                  </Button>
-                </div>
-
-                {recentInquiries.length === 0 ? (
-                  <div className="text-center py-8">
-                    <p className="text-slate-400">No inquiries yet.</p>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {recentInquiries.map((inquiry) => (
-                      <div
-                        key={inquiry.id}
-                        className="p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 cursor-pointer transition-colors"
-                        onClick={() => router.push("/properties/inbox")}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex-1 min-w-0">
-                            <h3 className="text-white font-medium truncate">
-                              {inquiry.subject}
-                            </h3>
-                            <p className="text-sm text-slate-400 truncate">
-                              Re: {inquiry.listing_title}
-                            </p>
-                          </div>
-                          <Badge
-                            variant={
-                              inquiry.status === "new"
-                                ? "gold"
-                                : inquiry.status === "responded"
-                                  ? "slate"
-                                  : "copper"
-                            }
-                            className="text-xs flex-shrink-0"
-                          >
-                            {inquiry.status_display}
-                          </Badge>
-                        </div>
-                        <div className="flex items-center gap-2 mt-2 text-xs text-slate-500">
-                          <span>{inquiry.inquiry_type_display}</span>
-                          <span>•</span>
-                          <span>
-                            {new Date(inquiry.created_at).toLocaleDateString()}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-            </div>
+            {/* Everyone else: the exchange block below the briefing, and
+                only once they have a listing or an inquiry */}
+            {!propertyFirst && showProperty && (
+              <PropertyExchangeBlock
+                stats={stats}
+                recentListings={recentListings}
+                recentInquiries={recentInquiries}
+              />
+            )}
 
             {/* Admin Section */}
             {user?.is_superuser && (

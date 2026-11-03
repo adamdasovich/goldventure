@@ -197,7 +197,7 @@ Flow-through shares are particularly attractive for high-income investors seekin
             className="flex items-center gap-2 text-slate-400 hover:text-gold-400 transition-colors mb-8"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Financial Hub
+            Back to Placement Portal
           </button>
 
           {/* Header */}

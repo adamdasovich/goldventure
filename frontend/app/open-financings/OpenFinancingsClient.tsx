@@ -17,6 +17,8 @@ import { StructuresEditor } from "@/components/financing/StructuresEditor";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import SiteHeader from "@/components/SiteHeader";
+import WatchButton from "@/components/WatchButton";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { Modal } from "@/components/ui/Modal";
 import { useAuth } from "@/contexts/AuthContext";
@@ -750,6 +752,7 @@ export default function OpenFinancingsClient({
             — covers placement structures, flow-through, warrants, and the
             dilution math you should run before participating.
           </p>
+          <FinancingPagesNav />
           {data && (
             <p className="text-sm text-slate-500">
               {data.total_count} open financing
@@ -879,6 +882,26 @@ export default function OpenFinancingsClient({
   );
 }
 
+/** The spec's question plus the round itself: it lands on /ask-socrates
+ *  with no card beside it, so "these terms" has to carry them. */
+function financingQuestion(
+  f: OpenFinancing,
+  formatCurrency: (amount: string | number) => string,
+): string {
+  const terms = [
+    f.financing_type_display,
+    f.amount_raised_usd ? formatCurrency(f.amount_raised_usd) : null,
+    f.price_per_share
+      ? `at $${Number(f.price_per_share).toFixed(3)} a share`
+      : null,
+    f.has_warrants ? "with warrants" : null,
+    f.announced_date ? `announced ${f.announced_date}` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return `How do these terms compare with ${f.company_name}'s previous raises? The round: ${terms}.`;
+}
+
 function OpenFinancingCard({
   financing,
   formatCurrency,
@@ -905,7 +928,9 @@ function OpenFinancingCard({
               </span>
             </div>
             <div className="flex-1">
-              <div className="flex items-center gap-2 mb-1">
+              {/* Wraps, so on a phone the badge and star drop under a long
+                  name instead of squeezing it. */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1">
                 <Link
                   href={companyHref({
                     id: financing.company_id,
@@ -918,6 +943,13 @@ function OpenFinancingCard({
                 <Badge variant="copper" className="text-xs">
                   {financing.company_exchange}:{financing.company_ticker}
                 </Badge>
+                <WatchButton
+                  companyId={financing.company_id}
+                  companyName={financing.company_name}
+                  surface="financings"
+                  variant="star"
+                  className="-my-2"
+                />
               </div>
               <div className="flex items-center gap-2 mb-2">
                 <Badge variant="gold">{financing.financing_type_display}</Badge>
@@ -930,6 +962,13 @@ function OpenFinancingCard({
                   {financing.use_of_proceeds}
                 </p>
               )}
+              <div className="mt-3">
+                <AskSocratesLink
+                  question={financingQuestion(financing, formatCurrency)}
+                  companyId={financing.company_id}
+                  via="financing_row"
+                />
+              </div>
             </div>
           </div>
 
@@ -1060,13 +1099,22 @@ function LockedFinancingCard({ financing }: { financing: OpenFinancing }) {
               </svg>
             </div>
             <div className="flex-1">
-              <div className="flex items-center gap-2 mb-1">
+              {/* The company is shown on a locked card, so it can be
+                  watched; only the terms are held back. */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1">
                 <span className="text-lg font-semibold text-slate-300">
                   {financing.company_name}
                 </span>
                 <Badge variant="copper" className="text-xs">
                   {financing.company_exchange}:{financing.company_ticker}
                 </Badge>
+                <WatchButton
+                  companyId={financing.company_id}
+                  companyName={financing.company_name}
+                  surface="financings"
+                  variant="star"
+                  className="-my-2"
+                />
               </div>
               <div className="flex items-center gap-2 mb-2">
                 <Badge variant="slate">
@@ -1160,6 +1208,30 @@ function UpgradeBanner({ lockedCount }: { lockedCount: number }) {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+/** The other financing pages, by their names: closed rounds are the history
+ *  an open round should be read against, the roundup is each week summed. */
+function FinancingPagesNav() {
+  return (
+    <nav
+      aria-label="Other financing pages"
+      className="flex flex-wrap justify-center gap-x-6 text-sm"
+    >
+      <Link
+        href="/closed-financings"
+        className="inline-flex min-h-11 items-center text-gold-400 hover:underline"
+      >
+        Closed Financings →
+      </Link>
+      <Link
+        href="/reports/financings"
+        className="inline-flex min-h-11 items-center text-gold-400 hover:underline"
+      >
+        Weekly Financing Roundup →
+      </Link>
+    </nav>
   );
 }
 

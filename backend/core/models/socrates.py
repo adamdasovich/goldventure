@@ -52,6 +52,11 @@ class SocratesDialogue(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='+',
     )
+    # "Ask this every Monday": the dialogue's first question is asked again
+    # early Monday and the answer goes into the Monday briefing email. Counts
+    # against the owner's daily question cap like any other question.
+    recurring_weekly = models.BooleanField(default=False)
+    recurring_last_run_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -12,8 +12,7 @@ import {
   Newspaper,
   Users,
 } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
-import { watchlistAPI } from "@/lib/api";
+import { useWatch } from "@/hooks/useWatch";
 import { exchangeLabel } from "@/lib/companySeo";
 import {
   SHACK_EYEBROW,
@@ -89,9 +88,6 @@ function DossierRow({
  * ones the company would rather were not there.
  */
 export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
-  const { accessToken } = useAuth();
-  const [watched, setWatched] = useState<boolean | null>(null);
-  const [watching, setWatching] = useState(false);
   const frame = useMemo(
     () => SHACK_FRAME_LINES[card.id % SHACK_FRAME_LINES.length],
     [card.id],
@@ -111,35 +107,18 @@ export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
     }
   }, [card.id, c.name, surface]);
 
-  // The endpoint is a toggle, so the button must know whether the reader
-  // already watches the company before its first click.
-  useEffect(() => {
-    if (!accessToken || surface === "preview") return;
-    let cancelled = false;
-    watchlistAPI
-      .get(accessToken)
-      .then((r: { companies?: { id: number }[] }) => {
-        if (!cancelled)
-          setWatched((r.companies ?? []).some((x) => x.id === c.id));
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, c.id, surface]);
+  // Shared watch state (hooks/useWatch.ts): the profile's star and this
+  // button agree, and a signed-out click is kept through sign-up.
+  const {
+    watched,
+    toggle,
+    busy: watching,
+  } = useWatch(c.id, { surface: "core_shack", companyName: c.name });
 
   const toggleWatch = async () => {
-    if (!accessToken || watching || watched === null) return;
-    setWatching(true);
-    try {
-      const r = await watchlistAPI.toggle(c.id, accessToken);
-      setWatched(Boolean((r as { watched?: boolean }).watched));
-      trackCoreShack("watch", { feature_id: card.id, company: c.name });
-    } catch {
-      /* leave the button as it was */
-    } finally {
-      setWatching(false);
-    }
+    if (watching) return;
+    trackCoreShack("watch", { feature_id: card.id, company: c.name });
+    await toggle();
   };
 
   const profileUrl = card.profile_url || c.url;
@@ -313,11 +292,11 @@ export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
                   {extra.label}
                 </Link>
               ))}
-            {accessToken && (
+            {surface !== "preview" && (
               <button
                 type="button"
                 onClick={toggleWatch}
-                disabled={watching || watched === null}
+                disabled={watching}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-300 transition-colors hover:border-gold-500/50 hover:text-gold-300 disabled:opacity-50"
               >
                 <Eye className="h-4 w-4" />

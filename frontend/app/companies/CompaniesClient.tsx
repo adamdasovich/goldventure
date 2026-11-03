@@ -11,8 +11,10 @@ import {
 } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import InsiderActivityBadge from "@/components/insiders/InsiderActivityBadge";
+import WatchButton from "@/components/WatchButton";
 import { Button } from "@/components/ui/Button";
 import { companyAPI, type Company } from "@/lib/api";
+import { convictionTone } from "@/lib/insiders";
 import SiteHeader from "@/components/SiteHeader";
 import { useAuth } from "@/contexts/AuthContext";
 import { companyHref } from "@/lib/companyUrl";
@@ -79,6 +81,30 @@ function commodityQuery(selected: string[]): string {
 
 const PAGE_SIZE = 9;
 
+/** The list payload's conviction score with its label, labelled server-side
+ *  by core/insider_conviction.py (CompanySerializer.insider_conviction) so
+ *  the directory, the profile and /insiders name a score the same way. */
+type DirectoryCompany = Company & {
+  insider_conviction?: { score: number; label: string } | null;
+};
+
+const CONVICTION_TITLE =
+  "Insider conviction, 0-100 with 50 neutral: open-market buying and selling by insiders over the last 90 days (SEDI)";
+
+/** "62 · Buying", coloured like the /insiders board's conviction column. */
+function ConvictionValue({ company }: { company: DirectoryCompany }) {
+  const c = company.insider_conviction;
+  if (!c) return <span className="text-slate-600">—</span>;
+  return (
+    <span
+      className={`whitespace-nowrap font-medium ${convictionTone(c.score)}`}
+      title={CONVICTION_TITLE}
+    >
+      <span className="font-mono">{c.score}</span> · {c.label}
+    </span>
+  );
+}
+
 interface CompaniesClientProps {
   /** null when the server fetch failed: the client fetches on mount. */
   initialCompanies?: Company[] | null;
@@ -93,7 +119,9 @@ export default function CompaniesClient({
   signupOffer,
 }: CompaniesClientProps) {
   const { user, accessToken } = useAuth();
-  const [companies, setCompanies] = useState<Company[]>(initialCompanies || []);
+  const [companies, setCompanies] = useState<DirectoryCompany[]>(
+    initialCompanies || [],
+  );
   const [loading, setLoading] = useState(!initialCompanies);
   const [error, setError] = useState<string | null>(null);
   // Auth modals, so the free-account CTAs below have somewhere to go. This page
@@ -587,8 +615,8 @@ export default function CompaniesClient({
                     }
                   >
                     <CardHeader>
-                      <div className="flex items-start justify-between mb-2">
-                        <CardTitle className="text-lg text-gold-400">
+                      <div className="flex items-start justify-between gap-2 mb-2">
+                        <CardTitle className="min-w-0 text-lg text-gold-400">
                           <Link
                             href={companyHref(company)}
                             className="hover:text-gold-300"
@@ -597,11 +625,21 @@ export default function CompaniesClient({
                             {company.name}
                           </Link>
                         </CardTitle>
-                        <Badge
-                          variant={getExchangeBadgeVariant(company.exchange)}
-                        >
-                          {company.exchange}
-                        </Badge>
+                        {/* The star stops the click, so the card's own
+                            navigation does not fire under it. */}
+                        <div className="-mt-1.5 -mr-2 flex shrink-0 items-center gap-1">
+                          <Badge
+                            variant={getExchangeBadgeVariant(company.exchange)}
+                          >
+                            {company.exchange}
+                          </Badge>
+                          <WatchButton
+                            companyId={company.id}
+                            companyName={company.name}
+                            surface="directory"
+                            variant="star"
+                          />
+                        </div>
                       </div>
                       <div className="flex items-center gap-2 mb-3">
                         <span className="text-sm font-mono text-slate-400">
@@ -626,6 +664,20 @@ export default function CompaniesClient({
                           <InsiderActivityBadge
                             activity={company.insider_activity}
                           />
+                        </div>
+                      )}
+                      {/* Was only in the badge's hover title, which a phone
+                          never shows. Quiet companies have no score and no
+                          row, as with the badge above. */}
+                      {company.insider_conviction && (
+                        <div className="mt-2 flex items-center justify-between text-sm">
+                          <span
+                            className="text-slate-400"
+                            title={CONVICTION_TITLE}
+                          >
+                            Insider conviction
+                          </span>
+                          <ConvictionValue company={company} />
                         </div>
                       )}
                       <div className="mt-3 pt-3 border-t border-slate-700 flex items-center justify-between">
@@ -740,6 +792,12 @@ export default function CompaniesClient({
                         >
                           Insiders 90d
                         </th>
+                        <th
+                          className="text-left py-4 px-6 text-sm font-semibold text-gold-400"
+                          title={CONVICTION_TITLE}
+                        >
+                          Conviction
+                        </th>
                         <th className="text-left py-4 px-6 text-sm font-semibold text-gold-400">
                           Website
                         </th>
@@ -760,14 +818,23 @@ export default function CompaniesClient({
                               (window.location.href = companyHref(company))
                             }
                           >
-                            <td className="py-4 px-6 text-white font-medium">
-                              <Link
-                                href={companyHref(company)}
-                                className="hover:text-gold-400"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {company.name}
-                              </Link>
+                            <td className="py-4 pl-3 pr-6 text-white font-medium">
+                              <div className="flex items-center gap-1">
+                                <WatchButton
+                                  companyId={company.id}
+                                  companyName={company.name}
+                                  surface="directory"
+                                  variant="star"
+                                  className="-my-2"
+                                />
+                                <Link
+                                  href={companyHref(company)}
+                                  className="hover:text-gold-400"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {company.name}
+                                </Link>
+                              </div>
                             </td>
                             <td className="py-4 px-6 text-slate-300 font-mono text-sm">
                               {company.ticker_symbol}
@@ -789,6 +856,9 @@ export default function CompaniesClient({
                               <InsiderActivityBadge
                                 activity={company.insider_activity}
                               />
+                            </td>
+                            <td className="py-4 px-6 text-sm">
+                              <ConvictionValue company={company} />
                             </td>
                             <td className="py-4 px-6">
                               {company.website ? (
@@ -873,7 +943,7 @@ export default function CompaniesClient({
                       ) : (
                         <tr>
                           <td
-                            colSpan={user?.is_superuser ? 6 : 5}
+                            colSpan={user?.is_superuser ? 8 : 7}
                             className="py-12 text-center text-slate-400"
                           >
                             {searchQuery || selectedCommodities.length > 0

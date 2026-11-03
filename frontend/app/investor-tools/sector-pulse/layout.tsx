@@ -2,7 +2,7 @@ import { Metadata } from "next";
 
 const url = "https://juniorminingintelligence.com/investor-tools/sector-pulse";
 const description =
-  "Real-time junior mining sector overview: metals prices, market breadth, top gainers and losers, financing activity, and news volume in one dashboard.";
+  "Junior mining sector overview: metals prices, market breadth, top gainers and losers, financing activity, and news volume in one dashboard.";
 
 export const metadata: Metadata = {
   title: "Sector Pulse Dashboard - Junior Mining Market Overview",

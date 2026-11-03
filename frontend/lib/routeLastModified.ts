@@ -34,7 +34,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/insiders": "2026-09-24",
   "/investor-tools/insider-placements": "2026-09-24",
   "/insiders/people": "2026-09-24",
-  "/financial-hub": "2026-01-04",
+  "/financial-hub": "2026-11-03",
   "/financial-hub/subscription-agreements-guide": "2025-12-15",
   "/pricing": "2026-08-18",
   "/properties": "2026-09-14",
@@ -42,12 +42,12 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/store/vault": "2025-12-17",
   "/store/field-gear": "2025-12-17",
   "/store/resource-library": "2025-12-17",
-  "/closed-financings": "2026-08-04",
-  "/open-financings": "2026-08-04",
-  "/about": "2026-01-05",
-  "/privacy": "2026-09-13",
+  "/closed-financings": "2026-11-03",
+  "/open-financings": "2026-11-03",
+  "/about": "2026-11-03",
+  "/privacy": "2026-11-03",
   "/platform": "2026-11-03",
-  "/daily-briefing": "2026-08-26",
+  "/daily-briefing": "2026-11-03",
 
   // Guides
   "/guides": "2026-09-10",
@@ -67,12 +67,12 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/guides/junior-mining-index": "2026-10-17",
 
   // Reports
-  "/reports/weekly": "2026-05-29",
-  "/reports/financings": "2026-08-09",
+  "/reports/weekly": "2026-11-03",
+  "/reports/financings": "2026-11-03",
 
   // Investor tools — the index and all 19 tool pages were rewritten from
   // stub pages into full content on 2026-08-18/19.
-  "/investor-tools": "2026-08-18",
+  "/investor-tools": "2026-11-03",
   "/investor-tools/drill-scanner": "2026-08-18",
   "/investor-tools/liquidity-screener": "2026-08-18",
   "/investor-tools/signal-to-noise": "2026-08-18",

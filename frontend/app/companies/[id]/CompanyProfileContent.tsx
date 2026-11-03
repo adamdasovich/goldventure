@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { companyHref } from "@/lib/companyUrl";
 import { hasTermPage } from "@/lib/glossaryTermExtras";
@@ -6,7 +7,19 @@ import { STAGE_LABELS } from "@/lib/projectStages";
 import { listingPrefix, titleCase } from "@/lib/companyFormat";
 import { isHttpUrl } from "@/lib/newsReleases";
 import type { RelatedCompanies } from "@/lib/relatedCompanies";
+import {
+  projectHref,
+  type CompanyReport,
+  type SimilarCompany,
+} from "@/lib/companyExtrasApi";
 import CompanyBenchmark from "@/components/indexes/CompanyBenchmark";
+import CompanyToolsRow from "@/components/company/CompanyToolsRow";
+import FinancingTimeline, {
+  hasFinancingTimeline,
+  type TimelineAmendment,
+} from "@/components/company/FinancingTimeline";
+import ReportsOnFile from "@/components/company/ReportsOnFile";
+import SimilarCompanies from "@/components/company/SimilarCompanies";
 
 /**
  * Server-rendered reference section for a company profile.
@@ -41,9 +54,13 @@ type Financing = {
   id: number;
   financing_type?: string | null;
   announced_date?: string | null;
+  closing_date?: string | null;
+  is_closed?: boolean;
   amount_raised_usd?: string | number | null;
+  original_amount?: string | number | null;
   price_per_share?: string | number | null;
   has_warrants?: boolean;
+  amendments?: TimelineAmendment[] | null;
 };
 
 type NewsItem = {
@@ -404,6 +421,9 @@ export default function CompanyProfileContent({
   resources = [],
   related,
   insiderSummary,
+  hasInsiderFilings = false,
+  reports = [],
+  similar = [],
 }: {
   company: Company;
   projects: Project[];
@@ -416,6 +436,12 @@ export default function CompanyProfileContent({
     sells: number;
     latest: string | null;
   } | null;
+  /** Any SEDI filing on file, at any date (the summary covers 30 days). */
+  hasInsiderFilings?: boolean;
+  /** Processed technical reports (GET /companies/<id>/reports/). */
+  reports?: CompanyReport[];
+  /** Nearest companies by profile vector (GET /companies/<id>/similar/). */
+  similar?: SimilarCompany[];
 }) {
   const financings = company.financings || [];
   const summary = buildSummary(company, projects, financings, news);
@@ -587,6 +613,17 @@ export default function CompanyProfileContent({
         {/* ---------- against its index (client; nothing for a non-member) ---------- */}
         <CompanyBenchmark companyId={company.id} />
 
+        {/* ---------- investor tools that have data on this company ---------- */}
+        <CompanyToolsRow
+          companyId={company.id}
+          companyName={company.name}
+          profileHref={companyHref(company)}
+          hasFinancings={financings.length > 0}
+          hasResources={resourceRows.length > 0}
+          hasInsiderFilings={hasInsiderFilings}
+          hasReports={reports.length > 0}
+        />
+
         {/* ---------- projects ---------- */}
         {projects.length > 0 && (
           <section id="projects-summary">
@@ -611,7 +648,12 @@ export default function CompanyProfileContent({
                   {projects.map((p) => (
                     <tr key={p.id} className="border-t border-slate-800">
                       <td className="px-4 py-2.5 text-slate-200">
-                        {p.name}
+                        <Link
+                          href={projectHref(company, p.id)}
+                          className="hover:text-gold-400 hover:underline"
+                        >
+                          {p.name}
+                        </Link>
                         {p.is_flagship && (
                           <span className="ml-2 text-[10px] uppercase tracking-wider text-gold-400">
                             flagship
@@ -761,7 +803,7 @@ export default function CompanyProfileContent({
               </Link>
               . Track how these numbers have moved between reports with the{" "}
               <Link
-                href="/investor-tools/resource-growth"
+                href={`/investor-tools/resource-growth?company_id=${company.id}`}
                 className="text-gold-400 hover:underline"
               >
                 Resource Growth Tracker
@@ -770,6 +812,9 @@ export default function CompanyProfileContent({
             </p>
           </section>
         )}
+
+        {/* ---------- processed technical reports ---------- */}
+        <ReportsOnFile reports={reports} company={company} />
 
         {/* ---------- financing history ---------- */}
         {financings.length > 0 && (
@@ -803,25 +848,39 @@ export default function CompanyProfileContent({
                     )
                     .slice(0, 12)
                     .map((f) => (
-                      <tr key={f.id} className="border-t border-slate-800">
-                        <td className="px-4 py-2.5 text-slate-300 whitespace-nowrap">
-                          {fmtDate(f.announced_date) || "—"}
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-300">
-                          {f.financing_type
-                            ? titleCase(f.financing_type.replace(/_/g, " "))
-                            : "—"}
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-200 tabular-nums">
-                          {fmtMoney(
-                            f.amount_raised_usd,
-                            listingPrefix(company.exchange),
-                          ) || "—"}
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-300">
-                          {f.has_warrants ? "Yes" : "—"}
-                        </td>
-                      </tr>
+                      <Fragment key={f.id}>
+                        <tr className="border-t border-slate-800">
+                          <td className="px-4 py-2.5 text-slate-300 whitespace-nowrap">
+                            {fmtDate(f.announced_date) || "—"}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-300">
+                            {f.financing_type
+                              ? titleCase(f.financing_type.replace(/_/g, " "))
+                              : "—"}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-200 tabular-nums">
+                            {fmtMoney(
+                              f.amount_raised_usd,
+                              listingPrefix(company.exchange),
+                            ) || "—"}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-300">
+                            {f.has_warrants ? "Yes" : "—"}
+                          </td>
+                        </tr>
+                        {/* The round's upsizes, tranches and closing, under
+                            its row; the Amount column is where it ended up. */}
+                        {hasFinancingTimeline(f) && (
+                          <tr>
+                            <td colSpan={4} className="px-4 pb-3 pt-0">
+                              <FinancingTimeline
+                                financing={f}
+                                prefix={listingPrefix(company.exchange)}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     ))}
                 </tbody>
               </table>
@@ -830,14 +889,14 @@ export default function CompanyProfileContent({
               Warrants attached to past raises are future dilution at a fixed
               price. The{" "}
               <Link
-                href="/investor-tools/warrant-radar"
+                href={`/investor-tools/warrant-radar?company_id=${company.id}`}
                 className="text-gold-400 hover:underline"
               >
                 Warrant Overhang Radar
               </Link>{" "}
               tracks the resulting overhang, and the{" "}
               <Link
-                href="/investor-tools/dilution-tracker"
+                href={`/investor-tools/dilution-tracker?company_id=${company.id}`}
                 className="text-gold-400 hover:underline"
               >
                 Dilution Tracker
@@ -952,6 +1011,10 @@ export default function CompanyProfileContent({
               </ul>
             </div>
           )}
+          {/* A company already linked in the ring above is not listed twice. */}
+          <SimilarCompanies
+            companies={similar.filter((s) => !peers.some((p) => p.id === s.id))}
+          />
           {terms.length > 0 && (
             <div className="mt-8">
               <h3 className="text-lg font-semibold text-slate-200 mb-3">

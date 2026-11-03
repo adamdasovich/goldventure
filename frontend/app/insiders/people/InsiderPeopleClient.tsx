@@ -10,6 +10,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import { displayInsiderName } from "@/lib/insiderIndexing";
 import {
   fetchInsiderJson,
   formatDate,
@@ -82,6 +84,14 @@ export default function InsiderPeopleClient({
                     ) : (
                       <span className="text-slate-200">{p.name}</span>
                     )}
+                    {/* Under the name rather than in a column of its own,
+                        so the table is no wider on a phone. */}
+                    <div className="mt-1">
+                      <AskSocratesLink
+                        question={`What else has ${displayInsiderName(p.name)} bought or sold, and in which companies?`}
+                        via="insider_row"
+                      />
+                    </div>
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-slate-300">
                     {p.companies ?? "—"}

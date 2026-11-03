@@ -3,6 +3,7 @@ import Link from "next/link";
 import { fetchPlatformStats } from "@/lib/platformStats";
 import SiteHeader from "@/components/SiteHeader";
 import { jsonLd } from "@/lib/jsonLd";
+import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
 
 export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
@@ -166,7 +167,7 @@ export default async function AboutPage() {
                     <span className="text-amber-500 mr-2">•</span>
                     <span>
                       <strong className="text-white">
-                        Run 19 purpose-built tools:
+                        Run {AVAILABLE_COUNT} purpose-built tools:
                       </strong>{" "}
                       rank deposits by grade, measure warrant overhang and
                       dilution, scan drill results across the sector, and
@@ -291,7 +292,12 @@ export default async function AboutPage() {
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
                 <div className="text-3xl mb-3">💰</div>
                 <h3 className="text-lg font-semibold text-white mb-2">
-                  Financing Tracker
+                  <Link
+                    href="/closed-financings"
+                    className="hover:text-amber-400 transition-colors"
+                  >
+                    Closed Financings
+                  </Link>
                 </h3>
                 <p className="text-sm text-slate-400">
                   Monitor private placements, debt financings, and capital
@@ -323,7 +329,7 @@ export default async function AboutPage() {
                   News Aggregation
                 </h3>
                 <p className="text-sm text-slate-400">
-                  Real-time news releases and press announcements
+                  Lightning-fast news releases and press announcements
                 </p>
               </div>
               <div className="bg-slate-900 p-6 rounded-lg border border-slate-700">
@@ -374,7 +380,7 @@ export default async function AboutPage() {
                 </div>
                 <div>
                   <h3 className="text-xl font-semibold text-amber-400 mb-4">
-                    Real-Time Data Pipeline
+                    Lightning-Fast Data Pipeline
                   </h3>
                   <p className="text-slate-300 mb-4">
                     Automated data collection and processing ensures you have
@@ -384,7 +390,7 @@ export default async function AboutPage() {
                   <ul className="space-y-2 text-slate-400 text-sm">
                     <li>• Daily news release monitoring</li>
                     <li>• Automatic financing detection and alerts</li>
-                    <li>• Real-time precious metals pricing</li>
+                    <li>• Lightning-fast precious metals pricing</li>
                   </ul>
                 </div>
               </div>

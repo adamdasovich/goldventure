@@ -26,6 +26,7 @@ export function OnlineUsers({ users, typingUsers }: OnlineUsersProps) {
     mining_company: "Mining Company",
     company: "Company",
     prospector: "Prospector",
+    broker: "Broker / Advisor",
     analyst: "Analyst",
     student: "Student",
     admin: "Admin",

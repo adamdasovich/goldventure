@@ -5,8 +5,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { openAskEditor } from "@/components/AskEditorWidget";
 import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
-import { ASK_SOCRATES_PATH } from "@/lib/socrates";
-import { trackSocrates } from "@/lib/analytics";
+import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
+import { trackMapClick, trackSocrates } from "@/lib/analytics";
+import { useAuth } from "@/contexts/AuthContext";
 import {
   PLATFORM_STATS_FALLBACK,
   fmtCount,
@@ -17,19 +18,31 @@ import {
 /* ─── The Platform Map ───
    One diagram for the whole product: Ask Socrates sits at the top as the
    way into the library, with the sources he reads listed inside his card,
-   and every user-facing feature hangs below in five job-based clusters.
-   The connector means the features draw on the same library he answers
-   from, not that he runs them; the card's copy says so in those terms.
+   and every user-facing feature hangs below in six job-based clusters, two
+   rows of three on a wide screen: Research, Markets and Financings, then
+   Stay Current, Connect and Learn. The connector means the features draw
+   on the same library he answers from, not that he runs them; the card's
+   copy says so in those terms.
 
    The top card was "The Intelligence Engine" until 2026-11-03: a second
    name pitching what Socrates does, above a flagship "Ask Socrates" card
    that said it again. It became his card and the duplicate left the
    Ask & Analyze cluster.
 
-   Every card is a link to the real route, so the map doubles as navigation.
-   It used to select a card and explain it in a detail panel at the bottom;
-   on a phone that panel sat ~500px below the tap, so nothing visibly
-   happened. Used on the homepage and on /platform. */
+   The clusters were re-cut the same day. Five columns had the markets
+   pages (indexes, insiders, metals) nowhere on the map, the financing
+   pages under names the header did not use, and three cards that went
+   somewhere else: Data Export and Company Forums both opened /companies
+   (the export button lives there, and HOW_IT_WORKS says so; forums are
+   per company with no index of their own), and Privacy is in the footer.
+   The financing cards now carry the header's names, in the order a round
+   lives.
+
+   Every card is a link to the real route, so the map doubles as navigation,
+   and every click is counted as `map_click` with the card's key. It used
+   to select a card and explain it in a detail panel at the bottom; on a
+   phone that panel sat ~500px below the tap, so nothing visibly happened.
+   Used on the homepage and on /platform. */
 
 const SOURCES = [
   "press releases",
@@ -42,8 +55,9 @@ const SOURCES = [
 ];
 
 const CLUSTERS = [
-  "Ask & Analyze",
-  "Invest",
+  "Research",
+  "Markets",
+  "Financings",
   "Stay Current",
   "Connect",
   "Learn",
@@ -60,14 +74,19 @@ interface MapNode {
   flagship?: boolean;
   /** Real destination. Omitted only for the editor card, which opens in place. */
   href?: string;
+  /** Where the card goes for a signed-in visitor, when that differs. */
+  signedInHref?: string;
   /** Opens the Message the Editor panel instead of navigating. */
   editor?: boolean;
 }
 
+/* Keys are the analytics `key`; the ones that predate the 2026-11-03 re-cut
+   (companies, tools, financings, closed, exchange, briefing, ...) kept their
+   names so the counts stay comparable across it. */
 const NODES: MapNode[] = [
   {
     key: "companies",
-    cluster: "Ask & Analyze",
+    cluster: "Research",
     title: "Company Directory",
     sub: "Hundreds of junior miners: profile, news, filings",
     flagship: true,
@@ -75,46 +94,77 @@ const NODES: MapNode[] = [
   },
   {
     key: "tools",
-    cluster: "Ask & Analyze",
+    cluster: "Research",
     title: "Investor Tools Suite",
-    sub: `${AVAILABLE_COUNT} purpose-built screeners`,
+    sub: `${AVAILABLE_COUNT} screeners & analyzers`,
     href: "/investor-tools",
   },
   {
-    key: "csv",
-    cluster: "Ask & Analyze",
-    title: "Data Export",
-    sub: "Your dataset, as CSV",
-    href: "/companies",
+    key: "answers",
+    cluster: "Research",
+    title: "Published Answers",
+    sub: "Questions Socrates answered, with sources",
+    href: SOCRATES_ANSWERS_PATH,
+  },
+  {
+    key: "indexes",
+    cluster: "Markets",
+    title: "JMI Indexes",
+    sub: "Junior mining benchmarks by metal, calculated every trading day",
+    href: "/indexes",
+  },
+  {
+    key: "insiders",
+    cluster: "Markets",
+    title: "Insider Activity",
+    sub: "Who is buying their own stock, from SEDI filings",
+    href: "/insiders",
+  },
+  {
+    key: "metals",
+    cluster: "Markets",
+    title: "Metals Prices",
+    sub: "Gold, silver, copper, uranium and more, with charts",
+    href: "/metals",
   },
   {
     key: "financings",
-    cluster: "Invest",
-    title: "Open Financing Tracker",
-    sub: "Participate in live rounds",
+    cluster: "Financings",
+    title: "Open Financings",
+    sub: "Rounds still raising money",
     flagship: true,
     href: "/open-financings",
   },
   {
+    key: "portal",
+    cluster: "Financings",
+    title: "Placement Portal",
+    sub: "Accredited investors: qualify and subscribe",
+    href: "/financial-hub",
+  },
+  {
     key: "closed",
-    cluster: "Invest",
-    title: "Closed Financings Archive",
-    sub: "Every closed deal, with terms",
+    cluster: "Financings",
+    title: "Closed Financings",
+    sub: "Every closed round, with its terms",
     href: "/closed-financings",
   },
   {
-    key: "exchange",
-    cluster: "Invest",
-    title: "Prospector's Exchange",
-    sub: "Buy & sell mineral claims",
-    href: "/properties",
+    key: "roundup",
+    cluster: "Financings",
+    title: "Weekly Financing Roundup",
+    sub: "The week's raises in one report",
+    href: "/reports/financings",
   },
   {
     key: "briefing",
     cluster: "Stay Current",
     title: "Daily Briefing",
-    sub: "Your companies, each morning",
+    sub: "What changed at the companies you watch",
+    // The briefing itself is on the dashboard; /daily-briefing explains it
+    // to someone without an account.
     href: "/daily-briefing",
+    signedInHref: "/dashboard",
   },
   {
     key: "news",
@@ -135,29 +185,36 @@ const NODES: MapNode[] = [
     key: "weekly",
     cluster: "Stay Current",
     title: "Weekly Snapshot",
-    sub: "Fridays after close",
+    sub: "The industry's week in one report, Fridays after close",
     href: "/reports/weekly",
+  },
+  {
+    key: "core-shack",
+    cluster: "Stay Current",
+    title: "The Core Shack",
+    sub: "One junior a week, labelled as paid, beside our own data on it",
+    href: "/core-shack",
   },
   {
     key: "events",
     cluster: "Connect",
     title: "Live Company Events",
-    sub: "Management Q&A, archived",
+    sub: "Company webinars and presentations, running or scheduled",
     href: "/#happening-now",
-  },
-  {
-    key: "forums",
-    cluster: "Connect",
-    title: "Company Forums",
-    sub: "Talk directly to management",
-    href: "/companies",
   },
   {
     key: "editor",
     cluster: "Connect",
     title: "Message the Editor",
-    sub: "There is a person behind this site. Ask where a number came from, report what is broken, or say what to build next. Replies land in the same window.",
+    sub: "A person reads and replies: ask where a number came from, or say what to build next",
     editor: true,
+  },
+  {
+    key: "exchange",
+    cluster: "Connect",
+    title: "Prospectors EX",
+    sub: "Mineral claims for sale; list yours free",
+    href: "/properties",
   },
   {
     key: "guide",
@@ -171,15 +228,15 @@ const NODES: MapNode[] = [
     cluster: "Learn",
     title: "Glossary",
     sub: (s) =>
-      `${fmtCount(s.glossary_terms)} terms across geology, operations, finance, reporting and regulatory, from assay to NI 43-101. Members can suggest a term.`,
+      `${fmtCount(s.glossary_terms)} mining and financing terms, from assay to NI 43-101`,
     href: "/glossary",
   },
   {
-    key: "privacy",
+    key: "store",
     cluster: "Learn",
-    title: "Privacy",
-    sub: "What we collect, why we use it, who we share it with, how long we keep it, and how to reach us about your data.",
-    href: "/privacy",
+    title: "Store",
+    sub: "Mineral specimens, field gear and a resource library",
+    href: "/store",
   },
 ];
 
@@ -208,7 +265,7 @@ const HOW_IT_WORKS: { lead: string; body: string }[] = [
   },
   {
     lead: "Point-and-click when you prefer it.",
-    body: "The screeners, the financing trackers, the news archive and company pages draw on the same library Socrates reads, for when you would rather browse than ask.",
+    body: "The screeners, the financing pages, the news archive and company pages draw on the same library Socrates reads, for when you would rather browse than ask.",
   },
   {
     lead: "Take it with you.",
@@ -229,6 +286,7 @@ export default function PlatformMap({
   const s = stats ?? PLATFORM_STATS_FALLBACK;
   const [expanded, setExpanded] = useState(false);
   const pathname = usePathname();
+  const { user } = useAuth();
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7">
@@ -239,8 +297,10 @@ export default function PlatformMap({
       />
 
       {/* ── Ask Socrates ── */}
-      {/* Collapsed: three sentences, one live line and a row of two pills
-          (ask, see how it works), which wraps to two rows on a 320px phone.
+      {/* Collapsed: three sentences, one live line, a row of two pills
+          (ask, see how it works), which wraps to two rows on a 320px phone,
+          and a text link to his published answers; a third pill would have
+          made that three rows.
           It used to print six counts and the crawl schedule, which took most
           of a phone screen and said nothing about what the thing does for a
           reader. The
@@ -304,6 +364,14 @@ export default function PlatformMap({
           </button>
         </div>
 
+        <Link
+          href={SOCRATES_ANSWERS_PATH}
+          onClick={() => trackMapClick("socrates_answers")}
+          className="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-gold-400 transition-colors hover:text-gold-300"
+        >
+          Read published answers &rarr;
+        </Link>
+
         {/* Always rendered, hidden when collapsed, so the button's
             aria-controls names an element that exists. */}
         <div
@@ -339,7 +407,9 @@ export default function PlatformMap({
       />
 
       {/* ── The features, grouped by what you want to do ── */}
-      <div className="relative grid grid-cols-1 gap-3 min-[375px]:grid-cols-2 sm:gap-4 lg:grid-cols-5 lg:gap-3.5">
+      {/* Two rows of three at lg: six clusters in one row would leave each
+          card too narrow for its line. */}
+      <div className="relative grid grid-cols-1 gap-3 min-[375px]:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:gap-x-4 lg:gap-y-6">
         {CLUSTERS.map((cluster) => (
           <div key={cluster} className="flex flex-col gap-2">
             <p className="border-b border-slate-700/60 pb-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-slate-500">
@@ -364,17 +434,26 @@ export default function PlatformMap({
                   </span>
                 </>
               );
+              const href = (user && n.signedInHref) || n.href;
               return n.editor ? (
                 <button
                   key={n.key}
                   type="button"
-                  onClick={openAskEditor}
+                  onClick={() => {
+                    trackMapClick(n.key);
+                    openAskEditor();
+                  }}
                   className={`w-full ${className}`}
                 >
                   {body}
                 </button>
               ) : (
-                <Link key={n.key} href={n.href!} className={className}>
+                <Link
+                  key={n.key}
+                  href={href!}
+                  onClick={() => trackMapClick(n.key)}
+                  className={className}
+                >
                   {body}
                 </Link>
               );

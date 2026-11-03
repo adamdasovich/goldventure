@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import IndexChart from "@/components/indexes/IndexChart";
+import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import {
   changeClass,
   fmtLevel,
@@ -196,14 +197,18 @@ export default function IndexesClient({
           )}
         </div>
         {selected && (
-          <p className="mt-3 text-sm">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <Link
               href={`/indexes/${selected.code}`}
               className="text-gold-400 hover:underline"
             >
               Members, weights and changes for the {selected.name} →
             </Link>
-          </p>
+            <AskSocratesLink
+              question={`Which members moved the ${selected.name} this week?`}
+              via="index_page"
+            />
+          </div>
         )}
       </section>
 
