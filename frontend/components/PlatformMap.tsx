@@ -312,7 +312,7 @@ export default function PlatformMap({
         <h2 className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
           Ask Socrates
         </h2>
-        <p className="mx-auto mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">
+        <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
           Hundreds of junior mining companies, with their press releases,
           financings and technical reports, in one library refreshed every
           morning. Ask Socrates a question in plain English and get a sourced
@@ -373,11 +373,13 @@ export default function PlatformMap({
         </Link>
 
         {/* Always rendered, hidden when collapsed, so the button's
-            aria-controls names an element that exists. */}
+            aria-controls names an element that exists. Capped like the
+            paragraph above: the card spans the map since 2026-11-03, and
+            these are its longest lines. */}
         <div
           id="socrates-details"
           hidden={!expanded}
-          className="mt-4 border-t border-gold-500/20 pt-4 text-left"
+          className="mx-auto mt-4 max-w-2xl border-t border-gold-500/20 pt-4 text-left"
         >
           <ul className="space-y-3 text-sm leading-relaxed text-slate-300">
             {HOW_IT_WORKS.map(({ lead, body }) => (

@@ -155,8 +155,8 @@ export default function HomeClient({
 
         {/* One composition filling the zone between the ticker and the map
             frame: Socrates on the left, vertically centred against the whole
-            text stack — badge, headline, CTA and the map section's heading —
-            which shares one left edge. Stacks centred on mobile. */}
+            text stack — badge, headline, question chips and the latest
+            answer — which shares one left edge. Stacks centred on mobile. */}
         <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-6 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
           {/* Left click: /ask-socrates. Right click (or a long press on a
               phone): the easter egg — he vibrates and farts. */}
@@ -182,13 +182,30 @@ export default function HomeClient({
             </h1>
             {/* Show what to ask, not only that you can: three questions
                 that prefill Socrates, and one answer he has already given,
-                readable without an account. The news link shares the chips'
-                row and size; the separate button row under it came off
-                2026-11-03 for vertical room. */}
-            <p className="mb-2 text-xs uppercase tracking-[0.14em] text-slate-500">
-              Ask Socrates
+                readable without an account. The button row under them came
+                off 2026-11-03 for vertical room: the label is now the empty
+                entry to /ask-socrates (its padding, cancelled by the negative
+                margin, is the 44px phone target without adding height), and
+                the news link sits in the chip row in slate so it does not
+                read as a fourth question. */}
+            <p className="mb-2 text-xs uppercase tracking-[0.14em]">
+              <Link
+                href={ASK_SOCRATES_PATH}
+                onClick={() =>
+                  trackSocrates("open", {
+                    surface: "home",
+                    via: "home_hero_label",
+                  })
+                }
+                className="-my-3.5 inline-flex items-center gap-1 py-3.5 text-slate-400 transition-colors hover:text-gold-300 md:my-0 md:py-0"
+              >
+                Ask Socrates
+                <span aria-hidden="true">&rarr;</span>
+              </Link>
             </p>
-            <div className="mb-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+            <div
+              className={`${latestAnswer ? "mb-3 " : ""}flex flex-wrap items-center justify-center gap-2 sm:justify-start`}
+            >
               {HERO_QUESTIONS.map((q) => (
                 <AskSocratesLink
                   key={q.label}
@@ -200,9 +217,10 @@ export default function HomeClient({
               ))}
               <Link
                 href="/news"
-                className="inline-flex min-h-11 md:min-h-9 items-center rounded-full border border-gold-500/40 px-3 py-1 text-xs font-medium text-gold-300 transition-colors hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200"
+                className="inline-flex min-h-11 md:min-h-9 items-center gap-1 rounded-full border border-slate-600 px-3 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-slate-400 hover:text-slate-100"
               >
-                Recent Company News →
+                Recent Company News
+                <span aria-hidden="true">&rarr;</span>
               </Link>
             </div>
             {latestAnswer && (
@@ -231,7 +249,7 @@ export default function HomeClient({
       {coreShack && (
         <section
           aria-label="The Core Shack"
-          className="px-4 sm:px-6 lg:px-8 pb-2 md:pb-4"
+          className="px-4 sm:px-6 lg:px-8 pt-2 md:pt-3 pb-2 md:pb-4"
         >
           <div className="max-w-5xl mx-auto">
             <CoreShackTeaser card={coreShack} />
