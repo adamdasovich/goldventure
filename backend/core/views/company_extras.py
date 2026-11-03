@@ -375,6 +375,29 @@ DOCUMENT_TYPE_LABELS = {**dict(Document.DOCUMENT_TYPES), **TECHNICAL_REPORT_LABE
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+def project_owner(request, project_id):
+    """
+    GET /api/project-owner/<project_id>/ -> {project_id, company_id}; 404 for
+    an unknown or inactive project.
+
+    For frontend/proxy.ts, which only needs to know whose project an id is
+    before the project route renders: it used to fetch the full
+    ProjectDetailSerializer payload (resources, studies) for that, and the
+    route then fetched it again. Cached an hour, as the proxy caches it.
+    """
+    key = f'project-owner:{project_id}'
+    company_id = cache.get(key)
+    if company_id is None:
+        company_id = (Project.objects.filter(pk=project_id, is_active=True)
+                      .values_list('company_id', flat=True).first())
+        if company_id is None:
+            return Response({'error': 'Project not found'}, status=status.HTTP_404_NOT_FOUND)
+        cache.set(key, company_id, 3600)
+    return Response({'project_id': project_id, 'company_id': company_id})
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
 def project_disclosures(request, company_id, project_id):
     company, missing = _company_or_404(request, company_id)
     if missing:

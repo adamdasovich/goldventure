@@ -296,6 +296,28 @@ export function sumAmounts(terms: StructureTerms[]): number {
   return terms.reduce((acc, t) => acc + parseAmount(t.amount), 0);
 }
 
+/** Financing amounts are in the round's own currency: CAD for the TSX,
+ *  TSX-V and CSE issuers. The same rule as `_money` in
+ *  backend/core/tasks_alerts.py (the alerts email). */
+const CAD_EXCHANGES = ["tsx", "tsxv", "cse"];
+
+export function amountPrefix(exchange?: string | null): string {
+  return CAD_EXCHANGES.includes((exchange ?? "").toLowerCase()) ? "C$" : "$";
+}
+
+/** "C$4.5M" / "C$750K" / "C$1,250"; "Amount not stated" when absent. */
+export function shortAmount(
+  raw: string | number | null | undefined,
+  exchange?: string | null,
+): string {
+  const v = raw == null ? NaN : typeof raw === "number" ? raw : parseFloat(raw);
+  if (!Number.isFinite(v) || v <= 0) return "Amount not stated";
+  const prefix = amountPrefix(exchange);
+  if (v >= 1_000_000) return `${prefix}${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1_000) return `${prefix}${Math.round(v / 1_000)}K`;
+  return `${prefix}${Math.round(v).toLocaleString()}`;
+}
+
 export function moneyLabel(value: number | string | null | undefined): string {
   const n =
     typeof value === "number" ? value : parseAmount(String(value ?? ""));

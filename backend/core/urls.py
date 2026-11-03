@@ -112,6 +112,7 @@ urlpatterns = [
     path('companies/<int:company_id>/projects/<int:project_id>/disclosures/',
          company_extras_views.project_disclosures, name='project_disclosures'),
     path('project-pages/', company_extras_views.project_pages, name='project_pages'),
+    path('project-owner/<int:project_id>/', company_extras_views.project_owner, name='project_owner'),
     path('insiders/recent/', views.insider_activity_board, name='insider_activity_board'),
     # Insider profile pages (public, indexable): index, sitemap feed, one person.
     path('insiders/people/', views.insider_people_index, name='insider_people_index'),

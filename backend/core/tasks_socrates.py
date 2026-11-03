@@ -35,6 +35,9 @@ MAX_RECURRING_PER_RUN = 200
 # is not asked (and not charged) this week; the oldest-run dialogues go
 # first next time.
 RECURRING_RUN_BUDGET_S = 50 * 60
+# And a fixed end for the beat run, whenever it got a worker: ten minutes
+# before the 8:00 AM Saturday email reads the answers.
+RECURRING_DEADLINE = dtime(7, 50)
 # Provider errors in a row (busy, rate limit) before the run stops: the
 # rest would fail the same way, and each was a reserved question given back.
 MAX_CONSECUTIVE_API_ERRORS = 3
@@ -75,8 +78,7 @@ class _BillingPaused(Exception):
 def recurring_week_start(now: Optional[datetime] = None) -> datetime:
     """Monday 00:00 in Toronto (settings.TIME_ZONE) of the current week, as
     an aware datetime. A dialogue whose recurring_last_run_at is at or after
-    it has had this week's question; the briefing email reads answers
-    created since it. ``now`` is for tests."""
+    it has had this week's question. ``now`` is for tests."""
     from django.utils import timezone
 
     from core.trading_calendar import today_et
@@ -135,7 +137,9 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
 
     from claude_integration import billing
     from core.models import SocratesDialogue
-    from core.views.ai_chat import MAX_CHAT_MESSAGE_CHARS, answer_question, get_or_create_ai_usage
+    from core.views.ai_chat import (
+        MAX_CHAT_MESSAGE_CHARS, AnsweredButNotSaved, answer_question, get_or_create_ai_usage,
+    )
     from mcp_servers.data_filter import check_prompt_injection
 
     question = first_question(dialogue)
@@ -174,6 +178,12 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
             user, question, usage=usage, company=dialogue.company, log_tag=tag,
             options={'mode': RECURRING_MODE, 'dialogue_id': dialogue.pk, 'save': True},
         )
+    except AnsweredButNotSaved:
+        # The claim stays: the model answered and the question was charged,
+        # and asking again (the next run, a manual --apply) would charge it
+        # a second time.
+        logger.exception('[SOCRATES RECURRING] dialogue %s: answered but not saved', dialogue.pk)
+        return 'unsaved'
     except SoftTimeLimitExceeded:
         unclaim()
         raise
@@ -196,12 +206,26 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
     return 'answered'
 
 
+def recurring_deadline() -> datetime:
+    """Today's RECURRING_DEADLINE in Toronto, as an aware datetime."""
+    from django.utils import timezone
+
+    from core.trading_calendar import today_et
+    tz = timezone.get_default_timezone()
+    return datetime.combine(today_et(), RECURRING_DEADLINE, tzinfo=tz)
+
+
 def run_recurring_questions(limit: int = MAX_RECURRING_PER_RUN, dialogue_id: Optional[int] = None,
-                            budget_s: float = RECURRING_RUN_BUDGET_S) -> Dict:
-    """Ask every due recurring dialogue once, in series, within the budget.
-    Stops on the billing pause, on MAX_CONSECUTIVE_API_ERRORS provider
-    errors in a row, on the time budget or the task's soft time limit.
-    Writes one summary line to the log and returns the counts."""
+                            budget_s: float = RECURRING_RUN_BUDGET_S,
+                            deadline: Optional[datetime] = None) -> Dict:
+    """Ask every due recurring dialogue once, in series, within the budget
+    and before ``deadline`` (the beat run passes 7:50 AM; a manual run has
+    none). Stops on the billing pause, on MAX_CONSECUTIVE_API_ERRORS
+    provider errors in a row, on the time budget, the deadline or the
+    task's soft time limit. Writes one summary line to the log and returns
+    the counts."""
+    from django.utils import timezone
+
     started = time.monotonic()
     week_start = recurring_week_start()
     due = due_recurring_dialogues(limit=limit, dialogue_id=dialogue_id, week_start=week_start)
@@ -212,6 +236,9 @@ def run_recurring_questions(limit: int = MAX_RECURRING_PER_RUN, dialogue_id: Opt
     for dialogue in due:
         if time.monotonic() - started > budget_s:
             stopped = 'time budget'
+            break
+        if deadline is not None and timezone.now() >= deadline:
+            stopped = f'past the {deadline.strftime("%H:%M")} deadline'
             break
         asked += 1
         try:
@@ -268,20 +295,28 @@ def run_recurring_socrates_questions_task(limit: int = MAX_RECURRING_PER_RUN) ->
     ``created_at``. A dialogue answered this week has both turns created at
     or after recurring_week_start() (Monday 00:00 Toronto). A dialogue the
     run did not reach, or whose owner had no question left, has none.
+
+    The run stops at RECURRING_DEADLINE (7:50 AM) whenever it started: the
+    scrape queue can still be busy with the night's hunts at 6:00, and an
+    answer finished after the 8:00 AM email would not be mailed that week.
     """
-    return run_recurring_questions(limit=limit)
+    return run_recurring_questions(limit=limit, deadline=recurring_deadline())
 
 
 def recurring_answers(user, since: Optional[datetime] = None) -> List[Dict]:
     """
     This week's recurring answers for one user, for the Saturday email: one
-    row per recurring dialogue answered since ``since`` (default
-    recurring_week_start()), the newest re-ask's answer. A turn the reader
-    typed in the same dialogue on Saturday is not mistaken for it: the answer
-    is the assistant turn that follows the 'recurring' user turn.
+    row per recurring dialogue answered since ``since`` (default: the last
+    seven days, so a briefing re-run on a later day still finds Saturday's
+    answers, which a since-Monday window lost), the newest re-ask's answer.
+    A turn the reader typed in the same dialogue on Saturday is not mistaken
+    for it: the answer is the assistant turn that follows the 'recurring'
+    user turn.
     """
+    from django.utils import timezone
+
     from core.models import SocratesDialogue
-    since = since or recurring_week_start()
+    since = since or (timezone.now() - timedelta(days=7))
     rows = []
     for d in (SocratesDialogue.objects.filter(user=user, recurring_weekly=True)
               .select_related('company').order_by('id')):

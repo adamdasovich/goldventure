@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { dashboardAPI } from "@/lib/api";
 import { trackDashboard } from "@/lib/analytics";
@@ -214,9 +214,17 @@ export function useBriefing() {
       .finally(() => setLoading(false));
   }, [accessToken]);
 
+  /* Once per page load, when the session is there. refresh is rebuilt on
+     every token change, and the hourly token refresh re-running this
+     fetch moved last_briefing_seen while the reader was away, so the
+     badge and the next visit's "since your last visit" lost that time.
+     Explicit refreshes (after a watchlist change) still go through. */
+  const fetchedOnce = useRef(false);
   useEffect(() => {
+    if (fetchedOnce.current || !accessToken) return;
+    fetchedOnce.current = true;
     refresh();
-  }, [refresh]);
+  }, [accessToken, refresh]);
 
   // The first-Watch email offer (components/WatchEmailPrompt.tsx) can turn
   // the Saturday email on while the dashboard is open.

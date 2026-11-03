@@ -633,16 +633,22 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
 
 
 def merge_sources(groups: Iterable[Iterable[Dict]], limit: int = 24) -> List[Dict]:
-    """Flatten and de-duplicate (by url, else title) keeping first-seen order."""
+    """Flatten and de-duplicate (by url, else title) keeping first-seen order.
+    Investor-tool links (kind 'tool', from tool_links) go after everything
+    else, so under the cap they only fill places the evidence left: a
+    six-company question used to spend most of the 24 on Dilution Tracker
+    and Warrant Radar links and drop later releases and filings."""
+    flat = [s for g in groups for s in (g or [])]
+    ordered = ([s for s in flat if s.get("kind") != "tool"]
+               + [s for s in flat if s.get("kind") == "tool"])
     seen = set()
     out: List[Dict] = []
-    for group in groups:
-        for s in group or []:
-            key = (s.get("url") or "").rstrip("/") or s.get("title", "").lower()
-            if not key or key in seen:
-                continue
-            seen.add(key)
-            out.append(s)
-            if len(out) >= limit:
-                return out
+    for s in ordered:
+        key = (s.get("url") or "").rstrip("/") or s.get("title", "").lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+        if len(out) >= limit:
+            break
     return out

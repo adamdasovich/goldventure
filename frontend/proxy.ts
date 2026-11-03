@@ -123,7 +123,9 @@ async function lookupProjectCompany(projectId: string): Promise<ProjectLookup> {
   }
 
   try {
-    const res = await fetch(`${API_BASE_URL}/projects/${projectId}/`, {
+    // The owner only (backend project_owner), not the whole project record
+    // the route is about to fetch anyway. 404 for unknown or inactive.
+    const res = await fetch(`${API_BASE_URL}/project-owner/${projectId}/`, {
       next: { revalidate: 3600 },
     });
     if (res.status === 404) {
@@ -133,9 +135,9 @@ async function lookupProjectCompany(projectId: string): Promise<ProjectLookup> {
       return { status: "missing" };
     }
     if (!res.ok) return { status: "unavailable" };
-    const project = await res.json();
-    // ProjectDetailSerializer nests the company; a bare id is accepted too.
-    const owner = project?.company?.id ?? project?.company;
+    const { company_id: owner } = (await res.json()) as {
+      company_id?: number | null;
+    };
     if (owner === undefined || owner === null) return { status: "unavailable" };
     const companyId = String(owner);
     projectCache.set(projectId, { companyId, at: Date.now() });

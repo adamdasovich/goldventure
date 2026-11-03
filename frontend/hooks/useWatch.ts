@@ -43,7 +43,7 @@ function ensureLoaded(token: string): Promise<void> {
   }
   loadedFor = token;
   editsDuringLoad.clear();
-  inflight = watchlistAPI
+  const load: Promise<void> = watchlistAPI
     .get(token)
     .then((res) => {
       if (loadedFor !== token) return;
@@ -59,14 +59,20 @@ function ensureLoaded(token: string): Promise<void> {
          because it sends the state it wants (see useWatch.toggle) */
     })
     .finally(() => {
+      // Only the newest load settles the store. A token refresh can start
+      // a second load before the first returns; the first one clearing the
+      // marker left edits made meanwhile unrecorded, and the second's
+      // response then overwrote them.
+      if (inflight !== load) return;
+      inflight = null;
       if (loadedFor === token) {
         loaded = true;
         editsDuringLoad.clear();
         emit();
       }
-      inflight = null;
     });
-  return inflight;
+  inflight = load;
+  return load;
 }
 
 function forget() {
@@ -86,6 +92,13 @@ export function setWatchedLocally(companyId: number, isWatched: boolean) {
   else next.delete(companyId);
   watched = next;
   emit();
+}
+
+/** True once the first watchlist load has finished (a failure included).
+ *  Read during render by a component that also calls useWatchedIds, which
+ *  re-renders it when this changes. */
+export function isWatchlistLoaded(): boolean {
+  return loaded;
 }
 
 /** The watched company ids, kept current. */

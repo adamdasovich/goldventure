@@ -5,7 +5,7 @@ import Link from "next/link";
 import WatchButton from "@/components/WatchButton";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import EmailSwitch from "@/components/dashboard/EmailSwitch";
-import { useWatchedIds } from "@/hooks/useWatch";
+import { isWatchlistLoaded, useWatchedIds } from "@/hooks/useWatch";
 import { trackDashboard } from "@/lib/analytics";
 import { dashboardExtrasAPI, type SuggestedCompany } from "@/lib/accountApi";
 import type { Onboarding } from "@/components/dashboard/useBriefing";
@@ -106,9 +106,11 @@ export default function StartHere({
   const refreshPending = useRef(false);
 
   // The shared watchlist copy is empty until it loads; until then the
-  // count the page loaded with stands in.
-  const watchCount =
-    watchedIds.size > 0 ? watchedIds.size : (onboarding?.watch_count ?? 0);
+  // count the page loaded with stands in. Once loaded it is the truth,
+  // empty included: unwatching the only company unticks the step.
+  const watchCount = isWatchlistLoaded()
+    ? watchedIds.size
+    : (onboarding?.watch_count ?? 0);
   const watchDone = watchCount > 0;
   const emailDone = briefingEmail;
   const askDone = !!onboarding?.has_dialogue;

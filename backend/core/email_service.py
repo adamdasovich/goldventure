@@ -52,6 +52,30 @@ def add_utm(html, campaign):
     )
 
 
+def email_href(url, base=''):
+    """`url` as a link a mail client can open, or None.
+
+    Scraped release URLs are sometimes site-relative ('/wp-content/...pdf';
+    the web app resolves them in lib/newsReleases.ts releaseHref), and an
+    href like that is dead in every mail client. Resolved against `base`
+    (the company's website) when it is one; anything that is not http(s)
+    after that (mailto:, javascript:, a bare path with no base) is dropped,
+    and the caller shows the title without a link."""
+    from urllib.parse import urljoin
+
+    url = (url or '').strip()
+    if not url:
+        return None
+    if url.startswith('//'):
+        url = 'https:' + url
+    elif not url.lower().startswith(('http://', 'https://')):
+        base = (base or '').strip()
+        if not base.lower().startswith(('http://', 'https://')):
+            return None
+        url = urljoin(base if base.endswith('/') else base + '/', url)
+    return url if url.lower().startswith(('http://', 'https://')) else None
+
+
 # A recurring Socrates answer in the Saturday email is cut to about this much
 # text; the full answer is one link away.
 RECURRING_ANSWER_CHARS = 1200
@@ -1436,8 +1460,9 @@ class EmailService:
                 )
             for n in c.get('news', []):
                 title = escape(n['title'])
-                if n.get('url'):
-                    title = (f'<a href="{escape(n["url"])}" style="color:#f1f5f9;'
+                href = email_href(n.get('url'), c.get('website') or '')
+                if href:
+                    title = (f'<a href="{escape(href)}" style="color:#f1f5f9;'
                              f'text-decoration:none;">{title}</a>')
                 summary = (
                     f'<div style="color:#94a3b8;font-size:12px;line-height:1.5;margin-top:2px;">'
@@ -1586,7 +1611,10 @@ class EmailService:
             body, truncated = _markdown_email_html(row.get('answer') or '', RECURRING_ANSWER_CHARS)
             path = row.get('url') or '/ask-socrates'
             full_url = escape(path if path.startswith('http') else f'{SITE_URL}{path}')
-            n_sources = len(row.get('sources') or [])
+            # What the answer rested on: not the investor-tool links or the
+            # "checked" rows (what was consulted, found or not).
+            n_sources = sum(1 for s in (row.get('sources') or [])
+                            if s.get('kind') not in ('tool', 'checked'))
             meta = [f'{n_sources} source{"" if n_sources == 1 else "s"}']
             if row.get('company'):
                 meta.insert(0, escape(row['company']))

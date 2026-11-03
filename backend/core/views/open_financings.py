@@ -17,6 +17,7 @@ from rest_framework.response import Response
 
 from ..entitlements import PAID_TIERS, resolve_effective_tier
 from ..query_guard import guard_query_params
+from .query_params import int_param
 from ..models import Financing
 
 
@@ -96,11 +97,7 @@ def open_financings_list(request):
         queryset = queryset.order_by('-announced_date')
 
     from ..insider_signals import participation_by_financing
-    raw_limit = request.query_params.get('limit')
-    try:
-        limit = max(1, min(int(raw_limit), 50)) if raw_limit else None
-    except ValueError:
-        limit = None
+    limit = int_param(request.query_params, 'limit', None, lo=1, hi=50)
 
     # Materialize once: the count, the insider take-up (one query for the
     # whole page) and the rows all read the same list. With a limit only

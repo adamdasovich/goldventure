@@ -100,7 +100,9 @@ function WatchlistManager({
 }: {
   watched: CompanyBlock[];
   busy: boolean;
-  onToggle: (companyId: number) => void;
+  /** `watch`: the state wanted (a chip removes, a search result adds),
+   *  sent explicitly so a list that is a moment stale cannot invert it. */
+  onToggle: (companyId: number, watch: boolean) => void;
 }) {
   const [search, setSearch] = useState("");
   const [results, setResults] = useState<SearchCompany[]>([]);
@@ -149,7 +151,7 @@ function WatchlistManager({
               {c.ticker || c.name}
               <button
                 type="button"
-                onClick={() => onToggle(c.company_id)}
+                onClick={() => onToggle(c.company_id, false)}
                 disabled={busy}
                 className="text-gold-400/70 hover:text-gold-200 disabled:opacity-50"
                 aria-label={`Remove ${c.name}`}
@@ -182,7 +184,7 @@ function WatchlistManager({
                   key={c.id}
                   type="button"
                   onClick={() => {
-                    if (!already) onToggle(c.id);
+                    if (!already) onToggle(c.id, true);
                     setSearch("");
                     setResults([]);
                   }}
@@ -520,11 +522,11 @@ export default function DailyBriefing({
   const [managing, setManaging] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const handleToggle = async (companyId: number) => {
+  const handleToggle = async (companyId: number, watch: boolean) => {
     if (!accessToken || busy) return;
     setBusy(true);
     try {
-      const res = await watchlistAPI.toggle(companyId, accessToken);
+      const res = await watchlistAPI.toggle(companyId, accessToken, watch);
       // Keep every Watch star on the page (the "Start here" list among
       // them) in step with the change made here.
       setWatchedLocally(companyId, res.watched);
@@ -571,7 +573,8 @@ export default function DailyBriefing({
     watchCount >= HINT_INDEX_MIN_WATCHED &&
     activeCompanies.some((c) => c.index);
   const showXrayHint =
-    (onboarding?.briefing_emails_received ?? 0) >= HINT_XRAY_MIN_BRIEFING_EMAILS;
+    (onboarding?.briefing_emails_received ?? 0) >=
+    HINT_XRAY_MIN_BRIEFING_EMAILS;
   const showAskHint =
     (onboarding?.account_age_days ?? 0) >= HINT_ASK_MIN_ACCOUNT_DAYS;
   const xrayHref = `/investor-tools/portfolio-xray?company_ids=${briefing.companies

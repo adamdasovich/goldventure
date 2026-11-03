@@ -41,12 +41,21 @@ NOTABLE_MOVE_PCT = 5.0         # a price move this big counts as "activity"
 # Helpers
 # --------------------------------------------------------------------------
 
-def _get_default_watchlist(user):
-    """Return the user's default watchlist, creating one if none exists."""
-    watchlist = (
+def find_default_watchlist(user):
+    """The user's watchlist (the default one, else their first), or None.
+    Never creates one: the header badge and the alerts digest read it on
+    every page load and every evening, and must not write. The one rule
+    for which list is "the" watchlist; _get_default_watchlist adds the
+    create."""
+    return (
         Watchlist.objects.filter(user=user, is_default=True).first()
         or Watchlist.objects.filter(user=user).first()
     )
+
+
+def _get_default_watchlist(user):
+    """Return the user's default watchlist, creating one if none exists."""
+    watchlist = find_default_watchlist(user)
     if watchlist is None:
         watchlist = Watchlist.objects.create(
             user=user, name='My Watchlist', is_default=True,
@@ -901,10 +910,7 @@ def since_last_visit(request):
 
     # The briefing's own watchlist, found without creating one: this is a
     # read on every page load and must not write.
-    watchlist = (
-        Watchlist.objects.filter(user=user, is_default=True).first()
-        or Watchlist.objects.filter(user=user).first()
-    )
+    watchlist = find_default_watchlist(user)
     ids = list(
         watchlist.companies.filter(is_deleted=False).values_list('id', flat=True)
     ) if watchlist else []

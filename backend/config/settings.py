@@ -594,7 +594,7 @@ CELERY_TASK_ROUTES = {
     # queries and a few Claude reads, no browser.
     'core.tasks_financing_hygiene.financing_hygiene_task':      {'queue': 'default'},
     'core.tasks_socrates.socrates_quality_report_task':         {'queue': 'default'},
-    # "Ask this every Monday": real Socrates answers, whose tools can build
+    # "Ask this every Saturday": real Socrates answers, whose tools can build
     # the RAG manager (~780MB with torch), which does not fit under
     # celery-worker's 850M MemoryMax. Same reason as import_guides below.
     'core.tasks_socrates.run_recurring_socrates_questions_task': {'queue': 'scrape'},

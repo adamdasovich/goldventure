@@ -70,7 +70,7 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
             'tools': t.tools_called, 'answer': (t.content or '')[:240],
             'duration_ms': t.duration_ms, 'rounds': t.rounds,
         })
-    # Monday re-asks ("Ask this every Monday", mode 'recurring') repeat by
+    # Saturday re-asks ("Ask this every Saturday", mode 'recurring') repeat by
     # design; counting them would bury the questions readers keep asking.
     questions = Counter(
         (c or '').strip().lower()[:120]

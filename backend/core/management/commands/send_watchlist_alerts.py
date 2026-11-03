@@ -19,9 +19,12 @@ class Command(BaseCommand):
     help = "Build today's watchlist alerts digests (dry run unless --apply)"
 
     def add_arguments(self, parser):
+        # A dry run is what happens without --apply. --dry-run is accepted
+        # so that typing it does what it says; it changes nothing, and it
+        # cannot be combined with --apply.
         mode = parser.add_mutually_exclusive_group()
-        mode.add_argument('--dry-run', action='store_true', default=True,
-                          help='Print who would get what; send nothing (the default)')
+        mode.add_argument('--dry-run', action='store_true',
+                          help='Print who would get what; send nothing (the default anyway)')
         mode.add_argument('--apply', action='store_true',
                           help='Send the digests and log them in WeeklyMailLog')
         parser.add_argument('--user', type=int, default=None,

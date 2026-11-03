@@ -5,6 +5,7 @@ import Link from "next/link";
 import { trackDashboard } from "@/lib/analytics";
 import { companyHref } from "@/lib/companyUrl";
 import { openFinancingsAPI, type OpenFinancingRow } from "@/lib/accountApi";
+import { shortAmount } from "@/lib/financing";
 
 const PANEL_ROWS = 5;
 
@@ -46,18 +47,6 @@ export function YourCompanyPanel({
       </Link>
     </section>
   );
-}
-
-function fmtAmount(raw: string | null, exchange?: string | null): string {
-  const v = raw == null ? NaN : parseFloat(raw);
-  if (!Number.isFinite(v) || v <= 0) return "Amount not stated";
-  // Amounts are in the round's own currency: CAD for the Canadian listings.
-  const prefix = ["tsx", "tsxv", "cse"].includes((exchange ?? "").toLowerCase())
-    ? "C$"
-    : "$";
-  if (v >= 1_000_000) return `${prefix}${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1_000) return `${prefix}${Math.round(v / 1_000)}K`;
-  return `${prefix}${Math.round(v).toLocaleString()}`;
 }
 
 function fmtDate(iso: string | null): string {
@@ -164,7 +153,7 @@ export function OpenFinancingsPanel() {
                 <span className="shrink-0 tabular-nums text-gold-300">
                   {f.is_locked
                     ? "Details on the list"
-                    : fmtAmount(f.amount_raised_usd, f.company_exchange)}
+                    : shortAmount(f.amount_raised_usd, f.company_exchange)}
                 </span>
               </Link>
             </li>

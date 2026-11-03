@@ -37,7 +37,7 @@ interface User {
   email: string;
   full_name: string;
   user_type: string;
-  /** The Monday watchlist email's opt-in; offered at the first Watch. */
+  /** The Saturday watchlist email's opt-in; offered at the first Watch. */
   email_briefing_enabled?: boolean;
   /** ISO timestamp; on /auth/me only. */
   date_joined?: string | null;
@@ -74,6 +74,17 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // Token refresh interval: 50 minutes (tokens expire in 1 hour)
 const TOKEN_REFRESH_INTERVAL = 50 * 60 * 1000;
+
+/** The front-door pages: registering from one of these lands on the
+ *  dashboard. From anywhere else the page reloads in place (see register). */
+const SIGNUP_TO_DASHBOARD_PATHS = new Set([
+  "/",
+  "/platform",
+  "/daily-briefing",
+  "/about",
+  "/pricing",
+  "/dashboard",
+]);
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 /** `/auth/me/` failed; `status` is 0 for a network failure. */
@@ -400,11 +411,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       trackSignUp("email", userType);
     }
 
-    // A question or a Watch the account wall interrupted is carried out on
-    // the page it came from (lib/pendingAction.ts), so stay there. Anyone
-    // else lands on the dashboard, where "Start here" takes a new account
-    // through its first steps. Either way a full load gives fresh state.
-    if (hasPendingAction()) {
+    // Stay on the page when signing up was about it: a question or a Watch
+    // the account wall interrupted is carried out there (lib/pendingAction
+    // .ts), and on any other page the account is what unlocks it (a gated
+    // tool, a financing, an event). Only from the front-door pages, where
+    // registering is about the account itself, does a new account go to
+    // the dashboard and its "Start here". Either way a full load.
+    if (
+      hasPendingAction() ||
+      !SIGNUP_TO_DASHBOARD_PATHS.has(window.location.pathname)
+    ) {
       window.location.reload();
     } else {
       // A full load on purpose, as the reload above: every provider starts

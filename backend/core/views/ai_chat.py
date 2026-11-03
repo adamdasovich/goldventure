@@ -204,6 +204,12 @@ def claude_chat(request):
         )
 
 
+class AnsweredButNotSaved(Exception):
+    """The model answered and the message was charged, but recording or
+    saving the answer then failed. A caller that retries on failure (the
+    Saturday re-ask) must not ask again: that would charge it twice."""
+
+
 def answer_question(user, message: str, *, usage, options: dict, company=None,
                     conversation_history=None, log_tag: str = 'claude_chat') -> dict:
     """
@@ -213,14 +219,15 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
     Returns the payload the blocking views send (answer, follow-up, sources,
     the dialogue brief, the quota left; tool inputs and results stripped).
 
-    Shared by claude_chat, company_chat and the Monday re-ask of recurring
+    Shared by claude_chat, company_chat and the Saturday re-ask of recurring
     dialogues (core/tasks_socrates.py), so the pipeline a scheduled question
     runs through cannot drift from the one a reader's question does.
 
     If the client or the model call raises, the reservation is given back
     (a request that produced nothing stays free) and the exception goes to
     the caller, which classifies it (_provider_error, billing.notice). Once
-    the model has answered, the message counts.
+    the model has answered, the message counts, and any later failure is
+    raised as AnsweredButNotSaved.
     """
     started = time.monotonic()
     try:
@@ -240,20 +247,23 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
         _release_if_unrecorded(usage, False)
         raise
 
-    # Record the real cost of the whole tool loop as the API reported it.
-    usage.record_usage(
-        result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
-        reserved=True,
-    )
-    tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
-    _log_assistant_turn(log_tag, user.id, tools_called, result.get('usage', {}))
+    try:
+        # Record the real cost of the whole tool loop as the API reported it.
+        usage.record_usage(
+            result.get('usage', {}).get('total_tokens') or FALLBACK_TOKENS_PER_MESSAGE,
+            reserved=True,
+        )
+        tools_called = [tc.get('tool') for tc in result.get('tool_calls', [])]
+        _log_assistant_turn(log_tag, user.id, tools_called, result.get('usage', {}))
 
-    result['usage_remaining'] = _usage_remaining(usage)
-    saved = persist_turns(
-        user, options, company, message, result.get('message', ''),
-        result.get('sources'), result.get('follow_up'), tools_called,
-        stats=_turn_stats(started, result),
-    )
+        result['usage_remaining'] = _usage_remaining(usage)
+        saved = persist_turns(
+            user, options, company, message, result.get('message', ''),
+            result.get('sources'), result.get('follow_up'), tools_called,
+            stats=_turn_stats(started, result),
+        )
+    except Exception as e:
+        raise AnsweredButNotSaved(str(e)) from e
     result['dialogue'] = saved
     result['dialogue_id'] = saved['id'] if saved else None
     # Tool inputs/results are the model's business, not the browser's.

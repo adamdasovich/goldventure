@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Callable, Dict, Optional
 
@@ -129,15 +129,15 @@ def _when(dt) -> str:
 
 
 def _watched_companies(user):
-    """The briefing's watchlist, found without creating one."""
-    from .models import Watchlist
+    """The briefing's watchlist, found without creating one (the same rule
+    as the briefing and the header badge: views.dashboard)."""
+    from .views.dashboard import find_default_watchlist
 
-    watchlist = (Watchlist.objects.filter(user=user, is_default=True).first()
-                 or Watchlist.objects.filter(user=user).first())
+    watchlist = find_default_watchlist(user)
     if watchlist is None:
         return []
     return list(watchlist.companies.filter(is_deleted=False)
-                .only('id', 'name', 'ticker_symbol', 'exchange'))
+                .only('id', 'name', 'ticker_symbol', 'exchange', 'website'))
 
 
 def collect_alerts(user, since, until, today) -> Optional[Dict]:
@@ -160,6 +160,7 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
     exchange_of = {c.id: c.exchange for c in companies}
     blocks = {
         c.id: {'company_id': c.id, 'name': c.name, 'ticker': _ticker_display(c),
+               'website': (c.website or '').strip(),
                'news': [], 'financings': [], 'insiders': [], 'price_move': None}
         for c in companies
     }
@@ -227,7 +228,9 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
                      f'Closed: {f.get_financing_type_display()}, '
                      f'{_money(f.amount_raised_usd, exchange_of.get(f.company_id))}'))
         for cid, rows in events.items():
-            rows.sort(key=lambda r: r[0])
+            # Newest first, as news and insiders are: on a busy day the cut
+            # drops the oldest steps, never the close.
+            rows.sort(key=lambda r: r[0] or date.min, reverse=True)
             blocks[cid]['financings'] = [{'date': d.isoformat() if d else None, 'text': t}
                                          for d, t in rows[:PER_COMPANY_LIMIT]]
 
