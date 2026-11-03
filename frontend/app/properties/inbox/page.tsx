@@ -869,7 +869,7 @@ export default function InboxPage() {
                     ></span>
                     <span className="text-xs text-slate-500">
                       {isConnected
-                        ? "Connected - Real-time updates enabled"
+                        ? "Connected - Lightning-fast updates enabled"
                         : "Connecting..."}
                     </span>
                   </div>

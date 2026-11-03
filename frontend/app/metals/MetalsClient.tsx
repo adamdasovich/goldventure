@@ -167,7 +167,7 @@ export default function MetalsClient({
             Live Precious &amp; Critical Metals Prices
           </h1>
           <p className="text-lg text-slate-300 leading-relaxed">
-            Real-time spot prices for gold, silver, platinum and palladium,
+            Lightning-fast spot prices for gold, silver, platinum and palladium,
             alongside the base and critical minerals that drive junior mining —
             copper, nickel, lithium, cobalt, uranium and rare earths. Track live
             pricing and historical trends across the metals that move the
@@ -184,7 +184,7 @@ export default function MetalsClient({
               Precious Metal Prices
             </h2>
             <p className="text-slate-300 text-lg mb-2">
-              Live pricing data updated in real-time
+              Live pricing data, updated lightning fast
             </p>
             {lastUpdated && (
               <p className="text-sm text-slate-400">

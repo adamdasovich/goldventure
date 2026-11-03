@@ -35,7 +35,7 @@ const faqPageJsonLd = {
       name: "How do I track junior mining stocks?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Junior Mining Intelligence provides a comprehensive platform to track 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths, and critical minerals. Features include real-time exploration data, NI 43-101 technical reports, mineral resource estimates, project financings, and AI-powered analysis. Our database includes companies listed on TSXV, TSX, and other major exchanges.",
+        text: "Junior Mining Intelligence provides a comprehensive platform to track 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths, and critical minerals. Features include lightning-fast exploration data, NI 43-101 technical reports, mineral resource estimates, project financings, and AI-powered analysis. Our database includes companies listed on TSXV, TSX, and other major exchanges.",
       },
     },
     {
@@ -43,7 +43,7 @@ const faqPageJsonLd = {
       name: "What data does the platform provide?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Our platform provides comprehensive data including: company profiles and management teams, NI 43-101 technical reports, mineral resource estimates (gold, silver, copper, lithium, rare earths, nickel), exploration project details and locations, financing history and market data, news releases and press announcements, AI-powered company analysis, and real-time precious metals and critical minerals pricing.",
+        text: "Our platform provides comprehensive data including: company profiles and management teams, NI 43-101 technical reports, mineral resource estimates (gold, silver, copper, lithium, rare earths, nickel), exploration project details and locations, financing history and market data, news releases and press announcements, AI-powered company analysis, and lightning-fast precious metals and critical minerals pricing.",
       },
     },
     {

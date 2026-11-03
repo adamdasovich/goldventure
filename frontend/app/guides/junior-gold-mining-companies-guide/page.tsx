@@ -87,7 +87,7 @@ const faqSchema = {
       name: "What are the best junior gold mining stocks?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "The best junior gold mining stocks are those with strong management teams, high-quality exploration projects in favorable jurisdictions, solid NI 43-101 resource estimates, adequate financing, and clear pathways to development. Top companies change frequently based on exploration success, market conditions, and project advancement. Use comprehensive data platforms to track real-time performance and project updates.",
+        text: "The best junior gold mining stocks are those with strong management teams, high-quality exploration projects in favorable jurisdictions, solid NI 43-101 resource estimates, adequate financing, and clear pathways to development. Top companies change frequently based on exploration success, market conditions, and project advancement. Use comprehensive data platforms to track lightning-fast performance and project updates.",
       },
     },
     {
@@ -1185,7 +1185,7 @@ export default function JuniorGoldMiningCompaniesGuide() {
 
               <p className="text-slate-300 mb-4 leading-relaxed">
                 To explore current junior gold mining companies with detailed
-                data, resource estimates, project information, and real-time
+                data, resource estimates, project information, and lightning-fast
                 updates, visit our comprehensive{" "}
                 <Link
                   href="/companies"
@@ -1541,7 +1541,7 @@ export default function JuniorGoldMiningCompaniesGuide() {
                       TMX Money
                     </a>
                   </strong>{" "}
-                  - Real-time quotes and data for TSXV and TSX listings
+                  - Lightning-fast quotes and data for TSXV and TSX listings
                 </li>
                 <li>
                   <strong>
@@ -1637,7 +1637,7 @@ export default function JuniorGoldMiningCompaniesGuide() {
                     >
                       our Companies Database
                     </Link>{" "}
-                    to track real-time performance and project updates.
+                    to track performance and project updates, lightning fast.
                   </p>
                 </div>
 
@@ -1773,7 +1773,7 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 </h3>
                 <p className="text-slate-300 mb-6 max-w-2xl mx-auto">
                   Access our comprehensive database of 390+ junior gold mining
-                  companies with real-time data, NI 43-101 resource estimates,
+                  companies with lightning-fast data, NI 43-101 resource estimates,
                   exploration updates, and AI-powered analysis.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-4 justify-center">
@@ -1860,7 +1860,7 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 <p className="text-slate-300 text-sm leading-relaxed">
                   Junior Gold Mining Intelligence provides comprehensive data,
                   analysis, and tools for tracking 390+ junior gold mining
-                  companies. Our platform combines real-time exploration data,
+                  companies. Our platform combines lightning-fast exploration data,
                   NI 43-101 technical reports, and AI-powered insights to help
                   investors make informed decisions.
                 </p>

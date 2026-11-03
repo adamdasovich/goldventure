@@ -264,7 +264,7 @@ const organizationJsonLd = {
           "@type": "Service",
           name: "Mining Market Intelligence",
           description:
-            "Real-time precious metals pricing, financing data, and exploration updates",
+            "Lightning-fast precious metals pricing, financing data, and exploration updates",
         },
       },
     ],

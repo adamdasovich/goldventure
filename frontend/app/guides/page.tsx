@@ -263,7 +263,7 @@ export default function GuidesPage() {
           <p className="text-slate-300 mb-6 max-w-2xl mx-auto">
             Use our AI-powered platform to analyze over 390 junior mining
             companies, access NI 43-101 reports, and track exploration progress
-            in real-time.
+            lightning fast.
           </p>
           <div className="flex gap-4 justify-center">
             <Link

@@ -4,11 +4,11 @@ import { jsonLd } from "@/lib/jsonLd";
 export const metadata: Metadata = {
   title: "Gold & Precious Metals Prices - Live Gold, Silver, Platinum Charts",
   description:
-    "Track real-time gold, silver, platinum, and palladium prices. View historical price charts, market analysis, and precious metals trends for mining investors.",
+    "Track gold, silver, platinum, and palladium prices, lightning fast. View historical price charts, market analysis, and precious metals trends for mining investors.",
   openGraph: {
     title: "Live Precious Metals Prices | Junior Gold Mining Intelligence",
     description:
-      "Real-time gold, silver, platinum and palladium prices with historical charts and market analysis.",
+      "Lightning-fast gold, silver, platinum and palladium prices with historical charts and market analysis.",
     url: "https://juniorminingintelligence.com/metals",
     type: "website",
     images: [
@@ -24,7 +24,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Live Gold & Precious Metals Prices",
     description:
-      "Track real-time precious metals prices with charts and analysis.",
+      "Track precious metals prices with charts and analysis, lightning fast.",
     images: ["/og-image.png"],
   },
   alternates: {

@@ -178,7 +178,7 @@ export function CompanyForum({ companyId, companyName }: CompanyForumProps) {
                   {companyName} Community Forum
                 </CardTitle>
                 <p className="text-slate-400 text-sm">
-                  Real-time discussion with investors and analysts
+                  Lightning-fast discussion with investors and analysts
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -447,7 +447,7 @@ function LoggedOutForumPreview({
           </h3>
           <p className="text-sm text-slate-300 mb-4">
             Create a free account to read full discussions, reply to other
-            investors, and see who&apos;s online in real time.
+            investors, and see who&apos;s online, lightning fast.
           </p>
           <div className="flex items-center justify-center gap-3 flex-wrap">
             <Button variant="ghost" onClick={onLoginClick}>

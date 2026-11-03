@@ -28,7 +28,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/": "2026-11-03",
   "/companies": "2026-08-09",
   "/glossary": "2026-08-04",
-  "/metals": "2026-08-04",
+  "/metals": "2026-11-03",
   "/indexes": "2026-10-12",
   "/indexes/methodology": "2026-10-12",
   "/insiders": "2026-09-24",
@@ -50,8 +50,8 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/daily-briefing": "2026-11-03",
 
   // Guides
-  "/guides": "2026-09-10",
-  "/guides/junior-gold-mining-companies-guide": "2026-05-28",
+  "/guides": "2026-11-03",
+  "/guides/junior-gold-mining-companies-guide": "2026-11-03",
   "/guides/critical-minerals-guide": "2026-01-24",
   "/guides/how-to-read-ni-43-101-report": "2026-05-28",
   "/guides/inferred-vs-indicated-vs-measured-resources": "2026-05-28",

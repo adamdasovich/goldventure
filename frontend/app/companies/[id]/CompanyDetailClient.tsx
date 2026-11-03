@@ -2802,7 +2802,7 @@ export default function CompanyDetailClient({
                           Community Forum
                         </h2>
                         <p className="text-slate-400">
-                          Real-time discussion with investors and analysts
+                          Lightning-fast discussion with investors and analysts
                           following {company.name}
                         </p>
                       </div>

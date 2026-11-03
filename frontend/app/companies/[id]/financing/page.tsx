@@ -769,7 +769,7 @@ export default function CompanyFinancingPage() {
                       Investor Interest
                     </CardTitle>
                     <CardDescription>
-                      Real-time investment interest from platform users
+                      Lightning-fast investment interest from platform users
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
