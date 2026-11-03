@@ -1013,11 +1013,17 @@ export const watchlistAPI = {
     apiFetch<WatchlistResponse>("/watchlist/", {
       headers: { Authorization: `Bearer ${accessToken}` },
     }),
-  toggle: (companyId: number, accessToken: string) =>
+  /** Flip membership, or with `watched` set it to that value (idempotent:
+   *  safe when the current state is not known yet). */
+  toggle: (companyId: number, accessToken: string, watched?: boolean) =>
     apiFetch<{ company_id: number; watched: boolean }>("/watchlist/toggle/", {
       method: "POST",
       headers: { Authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify({ company_id: companyId }),
+      body: JSON.stringify(
+        watched === undefined
+          ? { company_id: companyId }
+          : { company_id: companyId, watched },
+      ),
     }),
 };
 

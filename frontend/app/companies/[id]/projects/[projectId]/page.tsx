@@ -150,27 +150,32 @@ function ownership(p: ProjectDetail): number | null {
  *  twice by repeated ingestion; shown once, reserves first. */
 function resourceRows(rows: ResourceRow[]): ResourceRow[] {
   const seen = new Set<string>();
-  return rows
-    .filter((r) => num(r.tonnes))
-    .filter((r) => {
-      const key = [
-        r.category,
-        num(r.tonnes),
-        r.effective_date,
-        num(r.gold_grade_gpt),
-        num(r.silver_grade_gpt),
-        num(r.copper_grade_pct),
-      ].join("|");
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .sort(
-      (a, b) =>
-        ((a.effective_date || "") < (b.effective_date || "") ? 1 : -1) ||
-        CATEGORY_ORDER.indexOf(a.category || "") -
-          CATEGORY_ORDER.indexOf(b.category || ""),
-    );
+  return (
+    rows
+      .filter((r) => num(r.tonnes))
+      .filter((r) => {
+        const key = [
+          r.category,
+          num(r.tonnes),
+          r.effective_date,
+          num(r.gold_grade_gpt),
+          num(r.silver_grade_gpt),
+          num(r.copper_grade_pct),
+        ].join("|");
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      // Newest estimate first; within one date, reserves before resources in
+      // CATEGORY_ORDER. localeCompare returns 0 for equal dates, so the
+      // category tie-break runs (a `< ? 1 : -1` never did).
+      .sort(
+        (a, b) =>
+          (b.effective_date || "").localeCompare(a.effective_date || "") ||
+          CATEGORY_ORDER.indexOf(a.category || "") -
+            CATEGORY_ORDER.indexOf(b.category || ""),
+      )
+  );
 }
 
 function pageTitle(p: ProjectDetail, c: ProjectCompany): string {

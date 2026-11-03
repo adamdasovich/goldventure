@@ -80,7 +80,7 @@ export function OpenFinancingsPanel() {
   useEffect(() => {
     let cancelled = false;
     openFinancingsAPI
-      .recent()
+      .recent(PANEL_ROWS)
       .then((res) => {
         if (cancelled) return;
         setRows((res.results || []).slice(0, PANEL_ROWS));

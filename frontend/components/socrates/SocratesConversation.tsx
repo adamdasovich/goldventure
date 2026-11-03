@@ -56,6 +56,9 @@ interface SocratesConversationProps {
   autoFocus?: boolean;
   /** Sent once on mount — a suggestion tapped on a launcher. */
   initialPrompt?: string;
+  /** The company the initial prompt was scoped to (a question kept
+   *  through sign-up in the modal); it is sent under that scope. */
+  initialScope?: { companyId: number; companyName: string } | null;
   /** A ref to the composer so a parent can focus it (the "/" shortcut). */
   composerRef?: React.RefObject<HTMLTextAreaElement | null>;
 }
@@ -156,6 +159,7 @@ export default function SocratesConversation({
   className = "",
   autoFocus = false,
   initialPrompt,
+  initialScope,
   composerRef,
 }: SocratesConversationProps) {
   const {
@@ -348,7 +352,17 @@ export default function SocratesConversation({
   useEffect(() => {
     if (initialPrompt && !firedInitial.current) {
       firedInitial.current = true;
-      send(initialPrompt);
+      if (initialScope && !scopeLocked) {
+        // The chip shows the scope; the send uses it now, before the
+        // state update has landed.
+        setCompanyScope({
+          id: initialScope.companyId,
+          name: initialScope.companyName,
+        });
+        send(initialPrompt, "", initialScope);
+      } else {
+        send(initialPrompt);
+      }
     }
     // Firing once is the whole point; the ref is the control.
     // eslint-disable-next-line react-hooks/exhaustive-deps

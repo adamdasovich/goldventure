@@ -39,6 +39,7 @@ from typing import Callable, Dict, Optional
 
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
+from django.db.models import Q
 from django.utils import timezone
 
 from .tasks import (
@@ -58,6 +59,10 @@ MAX_WINDOW = timedelta(hours=72)
 NEWS_RELEASE_MAX_AGE_DAYS = 7
 # Same idea for SEDI: a trade filed months late is recorded but not "today".
 INSIDER_TRANSACTION_MAX_AGE_DAYS = 60
+# And for financings: the onboarding backfill and the flag auto-fill record
+# rounds announced months ago, and a late close or upsize can be entered for
+# an old round. Only events dated inside this window are news.
+FINANCING_EVENT_MAX_AGE_DAYS = 7
 PER_COMPANY_LIMIT = 5
 PRICE_LOOKBACK_DAYS = 10
 CANADIAN_EXCHANGES = {'tsx', 'tsxv', 'cse'}
@@ -85,7 +90,9 @@ def digest_window(user, today, now):
     prev = (WeeklyMailLog.objects.filter(user=user, kind=ALERTS_KIND, week_ending__lt=today)
             .order_by('-week_ending').first())
     if prev is not None:
-        # An early manual send closed its window at its send time, not 6 PM.
+        # run_alerts stamps the log's sent_at with the end of the window
+        # that digest covered (6 PM, or the run's start for an early manual
+        # send), so the next window begins exactly where it stopped.
         since = min(_cutoff(prev.week_ending), prev.sent_at)
     else:
         since = until - DEFAULT_WINDOW
@@ -174,8 +181,10 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
     if prefs['financings']:
         events = defaultdict(list)  # company_id -> [(date, text)]
         closed_by_amendment = set()
+        recent = today - timedelta(days=FINANCING_EVENT_MAX_AGE_DAYS)
         amendments = (FinancingAmendment.objects
-                      .filter(financing__company_id__in=ids, financing__is_deleted=False, **window)
+                      .filter(financing__company_id__in=ids, financing__is_deleted=False,
+                              effective_date__gte=recent, **window)
                       .exclude(kind='supersede')
                       .select_related('financing')
                       .order_by('effective_date', 'id'))
@@ -186,21 +195,32 @@ def collect_alerts(user, since, until, today) -> Optional[Dict]:
             if a.kind in ('upsize', 'downsize') and a.previous_amount is not None:
                 detail = f'{_money(a.previous_amount, ex)} to {_money(a.new_amount, ex)}'
             elif a.kind == 'tranche':
-                detail = (f'{_money(a.new_amount, ex)}'
-                          + (f', {_money(f.amount_closed_to_date, ex)} closed to date'
-                             if f.amount_closed_to_date else ''))
+                # financing_lifecycle.record_tranche stores the running
+                # total: previous_amount before this tranche, new_amount
+                # after it. The tranche is the difference, and the total is
+                # this amendment's, not the round's latest (a later tranche
+                # in the same window would overstate this one).
+                if a.new_amount is not None and a.previous_amount is not None:
+                    detail = (f'{_money(a.new_amount - a.previous_amount, ex)}, '
+                              f'{_money(a.new_amount, ex)} closed to date')
+                else:
+                    detail = _money(a.new_amount, ex)
             else:
                 detail = _money(a.new_amount if a.new_amount is not None else f.amount_raised_usd, ex)
             events[f.company_id].append(
                 (a.effective_date, f'{verb}: {f.get_financing_type_display()}, {detail}'))
             if a.kind == 'close':
                 closed_by_amendment.add(f.id)
-        for f in Financing.objects.filter(company_id__in=ids, is_deleted=False, **window):
+        for f in Financing.objects.filter(company_id__in=ids, is_deleted=False,
+                                          announced_date__gte=recent, **window):
             events[f.company_id].append(
                 (f.announced_date, f'Announced: {f.get_financing_type_display()}, '
                                    f'{_money(f.amount_raised_usd, exchange_of.get(f.company_id))}'))
-        for f in Financing.objects.filter(company_id__in=ids, is_deleted=False, is_closed=True,
-                                          closed_at__gt=since, closed_at__lte=until):
+        for f in (Financing.objects
+                  .filter(company_id__in=ids, is_deleted=False, is_closed=True,
+                          closed_at__gt=since, closed_at__lte=until)
+                  .filter(Q(closing_date__gte=recent)
+                          | Q(closing_date__isnull=True, announced_date__gte=recent))):
             if f.id not in closed_by_amendment:
                 events[f.company_id].append(
                     (f.closing_date or f.announced_date,
@@ -346,6 +366,12 @@ def run_alerts(apply: bool = False, user_id: Optional[int] = None,
                                    f'?token={alerts_email_token(user)}')
                 if EmailService.send_watchlist_alerts(user, digest, unsubscribe_url):
                     _log_weekly_mail(user, ALERTS_KIND, today)
+                    # The log's time is the window's end, not the moment the
+                    # loop reached this reader: in a long run those differ,
+                    # and rows recorded in between fell into neither digest.
+                    (WeeklyMailLog.objects
+                     .filter(user=user, kind=ALERTS_KIND, week_ending=today)
+                     .update(sent_at=until))
                     sent += 1
                     say(f"sent to {line}")
                 else:

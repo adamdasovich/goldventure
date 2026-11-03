@@ -44,7 +44,7 @@ def _locked_row(financing, participation=None) -> dict:
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
-@guard_query_params("financing_type", "sort_by", "sort_order")
+@guard_query_params("financing_type", "sort_by", "sort_order", "limit")
 def open_financings_list(request):
     """
     GET /api/open-financings/
@@ -58,6 +58,10 @@ def open_financings_list(request):
       - financing_type
       - sort_by    : announced_date | closing_date | amount | company
       - sort_order : asc | desc (default desc)
+
+    Honored for everyone:
+      - limit : 1-50, only the first N rows are built (the dashboard's
+        broker panel shows five); total_count still counts them all.
     """
     tier = resolve_effective_tier(request.user)
     is_paid = tier in PAID_TIERS
@@ -92,10 +96,21 @@ def open_financings_list(request):
         queryset = queryset.order_by('-announced_date')
 
     from ..insider_signals import participation_by_financing
+    raw_limit = request.query_params.get('limit')
+    try:
+        limit = max(1, min(int(raw_limit), 50)) if raw_limit else None
+    except ValueError:
+        limit = None
+
     # Materialize once: the count, the insider take-up (one query for the
-    # whole page) and the rows all read the same list.
-    all_financings = list(queryset)
-    total_count = len(all_financings)
+    # whole page) and the rows all read the same list. With a limit only
+    # those rows are fetched and the total is a COUNT.
+    if limit:
+        total_count = queryset.count()
+        all_financings = list(queryset[:limit])
+    else:
+        all_financings = list(queryset)
+        total_count = len(all_financings)
     participation = participation_by_financing(all_financings)
 
     if is_paid:

@@ -15,6 +15,9 @@ export { EXAMPLE_PROMPTS } from "@/lib/socrates";
 interface ChatInterfaceProps {
   /** Sent once on mount — a suggestion tapped on the launcher. */
   initialPrompt?: string;
+  /** The company that prompt was scoped to (a question kept through
+   *  sign-up), sent under that scope. */
+  initialScope?: { companyId: number; companyName: string } | null;
   /** Rendered as a close control in the header when present. */
   onClose?: () => void;
   className?: string;
@@ -28,6 +31,7 @@ interface ChatInterfaceProps {
  */
 export default function ChatInterface({
   initialPrompt,
+  initialScope,
   onClose,
   className = "",
 }: ChatInterfaceProps = {}) {
@@ -124,6 +128,7 @@ export default function ChatInterface({
           glossary={glossary}
           inlineSources="always"
           initialPrompt={initialPrompt}
+          initialScope={initialScope}
           autoFocus={Boolean(onClose)}
         />
       </CardContent>

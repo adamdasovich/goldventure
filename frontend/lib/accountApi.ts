@@ -87,9 +87,9 @@ export interface OpenFinancingRow {
 }
 
 export const openFinancingsAPI = {
-  /** Newest first. The endpoint has no limit parameter; callers slice. */
-  recent: () =>
+  /** Newest first, only the first `limit` rows built server-side. */
+  recent: (limit = 5) =>
     apiFetch<{ results: OpenFinancingRow[]; total_count: number }>(
-      "/open-financings/?sort_by=announced_date&sort_order=desc",
+      `/open-financings/?sort_by=announced_date&sort_order=desc&limit=${limit}`,
     ),
 };

@@ -424,10 +424,36 @@ def _counts_by_project(qs, date_field):
             for r in qs.values('project_id').annotate(n=Count('id'), latest=Max(date_field))}
 
 
+def _num(v):
+    return float(v) if v is not None else None
+
+
+def _resource_counts():
+    """{project_id: (rows, newest report date)} counted the way the project
+    page shows them (resourceRows in the page): tonnes above zero, exact
+    duplicates once. Raw rows put pages whose only estimates were empty or
+    repeated into the sitemap, and the page then marked itself noindex."""
+    out = {}
+    seen = set()
+    rows = (ResourceEstimate.objects
+            .filter(project__is_active=True, tonnes__gt=0)
+            .values_list('project_id', 'category', 'tonnes', 'effective_date',
+                         'gold_grade_gpt', 'silver_grade_gpt', 'copper_grade_pct',
+                         'report_date'))
+    for pid, category, tonnes, effective, au, ag, cu, reported in rows:
+        key = (pid, category, _num(tonnes), effective, _num(au), _num(ag), _num(cu))
+        if key in seen:
+            continue
+        seen.add(key)
+        n, latest = out.get(pid, (0, None))
+        out[pid] = (n + 1, max(d for d in (latest, reported) if d) if (latest or reported) else None)
+    return out
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def project_pages(request):
-    key = 'project-pages:v1'
+    key = 'project-pages:v2'
     cached = cache.get(key)
     if cached is not None:
         return Response(cached)
@@ -436,7 +462,7 @@ def project_pages(request):
     projects = (Project.objects.filter(listed, is_active=True)
                 .values('id', 'name', 'company_id', 'company__slug', 'company__name')
                 .order_by('company_id', 'id'))
-    resources = _counts_by_project(ResourceEstimate.objects.filter(project__is_active=True), 'report_date')
+    resources = _resource_counts()
     studies = _counts_by_project(EconomicStudy.objects.filter(project__is_active=True), 'release_date')
     # Only a release filed under the company's own project, as the page lists them.
     releases = _counts_by_project(

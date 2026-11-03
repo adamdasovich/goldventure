@@ -335,15 +335,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const data = await response.json();
 
-    setUser(data.user);
-    setAccessToken(data.access);
-
+    // Stored, not set in state: the reload below restores the session from
+    // storage. Setting it here signed the outgoing page in for a moment,
+    // and its effects (the pending question or Watch replays) took the
+    // saved action and started its request just before the unload killed
+    // it, so the reloaded page found nothing to carry out.
     localStorage.setItem("accessToken", data.access);
     localStorage.setItem("refreshToken", data.refresh);
     localStorage.setItem("user", JSON.stringify(data.user));
-
-    // Set up automatic token refresh
-    setupTokenRefresh();
 
     // Force reload to ensure fresh state
     window.location.reload();
@@ -384,15 +383,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const data = await response.json();
 
-    setUser(data.user);
-    setAccessToken(data.access);
-
+    // Stored, not set in state, for the reason login() gives: the page
+    // load that follows restores the session and carries out any pending
+    // question or Watch exactly once.
     localStorage.setItem("accessToken", data.access);
     localStorage.setItem("refreshToken", data.refresh);
     localStorage.setItem("user", JSON.stringify(data.user));
-
-    // Set up automatic token refresh
-    setupTokenRefresh();
 
     // Google Ads / GA4 conversion: free-account registration completed.
     // Defer to the next page load — the reload below would otherwise wipe the

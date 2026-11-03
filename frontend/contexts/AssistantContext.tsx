@@ -47,8 +47,16 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   const [prompt, setPrompt] = useState<string | undefined>();
   const pathname = usePathname();
 
+  /* Only a replayed question carries a scope: open() from a launcher is
+     unscoped, as it always was. */
+  const [promptScope, setPromptScope] = useState<{
+    companyId: number;
+    companyName: string;
+  } | null>(null);
+
   const open = useCallback((next?: string) => {
     setPrompt(next);
+    setPromptScope(null);
     setIsOpen(true);
     trackSocrates("open", { surface: "modal" });
   }, []);
@@ -57,7 +65,8 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
 
   /* A question asked in the modal by a signed-out visitor, kept through the
      sign-up reload (lib/pendingAction.ts): reopen the modal on the same
-     page with it, and the conversation sends it on mount. */
+     page with it, under the company it was scoped to with @, and the
+     conversation sends it on mount. */
   const { accessToken } = useAuth();
   const replayed = useRef(false);
   useEffect(() => {
@@ -73,6 +82,14 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
     trackSocrates("pending_sent", { surface: "modal" });
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the session is restored from storage after mount; this runs once when it appears
     setPrompt(action.question);
+    setPromptScope(
+      action.companyId
+        ? {
+            companyId: action.companyId,
+            companyName: action.companyName || "this company",
+          }
+        : null,
+    );
     setIsOpen(true);
   }, [accessToken]);
 
@@ -95,7 +112,11 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
       {children}
       {isOpen && (
         <Modal onClose={close} size="2xl" labelledBy="assistant-title">
-          <ChatInterface initialPrompt={prompt} onClose={close} />
+          <ChatInterface
+            initialPrompt={prompt}
+            initialScope={promptScope}
+            onClose={close}
+          />
         </Modal>
       )}
     </AssistantContext.Provider>

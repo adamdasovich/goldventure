@@ -16,7 +16,15 @@ import { trackWatch } from "@/lib/analytics";
 let watched: Set<number> = new Set();
 let loadedFor: string | null = null;
 let inflight: Promise<void> | null = null;
+/* True once a load has finished, failed included (a failure reads as "not
+   watched", as before this store existed). Kept across a token refresh:
+   the hourly refresh is the same reader, and resetting it made every star
+   go back to "unknown" once an hour. */
 let loaded = false;
+/* Changes made here while a load is in flight. The response was read
+   before them, so it would otherwise overwrite a Watch made a moment ago
+   (the sign-up replay, a fast click); they are reapplied on top of it. */
+const editsDuringLoad = new Map<number, boolean>();
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -34,19 +42,28 @@ function ensureLoaded(token: string): Promise<void> {
     return inflight ?? Promise.resolve();
   }
   loadedFor = token;
-  loaded = false;
+  editsDuringLoad.clear();
   inflight = watchlistAPI
     .get(token)
     .then((res) => {
       if (loadedFor !== token) return;
-      watched = new Set((res.companies || []).map((c) => c.id));
-      loaded = true;
-      emit();
+      const next = new Set((res.companies || []).map((c) => c.id));
+      for (const [id, on] of editsDuringLoad) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      watched = next;
     })
     .catch(() => {
-      /* non-critical: stars stay empty */
+      /* non-critical: stars read as not watched, and a click still works
+         because it sends the state it wants (see useWatch.toggle) */
     })
     .finally(() => {
+      if (loadedFor === token) {
+        loaded = true;
+        editsDuringLoad.clear();
+        emit();
+      }
       inflight = null;
     });
   return inflight;
@@ -56,12 +73,14 @@ function forget() {
   watched = new Set();
   loadedFor = null;
   loaded = false;
+  editsDuringLoad.clear();
   emit();
 }
 
 /** Mark a company watched or not in the shared copy (after a toggle made
  *  elsewhere, e.g. the pending-action runner or the dashboard). */
 export function setWatchedLocally(companyId: number, isWatched: boolean) {
+  if (inflight) editsDuringLoad.set(companyId, isWatched);
   const next = new Set(watched);
   if (isWatched) next.add(companyId);
   else next.delete(companyId);
@@ -127,11 +146,11 @@ export function useWatch(companyId: number, options: UseWatchOptions) {
   const { surface, companyName, onRequireLogin } = options;
 
   const isWatched = ids.has(companyId);
-  /* null until the watchlist has loaded, so a star can show "unknown"
+  /* null until the first load has finished, so a star can show "unknown"
      rather than flash from empty to filled. Signed out it is false. */
   const state: boolean | null = !accessToken
     ? false
-    : loaded && loadedFor === accessToken
+    : loaded
       ? isWatched
       : isWatched || null;
 
@@ -145,15 +164,21 @@ export function useWatch(companyId: number, options: UseWatchOptions) {
     if (busy) return;
     setBusy(true);
     const before = ids.has(companyId);
-    setWatchedLocally(companyId, !before);
+    /* The state the reader sees is the one the click changes, and it is
+       sent explicitly: a plain toggle sent before the list had loaded
+       removed a company the reader already watched. */
+    const want = !before;
+    setWatchedLocally(companyId, want);
     try {
-      const res = await watchlistAPI.toggle(companyId, accessToken);
+      const res = await watchlistAPI.toggle(companyId, accessToken, want);
       setWatchedLocally(companyId, res.watched);
       trackWatch(res.watched ? "add" : "remove", {
         surface,
         company_id: companyId,
       });
-      if (res.watched) announceWatchAdded({ companyId, companyName });
+      if (res.watched && !before) {
+        announceWatchAdded({ companyId, companyName });
+      }
     } catch {
       setWatchedLocally(companyId, before);
     } finally {

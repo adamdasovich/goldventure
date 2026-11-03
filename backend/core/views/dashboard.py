@@ -353,8 +353,14 @@ def watchlist_detail(request):
 @permission_classes([IsAuthenticated])
 def watchlist_toggle(request):
     """
-    POST /api/watchlist/toggle/  {"company_id": 123}
-    Add the company to the user's watchlist if absent, remove it if present.
+    POST /api/watchlist/toggle/  {"company_id": 123, "watched": true}
+    With "watched", set the company's membership to that value (idempotent).
+    Without it, add the company if absent and remove it if present.
+
+    The explicit form is what the site sends since 2026-11-03: a toggle
+    sent before the client knew the current state (a click before the
+    watchlist loaded, a sign-up replay) removed a company the reader
+    already watched.
     """
     company_id = int_param(request.data, 'company_id')
     company = Company.objects.filter(
@@ -367,12 +373,15 @@ def watchlist_toggle(request):
         )
 
     watchlist = _get_default_watchlist(request.user)
-    if watchlist.companies.filter(id=company.id).exists():
-        watchlist.companies.remove(company)
-        watched = False
-    else:
+    present = watchlist.companies.filter(id=company.id).exists()
+    wanted = request.data.get('watched')
+    if isinstance(wanted, str):
+        wanted = wanted.strip().lower() in ('1', 'true', 'yes', 'on')
+    watched = (not present) if wanted is None else bool(wanted)
+    if watched and not present:
         watchlist.companies.add(company)
-        watched = True
+    elif not watched and present:
+        watchlist.companies.remove(company)
 
     # The briefing depends on watchlist membership — invalidate its cache,
     # and the header badge's count with it.
@@ -857,6 +866,9 @@ SINCE_LAST_VISIT_CACHE_SECONDS = 300
 # last visit" either.
 SINCE_NEWS_RELEASE_DAYS = 14
 SINCE_INSIDER_TRANSACTION_DAYS = 60
+# The same for financings: the backfill and the flag auto-fill record
+# rounds announced months ago.
+SINCE_FINANCING_DAYS = 14
 
 
 def _since_cache_key(user):
@@ -906,6 +918,7 @@ def since_last_visit(request):
         ).count()
         count += Financing.objects.filter(
             company_id__in=ids, is_deleted=False, created_at__gt=since,
+            announced_date__gte=since_day - timedelta(days=SINCE_FINANCING_DAYS),
         ).count()
         count += InsiderFiling.objects.filter(
             company_id__in=ids,

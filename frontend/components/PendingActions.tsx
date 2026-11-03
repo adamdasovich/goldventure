@@ -26,14 +26,19 @@ export default function PendingActions() {
     if (!action || action.kind !== "watch") return;
     (async () => {
       try {
-        // Toggle is the only write the API has, so check first: the company
-        // may already be on the list (watched on another device).
+        // The company may already be on the list (watched on another
+        // device); the check decides only whether to offer the email. The
+        // write sets "watched" explicitly, so it can never remove it.
         const list = await watchlistAPI.get(accessToken);
         const already = (list.companies || []).some(
           (c) => c.id === action.companyId,
         );
         if (!already) {
-          const res = await watchlistAPI.toggle(action.companyId, accessToken);
+          const res = await watchlistAPI.toggle(
+            action.companyId,
+            accessToken,
+            true,
+          );
           if (!res.watched) return;
         }
         setWatchedLocally(action.companyId, true);

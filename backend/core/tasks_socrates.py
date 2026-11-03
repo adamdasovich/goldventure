@@ -4,7 +4,7 @@
   default queue, mailed to the superusers and written to the log.
 - Recurring questions ("Ask this every Saturday"): Saturday 6:00 AM ET on the
   scrape queue, each recurring dialogue's first question asked again so the
-  7:00 AM briefing email can carry the answer. See
+  8:00 AM Saturday briefing email can carry the answer. See
   run_recurring_socrates_questions_task.
 """
 
@@ -26,12 +26,14 @@ logger = logging.getLogger(__name__)
 # so the email, the Agora (mode='' only) and the page can tell it apart from
 # a question the reader typed.
 RECURRING_MODE = 'recurring'
-# Safety cap per run. At ~30 s an answer, more than ~100 do not finish
-# before the 7:00 AM email; the budget below stops the run in time.
+# Safety cap per run. At ~30 s an answer, more than ~100 do not fit the
+# budget below, which stops the run in time.
 MAX_RECURRING_PER_RUN = 200
 # Wall clock for the questions of one run: 6:00 + 50 min ends before the
-# 7:00 AM briefing email reads the answers. What is left over is not asked
-# (and not charged) this week; the oldest-run dialogues go first next time.
+# 7:00 AM company-news scrape takes the same scrape queue, and well before
+# the 8:00 AM Saturday briefing email reads the answers. What is left over
+# is not asked (and not charged) this week; the oldest-run dialogues go
+# first next time.
 RECURRING_RUN_BUDGET_S = 50 * 60
 # Provider errors in a row (busy, rate limit) before the run stops: the
 # rest would fail the same way, and each was a reserved question given back.
@@ -93,7 +95,9 @@ def due_recurring_dialogues(limit: int = MAX_RECURRING_PER_RUN, dialogue_id: Opt
     from core.models import SocratesDialogue
     week_start = week_start or recurring_week_start()
     qs = (SocratesDialogue.objects
-          .filter(recurring_weekly=True, user__is_active=True)
+          # Never a published dialogue: its public page would gain
+          # unreviewed answers (publishing also switches the flag off).
+          .filter(recurring_weekly=True, user__is_active=True, is_public=False)
           .filter(Q(recurring_last_run_at__isnull=True) | Q(recurring_last_run_at__lt=week_start))
           .select_related('user', 'company')
           .order_by(F('recurring_last_run_at').asc(nulls_first=True), 'id'))
@@ -145,7 +149,7 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
     claimed_at = timezone.now()
     previous = dialogue.recurring_last_run_at
     claimed = (SocratesDialogue.objects
-               .filter(pk=dialogue.pk, recurring_weekly=True)
+               .filter(pk=dialogue.pk, recurring_weekly=True, is_public=False)
                .filter(Q(recurring_last_run_at__isnull=True) | Q(recurring_last_run_at__lt=week_start))
                .update(recurring_last_run_at=claimed_at))
     if not claimed:
@@ -240,8 +244,8 @@ def run_recurring_questions(limit: int = MAX_RECURRING_PER_RUN, dialogue_id: Opt
              time_limit=RECURRING_RUN_BUDGET_S + 900)
 def run_recurring_socrates_questions_task(limit: int = MAX_RECURRING_PER_RUN) -> Dict:
     """
-    "Ask this every Saturday": Saturday 6:00 AM ET (CELERY_BEAT_SCHEDULE), an
-    hour before the 7:00 AM watchlist briefing email.
+    "Ask this every Saturday": Saturday 6:00 AM ET (CELERY_BEAT_SCHEDULE), two
+    hours before the 8:00 AM watchlist briefing email.
 
     For each SocratesDialogue with recurring_weekly=True whose owner is
     active and which has not run this Toronto week: its first user question

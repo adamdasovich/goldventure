@@ -182,6 +182,10 @@ def _recurring_refusal(user, d):
     get_user_model().objects.select_for_update().filter(pk=user.pk).first()
     if not d.turns.filter(role='user').exists():
         return "Ask a question in this dialogue first."
+    # A published dialogue is a reviewed public page: a weekly re-ask would
+    # append unreviewed answers to it.
+    if d.is_public:
+        return "A published answer can't be asked again weekly. Start a new dialogue with the question."
     others = (SocratesDialogue.objects.filter(user=user, recurring_weekly=True)
               .exclude(pk=d.pk).count())
     if others >= MAX_RECURRING_PER_USER:
@@ -322,7 +326,11 @@ def socrates_dialogue_publish(request, dialogue_id):
         d.is_public = True
         d.published_at = timezone.now()
         d.published_by = request.user
-        d.save(update_fields=['public_slug', 'is_public', 'published_at', 'published_by', 'updated_at'])
+        # Publishing freezes the dialogue as reviewed: the weekly re-ask
+        # stops (see _recurring_refusal).
+        d.recurring_weekly = False
+        d.save(update_fields=['public_slug', 'is_public', 'published_at', 'published_by',
+                              'recurring_weekly', 'updated_at'])
     else:
         d.is_public = False
         d.save(update_fields=['is_public', 'updated_at'])
