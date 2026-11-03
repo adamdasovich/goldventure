@@ -77,7 +77,9 @@ export default function WatchButton({
         aria-pressed={on ? "true" : "false"}
         aria-label={label}
         title={label}
-        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 ${
+        // 44px below md (the mobile suite's touch-target floor; its widest
+        // viewport is a 667px landscape phone), 36px in a desktop row.
+        className={`inline-flex h-11 w-11 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 ${
           on
             ? "text-gold-400 hover:text-gold-300"
             : "text-slate-500 hover:text-gold-400"

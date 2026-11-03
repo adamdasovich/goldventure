@@ -36,10 +36,11 @@ export default function AskSocratesLink({
   children,
 }: AskSocratesLinkProps) {
   /* 44px tall on a phone: the mobile suite holds touch targets to WCAG
-     2.5.8; from sm the chip can sit lower in a row. */
+     2.5.8. Its widest viewport is a 667px landscape phone, past sm, so the
+     floor comes off only from md. */
   const base =
     variant === "chip"
-      ? "inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-full border border-gold-500/40 px-3 py-1 text-xs font-medium text-gold-300 transition-colors hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200"
+      ? "inline-flex min-h-11 md:min-h-9 items-center gap-1.5 rounded-full border border-gold-500/40 px-3 py-1 text-xs font-medium text-gold-300 transition-colors hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200"
       : "inline-flex items-center gap-1 text-sm font-medium text-gold-400 underline-offset-2 transition-colors hover:text-gold-300 hover:underline";
   return (
     <Link
