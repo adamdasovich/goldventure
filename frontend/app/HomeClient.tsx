@@ -22,7 +22,7 @@ import type { PlatformStats } from "@/lib/platformStats";
 interface HomeClientProps {
   initialArticles?: ComponentProps<typeof NewsArticles>["initialArticles"];
   initialArticlesTotal?: number;
-  /** Live counts for the platform map's engine card (server-fetched). */
+  /** Live counts for the platform map's Socrates card (server-fetched). */
   stats?: PlatformStats;
   /** Today's Core Shack feature (server-fetched), null when the shack is empty. */
   coreShack?: CoreShackCardData | null;

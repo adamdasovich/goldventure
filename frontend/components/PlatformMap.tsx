@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { openAskEditor } from "@/components/AskEditorWidget";
 import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
+import { ASK_SOCRATES_PATH } from "@/lib/socrates";
 import {
   PLATFORM_STATS_FALLBACK,
   fmtCount,
@@ -12,10 +13,15 @@ import {
 } from "@/lib/platformStats";
 
 /* ─── The Platform Map ───
-   One diagram for the whole product: the database sits at the top as "The
-   Intelligence Engine", with the sources it reads listed inside it, and
-   every user-facing feature hangs below it in five job-based clusters. The
-   shape is the argument — everything on the site draws from the one library.
+   One diagram for the whole product: Ask Socrates sits at the top with the
+   library he reads, the sources listed inside his card, and every
+   user-facing feature hangs below it in five job-based clusters. The shape
+   is the argument — everything on the site draws from the one library.
+
+   The top card was "The Intelligence Engine" until 2026-11-03: a second
+   name pitching what Socrates does, above a flagship "Ask Socrates" card
+   that said it again. It became his card and the duplicate left the
+   Ask & Analyze cluster.
 
    Every card is a link to the real route, so the map doubles as navigation.
    It used to select a card and explain it in a detail panel at the bottom;
@@ -56,14 +62,6 @@ interface MapNode {
 }
 
 const NODES: MapNode[] = [
-  {
-    key: "chat",
-    cluster: "Ask & Analyze",
-    title: "Ask Socrates",
-    sub: "Ask anything, get sourced answers",
-    flagship: true,
-    href: "/ask-socrates",
-  },
   {
     key: "companies",
     cluster: "Ask & Analyze",
@@ -182,24 +180,24 @@ const NODES: MapNode[] = [
   },
 ];
 
-/** What the engine does for a reader, revealed by "See how it works".
- *  Benefits first, mechanism second, no vendor terms: "reads the meaning
- *  of a question" rather than "vector search", "only answers from what is
- *  in the library" rather than "RAG". The six counts that used to sit on
- *  the card read as a database spec sheet; /platform still prints them,
- *  where there is room to explain what each one means. */
-const ENGINE_DETAILS: { lead: string; body: string }[] = [
+/** What Socrates and his library do for a reader, revealed by "See how it
+ *  works". Benefits first, mechanism second, no vendor terms: "reads the
+ *  meaning of a question" rather than "vector search", "only answers from
+ *  what is in the library" rather than "RAG". The six counts that used to
+ *  sit on the card read as a database spec sheet; /platform still prints
+ *  them, where there is room to explain what each one means. */
+const HOW_IT_WORKS: { lead: string; body: string }[] = [
   {
     lead: "Hundreds of companies, one library.",
     body: "Profiles, press releases, open and closed financings, financial statements, technical reports, daily share prices and metal prices, for hundreds of junior mining companies and growing. Refreshed every morning, prices at every close.",
   },
   {
     lead: "Answers, not search results.",
-    body: "The engine reads the meaning of a question, not just keywords, so it finds the right passage across tens of thousands of documents in seconds. Ask which gold explorers in Nevada raised money this quarter and get a list, with the filings it came from.",
+    body: "Socrates reads the meaning of a question, not just keywords, so he finds the right passage across tens of thousands of documents in seconds. Ask which gold explorers in Nevada raised money this quarter and get a list, with the filings it came from.",
   },
   {
-    lead: "It reads the source before it speaks.",
-    body: "Socrates, the research assistant, is built on Claude and only answers from what is in the library. Every answer cites the release or report it came from, so you can check him yourself. No other mining site works this way.",
+    lead: "He reads the source before he speaks.",
+    body: "Socrates is built on Claude and only answers from what is in the library. Every answer cites the release or report it came from, so you can check him yourself. No other mining site works this way.",
   },
   {
     lead: "Ask the hard questions.",
@@ -215,7 +213,7 @@ const ENGINE_DETAILS: { lead: string; body: string }[] = [
   },
   {
     lead: "See exactly what is inside.",
-    body: "Every source the engine reads is listed below, with a stamp for when it was last updated. You always know what an answer is based on, and what it is not.",
+    body: "Every source Socrates reads is listed below, with a stamp for when it was last updated. You always know what an answer is based on, and what it is not.",
   },
 ];
 
@@ -230,30 +228,30 @@ export default function PlatformMap({
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7">
-      {/* Faint gold wash behind the engine, echoing the hero's mascot glow. */}
+      {/* Faint gold wash behind the Socrates card, echoing the hero's mascot glow. */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -top-1/3 left-1/2 h-2/3 w-[120%] -translate-x-1/2 bg-[radial-gradient(ellipse_at_center,rgba(212,161,42,0.10),transparent_65%)]"
       />
 
-      {/* ── The Engine ── */}
+      {/* ── Ask Socrates ── */}
       {/* Collapsed: three sentences and one live line. It used to print six
           counts and the crawl schedule, which took most of a phone screen
           and said nothing about what the thing does for a reader. The
           sources it reads now sit inside the expanded view; before that they
           were a row of pills above the card, which wrapped to four rows on a
-          phone and pushed the engine — the point of the map — off the first
+          phone and pushed the card — the point of the map — off the first
           screen. */}
       <div className="relative mx-auto max-w-2xl rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-5 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] sm:px-6">
         <span className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
-          The Intelligence Engine
+          Ask Socrates
         </span>
         <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-slate-300">
           Hundreds of junior mining companies, with their press releases,
-          financings and technical reports, in one place and refreshed every
-          morning. Ask it a question in plain English and get a sourced answer
-          in seconds, not a search results page. Nothing else in the sector can
-          do that.
+          financings and technical reports, in one library refreshed every
+          morning. Ask Socrates a question in plain English and get a sourced
+          answer in seconds, not a search results page. Nothing else in the
+          sector can do that.
         </p>
 
         {/* One live line proves the library is real. Read from the API,
@@ -270,29 +268,37 @@ export default function PlatformMap({
           )}
         </p>
 
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          aria-controls="engine-details"
-          className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gold-500/40 px-4 py-2 text-sm font-medium text-gold-400 transition-colors hover:border-gold-400 hover:bg-gold-500/10"
-        >
-          {expanded ? "Show less" : "See how it works"}
-          <span
-            aria-hidden="true"
-            className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <Link
+            href={ASK_SOCRATES_PATH}
+            className="inline-flex min-h-11 items-center rounded-full border border-gold-500/60 bg-gold-500/10 px-4 py-2 text-sm font-semibold text-gold-200 transition-colors hover:bg-gold-500/20"
           >
-            ▾
-          </span>
-        </button>
+            Ask Socrates →
+          </Link>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-controls="socrates-details"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gold-500/40 px-4 py-2 text-sm font-medium text-gold-400 transition-colors hover:border-gold-400 hover:bg-gold-500/10"
+          >
+            {expanded ? "Show less" : "See how it works"}
+            <span
+              aria-hidden="true"
+              className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+            >
+              ▾
+            </span>
+          </button>
+        </div>
 
         {expanded && (
           <div
-            id="engine-details"
+            id="socrates-details"
             className="mt-4 border-t border-gold-500/20 pt-4 text-left"
           >
             <ul className="space-y-3 text-sm leading-relaxed text-slate-300">
-              {ENGINE_DETAILS.map(({ lead, body }) => (
+              {HOW_IT_WORKS.map(({ lead, body }) => (
                 <li key={lead}>
                   <span className="font-semibold text-slate-100">{lead}</span>{" "}
                   {body}

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import PlatformMap from "@/components/PlatformMap";
-import AskTheEngine from "@/components/AskTheEngine";
+import AskSocratesPanel from "@/components/AskSocratesPanel";
 import AskEditorMount from "@/components/AskEditorMount";
 import { fetchPlatformStats, fmtCount, fmtRefresh } from "@/lib/platformStats";
 
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Platform Map - Junior Mining Intelligence",
     description:
-      "One engine, everything you need: how the database powers Ask Socrates, the financing tracker, investor tools and the rest of the platform.",
+      "One library, everything you need: how the database powers Ask Socrates, the financing tracker, investor tools and the rest of the platform.",
     url: `${BASE}/platform`,
     type: "website",
     images: [
@@ -103,7 +103,7 @@ export default async function PlatformPage() {
             How it works
           </Badge>
           <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold text-gold-400 mb-5 tracking-tight italic">
-            One engine. Everything you need.
+            One library. Everything you need.
           </h1>
           <p className="text-lg text-slate-300 leading-relaxed">
             Everything on this platform draws from one private database of the
@@ -116,7 +116,8 @@ export default async function PlatformPage() {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pb-14 flex flex-col gap-16">
         <PlatformMap stats={s} />
 
-        {/* ============ How the engine works ============ */}
+        {/* ============ How the library works ============ */}
+        {/* The id predates the 2026-11-03 rename; kept so inbound links hold. */}
         <section id="the-engine" className="scroll-mt-20">
           <div className="max-w-3xl mx-auto">
             <h2 className="text-3xl font-bold text-gold-400 mb-3">
@@ -155,14 +156,14 @@ export default async function PlatformPage() {
             the library by the next morning&rsquo;s crawl, summarised the
             morning after, and searchable through Ask Socrates from then on.
             Nothing here is described as real-time, because it is not; it is
-            daily, and the timestamps on the engine card above show when each
+            daily, and the timestamps on the Socrates card above show when each
             part last ran.
           </p>
         </section>
 
         {/* ============ Ask it ============ */}
         <section id="ask" className="scroll-mt-20 max-w-3xl mx-auto w-full">
-          <AskTheEngine />
+          <AskSocratesPanel />
         </section>
 
         {/* ============ Where to start ============ */}

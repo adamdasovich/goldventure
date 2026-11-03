@@ -3,10 +3,10 @@
 import { useAssistant } from "@/contexts/AssistantContext";
 
 /**
- * Three preset questions that run the real assistant, so the platform page
- * shows the engine answering rather than describing it. Each button opens
- * the assistant drawer with the question already sent; the answer arrives
- * with the passages it was drawn from, which is the point being made.
+ * Three preset questions that run Socrates, so the platform page shows him
+ * answering rather than describing him. Each button opens the Ask Socrates
+ * modal with the question already sent; the answer arrives with the
+ * passages it was drawn from, which is the point being made.
  *
  * Questions are chosen to be answerable from data the library always has
  * (this week's releases, recent financings, a company with a deep archive)
@@ -18,7 +18,7 @@ const QUESTIONS = [
   "What has Canada Nickel announced in its last five press releases?",
 ];
 
-export default function AskTheEngine() {
+export default function AskSocratesPanel() {
   const { open } = useAssistant();
   return (
     <div className="rounded-2xl border border-gold-500/30 bg-slate-800/40 p-5 sm:p-6">
@@ -30,8 +30,8 @@ export default function AskTheEngine() {
       </h3>
       <p className="mt-2 text-sm leading-relaxed text-slate-300">
         Every answer is built from the library and names the releases and
-        reports it drew on. Try one of these, or ask your own. A free account
-        is needed to ask; Socrates will prompt you.
+        reports it drew on. Try one of these, or ask your own. A free account is
+        needed to ask; Socrates will prompt you.
       </p>
       <div className="mt-4 flex flex-col gap-2">
         {QUESTIONS.map((q) => (

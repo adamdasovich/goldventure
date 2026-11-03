@@ -112,8 +112,9 @@ def platform_stats(request):
     # Key is versioned: the payload gained fields on 2026-08-31 and the old
     # 10-minute cache would otherwise keep serving the previous shape, which
     # looks exactly like a deploy that did not take.
-    # v3 (2026-09-15): corpus-size and freshness fields for the Intelligence
-    # Engine card, so the numbers printed there are read, never typed.
+    # v3 (2026-09-15): corpus-size and freshness fields for the platform map's
+    # top card (the Socrates card since 2026-11-03), so the numbers printed
+    # there are read, never typed.
     # v4 (2026-09-15): glossary_terms, printed on the platform map's Glossary
     # card, which was hardcoded at 110 for about an hour.
     cached = cache.get(PLATFORM_STATS_CACHE_KEY)

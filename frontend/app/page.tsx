@@ -92,7 +92,7 @@ export default async function Home() {
     ComponentProps<typeof HomeClient>["initialArticles"]
   > = [];
   let initialArticlesTotal = 0;
-  // Live counts for the platform map's engine card; falls back to floors.
+  // Live counts for the platform map's Socrates card; falls back to floors.
   const stats = await fetchPlatformStats();
   // The Core Shack: today's paid featured company, or nothing. Ten-minute
   // ISR matches the backend cache; the card itself is the platform's data.
