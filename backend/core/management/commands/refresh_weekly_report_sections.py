@@ -56,6 +56,11 @@ class Command(BaseCommand):
             fresh = collect_weekly_data(report.week_ending)
             fresh['top_developments'] = old.get('top_developments', [])
             fresh['narrative'] = old.get('narrative', {})
+            # GA4 answers [] when it errors or the command ran without the
+            # GA4 env file; keep the stored attention rows rather than wipe them.
+            if not fresh.get('attention') and old.get('attention'):
+                fresh['attention'] = old['attention']
+                fresh['ga4_top_companies'] = old.get('ga4_top_companies', [])
             report.data_snapshot = fresh
             fields = ['data_snapshot', 'updated_at']
 

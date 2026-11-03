@@ -18,7 +18,7 @@ from datetime import date, timedelta
 
 from django.core.management.base import BaseCommand
 
-from core.reports.ga4 import _enabled, fetch_top_company_pageviews
+from core.reports.ga4 import EXCLUDED_COUNTRIES, _enabled, fetch_top_company_pageviews
 
 
 class Command(BaseCommand):
@@ -55,6 +55,10 @@ class Command(BaseCommand):
         end = date.today()
         start = end - timedelta(days=days)
         self.stdout.write(f"Window: {start} -> {end}")
+        self.stdout.write(
+            f"Excluded countries:   {', '.join(EXCLUDED_COUNTRIES) or '(none)'}"
+            " (views here are lower than the GA4 UI's)"
+        )
 
         rows = fetch_top_company_pageviews(start, end, top_n=top)
         if not rows:

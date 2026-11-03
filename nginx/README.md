@@ -13,6 +13,7 @@ fourth broke Django-admin login — none matched what was actually deployed).
 | `juniorminingintelligence.conf` | `/etc/nginx/sites-available/juniorminingintelligence` |
 | `goldventure-redirect.conf`     | `/etc/nginx/sites-available/goldventure-redirect`     |
 | `snippets/bot-mitigation.conf`  | `/etc/nginx/snippets/bot-mitigation.conf`             |
+| `snippets/bot-ranges.conf`      | `/etc/nginx/snippets/bot-ranges.conf`                 |
 
 Both site confs are enabled via symlinks in `/etc/nginx/sites-enabled/`.
 `sites-available/goldventure` and `sites-available/default` also exist on the
@@ -29,6 +30,7 @@ cd /var/www/goldventure && git pull
 cp nginx/juniorminingintelligence.conf /etc/nginx/sites-available/juniorminingintelligence
 cp nginx/goldventure-redirect.conf     /etc/nginx/sites-available/goldventure-redirect
 cp nginx/snippets/bot-mitigation.conf  /etc/nginx/snippets/bot-mitigation.conf
+cp nginx/snippets/bot-ranges.conf      /etc/nginx/snippets/bot-ranges.conf
 cp nginx/nginx.conf                    /etc/nginx/nginx.conf   # global: TLS 1.2/1.3 only since 2026-10-31
 nginx -t && systemctl reload nginx
 ```
@@ -53,7 +55,11 @@ find out from the error page.
   actions are closed with 444 — that is how the `/news` refresh button was
   silently dead until the Socrates work found it.
 - **Bot mitigation snippet** is included from inside each `server {}` block.
-  Evidence for each rule is documented in the snippet itself.
+  Evidence for each rule is documented in the snippet itself. The address
+  ranges it refuses are a `geo` in `snippets/bot-ranges.conf`, included once
+  at http level from the top of the main conf (a `geo` cannot sit in
+  `server {}`); they get 444 rather than `deny`, which wrote one error.log
+  line per request (2026-11-03).
 - **WebSockets** proxy to daphne on `:8001` from both hosts; the API
   subdomain is kept alive for backward compatibility even though the app is
   same-origin (`/api/` on the main domain). Both `/ws/` locations have

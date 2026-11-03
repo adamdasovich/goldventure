@@ -2,8 +2,10 @@
 Thin wrapper around the GA4 Data API for the weekly industry report.
 
 Activates only when GA4_PROPERTY_ID and GA4_CREDENTIALS_PATH env vars are
-set. Returns top-viewed company pages over the given window, joined to
-Company by slug or numeric id parsed from /companies/{id}-{slug}.
+set. Returns top-viewed company profiles over the given window, joined to
+Company by the numeric id parsed from /companies/{id}-{slug}. Views from
+EXCLUDED_COUNTRIES are left out (crawler farms, see below), so a page's
+figure here is lower than the GA4 UI's for the same window.
 
 Install: `pip install google-analytics-data` (added to requirements.txt).
 Server setup: drop the service-account JSON at GA4_CREDENTIALS_PATH and
@@ -24,11 +26,19 @@ logger = logging.getLogger(__name__)
 
 COMPANY_PATH_RE = re.compile(r'^/companies/(\d+)(?:-([\w\-]+))?/?$')
 
-# Countries whose views are left out of the ranking. Singapore is where the
-# cloud crawler farms geolocate (Alibaba until 2026-08-14, Tencent from
-# 2026-09-14): one-page, 2.6 s, zero-engagement sessions that were 590 of 708
-# company-page views in the week to 2026-11-03. nginx blocks the ranges now;
-# this keeps the attention rows clean if the farm rotates again first.
+# The same shape in RE2 for GA4's FULL_REGEXP match, so only profile paths
+# come back. Filtering on the '/companies/' prefix alone returned 447 paths in
+# the week to 2026-11-03 (news, financing and project subpages included)
+# against a 200-row limit, and the profiles past the cut were never counted.
+COMPANY_PATH_GA4_REGEX = r'/companies/\d+(-[\w-]+)?/?'
+
+# Views from these countries are left out of the ranking. Singapore is where
+# the cloud crawler farms geolocate: Alibaba Cloud's (its /24s blocked
+# 2026-08-14; it kept rotating through the neighbouring ranges into November)
+# and Tencent Cloud's from 2026-09-14, whose one-page, 2.6 s, zero-engagement
+# sessions were 590 of 708 company-page views in the week to 2026-11-03.
+# nginx blocks both now; this keeps the attention rows clean if a farm
+# rotates past the blocks first. An empty tuple turns the exclusion off.
 EXCLUDED_COUNTRIES = ('Singapore',)
 
 
@@ -45,8 +55,10 @@ def fetch_top_company_pageviews(
     top_n: int = 20,
 ) -> list[dict[str, Any]]:
     """
-    Query GA4 for screen_page_views grouped by pagePath matching
-    /companies/{id}-{slug}, return the top N joined to Company.
+    Query GA4 for screen_page_views grouped by pagePath for company profiles
+    (/companies/{id}-{slug}), less views from EXCLUDED_COUNTRIES, and return
+    the top N joined to Company. Deleted and deactivated companies are
+    dropped: their profiles 404.
 
     Returns [] when GA4 is not configured or any error occurs — the report
     must always render even if engagement data is missing.
@@ -60,6 +72,7 @@ def fetch_top_company_pageviews(
             DateRange,
             Dimension,
             Metric,
+            OrderBy,
             RunReportRequest,
             FilterExpression,
             FilterExpressionList,
@@ -76,23 +89,19 @@ def fetch_top_company_pageviews(
         )
         client = BetaAnalyticsDataClient(credentials=creds)
 
-        request = RunReportRequest(
-            property=f"properties/{os.environ['GA4_PROPERTY_ID']}",
-            dimensions=[Dimension(name='pagePath')],
-            metrics=[Metric(name='screenPageViews')],
-            date_ranges=[DateRange(
-                start_date=start.isoformat(),
-                end_date=end.isoformat(),
-            )],
-            dimension_filter=FilterExpression(
+        dimension_filter = FilterExpression(filter=Filter(
+            field_name='pagePath',
+            string_filter=Filter.StringFilter(
+                match_type=Filter.StringFilter.MatchType.FULL_REGEXP,
+                value=COMPANY_PATH_GA4_REGEX,
+            ),
+        ))
+        # GA4 refuses an InListFilter with no values, so an empty
+        # EXCLUDED_COUNTRIES sends the path filter alone.
+        if EXCLUDED_COUNTRIES:
+            dimension_filter = FilterExpression(
                 and_group=FilterExpressionList(expressions=[
-                    FilterExpression(filter=Filter(
-                        field_name='pagePath',
-                        string_filter=Filter.StringFilter(
-                            match_type=Filter.StringFilter.MatchType.BEGINS_WITH,
-                            value='/companies/',
-                        ),
-                    )),
+                    dimension_filter,
                     FilterExpression(not_expression=FilterExpression(
                         filter=Filter(
                             field_name='country',
@@ -102,8 +111,24 @@ def fetch_top_company_pageviews(
                         ),
                     )),
                 ]),
-            ),
-            limit=200,
+            )
+
+        request = RunReportRequest(
+            property=f"properties/{os.environ['GA4_PROPERTY_ID']}",
+            dimensions=[Dimension(name='pagePath')],
+            metrics=[Metric(name='screenPageViews')],
+            date_ranges=[DateRange(
+                start_date=start.isoformat(),
+                end_date=end.isoformat(),
+            )],
+            dimension_filter=dimension_filter,
+            # Most viewed first, so a limit that is ever reached drops the
+            # least-viewed paths rather than whichever GA4 happens to list last.
+            order_bys=[OrderBy(
+                metric=OrderBy.MetricOrderBy(metric_name='screenPageViews'),
+                desc=True,
+            )],
+            limit=10000,
         )
         response = client.run_report(request)
 
@@ -127,7 +152,9 @@ def fetch_top_company_pageviews(
 
     from core.models import Company
     companies = {
-        c.id: c for c in Company.objects.filter(id__in=rows_by_company_id.keys())
+        c.id: c for c in Company.objects.filter(
+            id__in=rows_by_company_id.keys(), is_active=True, is_deleted=False,
+        )
     }
 
     out = []

@@ -2496,7 +2496,8 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
         {attention.length > 0 && (
           <p className="mb-2 break-inside-avoid">
             <strong>Attention.</strong> Page views of company profiles over the
-            window.
+            window, excluding visits from Singapore, where cloud crawler farms
+            geolocate.
           </p>
         )}
         <p className="mb-2 break-inside-avoid">
