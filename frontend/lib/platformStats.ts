@@ -31,10 +31,9 @@ export interface PlatformStats {
   /** ISO timestamps, or null. The platform map's Socrates card prints the
    *  release and price stamps in place of the word "real-time": the data is
    *  refreshed on a schedule, and a stamp is more convincing than an
-   *  adjective. Nothing prints last_article_at yet. */
+   *  adjective. */
   last_release_added: string | null;
   last_price_date: string | null;
-  last_article_at: string | null;
 }
 
 /** True floors, not zeros: a failed fetch should read as modest, not broken. */
@@ -53,7 +52,6 @@ export const PLATFORM_STATS_FALLBACK: PlatformStats = {
   glossary_terms: 100,
   last_release_added: null,
   last_price_date: null,
-  last_article_at: null,
 };
 
 /** "18,254" style; floors are already round so they read as floors. */

@@ -31,10 +31,10 @@ except ImportError:
 GA4_ENV = {'GA4_PROPERTY_ID': '123', 'GA4_CREDENTIALS_PATH': '/nonexistent.json'}
 
 
-def _row(path, views):
+def _row(path, views, engaged=1):
     return SimpleNamespace(
         dimension_values=[SimpleNamespace(value=path)],
-        metric_values=[SimpleNamespace(value=str(views))],
+        metric_values=[SimpleNamespace(value=str(views)), SimpleNamespace(value=str(engaged))],
     )
 
 
@@ -72,7 +72,8 @@ class FetchTopCompanyPageviewsTests(SimpleTestCase):
         self.assertEqual(country.not_expression.filter.field_name, 'country')
         self.assertEqual(list(country.not_expression.filter.in_list_filter.values),
                          list(ga4.EXCLUDED_COUNTRIES))
-        self.assertEqual(request.order_bys[0].metric.metric_name, 'screenPageViews')
+        self.assertEqual([m.name for m in request.metrics], ['screenPageViews', 'engagedSessions'])
+        self.assertEqual(request.order_bys[0].metric.metric_name, 'engagedSessions')
         self.assertTrue(request.order_bys[0].desc)
         self.assertGreater(request.limit, 1000)
 
@@ -99,9 +100,24 @@ class FetchTopCompanyPageviewsTests(SimpleTestCase):
         self.assertIs(kwargs['is_active'], True)
         self.assertIs(kwargs['is_deleted'], False)
         self.assertEqual(out, [
-            {'company_id': 5, 'company_name': 'Alpha Gold', 'ticker': 'ALP', 'pageviews': 5},
-            {'company_id': 7, 'company_name': 'Beta', 'ticker': 'BET', 'pageviews': 1},
+            {'company_id': 5, 'company_name': 'Alpha Gold', 'ticker': 'ALP', 'pageviews': 5,
+             'engaged_sessions': 2},
+            {'company_id': 7, 'company_name': 'Beta', 'ticker': 'BET', 'pageviews': 1,
+             'engaged_sessions': 1},
         ])
+
+    def test_ranked_by_engaged_sessions_and_unengaged_profiles_drop(self):
+        rows = [
+            _row('/companies/5-farmed', 40, engaged=0),
+            _row('/companies/7-read', 2, engaged=2),
+            _row('/companies/8-skimmed', 6, engaged=1),
+        ]
+        out, _, manager = self._fetch(
+            rows, companies=[_company(7, 'Read', 'RD'), _company(8, 'Skimmed', 'SK')],
+        )
+        self.assertEqual(set(manager.filter.call_args.kwargs['id__in']), {7, 8})
+        self.assertEqual([(r['company_id'], r['engaged_sessions'], r['pageviews']) for r in out],
+                         [(7, 2, 2), (8, 1, 6)])
 
     def test_api_error_returns_empty_logs_and_alerts(self):
         with self.assertLogs('core.reports.ga4', level='ERROR'), \

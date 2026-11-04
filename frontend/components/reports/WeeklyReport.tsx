@@ -290,6 +290,8 @@ export interface WeeklyData {
     ticker: string;
     slug?: string;
     pageviews: number;
+    // GA4 engaged sessions; the rows' ranking since 2026-11-04 (absent before).
+    engaged_sessions?: number;
     moved: boolean;
     had_news: boolean;
     ret: number | null;
@@ -297,6 +299,8 @@ export interface WeeklyData {
   // Countries left out of `attention` (since 2026-11-03); absent on reports
   // whose rows were counted without an exclusion.
   attention_excluded_countries?: string[];
+  // "engaged_sessions" since 2026-11-04; absent on reports ranked by views.
+  attention_ranked_by?: string;
   open_financings?: {
     items: {
       financing_id: number;
@@ -823,6 +827,7 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
   );
   const attention = (data.attention || []).slice(0, 10);
   const attentionExcluded = data.attention_excluded_countries || [];
+  const attentionByEngaged = data.attention_ranked_by === "engaged_sessions";
   const mixOrder = [
     "drill_results",
     "financing",
@@ -2358,10 +2363,19 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
               <SectionHead
                 title="Most researched"
                 isNew
-                sub="Company pages viewed this week, and whether anything happened"
+                sub={
+                  attentionByEngaged
+                    ? "Company pages readers engaged with this week, and whether anything happened"
+                    : "Company pages viewed this week, and whether anything happened"
+                }
               />
-              <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 text-[13px]">
-                {["Company", "Views", "Moved", "News"].map((h) => (
+              <div
+                className={`grid ${attentionByEngaged ? "grid-cols-[1fr_auto_auto_auto_auto]" : "grid-cols-[1fr_auto_auto_auto]"} items-center gap-x-3 text-[13px]`}
+              >
+                {(attentionByEngaged
+                  ? ["Company", "Engaged", "Views", "Moved", "News"]
+                  : ["Company", "Views", "Moved", "News"]
+                ).map((h) => (
                   <div
                     key={h}
                     className="py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
@@ -2385,6 +2399,11 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
                         </>
                       )}
                     </div>
+                    {attentionByEngaged && (
+                      <div className="border-t border-slate-200 py-1.5">
+                        {a.engaged_sessions ?? "—"}
+                      </div>
+                    )}
                     <div className="border-t border-slate-200 py-1.5">
                       {a.pageviews}
                     </div>
@@ -2499,8 +2518,10 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
         )}
         {attention.length > 0 && (
           <p className="mb-2 break-inside-avoid">
-            <strong>Attention.</strong> Page views of company profiles over the
-            window
+            <strong>Attention.</strong>{" "}
+            {attentionByEngaged
+              ? "Company profiles ranked by GA4 engaged sessions (over 10 seconds, a key event, or two or more pages), with their page views; a profile no session engaged with is left out"
+              : "Page views of company profiles over the window"}
             {attentionExcluded.length > 0 &&
               `, excluding visits from ${attentionExcluded.join(" and ")}, where cloud crawler farms geolocate`}
             .

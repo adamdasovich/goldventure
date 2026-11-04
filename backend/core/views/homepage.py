@@ -149,12 +149,12 @@ def platform_stats(request):
     glossary_term_count = GlossaryTerm.objects.count()
 
     # Freshness, as timestamps rather than the word "real-time": when the
-    # newest press release was filed, the latest price close on record, and
-    # the last industry article scraped. The map's Socrates card prints the
-    # first two; nothing prints the third yet.
+    # newest press release was filed and the latest price close on record,
+    # both printed on the map's Socrates card. (`last_article_at`, the last
+    # industry article scraped, was dropped on 2026-11-04: nothing printed it
+    # and it cost an aggregate on every cache miss.)
     last_release_added = NewsRelease.objects.aggregate(t=Max('created_at'))['t']
     last_price_date = MarketData.objects.aggregate(d=Max('date'))['d']
-    last_article_at = NewsArticle.objects.aggregate(t=Max('scraped_at'))['t']
 
     data = {
         'companies': company_count,
@@ -172,7 +172,6 @@ def platform_stats(request):
         'glossary_terms': glossary_term_count,
         'last_release_added': last_release_added.isoformat() if last_release_added else None,
         'last_price_date': last_price_date.isoformat() if last_price_date else None,
-        'last_article_at': last_article_at.isoformat() if last_article_at else None,
     }
     cache.set(PLATFORM_STATS_CACHE_KEY, data, 600)  # 10 minutes
     return Response(data)

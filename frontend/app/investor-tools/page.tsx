@@ -216,7 +216,9 @@ export default async function InvestorToolsPage() {
                 <p className="text-slate-300 leading-relaxed mb-3">
                   {row.answer}
                 </p>
-                <div className="flex flex-wrap gap-3">
+                {/* gap-y-6 for the links' 44px tap boxes (py-3 -my-3):
+                    wrapped rows 32px apart overlapped by 12px. */}
+                <div className="flex flex-wrap gap-x-3 gap-y-6">
                   {row.slugs.map((slug) => {
                     const tool = toolBySlug(slug);
                     if (!tool) return null;

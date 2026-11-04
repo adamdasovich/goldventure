@@ -745,7 +745,8 @@ def get_emerging_themes(week_ending: date, top_n: int = 10) -> list[dict[str, An
 
 def get_ga4_top_companies(week_ending: date, top_n: int = 20) -> list[dict[str, Any]]:
     """
-    Top-viewed company pages over the report window, via the GA4 Data API.
+    The most-engaged company pages over the report window (ga4.RANK_METRIC),
+    via the GA4 Data API.
     Returns [] when GA4 env vars are absent or any error occurs — the report
     must render cleanly without this data.
     """
@@ -1212,6 +1213,9 @@ def collect_weekly_data(week_ending: date) -> dict[str, Any]:
         # What `attention` left out, for the methodology line: reports built
         # before 2026-11-03 lack the key, and their rows include Singapore.
         'attention_excluded_countries': list(EXCLUDED_COUNTRIES),
+        # How the rows are ranked: 'engaged_sessions' since 2026-11-04;
+        # absent on older reports, which ranked by page views.
+        'attention_ranked_by': 'engaged_sessions',
         'breadth': breadth,
         'open_financings': get_open_financings(week_ending),
         'warrant_radar': get_warrant_radar(week_ending),

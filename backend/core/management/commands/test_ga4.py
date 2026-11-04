@@ -63,18 +63,18 @@ class Command(BaseCommand):
         rows = fetch_top_company_pageviews(start, end, top_n=top)
         if not rows:
             self.stdout.write(self.style.WARNING(
-                "No rows returned. Either GA4 has no /companies/* pageviews "
-                "in this window, the service-account lacks Viewer access to "
+                "No rows returned. Either GA4 has no engaged /companies/* "
+                "sessions in this window, the service-account lacks Viewer access to "
                 "the property, or the GA4 client errored (check logs)."
             ))
             return
 
         self.stdout.write(self.style.SUCCESS(
-            f"OK — {len(rows)} company pages with traffic:"
+            f"OK — {len(rows)} company pages with engaged sessions (ranked by them):"
         ))
         for row in rows:
             self.stdout.write(
                 f"  {row['ticker'] or '(no ticker)':10} "
                 f"{row['company_name'][:40]:40} "
-                f"{row['pageviews']:>6} views"
+                f"{row['engaged_sessions']:>5} engaged {row['pageviews']:>6} views"
             )

@@ -130,8 +130,9 @@ export default function HomeClient({
               floor) on 2026-10-17, and it was the only
               place the homepage explained the strip above it. The 44px rows
               are the band's only vertical padding on a phone; from md the
-              floor comes off (the mobile suite's widest viewport is 667px)
-              and the band is two text lines with 6px around them and 4px between. */}
+              44px goal comes off (it is phone-only by design) but the link
+              keeps the 24px floor the suite checks at every width, 820px
+              tablets included (20px failed there on 2026-11-04). */}
           <div className="flex flex-wrap items-center justify-between gap-x-4 md:mt-1">
             <p className="text-sm text-slate-400">
               <span className="font-semibold text-gold-400">JMI</span> is the
@@ -140,7 +141,7 @@ export default function HomeClient({
             </p>
             <Link
               href="/guides/junior-mining-index"
-              className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-300 transition-colors hover:text-gold-300 md:min-h-0"
+              className="inline-flex min-h-11 items-center gap-1 text-sm text-slate-300 transition-colors hover:text-gold-300 md:min-h-6"
             >
               What the JMI indexes measure
               <span aria-hidden="true">&rarr;</span>
@@ -372,7 +373,10 @@ export default function HomeClient({
               <LogoMono className="h-12 lg:h-16" />
             </div>
 
-            <div className="flex flex-wrap gap-4 justify-center">
+            {/* gap-y-6: each link's tap box is 44px (py-3 around a 20px
+                line, cancelled by -my-3), so wrapped rows 44px apart touch
+                without overlapping; gap-4 left them 8px into each other. */}
+            <div className="flex flex-wrap gap-x-4 gap-y-6 justify-center">
               {[...PRIMARY_NAV, ...TOOLS_MENU].map((link) => (
                 <Link
                   key={link.href}

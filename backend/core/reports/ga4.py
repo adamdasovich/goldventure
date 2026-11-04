@@ -2,7 +2,7 @@
 Thin wrapper around the GA4 Data API for the weekly industry report.
 
 Activates only when GA4_PROPERTY_ID and GA4_CREDENTIALS_PATH env vars are
-set. Returns top-viewed company profiles over the given window, joined to
+set. Returns the most-engaged company profiles over the given window, joined to
 Company by the numeric id parsed from /companies/{id}-{slug}. Views from
 EXCLUDED_COUNTRIES are left out (crawler farms, see below), so a page's
 figure here is lower than the GA4 UI's for the same window.
@@ -40,6 +40,14 @@ COMPANY_PATH_GA4_REGEX = r'/companies/\d+(-[\w-]+)?/?'
 # nginx blocks both now; this keeps the attention rows clean if a farm
 # rotates past the blocks first. An empty tuple turns the exclusion off.
 EXCLUDED_COUNTRIES = ('Singapore',)
+
+# Ranked on engaged sessions (GA4: over 10 s, a key event, or two or more
+# page views), not views, since 2026-11-04. What every crawler farm shared
+# was behaviour, one page in ~2.6 s with zero engagement, while their
+# addresses and countries kept rotating; a profile with no engaged session
+# is left out. Views are still returned and shown. Keep the country
+# exclusion until a few weeks of this ranking show it no longer matters.
+RANK_METRIC = 'engagedSessions'
 
 # A failed request used to look exactly like a week in which nobody opened a
 # profile: both return [], so the Friday report published without its
@@ -102,10 +110,12 @@ def fetch_top_company_pageviews(
     top_n: int = 20,
 ) -> list[dict[str, Any]]:
     """
-    Query GA4 for screen_page_views grouped by pagePath for company profiles
-    (/companies/{id}-{slug}), less views from EXCLUDED_COUNTRIES, and return
-    the top N joined to Company. Deleted and deactivated companies are
-    dropped: their profiles 404.
+    Query GA4 for page views and engaged sessions grouped by pagePath for
+    company profiles (/companies/{id}-{slug}), less EXCLUDED_COUNTRIES, and
+    return the top N by engaged sessions (then views) joined to Company,
+    each with `pageviews` and `engaged_sessions`. Profiles with no engaged
+    session, and deleted or deactivated companies (their profiles 404), are
+    dropped.
 
     Returns [] when GA4 is not configured or any error occurs — the report
     must always render even if engagement data is missing. An error (GA4
@@ -167,16 +177,16 @@ def fetch_top_company_pageviews(
         request = RunReportRequest(
             property=f"properties/{os.environ['GA4_PROPERTY_ID']}",
             dimensions=[Dimension(name='pagePath')],
-            metrics=[Metric(name='screenPageViews')],
+            metrics=[Metric(name='screenPageViews'), Metric(name=RANK_METRIC)],
             date_ranges=[DateRange(
                 start_date=start.isoformat(),
                 end_date=end.isoformat(),
             )],
             dimension_filter=dimension_filter,
-            # Most viewed first, so a limit that is ever reached drops the
-            # least-viewed paths rather than whichever GA4 happens to list last.
+            # Most engaged first, so a limit that is ever reached drops the
+            # least-engaged paths rather than whichever GA4 happens to list last.
             order_bys=[OrderBy(
-                metric=OrderBy.MetricOrderBy(metric_name='screenPageViews'),
+                metric=OrderBy.MetricOrderBy(metric_name=RANK_METRIC),
                 desc=True,
             )],
             limit=10000,
@@ -188,17 +198,23 @@ def fetch_top_company_pageviews(
         _alert_failure(f'{type(e).__name__}: {e}')
         return []
 
-    # Parse /companies/{id}-{slug} rows and aggregate by company_id
-    rows_by_company_id: dict[int, int] = {}
+    # Parse /companies/{id}-{slug} rows and aggregate by company_id:
+    # [views, engaged sessions].
+    rows_by_company_id: dict[int, list[int]] = {}
     for row in response.rows:
         path = row.dimension_values[0].value or ''
         views = int(row.metric_values[0].value or 0)
+        engaged = int(row.metric_values[1].value or 0)
         m = COMPANY_PATH_RE.match(path)
         if not m:
             continue
         cid = int(m.group(1))
-        rows_by_company_id[cid] = rows_by_company_id.get(cid, 0) + views
+        totals = rows_by_company_id.setdefault(cid, [0, 0])
+        totals[0] += views
+        totals[1] += engaged
 
+    # A profile nobody engaged with was seen only by bounces and crawlers.
+    rows_by_company_id = {cid: t for cid, t in rows_by_company_id.items() if t[1] > 0}
     if not rows_by_company_id:
         return []
 
@@ -210,7 +226,7 @@ def fetch_top_company_pageviews(
     }
 
     out = []
-    for cid, views in rows_by_company_id.items():
+    for cid, (views, engaged) in rows_by_company_id.items():
         company = companies.get(cid)
         if not company:
             continue
@@ -219,7 +235,8 @@ def fetch_top_company_pageviews(
             'company_name': company.name,
             'ticker': company.ticker_symbol,
             'pageviews': views,
+            'engaged_sessions': engaged,
         })
 
-    out.sort(key=lambda r: r['pageviews'], reverse=True)
+    out.sort(key=lambda r: (r['engaged_sessions'], r['pageviews']), reverse=True)
     return out[:top_n]

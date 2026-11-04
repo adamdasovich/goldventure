@@ -66,6 +66,11 @@ class Command(BaseCommand):
                     fresh['attention_excluded_countries'] = old['attention_excluded_countries']
                 else:
                     fresh.pop('attention_excluded_countries', None)
+                # And under the old ranking, if they were ranked by views.
+                if 'attention_ranked_by' in old:
+                    fresh['attention_ranked_by'] = old['attention_ranked_by']
+                else:
+                    fresh.pop('attention_ranked_by', None)
             report.data_snapshot = fresh
             fields = ['data_snapshot', 'updated_at']
 
