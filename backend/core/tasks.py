@@ -4910,3 +4910,5 @@ from . import tasks_share_counts  # noqa: E402,F401
 from . import tasks_onboarding  # noqa: E402,F401
 # Daily watchlist alerts digest (core/tasks_alerts.py).
 from . import tasks_alerts  # noqa: E402,F401
+# Data-export abuse alerts (core/tasks_exports.py).
+from . import tasks_exports  # noqa: E402,F401

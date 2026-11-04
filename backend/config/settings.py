@@ -653,6 +653,8 @@ CELERY_TASK_ROUTES = {
     # Daily watchlist alerts digest (core/tasks_alerts.py): queries and
     # SendGrid calls, no browser.
     'core.tasks_alerts.send_watchlist_alerts_task':            {'queue': 'default'},
+    # Data-export abuse alerts (core/tasks_exports.py): one mail, off the request.
+    'core.tasks_exports.send_export_alert_task':               {'queue': 'default'},
 
     # --- user-triggered, someone is watching a spinner ------------------------
     # scrape_company_news_task is dispatched from the onboarding views AND from

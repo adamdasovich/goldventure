@@ -112,7 +112,11 @@ export default function SuspendDialog({
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={busy}>
+          <Button
+            onClick={submit}
+            // A cleared date is not "until lifted"; the server refuses it too.
+            disabled={busy || (mode === "until" && !until.trim())}
+          >
             {busy ? "Suspending…" : "Suspend exports"}
           </Button>
         </div>

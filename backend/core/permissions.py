@@ -38,8 +38,12 @@ class StaffEditsOrReadOnly(BasePermission):
 class IsSuperUser(BasePermission):
     """Superusers only. DRF's IsAdminUser checks is_staff, which quietly let
     staff-but-not-superuser accounts approve and reject glossary content
-    while every docstring said superuser."""
-    message = 'Superuser access required.'
+    while every docstring said superuser.
+
+    The 403 carries the sentence as both `error` (what the admin pages read,
+    as the inline checks these classes replaced answered) and `detail`
+    (DRF's own key)."""
+    message = {'error': 'Superuser access required.', 'detail': 'Superuser access required.'}
 
     def has_permission(self, request, view):
         user = request.user
@@ -48,8 +52,8 @@ class IsSuperUser(BasePermission):
 
 class IsStaffOrSuperUser(BasePermission):
     """Staff or superusers: onboarding, the property-listing queue,
-    publishing a Socrates answer."""
-    message = 'Admin access required.'
+    publishing a Socrates answer. The 403 body is as IsSuperUser's."""
+    message = {'error': 'Admin access required.', 'detail': 'Admin access required.'}
 
     def has_permission(self, request, view):
         user = request.user

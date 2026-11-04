@@ -2,18 +2,25 @@
 The gate every export passes, the ExportLog rows it writes, and the abuse
 alerts. Design: docs/DATA_EXPORTS.md §2.5; numbers: settings.EXPORT_LIMITS.
 
-Order: suspended -> burst (DRF throttle) -> daily maximum -> monthly maximum
--> full-text budget -> one export in flight. Each refusal is a logged
+Order: suspended -> daily maximum -> monthly maximum -> full-text budget ->
+burst (DRF throttle) -> one export in flight. The maximums come before the
+throttle so a capped user's retries are told the maximum, not "too many a
+minute", and do not spend the throttle's budget. Each refusal is a logged
 ExportLog row with its status, so the counts, the alerts and the admin view
 see refusals beside downloads. Staff and superusers are logged and never
 limited.
+
+The one-export lock holds the ExportLog id of the export that owns it
+(hold()), and finish() deletes it only while it still holds that id: a
+stream that outlived the lock's expiry must not free the next export's.
 
 Counts come from ExportLog, not the cache, so a cache flush cannot reset
 anyone's day. Days are Toronto days (settings.TIME_ZONE).
 
 Alerts mail the superusers through core.notifications.mail_recipients_once,
-at most once per rule per user (per IP for the shared-IP rule) per 24 hours.
-An alert failing never fails the download.
+at most once per rule per user (per IP for the shared-IP rule) per 24 hours,
+from a Celery task (core/tasks_exports.py) so the mail never holds up the
+request. An alert failing never fails the download.
 """
 
 import ipaddress
@@ -133,8 +140,18 @@ def lock_key(user):
     return f'export-busy:{user.pk}'
 
 
-def release(user):
-    cache.delete(lock_key(user))
+def hold(log):
+    """Make the lock admit() took this export's: its value becomes the log id."""
+    if not exempt(log.user):
+        cache.set(lock_key(log.user), log.pk, limits()['lock_seconds'])
+
+
+def release(log):
+    """Free the lock if this export still owns it. After the lock expired a
+    later export may hold it; deleting that one would admit a third."""
+    key = lock_key(log.user)
+    if cache.get(key) == log.pk:
+        cache.delete(key)
 
 
 def _refuse(base, status, code, message, http=429, retry_after=None):
@@ -163,12 +180,6 @@ def admit(request, export_key, filters=None, filtered=False, full_text=False, lo
                        f'Exports are suspended on this account{until}. '
                        'Write to us if you think this is a mistake.', http=403)
 
-    throttle = ExportBurstThrottle()
-    if not throttle.allow_request(request, None):
-        wait = math.ceil(throttle.wait() or 60)
-        return _refuse(base, 'throttled', 'export_burst',
-                       f'Too many exports in a minute. Try again in {wait} seconds.', retry_after=wait)
-
     used = usage(user)
     if used['today'] >= cfg['daily_files']:
         return _refuse(base, 'capped', 'export_daily_max',
@@ -186,7 +197,13 @@ def admit(request, export_key, filters=None, filtered=False, full_text=False, lo
                        'release files. Exports without full text are still available.',
                        retry_after=_seconds_until(day_start() + timedelta(days=1)))
 
-    if lock and not cache.add(lock_key(user), 1, cfg['lock_seconds']):
+    throttle = ExportBurstThrottle()
+    if not throttle.allow_request(request, None):
+        wait = math.ceil(throttle.wait() or 60)
+        return _refuse(base, 'throttled', 'export_burst',
+                       f'Too many exports in a minute. Try again in {wait} seconds.', retry_after=wait)
+
+    if lock and not cache.add(lock_key(user), 0, cfg['lock_seconds']):
         return _refuse(base, 'busy', 'export_busy',
                        'Another export is still running on this account. Try again when it finishes.',
                        retry_after=30)
@@ -201,7 +218,7 @@ def finish(log, *, status, rows=0, nbytes=0, duration_ms=0, detail='', release_l
         detail=detail[:200], finished_at=timezone.now())
     log.status, log.rows, log.bytes = status, rows, nbytes
     if release_lock:
-        release(log.user)
+        release(log)
     after(log)
 
 
@@ -240,7 +257,10 @@ def _check(log):
                 and served.count() >= cfg['alert_new_account_files']):
             fired.append(('new_account', f'user:{user.pk}'))
         if log.ip:
+            # Staff are left out, as in dashboard.flags(): the owner testing
+            # from home is not a shared account.
             accounts = (ExportLog.objects.filter(ip=log.ip, status='ok', started_at__gte=day_ago)
+                        .exclude(user__is_staff=True).exclude(user__is_superuser=True)
                         .values('user').distinct().count())
             if accounts >= cfg['alert_shared_ip_accounts']:
                 fired.append(('shared_ip', f'ip:{log.ip}'))
@@ -285,9 +305,25 @@ def _alert_text(rule, log):
     ])
 
 
+def alert_key(rule, who):
+    return f'export-alert:{rule}:{who}'
+
+
 def _mail(rule, who, log):
+    """Queue the alert (core/tasks_exports.py). A rule already mailed in the
+    last 24 h queues nothing: every capped retry would otherwise add a task."""
+    if cache.get(alert_key(rule, who)) is not None:
+        return
+    from core.tasks_exports import send_export_alert_task
+
+    send_export_alert_task.apply_async(args=[rule, who, log.pk], ignore_result=True)
+
+
+def deliver(rule, who, log):
+    """Send one alert (from the task). mail_recipients_once sends at most one
+    per key per ALERT_TTL however many tasks were queued."""
     from core.notifications import mail_recipients_once
 
-    mail_recipients_once(f'export-alert:{rule}:{who}', ALERT_TTL,
+    mail_recipients_once(alert_key(rule, who), ALERT_TTL,
                          f'Data exports: {RULES[rule]} ({log.user.email})',
                          _alert_text(rule, log), f'Export alert {rule}:')

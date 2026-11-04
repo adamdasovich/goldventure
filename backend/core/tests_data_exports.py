@@ -5,23 +5,40 @@ time), the log rows it writes, the abuse alerts, the personal-data
 exclusions, the staff-only lead list, the filter parser and the stream that
 settles the log on close.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.http import QueryDict
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from core.data_exports import catalog
+from core.data_exports import catalog, dashboard
+from core.data_exports import limits as gate
 from core.data_exports.filters import Filter, FilterError, parse
 from core.data_exports.stream import BOM, CsvStream, cell
-from core.models import Company, ExportLog, ExportSuspension, Financing, InsiderFiling, InvestmentInterest
+from core.models import (
+    Company, ExportLog, ExportSuspension, Financing, InsiderFiling, InvestmentInterest, NewsRelease, Watchlist,
+)
+from core.tasks_exports import send_export_alert_task
 
 User = get_user_model()
+
+# Alerts go out from a Celery task. There is no broker here (apply_async
+# would block for minutes), so every test runs the task inline instead.
+_inline_alerts = mock.patch.object(send_export_alert_task, 'apply_async',
+                                   side_effect=lambda args, **kw: send_export_alert_task.run(*args))
+
+
+def setUpModule():
+    _inline_alerts.start()
+
+
+def tearDownModule():
+    _inline_alerts.stop()
 
 LIMITS = {
     'burst_per_minute': 50, 'daily_files': 20, 'monthly_files': 200, 'fulltext_daily': 3,
@@ -48,7 +65,15 @@ class FilterParseTests(TestCase):
         self.assertEqual(parse(filters, QueryDict('kinds=b,a'))[0]['kinds'], ('a', 'b'))
         values, filtered = parse(filters, QueryDict('kinds=*'))
         self.assertIsNone(values['kinds'])
-        self.assertTrue(filtered)
+        self.assertFalse(filtered, 'clearing a filter widens the export; it must not hide a whole-database pull')
+
+    def test_numbers_are_bounded(self):
+        f = Filter('min_value', 'Minimum value', 'number')
+        self.assertEqual(f.parse('2500000'), Decimal('2500000'))
+        self.assertEqual(f.parse('-0.25'), Decimal('-0.25'))
+        for raw in ('1e999999', '1e15', '0.0000001', 'nan', 'inf'):
+            with self.assertRaises(FilterError, msg=raw):
+                f.parse(raw)
 
     def test_bad_values_are_refused(self):
         f = Filter('d', 'From', 'date')
@@ -84,6 +109,15 @@ class StreamTests(TestCase):
         self.assertEqual(cell(False), '')
         self.assertEqual(cell(date(2026, 11, 4)), '2026-11-04')
         self.assertEqual(cell(56390654.0), '56390654')
+
+    def test_text_that_excel_would_run_is_defused(self):
+        for text in ('=HYPERLINK("https://x.test","Open")', '+1 416 555 0100', '-2+3', '@SUM(A1)', '\t=1'):
+            self.assertEqual(cell(text), "'" + text, text)
+        # Numbers, and strings that are only a number, stay as they are.
+        self.assertEqual(cell(Decimal('-3.50')), '-3.50')
+        self.assertEqual(cell(-1.5), '-1.5')
+        self.assertEqual(cell('-5.20'), '-5.20')
+        self.assertEqual(cell('Gold Terra = growth'), 'Gold Terra = growth')
 
 
 @override_settings(BETA_FREE_ACCESS=True, EXPORT_LIMITS=LIMITS)
@@ -230,6 +264,62 @@ class GateTests(TestCase):
         self.assertNotIn('ip', rows[0])
         self.assertNotIn('user_agent', rows[0])
 
+    def test_a_late_finish_does_not_free_the_next_exports_lock(self):
+        request = RequestFactory().get('/')
+        request.user = self.user
+        self.assertIsNone(gate.admit(request, 'companies'))
+        first = gate.record(request, 'companies')
+        gate.hold(first)
+        cache.delete(gate.lock_key(self.user))  # the first stream outlived the lock's expiry
+        self.assertIsNone(gate.admit(request, 'metals'))
+        second = gate.record(request, 'metals')
+        gate.hold(second)
+        gate.finish(first, status='ok')
+        self.assertEqual(cache.get(gate.lock_key(self.user)), second.pk)
+        self.assertEqual(gate.admit(request, 'prices').status_code, 429, 'one export at a time still holds')
+        gate.finish(second, status='ok')
+        self.assertIsNone(cache.get(gate.lock_key(self.user)))
+
+    def test_retries_at_the_maximum_are_told_the_maximum(self):
+        with override_settings(EXPORT_LIMITS=limits(daily_files=0, burst_per_minute=2)):
+            codes = [self.get().json()['code'] for _ in range(4)]
+        self.assertEqual(codes, ['export_daily_max'] * 4)
+        self.assertFalse(ExportLog.objects.filter(status='throttled').exists())
+
+    @mock.patch('core.notifications.mail_recipients_once')
+    def test_staff_do_not_count_towards_a_shared_ip(self, mail):
+        staff = User.objects.create_user(username='owner', email='o@x.test', password='x' * 16, is_superuser=True)
+        other = User.objects.create_user(username='reader5', email='r5@x.test', password='x' * 16)
+        with override_settings(EXPORT_LIMITS=limits(alert_shared_ip_accounts=3)):
+            for u in (staff, other, self.user):
+                self.client.force_authenticate(u)
+                body(self.get())
+        self.assertFalse([c for c in mail.call_args_list if 'shared_ip' in c.args[0]])
+
+    def test_a_large_watchlist_keeps_the_full_text_cap(self):
+        second = Company.objects.create(name='Example Gold Two', slug='example-gold-two', ticker_symbol='EXT',
+                                        exchange='tsxv', status='public', approval_status='approved',
+                                        is_active=True)
+        for i, c in enumerate((self.company, second, self.company)):
+            NewsRelease.objects.create(company=c, title=f'Release {i}', release_type='financing',
+                                       release_date=date(2026, 10, 1 + i), url=f'https://x.test/{i}',
+                                       full_text='Body')
+        watchlist = Watchlist.objects.create(user=self.user, name='All', is_default=True)
+        watchlist.companies.add(self.company, second)
+        path = '/api/exports/releases/csv/?full_text=1&watchlist=1&since=*'
+        with override_settings(EXPORT_LIMITS=limits(fulltext_max_rows=1)):
+            self.assertEqual(len(body(self.get(path)).strip().splitlines()), 4, 'two companies: uncapped')
+            with mock.patch('core.data_exports.catalog.MAX_COMPANIES', 1):
+                self.assertEqual(len(body(self.get(path)).strip().splitlines()), 2, 'over the cap: one row')
+
+    def test_alerts_are_queued_not_sent_on_the_request(self):
+        with mock.patch.object(send_export_alert_task, 'apply_async') as queued, \
+                mock.patch('core.notifications.mail_recipients_once') as mail, \
+                override_settings(EXPORT_LIMITS=limits(daily_files=0)):
+            self.get()
+        self.assertEqual(queued.call_args.kwargs['args'][:2], ['maximum', f'user:{self.user.pk}'])
+        mail.assert_not_called()
+
 
 @override_settings(BETA_FREE_ACCESS=True, EXPORT_LIMITS=LIMITS)
 class PersonalDataTests(TestCase):
@@ -298,6 +388,12 @@ class StaffExportTests(TestCase):
         self.assertIn('lead@x.test,555-0100,yes,10000,2500.00,CAD,Pending Review', text)
         self.assertEqual(ExportLog.objects.get().export_key, 'investment-interests')
 
+    def test_what_investors_typed_cannot_run_in_excel(self):
+        InvestmentInterest.objects.update(contact_phone='=1+1', contact_email='@evil.test')
+        self.client.force_authenticate(self.staff)
+        text = body(self.client.get(self.path()))
+        self.assertIn("'@evil.test,'=1+1,", text)
+
     def test_old_url_is_an_alias(self):
         self.client.force_authenticate(self.staff)
         res = self.client.get(f'/api/investment-interest/export/{self.financing.pk}/')
@@ -348,9 +444,56 @@ class AdminDashboardTests(TestCase):
     def test_superusers_only(self):
         self.client.force_authenticate(self.reader)
         for path in ('/api/admin/exports/summary/', '/api/admin/exports/logs/'):
-            self.assertEqual(self.client.get(path).status_code, 403)
+            res = self.client.get(path)
+            self.assertEqual(res.status_code, 403)
+            # `error` for the admin pages that read it, `detail` for DRF clients.
+            self.assertEqual(res.json(), {'error': 'Superuser access required.',
+                                          'detail': 'Superuser access required.'})
         self.assertEqual(self.client.post('/api/admin/exports/suspensions/', {'user_id': self.reader.pk},
                                           format='json').status_code, 403)
+
+    def test_a_cleared_date_does_not_suspend_forever(self):
+        self.client.force_authenticate(self.admin)
+        for until in ('', '   ', '2026-13-45T00:00'):
+            res = self.client.post('/api/admin/exports/suspensions/',
+                                   {'user_id': self.reader.pk, 'until': until}, format='json')
+            self.assertEqual(res.status_code, 400, repr(until))
+        self.assertFalse(ExportSuspension.objects.exists())
+        res = self.client.post('/api/admin/exports/suspensions/',
+                               {'user_id': self.reader.pk, 'until': None}, format='json')
+        self.assertEqual(res.status_code, 201)
+        self.assertIsNone(ExportSuspension.objects.get().until, 'null is "until lifted"')
+
+    def test_a_partial_ip_is_a_400_not_a_500(self):
+        body(self.as_reader_download())
+        self.client.force_authenticate(self.admin)
+        res = self.client.get('/api/admin/exports/logs/?ip=192.168.')
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('IP', res.json()['error'])
+        self.assertEqual(self.client.get('/api/admin/exports/logs/?ip=127.0.0.1').json()['count'], 1)
+
+    def test_the_window_is_cached_and_today_is_not(self):
+        body(self.as_reader_download())
+        first = dashboard.summary(30)
+        body(self.as_reader_download('/api/exports/metals/csv/'))
+        second = dashboard.summary(30)
+        self.assertEqual(second['totals']['today']['served'], 2, 'today is read fresh')
+        self.assertEqual(sum(e['served'] for e in second['exports']), 1, 'the window tables come from the cache')
+        self.assertEqual(second['window_cached_at'], first['window_cached_at'])
+        cache.clear()
+        self.assertEqual(sum(e['served'] for e in dashboard.summary(30)['exports']), 2)
+
+    def test_the_night_the_clocks_go_back_has_two_one_ams(self):
+        # 2026-11-01: 01:30 EDT is 05:30 UTC, 01:30 EST is 06:30 UTC.
+        for hour in (5, 6):
+            log = ExportLog.objects.create(user=self.reader, export_key='companies', status='ok')
+            ExportLog.objects.filter(pk=log.pk).update(
+                started_at=datetime(2026, 11, 1, hour, 30, tzinfo=dt_timezone.utc))
+        hours = dashboard._hourly(datetime(2026, 11, 1, 12, 0, tzinfo=dt_timezone.utc))
+        one_ams = [h for h in hours if h['hour'].startswith('2026-11-01T01:00')]
+        self.assertEqual([(h['hour'], h['served']) for h in one_ams],
+                         [('2026-11-01T01:00-04:00', 1), ('2026-11-01T01:00-05:00', 1)])
+        self.assertEqual(len({h['hour'] for h in hours}), 24)
 
     def test_summary_counts_served_and_refused(self):
         body(self.as_reader_download())

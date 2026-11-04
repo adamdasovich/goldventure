@@ -86,6 +86,7 @@ def _serve(request, key, query=None):
         return refusal
 
     log = limits.record(request, log_key, filters, filtered, full_text)
+    limits.hold(log)
     started = time.monotonic()
     try:
         header, rows = export.build(values, request.user)

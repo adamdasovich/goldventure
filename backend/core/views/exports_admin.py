@@ -18,22 +18,16 @@ from rest_framework.response import Response
 from ..data_exports import dashboard
 from ..models import ExportSuspension
 from ..permissions import IsSuperUser
+from .query_params import int_param
 
 PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 
 
-def _int(raw, default, low, high):
-    try:
-        return max(low, min(high, int(raw)))
-    except (TypeError, ValueError):
-        return default
-
-
 @api_view(['GET'])
 @permission_classes([IsSuperUser])
 def admin_exports_summary(request):
-    return Response(dashboard.summary(_int(request.query_params.get('days'), 30, 1, 365)))
+    return Response(dashboard.summary(int_param(request.query_params, 'days', 30, 1, 365)))
 
 
 @api_view(['GET'])
@@ -43,10 +37,10 @@ def admin_exports_logs(request):
         qs = dashboard.search_logs(request.query_params)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    size = _int(request.query_params.get('page_size'), PAGE_SIZE, 1, MAX_PAGE_SIZE)
+    size = int_param(request.query_params, 'page_size', PAGE_SIZE, 1, MAX_PAGE_SIZE)
     total = qs.count()
     pages = max(1, -(-total // size))
-    page = _int(request.query_params.get('page'), 1, 1, pages)
+    page = int_param(request.query_params, 'page', 1, 1, pages)
     rows = qs[(page - 1) * size: page * size]
     return Response({'count': total, 'page': page, 'pages': pages, 'page_size': size,
                      'results': [dashboard.log_json(log) for log in rows]})
@@ -56,7 +50,9 @@ def admin_exports_logs(request):
 @permission_classes([IsSuperUser])
 def admin_export_suspend(request):
     """Suspend one user's exports until `until` (ISO date-time, read as
-    Toronto time when it has no offset) or until lifted (no `until`)."""
+    Toronto time when it has no offset) or until lifted (`until` absent or
+    null). A blank `until` is refused: it is a cleared date field, and read
+    as "until lifted" it suspended the user forever."""
     target = get_user_model().objects.filter(pk=request.data.get('user_id')).first()
     if target is None:
         return Response({'error': 'No such user.'}, status=status.HTTP_404_NOT_FOUND)
@@ -64,9 +60,16 @@ def admin_export_suspend(request):
         return Response({'error': 'Staff and superusers are not limited, so there is nothing to suspend.'},
                         status=status.HTTP_400_BAD_REQUEST)
     until = None
-    raw = (request.data.get('until') or '').strip() if isinstance(request.data.get('until'), str) else ''
-    if raw:
-        until = parse_datetime(raw)
+    value = request.data.get('until')
+    if value is not None:
+        raw = value.strip() if isinstance(value, str) else ''
+        if not raw:
+            return Response({'error': 'until: expected a date and time, or none to suspend until lifted.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            until = parse_datetime(raw)
+        except ValueError:  # well formed but impossible, e.g. month 13
+            until = None
         if until is None:
             return Response({'error': 'until: expected a date and time.'}, status=status.HTTP_400_BAD_REQUEST)
         if timezone.is_naive(until):

@@ -13,6 +13,7 @@ Rows are joined into ~64 KB chunks: one write per row is a syscall per row.
 
 import csv
 import logging
+import re
 import time
 from datetime import date, datetime
 from decimal import Decimal
@@ -23,6 +24,12 @@ logger = logging.getLogger(__name__)
 
 BOM = '﻿'  # keeps Excel from mangling non-ASCII names on open
 FLUSH_CHARS = 64 * 1024
+# Text Excel would run as a formula (OWASP's CSV injection list: a leading
+# =, +, -, @, tab or carriage return) gets a leading apostrophe, which Excel
+# reads as "this is text". Numbers reach cell() as numbers, and a string that
+# is just a number ("-5.20") cannot be a formula, so neither is touched.
+FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
+PLAIN_NUMBER = re.compile(r'[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?')
 
 
 class _Echo:
@@ -32,7 +39,8 @@ class _Echo:
 
 def cell(value):
     """One value as the file shows it: blank for unknown, yes / blank for
-    booleans, ISO dates, plain decimals (never an exponent)."""
+    booleans, ISO dates, plain decimals (never an exponent), and text that
+    could be read as a formula defused."""
     if value is None or value is False:
         return ''
     if value is True:
@@ -48,6 +56,8 @@ def cell(value):
     if isinstance(value, float):
         text = format(value, 'f').rstrip('0').rstrip('.')
         return text or '0'
+    if isinstance(value, str) and value.startswith(FORMULA_START) and not PLAIN_NUMBER.fullmatch(value):
+        return "'" + value
     return value
 
 

@@ -40,7 +40,7 @@ from core.models.insiders import EQUITY_DESIGNATION
 from core.statement_metrics import STATEMENT_KINDS, readable
 from core.trading_calendar import is_trading_day, today_et
 
-from .filters import Filter, parse
+from .filters import MAX_COMPANIES, Filter, parse
 
 GRAMS_PER_OZ = Decimal('31.1035')
 # Listings on the TSX calendar: their holiday- and weekend-stamped price rows
@@ -282,7 +282,11 @@ def build_releases(values, user):
             'project__name', 'url']
     if full_text:
         cols.append('full_text')
-        if not (values.get('companies') or values.get('watchlist')):
+        # Uncapped only for a hand-picked set: companies or a watchlist, at
+        # most MAX_COMPANIES of them. A watchlist has no size limit, so one
+        # holding every company would otherwise be the whole archive.
+        picked = values.get('companies') or values.get('watchlist')
+        if not (picked and len(scope.ids) <= MAX_COMPANIES):
             qs = qs[:settings.EXPORT_LIMITS['fulltext_max_rows']]
     header = RELEASE_HEADER + (['Full Text'] if full_text else [])
 
@@ -874,8 +878,8 @@ EXPORTS = [
             Filter('commodity', 'Company commodity', 'multi', COMMODITIES),
             Filter('material', 'Material releases only', 'bool', default=False),
             Filter('full_text', 'Include full text', 'bool', default=False, narrows=False,
-                   help='Up to 1,000 releases per file unless filtered to companies or your watchlist. '
-                        'Three full-text files a day.'),
+                   help='Up to 1,000 releases per file unless filtered to companies or your watchlist '
+                        '(200 companies at most). Three full-text files a day.'),
             f_watchlist(), f_companies(),
         ),
         columns={'': RELEASE_HEADER + ['Full Text (optional)']},

@@ -5,8 +5,9 @@ validated values.
 The catalog endpoint sends the same declarations to the page, which renders
 its form from them, so the form and the parameters the server accepts cannot
 drift apart. Absent parameters take the declared default; `filtered` says
-whether anything differs from the defaults (the whole-database alert counts
-unfiltered pulls).
+whether anything narrows the export below its defaults (the whole-database
+alert counts unfiltered pulls). A cleared filter ("*": every value, no date
+limit) widens it, so it does not count.
 """
 
 from dataclasses import dataclass
@@ -15,6 +16,11 @@ from decimal import Decimal, InvalidOperation
 
 MAX_COMPANIES = 200
 MAX_TEXT = 100
+# A number filter is a money amount, a market cap or an id: past a
+# quadrillion or six decimals it can only be noise, and 1e999999 overflowed
+# Postgres numeric inside the ORM, mid-stream.
+MAX_NUMBER = Decimal('1e15')
+MIN_EXPONENT = -6
 
 TRUE = ('1', 'true', 'yes', 'on')
 FALSE = ('0', 'false', 'no', 'off')
@@ -89,6 +95,8 @@ class Filter:
                 raise FilterError(f'{self.label}: expected a number')
             if not value.is_finite():
                 raise FilterError(f'{self.label}: expected a number')
+            if abs(value) >= MAX_NUMBER or value.as_tuple().exponent < MIN_EXPONENT:
+                raise FilterError(f'{self.label}: out of range')
             return value
         if self.kind == 'companies':
             try:
@@ -113,7 +121,7 @@ def parse(filters, query):
         default = f.default_value()
         value = default if raw is None or raw == '' else f.parse(raw)
         values[f.name] = value
-        if f.narrows and value != default:
+        if f.narrows and value != default and value is not None:
             filtered = True
     return values, filtered
 

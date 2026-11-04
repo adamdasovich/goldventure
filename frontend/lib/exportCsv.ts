@@ -21,10 +21,23 @@ export interface CsvColumn<T> {
   value: (row: T) => string | number | null | undefined;
 }
 
+/** Text Excel would run as a formula: a leading =, +, -, @, tab or carriage
+ *  return (OWASP's CSV injection list). Such text gets a leading apostrophe,
+ *  as the server's exports do (core/data_exports/stream.py). A string that
+ *  is just a number ("-5.20", DRF's decimals) is left alone: it cannot be a
+ *  formula, and the apostrophe would make it text. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
 /** Quote a single field per RFC 4180. */
 function escapeCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const text = String(value);
+  const text =
+    typeof value === "string" &&
+    FORMULA_START.test(value) &&
+    !PLAIN_NUMBER.test(value)
+      ? `'${value}`
+      : String(value);
   // Quote when the value contains a delimiter, quote, or any newline.
   if (/[",\r\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;

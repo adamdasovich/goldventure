@@ -1032,10 +1032,12 @@ frontend type check, lint and unit tests.
     report flags), ownership checks (events, properties, company portal)
     and `CompanyViewSet.destroy` (superuser-only inside a staff-edit
     viewset).
-  - A refused call's body is now DRF's `{detail: "Superuser access
-required."}` or `"Admin access required."` instead of each view's own
-    `{error: ...}`. No page shows those to a non-admin, and no test reads
-    them.
+  - A refused call's body is
+    `{error: "Superuser access required.", detail: ...}` (or "Admin access
+    required."), the same sentence under both keys, in place of each
+    view's own wording. The classes first answered `{detail}` alone, which
+    the admin pages that read `error` would have shown as a generic
+    failure; fixed in §5.7.
 - **B3:** `core/company_scope.py` holds:
   - `live_companies()`, the one definition: active, not deleted, approved;
   - `find_default_watchlist()`, moved from views/dashboard.py;
@@ -1125,6 +1127,53 @@ required."}` or `"Admin access required."` instead of each view's own
 
     The text links keep a 24px floor from `md` up (`md:min-h-6`), not
     `md:min-h-0`, because the hard floor is not a phone rule.
+
+### 5.7 Code review (2026-11-04)
+
+The xhigh review of `a3525798..618fc359` raised 15 findings. 14 were
+fixed; the eight most serious were checked against the code first, and
+1-8 each have a test in `core/tests_data_exports.py`.
+
+1. **Formula injection.** `stream.cell()` (and `exportCsv.ts` for the tool
+   tables) prefixes `'` to text starting with `=`, `+`, `-`, `@`, a tab
+   or a carriage return. Numbers, and strings that are only a number
+   (DRF's decimals), are left alone.
+2. **Full-text cap.** Lifted only for picked companies or a watchlist of
+   at most 200 companies. A watchlist has no size limit.
+3. **Lock ownership.** The lock holds its export's log id (`hold()`), and
+   `finish()` frees it only while it still holds that id. The live list
+   shows unfinished rows for an hour, not the lock's 5 minutes.
+4. **Suspend with a cleared date.** The button is disabled, and the server
+   answers 400 for a blank or impossible `until`. `null` still means
+   "until lifted".
+5. **`*` counted as filtered.** A cleared filter widens the export, so it
+   no longer marks the file filtered. A hand-typed wider value
+   (`since=1900-01-01`) still does: the declarations do not say which
+   direction narrows, and the page sends `*`.
+6. **Partial IP in the log search.** It is validated, and a bad one gets a
+   400 with a sentence.
+7. **Shared-IP alert.** Staff are left out, as the dashboard's copy of the
+   rule already did.
+8. **Huge numbers.** A number filter refuses 1e15 or more, and more than
+   six decimals.
+9. **Throttle order.** The maximums are checked before the per-minute
+   throttle, so a capped user's retries are told the maximum. A busy
+   refusal (another export running) still counts towards the throttle,
+   which is what stops hammering while an export runs.
+10. **Alert mail off the request.** `core/tasks_exports.send_export_alert_task`
+    on `default`. A rule already mailed in the last 24 h queues nothing.
+11. **Dashboard polling.** The window-wide tables are cached 60 s per
+    window. Today, the hourly chart, what is running, the host and the
+    suspensions are read fresh on every poll.
+12. **403 body.** `IsSuperUser` / `IsStaffOrSuperUser` answer `error` and
+    `detail`.
+13. **The night the clocks go back.** Hourly buckets are UTC hours,
+    labelled in Toronto time with the offset, so the two 1 AMs stay apart.
+14. **Not changed:** the lead list's yes / blank booleans are the house
+    style in every export, and those columns cannot be null.
+15. **Duplicated helpers.** `exports_admin` uses `int_param` (a bad
+    integer is now a 400, not the default), and the log search uses
+    `date_param`.
 
 ### 5.4 The standard from here on
 
