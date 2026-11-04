@@ -10,7 +10,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
-import { authHeader } from "@/lib/insidersAdmin";
+import StatTile from "@/components/ui/StatTile";
+import { authorizedFetch } from "@/lib/api";
 
 interface Coverage {
   bucket: string;
@@ -76,7 +77,6 @@ export default function NewsBodiesAdminPage() {
   const [pasteText, setPasteText] = useState("");
   const [pasteUrl, setPasteUrl] = useState("");
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL;
   // Changing the window shows the spinner and clears the old error in the
   // same render; the effect below only starts the request (the page starts
   // in the loading state).
@@ -91,10 +91,7 @@ export default function NewsBodiesAdminPage() {
   // adds the spinner for the refresh button and the actions.
   const fetchBoard = useCallback(
     () =>
-      fetch(`${apiBase}/admin/news-bodies/?days=${days}`, {
-        headers: authHeader(),
-        cache: "no-store",
-      })
+      authorizedFetch(`/admin/news-bodies/?days=${days}`)
         .then(async (res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           setBoard(await res.json());
@@ -103,7 +100,7 @@ export default function NewsBodiesAdminPage() {
           setError(err instanceof Error ? err.message : "Failed to load");
         })
         .finally(() => setLoading(false)),
-    [apiBase, days],
+    [days],
   );
 
   const load = () => {
@@ -124,9 +121,9 @@ export default function NewsBodiesAdminPage() {
     setBusy(key);
     setNotice(null);
     try {
-      const res = await fetch(`${apiBase}/admin/news-bodies/${path}`, {
+      const res = await authorizedFetch(`/admin/news-bodies/${path}`, {
         method: "POST",
-        headers: { ...authHeader(), "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       const data = await res.json();
@@ -208,16 +205,26 @@ export default function NewsBodiesAdminPage() {
       {board && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Tile
+            <StatTile
+              variant="compact"
               label={`Releases, ${board.days} days`}
               value={board.window_releases}
             />
-            <Tile
+            <StatTile
+              variant="compact"
               label="With text"
               value={`${board.window_with_text} (${pct(board.window_with_text, board.window_releases)})`}
             />
-            <Tile label="Missing text" value={board.missing} />
-            <Tile label="Still retryable" value={board.retryable} />
+            <StatTile
+              variant="compact"
+              label="Missing text"
+              value={board.missing}
+            />
+            <StatTile
+              variant="compact"
+              label="Still retryable"
+              value={board.retryable}
+            />
           </div>
 
           <section className="grid gap-6 md:grid-cols-2">
@@ -464,17 +471,6 @@ export default function NewsBodiesAdminPage() {
           )}
         </>
       )}
-    </div>
-  );
-}
-
-function Tile({ label, value }: { label: string; value: number | string }) {
-  return (
-    <div className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-3">
-      <div className="text-xs uppercase tracking-wide text-slate-400">
-        {label}
-      </div>
-      <div className="text-xl font-semibold">{value}</div>
     </div>
   );
 }

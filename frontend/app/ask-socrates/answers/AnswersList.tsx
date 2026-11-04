@@ -3,9 +3,16 @@
 import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import ChipGroup, { type ChipClasses } from "@/components/ui/ChipGroup";
 import type { SocratesPublicRow } from "@/lib/api";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+
+const COMPANY_CHIP: ChipClasses = {
+  base: "inline-flex min-h-9 items-center rounded-full border px-3 py-1 text-xs transition-colors",
+  on: "border-gold-500/60 bg-gold-500/10 text-gold-200",
+  off: "border-slate-700 text-slate-400 hover:border-gold-500/40 hover:text-gold-300",
+};
 
 function fmtDate(iso: string | null) {
   if (!iso) return "";
@@ -74,40 +81,27 @@ export default function AnswersList({ rows }: { rows: SocratesPublicRow[] }) {
   return (
     <div>
       {companies.length > 1 && (
-        <div
+        <ChipGroup
           className="mb-5 flex flex-wrap gap-2"
           aria-label="Filter by company"
-        >
-          <button
-            type="button"
-            onClick={() => router.replace(SOCRATES_ANSWERS_PATH)}
-            aria-pressed={!companyId}
-            className={`inline-flex min-h-9 items-center rounded-full border px-3 py-1 text-xs transition-colors ${
-              !companyId
-                ? "border-gold-500/60 bg-gold-500/10 text-gold-200"
-                : "border-slate-700 text-slate-400 hover:border-gold-500/40 hover:text-gold-300"
-            }`}
-          >
-            All ({rows.length})
-          </button>
-          {companies.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() =>
-                router.replace(`${SOCRATES_ANSWERS_PATH}?company=${c.id}`)
-              }
-              aria-pressed={companyId === c.id}
-              className={`inline-flex min-h-9 items-center rounded-full border px-3 py-1 text-xs transition-colors ${
-                companyId === c.id
-                  ? "border-gold-500/60 bg-gold-500/10 text-gold-200"
-                  : "border-slate-700 text-slate-400 hover:border-gold-500/40 hover:text-gold-300"
-              }`}
-            >
-              {c.name} ({c.n})
-            </button>
-          ))}
-        </div>
+          classes={COMPANY_CHIP}
+          options={[
+            { key: null, label: `All (${rows.length})` },
+            ...companies.map((c) => ({
+              key: c.id,
+              label: `${c.name} (${c.n})`,
+            })),
+          ]}
+          // A ?company= that does not parse (NaN) counts as no filter.
+          value={companyId || null}
+          onSelect={(id) =>
+            router.replace(
+              id === null
+                ? SOCRATES_ANSWERS_PATH
+                : `${SOCRATES_ANSWERS_PATH}?company=${id}`,
+            )
+          }
+        />
       )}
 
       {companyId && shown.length === 0 ? (

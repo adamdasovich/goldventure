@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import { authorizedFetch } from "@/lib/api";
 
 interface ProcessingJobSummary {
   id: number;
@@ -69,7 +70,7 @@ function jobBadgeColor(status: string | undefined): string {
 }
 
 export default function NewsFlagsReportsPage() {
-  const { user, accessToken } = useAuth();
+  const { user } = useAuth();
   const [flags, setFlags] = useState<NewsReportFlag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -84,12 +85,6 @@ export default function NewsFlagsReportsPage() {
   const [dismissNotes, setDismissNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  // The admin layout renders this page only once the auth state has loaded,
-  // so the token is already here; no header at all when it is missing.
-  const authHeader = (): Record<string, string> =>
-    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
-
   // A status-tab change shows the spinner and clears the old error in the
   // same render; the effect below only starts the request (the page starts
   // loading).
@@ -103,9 +98,7 @@ export default function NewsFlagsReportsPage() {
   // The request itself: state is set only in its handlers. reloadFlags()
   // below adds the spinner for the refetch after an action.
   const fetchFlags = () =>
-    fetch(`${apiBase}/news-flags-reports/?status=${statusFilter}`, {
-      headers: authHeader(),
-    })
+    authorizedFetch(`/news-flags-reports/?status=${statusFilter}`)
       .then(async (res) => {
         if (!res.ok) throw new Error("Failed to fetch report flags");
         setFlags(await res.json());
@@ -160,16 +153,16 @@ export default function NewsFlagsReportsPage() {
         form.append("report_file", reportFile);
         form.append("report_type", reportType);
         form.append("notes", processNotes);
-        res = await fetch(
-          `${apiBase}/news-flags-reports/${selectedFlag.id}/process-report/`,
-          { method: "POST", headers: authHeader(), body: form },
+        res = await authorizedFetch(
+          `/news-flags-reports/${selectedFlag.id}/process-report/`,
+          { method: "POST", body: form },
         );
       } else {
-        res = await fetch(
-          `${apiBase}/news-flags-reports/${selectedFlag.id}/process-report/`,
+        res = await authorizedFetch(
+          `/news-flags-reports/${selectedFlag.id}/process-report/`,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeader() },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               report_url: reportUrl.trim(),
               report_type: reportType,
@@ -200,11 +193,11 @@ export default function NewsFlagsReportsPage() {
     if (!selectedFlag) return;
     try {
       setSubmitting(true);
-      const res = await fetch(
-        `${apiBase}/news-flags-reports/${selectedFlag.id}/dismiss/`,
+      const res = await authorizedFetch(
+        `/news-flags-reports/${selectedFlag.id}/dismiss/`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeader() },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ notes: dismissNotes }),
         },
       );

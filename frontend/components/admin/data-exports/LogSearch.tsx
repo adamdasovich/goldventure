@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
+import ChipGroup from "@/components/ui/ChipGroup";
 import { EXPORT_STATUS, type ExportStatus } from "@/lib/dataExportsApi";
 import { formatBytes, formatMs, formatWhen } from "@/lib/format";
 import {
@@ -178,25 +179,15 @@ export default function LogSearch({
         </div>
       </form>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {STATUSES.map((value) => {
-          const on = statuses.includes(value);
-          return (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={on}
-              onClick={() => toggleStatus(value)}
-              className={`min-h-[44px] rounded-full border px-3 text-xs sm:min-h-[30px] ${
-                on
-                  ? "border-gold-500 bg-gold-500/15 text-gold-300"
-                  : "border-slate-600 text-slate-400 hover:border-slate-400"
-              }`}
-            >
-              {EXPORT_STATUS[value].label}
-            </button>
-          );
-        })}
+      <ChipGroup
+        className="flex flex-wrap items-center gap-2"
+        options={STATUSES.map((s) => ({
+          key: s,
+          label: EXPORT_STATUS[s].label,
+        }))}
+        value={statuses}
+        onSelect={toggleStatus}
+      >
         {userId && (
           <button
             type="button"
@@ -206,7 +197,7 @@ export default function LogSearch({
             User #{userId} ✕
           </button>
         )}
-      </div>
+      </ChipGroup>
 
       {error && <p className="text-sm text-red-400">{error}</p>}
       {loading && !data && (

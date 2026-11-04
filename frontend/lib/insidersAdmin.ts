@@ -1,6 +1,7 @@
 /**
  * Shared by the admin insider pages (/admin/insiders, /admin/insider-coverage):
- * the coverage status vocabulary and the bearer header for the admin API.
+ * the coverage status vocabulary. Their requests go through authorizedFetch
+ * (lib/api.ts), which refreshes an expired token.
  */
 
 export const STATUS_LABEL: Record<string, string> = {
@@ -27,12 +28,4 @@ export function statusClass(status: string): string {
     default:
       return "bg-blue-500/15 text-blue-300";
   }
-}
-
-/** The stored session token as an Authorization header for admin calls;
- *  empty when there is none (never "Bearer null"). */
-export function authHeader(): Record<string, string> {
-  const token =
-    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
 }

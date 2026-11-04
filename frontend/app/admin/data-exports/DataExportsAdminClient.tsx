@@ -10,6 +10,7 @@ import ActivityChart, {
 import LogSearch from "@/components/admin/data-exports/LogSearch";
 import SuspendDialog from "@/components/admin/data-exports/SuspendDialog";
 import { Button } from "@/components/ui/Button";
+import StatTile from "@/components/ui/StatTile";
 import { ago, formatBytes, formatMs, formatWhen } from "@/lib/format";
 import {
   exportsAdminAPI,
@@ -45,26 +46,6 @@ const LIMIT_LABELS: Record<string, string> = {
   alert_new_account_files: "Alert: files from a new account",
   alert_shared_ip_accounts: "Alert: accounts on one IP in 24 h",
 };
-
-function Tile({
-  label,
-  value,
-  note,
-}: {
-  label: string;
-  value: string;
-  note?: string;
-}) {
-  return (
-    <div className="rounded-lg border border-slate-700 bg-slate-800/50 p-4">
-      <div className="text-xs text-slate-400">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-100">
-        {value}
-      </div>
-      {note && <div className="mt-1 text-xs text-slate-500">{note}</div>}
-    </div>
-  );
-}
 
 function Section({
   title,
@@ -270,35 +251,35 @@ export default function DataExportsAdminClient() {
       )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Tile
+        <StatTile
           label="Files today"
           value={t.today.served.toLocaleString()}
-          note={`${t.today.users} users`}
+          sub={`${t.today.users} users`}
         />
-        <Tile
+        <StatTile
           label={`Files, ${data.days === 1 ? "today" : `${data.days} days`}`}
           value={t.window.served.toLocaleString()}
-          note={`${t.last_7_days.served.toLocaleString()} in 7 days`}
+          sub={`${t.last_7_days.served.toLocaleString()} in 7 days`}
         />
-        <Tile
+        <StatTile
           label="Users exporting"
           value={t.window.users.toLocaleString()}
-          note="in the window"
+          sub="in the window"
         />
-        <Tile
+        <StatTile
           label="Data served"
           value={formatBytes(t.window.bytes)}
-          note={`${t.window.rows.toLocaleString()} rows`}
+          sub={`${t.window.rows.toLocaleString()} rows`}
         />
-        <Tile
+        <StatTile
           label="Refused"
           value={t.window.refused.toLocaleString()}
-          note={t.window.errors ? `${t.window.errors} failed` : "no failures"}
+          sub={t.window.errors ? `${t.window.errors} failed` : "no failures"}
         />
-        <Tile
+        <StatTile
           label="Running now"
           value={String(data.resources.in_flight)}
-          note={`${data.last_15_min} requests in 15 min`}
+          sub={`${data.last_15_min} requests in 15 min`}
         />
       </div>
 

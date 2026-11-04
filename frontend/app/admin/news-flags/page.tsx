@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import { authorizedFetch } from "@/lib/api";
 import { CreateFinancingModal } from "@/components/company/CreateFinancingModal";
 import { CreateClosedFinancingModal } from "@/components/company/CreateClosedFinancingModal";
 import {
@@ -88,12 +89,6 @@ export default function NewsFlagsPage() {
   const [supersedeChoice, setSupersedeChoice] = useState<number | null>(null);
   const [supersedeLoading, setSupersedeLoading] = useState(false);
 
-  // The admin layout renders this page only once the auth state has loaded,
-  // so the token is already here. The raw localStorage reads this replaces
-  // sent "Bearer null" when it was missing.
-  const authHeader = (): Record<string, string> =>
-    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
-
   // A status-tab change shows the spinner in the same render; the effect
   // below only starts the request (the page starts loading).
   const [fetchedStatus, setFetchedStatus] = useState(statusFilter);
@@ -105,14 +100,7 @@ export default function NewsFlagsPage() {
   // The request itself: state is set only in its handlers. reloadFlags()
   // below adds the spinner for the refetch after an action.
   const fetchFlags = () =>
-    fetch(
-      `${process.env.NEXT_PUBLIC_API_URL}/news-flags/?status=${statusFilter}`,
-      {
-        headers: {
-          ...authHeader(),
-        },
-      },
-    )
+    authorizedFetch(`/news-flags/?status=${statusFilter}`)
       .then(async (response) => {
         if (!response.ok) throw new Error("Failed to fetch news flags");
 
@@ -265,17 +253,13 @@ export default function NewsFlagsPage() {
     if (selected.size === 0) return;
     try {
       setBulkBusy(true);
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/bulk-supersede/`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...authHeader(),
-          },
-          body: JSON.stringify({ flag_ids: Array.from(selected) }),
+      const response = await authorizedFetch("/news-flags/bulk-supersede/", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
         },
-      );
+        body: JSON.stringify({ flag_ids: Array.from(selected) }),
+      });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Linking failed");
       const unmatched: { id: number; company_name: string; reason: string }[] =
@@ -308,14 +292,7 @@ export default function NewsFlagsPage() {
     setSupersedeChoice(null);
     setSupersedeLoading(true);
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/${flag.id}/rounds/`,
-        {
-          headers: {
-            ...authHeader(),
-          },
-        },
-      );
+      const response = await authorizedFetch(`/news-flags/${flag.id}/rounds/`);
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not load rounds");
       setSupersedeRounds(data.rounds || []);
@@ -343,13 +320,12 @@ export default function NewsFlagsPage() {
     if (!selectedFlag || supersedeChoice === null) return;
     try {
       setSubmitting(true);
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/${selectedFlag.id}/supersede/`,
+      const response = await authorizedFetch(
+        `/news-flags/${selectedFlag.id}/supersede/`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...authHeader(),
           },
           body: JSON.stringify({ financing_id: supersedeChoice }),
         },
@@ -384,20 +360,16 @@ export default function NewsFlagsPage() {
     if (reason === null) return;
     try {
       setBulkBusy(true);
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/bulk-dismiss/`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...authHeader(),
-          },
-          body: JSON.stringify({
-            flag_ids: Array.from(selected),
-            notes: reason.trim() || "Not a financing",
-          }),
+      const response = await authorizedFetch("/news-flags/bulk-dismiss/", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
         },
-      );
+        body: JSON.stringify({
+          flag_ids: Array.from(selected),
+          notes: reason.trim() || "Not a financing",
+        }),
+      });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Bulk dismiss failed");
       setNotice({
@@ -484,13 +456,12 @@ export default function NewsFlagsPage() {
 
     try {
       setSubmitting(true);
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/${selectedFlag.id}/dismiss/`,
+      const response = await authorizedFetch(
+        `/news-flags/${selectedFlag.id}/dismiss/`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...authHeader(),
           },
           body: JSON.stringify({ notes: dismissNotes }),
         },
@@ -518,13 +489,12 @@ export default function NewsFlagsPage() {
 
     try {
       setSubmitting(true);
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/news-flags/${selectedFlag.id}/close-financing/`,
+      const response = await authorizedFetch(
+        `/news-flags/${selectedFlag.id}/close-financing/`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...authHeader(),
           },
           body: JSON.stringify({
             closing_date: closingDate || undefined,

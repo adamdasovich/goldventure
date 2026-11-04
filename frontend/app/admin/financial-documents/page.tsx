@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import { authorizedFetch } from "@/lib/api";
 
 interface FinancialDocument {
   id: number;
@@ -140,7 +141,7 @@ function formatDate(value: string | null): string {
 }
 
 export default function FinancialDocumentsPage() {
-  const { user, accessToken } = useAuth();
+  const { user } = useAuth();
   const [rows, setRows] = useState<FinancialDocument[]>([]);
   const [summary, setSummary] = useState<PipelineStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -150,12 +151,6 @@ export default function FinancialDocumentsPage() {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState<number | null>(null);
-
-  const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  // The admin layout renders this page only once the auth state has loaded,
-  // so the token is already here; no header at all when it is missing.
-  const authHeader = (): Record<string, string> =>
-    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
   // A tab or search change shows the spinner and clears the old error in
   // the same render; the effect below only starts the request (the page
@@ -176,12 +171,8 @@ export default function FinancialDocumentsPage() {
     else params.set("status", tab);
     if (search) params.set("q", search);
     return Promise.all([
-      fetch(`${apiBase}/admin/financial-pipeline/documents/?${params}`, {
-        headers: authHeader(),
-      }),
-      fetch(`${apiBase}/admin/financial-pipeline/`, {
-        headers: authHeader(),
-      }),
+      authorizedFetch(`/admin/financial-pipeline/documents/?${params}`),
+      authorizedFetch("/admin/financial-pipeline/"),
     ])
       .then(async ([rowsRes, summaryRes]) => {
         if (!rowsRes.ok)
@@ -220,11 +211,11 @@ export default function FinancialDocumentsPage() {
     }
     try {
       setBusy(row.id);
-      const res = await fetch(
-        `${apiBase}/admin/financial-pipeline/${row.id}/${action}/`,
+      const res = await authorizedFetch(
+        `/admin/financial-pipeline/${row.id}/${action}/`,
         {
           method: "POST",
-          headers: { ...authHeader(), "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(action === "reject" ? { reason } : {}),
         },
       );

@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import ChipGroup from "@/components/ui/ChipGroup";
 import { toolsAPI } from "@/lib/api";
 import { companyHref } from "@/lib/companyUrl";
 import { exchangeLabel } from "@/lib/companySeo";
@@ -119,25 +120,32 @@ export default function InsiderPlacementsClient() {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 mb-5">
-        <Pills
+        <ChipGroup
+          variant="tab"
+          className="flex gap-1"
+          role="group"
+          aria-label="Window"
           options={WINDOWS}
           value={days}
-          onChange={setDays}
-          label="Window"
+          onSelect={setDays}
         />
-        <Pills
+        <ChipGroup
+          variant="pill"
+          className="flex gap-1"
+          role="group"
+          aria-label="Market"
           options={EXCHANGES}
           value={exchange}
-          onChange={setExchange}
-          label="Market"
-          small
+          onSelect={setExchange}
         />
-        <Pills
+        <ChipGroup
+          variant="pill"
+          className="flex gap-1"
+          role="group"
+          aria-label="Insider share"
           options={SHARES}
           value={minShare}
-          onChange={setMinShare}
-          label="Insider share"
-          small
+          onSelect={setMinShare}
         />
       </div>
 
@@ -333,40 +341,6 @@ function Tile({
       </div>
       <div className={`text-2xl font-semibold ${tone}`}>{main}</div>
       <div className="text-xs text-slate-500">{sub}</div>
-    </div>
-  );
-}
-
-function Pills({
-  options,
-  value,
-  onChange,
-  label,
-  small = false,
-}: {
-  options: { key: string; label: string }[];
-  value: string;
-  onChange: (v: string) => void;
-  label: string;
-  small?: boolean;
-}) {
-  return (
-    <div className="flex gap-1" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={o.key}
-          type="button"
-          onClick={() => onChange(o.key)}
-          aria-pressed={value === o.key}
-          className={
-            small
-              ? `px-3 py-1 text-xs rounded-full border transition-colors ${value === o.key ? "bg-slate-700 text-slate-100 border-slate-500" : "text-slate-400 border-slate-700 hover:text-slate-200"}`
-              : `px-3 py-1.5 text-sm rounded-lg border transition-colors ${value === o.key ? "bg-gold-500/15 text-gold-300 border-gold-500/40" : "text-slate-400 border-slate-700 hover:text-slate-200 hover:bg-slate-800/60"}`
-          }
-        >
-          {o.label}
-        </button>
-      ))}
     </div>
   );
 }

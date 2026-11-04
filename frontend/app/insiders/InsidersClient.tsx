@@ -12,6 +12,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
+import ChipGroup from "@/components/ui/ChipGroup";
 import WatchButton from "@/components/WatchButton";
 import { exchangeLabel } from "@/lib/companySeo";
 import { companyHref } from "@/lib/companyUrl";
@@ -135,57 +136,33 @@ export default function InsidersClient() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-6">
-        <div className="flex gap-1" role="group" aria-label="Window">
-          {DAY_OPTIONS.map((d) => (
-            <button
-              key={d.key}
-              type="button"
-              onClick={() => setDays(d.key)}
-              aria-pressed={days === d.key}
-              className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
-                days === d.key
-                  ? "bg-gold-500/15 text-gold-300 border-gold-500/40"
-                  : "text-slate-400 border-slate-700 hover:text-slate-200 hover:bg-slate-800/60"
-              }`}
-            >
-              {d.label}
-            </button>
-          ))}
-        </div>
-        <div className="flex gap-1 sm:ml-4" role="group" aria-label="Market">
-          {EXCHANGE_OPTIONS.map((e) => (
-            <button
-              key={e.key}
-              type="button"
-              onClick={() => setExchange(e.key)}
-              aria-pressed={exchange === e.key}
-              className={`px-3 py-1 text-xs rounded-full border transition-colors ${
-                exchange === e.key
-                  ? "bg-slate-700 text-slate-100 border-slate-500"
-                  : "text-slate-400 border-slate-700 hover:text-slate-200"
-              }`}
-            >
-              {e.label}
-            </button>
-          ))}
-        </div>
-        <div className="flex gap-1 sm:ml-4" role="group" aria-label="Sort">
-          {SORTS.map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => setSort(s.key)}
-              aria-pressed={sort === s.key}
-              className={`px-3 py-1 text-xs rounded-full border transition-colors ${
-                sort === s.key
-                  ? "bg-slate-700 text-slate-100 border-slate-500"
-                  : "text-slate-400 border-slate-700 hover:text-slate-200"
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
+        <ChipGroup
+          variant="tab"
+          className="flex gap-1"
+          role="group"
+          aria-label="Window"
+          options={DAY_OPTIONS}
+          value={days}
+          onSelect={setDays}
+        />
+        <ChipGroup
+          variant="pill"
+          className="flex gap-1 sm:ml-4"
+          role="group"
+          aria-label="Market"
+          options={EXCHANGE_OPTIONS}
+          value={exchange}
+          onSelect={setExchange}
+        />
+        <ChipGroup
+          variant="pill"
+          className="flex gap-1 sm:ml-4"
+          role="group"
+          aria-label="Sort"
+          options={SORTS}
+          value={sort}
+          onSelect={setSort}
+        />
         {data && (
           <span className="text-xs text-slate-500 sm:ml-auto">
             {data.companies_covered} companies covered

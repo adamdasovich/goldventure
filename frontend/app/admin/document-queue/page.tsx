@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import { authorizedFetch } from "@/lib/api";
 
 interface SourceFlag {
   flag_id: number;
@@ -300,7 +301,7 @@ function fileName(url: string): string {
 }
 
 export default function DocumentQueuePage() {
-  const { user, accessToken } = useAuth();
+  const { user } = useAuth();
   const [jobs, setJobs] = useState<QueueJob[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -324,12 +325,6 @@ export default function DocumentQueuePage() {
   // Report-flag picks belong to the technical-report views only.
   const showJevPicks = source === "technical" || source === "flags";
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL;
-  // The admin layout renders this page only once the auth state has loaded,
-  // so the token is already here; no header at all when it is missing.
-  const authHeader = (): Record<string, string> =>
-    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
-
   useEffect(() => {
     fetchJobs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -340,20 +335,17 @@ export default function DocumentQueuePage() {
       setLoading(true);
       setError(null);
       const [jobsRes, countsRes, flagsRes] = await Promise.all([
-        fetch(
-          `${apiBase}/document-queue/?status=${statusFilter}&source=${source}`,
-          { headers: authHeader() },
+        authorizedFetch(
+          `/document-queue/?status=${statusFilter}&source=${source}`,
         ),
-        fetch(`${apiBase}/document-queue/counts/?source=${source}`, {
-          headers: authHeader(),
-        }),
+        authorizedFetch(`/document-queue/counts/?source=${source}`),
         // Pending report flags carry their shortlist (about 77KB for the 50
         // pending on 2026-09-29). Fetched on every tab, because picks
         // awaiting approval are shown whichever tab is open. A failure here
         // must not hide the queue.
-        fetch(`${apiBase}/news-flags-reports/?status=pending`, {
-          headers: authHeader(),
-        }).catch(() => null),
+        authorizedFetch("/news-flags-reports/?status=pending").catch(
+          () => null,
+        ),
       ]);
       if (!jobsRes.ok) throw new Error("Failed to load the document queue");
       setJobs(await jobsRes.json());
@@ -376,11 +368,11 @@ export default function DocumentQueuePage() {
     if (!cancelTarget) return;
     try {
       setSubmitting(true);
-      const res = await fetch(
-        `${apiBase}/document-queue/${cancelTarget.id}/cancel/`,
+      const res = await authorizedFetch(
+        `/document-queue/${cancelTarget.id}/cancel/`,
         {
           method: "POST",
-          headers: { ...authHeader(), "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ reason: cancelReason }),
         },
       );
@@ -430,11 +422,11 @@ export default function DocumentQueuePage() {
     setPickBusy((b) => ({ ...b, [flagId]: action }));
     setPickErrors((errs) => without(errs, flagId));
     try {
-      const res = await fetch(
-        `${apiBase}/news-flags-reports/${flagId}/${endpoint}/`,
+      const res = await authorizedFetch(
+        `/news-flags-reports/${flagId}/${endpoint}/`,
         {
           method: "POST",
-          headers: { ...authHeader(), "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         },
       );

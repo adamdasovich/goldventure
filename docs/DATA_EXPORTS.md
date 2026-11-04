@@ -3,13 +3,13 @@
 CSV exports for paying subscribers after the beta, and a superuser view of who
 downloads what. Built in phases; each one is approved before the next starts.
 
-| Phase | Scope                                                             | Status                         |
-| ----- | ----------------------------------------------------------------- | ------------------------------ |
-| 1     | Schema review: tables, collections, relationships, sensitivity    | Approved 2026-11-04            |
-| 2     | Export recommendations, limits and abuse alerts                   | Approved 2026-11-04            |
-| 3     | Exports, limits, alerts and the subscriber page (`/data-exports`) | Deployed 2026-11-04 (1e433951) |
-| 4     | Admin dashboard (`/admin/data-exports`)                           | Deployed 2026-11-04 (e761bbee) |
-| 5     | Reuse analysis (§5); first batch (§5.3)                           | Batch built 2026-11-04         |
+| Phase | Scope                                                             | Status                          |
+| ----- | ----------------------------------------------------------------- | ------------------------------- |
+| 1     | Schema review: tables, collections, relationships, sensitivity    | Approved 2026-11-04             |
+| 2     | Export recommendations, limits and abuse alerts                   | Approved 2026-11-04             |
+| 3     | Exports, limits, alerts and the subscriber page (`/data-exports`) | Deployed 2026-11-04 (1e433951)  |
+| 4     | Admin dashboard (`/admin/data-exports`)                           | Deployed 2026-11-04 (e761bbee)  |
+| 5     | Reuse analysis (§5); first batch (§5.3), second round (§5.5)      | Deployed 2026-11-04 (§5.3, 5.5) |
 
 The complete field-by-field listing is generated:
 [DATA_EXPORTS_SCHEMA.md](DATA_EXPORTS_SCHEMA.md).
@@ -993,6 +993,99 @@ Then, separately:
 - **Consistency pass:** F1, F2 and B4.
 - **Wider blast radius:** B3 and D4, each deployed and checked on its own.
 - **Only on evidence:** B5, if the dashboard shows tool exports in use.
+
+### 5.5 Second round (approved 2026-11-04)
+
+Deployed 2026-11-04 in three steps, each checked live before the next.
+
+- **B4 (debd91d1):** 14 converted endpoints across every kind of
+  conversion answered 401 signed out and 200 to a superuser through
+  nginx.
+- **B3 (f8e19f11):** production data compared against inline copies of the
+  replaced code, with no mismatch:
+  - 389 live and 389 pipeline-eligible companies;
+  - the default list for all 82 users with a watchlist;
+  - 8 export scope cases;
+  - the suggestions for all 24 commodities.
+- **F1, F2 and D4:** shipped in the commit that carries this section.
+
+The full backend suite passed beforehand (2,019 tests), as did the
+frontend type check, lint and unit tests.
+
+- **B4:** `core/permissions.py` has `IsSuperUser` (moved from
+  `views/glossary.py`) and `IsStaffOrSuperUser`. They replace the plain
+  `if not request.user.is_superuser: return 403` gates at the top of 67
+  views in 21 files (61 inline checks, 6 views behind a `_superuser`
+  helper).
+  - Five admin viewsets whose every method was gated now set the class
+    once: the document queue, financial pipeline, insider pipeline, news
+    bodies and Socrates quality.
+  - Function views: `@permission_classes`. Other actions: their `@action`.
+  - FinancingViewSet (upsize, tranche) and PropertyListingViewSet (pending,
+    approve, reject) override `get_permissions`, where an action's
+    `permission_classes` is ignored, so the gate went there. Upsize and
+    tranche were `AllowAny` plus the inline check; a signed-out call now
+    gets 401 instead of 403.
+  - The `_superuser` / `_forbidden` / `_denied` helpers are gone.
+  - Not converted, because they are logic rather than gates: queryset
+    filters for non-superusers (companies, company tabs, news flags,
+    report flags), ownership checks (events, properties, company portal)
+    and `CompanyViewSet.destroy` (superuser-only inside a staff-edit
+    viewset).
+  - A refused call's body is now DRF's `{detail: "Superuser access
+required."}` or `"Admin access required."` instead of each view's own
+    `{error: ...}`. No page shows those to a non-admin, and no test reads
+    them.
+- **B3:** `core/company_scope.py` holds:
+  - `live_companies()`, the one definition: active, not deleted, approved;
+  - `find_default_watchlist()`, moved from views/dashboard.py;
+  - `watched_company_ids()`, `with_commodity()` and the exports' `Scope`.
+
+  The exports, the dashboard's watch suggestions, the alerts digest, the
+  Socrates watchlist briefing (which re-implemented the default-list rule),
+  the management pipeline's `eligible_companies` and the similar-companies
+  rows read it. Behaviour is unchanged.
+
+  A watchlist's own pages keep `is_deleted=False` rather than
+  `live_companies()`, so a watched company that goes inactive stays where
+  its owner can remove it.
+
+- **B5: not built.** On 2026-11-04 production had no `tool:` pings at all;
+  the five log rows were the deploy smoke tests. Recheck after a few weeks
+  of real use with `ExportLog.objects.filter(export_key__startswith='tool:')`.
+- **F1:** `components/ui/StatTile.tsx`, with three looks (`default`, `caps`,
+  `compact`) and a `size`. It replaces the five admin boards' local
+  `Tile`s, which render the same classes as before.
+  - The non-admin tiles were left alone. Those in InsiderPersonClient,
+    InsiderPlacementsClient and InsiderActivityPanel are close to `caps`,
+    with an always-on sub line. WarrantRadar's is a different look.
+- **F2:** `components/ui/ChipGroup.tsx`: single- or multi-select toggle
+  chips with `aria-pressed`, in four looks (`chip`, `segment`, `tab`,
+  `pill`), or `classes` for a one-off look.
+  - Used by ExportFilterForm, LogSearch, the insider admin pages,
+    `/insiders`, the insider-placements tool, the company Insiders tab, the
+    dashboard's Start here, the published-answers list and the weekly
+    report.
+  - Not used where a button is a single toggle: WatchButton,
+    CompanyActions, RegisterModal's password toggle.
+  - The `pill` and `tab` looks are 26-32px tall, under the 44px phone
+    target. They were before too.
+- **D4:** the eight admin pages that built `Authorization` by hand from
+  `authHeader()` now call `authorizedFetch`: 28 calls in document-queue,
+  financial-documents, news-flags, news-flags-reports, insider-coverage,
+  insiders, news-bodies and socrates-quality.
+  - The pages read the status and body themselves (409s, a multipart
+    upload, the server's `error` text), so `apiFetch`'s own messages and
+    JSON header would have changed them.
+  - §5.2 said nine pages; there were eight.
+  - Eight more admin pages still put `Bearer ${accessToken}` on a raw
+    `fetch`, with the same one-hour failure: companies (and its failed,
+    jobs, pending and update pages), core-shack, document-summary and
+    glossary/pending.
+- **Found while checking B4 live:** `GET /api/admin/news-bodies/` runs for
+  minutes. Its "with chunks" coverage count is a `.distinct().count()`
+  over whole `news_releases` rows, full text included, for up to 90 days.
+  The code predates this round; it is not fixed here.
 
 ### 5.4 The standard from here on
 

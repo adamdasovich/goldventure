@@ -5,6 +5,7 @@ import Link from "next/link";
 import WatchButton from "@/components/WatchButton";
 import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import EmailSwitch from "@/components/dashboard/EmailSwitch";
+import ChipGroup, { type ChipClasses } from "@/components/ui/ChipGroup";
 import { isWatchlistLoaded, useWatchedIds } from "@/hooks/useWatch";
 import { trackDashboard } from "@/lib/analytics";
 import { dashboardExtrasAPI, type SuggestedCompany } from "@/lib/accountApi";
@@ -20,6 +21,13 @@ const METALS: { key: string; label: string }[] = [
   { key: "nickel", label: "Nickel" },
   { key: "rare_earths", label: "Rare earths" },
 ];
+
+/* Larger than the shared chip, with the Button's 44px floor up to `lg`. */
+const METAL_CHIP: ChipClasses = {
+  base: "min-h-11 lg:min-h-9 rounded-full border px-4 text-sm transition-colors",
+  on: "border-gold-500 bg-gold-500/15 text-gold-300",
+  off: "border-slate-600 text-slate-300 hover:border-gold-500/50 hover:text-gold-300",
+};
 
 /* An account counts as new for this long; older accounts see the block
    only while their watchlist is empty. */
@@ -200,30 +208,15 @@ export default function StartHere({
             <p className="mt-0.5 text-xs text-slate-500">
               The largest listed names for each metal. Tap the star to watch.
             </p>
-            <div
+            <ChipGroup
               className="mt-3 flex flex-wrap gap-2"
               role="group"
               aria-label="Metals"
-            >
-              {METALS.map((m) => {
-                const on = metals.includes(m.key);
-                return (
-                  <button
-                    key={m.key}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => toggleMetal(m.key)}
-                    className={`min-h-11 lg:min-h-9 rounded-full border px-4 text-sm transition-colors ${
-                      on
-                        ? "border-gold-500 bg-gold-500/15 text-gold-300"
-                        : "border-slate-600 text-slate-300 hover:border-gold-500/50 hover:text-gold-300"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                );
-              })}
-            </div>
+              classes={METAL_CHIP}
+              options={METALS}
+              value={metals}
+              onSelect={toggleMetal}
+            />
 
             {metals.map((key) => {
               const label = METALS.find((m) => m.key === key)?.label ?? key;

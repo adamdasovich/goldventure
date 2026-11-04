@@ -14,6 +14,9 @@ import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import ChipGroup from "@/components/ui/ChipGroup";
+import StatTile from "@/components/ui/StatTile";
+import { authorizedFetch } from "@/lib/api";
 import { exchangeLabel } from "@/lib/companySeo";
 import { companyHref } from "@/lib/companyUrl";
 import {
@@ -23,7 +26,7 @@ import {
   formatMoney,
   type InsiderBoard,
 } from "@/lib/insiders";
-import { STATUS_LABEL, authHeader, statusClass } from "@/lib/insidersAdmin";
+import { STATUS_LABEL, statusClass } from "@/lib/insidersAdmin";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 const ADMIN_BASE_URL = API_URL.replace(/\/api\/?$/, "");
@@ -99,14 +102,8 @@ export default function InsiderHubPage() {
   const fetchBoard = useCallback(
     () =>
       Promise.all([
-        fetch(`${API_URL}/admin/insider-pipeline/`, {
-          headers: authHeader(),
-          cache: "no-store",
-        }),
-        fetch(`${API_URL}/admin/insider-pipeline/companies/?limit=1000`, {
-          headers: authHeader(),
-          cache: "no-store",
-        }),
+        authorizedFetch("/admin/insider-pipeline/"),
+        authorizedFetch("/admin/insider-pipeline/companies/?limit=1000"),
       ])
         .then(async ([s, c]) => {
           if (!s.ok || !c.ok) throw new Error(`HTTP ${s.status}/${c.status}`);
@@ -135,9 +132,9 @@ export default function InsiderHubPage() {
     setBusy(row ? row.company_id : "all");
     setNotice(null);
     try {
-      const res = await fetch(`${API_URL}/admin/insider-pipeline/fetch-now/`, {
+      const res = await authorizedFetch("/admin/insider-pipeline/fetch-now/", {
         method: "POST",
-        headers: { ...authHeader(), "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           row ? { company_ids: [row.company_id], months: 36 } : {},
         ),
@@ -272,28 +269,38 @@ export default function InsiderHubPage() {
 
       {status && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-8">
-          <Tile
+          <StatTile
+            variant="caps"
+            size="md"
             label="Listed companies"
             value={`${status.listed_companies}`}
             sub={`${status.never_fetched} never fetched`}
           />
-          <Tile
+          <StatTile
+            variant="caps"
+            size="md"
             label="Covered"
             value={`${byStatus.covered ?? 0}`}
             sub={`${(byStatus.no_data ?? 0) + (byStatus.no_symbol ?? 0)} not covered`}
             tone="text-emerald-300"
           />
-          <Tile
+          <StatTile
+            variant="caps"
+            size="md"
             label="Filings"
             value={status.filings_total.toLocaleString()}
             sub={`${status.companies_with_filings} companies`}
           />
-          <Tile
+          <StatTile
+            variant="caps"
+            size="md"
             label="Due tonight"
             value={`${status.companies_due_now}`}
             sub="21:30 ET on the default queue"
           />
-          <Tile
+          <StatTile
+            variant="caps"
+            size="md"
             label="Last run"
             value={lastRun ? lastRun.status : "—"}
             sub={
@@ -307,7 +314,9 @@ export default function InsiderHubPage() {
                 : "text-red-300"
             }
           />
-          <Tile
+          <StatTile
+            variant="caps"
+            size="md"
             label="Conviction mix"
             value={`${(convictionMix["Strong buying"] || 0) + (convictionMix["Buying"] || 0)} ▲ · ${(convictionMix["Selling"] || 0) + (convictionMix["Heavy selling"] || 0)} ▼`}
             sub={`${convictionMix["Neutral"] || 0} neutral · ${rows.filter((r) => r.status === "covered" && r.conviction_score == null).length} quiet`}
@@ -363,46 +372,39 @@ export default function InsiderHubPage() {
             placeholder="Company, ticker or CEO"
             className="bg-slate-900 border border-slate-700 rounded-md px-3 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-gold-400"
           />
-          <div className="flex gap-1 flex-wrap">
-            <Pill
-              active={statusFilter === ""}
-              onClick={() => setStatusFilter("")}
-              label="Any status"
-            />
-            {Object.keys(STATUS_LABEL).map((s) => (
-              <Pill
-                key={s}
-                active={statusFilter === s}
-                onClick={() => setStatusFilter(s)}
-                label={STATUS_LABEL[s]}
-              />
-            ))}
-          </div>
-          <div className="flex gap-1 flex-wrap">
-            <Pill
-              active={marketFilter === ""}
-              onClick={() => setMarketFilter("")}
-              label="All markets"
-            />
-            {markets.map((m) => (
-              <Pill
-                key={m}
-                active={marketFilter === m}
-                onClick={() => setMarketFilter(m)}
-                label={exchangeLabel(m) || m}
-              />
-            ))}
-          </div>
-          <div className="flex gap-1 flex-wrap sm:ml-auto">
-            {SORTS.map((s) => (
-              <Pill
-                key={s.key}
-                active={sort === s.key}
-                onClick={() => setSort(s.key)}
-                label={`Sort: ${s.label}`}
-              />
-            ))}
-          </div>
+          <ChipGroup
+            variant="pill"
+            className="flex gap-1 flex-wrap"
+            options={[
+              { key: "", label: "Any status" },
+              ...Object.keys(STATUS_LABEL).map((s) => ({
+                key: s,
+                label: STATUS_LABEL[s],
+              })),
+            ]}
+            value={statusFilter}
+            onSelect={setStatusFilter}
+          />
+          <ChipGroup
+            variant="pill"
+            className="flex gap-1 flex-wrap"
+            options={[
+              { key: "", label: "All markets" },
+              ...markets.map((m) => ({ key: m, label: exchangeLabel(m) || m })),
+            ]}
+            value={marketFilter}
+            onSelect={setMarketFilter}
+          />
+          <ChipGroup
+            variant="pill"
+            className="flex gap-1 flex-wrap sm:ml-auto"
+            options={SORTS.map((s) => ({
+              key: s.key,
+              label: `Sort: ${s.label}`,
+            }))}
+            value={sort}
+            onSelect={setSort}
+          />
         </div>
         <div className="overflow-x-auto rounded-lg border border-slate-700">
           <table className="min-w-full text-sm">
@@ -601,49 +603,6 @@ function QuickLink({
     <Link href={href} className={cls}>
       {label} →
     </Link>
-  );
-}
-
-function Tile({
-  label,
-  value,
-  sub,
-  tone = "text-slate-100",
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-  tone?: string;
-}) {
-  return (
-    <div className="bg-slate-800/50 border border-slate-700 rounded-lg p-4">
-      <div className="text-xs uppercase tracking-wide text-slate-500">
-        {label}
-      </div>
-      <div className={`text-xl font-semibold ${tone}`}>{value}</div>
-      {sub && <div className="text-xs text-slate-500">{sub}</div>}
-    </div>
-  );
-}
-
-function Pill({
-  active,
-  onClick,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`px-3 py-1 text-xs rounded-full border transition-colors ${active ? "bg-slate-700 text-slate-100 border-slate-500" : "text-slate-400 border-slate-700 hover:text-slate-200"}`}
-    >
-      {label}
-    </button>
   );
 }
 

@@ -12,8 +12,16 @@
  */
 
 import Link from "next/link";
+import ChipGroup, { type ChipClasses } from "@/components/ui/ChipGroup";
 import { formatMoney } from "@/lib/insiders";
 import { useMemo, useState } from "react";
+
+/* The drill board's commodity filter, on the report's light paper. */
+const DRILL_CHIP: ChipClasses = {
+  base: "rounded-full border px-2.5 py-1 text-xs font-medium",
+  on: "border-gold-600 bg-gold-600 text-white",
+  off: "border-slate-300 bg-white text-slate-700 hover:border-slate-400",
+};
 
 // ---------------------------------------------------------------------------
 // types (loose on purpose: the snapshot is a frozen JSON document)
@@ -2009,27 +2017,31 @@ export default function WeeklyReport({ data }: { data: WeeklyData }) {
             sub={`${drills.length} drill releases this week${drillPrior != null ? ` against a four-week average of ${drillPrior}` : ""}`}
           />
           {drillCounts.length > 1 && (
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setDrillFilter(null)}
-                aria-pressed={drillFilter == null}
-                className={`rounded-full border px-2.5 py-1 text-xs font-medium ${drillFilter == null ? "border-gold-600 bg-gold-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"}`}
-              >
-                All <span className="opacity-70">{drills.length}</span>
-              </button>
-              {drillCounts.map(([c, n]) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setDrillFilter(c)}
-                  aria-pressed={drillFilter === c}
-                  className={`rounded-full border px-2.5 py-1 text-xs font-medium ${drillFilter === c ? "border-gold-600 bg-gold-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"}`}
-                >
-                  {commodityLabel(c)} <span className="opacity-70">{n}</span>
-                </button>
-              ))}
-            </div>
+            <ChipGroup
+              className="mb-3 flex flex-wrap gap-1.5"
+              classes={DRILL_CHIP}
+              options={[
+                {
+                  key: null,
+                  label: (
+                    <>
+                      All <span className="opacity-70">{drills.length}</span>
+                    </>
+                  ),
+                },
+                ...drillCounts.map(([c, n]) => ({
+                  key: c,
+                  label: (
+                    <>
+                      {commodityLabel(c)}{" "}
+                      <span className="opacity-70">{n}</span>
+                    </>
+                  ),
+                })),
+              ]}
+              value={drillFilter}
+              onSelect={setDrillFilter}
+            />
           )}
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>

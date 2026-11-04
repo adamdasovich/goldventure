@@ -11,7 +11,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
-import { authHeader } from "@/lib/insidersAdmin";
+import StatTile from "@/components/ui/StatTile";
+import { authorizedFetch } from "@/lib/api";
 
 interface ToolRow {
   tool: string;
@@ -67,7 +68,6 @@ export default function SocratesQualityAdminPage() {
   const [days, setDays] = useState(7);
   const [showText, setShowText] = useState(false);
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL;
   // Changing the window shows the spinner and clears the old error in the
   // same render; the effect below only starts the request (the page starts
   // in the loading state).
@@ -82,10 +82,7 @@ export default function SocratesQualityAdminPage() {
   // adds the spinner for the refresh button.
   const fetchStats = useCallback(
     () =>
-      fetch(`${apiBase}/admin/socrates-quality/?days=${days}`, {
-        headers: authHeader(),
-        cache: "no-store",
-      })
+      authorizedFetch(`/admin/socrates-quality/?days=${days}`)
         .then(async (res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           setStats(await res.json());
@@ -94,7 +91,7 @@ export default function SocratesQualityAdminPage() {
           setError(err instanceof Error ? err.message : "Failed to load");
         })
         .finally(() => setLoading(false)),
-    [apiBase, days],
+    [days],
   );
 
   const load = () => {
@@ -159,19 +156,34 @@ export default function SocratesQualityAdminPage() {
       {stats && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
-            <Tile label="Answers" value={stats.answers} />
-            <Tile label="People asking" value={stats.users} />
-            <Tile
+            <StatTile variant="compact" label="Answers" value={stats.answers} />
+            <StatTile
+              variant="compact"
+              label="People asking"
+              value={stats.users}
+            />
+            <StatTile
+              variant="compact"
               label="Empty-handed"
               value={`${stats.negative_answers}${stats.answers ? ` (${Math.round((100 * stats.negative_answers) / stats.answers)}%)` : ""}`}
             />
-            <Tile label="Avg answer time" value={secs(stats.avg_duration_ms)} />
-            <Tile label="Avg tool rounds" value={stats.avg_rounds} />
-            <Tile
+            <StatTile
+              variant="compact"
+              label="Avg answer time"
+              value={secs(stats.avg_duration_ms)}
+            />
+            <StatTile
+              variant="compact"
+              label="Avg tool rounds"
+              value={stats.avg_rounds}
+            />
+            <StatTile
+              variant="compact"
               label="Avg input tokens"
               value={stats.avg_input_tokens.toLocaleString("en-US")}
             />
-            <Tile
+            <StatTile
+              variant="compact"
               label="Avg output tokens"
               value={stats.avg_output_tokens.toLocaleString("en-US")}
             />
@@ -351,17 +363,6 @@ export default function SocratesQualityAdminPage() {
           </section>
         </>
       )}
-    </div>
-  );
-}
-
-function Tile({ label, value }: { label: string; value: number | string }) {
-  return (
-    <div className="rounded-lg border border-slate-700/60 bg-slate-800/60 p-3">
-      <div className="text-xs uppercase tracking-wide text-slate-400">
-        {label}
-      </div>
-      <div className="text-xl font-semibold">{value}</div>
     </div>
   );
 }

@@ -13,10 +13,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
+import ChipGroup from "@/components/ui/ChipGroup";
+import StatTile from "@/components/ui/StatTile";
+import { authorizedFetch } from "@/lib/api";
 import { companyHref } from "@/lib/companyUrl";
 import { exchangeLabel } from "@/lib/companySeo";
 import { formatDate } from "@/lib/insiders";
-import { STATUS_LABEL, authHeader, statusClass } from "@/lib/insidersAdmin";
+import { STATUS_LABEL, statusClass } from "@/lib/insidersAdmin";
 
 interface CoverageRow {
   company_id: number;
@@ -86,7 +89,6 @@ export default function InsiderCoveragePage() {
   const [busy, setBusy] = useState<number | "all" | null>(null);
   const [marketFilter, setMarketFilter] = useState("");
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL;
   // The requests themselves: state is set only in their handlers, so the
   // mount effect can start them without a synchronous update (the page
   // starts in the loading state). load() below adds the spinner for later
@@ -94,14 +96,8 @@ export default function InsiderCoveragePage() {
   const fetchBoard = useCallback(
     () =>
       Promise.all([
-        fetch(`${apiBase}/admin/insider-pipeline/`, {
-          headers: authHeader(),
-          cache: "no-store",
-        }),
-        fetch(`${apiBase}/admin/insider-pipeline/coverage/`, {
-          headers: authHeader(),
-          cache: "no-store",
-        }),
+        authorizedFetch("/admin/insider-pipeline/"),
+        authorizedFetch("/admin/insider-pipeline/coverage/"),
       ])
         .then(async ([s, c]) => {
           if (!s.ok || !c.ok) throw new Error(`HTTP ${s.status}/${c.status}`);
@@ -112,7 +108,7 @@ export default function InsiderCoveragePage() {
           setError(err instanceof Error ? err.message : "Failed to load");
         })
         .finally(() => setLoading(false)),
-    [apiBase],
+    [],
   );
 
   const load = () => {
@@ -126,9 +122,9 @@ export default function InsiderCoveragePage() {
   }, [fetchBoard]);
 
   const post = async (path: string, body: Record<string, unknown>) => {
-    const res = await fetch(`${apiBase}/admin/insider-pipeline/${path}`, {
+    const res = await authorizedFetch(`/admin/insider-pipeline/${path}`, {
       method: "POST",
-      headers: { ...authHeader(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
@@ -248,30 +244,35 @@ export default function InsiderCoveragePage() {
 
       {status && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-8">
-          <Tile
+          <StatTile
+            variant="caps"
             label="Listed companies"
             value={status.listed_companies}
             sub={`${status.never_fetched} never fetched`}
           />
-          <Tile
+          <StatTile
+            variant="caps"
             label="Covered"
             value={byStatus.covered ?? 0}
             tone="text-emerald-300"
             sub={`${status.companies_with_filings} with filings`}
           />
-          <Tile
+          <StatTile
+            variant="caps"
             label="No data on TMX"
             value={byStatus.no_data ?? 0}
             tone="text-amber-300"
             sub="rechecked weekly"
           />
-          <Tile
+          <StatTile
+            variant="caps"
             label="No TMX symbol"
             value={byStatus.no_symbol ?? 0}
             tone="text-slate-300"
             sub="not TSX / TSX-V / CSE"
           />
-          <Tile
+          <StatTile
+            variant="caps"
             label="Filings"
             value={status.filings_total}
             sub={`${status.companies_due_now} companies due now`}
@@ -285,21 +286,19 @@ export default function InsiderCoveragePage() {
             <h2 className="text-lg font-semibold text-slate-100">
               Not covered by TMX Money ({notCovered.length})
             </h2>
-            <div className="flex gap-1">
-              <FilterPill
-                active={marketFilter === ""}
-                onClick={() => setMarketFilter("")}
-                label="All markets"
-              />
-              {markets.map((m) => (
-                <FilterPill
-                  key={m}
-                  active={marketFilter === m}
-                  onClick={() => setMarketFilter(m)}
-                  label={exchangeLabel(m) || "—"}
-                />
-              ))}
-            </div>
+            <ChipGroup
+              variant="pill"
+              className="flex gap-1"
+              options={[
+                { key: "", label: "All markets" },
+                ...markets.map((m) => ({
+                  key: m,
+                  label: exchangeLabel(m) || "—",
+                })),
+              ]}
+              value={marketFilter}
+              onSelect={setMarketFilter}
+            />
           </div>
           {notCovered.length === 0 ? (
             <p className="text-slate-400">
@@ -450,53 +449,6 @@ export default function InsiderCoveragePage() {
         </section>
       )}
     </div>
-  );
-}
-
-function Tile({
-  label,
-  value,
-  sub,
-  tone = "text-slate-100",
-}: {
-  label: string;
-  value: number;
-  sub?: string;
-  tone?: string;
-}) {
-  return (
-    <div className="bg-slate-800/50 border border-slate-700 rounded-lg p-4">
-      <div className="text-xs uppercase tracking-wide text-slate-500">
-        {label}
-      </div>
-      <div className={`text-2xl font-semibold ${tone}`}>{value}</div>
-      {sub && <div className="text-xs text-slate-500">{sub}</div>}
-    </div>
-  );
-}
-
-function FilterPill({
-  active,
-  onClick,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`px-3 py-1 text-xs rounded-full border transition-colors ${
-        active
-          ? "bg-slate-700 text-slate-100 border-slate-500"
-          : "text-slate-400 border-slate-700 hover:text-slate-200"
-      }`}
-    >
-      {label}
-    </button>
   );
 }
 

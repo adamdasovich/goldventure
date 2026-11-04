@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 
+import ChipGroup from "@/components/ui/ChipGroup";
 import CompanyMultiPicker from "@/components/ui/CompanyMultiPicker";
 import type { PickableCompany } from "@/components/ui/CompanyPicker";
 import type {
@@ -49,27 +50,16 @@ export default function ExportFilterForm({
           <legend className="mb-2 text-sm font-medium text-slate-300">
             {view.label}
           </legend>
-          <div className="flex flex-wrap gap-2">
-            {view.options?.map((o) => {
-              const on = values.view === o.value;
-              return (
-                <button
-                  key={o.value}
-                  type="button"
-                  disabled={disabled}
-                  aria-pressed={on}
-                  onClick={() => set("view", o.value)}
-                  className={`min-h-[44px] rounded-md border px-4 text-sm transition-colors sm:min-h-[36px] ${
-                    on
-                      ? "border-gold-500 bg-gold-500/15 text-gold-300"
-                      : "border-slate-600 text-slate-300 hover:border-slate-400"
-                  }`}
-                >
-                  {o.label}
-                </button>
-              );
-            })}
-          </div>
+          <ChipGroup
+            variant="segment"
+            options={(view.options ?? []).map((o) => ({
+              key: o.value,
+              label: o.label,
+            }))}
+            value={typeof values.view === "string" ? values.view : null}
+            onSelect={(v) => set("view", v)}
+            disabled={disabled}
+          />
         </fieldset>
       )}
 
@@ -152,27 +142,15 @@ function FilterField({
             </button>
           )}
         </legend>
-        <div className="flex flex-wrap gap-2">
-          {f.options?.map((o) => {
-            const on = selected.includes(o.value);
-            return (
-              <button
-                key={o.value}
-                type="button"
-                disabled={disabled}
-                aria-pressed={on}
-                onClick={() => toggle(o.value)}
-                className={`min-h-[44px] rounded-full border px-3 text-xs transition-colors sm:min-h-[30px] ${
-                  on
-                    ? "border-gold-500 bg-gold-500/15 text-gold-300"
-                    : "border-slate-600 text-slate-400 hover:border-slate-400"
-                }`}
-              >
-                {o.label}
-              </button>
-            );
-          })}
-        </div>
+        <ChipGroup
+          options={(f.options ?? []).map((o) => ({
+            key: o.value,
+            label: o.label,
+          }))}
+          value={selected}
+          onSelect={toggle}
+          disabled={disabled}
+        />
         {help}
       </fieldset>
     );

@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
 import InsiderPriceChart from "@/components/company/InsiderPriceChart";
+import ChipGroup from "@/components/ui/ChipGroup";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   CATEGORY_FILTERS,
@@ -40,7 +41,10 @@ interface Props {
   companyName: string;
 }
 
-export default function InsiderActivityPanel({ companyId, companyName }: Props) {
+export default function InsiderActivityPanel({
+  companyId,
+  companyName,
+}: Props) {
   // Read auth here rather than through props: AuthContext restores the
   // token from localStorage in a mount effect, and a request sent before
   // that lands would draw the anonymous teaser for a signed-in user.
@@ -51,7 +55,10 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
   const [windowKey, setWindowKey] = useState("90");
   const [category, setCategory] = useState("");
   const [series, setSeries] = useState<InsiderPriceSeries | null>(null);
-  const seriesRef = useRef<{ token: string | null; series: InsiderPriceSeries } | null>(null);
+  const seriesRef = useRef<{
+    token: string | null;
+    series: InsiderPriceSeries;
+  } | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -63,14 +70,19 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
         const params = new URLSearchParams({ limit: "200" });
         // The chart does not depend on the filter: one series fetch per
         // visit and per sign-in state (the gate redacts it for anonymous).
-        if (seriesRef.current?.token !== (accessToken ?? null)) params.set("series", "1");
+        if (seriesRef.current?.token !== (accessToken ?? null))
+          params.set("series", "1");
         if (category) params.set("category", category);
         const payload = await fetchInsiderJson<CompanyInsiderActivity>(
           `/companies/${companyId}/insider-activity/?${params.toString()}`,
           controller.signal,
         );
         if (controller.signal.aborted) return;
-        if (payload.series) seriesRef.current = { token: accessToken ?? null, series: payload.series };
+        if (payload.series)
+          seriesRef.current = {
+            token: accessToken ?? null,
+            series: payload.series,
+          };
         setSeries(seriesRef.current?.series ?? null);
         setData(payload);
       } catch (err) {
@@ -112,26 +124,27 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
             and exercises.
           </p>
         </div>
-        <div className="flex gap-1" role="group" aria-label="Summary window">
-          {WINDOW_OPTIONS.map((w) => (
-            <button
-              key={w.key}
-              type="button"
-              onClick={() => setWindowKey(w.key)}
-              aria-pressed={effectiveWindow === w.key}
-              className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
-                effectiveWindow === w.key
-                  ? "bg-gold-500/15 text-gold-300 border-gold-500/40"
-                  : "text-slate-400 border-slate-700 hover:text-slate-200 hover:bg-slate-800/60"
-              }`}
-            >
-              {w.label}
-              {locked && w.key !== "30" && (
-                <span className="ml-1 text-[10px] uppercase text-slate-500">locked</span>
-              )}
-            </button>
-          ))}
-        </div>
+        <ChipGroup
+          variant="tab"
+          className="flex gap-1"
+          role="group"
+          aria-label="Summary window"
+          options={WINDOW_OPTIONS.map((w) => ({
+            key: w.key,
+            label: (
+              <>
+                {w.label}
+                {locked && w.key !== "30" && (
+                  <span className="ml-1 text-[10px] uppercase text-slate-500">
+                    locked
+                  </span>
+                )}
+              </>
+            ),
+          }))}
+          value={effectiveWindow}
+          onSelect={setWindowKey}
+        />
       </div>
 
       {loading && (
@@ -151,34 +164,48 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
                 <div className="text-xs uppercase tracking-wide text-slate-500">
                   Conviction score
                 </div>
-                <div className={`text-4xl font-bold ${convictionTone(data.summary.conviction.score)}`}>
+                <div
+                  className={`text-4xl font-bold ${convictionTone(data.summary.conviction.score)}`}
+                >
                   {data.summary.conviction.score}
-                  <span className="text-base text-slate-500 font-normal"> / 100</span>
+                  <span className="text-base text-slate-500 font-normal">
+                    {" "}
+                    / 100
+                  </span>
                 </div>
-                <div className="text-sm text-slate-300">{data.summary.conviction.label}</div>
+                <div className="text-sm text-slate-300">
+                  {data.summary.conviction.label}
+                </div>
               </div>
               <div className="flex-1 text-xs text-slate-400">
                 {data.summary.conviction.components ? (
                   <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
-                    {Object.entries(data.summary.conviction.components).map(([k, v]) => (
-                      <li key={k} className="flex justify-between gap-3">
-                        <span title={data.summary.conviction?.notes?.[k] || ""}>
-                          {CONVICTION_COMPONENT_LABELS[k] || k}
-                        </span>
-                        <span className={`font-mono ${v > 0 ? "text-emerald-300" : v < 0 ? "text-rose-300" : "text-slate-500"}`}>
-                          {v > 0 ? "+" : ""}
-                          {v}
-                        </span>
-                      </li>
-                    ))}
+                    {Object.entries(data.summary.conviction.components).map(
+                      ([k, v]) => (
+                        <li key={k} className="flex justify-between gap-3">
+                          <span
+                            title={data.summary.conviction?.notes?.[k] || ""}
+                          >
+                            {CONVICTION_COMPONENT_LABELS[k] || k}
+                          </span>
+                          <span
+                            className={`font-mono ${v > 0 ? "text-emerald-300" : v < 0 ? "text-rose-300" : "text-slate-500"}`}
+                          >
+                            {v > 0 ? "+" : ""}
+                            {v}
+                          </span>
+                        </li>
+                      ),
+                    )}
                   </ul>
                 ) : (
                   <p>The breakdown behind the score is part of Prospector.</p>
                 )}
                 <p className="mt-2 text-slate-500">
-                  50 is neutral. Net open-market buying against the float, CEO or CFO trades,
-                  repeat buyers, cluster buys, timing against the 52-week range and the number
-                  of buyers, over the last {data.summary.conviction.window_days} days.
+                  50 is neutral. Net open-market buying against the float, CEO
+                  or CFO trades, repeat buyers, cluster buys, timing against the
+                  52-week range and the number of buyers, over the last{" "}
+                  {data.summary.conviction.window_days} days.
                 </p>
               </div>
             </div>
@@ -307,27 +334,15 @@ export default function InsiderActivityPanel({ companyId, companyName }: Props) 
             />
           )}
 
-          <div
+          <ChipGroup
+            variant="pill"
             className="flex flex-wrap gap-1 mb-3"
             role="group"
             aria-label="Filing type"
-          >
-            {CATEGORY_FILTERS.map((c) => (
-              <button
-                key={c.key}
-                type="button"
-                onClick={() => setCategory(c.key)}
-                aria-pressed={category === c.key}
-                className={`px-3 py-1 text-xs rounded-full border transition-colors ${
-                  category === c.key
-                    ? "bg-slate-700 text-slate-100 border-slate-500"
-                    : "text-slate-400 border-slate-700 hover:text-slate-200"
-                }`}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
+            options={CATEGORY_FILTERS}
+            value={category}
+            onSelect={setCategory}
+          />
 
           <FilingsTable filings={visibleFilings} />
 
@@ -417,7 +432,6 @@ function CoverageNote({ data }: { data: CompanyInsiderActivity }) {
     </div>
   );
 }
-
 
 function FilingsTable({ filings }: { filings: InsiderFiling[] }) {
   if (filings.length === 0) {
