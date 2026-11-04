@@ -115,13 +115,13 @@ export default function InsidersClient() {
         <p className="text-xs text-slate-500 mb-2 flex flex-wrap gap-x-4 gap-y-1">
           <Link
             href="/insiders/people"
-            className="text-gold-400 hover:underline"
+            className="inline-flex min-h-11 items-center text-gold-400 hover:underline md:min-h-6"
           >
             Most active insiders →
           </Link>
           <Link
             href="/investor-tools/insider-placements"
-            className="text-gold-400 hover:underline"
+            className="inline-flex min-h-11 items-center text-gold-400 hover:underline md:min-h-6"
           >
             Which insiders took part in their own company&apos;s placements? →
           </Link>

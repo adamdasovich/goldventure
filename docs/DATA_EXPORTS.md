@@ -1116,6 +1116,15 @@ required."}` or `"Admin access required."` instead of each view's own
     the insider-placements tool, `/data-exports`, `/ask-socrates/answers`
     and `/reports/weekly`. None of the chip pages was in its routes, which
     is how this passed.
+  - Its first run on those pages passed every chip but failed four older
+    controls, now fixed:
+    - `/insiders`'s two links to the people board and the placements tool
+      (16px; under the 24px hard floor at every width);
+    - the answers list's empty-state "Ask the first question →" (20px);
+    - the weekly archive's Read and PDF buttons (34px).
+
+    The text links keep a 24px floor from `md` up (`md:min-h-6`), not
+    `md:min-h-0`, because the hard floor is not a phone rule.
 
 ### 5.4 The standard from here on
 

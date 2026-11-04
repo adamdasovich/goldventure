@@ -123,7 +123,7 @@ export default async function WeeklyReportsArchivePage() {
                   <div className="flex flex-wrap gap-2">
                     <Link
                       href={`/reports/weekly/${report.week_ending}`}
-                      className="rounded bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-800"
+                      className="inline-flex min-h-11 items-center rounded bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-800 md:min-h-0"
                     >
                       Read
                     </Link>
@@ -132,7 +132,7 @@ export default async function WeeklyReportsArchivePage() {
                         href={report.pdf_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="rounded border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                        className="inline-flex min-h-11 items-center rounded border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-50 md:min-h-0"
                       >
                         PDF
                       </a>

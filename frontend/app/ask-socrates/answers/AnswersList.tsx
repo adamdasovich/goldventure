@@ -73,7 +73,7 @@ export default function AnswersList({ rows }: { rows: SocratesPublicRow[] }) {
         <p className="text-sm text-slate-300">No answers are published yet.</p>
         <Link
           href={ASK_SOCRATES_PATH}
-          className="mt-2 inline-block text-sm text-gold-400 hover:text-gold-300"
+          className="mt-2 inline-flex min-h-11 items-center text-sm text-gold-400 hover:text-gold-300 md:min-h-6"
         >
           Ask the first question →
         </Link>
