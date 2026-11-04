@@ -305,3 +305,27 @@ class PasteBoxTests(TestCase):
         r = api.post("/api/admin/news-bodies/paste/", {"release_id": self.release.id, "text": LONG}, format="json")
         self.assertEqual(r.status_code, 403)
 
+
+
+class BoardTests(TestCase):
+    """GET /api/admin/news-bodies/: the coverage table."""
+
+    def test_a_release_with_several_chunks_counts_once(self):
+        from datetime import timedelta
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+        from core.models import NewsChunk
+        company = Company.objects.create(name="Gold Terra Resource Corp.", is_active=True, status="public")
+        day = date.today() - timedelta(days=4)
+        chunked = _release(company, title="Chunked", day=day, full_text=LONG, body_status="stored")
+        _release(company, title="Not chunked", day=day)
+        for i in range(3):
+            NewsChunk.objects.create(news_release=chunked, company=company, content_type="news_release",
+                                     chunk_index=i, text=LONG[:200], token_count=40)
+        api = APIClient()
+        api.force_authenticate(get_user_model().objects.create_user(
+            username="board", email="board@x.test", password="x" * 16, is_superuser=True))
+        r = api.get("/api/admin/news-bodies/?days=30")
+        self.assertEqual(r.status_code, 200)
+        bucket = next(b for b in r.data["coverage"] if b["bucket"] == "2-7 days")
+        self.assertEqual((bucket["releases"], bucket["with_text"], bucket["with_chunks"]), (2, 1, 1))

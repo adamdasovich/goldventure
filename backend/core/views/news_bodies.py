@@ -7,13 +7,13 @@ POST .../sweep/ runs the nightly sweep now.
 
 from datetime import timedelta
 
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from core.models import NewsRelease
+from core.models import NewsChunk, NewsRelease
 from core.news_bodies import BODY_STATUS_LABELS, FINAL, MAX_ATTEMPTS, missing_body_queryset
 from core.permissions import IsSuperUser
 
@@ -46,7 +46,9 @@ class NewsBodiesViewSet(viewsets.ViewSet):
                 'bucket': f'{lo}-{hi} days', 'releases': n,
                 'with_text': qs.exclude(full_text='').count(),
                 'with_summary': qs.exclude(summary='').count(),
-                'with_chunks': qs.filter(chunks__isnull=False).distinct().count(),
+                # Exists, not .distinct(): DISTINCT over whole release rows,
+                # full text included, ran past 30 s for the 31-90 day bucket.
+                'with_chunks': qs.filter(Exists(NewsChunk.objects.filter(news_release=OuterRef('pk')))).count(),
             })
 
         by_status = [
