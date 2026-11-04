@@ -31,7 +31,6 @@ router.register(r'properties/listings', views.PropertyListingViewSet, basename='
 router.register(r'properties/media', views.PropertyMediaViewSet, basename='property-media')
 router.register(r'properties/inquiries', views.PropertyInquiryViewSet, basename='property-inquiry')
 router.register(r'properties/watchlist', views.PropertyWatchlistViewSet, basename='property-watchlist')
-router.register(r'properties/saved-searches', views.SavedPropertySearchViewSet, basename='saved-property-search')
 
 # Company Portal ViewSets
 router.register(r'company-portal/resources', views.CompanyResourceViewSet, basename='company-resource')

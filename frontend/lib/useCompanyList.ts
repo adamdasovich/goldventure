@@ -22,8 +22,10 @@ async function loadCompanies(): Promise<PickableCompany[]> {
   if (cache) return cache;
   if (inflight) return inflight;
 
+  // The five-column lookup, not the list endpoint: that one returned every
+  // company through the full serializer (768 KB on 2026-11-04) for four fields.
   inflight = companyAPI
-    .getAll({ page_size: 500 })
+    .lookup("", 1000)
     .then((res) => {
       const rows = (res?.results ?? []).map((c) => ({
         id: c.id,

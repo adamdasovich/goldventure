@@ -16,7 +16,7 @@ from ..models import (
     PaymentInstruction, DRSDocument,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
-    PropertyWatchlist, SavedPropertySearch, ProspectorCommissionAgreement,
+    PropertyWatchlist, ProspectorCommissionAgreement,
     InquiryMessage,
     # Company Portal models
     CompanyResource, SpeakingEvent, CompanySubscription, SubscriptionInvoice,

@@ -46,7 +46,6 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     - POST /api/events/{id}/unregister/ - Unregister from event
     - POST /api/events/{id}/start/ - Start event (change status to live)
     - POST /api/events/{id}/end/ - End event
-    - GET /api/events/upcoming/ - Get upcoming events
     """
     # Warn-only: unknown params are logged, not rejected. Flip to True
     # once a week of logs shows nothing real is missing from this list.
@@ -55,7 +54,7 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
     def get_permissions(self):
         """Allow read for anyone, require auth for write operations"""
-        if self.action in ['list', 'retrieve', 'upcoming']:
+        if self.action in ['list', 'retrieve']:
             return [AllowAny()]
         return [IsAuthenticated()]
 
@@ -230,20 +229,6 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         event.save(update_fields=['status', 'actual_end'])
 
         return Response({'message': 'Event ended successfully'})
-
-    @action(detail=False, methods=['get'])
-    def upcoming(self, request):
-        """Get upcoming events across all companies"""
-        from django.utils import timezone
-
-        # Get events scheduled for the next 90 days or events that are scheduled (even if in near past)
-        now = timezone.now()
-        upcoming_events = SpeakerEvent.objects.filter(
-            status='scheduled'
-        ).select_related('company', 'created_by').prefetch_related('speakers__user').order_by('scheduled_start')[:10]
-
-        serializer = SpeakerEventListSerializer(upcoming_events, many=True, context={'request': request})
-        return Response(serializer.data)
 
     @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
     def registrations(self, request, pk=None):
@@ -463,7 +448,7 @@ from ..models import (
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
-    PropertyWatchlist, SavedPropertySearch, ProspectorCommissionAgreement,
+    PropertyWatchlist, ProspectorCommissionAgreement,
     InquiryMessage, FeaturedPropertyConfig,
     # News models
     NewsSource, NewsArticle, NewsScrapeJob,
@@ -493,7 +478,7 @@ from ..serializers import (
     ProspectorProfileSerializer, PropertyListingListSerializer,
     PropertyListingDetailSerializer, PropertyListingCreateSerializer,
     PropertyMediaSerializer, PropertyInquirySerializer, PropertyWatchlistSerializer,
-    SavedPropertySearchSerializer, PropertyChoicesSerializer,
+    PropertyChoicesSerializer,
     ProspectorCommissionAgreementSerializer, ProspectorCommissionAgreementCreateSerializer,
     # Inquiry message serializers
     InquiryMessageSerializer, InquiryMessageCreateSerializer, PropertyInquiryWithMessagesSerializer,

@@ -38,7 +38,7 @@ from ..models import (
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
-    PropertyWatchlist, SavedPropertySearch, ProspectorCommissionAgreement,
+    PropertyWatchlist, ProspectorCommissionAgreement,
     InquiryMessage, FeaturedPropertyConfig,
     # News models
     NewsSource, NewsArticle, NewsScrapeJob,
@@ -67,7 +67,7 @@ from ..serializers import (
     ProspectorProfileSerializer, PropertyListingListSerializer,
     PropertyListingDetailSerializer, PropertyListingCreateSerializer,
     PropertyMediaSerializer, PropertyInquirySerializer, PropertyWatchlistSerializer,
-    SavedPropertySearchSerializer, PropertyChoicesSerializer,
+    PropertyChoicesSerializer,
     ProspectorCommissionAgreementSerializer, ProspectorCommissionAgreementCreateSerializer,
     # Inquiry message serializers
     InquiryMessageSerializer, InquiryMessageCreateSerializer, PropertyInquiryWithMessagesSerializer,
@@ -236,17 +236,21 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     # endpoint, whose queryset annotates news and project counts over a join
     # of every release, prefetches projects and financings and adds the
     # insider badge: 0.3-1.3 s per keystroke pause for eight names. Same
-    # companies, same order, five columns.
+    # companies, same order, five columns. The tools' full picker list
+    # (lib/useCompanyList.ts, ~390 companies) reads it too, at LOOKUP_MAX:
+    # 768 KB through the list serializer, a few dozen KB here.
     LOOKUP_LIMIT = 8
+    LOOKUP_MAX = 1000
 
     @action(detail=False, methods=['get'], url_path='lookup')
     def lookup(self, request):
         """Companies matching ?q= by name, former name or ticker (the list's
         `search`), ordered by name: id, name, slug, ticker_symbol, exchange.
-        At most ?limit= rows (default 8, at most 20); no q lists the first."""
+        At most ?limit= rows (default 8, at most LOOKUP_MAX); no q lists the
+        first."""
         q = (request.query_params.get('q') or '').strip()[:100]
         try:
-            limit = min(max(int(request.query_params.get('limit', self.LOOKUP_LIMIT)), 1), 20)
+            limit = min(max(int(request.query_params.get('limit', self.LOOKUP_LIMIT)), 1), self.LOOKUP_MAX)
         except (TypeError, ValueError):
             limit = self.LOOKUP_LIMIT
         qs = Company.objects.filter(is_active=True, is_deleted=False)

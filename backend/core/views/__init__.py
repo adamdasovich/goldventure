@@ -85,7 +85,6 @@ from .properties import (  # noqa: F401
     PropertyMediaViewSet,
     PropertyInquiryViewSet,
     PropertyWatchlistViewSet,
-    SavedPropertySearchViewSet,
 )
 from .homepage import (  # noqa: F401
     platform_stats,

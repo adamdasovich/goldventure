@@ -12,7 +12,7 @@ from ..models import (
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
-    PropertyWatchlist, SavedPropertySearch, ProspectorCommissionAgreement,
+    PropertyWatchlist, ProspectorCommissionAgreement,
     InquiryMessage, FeaturedPropertyConfig,
     # News models
     NewsSource, NewsArticle, NewsScrapeJob,
@@ -45,7 +45,7 @@ from ..serializers import (
     ProspectorProfileSerializer, PropertyListingListSerializer,
     PropertyListingDetailSerializer, PropertyListingCreateSerializer,
     PropertyMediaSerializer, PropertyInquirySerializer, PropertyWatchlistSerializer,
-    SavedPropertySearchSerializer, PropertyChoicesSerializer,
+    PropertyChoicesSerializer,
     ProspectorCommissionAgreementSerializer, ProspectorCommissionAgreementCreateSerializer,
     # Inquiry message serializers
     InquiryMessageSerializer, InquiryMessageCreateSerializer, PropertyInquiryWithMessagesSerializer,
@@ -1072,32 +1072,3 @@ class PropertyWatchlistViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
                 'watchlist_count': listing.watchlist_count,
                 'message': 'Added to watchlist'
             })
-
-
-
-
-class SavedPropertySearchViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
-    """
-    ViewSet for Saved Property Searches
-
-    Endpoints:
-    - GET /api/properties/saved-searches/ - List user's saved searches
-    - POST /api/properties/saved-searches/ - Save a search
-    - DELETE /api/properties/saved-searches/{id}/ - Delete saved search
-    - PATCH /api/properties/saved-searches/{id}/ - Update alert settings
-    """
-    # Warn-only: unknown params are logged, not rejected. Flip to True
-    # once a week of logs shows nothing real is missing from this list.
-    ALLOWED_LIST_PARAMS = frozenset()
-    STRICT_LIST_PARAMS = False
-    serializer_class = SavedPropertySearchSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        return SavedPropertySearch.objects.filter(
-            user=self.request.user
-        ).order_by('-created_at')
-
-    def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
-

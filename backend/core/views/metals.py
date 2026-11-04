@@ -31,7 +31,7 @@ from ..models import (
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
-    PropertyWatchlist, SavedPropertySearch, ProspectorCommissionAgreement,
+    PropertyWatchlist, ProspectorCommissionAgreement,
     InquiryMessage, FeaturedPropertyConfig,
     # News models
     NewsSource, NewsArticle, NewsScrapeJob,
@@ -61,7 +61,7 @@ from ..serializers import (
     ProspectorProfileSerializer, PropertyListingListSerializer,
     PropertyListingDetailSerializer, PropertyListingCreateSerializer,
     PropertyMediaSerializer, PropertyInquirySerializer, PropertyWatchlistSerializer,
-    SavedPropertySearchSerializer, PropertyChoicesSerializer,
+    PropertyChoicesSerializer,
     ProspectorCommissionAgreementSerializer, ProspectorCommissionAgreementCreateSerializer,
     # Inquiry message serializers
     InquiryMessageSerializer, InquiryMessageCreateSerializer, PropertyInquiryWithMessagesSerializer,

@@ -14,7 +14,7 @@ from ..models import (
     PaymentInstruction, DRSDocument,
     # Property Exchange models
     ProspectorProfile, PropertyListing, PropertyMedia, PropertyInquiry,
-    PropertyWatchlist, SavedPropertySearch, ProspectorCommissionAgreement,
+    PropertyWatchlist, ProspectorCommissionAgreement,
     InquiryMessage,
     # Company Portal models
     CompanyResource, SpeakingEvent, CompanySubscription, SubscriptionInvoice,
@@ -395,20 +395,6 @@ class PropertyWatchlistCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = PropertyWatchlist
         fields = ['listing', 'notes', 'price_alert']
-
-
-
-
-class SavedPropertySearchSerializer(serializers.ModelSerializer):
-    """Serializer for saved searches"""
-
-    class Meta:
-        model = SavedPropertySearch
-        fields = [
-            'id', 'name', 'search_criteria',
-            'alert_frequency', 'created_at', 'last_alerted_at'
-        ]
-        read_only_fields = ['id', 'created_at', 'last_alerted_at']
 
 
 

@@ -560,34 +560,6 @@ class PropertyWatchlist(models.Model):
 
 
 
-class SavedPropertySearch(models.Model):
-    """Saved search criteria for property alerts"""
-
-    ALERT_FREQUENCIES = [
-        ('instant', 'Instant'),
-        ('daily', 'Daily'),
-        ('weekly', 'Weekly'),
-    ]
-
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='saved_property_searches')
-    name = models.CharField(max_length=200)
-    search_criteria = models.JSONField(help_text="Search filter parameters")
-    alert_frequency = models.CharField(max_length=10, choices=ALERT_FREQUENCIES, default='daily')
-
-    # Timestamps
-    created_at = models.DateTimeField(auto_now_add=True)
-    last_alerted_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        db_table = 'saved_property_searches'
-        ordering = ['-created_at']
-
-    def __str__(self):
-        return f"{self.user.username} - {self.name}"
-
-
-
-
 class FeaturedPropertyConfig(models.Model):
     """
     Configuration for featured property on the homepage.

@@ -71,7 +71,6 @@ from .properties import (  # noqa: F401
     PropertyInquiryResponseSerializer,
     PropertyWatchlistSerializer,
     PropertyWatchlistCreateSerializer,
-    SavedPropertySearchSerializer,
     PropertyChoicesSerializer,
     InquiryMessageSerializer,
     InquiryMessageCreateSerializer,

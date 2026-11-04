@@ -101,7 +101,6 @@ from .properties import (  # noqa: F401
     PropertyInquiry,
     InquiryMessage,
     PropertyWatchlist,
-    SavedPropertySearch,
     FeaturedPropertyConfig,
     CompanyResource,
     SpeakingEvent,
