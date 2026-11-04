@@ -234,8 +234,13 @@ urlpatterns = [
     # Platform Subscription endpoints
     path('platform/tiers/', views.platform_subscription_tiers, name='platform_subscription_tiers'),
     path('platform/signup-offer/', views.platform_signup_offer, name='platform_signup_offer'),
-    # Paid-tier CSV export of the company directory.
+    # Subscriber CSV exports (core/views/exports.py, docs/DATA_EXPORTS.md).
+    # The company directory's old URL serves the company snapshot.
     path('companies/export/csv/', views.export_companies_csv, name='export_companies_csv'),
+    path('exports/', views.export_catalog, name='export_catalog'),
+    path('exports/history/', views.export_history, name='export_history'),
+    path('exports/ping/', views.export_ping, name='export_ping'),
+    path('exports/<slug:key>/csv/', views.export_download, name='export_download'),
     path('platform/subscription/', views.platform_subscription_status, name='platform_subscription_status'),
     path('platform/checkout/', views.platform_create_checkout, name='platform_create_checkout'),
     path('platform/checkout/confirm/', views.platform_confirm_checkout, name='platform_confirm_checkout'),

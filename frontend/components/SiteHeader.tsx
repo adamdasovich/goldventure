@@ -121,6 +121,12 @@ export const TOOLS_MENU: ToolsLink[] = [
     group: "Research",
   },
   {
+    href: "/data-exports",
+    label: "Data Exports",
+    desc: "Download the data as CSV",
+    group: "Research",
+  },
+  {
     href: "/platform",
     label: "Platform Map",
     desc: "Everything on the platform, in one view",

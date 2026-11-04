@@ -1114,6 +1114,8 @@ def finalize_one(fd, collection, cfg, dry_run=False, audit=True) -> str:
     fd.processed_at = timezone.now()
     fd.error_message = ''
     fd.save(update_fields=['status', 'processed_at', 'error_message', 'updated_at'])
+    from .statement_metrics import store_quietly
+    store_quietly(fd)
     logger.info(f"[FIN-FINALIZE] Document {doc.id}: {len(ranges)} section range(s), "
                 f"{n} vectors upserted, sections={fd.sections_indexed}")
     return 'finalized'

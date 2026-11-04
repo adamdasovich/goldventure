@@ -1,0 +1,263 @@
+"""Subscriber CSV exports (core/data_exports, docs/DATA_EXPORTS.md).
+
+The gate (suspension, burst, daily / monthly / full-text maximums, one at a
+time), the log rows it writes, the abuse alerts, the personal-data
+exclusions, the filter parser and the stream that settles the log on close.
+"""
+from datetime import date, timedelta
+from decimal import Decimal
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.http import QueryDict
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from core.data_exports import catalog
+from core.data_exports.filters import Filter, FilterError, parse
+from core.data_exports.stream import BOM, CsvStream, cell
+from core.models import Company, ExportLog, ExportSuspension, InsiderFiling
+
+User = get_user_model()
+
+LIMITS = {
+    'burst_per_minute': 50, 'daily_files': 20, 'monthly_files': 200, 'fulltext_daily': 3,
+    'fulltext_max_rows': 1000, 'lock_seconds': 300,
+    'alert_burst_refusals_per_hour': 3, 'alert_unfiltered_exports_per_day': 8,
+    'alert_new_account_hours': 24, 'alert_new_account_files': 10, 'alert_shared_ip_accounts': 3,
+}
+
+
+def limits(**overrides):
+    return {**LIMITS, **overrides}
+
+
+def body(response):
+    return b''.join(response.streaming_content).decode('utf-8')
+
+
+class FilterParseTests(TestCase):
+    def test_defaults_and_filtered(self):
+        filters = (Filter('kinds', 'Kinds', 'multi', (('a', 'A'), ('b', 'B')), default=('a',)),
+                   Filter('view', 'View', 'choice', (('x', 'X'), ('y', 'Y')), default='x', narrows=False))
+        self.assertEqual(parse(filters, QueryDict('')), ({'kinds': ('a',), 'view': 'x'}, False))
+        self.assertEqual(parse(filters, QueryDict('view=y'))[1], False, 'a view does not narrow')
+        self.assertEqual(parse(filters, QueryDict('kinds=b,a'))[0]['kinds'], ('a', 'b'))
+        values, filtered = parse(filters, QueryDict('kinds=*'))
+        self.assertIsNone(values['kinds'])
+        self.assertTrue(filtered)
+
+    def test_bad_values_are_refused(self):
+        f = Filter('d', 'From', 'date')
+        with self.assertRaises(FilterError):
+            f.parse('2026-13-01')
+        self.assertIsNone(f.parse('*'))
+        with self.assertRaises(FilterError):
+            Filter('k', 'Kinds', 'multi', (('a', 'A'),)).parse('a,zz')
+        with self.assertRaises(FilterError):
+            Filter('c', 'Companies', 'companies').parse('1,x')
+
+
+class StreamTests(TestCase):
+    def test_bom_rows_and_one_finish(self):
+        seen = []
+        stream = CsvStream(['A', 'B'], iter([[1, None], [True, Decimal('1E+3')]]), seen.append)
+        text = ''.join(iter(stream))
+        stream.close()
+        self.assertTrue(text.startswith(BOM + 'A,B'))
+        self.assertIn('1,\r\nyes,1000\r\n', text)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((seen[0].outcome, seen[0].rows_out), ('ok', 2))
+
+    def test_closed_before_the_first_row_still_finishes(self):
+        seen = []
+        stream = CsvStream(['A'], iter([[1]]), seen.append)
+        stream.close()
+        self.assertEqual(len(seen), 1)
+        self.assertIsNone(seen[0].outcome)
+
+    def test_cells(self):
+        self.assertEqual(cell(None), '')
+        self.assertEqual(cell(False), '')
+        self.assertEqual(cell(date(2026, 11, 4)), '2026-11-04')
+        self.assertEqual(cell(56390654.0), '56390654')
+
+
+@override_settings(BETA_FREE_ACCESS=True, EXPORT_LIMITS=LIMITS)
+class GateTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username='reader', email='reader@x.test', password='x' * 16)
+        self.user.date_joined = timezone.now() - timedelta(days=30)
+        self.user.save(update_fields=['date_joined'])
+        self.company = Company.objects.create(name='Example Gold', slug='example-gold', ticker_symbol='EXG',
+                                              exchange='tsxv', status='public', approval_status='approved',
+                                              is_active=True)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def get(self, path='/api/exports/companies/csv/'):
+        return self.client.get(path)
+
+    def test_catalog_is_public(self):
+        res = APIClient().get('/api/exports/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.json()['exports']), 10)
+        self.assertFalse(res.json()['access']['signed_in'])
+
+    def test_download_needs_an_account(self):
+        self.assertEqual(APIClient().get('/api/exports/companies/csv/').status_code, 401)
+
+    def test_download_streams_and_logs(self):
+        res = self.get()
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res['Content-Type'], 'text/csv; charset=utf-8')
+        text = body(res)
+        self.assertTrue(text.startswith(BOM + 'Company,Ticker,Exchange'))
+        self.assertIn('Example Gold,EXG,TSX Venture', text)
+        log = ExportLog.objects.get()
+        self.assertEqual((log.status, log.export_key, log.rows, log.filtered), ('ok', 'companies', 1, False))
+        self.assertGreater(log.bytes, 0)
+        self.assertIsNotNone(log.finished_at)
+
+    def test_old_company_url_goes_through_the_gate(self):
+        res = self.get('/api/companies/export/csv/')
+        self.assertEqual(res.status_code, 200)
+        body(res)
+        self.assertEqual(ExportLog.objects.get().export_key, 'companies')
+
+    def test_bad_filter_is_400(self):
+        self.assertEqual(self.get('/api/exports/releases/csv/?since=nope').status_code, 400)
+
+    @mock.patch('core.notifications.mail_recipients_once')
+    def test_daily_maximum_refuses_logs_and_alerts(self, mail):
+        with override_settings(EXPORT_LIMITS=limits(daily_files=2)):
+            for _ in range(2):
+                body(self.get())
+            res = self.get()
+        self.assertEqual(res.status_code, 429)
+        self.assertEqual(res.json()['code'], 'export_daily_max')
+        self.assertTrue(res.has_header('Retry-After'))
+        self.assertEqual(ExportLog.objects.filter(status='capped').count(), 1)
+        rules = [c.args[0] for c in mail.call_args_list]
+        self.assertIn(f'export-alert:maximum:user:{self.user.pk}', rules)
+
+    def test_burst_throttle(self):
+        with override_settings(EXPORT_LIMITS=limits(burst_per_minute=1)):
+            body(self.get())
+            res = self.get()
+        self.assertEqual(res.status_code, 429)
+        self.assertEqual(res.json()['code'], 'export_burst')
+        self.assertEqual(ExportLog.objects.filter(status='throttled').count(), 1)
+
+    def test_suspension_blocks(self):
+        ExportSuspension.objects.create(user=self.user, reason='test')
+        res = self.get()
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.json()['code'], 'exports_suspended')
+        self.assertEqual(ExportLog.objects.get().status, 'blocked')
+
+    def test_lapsed_suspension_does_not_block(self):
+        ExportSuspension.objects.create(user=self.user, until=timezone.now() - timedelta(minutes=1))
+        res = self.get()
+        self.assertEqual(res.status_code, 200)
+        body(res)
+
+    def test_one_export_at_a_time(self):
+        first = self.get()  # not consumed: still holding the lock
+        res = self.get()
+        self.assertEqual(res.status_code, 429)
+        self.assertEqual(res.json()['code'], 'export_busy')
+        body(first)
+        self.assertEqual(self.get().status_code, 200)
+
+    def test_full_text_budget(self):
+        with override_settings(EXPORT_LIMITS=limits(fulltext_daily=0)):
+            res = self.get('/api/exports/releases/csv/?full_text=1')
+            self.assertEqual(res.status_code, 429)
+            self.assertEqual(res.json()['code'], 'export_fulltext_max')
+            ok = self.get('/api/exports/releases/csv/')
+            self.assertEqual(ok.status_code, 200)
+            body(ok)
+
+    def test_staff_are_logged_not_limited(self):
+        staff = User.objects.create_user(username='staff', email='s@x.test', password='x' * 16, is_staff=True)
+        self.client.force_authenticate(staff)
+        with override_settings(EXPORT_LIMITS=limits(daily_files=0)):
+            res = self.get()
+        self.assertEqual(res.status_code, 200)
+        body(res)
+        self.assertEqual(ExportLog.objects.get().user, staff)
+
+    def test_tool_ping_counts_and_keeps_the_lock(self):
+        held = self.get()  # a server export in flight
+        res = self.client.post('/api/exports/ping/', {'tool': 'peer-comparison', 'rows': 12}, format='json')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.get().status_code, 429, 'the ping must not free the export lock')
+        body(held)
+        self.assertEqual(ExportLog.objects.filter(export_key='tool:peer-comparison', rows=12).count(), 1)
+        with override_settings(EXPORT_LIMITS=limits(daily_files=2)):
+            refused = self.client.post('/api/exports/ping/', {'tool': 'peer-comparison'}, format='json')
+        self.assertEqual(refused.status_code, 429)
+
+    @mock.patch('core.notifications.mail_recipients_once')
+    def test_whole_database_alert(self, mail):
+        with override_settings(EXPORT_LIMITS=limits(alert_unfiltered_exports_per_day=2)):
+            body(self.get('/api/exports/companies/csv/'))
+            body(self.get('/api/exports/metals/csv/'))
+        self.assertIn(f'export-alert:whole_database:user:{self.user.pk}',
+                      [c.args[0] for c in mail.call_args_list])
+
+    @mock.patch('core.notifications.mail_recipients_once')
+    def test_new_account_alert(self, mail):
+        self.user.date_joined = timezone.now()
+        self.user.save(update_fields=['date_joined'])
+        with override_settings(EXPORT_LIMITS=limits(alert_new_account_files=2)):
+            body(self.get())
+            body(self.get('/api/exports/metals/csv/?since=2026-01-01'))
+        self.assertIn(f'export-alert:new_account:user:{self.user.pk}',
+                      [c.args[0] for c in mail.call_args_list])
+
+    def test_history_shows_refusals_without_the_ip(self):
+        body(self.get())
+        ExportSuspension.objects.create(user=self.user)
+        self.get()
+        rows = self.client.get('/api/exports/history/').json()['results']
+        self.assertEqual([r['status'] for r in rows], ['blocked', 'ok'])
+        self.assertNotIn('ip', rows[0])
+        self.assertNotIn('user_agent', rows[0])
+
+
+@override_settings(BETA_FREE_ACCESS=True, EXPORT_LIMITS=LIMITS)
+class PersonalDataTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username='reader2', email='r2@x.test', password='x' * 16)
+        self.company = Company.objects.create(name='Example Silver', slug='example-silver', ticker_symbol='EXS',
+                                              exchange='cse', status='public', approval_status='approved',
+                                              is_active=True)
+        InsiderFiling.objects.create(
+            company=self.company, tmx_transaction_id=1, insider_number='999111', insider_name='Jane Q. Insider',
+            relationship='Director of Issuer', transaction_date=timezone.localdate(), category='open_market',
+            security_designation='Common Shares', amount=Decimal('1000'), unit_price=Decimal('0.5'),
+            market_value=Decimal('500'), balance_after=Decimal('123456'))
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def test_insider_file_has_no_names_numbers_or_holdings(self):
+        text = body(self.client.get('/api/exports/insiders/csv/'))
+        self.assertIn('Director of Issuer', text)
+        self.assertNotIn('Jane Q. Insider', text)
+        self.assertNotIn('999111', text)
+        self.assertNotIn('123456', text)
+
+    def test_no_export_declares_a_personal_column(self):
+        # 'balance after' / 'holding' is the insider's post-trade position;
+        # "Balance Sheet Date" is the company's and stays.
+        banned = ('biography', 'linkedin', 'email', 'phone', 'insider name', 'balance after', 'holding')
+        for export in catalog.EXPORTS:
+            for header in export.columns.values():
+                for column in header:
+                    self.assertFalse(any(b in column.lower() for b in banned), (export.key, column))

@@ -126,6 +126,12 @@ class FinancialDocument(models.Model):
     # Section types found after processing, e.g. ["balance_sheet", "cash_flow"].
     sections_indexed = models.JSONField(default=list, blank=True)
     chunks_count = models.IntegerField(default=0)
+    # Balance-sheet figures (core/statement_metrics.py), read once when
+    # finalize processes a statement and by `backfill_statement_metrics`;
+    # the extractor's dict as it returns it, null = never read. The exports read 2,400 filings
+    # in one query from here instead of re-parsing chunks (~0.055 s each).
+    statement_metrics = models.JSONField(null=True, blank=True)
+    statement_metrics_at = models.DateTimeField(null=True, blank=True)
     # Quirk markers from core/financial_quirks.py: e.g. ["period_unknown",
     # "duplicate_period"]. needs_review is set by the hard flags. Cleared by
     # `manage.py reclassify_financial_documents` once the parser is fixed.

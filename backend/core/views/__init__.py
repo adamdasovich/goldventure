@@ -259,7 +259,11 @@ from .reports import (  # noqa: F401
 )
 
 from .exports import (  # noqa: F401
+    export_catalog,
     export_companies_csv,
+    export_download,
+    export_history,
+    export_ping,
 )
 from .indexes import (  # noqa: F401
     indexes_list, index_history, index_constituents, index_events, index_composition,

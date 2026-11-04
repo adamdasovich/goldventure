@@ -184,6 +184,25 @@ REST_FRAMEWORK = {
 # nginx is the only peer gunicorn sees; get_client_ip() reads X-Forwarded-For only from these. (2026-10-24)
 TRUSTED_PROXY_IPS = ['127.0.0.1', '::1']
 
+# Subscriber CSV exports (core/data_exports, docs/DATA_EXPORTS.md §2.5):
+# the limits every non-staff user is held to, and the thresholds that mail
+# the superusers. Counted from ExportLog per Toronto day / calendar month.
+EXPORT_LIMITS = {
+    'burst_per_minute': int(os.getenv('EXPORT_BURST_PER_MINUTE', '5')),
+    'daily_files': int(os.getenv('EXPORT_DAILY_FILES', '20')),
+    'monthly_files': int(os.getenv('EXPORT_MONTHLY_FILES', '200')),
+    'fulltext_daily': int(os.getenv('EXPORT_FULLTEXT_DAILY', '3')),
+    # Releases per full-text file unless it is filtered to companies / a watchlist.
+    'fulltext_max_rows': int(os.getenv('EXPORT_FULLTEXT_MAX_ROWS', '1000')),
+    # One export in flight per user; the lock expires on its own after this.
+    'lock_seconds': int(os.getenv('EXPORT_LOCK_SECONDS', '300')),
+    'alert_burst_refusals_per_hour': int(os.getenv('EXPORT_ALERT_BURST_REFUSALS', '3')),
+    'alert_unfiltered_exports_per_day': int(os.getenv('EXPORT_ALERT_UNFILTERED_EXPORTS', '8')),
+    'alert_new_account_hours': int(os.getenv('EXPORT_ALERT_NEW_ACCOUNT_HOURS', '24')),
+    'alert_new_account_files': int(os.getenv('EXPORT_ALERT_NEW_ACCOUNT_FILES', '10')),
+    'alert_shared_ip_accounts': int(os.getenv('EXPORT_ALERT_SHARED_IP_ACCOUNTS', '3')),
+}
+
 # JWT Settings
 from datetime import timedelta
 

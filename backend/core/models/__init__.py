@@ -123,6 +123,10 @@ from .financial_hub import (  # noqa: F401
 from .reports import (  # noqa: F401
     WeeklyIndustryReport,
 )
+from .exports import (  # noqa: F401
+    ExportLog,
+    ExportSuspension,
+)
 from .store import (  # noqa: F401
     StoreCategory,
     StoreProduct,

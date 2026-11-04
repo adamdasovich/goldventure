@@ -1,8 +1,9 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/Button";
+import { dataExportsAPI } from "@/lib/dataExportsApi";
 import { exportCsv, type CsvColumn } from "@/lib/exportCsv";
 import {
   getTierGateServerSnapshot,
@@ -39,26 +40,55 @@ export default function ExportButton<T>({
     getTierGateServerSnapshot,
   );
 
+  const [checking, setChecking] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+
   const empty = rows.length === 0;
   const tierName =
     gate.requiredTier.charAt(0).toUpperCase() + gate.requiredTier.slice(1);
 
+  // The file is built here from rows already on screen, so the server only
+  // hears about it from this ping (logged, counted against the day's
+  // maximum). A refusal holds the file back; a ping that fails does not.
+  const run = async () => {
+    setRefusal(null);
+    setChecking(true);
+    const tool = filename
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .slice(0, 40);
+    const res = await dataExportsAPI.ping(tool, rows.length);
+    setChecking(false);
+    if (!res.allowed) {
+      setRefusal(res.message ?? "Export limit reached.");
+      return;
+    }
+    exportCsv({ filename, columns, rows });
+  };
+
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className={className}
-      disabled={empty}
-      onClick={() => exportCsv({ filename, columns, rows })}
-      title={
-        empty
-          ? "Nothing to export yet"
-          : gate.isLocked
-            ? `Exports the ${rows.length} rows shown. The rest need ${tierName}.`
-            : `Export ${rows.length} rows as CSV`
-      }
-    >
-      {gate.isLocked && !empty ? `${label} (preview)` : label}
-    </Button>
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        className={className}
+        disabled={empty || checking}
+        onClick={run}
+        title={
+          empty
+            ? "Nothing to export yet"
+            : gate.isLocked
+              ? `Exports the ${rows.length} rows shown. The rest need ${tierName}.`
+              : `Export ${rows.length} rows as CSV`
+        }
+      >
+        {gate.isLocked && !empty ? `${label} (preview)` : label}
+      </Button>
+      {refusal && (
+        <span role="alert" className="ml-2 text-xs text-amber-400">
+          {refusal}
+        </span>
+      )}
+    </>
   );
 }

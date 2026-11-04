@@ -30,6 +30,8 @@ from .models import (
     Guide,
     # Platform access tiers
     PlatformSubscription,
+    # Subscriber CSV exports
+    ExportLog, ExportSuspension,
 )
 
 
@@ -1568,3 +1570,37 @@ class ShareCountSnapshotAdmin(admin.ModelAdmin):
     list_select_related = ['company']
     search_fields = ['company__name', 'company__ticker_symbol']
     raw_id_fields = ['company']
+
+
+@admin.register(ExportLog)
+class ExportLogAdmin(admin.ModelAdmin):
+    """Every export request, served or refused (docs/DATA_EXPORTS.md §2.5).
+    Read-only: the rows are what the limits and the abuse alerts count."""
+    list_display = ['started_at', 'user', 'export_key', 'status', 'rows', 'bytes', 'duration_ms',
+                    'filtered', 'full_text', 'ip']
+    list_select_related = ['user']
+    list_filter = ['status', 'export_key', 'filtered', 'full_text']
+    search_fields = ['user__email', 'user__username', 'ip', 'export_key']
+    date_hierarchy = 'started_at'
+    readonly_fields = [f.name for f in ExportLog._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ExportSuspension)
+class ExportSuspensionAdmin(admin.ModelAdmin):
+    """Stop one user's exports, until a date or until lifted (delete the row)."""
+    list_display = ['user', 'until', 'reason', 'created_by', 'created_at']
+    list_select_related = ['user', 'created_by']
+    search_fields = ['user__email', 'user__username']
+    raw_id_fields = ['user']
+    readonly_fields = ['created_by', 'created_at']
+
+    def save_model(self, request, obj, form, change):
+        if not obj.created_by_id:
+            obj.created_by = request.user
+        super().save_model(request, obj, form, change)

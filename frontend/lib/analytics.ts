@@ -187,6 +187,20 @@ export function trackToolsMenuClick(
   track("tools_menu_click", { key, ...params });
 }
 
+/**
+ * The data exports page: `export_<name>`, with `export` (the catalog key).
+ * `download` carries `has_params` (anything other than the defaults was
+ * chosen); `refused` carries `code`
+ * (export_daily_max, export_burst, ...); `signin_prompt` is a signed-out
+ * visitor pressing Download.
+ */
+export type ExportEvent =
+  "view" | "select" | "download" | "refused" | "signin_prompt" | "rerun";
+
+export function trackExport(name: ExportEvent, params: GtagParams = {}): void {
+  track(`export_${name}`, params);
+}
+
 /** Account notification settings: `notifications_<name>`. */
 export type NotificationsEvent = "view" | "save";
 

@@ -50,9 +50,16 @@ export default function ExportCompaniesButton({
           ? { Authorization: `Bearer ${accessToken}` }
           : undefined,
       });
-      if (res.status === 403) {
-        // Grant lapsed between page load and click.
-        setShowUpgrade(true);
+      if (res.status === 403 || res.status === 429) {
+        const body = await res.json().catch(() => ({}));
+        if (body.error === "upgrade_required") {
+          // Grant lapsed between page load and click.
+          setShowUpgrade(true);
+        } else {
+          // A download limit or a suspension (core/data_exports/limits.py):
+          // the server's sentence says which and when it resets.
+          setError(body.error || `Export refused (${res.status})`);
+        }
         return;
       }
       if (!res.ok) throw new Error(`Export failed (${res.status})`);

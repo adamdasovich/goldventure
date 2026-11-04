@@ -364,6 +364,33 @@ export async function apiFetch<T>(
   return response.json();
 }
 
+/** The raw Response of an authenticated request, for file downloads that
+ *  must be read as a stream rather than parsed as JSON. Same stored token
+ *  and the same refresh-and-retry on a 401 as apiFetch; the caller reads
+ *  the status and the body. */
+export async function authorizedFetch(
+  endpoint: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const url = `${API_BASE_URL}${endpoint}`;
+  const send = (auth: string | null) =>
+    fetch(url, {
+      ...init,
+      cache: "no-store",
+      headers: {
+        ...(init.headers as Record<string, string> | undefined),
+        ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+      },
+    });
+  const token = readStoredToken();
+  let response = await send(token);
+  if (response.status === 401 && token) {
+    const fresh = await refreshAccessToken();
+    if (fresh) response = await send(fresh);
+  }
+  return response;
+}
+
 // Company API
 export const companyAPI = {
   getAll: (params?: {
