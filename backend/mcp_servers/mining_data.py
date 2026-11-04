@@ -190,19 +190,12 @@ class MiningDataServer(BaseMCPServer):
         max_results = max(1, min(int(max_results or 5), 20))
 
         try:
-            import os
-
-            import chromadb
-            from chromadb.config import Settings as ChromaSettings
-
+            from core.chroma_client import chroma_client
             from mcp_servers.embeddings import get_embedding_function
 
-            client = chromadb.HttpClient(
-                host=os.environ.get("CHROMA_HOST", "localhost"),
-                port=int(os.environ.get("CHROMA_PORT", 8002)),
-                settings=ChromaSettings(anonymized_telemetry=False),
-            )
-            collection = client.get_collection(
+            # The process's one client (core/chroma_client.py): one per
+            # screener question piled up in chromadb's process-wide cache.
+            collection = chroma_client().get_collection(
                 "company_profiles", embedding_function=get_embedding_function()
             )
             # Twice what is wanted, for the cross-encoder to choose from.

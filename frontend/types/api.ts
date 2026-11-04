@@ -573,19 +573,6 @@ export interface StoreProductInquiry {
   updated_at: string;
 }
 
-export type StoreBadgeType =
-  "founder" | "bronze_collector" | "silver_prospector" | "gold_miner";
-
-export interface UserStoreBadge {
-  id: number;
-  badge_type: StoreBadgeType;
-  badge_display: string;
-  earned_at: string;
-  total_spent_cents: number;
-  total_spent_dollars: number;
-  order_count: number;
-}
-
 export interface AddToCartRequest {
   product_id: number;
   variant_id?: number;

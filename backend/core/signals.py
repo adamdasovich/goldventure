@@ -59,17 +59,11 @@ def _flush(collection_name, chroma_ids):
         if not chroma_ids:
             return
 
-        import os
+        from core.chroma_client import chroma_client
 
-        import chromadb
-        from chromadb.config import Settings as ChromaSettings
-
-        client = chromadb.HttpClient(
-            host=os.environ.get('CHROMA_HOST', 'localhost'),
-            port=int(os.environ.get('CHROMA_PORT', 8002)),
-            settings=ChromaSettings(anonymized_telemetry=False),
-        )
-        collection = client.get_collection(collection_name)
+        # The process's one client: a new HttpClient per delete is kept by
+        # chromadb for the life of the worker (core/chroma_client.py).
+        collection = chroma_client().get_collection(collection_name)
         for start in range(0, len(chroma_ids), _BATCH):
             collection.delete(ids=chroma_ids[start:start + _BATCH])
         logger.info(

@@ -133,6 +133,21 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             return CompanyDetailSerializer
         return CompanySerializer
 
+    def _visible_companies(self):
+        """The companies this request may see: active, not soft-deleted, and
+        approved unless the caller is a superuser. Shared by the list and
+        `lookup`, so who sees what cannot drift between the directory and
+        the pickers."""
+        queryset = Company.objects.filter(is_active=True, is_deleted=False)
+        if not (self.request.user and self.request.user.is_superuser):
+            queryset = queryset.filter(approval_status='approved')
+        return queryset
+
+    @staticmethod
+    def _search_q(term):
+        """The list's `search`: name, former name or ticker."""
+        return Company.name_q(term) | Q(ticker_symbol__icontains=term)
+
     def get_queryset(self):
         # is_active and is_deleted are DIFFERENT fields. Soft-deleting a company
         # sets is_deleted=True and leaves is_active alone, so filtering only on
@@ -141,11 +156,8 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         # 2026-08-31, so it had never fired — it would have on the first delete.
         # The note this replaces said the field "requires migration 0041 to be
         # applied"; 0041 has long since applied, and the filter was never added.
-        queryset = Company.objects.filter(is_active=True, is_deleted=False)
-
-        # Only show approved companies to non-superusers
-        if not (self.request.user and self.request.user.is_superuser):
-            queryset = queryset.filter(approval_status='approved')
+        # Non-superusers see approved companies only (_visible_companies).
+        queryset = self._visible_companies()
 
         # Filter by ticker
         ticker = self.request.query_params.get('ticker')
@@ -155,10 +167,7 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         # Search by name
         search = self.request.query_params.get('search')
         if search:
-            queryset = queryset.filter(
-                Company.name_q(search) |
-                Q(ticker_symbol__icontains=search)
-            )
+            queryset = queryset.filter(self._search_q(search))
 
         # Filter by commodity - find companies with projects in specified commodity
         commodity = self.request.query_params.get('commodity')
@@ -253,11 +262,9 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             limit = min(max(int(request.query_params.get('limit', self.LOOKUP_LIMIT)), 1), self.LOOKUP_MAX)
         except (TypeError, ValueError):
             limit = self.LOOKUP_LIMIT
-        qs = Company.objects.filter(is_active=True, is_deleted=False)
-        if not (request.user and request.user.is_superuser):
-            qs = qs.filter(approval_status='approved')
+        qs = self._visible_companies()
         if q:
-            qs = qs.filter(Company.name_q(q) | Q(ticker_symbol__icontains=q))
+            qs = qs.filter(self._search_q(q))
         rows = list(qs.order_by('name').values('id', 'name', 'slug', 'ticker_symbol', 'exchange')[:limit])
         return Response({'results': rows})
 

@@ -427,13 +427,15 @@ test.describe("Message the Editor focus", () => {
           };
         });
       };
-      // Keyboard modality, so :focus-visible applies to the mascot button.
+      // Keyboard modality, so :focus-visible applies to the mascot. On the
+      // homepage it is a link (2026-11-04); a button only where it focuses
+      // the composer (/ask-socrates).
       await page.keyboard.press("Tab");
       const label = await ring(
         'a[href="/ask-socrates"][class*="-outline-offset-4"]',
       );
       const mascot = await ring(
-        'section[data-editor-launcher-avoid] button[aria-label="Ask Socrates"]',
+        'section[data-editor-launcher-avoid] a[aria-label="Ask Socrates"]',
       );
       expect(label.offset, `label ring ${JSON.stringify(label)}`).toBe("-4px");
       expect(mascot.offset, `mascot ring ${JSON.stringify(mascot)}`).toBe(

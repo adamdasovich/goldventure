@@ -10,10 +10,11 @@ APIStatusError handler now calls `notice(tag, exc)`.
 
 The alert is mailed at most once per ALERT_TTL, and the dedup key is set
 only after one delivery succeeded: a key claimed before the attempt
-silenced six hours of outage when the recipient list was empty.
+silenced six hours of outage when the recipient list was empty. The
+once-only send is core.notifications.mail_recipients_once (shared with the
+weekly report's GA4 alert since 2026-11-04).
 """
 import logging
-import time
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +24,6 @@ PAUSE_MESSAGE = (
 )
 ALERT_KEY = 'anthropic:billing-alert-sent'
 ALERT_TTL = 6 * 3600
-# Held while one process is mailing, so parallel failures do not each send.
-SENDING_KEY = ALERT_KEY + ':sending'
-SENDING_TTL = 120
 
 
 def is_billing_error(exc) -> bool:
@@ -48,18 +46,7 @@ def notice(tag: str, exc, user_id=None) -> bool:
 
 
 def _alert(tag: str, exc) -> None:
-    from django.core.cache import cache
-    if cache.get(ALERT_KEY) is not None:
-        return
-    if not cache.add(SENDING_KEY, time.time(), SENDING_TTL):
-        return
-    from core.notifications import _deliver
-    from core.socrates_quality import report_recipients
-    recipients = report_recipients()
-    if not recipients:
-        logger.error('[ANTHROPIC BILLING] nobody to mail: SOCRATES_REPORT_EMAILS is unset '
-                     'and no superuser has a real address')
-        return
+    from core.notifications import mail_recipients_once
     subject = 'Claude calls are failing: the Anthropic account is out of credit'
     text = (
         f"Every Claude call is being refused by the Anthropic API:\n\n{exc}\n\n"
@@ -68,15 +55,4 @@ def _alert(tag: str, exc) -> None:
         "Add credit (or turn on auto-reload) at https://console.anthropic.com/settings/billing\n"
         f"This alert is sent at most once every {ALERT_TTL // 3600} hours."
     )
-    html = '<pre style="font: 13px/1.4 monospace">' + text.replace('<', '&lt;') + '</pre>'
-    delivered = 0
-    for email in recipients:
-        try:
-            _deliver(subject, text, html, email)
-            delivered += 1
-        except Exception:  # noqa: BLE001
-            logger.exception('[ANTHROPIC BILLING] could not mail %s', email)
-    if delivered:
-        cache.set(ALERT_KEY, time.time(), ALERT_TTL)
-    else:
-        logger.error('[ANTHROPIC BILLING] no delivery succeeded; will retry on the next error')
+    mail_recipients_once(ALERT_KEY, ALERT_TTL, subject, text, '[ANTHROPIC BILLING]')

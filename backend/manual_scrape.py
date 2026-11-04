@@ -13,6 +13,7 @@ django.setup()
 import asyncio
 from asgiref.sync import sync_to_async
 from core.models import Company
+from mcp_servers.egress_proxy import proxy_url_for
 from mcp_servers.website_crawler import crawl_news_releases
 from mcp_servers.news_release_storage import store_news_releases
 
@@ -109,10 +110,12 @@ async def scrape_companies(companies, months, depth):
 
         try:
             # Crawl
-            news_releases = await crawl_news_releases(
+            # Returns (releases, the URL that worked).
+            news_releases, _working_url = await crawl_news_releases(
                 url=company.website,
                 months=months,
-                max_depth=depth
+                max_depth=depth,
+                proxy_url=proxy_url_for(company, 'news crawl'),
             )
 
             print(f"\nFound {len(news_releases)} news releases")
@@ -165,7 +168,7 @@ async def scrape_url(url, company_name, months, depth):
 
     try:
         # Crawl
-        news_releases = await crawl_news_releases(
+        news_releases, _working_url = await crawl_news_releases(
             url=url,
             months=months,
             max_depth=depth

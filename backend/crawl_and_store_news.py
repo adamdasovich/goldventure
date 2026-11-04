@@ -25,7 +25,9 @@ async def crawl_and_store():
 
     # Crawl for news releases
     print("Crawling website...")
-    news_releases = await crawl_news_releases(url, months=6, max_depth=2)
+    # Returns (releases, the URL that worked). A fixed URL and no Company row,
+    # so the direct route (1911 Gold is not behind a datacenter block).
+    news_releases, _working_url = await crawl_news_releases(url, months=6, max_depth=2)
 
     print(f"\nFound {len(news_releases)} news releases")
 

@@ -163,6 +163,29 @@ class AlertFailureTests(SimpleTestCase):
         with patch('django.core.cache.cache', cache), \
                 patch('core.socrates_quality.report_recipients', return_value=['a@x.ca']), \
                 patch('core.notifications._deliver', side_effect=RuntimeError('smtp')), \
-                self.assertLogs('core.reports.ga4', level='ERROR'):
+                self.assertLogs('core.notifications', level='ERROR'):
             ga4._alert_failure('x')
         cache.set.assert_not_called()
+
+    def test_another_process_sending_mails_nothing(self):
+        cache = MagicMock()
+        cache.get.return_value = None
+        cache.add.return_value = False  # the ':sending' key is held
+        with patch('django.core.cache.cache', cache), \
+                patch('core.socrates_quality.report_recipients', return_value=['a@x.ca']), \
+                patch('core.notifications._deliver') as deliver:
+            ga4._alert_failure('x')
+        deliver.assert_not_called()
+        self.assertEqual(cache.add.call_args.args[0], f'{ga4.ALERT_KEY}:sending')
+
+    def test_billing_alert_shares_the_once_only_sender(self):
+        from claude_integration import billing
+        cache = MagicMock()
+        cache.get.return_value = None
+        with patch('django.core.cache.cache', cache), \
+                patch('core.socrates_quality.report_recipients', return_value=['a@x.ca']), \
+                patch('core.notifications._deliver') as deliver:
+            billing._alert('socrates', RuntimeError('credit balance is too low'))
+        deliver.assert_called_once()
+        self.assertIn('out of credit', deliver.call_args.args[0])
+        self.assertEqual(cache.set.call_args.args[0], billing.ALERT_KEY)

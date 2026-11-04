@@ -28,8 +28,17 @@ export interface ProspectorProfile {
 export interface PropertyMedia {
   id: number;
   listing: number;
-  media_type: 'image' | 'document' | 'video' | 'map';
-  category: 'hero' | 'gallery' | 'geological_map' | 'claim_map' | 'location_map' | 'assay' | 'report' | 'permit' | 'other';
+  media_type: "image" | "document" | "video" | "map";
+  category:
+    | "hero"
+    | "gallery"
+    | "geological_map"
+    | "claim_map"
+    | "location_map"
+    | "assay"
+    | "report"
+    | "permit"
+    | "other";
   file_url: string;
   thumbnail_url: string | null;
   title: string;
@@ -48,9 +57,10 @@ export interface PropertyListing {
   prospector: ProspectorProfile;
   slug: string;
   title: string;
-  status: 'draft' | 'pending' | 'active' | 'under_contract' | 'sold' | 'withdrawn';
-  listing_type: 'sale' | 'joint_venture' | 'option' | 'lease';
-  property_type: 'claim' | 'lease' | 'fee_simple' | 'royalty';
+  status:
+    "draft" | "pending" | "active" | "under_contract" | "sold" | "withdrawn";
+  listing_type: "sale" | "joint_venture" | "option" | "lease";
+  property_type: "claim" | "lease" | "fee_simple" | "royalty";
 
   // Location
   country: string;
@@ -67,7 +77,7 @@ export interface PropertyListing {
   total_claims: number;
   total_hectares: number;
   total_acres: number;
-  mineral_rights_type: 'placer' | 'lode' | 'both';
+  mineral_rights_type: "placer" | "lode" | "both";
   mineral_rights_type_display: string;
   surface_rights_included: boolean;
   expiry_date: string | null;
@@ -189,9 +199,9 @@ export interface PropertyInquiry {
     email: string;
     user_type: string;
   };
-  inquiry_type: 'general' | 'site_visit' | 'offer' | 'technical' | 'documents';
+  inquiry_type: "general" | "site_visit" | "offer" | "technical" | "documents";
   inquiry_type_display: string;
-  status: 'new' | 'read' | 'responded' | 'closed';
+  status: "new" | "read" | "responded" | "closed";
   status_display: string;
   subject: string;
   message: string;
@@ -206,28 +216,6 @@ export interface PropertyWatchlistItem {
   notes: string;
   alert_on_price_change: boolean;
   alert_on_status_change: boolean;
-  created_at: string;
-}
-
-export interface SavedPropertySearch {
-  id: number;
-  name: string;
-  search_criteria: {
-    mineral?: string;
-    country?: string;
-    province?: string;
-    min_price?: number;
-    max_price?: number;
-    min_size?: number;
-    max_size?: number;
-    property_type?: string;
-    listing_type?: string;
-    exploration_stage?: string;
-    search?: string;
-  };
-  alert_frequency: 'none' | 'daily' | 'weekly' | 'instant';
-  is_active: boolean;
-  last_notified_at: string | null;
   created_at: string;
 }
 

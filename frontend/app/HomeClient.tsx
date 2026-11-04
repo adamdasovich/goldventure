@@ -249,7 +249,7 @@ export default function HomeClient({
                       via: "home_hero",
                     })
                   }
-                  className="mt-3 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-0"
+                  className="mt-3 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-6"
                 >
                   <span className="shrink-0">Read an answer:</span>
                   <span className="truncate text-slate-300">

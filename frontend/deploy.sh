@@ -112,12 +112,23 @@ fi
 # ahead of it; 20 s lets them load the reranker before the first prerender.
 # Not fatal: a build on old workers usually passes, and failing here would
 # block every deploy on a gunicorn problem the build does not have.
+#
+# The reload also puts whatever backend code is checked out live in the web
+# workers, so it is skipped while migrations are unapplied (or the check
+# cannot run): code that expects a new table must not serve before `migrate`.
+# A backend change still goes out by the backend steps (migrate, restart
+# Celery, reload gunicorn), which this does not replace.
+BACKEND_PY="../backend/venv/bin/python"
 if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet gunicorn; then
-  log "Reloading gunicorn so the build starts on fresh workers"
-  if systemctl reload gunicorn; then
-    sleep 20
+  if [ ! -x "$BACKEND_PY" ] || ! (cd ../backend && "$BACKEND_PY" manage.py migrate --check >/dev/null 2>&1); then
+    printf '\033[33mUnapplied backend migrations (or the check could not run): not reloading gunicorn. Run the backend deploy steps first; building on the current workers.\033[0m\n' >&2
   else
-    printf '\033[33mgunicorn reload failed; building on the current workers\033[0m\n' >&2
+    log "Reloading gunicorn so the build starts on fresh workers"
+    if systemctl reload gunicorn; then
+      sleep 20
+    else
+      printf '\033[33mgunicorn reload failed; building on the current workers\033[0m\n' >&2
+    fi
   fi
 fi
 

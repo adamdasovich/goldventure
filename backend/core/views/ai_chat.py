@@ -245,8 +245,9 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
     """
     started = time.monotonic()
     try:
-        client = OptimizedClaudeClient(company_id=company.id if company is not None else None,
-                                       user=user, **(client_options or {}))
+        extra = client_options or {}
+        client = (OptimizedClaudeClient(company_id=company.id, user=user, **extra) if company is not None
+                  else OptimizedClaudeClient(user=user, **extra))
         # Server-built prompt only: Socrates (with the company block when the
         # dialogue is scoped); the date, the entities the question names and
         # the cross-examine directive open the user turn. A request body's

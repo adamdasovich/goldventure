@@ -2880,17 +2880,12 @@ def embed_industry_articles(limit=300):
     NewsChunk.objects.bulk_create(rows, ignore_conflicts=True)
 
     try:
-        import chromadb
-        from chromadb.config import Settings as ChromaSettings
-
+        from core.chroma_client import chroma_client
         from mcp_servers.embeddings import get_embedding_function
 
-        client = chromadb.HttpClient(
-            host=os.environ.get('CHROMA_HOST', 'localhost'),
-            port=int(os.environ.get('CHROMA_PORT', 8002)),
-            settings=ChromaSettings(anonymized_telemetry=False),
-        )
-        collection = client.get_or_create_collection(
+        # The worker's one client (core/chroma_client.py): one per run piled
+        # up in chromadb's process-wide cache.
+        collection = chroma_client().get_or_create_collection(
             name='news_chunks', metadata={'hnsw:space': 'cosine'},
             embedding_function=get_embedding_function(),
         )

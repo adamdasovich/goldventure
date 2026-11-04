@@ -10,6 +10,7 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 django.setup()
 
 from core.models import Company, NewsRelease
+from mcp_servers.egress_proxy import proxy_url_for
 from mcp_servers.website_crawler import crawl_news_releases
 from datetime import datetime
 
@@ -24,10 +25,12 @@ def force_update():
 
     # Crawl
     print("\nCrawling website (this may take 30-60 seconds)...")
-    news_releases = asyncio.run(crawl_news_releases(
+    # Returns (releases, the URL that worked).
+    news_releases, _working_url = asyncio.run(crawl_news_releases(
         url=company.website,
         months=6,
-        max_depth=2
+        max_depth=2,
+        proxy_url=proxy_url_for(company, 'news crawl'),
     ))
 
     print(f"\nFound {len(news_releases)} news releases from crawler")

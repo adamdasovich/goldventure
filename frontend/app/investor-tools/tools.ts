@@ -396,11 +396,13 @@ export const TOOLS: Tool[] = [
 export const AVAILABLE_COUNT = TOOLS.filter((t) => t.available).length;
 
 /* toolCount.ts carries the same number for bundles that should not load
-   this registry; a mismatch fails the build (it prerenders /investor-tools). */
+   this registry. A mismatch throws on the server, which fails the build (it
+   prerenders /investor-tools); in the browser it only logs, so a stale count
+   under `next dev` cannot break every page that loads this module. */
 if (AVAILABLE_COUNT !== AVAILABLE_TOOL_COUNT) {
-  throw new Error(
-    `AVAILABLE_TOOL_COUNT in app/investor-tools/toolCount.ts is ${AVAILABLE_TOOL_COUNT}; the registry has ${AVAILABLE_COUNT} available tools`,
-  );
+  const message = `AVAILABLE_TOOL_COUNT in app/investor-tools/toolCount.ts is ${AVAILABLE_TOOL_COUNT}; the registry has ${AVAILABLE_COUNT} available tools`;
+  if (typeof window === "undefined") throw new Error(message);
+  console.error(message);
 }
 
 /** Prospector unlocks everything except the Miner-only tools. */

@@ -19,7 +19,7 @@ def _parse_from_email():
     raw = getattr(settings, 'DEFAULT_FROM_EMAIL', '') or 'noreply@juniorminingintelligence.com'
     if '<' in raw and '>' in raw:
         return raw.split('<')[1].split('>')[0].strip(), raw.split('<')[0].strip()
-    return raw, 'Junior Gold Mining Intelligence'
+    return raw, 'Junior Mining Intelligence'
 
 
 def _deliver(subject, plain_message, html_message, recipient):
@@ -72,6 +72,51 @@ def _deliver(subject, plain_message, html_message, recipient):
             f"SendGrid rejected the message with status {response.status_code}"
         )
     return True
+
+
+def mail_recipients_once(key, ttl, subject, text, log_tag):
+    """
+    Mail a plain operational alert to the Socrates report recipients
+    (socrates_quality.report_recipients: the superusers, unless
+    SOCRATES_REPORT_EMAILS says otherwise), at most once per `ttl` seconds.
+
+    `key` is the cache key that records a delivered alert; it is set only
+    after one delivery succeeded, because a key claimed before the attempt
+    silenced six hours of outage when the recipient list was empty
+    (claude_integration/billing.py, 2026-10-22). `key + ':sending'` is held
+    for two minutes while one process mails, so parallel failures do not
+    each send. Returns True when at least one copy was delivered; raises
+    nothing the caller has to handle beyond what the cache itself raises.
+    """
+    import time
+
+    from django.core.cache import cache
+    from django.utils.html import escape
+
+    from core.socrates_quality import report_recipients
+
+    if cache.get(key) is not None:
+        return False
+    if not cache.add(f'{key}:sending', time.time(), 120):
+        return False
+    recipients = report_recipients()
+    if not recipients:
+        logger.error(f'{log_tag} nobody to mail: SOCRATES_REPORT_EMAILS is unset '
+                     'and no superuser has a real address')
+        return False
+    html = '<pre style="font: 13px/1.4 monospace">' + escape(text) + '</pre>'
+    delivered = 0
+    for email in recipients:
+        try:
+            _deliver(subject, text, html, email)
+            delivered += 1
+        except Exception:  # noqa: BLE001
+            logger.exception(f'{log_tag} could not mail {email}')
+    if delivered:
+        cache.set(key, time.time(), ttl)
+    else:
+        logger.error(f'{log_tag} no delivery succeeded; will retry on the next error')
+    return delivered > 0
 
 
 def send_ni43101_discovery_notification(document, company):

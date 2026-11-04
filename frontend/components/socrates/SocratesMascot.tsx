@@ -22,9 +22,11 @@ interface SocratesMascotProps {
  * farts. A long press on a phone, where there is no right button, does the
  * same, so nobody is denied it.
  *
- * Without `onAsk` he is a link, so a middle click or "open in new tab"
- * works and the page is reachable without JS; with it (the /ask-socrates
- * header, where he focuses the composer) he stays a button.
+ * Without `onAsk` he is a link, so a middle click or Ctrl/Cmd-click opens
+ * /ask-socrates in a new tab and the page is reachable without JS. The
+ * browser's right-click link menu stays closed: right click is the easter
+ * egg. With `onAsk` (the /ask-socrates header, where he focuses the
+ * composer) he stays a button.
  */
 export default function SocratesMascot({
   className = "w-32 sm:w-40 lg:w-48",

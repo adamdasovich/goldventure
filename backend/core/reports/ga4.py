@@ -42,7 +42,10 @@ COMPANY_PATH_GA4_REGEX = r'/companies/\d+(-[\w-]+)?/?'
 EXCLUDED_COUNTRIES = ('Singapore',)
 
 # Ranked on engaged sessions (GA4: over 10 s, a key event, or two or more
-# page views), not views, since 2026-11-04. What every crawler farm shared
+# page views), not views, since 2026-11-04. Summed over a company's URL
+# variants (/companies/5, /companies/5-slug) as views are: GA4 cannot merge
+# those rows, so a session that opened two variants counts twice. An upper
+# bound, close in practice: the site links the slug form. What every crawler farm shared
 # was behaviour, one page in ~2.6 s with zero engagement, while their
 # addresses and countries kept rotating; a profile with no engaged session
 # is left out. Views are still returned and shown. Keep the country
@@ -52,8 +55,9 @@ RANK_METRIC = 'engagedSessions'
 # A failed request used to look exactly like a week in which nobody opened a
 # profile: both return [], so the Friday report published without its
 # Attention section and the only trace was one logger.error line. A failure
-# now mails the Socrates report recipients (the superusers, as
-# claude_integration/billing.py does for credit), at most once per ALERT_TTL.
+# now mails the Socrates report recipients (the superusers), at most once per
+# ALERT_TTL, through the same once-only sender as the Anthropic credit alert
+# (core.notifications.mail_recipients_once).
 ALERT_KEY = 'ga4:failure-alert-sent'
 ALERT_TTL = 24 * 3600
 
@@ -62,17 +66,7 @@ def _alert_failure(reason: str) -> None:
     """Mail the report recipients that the GA4 request failed. Never raises:
     the report still renders without the rows."""
     try:
-        import time
-
-        from django.core.cache import cache
-        if cache.get(ALERT_KEY) is not None:
-            return
-        from core.notifications import _deliver
-        from core.socrates_quality import report_recipients
-        recipients = report_recipients()
-        if not recipients:
-            logger.error('GA4 failure alert: nobody to mail (SOCRATES_REPORT_EMAILS unset, no superuser address)')
-            return
+        from core.notifications import mail_recipients_once
         subject = 'Weekly report: the GA4 request failed'
         text = (
             "The GA4 Data API request for the weekly industry report's company "
@@ -83,16 +77,7 @@ def _alert_failure(reason: str) -> None:
             "(run with the GA4 env file) fills the rows into a published report.\n\n"
             f"This alert is sent at most once every {ALERT_TTL // 3600} hours."
         )
-        html = '<pre style="font: 13px/1.4 monospace">' + text.replace('&', '&amp;').replace('<', '&lt;') + '</pre>'
-        delivered = 0
-        for email in recipients:
-            try:
-                _deliver(subject, text, html, email)
-                delivered += 1
-            except Exception:  # noqa: BLE001
-                logger.exception('GA4 failure alert: could not mail %s', email)
-        if delivered:
-            cache.set(ALERT_KEY, time.time(), ALERT_TTL)
+        mail_recipients_once(ALERT_KEY, ALERT_TTL, subject, text, 'GA4 failure alert:')
     except Exception:  # noqa: BLE001
         logger.exception('GA4 failure alert could not be sent')
 

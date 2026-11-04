@@ -951,66 +951,33 @@ function runTool(
   );
 }
 
+/** One toolsAPI entry: the tool's slug, and its endpoint where the two
+ *  differ (stock-comparator calls stock-comparison). */
+const tool =
+  (slug: string, endpoint = slug) =>
+  (params: Record<string, string> = {}, opts?: RunToolOptions) =>
+    runTool(slug, endpoint, params, opts);
+
 export const toolsAPI = {
-  gradeRanker: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
-    runTool("grade-ranker", "grade-ranker", params, opts),
-  peerComparison: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("peer-comparison", "peer-comparison", params, opts),
-  financingFlow: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
-    runTool("financing-flow", "financing-flow", params, opts),
-  sectorPulse: () => runTool("sector-pulse", "sector-pulse"),
-  drillScanner: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
-    runTool("drill-scanner", "drill-scanner", params, opts),
-  catalystCalendar: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("catalyst-calendar", "catalyst-calendar", params, opts),
-  portfolioXray: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
-    runTool("portfolio-xray", "portfolio-xray", params, opts),
-  propertyValuation: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("property-valuation", "property-valuation", params, opts),
-  stockComparison: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("stock-comparator", "stock-comparison", params, opts),
-  resourceGrowth: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("resource-growth", "resource-growth", params, opts),
-  dilutionTracker: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("dilution-tracker", "dilution-tracker", params, opts),
-  unusualActivity: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("unusual-activity", "unusual-activity", params, opts),
-  catalystImpact: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("catalyst-impact", "catalyst-impact", params, opts),
-  dueDiligence: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
-    runTool("due-diligence", "due-diligence", params, opts),
-  metalCorrelation: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("metal-correlation", "metal-correlation", params, opts),
-  liquidityScreener: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("liquidity-screener", "liquidity-screener", params, opts),
-  signalToNoise: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
-    runTool("signal-to-noise", "signal-to-noise", params, opts),
-  warrantRadar: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
-    runTool("warrant-radar", "warrant-radar", params, opts),
-  insiderPlacements: (
-    params: Record<string, string> = {},
-    opts?: RunToolOptions,
-  ) => runTool("insider-placements", "insider-placements", params, opts),
+  gradeRanker: tool("grade-ranker"),
+  peerComparison: tool("peer-comparison"),
+  financingFlow: tool("financing-flow"),
+  sectorPulse: tool("sector-pulse"),
+  drillScanner: tool("drill-scanner"),
+  catalystCalendar: tool("catalyst-calendar"),
+  portfolioXray: tool("portfolio-xray"),
+  propertyValuation: tool("property-valuation"),
+  stockComparison: tool("stock-comparator", "stock-comparison"),
+  resourceGrowth: tool("resource-growth"),
+  dilutionTracker: tool("dilution-tracker"),
+  unusualActivity: tool("unusual-activity"),
+  catalystImpact: tool("catalyst-impact"),
+  dueDiligence: tool("due-diligence"),
+  metalCorrelation: tool("metal-correlation"),
+  liquidityScreener: tool("liquidity-screener"),
+  signalToNoise: tool("signal-to-noise"),
+  warrantRadar: tool("warrant-radar"),
+  insiderPlacements: tool("insider-placements"),
 };
 
 // Watchlist API (company watchlist powering the dashboard daily briefing)
@@ -2103,11 +2070,9 @@ export type {
   StoreRecentPurchase,
   StoreProductShare,
   StoreProductInquiry,
-  UserStoreBadge,
   ProductBadge,
   OrderStatus,
   InquiryStatus,
-  StoreBadgeType,
   ShippingAddress,
   AddToCartRequest,
   UpdateCartItemRequest,
