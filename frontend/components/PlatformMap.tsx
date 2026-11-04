@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { openAskEditor } from "@/components/AskEditorWidget";
-import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
+import { AVAILABLE_TOOL_COUNT } from "@/app/investor-tools/toolCount";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackMapClick, trackSocrates } from "@/lib/analytics";
 import { useAuth } from "@/contexts/AuthContext";
@@ -14,6 +14,7 @@ import {
   fmtRefresh,
   type PlatformStats,
 } from "@/lib/platformStats";
+import { goldCtaClasses } from "@/components/ui/Button";
 
 /* ─── The Platform Map ───
    One diagram for the whole product: Ask Socrates sits at the top as the
@@ -96,7 +97,7 @@ const NODES: MapNode[] = [
     key: "tools",
     cluster: "Research",
     title: "Investor Tools Suite",
-    sub: `${AVAILABLE_COUNT} screeners & analyzers`,
+    sub: `${AVAILABLE_TOOL_COUNT} screeners & analyzers`,
     href: "/investor-tools",
   },
   {
@@ -355,7 +356,7 @@ export default function PlatformMap({
                 via: "platform_map",
               })
             }
-            className="inline-flex min-h-11 items-center rounded-full border border-gold-500/60 bg-gold-500/10 px-4 py-2 text-sm font-semibold text-gold-200 transition-colors hover:bg-gold-500/20"
+            className={goldCtaClasses("rounded-full px-4 py-2")}
           >
             Ask a question →
           </Link>

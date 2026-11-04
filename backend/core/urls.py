@@ -119,9 +119,6 @@ urlpatterns = [
     path('insiders/people/sitemap/', views.insider_people_sitemap, name='insider_people_sitemap'),
     path('insiders/people/<str:insider_number>/', views.insider_person, name='insider_person'),
 
-    # Market data endpoints
-    path('market/top-movers/', views.top_movers, name='top_movers'),
-
     # Investor Tools endpoints
     path('tools/grade-ranker/', views.grade_ranker, name='grade_ranker'),
     path('tools/peer-comparison/', views.peer_comparison, name='peer_comparison'),
@@ -244,8 +241,6 @@ urlpatterns = [
     path('platform/checkout/', views.platform_create_checkout, name='platform_create_checkout'),
     path('platform/checkout/confirm/', views.platform_confirm_checkout, name='platform_confirm_checkout'),
     path('platform/billing-portal/', views.platform_billing_portal, name='platform_billing_portal'),
-    path('platform/cancel/', views.platform_cancel_subscription, name='platform_cancel_subscription'),
-    path('platform/reactivate/', views.platform_reactivate_subscription, name='platform_reactivate_subscription'),
     path('platform/webhooks/stripe/', views.platform_stripe_webhook, name='platform_stripe_webhook'),
 
     # Company plan — a mining company paying to edit its own page. Not a
@@ -259,7 +254,6 @@ urlpatterns = [
 
     # Store endpoints
     path('store/ticker/', views.store_ticker, name='store_ticker'),
-    path('store/badges/', views.user_store_badges, name='user_store_badges'),
     path('store/checkout/', views.store_checkout, name='store_checkout'),
     path('store/webhook/', views.store_webhook, name='store_webhook'),
 

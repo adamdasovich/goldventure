@@ -41,6 +41,53 @@ COMPANY_PATH_GA4_REGEX = r'/companies/\d+(-[\w-]+)?/?'
 # rotates past the blocks first. An empty tuple turns the exclusion off.
 EXCLUDED_COUNTRIES = ('Singapore',)
 
+# A failed request used to look exactly like a week in which nobody opened a
+# profile: both return [], so the Friday report published without its
+# Attention section and the only trace was one logger.error line. A failure
+# now mails the Socrates report recipients (the superusers, as
+# claude_integration/billing.py does for credit), at most once per ALERT_TTL.
+ALERT_KEY = 'ga4:failure-alert-sent'
+ALERT_TTL = 24 * 3600
+
+
+def _alert_failure(reason: str) -> None:
+    """Mail the report recipients that the GA4 request failed. Never raises:
+    the report still renders without the rows."""
+    try:
+        import time
+
+        from django.core.cache import cache
+        if cache.get(ALERT_KEY) is not None:
+            return
+        from core.notifications import _deliver
+        from core.socrates_quality import report_recipients
+        recipients = report_recipients()
+        if not recipients:
+            logger.error('GA4 failure alert: nobody to mail (SOCRATES_REPORT_EMAILS unset, no superuser address)')
+            return
+        subject = 'Weekly report: the GA4 request failed'
+        text = (
+            "The GA4 Data API request for the weekly industry report's company "
+            f"attention rows failed:\n\n{reason}\n\n"
+            "A report built now has no Attention section. Check the service "
+            "account's access and GA4_PROPERTY_ID / GA4_CREDENTIALS_PATH, then "
+            "`manage.py test_ga4` on the server; `refresh_weekly_report_sections` "
+            "(run with the GA4 env file) fills the rows into a published report.\n\n"
+            f"This alert is sent at most once every {ALERT_TTL // 3600} hours."
+        )
+        html = '<pre style="font: 13px/1.4 monospace">' + text.replace('&', '&amp;').replace('<', '&lt;') + '</pre>'
+        delivered = 0
+        for email in recipients:
+            try:
+                _deliver(subject, text, html, email)
+                delivered += 1
+            except Exception:  # noqa: BLE001
+                logger.exception('GA4 failure alert: could not mail %s', email)
+        if delivered:
+            cache.set(ALERT_KEY, time.time(), ALERT_TTL)
+    except Exception:  # noqa: BLE001
+        logger.exception('GA4 failure alert could not be sent')
+
 
 def _enabled() -> bool:
     return bool(
@@ -61,7 +108,9 @@ def fetch_top_company_pageviews(
     dropped: their profiles 404.
 
     Returns [] when GA4 is not configured or any error occurs — the report
-    must always render even if engagement data is missing.
+    must always render even if engagement data is missing. An error (GA4
+    configured but the request or the library failed) also mails the report
+    recipients, so it is not mistaken for a week with no views.
     """
     if not _enabled():
         return []
@@ -81,6 +130,8 @@ def fetch_top_company_pageviews(
         from google.oauth2 import service_account
     except ImportError:
         logger.warning("google-analytics-data not installed — skipping GA4")
+        _alert_failure('google-analytics-data is not installed in this venv, '
+                       'although GA4_PROPERTY_ID and GA4_CREDENTIALS_PATH are set')
         return []
 
     try:
@@ -134,6 +185,7 @@ def fetch_top_company_pageviews(
 
     except Exception as e:
         logger.error("GA4 request failed: %s", e)
+        _alert_failure(f'{type(e).__name__}: {e}')
         return []
 
     # Parse /companies/{id}-{slug} rows and aggregate by company_id

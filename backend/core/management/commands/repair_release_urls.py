@@ -90,6 +90,7 @@ class Command(BaseCommand):
         from core.models import NewsRelease
         from core.news_bodies import fetch_and_store_body
         from mcp_servers.news_release_storage import _title_key
+        from mcp_servers.egress_proxy import proxy_url_for
         from mcp_servers.website_crawler import crawl_news_releases
 
         by_company = defaultdict(list)
@@ -106,7 +107,8 @@ class Command(BaseCommand):
                 items, successful_url = loop.run_until_complete(asyncio.wait_for(
                     crawl_news_releases(url=company.website, months=months,
                                         custom_news_url=company.news_url or None,
-                                        cached_news_url=company.last_working_news_url or None),
+                                        cached_news_url=company.last_working_news_url or None,
+                                        proxy_url=proxy_url_for(company, 'news crawl')),
                     timeout=300))
             except Exception as exc:  # noqa: BLE001
                 self.stdout.write(f"  crawl failed: {type(exc).__name__}: {str(exc)[:120]}")

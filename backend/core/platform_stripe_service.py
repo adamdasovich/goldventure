@@ -320,20 +320,6 @@ class PlatformStripeService:
         return session
 
     @staticmethod
-    def cancel_subscription(subscription_id, at_period_end=True):
-        """Cancel a platform subscription."""
-        get_stripe_api_key()
-        if at_period_end:
-            return stripe.Subscription.modify(subscription_id, cancel_at_period_end=True)
-        return stripe.Subscription.delete(subscription_id)
-
-    @staticmethod
-    def reactivate_subscription(subscription_id):
-        """Reactivate a subscription set to cancel at period end."""
-        get_stripe_api_key()
-        return stripe.Subscription.modify(subscription_id, cancel_at_period_end=False)
-
-    @staticmethod
     def construct_webhook_event(payload, sig_header):
         """Verify and construct a Stripe webhook event."""
         webhook_secret = getattr(settings, 'STRIPE_PLATFORM_WEBHOOK_SECRET', None)

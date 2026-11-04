@@ -7,6 +7,7 @@ import { exchangeLabel } from "@/lib/companySeo";
 import { type CoreShackCard as CoreShackCardData } from "@/lib/coreShack";
 import { trackCoreShack } from "@/lib/analytics";
 import CoreShackCard from "./CoreShackCard";
+import { goldCtaClasses } from "@/components/ui/Button";
 
 interface CoreShackTeaserProps {
   card: CoreShackCardData;
@@ -120,7 +121,9 @@ export default function CoreShackTeaser({ card }: CoreShackTeaserProps) {
         <button
           type="button"
           onClick={expand}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-gold-500/60 bg-gold-500/10 px-4 py-2 text-sm font-semibold text-gold-200 transition-colors hover:bg-gold-500/20"
+          className={goldCtaClasses(
+            "shrink-0 justify-center gap-1.5 rounded-lg px-4 py-2",
+          )}
         >
           Open the dossier
           <ArrowRight className="h-4 w-4" />

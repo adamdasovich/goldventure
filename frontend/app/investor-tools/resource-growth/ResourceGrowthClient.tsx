@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import CompanyActions from "@/components/ui/CompanyActions";
 import EmptyState from "@/components/ui/EmptyState";
 import { toolsAPI } from "@/lib/api";
+import { usePublishToolCompany } from "../toolCompany";
 
 /* ---------- types ---------- */
 
@@ -89,6 +90,7 @@ export default function ResourceGrowthClient() {
   const [available, setAvailable] = useState<AvailableCompany[]>([]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<AvailableCompany | null>(null);
+  usePublishToolCompany(selected);
   const [data, setData] = useState<ResourceData | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -97,7 +99,7 @@ export default function ResourceGrowthClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.resourceGrowth({})) as ResourceData;
+        const res = (await toolsAPI.resourceGrowth({}, { count: false })) as ResourceData;
         setAvailable(res.available_companies || []);
       } catch {
         setError("Failed to load the company list. Please refresh.");

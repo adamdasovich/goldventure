@@ -13,6 +13,9 @@ interface AskSocratesLinkProps {
   /** Where the link sits, for `socrates_open` (news_row, financing_row,
    *  insider_row, index_page, tool_page, briefing_card, ...). */
   via: string;
+  /** The page, for `socrates_open`, as the mascot and the map card send it
+   *  ("home" on the homepage); omitted elsewhere. */
+  surface?: string;
   /** "chip": a small bordered pill for rows and cards. "inline": a text
    *  link for prose and headers. */
   variant?: "chip" | "inline";
@@ -39,6 +42,7 @@ export default function AskSocratesLink({
   question,
   companyId,
   via,
+  surface,
   variant = "chip",
   className = "",
   children,
@@ -53,6 +57,7 @@ export default function AskSocratesLink({
       onClick={() =>
         trackSocrates("open", {
           via,
+          ...(surface ? { surface } : {}),
           ...(companyId ? { company_id: companyId } : {}),
         })
       }

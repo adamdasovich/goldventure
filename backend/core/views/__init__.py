@@ -12,7 +12,6 @@ from .metals import (  # noqa: F401
 )
 from .stocks import (  # noqa: F401
     stock_quote,
-    top_movers,
 )
 from .ai_chat import (  # noqa: F401
     check_prompt_injection,
@@ -125,7 +124,6 @@ from .store import (  # noqa: F401
     StoreOrderViewSet,
     StoreShippingRateViewSet,
     store_ticker,
-    user_store_badges,
     get_company_discussion,
     get_company_forum_preview,
     store_checkout,
@@ -231,8 +229,6 @@ from .platform_subscriptions import (  # noqa: F401
     platform_create_checkout,
     platform_confirm_checkout,
     platform_billing_portal,
-    platform_cancel_subscription,
-    platform_reactivate_subscription,
     platform_stripe_webhook,
 )
 from .company_subscriptions import (  # noqa: F401

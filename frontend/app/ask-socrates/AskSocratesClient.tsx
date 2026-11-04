@@ -76,7 +76,7 @@ export default function AskSocratesClient() {
   } = chat;
 
   useEffect(() => {
-    trackSocrates("open", { surface: "page" });
+    trackSocrates("page_load", { surface: "page" });
   }, []);
 
   // Arrival parameters, once, after the auth state has loaded from storage

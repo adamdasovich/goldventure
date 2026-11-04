@@ -22,7 +22,7 @@ import AskSocratesLink, {
   CHIP_SHAPE,
 } from "@/components/socrates/AskSocratesLink";
 import { ASK_SOCRATES_PATH } from "@/lib/socrates";
-import { trackSocrates } from "@/lib/analytics";
+import { trackHeroClick, trackSocrates } from "@/lib/analytics";
 
 interface HomeClientProps {
   initialArticles?: ComponentProps<typeof NewsArticles>["initialArticles"];
@@ -126,7 +126,8 @@ export default function HomeClient({
         <div className="max-w-7xl mx-auto md:py-1.5">
           <IndexTicker />
           {/* 44px tall and 14px: the 11px / 21px link failed the mobile
-              suite's WCAG 2.5.8 floor on 2026-10-17, and it was the only
+              suite's 44px touch-target goal (WCAG 2.5.5; 2.5.8 is the 24px
+              floor) on 2026-10-17, and it was the only
               place the homepage explained the strip above it. The 44px rows
               are the band's only vertical padding on a phone; from md the
               floor comes off (the mobile suite's widest viewport is 667px)
@@ -148,50 +149,54 @@ export default function HomeClient({
         </div>
       </div>
 
-      {/* ════════ Hero Section ════════ */}
-      {/* Four stacked decorative layers came off here — a grid overlay, a
+      {/* Hero, Core Shack and platform map: the gaps between them are this
+          wrapper's, not three sibling paddings that each moved the next gap
+          (16px, 24px from md; 4px more under the Core Shack card from md). */}
+      <div className="flex flex-col gap-4 md:gap-6">
+        {/* ════════ Hero Section ════════ */}
+        {/* Four stacked decorative layers came off here — a grid overlay, a
           pulsing radial wash and a particle field. Depth now comes from
           spacing and scale, which is what the 2026 reference work does. */}
-      {/* data-editor-launcher-avoid: the Message the Editor launcher stays
+        {/* data-editor-launcher-avoid: the Message the Editor launcher stays
           off the hero (and the Core Shack card, the platform map and the
           footer) at any size. */}
-      <section
-        data-editor-launcher-avoid
-        className="relative pt-6 md:pt-8 pb-2 md:pb-3 px-4 sm:px-6 lg:px-8 overflow-hidden"
-      >
-        <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
+        <section
+          data-editor-launcher-avoid
+          className="relative pt-6 md:pt-8 px-4 sm:px-6 lg:px-8 overflow-hidden"
+        >
+          <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
-        {/* One composition filling the zone between the ticker and the map
+          {/* One composition filling the zone between the ticker and the map
             frame: Socrates on the left, vertically centred against the whole
             text stack — badge, headline, question chips and the latest
             answer — which shares one left edge. Stacks centred on mobile. */}
-        <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-6 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
-          {/* Left click: /ask-socrates. Right click (or a long press on a
+          <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-6 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
+            {/* Left click: /ask-socrates. Right click (or a long press on a
               phone): the easter egg — he vibrates and farts. */}
-          <SocratesMascot priority surface="home" />
+            <SocratesMascot priority surface="home" />
 
-          <div className="flex flex-col items-center sm:items-start">
-            {BETA_FREE_ACCESS && (
-              <div className="mb-4">
-                <span className="inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300">
-                  <span
-                    className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
-                    aria-hidden="true"
-                  ></span>
-                  Open Beta · 100% Free
-                </span>
-                <p className="mt-2 text-sm text-slate-400">
-                  Every Prospector tool, unlocked while we build.
-                </p>
-              </div>
-            )}
-            <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
-              Junior mining research, in minutes
-            </h1>
-            {/* Show what to ask, not only that you can: three questions
+            <div className="flex flex-col items-center sm:items-start">
+              {BETA_FREE_ACCESS && (
+                <div className="mb-4">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-gold-500/40 bg-gold-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-gold-300">
+                    <span
+                      className="h-2 w-2 animate-pulse rounded-full bg-gold-400"
+                      aria-hidden="true"
+                    ></span>
+                    Open Beta · 100% Free
+                  </span>
+                  <p className="mt-2 text-sm text-slate-400">
+                    Every Prospector tool, unlocked while we build.
+                  </p>
+                </div>
+              )}
+              <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold mb-4 text-gold-400 leading-tight text-balance italic tracking-tight">
+                Junior mining research, in minutes
+              </h1>
+              {/* Show what to ask, not only that you can: three questions
                 that prefill Socrates, and one answer he has already given,
                 readable without an account. */}
-            {/* The empty entry to /ask-socrates since the button row came
+              {/* The empty entry to /ask-socrates since the button row came
                 off (2026-11-03), and on a tablet the hero's only plain link
                 to it, so 44px at every width. The top padding sits in the
                 h1's mb-4 (-mt-3.5) and the bottom padding is the gap to the
@@ -199,96 +204,99 @@ export default function HomeClient({
                 cancelled the same way, keeps the ring drawn inside the box
                 off the label's own letters as well as the h1 and the chips
                 (the `!` beats globals.css's unlayered *:focus-visible). */}
-            <Link
-              href={ASK_SOCRATES_PATH}
-              onClick={() =>
-                trackSocrates("open", {
-                  surface: "home",
-                  via: "home_hero_label",
-                })
-              }
-              className="-mx-2 -mt-3.5 inline-flex items-center gap-1 px-2 py-3.5 text-xs uppercase tracking-[0.14em] text-slate-400 transition-colors hover:text-gold-300 focus-visible:-outline-offset-4!"
-            >
-              Ask Socrates
-              <span aria-hidden="true">&rarr;</span>
-            </Link>
-            <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-              {HERO_QUESTIONS.map((q) => (
-                <AskSocratesLink
-                  key={q.label}
-                  question={q.question}
-                  via="home_hero"
-                >
-                  {q.label}
-                </AskSocratesLink>
-              ))}
-              {/* The chips' shape in slate, so it does not read as a fourth
-                  question. */}
               <Link
-                href="/news"
-                className={`${CHIP_SHAPE} border-slate-600 text-slate-300 hover:border-slate-400 hover:text-slate-100`}
-              >
-                Recent Company News
-                <span aria-hidden="true">&rarr;</span>
-              </Link>
-            </div>
-            {latestAnswer && (
-              <Link
-                href={`${ASK_SOCRATES_PATH}/q/${latestAnswer.slug}`}
+                href={ASK_SOCRATES_PATH}
                 onClick={() =>
-                  trackSocrates("answer_click", {
-                    slug: latestAnswer.slug,
-                    via: "home_hero",
+                  trackSocrates("open", {
+                    surface: "home",
+                    via: "home_hero_label",
                   })
                 }
-                className="mt-3 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-0"
+                className="-mx-2 -mt-3.5 inline-flex items-center gap-1 px-2 py-3.5 text-xs uppercase tracking-[0.14em] text-slate-400 transition-colors hover:text-gold-300 focus-visible:-outline-offset-4!"
               >
-                <span className="shrink-0">Read an answer:</span>
-                <span className="truncate text-slate-300">
-                  {latestAnswer.title}
-                </span>
+                Ask Socrates
                 <span aria-hidden="true">&rarr;</span>
               </Link>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* ════════ The Core Shack (paid featured company) ════════ */}
-      {coreShack && (
-        <section
-          aria-label="The Core Shack"
-          data-editor-launcher-avoid
-          className="px-4 sm:px-6 lg:px-8 pt-2 md:pt-3 pb-2 md:pb-4"
-        >
-          <div className="max-w-5xl mx-auto">
-            <CoreShackTeaser card={coreShack} />
+              <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                {HERO_QUESTIONS.map((q) => (
+                  <AskSocratesLink
+                    key={q.label}
+                    question={q.question}
+                    via="home_hero"
+                    surface="home"
+                  >
+                    {q.label}
+                  </AskSocratesLink>
+                ))}
+                {/* The chips' shape in slate, so it does not read as a fourth
+                  question. */}
+                <Link
+                  href="/news"
+                  onClick={() => trackHeroClick("news")}
+                  className={`${CHIP_SHAPE} border-slate-600 text-slate-300 hover:border-slate-400 hover:text-slate-100`}
+                >
+                  Recent Company News
+                  <span aria-hidden="true">&rarr;</span>
+                </Link>
+              </div>
+              {latestAnswer && (
+                <Link
+                  href={`${ASK_SOCRATES_PATH}/q/${latestAnswer.slug}`}
+                  onClick={() =>
+                    trackSocrates("answer_click", {
+                      slug: latestAnswer.slug,
+                      via: "home_hero",
+                    })
+                  }
+                  className="mt-3 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-0"
+                >
+                  <span className="shrink-0">Read an answer:</span>
+                  <span className="truncate text-slate-300">
+                    {latestAnswer.title}
+                  </span>
+                  <span aria-hidden="true">&rarr;</span>
+                </Link>
+              )}
+            </div>
           </div>
         </section>
-      )}
 
-      {/* ════════ The Platform Map ════════ */}
-      {/* Replaced the tabbed feature directory 2026-09-06. Same slot, same
+        {/* ════════ The Core Shack (paid featured company) ════════ */}
+        {coreShack && (
+          <section
+            aria-label="The Core Shack"
+            data-editor-launcher-avoid
+            className="px-4 sm:px-6 lg:px-8 md:mb-1"
+          >
+            <div className="max-w-5xl mx-auto">
+              <CoreShackTeaser card={coreShack} />
+            </div>
+          </section>
+        )}
+
+        {/* ════════ The Platform Map ════════ */}
+        {/* Replaced the tabbed feature directory 2026-09-06. Same slot, same
           job, one difference: the map leads with WHY the features exist — the
           library at the top, through Socrates's card since 2026-11-03 —
           instead of listing them flat. Every card links straight to its
           page. */}
-      <section
-        id="features"
-        className="pt-2 md:pt-3 pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
-      >
-        <div className="max-w-5xl mx-auto">
-          <PlatformMap stats={stats} />
-          <div className="mt-6 flex justify-center">
-            <Link
-              href="/platform"
-              className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
-            >
-              Explore the full platform map →
-            </Link>
+        <section
+          id="features"
+          className="pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
+        >
+          <div className="max-w-5xl mx-auto">
+            <PlatformMap stats={stats} />
+            <div className="mt-6 flex justify-center">
+              <Link
+                href="/platform"
+                className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
+              >
+                Explore the full platform map →
+              </Link>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
       {/* Section Divider */}
       <div className="section-divider"></div>

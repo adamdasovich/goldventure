@@ -322,12 +322,11 @@ goldventure-platform/
 ├── backend/                    # Django REST API + Celery
 │   ├── config/                 # Settings, celery config
 │   ├── core/                   # Main app
-│   │   ├── models/            # 89 models split into 8 domain files
-│   │   ├── views/             # ViewSets split into 23 domain files
-│   │   ├── serializers/       # DRF serializers split into 10 domain files
-│   │   ├── tasks.py           # Celery tasks (~1,400 lines)
-│   │   ├── serializers.py     # DRF serializers (~2,100 lines)
-│   │   └── urls.py            # 145+ endpoints
+│   │   ├── models/            # ~115 models split into 15 domain files
+│   │   ├── views/             # ViewSets split into 48 domain files
+│   │   ├── serializers/       # DRF serializers split into 11 domain files
+│   │   ├── tasks.py           # Celery tasks (~4,900 lines; domain tasks in tasks_*.py)
+│   │   └── urls.py            # 150+ routes
 │   ├── mcp_servers/           # Scrapers & processors
 │   │   ├── website_crawler.py # Company news scraping (109KB)
 │   │   ├── company_scraper.py # Company profile scraping (140KB)
@@ -424,7 +423,10 @@ path. Full doc: `docs/FINANCIAL_DOCUMENTS_PIPELINE.md`.
   whole, `section_title` filled). Chroma metadata for these chunks adds
   `doc_kind`, `fiscal_year`, `fiscal_quarter`, `period_end`, `section_type`,
   built in `core/chroma_payload.py` (shared with `reindex_chroma`).
-- Assistant tools `reports_financials_list` / `reports_financials_search`.
+- Socrates reads them through `documents_search` / `documents_list`
+  (`kind='financial'`, `section_type`); the `reports_financials_list` /
+  `reports_financials_search` tools were retired on 2026-10-14
+  (`ToolRegistry.RETIRED_TOOLS`).
 - Company website is the only source; SEDAR+ is not fetched.
 - Site quirks are data: `core/financial_quirks.py` sets `review_flags` /
   `needs_review` on rows; `manage.py financial_quirks` shows them with the

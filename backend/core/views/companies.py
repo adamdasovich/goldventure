@@ -232,6 +232,31 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             attach_insider_activity(page)
         return page
 
+    # The Socrates composer's @company picker (CompanyScope.tsx) used the list
+    # endpoint, whose queryset annotates news and project counts over a join
+    # of every release, prefetches projects and financings and adds the
+    # insider badge: 0.3-1.3 s per keystroke pause for eight names. Same
+    # companies, same order, five columns.
+    LOOKUP_LIMIT = 8
+
+    @action(detail=False, methods=['get'], url_path='lookup')
+    def lookup(self, request):
+        """Companies matching ?q= by name, former name or ticker (the list's
+        `search`), ordered by name: id, name, slug, ticker_symbol, exchange.
+        At most ?limit= rows (default 8, at most 20); no q lists the first."""
+        q = (request.query_params.get('q') or '').strip()[:100]
+        try:
+            limit = min(max(int(request.query_params.get('limit', self.LOOKUP_LIMIT)), 1), 20)
+        except (TypeError, ValueError):
+            limit = self.LOOKUP_LIMIT
+        qs = Company.objects.filter(is_active=True, is_deleted=False)
+        if not (request.user and request.user.is_superuser):
+            qs = qs.filter(approval_status='approved')
+        if q:
+            qs = qs.filter(Company.name_q(q) | Q(ticker_symbol__icontains=q))
+        rows = list(qs.order_by('name').values('id', 'name', 'slug', 'ticker_symbol', 'exchange')[:limit])
+        return Response({'results': rows})
+
     @action(detail=True, methods=['get'])
     def projects(self, request, pk=None):
         """Get all projects for a company"""

@@ -49,6 +49,15 @@ export function buttonClasses(
   return `${baseClasses} ${variantClasses[variant]} ${sizeClasses[size]} ${className}`;
 }
 
+/**
+ * The gold call-to-action pill on dark cards (the platform map's Socrates
+ * card, the Core Shack teaser and card): colour and type only, so each
+ * caller keeps its own rounding and padding. 44px tall at every width.
+ */
+export function goldCtaClasses(className = ""): string {
+  return `inline-flex min-h-11 items-center border border-gold-500/60 bg-gold-500/10 text-sm font-semibold text-gold-200 transition-colors hover:bg-gold-500/20 ${className}`;
+}
+
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   (
     { variant = "primary", size = "md", className = "", children, ...props },

@@ -1,4 +1,5 @@
 import { scaledAmount } from "@/lib/financing";
+import { fmtDate, num } from "@/lib/format";
 
 /**
  * One financing round's history: announced, then every FinancingAmendment
@@ -37,28 +38,11 @@ export function hasFinancingTimeline(f: TimelineFinancing): boolean {
   return (f.amendments?.length ?? 0) > 0;
 }
 
-function num(v?: string | number | null): number | null {
-  const n = typeof v === "string" ? parseFloat(v) : v;
-  return n === null || n === undefined || Number.isNaN(n) ? null : n;
-}
-
 /* The shared scale (lib/financing.ts), so a round reads the same here
    and on the dashboard. */
 function money(v: number | null, prefix: string): string | null {
   if (v === null || v <= 0) return null;
   return `${prefix}${scaledAmount(v)}`;
-}
-
-function fmtDate(iso?: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
 }
 
 /** "C$2.00M → C$3.00M", or whichever side is known. */

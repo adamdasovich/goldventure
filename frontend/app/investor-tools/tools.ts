@@ -7,6 +7,8 @@
  * behind the auth check. One list, so the two cannot drift.
  */
 
+import { AVAILABLE_TOOL_COUNT } from "./toolCount";
+
 export type ToolGroupId =
   "screen" | "value" | "capital" | "quality" | "diligence";
 
@@ -392,6 +394,14 @@ export const TOOLS: Tool[] = [
 
 /** Derived so the copy can't drift out of step with the grid. */
 export const AVAILABLE_COUNT = TOOLS.filter((t) => t.available).length;
+
+/* toolCount.ts carries the same number for bundles that should not load
+   this registry; a mismatch fails the build (it prerenders /investor-tools). */
+if (AVAILABLE_COUNT !== AVAILABLE_TOOL_COUNT) {
+  throw new Error(
+    `AVAILABLE_TOOL_COUNT in app/investor-tools/toolCount.ts is ${AVAILABLE_TOOL_COUNT}; the registry has ${AVAILABLE_COUNT} available tools`,
+  );
+}
 
 /** Prospector unlocks everything except the Miner-only tools. */
 export const PROSPECTOR_COUNT = AVAILABLE_COUNT - MINER_TOOL_SLUGS.length;

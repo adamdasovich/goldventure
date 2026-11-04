@@ -88,6 +88,9 @@ ALLOWED_URL_DOMAINS = [
 ALLOWED_HOST_PATTERNS = [
     re.compile(r'(^|\.)s3([.-][a-z0-9-]+)?\.amazonaws\.com$', re.IGNORECASE),
     re.compile(r'(^|\.)cloudfront\.net$', re.IGNORECASE),
+    # Cloudflare R2 public buckets (Avino's reports, job 4611): one bucket
+    # per pub-<hex id> host, served over HTTPS from Cloudflare.
+    re.compile(r'^pub-[0-9a-f]+\.r2\.dev$', re.IGNORECASE),
 ]
 
 # Security: Maximum file size to prevent disk exhaustion (500 MB)

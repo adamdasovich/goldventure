@@ -25,6 +25,7 @@ import {
   type ProjectCompany,
   type ProjectDetail,
 } from "./projectData";
+import { fmtDate, num } from "@/lib/format";
 
 /**
  * /companies/{id}-{slug}/projects/{projectId}: one mineral project, with
@@ -91,23 +92,6 @@ const RELEASE_TYPE_LABELS: Record<string, string> = {
   management: "Management",
   other: "News",
 };
-
-function num(v?: string | number | null): number | null {
-  const n = typeof v === "string" ? parseFloat(v) : v;
-  return n === null || n === undefined || Number.isNaN(n) ? null : n;
-}
-
-function fmtDate(iso?: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}
 
 function fmtTonnes(v?: string | number | null) {
   const n = num(v);

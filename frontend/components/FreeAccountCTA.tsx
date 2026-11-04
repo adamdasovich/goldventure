@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/Button";
 import { type SignupOffer, SIGNUP_OFFER_FALLBACK } from "@/lib/signupOffer";
-import { AVAILABLE_COUNT } from "@/app/investor-tools/tools";
+import { AVAILABLE_TOOL_COUNT } from "@/app/investor-tools/toolCount";
 
 /**
  * Free-account conversion prompt.
@@ -49,7 +49,7 @@ function copyFor(offer: SignupOffer) {
       benefits: [
         `Ask Socrates about any company, ${offer.signup_chat_limit > 0 ? `${offer.signup_chat_limit} questions a day` : "unlimited"}`,
         "Every open financing round, and the ability to participate",
-        `All ${AVAILABLE_COUNT} investor tools, and the database as CSV`,
+        `All ${AVAILABLE_TOOL_COUNT} investor tools, and the database as CSV`,
         "A live discussion board on every company",
       ],
       cta: "Create free account",
@@ -70,7 +70,7 @@ function copyFor(offer: SignupOffer) {
         // and the flow to act on one. Verified in open_financings.py and
         // requires_tier on register_investment_interest.
         "Every open financing round, and the ability to participate",
-        `All ${AVAILABLE_COUNT} investor tools, and the database as CSV`,
+        `All ${AVAILABLE_TOOL_COUNT} investor tools, and the database as CSV`,
         // Capability, not activity: 389 of 396 discussions had no messages as
         // of 2026-08-26, so "see what investors are saying" would be a promise
         // most company pages cannot keep.

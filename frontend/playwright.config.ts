@@ -28,14 +28,20 @@ const IOS_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
   "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 
-const mobile = (viewport: ViewportSize) => ({
+// iPadOS Safari reports a desktop Mac UA by default. Nothing on the site reads
+// the UA (layout is width-driven), so this only labels the requests.
+const IPAD_UA =
+  "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
+  "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+
+const mobile = (viewport: ViewportSize, userAgent = IOS_UA) => ({
   browserName: "chromium" as const,
   channel: CHANNEL || undefined,
   viewport,
   deviceScaleFactor: 2,
   isMobile: true,
   hasTouch: true,
-  userAgent: IOS_UA,
+  userAgent,
 });
 
 export default defineConfig({
@@ -60,11 +66,14 @@ export default defineConfig({
 
   // The widths that matter: the narrowest phone still in use, the iPhone SE/8
   // baseline, a current handset, and landscape — landscape is not decorative,
-  // it is where a tall modal fails first.
+  // it is where a tall modal fails first. 820px is a portrait tablet (iPad
+  // Air): touch, but past every phone breakpoint up to `lg`, so it is the
+  // only project that measures targets laid out at the `md` width.
   projects: [
     { name: "320px", use: mobile({ width: 320, height: 568 }) },
     { name: "375px", use: mobile({ width: 375, height: 667 }) },
     { name: "390px", use: mobile({ width: 390, height: 844 }) },
     { name: "landscape", use: mobile({ width: 667, height: 375 }) },
+    { name: "820px", use: mobile({ width: 820, height: 1180 }, IPAD_UA) },
   ],
 });

@@ -273,7 +273,7 @@ function DocChip({ doc }: { doc: FinancialFiling }) {
       href={doc.source_url}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/40 px-3 text-sm text-slate-200 hover:border-gold-500/50 hover:text-gold-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
+      className="inline-flex min-h-11 md:min-h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/40 px-3 text-sm text-slate-200 hover:border-gold-500/50 hover:text-gold-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
     >
       <svg
         aria-hidden="true"

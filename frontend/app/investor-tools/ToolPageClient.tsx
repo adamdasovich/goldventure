@@ -7,6 +7,7 @@ import AskSocratesLink from "@/components/socrates/AskSocratesLink";
 import { companyAPI } from "@/lib/api";
 import { trackTool } from "@/lib/analytics";
 import { toolSocratesQuestion, type ToolSocratesPrompt } from "./tools";
+import { getToolCompany, subscribeToolCompany } from "./toolCompany";
 
 /*
  * The client edges of a tool page. ToolPageLayout (and the drill scanner's
@@ -70,8 +71,9 @@ function useRequestedCompanyId(): number | null {
 /**
  * "Ask Socrates" under a tool's intro, with a question about what the tool
  * measures. A page opened from another tool's chips (?company_id=) asks
- * about that company and scopes the dialogue to it; otherwise the question
- * is sector-wide. The link prefills /ask-socrates and never sends.
+ * about that company and scopes the dialogue to it, and a company picked in
+ * a single-company tool replaces it; otherwise the question is sector-wide.
+ * The link prefills /ask-socrates and never sends.
  */
 export function ToolAskSocrates({
   tool,
@@ -80,7 +82,14 @@ export function ToolAskSocrates({
   tool: string;
   prompt: ToolSocratesPrompt;
 }) {
-  const companyId = useRequestedCompanyId();
+  const requestedId = useRequestedCompanyId();
+  // A pick made inside the tool wins over ?company_id= (toolCompany.ts).
+  const picked = useSyncExternalStore(
+    subscribeToolCompany,
+    getToolCompany,
+    () => undefined,
+  );
+  const companyId = picked === undefined ? requestedId : null;
   const [resolved, setResolved] = useState<{
     id: number;
     name: string;
@@ -104,7 +113,12 @@ export function ToolAskSocrates({
     };
   }, [companyId]);
 
-  const scoped = resolved && resolved.id === companyId ? resolved : null;
+  const scoped =
+    picked !== undefined
+      ? picked
+      : resolved && resolved.id === companyId
+        ? resolved
+        : null;
   // Hidden (not removed) while the name loads, so the sector question does
   // not flash before the company one and the header keeps its height. An
   // unknown id falls back to the sector question, unscoped.

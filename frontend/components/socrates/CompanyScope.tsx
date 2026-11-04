@@ -36,7 +36,7 @@ export default function CompanyScope({
     const t = setTimeout(() => {
       setLoading(true);
       companyAPI
-        .getAll({ search: q || undefined, page_size: 8 })
+        .lookup(q, 8)
         .then((r) => {
           if (mine !== seq.current) return;
           setRows(

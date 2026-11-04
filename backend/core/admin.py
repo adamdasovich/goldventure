@@ -11,8 +11,8 @@ from .models import (
     User, Company, Project, ResourceEstimate, EconomicStudy,
     Financing, FinancingStructure, FinancingAmendment,
     MarketData, CommodityPrice,
-    NewsRelease, Document, CompanyMetrics,
-    Watchlist, Alert, DocumentProcessingJob,
+    NewsRelease, Document,
+    Watchlist, DocumentProcessingJob,
     SpeakerEvent, EventSpeaker, EventRegistration, EventQuestion, EventReaction,
     # Financial Hub models
     EducationalModule, ModuleCompletion, AccreditedInvestorQualification,
@@ -170,28 +170,12 @@ class DocumentAdmin(admin.ModelAdmin):
     search_fields = ['title', 'company__name']
 
 
-@admin.register(CompanyMetrics)
-class CompanyMetricsAdmin(admin.ModelAdmin):
-    list_display = ['company', 'period_end_date', 'cash_usd', 'burn_rate_monthly_usd', 'runway_months']
-    list_select_related = ['company']
-    list_filter = ['period_end_date']
-    search_fields = ['company__name']
-
-
 @admin.register(Watchlist)
 class WatchlistAdmin(admin.ModelAdmin):
     list_display = ['name', 'user', 'is_default']
     list_select_related = ['user']
     list_filter = ['is_default']
     search_fields = ['name', 'user__username']
-
-
-@admin.register(Alert)
-class AlertAdmin(admin.ModelAdmin):
-    list_display = ['user', 'company', 'alert_type', 'is_active', 'last_triggered']
-    list_select_related = ['user', 'company']
-    list_filter = ['alert_type', 'is_active']
-    search_fields = ['user__username', 'company__name']
 
 
 @admin.register(DocumentProcessingJob)

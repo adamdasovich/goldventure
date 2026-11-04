@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import CompanyActions from "@/components/ui/CompanyActions";
 import ExportButton from "@/components/ui/ExportButton";
 import { toolsAPI } from "@/lib/api";
+import { usePublishToolCompany } from "../toolCompany";
 
 /* ---------- types ---------- */
 
@@ -121,6 +122,7 @@ export default function CatalystImpactClient() {
   const [available, setAvailable] = useState<AvailableCompany[]>([]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<AvailableCompany | null>(null);
+  usePublishToolCompany(selected);
   const [days, setDays] = useState<number>(365);
   const [data, setData] = useState<CatalystData | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -130,7 +132,7 @@ export default function CatalystImpactClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.catalystImpact({})) as CatalystData;
+        const res = (await toolsAPI.catalystImpact({}, { count: false })) as CatalystData;
         setAvailable(res.available_companies || []);
       } catch {
         setError("Failed to load the company list. Please refresh.");

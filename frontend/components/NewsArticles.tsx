@@ -105,7 +105,7 @@ export default function NewsArticles({
     if (!initialArticles || initialArticles.length === 0) {
       requestArticles();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only initial load; fetchArticles is recreated every render and the server-provided articles are not refetched
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only initial load; requestArticles is recreated every render and the server-provided articles are not refetched
   }, []);
 
   const handleLoadMore = () => {

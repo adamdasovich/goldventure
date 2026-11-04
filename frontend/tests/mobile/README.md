@@ -32,17 +32,43 @@ PW_CHANNEL= npm run test:mobile
 ```
 
 Widths covered: **320** (narrowest phone still in use), **375** (iPhone SE/8
-baseline), **390** (current handset), and **667x375 landscape** — landscape is
-not decorative here, it is where a tall modal fails first.
+baseline), **390** (current handset), **667x375 landscape** — landscape is
+not decorative here, it is where a tall modal fails first — and **820x1180**
+(portrait tablet, touch on). 820 is the only project past the `md`
+breakpoint and still under `lg`, where `SiteHeader` keeps the mobile trigger
+and `ui/Button` keeps its 44px floor; without it no tablet-width layout was
+ever measured. Two checks in `touch-targets.spec.ts` are phone rules by design
+and skip there: the 44px goal (components that bypass `ui/Button` step down
+with `md:min-h-0` / `md:h-9`) and the 16px form-control floor (`globals.css`
+applies it under `max-width: 767px` only). The 24px floor and the overlap
+check run at every width.
 
 ## What each file guards
 
-| File                    | Guards                                                                                                                                                                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `overflow.spec.ts`      | No element escapes the viewport on 25 public routes. Also re-checks five routes with the `overflow-x: clip` guard lifted.                                                                                   |
-| `navigation.spec.ts`    | The mobile trigger exists, is 44px, opens the full destination list, locks the page behind it, and closes cleanly. Covers `SiteHeader` on the app pages and on the server-rendered guide and report routes. |
-| `modals.spec.ts`        | Login and register fit the viewport, cap to it, scroll internally, and can be reached top and bottom. Read-only — never submits.                                                                            |
-| `touch-targets.spec.ts` | 44px floor for controls that bypass `ui/Button`, and a 16px floor on form controls so iOS Safari does not auto-zoom.                                                                                        |
+| File                      | Guards                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `overflow.spec.ts`        | No element escapes the viewport on 25 public routes. Also re-checks five routes with the `overflow-x: clip` guard lifted.                                                                                                                                                                                                                             |
+| `navigation.spec.ts`      | The mobile trigger exists, is 44px, opens the full destination list, locks the page behind it, and closes cleanly. Covers `SiteHeader` on the app pages and on the server-rendered guide and report routes.                                                                                                                                           |
+| `modals.spec.ts`          | Login and register fit the viewport, cap to it, scroll internally, and can be reached top and bottom. Read-only — never submits.                                                                                                                                                                                                                      |
+| `touch-targets.spec.ts`   | 44px floor for controls that bypass `ui/Button`, a 16px floor on form controls so iOS Safari does not auto-zoom, and no two targets overlapping (see below).                                                                                                                                                                                          |
+| `editor-launcher.spec.ts` | The Message the Editor launcher (`AskEditorWidget`): scrolled through `/` and `/platform` in 40px steps it is never shown over a `data-editor-launcher-avoid` block and never hidden with none under it, covers no control at first paint, at the top or at the end, and survives a rotation; keyboard focus moves into the panel and back out again. |
+
+**Overlap.** `touch-targets.spec.ts` also fails when two of the targets it
+measures (`button`, `a[href]`, not inline) overlap by more than 1px in both
+directions. On 2026-11-03 the homepage hero's "Ask Socrates →" label ran 6px
+under the first question chip with both at full height, so the size checks
+passed. A target nested inside another is not a pair; boxes are clipped to
+any ancestor that clips its overflow (a collapsed panel, a scroller);
+anything hidden, transparent or `pointer-events: none` is skipped; and a
+`position: fixed` layer is compared only with targets in the same layer,
+because what a floating control passes over depends on the scroll position.
+The launcher spec covers the one floating control that matters.
+
+**The launcher spec and projects.** The scroll sweep runs at each project's
+viewport. The other sizes from the 2026-11-04 checks (360x740, 375x812,
+430x932, 844x390, 1024x768, 1280x800, 1280x900), the rotation and the focus
+checks set their own viewport, so they run in the `375px` project only and
+show as skipped in the others; `--project=320px` alone does not run them.
 
 ## Two traps worth knowing
 
@@ -57,6 +83,22 @@ skips anything inside a container that scrolls or clips on purpose.
 **`networkidle` never fires on `/properties`.** It holds a WebSocket open.
 `visit()` waits on DOM readiness plus a short settle instead. Do not "fix" it
 back to `networkidle`.
+
+## Timeouts that are bandwidth, not the deploy
+
+Scattered 30s timeouts on different pages from one run to the next are the
+local link, not the site. On 2026-11-02 a run over a 665 KB/s connection
+failed 8 to 28 tests depending on the attempt; the same suite with
+`--workers 1` passed 236/236. Re-run with `--workers 1` before reading
+anything into them.
+
+How to tell them from a real failure:
+
+- **Bandwidth:** a timeout on page load or navigation (`page.goto`,
+  `waitForLoadState`, "Test timeout of 30000ms exceeded" inside `visit()`),
+  on a different page each run, and gone at `--workers 1`.
+- **Defect:** an `expect` that fails with a measured value (a width, a box, a
+  list of elements), on the same element every run, at any worker count.
 
 ## Adding an exception
 

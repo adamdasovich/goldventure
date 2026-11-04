@@ -104,6 +104,23 @@ if [ "${1:-}" = "--install" ]; then
   npm install
 fi
 
+# Start the build on fresh gunicorn workers. A build makes ~5k API calls,
+# enough to push a worker past --max-requests mid-prerender; its recycle resets
+# the connections in flight and fails a random company page with ECONNRESET
+# ("API unreachable after retry"; three deploys on 2026-11-02 despite the fetch
+# retry). The HUP reload replaces every worker with one whose quota is all
+# ahead of it; 20 s lets them load the reranker before the first prerender.
+# Not fatal: a build on old workers usually passes, and failing here would
+# block every deploy on a gunicorn problem the build does not have.
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet gunicorn; then
+  log "Reloading gunicorn so the build starts on fresh workers"
+  if systemctl reload gunicorn; then
+    sleep 20
+  else
+    printf '\033[33mgunicorn reload failed; building on the current workers\033[0m\n' >&2
+  fi
+fi
+
 log "Building into $BUILD_DIR (live site still served from $LIVE_DIR)"
 rm -rf "$BUILD_DIR"
 

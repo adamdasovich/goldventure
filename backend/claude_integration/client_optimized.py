@@ -153,10 +153,19 @@ class OptimizedClaudeClient:
     # Cache TTL in seconds
     CACHE_TTL = 300  # 5 minutes
 
-    def __init__(self, company_id: int = None, user=None):
-        """Initialize optimized Claude client."""
+    def __init__(self, company_id: int = None, user=None, timeout: float = None,
+                 max_retries: int = None):
+        """Initialize optimized Claude client. `timeout` (seconds per request)
+        and `max_retries` override the SDK's defaults (10 minutes, 2 retries)
+        for a caller that would rather fail fast, such as the Saturday
+        re-ask; a reader's question keeps the defaults."""
+        overrides = {}
+        if timeout is not None:
+            overrides['timeout'] = timeout
+        if max_retries is not None:
+            overrides['max_retries'] = max_retries
         self.client = anthropic.Anthropic(
-            api_key=settings.ANTHROPIC_API_KEY
+            api_key=settings.ANTHROPIC_API_KEY, **overrides
         )
         self.company_id = company_id
         self.user = user

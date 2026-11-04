@@ -342,55 +342,6 @@ def platform_billing_portal(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def platform_cancel_subscription(request):
-    """
-    POST /api/platform/cancel/
-    Cancel the current user's subscription at period end.
-    """
-    try:
-        sub = PlatformSubscription.objects.get(user=request.user)
-        if not sub.stripe_subscription_id:
-            return Response({'error': 'No active subscription to cancel.'}, status=status.HTTP_400_BAD_REQUEST)
-    except PlatformSubscription.DoesNotExist:
-        return Response({'error': 'No subscription found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    try:
-        PlatformStripeService.cancel_subscription(sub.stripe_subscription_id, at_period_end=True)
-        sub.cancel_at_period_end = True
-        sub.save(update_fields=['cancel_at_period_end'])
-        return Response({'message': 'Subscription will cancel at end of billing period.'})
-    except Exception as e:
-        logger.error(f"Cancel error: {str(e)}")
-        return Response({'error': 'Failed to cancel subscription.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def platform_reactivate_subscription(request):
-    """
-    POST /api/platform/reactivate/
-    Reactivate a subscription that was set to cancel at period end.
-    """
-    try:
-        sub = PlatformSubscription.objects.get(user=request.user)
-        if not sub.cancel_at_period_end:
-            return Response({'error': 'Subscription is not set to cancel.'}, status=status.HTTP_400_BAD_REQUEST)
-    except PlatformSubscription.DoesNotExist:
-        return Response({'error': 'No subscription found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    try:
-        PlatformStripeService.reactivate_subscription(sub.stripe_subscription_id)
-        sub.cancel_at_period_end = False
-        sub.canceled_at = None
-        sub.save(update_fields=['cancel_at_period_end', 'canceled_at'])
-        return Response({'message': 'Subscription reactivated.'})
-    except Exception as e:
-        logger.error(f"Reactivate error: {str(e)}")
-        return Response({'error': 'Failed to reactivate.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
-@api_view(['POST'])
 @permission_classes([AllowAny])
 def platform_stripe_webhook(request):
     """

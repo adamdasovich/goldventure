@@ -898,6 +898,7 @@ def _save_news(company, news_items: list) -> None:
     if not news_items and company and company.website:
         try:
             import asyncio
+            from mcp_servers.egress_proxy import proxy_url_for
             from mcp_servers.website_crawler import crawl_news_releases
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
@@ -905,7 +906,8 @@ def _save_news(company, news_items: list) -> None:
                 # Returns (releases, the URL that worked). Iterating the tuple
                 # took the list itself as one item, n.get() raised, and the
                 # fallback never yielded anything.
-                crawler_news, _working_url = loop.run_until_complete(crawl_news_releases(company.website, months=12))
+                crawler_news, _working_url = loop.run_until_complete(crawl_news_releases(
+                    company.website, months=12, proxy_url=proxy_url_for(company, 'news crawl')))
                 news_items = [{'title': n.get('title', ''), 'source_url': n.get('url', ''),
                                'publication_date': n.get('date')} for n in crawler_news]
                 logger.info(f"website_crawler found {len(news_items)} news items")

@@ -572,7 +572,6 @@ class SavedPropertySearch(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='saved_property_searches')
     name = models.CharField(max_length=200)
     search_criteria = models.JSONField(help_text="Search filter parameters")
-    email_alerts = models.BooleanField(default=True)
     alert_frequency = models.CharField(max_length=10, choices=ALERT_FREQUENCIES, default='daily')
 
     # Timestamps

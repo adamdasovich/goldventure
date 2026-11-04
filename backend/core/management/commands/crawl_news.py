@@ -12,6 +12,7 @@ import asyncio
 from django.core.management.base import BaseCommand
 from asgiref.sync import sync_to_async
 from core.models import Company
+from mcp_servers.egress_proxy import proxy_url_for
 from mcp_servers.website_crawler import crawl_news_releases
 from mcp_servers.news_release_storage import store_news_releases
 
@@ -89,10 +90,11 @@ class Command(BaseCommand):
             try:
                 # Crawl for news releases
                 self.stdout.write('Crawling website...')
-                news_releases = await crawl_news_releases(
+                news_releases, _working_url = await crawl_news_releases(
                     url=company.website,
                     months=months,
-                    max_depth=max_depth
+                    max_depth=max_depth,
+                    proxy_url=proxy_url_for(company, 'news crawl'),
                 )
 
                 self.stdout.write(f'Found {len(news_releases)} news releases\n')

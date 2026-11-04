@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import CompanyActions from "@/components/ui/CompanyActions";
 import { Button } from "@/components/ui/Button";
 import { toolsAPI } from "@/lib/api";
+import { usePublishToolCompany } from "../toolCompany";
 
 /* ---------- types ---------- */
 
@@ -83,6 +84,7 @@ export default function DueDiligenceClient() {
   const [available, setAvailable] = useState<AvailableCompany[]>([]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<AvailableCompany | null>(null);
+  usePublishToolCompany(selected);
   const [question, setQuestion] = useState("");
   const [data, setData] = useState<DDData | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -93,7 +95,7 @@ export default function DueDiligenceClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.dueDiligence({})) as DDData;
+        const res = (await toolsAPI.dueDiligence({}, { count: false })) as DDData;
         setAvailable(res.available_companies || []);
       } catch {
         setError("Failed to load the company list. Please refresh.");

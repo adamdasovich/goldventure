@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type TestInfo } from "@playwright/test";
 import { visit } from "./helpers";
 
 /**
@@ -20,8 +20,8 @@ import { visit } from "./helpers";
  * row height, not the word length. WCAG's own spacing exception makes the
  * same trade.
  *
- * components/ui/Button carries a `min-h-11 min-w-11 sm:min-h-0 sm:min-w-0`
- * floor covering its ~291 call sites. This spec exists for everything that
+ * components/ui/Button carries a `min-h-11 min-w-11 lg:min-h-0 lg:min-w-0`
+ * floor (sm and md sizes) covering its ~291 call sites. This spec exists for everything that
  * bypasses the primitive — that is where the shortfall actually lived.
  */
 
@@ -37,6 +37,19 @@ const ROUTES = [
 
 const HARD_MIN = 24;
 const GOAL = 44;
+
+/**
+ * The 44px goal and the 16px form-control floor are phone rules by design:
+ * globals.css lifts form text to 16px under `max-width: 767px` only, and the
+ * components that bypass ui/Button step their floor down at `md` (768px):
+ * `md:min-h-0`, `md:h-9`, `md:min-h-9`. So those two checks run below 768px
+ * and are skipped on the 820px tablet project. The 24px floor and the
+ * overlap check are not phone rules and run everywhere.
+ */
+const PHONE_MAX_WIDTH = 767;
+const isPhone = (info: TestInfo) =>
+  (info.project.use.viewport?.width ?? 0) <= PHONE_MAX_WIDTH;
+const PHONE_ONLY = `phone rule; the site steps it down from md (${PHONE_MAX_WIDTH + 1}px)`;
 
 /**
  * Deliberate exceptions, each with a reason. Keep this list short and argued —
@@ -123,7 +136,8 @@ test.describe(`hard floor — ${HARD_MIN}x${HARD_MIN} (WCAG 2.5.8 AA)`, () => {
 
 test.describe(`goal — ${GOAL}x${GOAL} for controls, ${GOAL} tall for text links`, () => {
   for (const route of ROUTES) {
-    test(`${route}`, async ({ page }) => {
+    test(`${route}`, async ({ page }, testInfo) => {
+      test.skip(!isPhone(testInfo), PHONE_ONLY);
       await visit(page, route);
       const bad = (await collect(page)).filter((c) => {
         if (allowed(c)) return false;
@@ -137,6 +151,140 @@ test.describe(`goal — ${GOAL}x${GOAL} for controls, ${GOAL} tall for text link
   }
 });
 
+/**
+ * No two targets overlap.
+ *
+ * The size checks measure each target alone, so two full-size targets drawn
+ * over each other pass both: on 2026-11-03 the homepage hero's "Ask Socrates
+ * →" label box ran 6px under the first question chip, and a tap on the seam
+ * went to whichever paints on top.
+ *
+ * Same set as collect(): `button, a[href]` with a box, not inline. On top of
+ * that, only what a finger can reach: not hidden, transparent or
+ * pointer-events: none, and each box clipped to the ancestors that clip their
+ * overflow (a collapsed panel, a horizontal scroller), so content clipped out
+ * of view is not counted where it is not drawn. A target nested inside
+ * another is not a pair. A `position: fixed` layer is compared only with
+ * targets in the same layer: what a floating control passes over depends on
+ * the scroll position (editor-launcher.spec.ts covers the launcher).
+ */
+const OVERLAP_TOLERANCE = 1;
+
+interface Overlap {
+  a: string;
+  b: string;
+  /** Overlap in px, horizontal x vertical. */
+  ox: number;
+  oy: number;
+  at: string;
+}
+
+async function findOverlaps(
+  page: import("@playwright/test").Page,
+): Promise<Overlap[]> {
+  return page.evaluate((tolerance) => {
+    const visibleOpts = {
+      checkOpacity: true,
+      checkVisibilityCSS: true,
+      opacityProperty: true,
+      visibilityProperty: true,
+    };
+    const describe = (el: Element) =>
+      `<${el.tagName.toLowerCase()}> "${
+        (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40) ||
+        el.getAttribute("aria-label") ||
+        ""
+      }"`;
+
+    interface Item {
+      el: Element;
+      layer: Element | null;
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+    }
+    const items: Item[] = [];
+    for (const el of Array.from(document.querySelectorAll("button, a[href]"))) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "inline") continue;
+      if (cs.pointerEvents === "none") continue;
+      if (el.closest("[inert]")) continue;
+      if (!el.checkVisibility(visibleOpts)) continue;
+
+      let { left, top, right, bottom } = r;
+      let layer: Element | null = cs.position === "fixed" ? el : null;
+      // A fixed box is not clipped by the ancestors above it.
+      if (!layer) {
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          const ps = getComputedStyle(p);
+          if (ps.overflowX !== "visible" || ps.overflowY !== "visible") {
+            const pr = p.getBoundingClientRect();
+            if (ps.overflowX !== "visible") {
+              left = Math.max(left, pr.left);
+              right = Math.min(right, pr.right);
+            }
+            if (ps.overflowY !== "visible") {
+              top = Math.max(top, pr.top);
+              bottom = Math.min(bottom, pr.bottom);
+            }
+          }
+          if (ps.position === "fixed") {
+            layer = p;
+            break;
+          }
+        }
+      }
+      if (right - left <= tolerance || bottom - top <= tolerance) continue;
+      items.push({ el, layer, left, top, right, bottom });
+    }
+
+    const found: Overlap[] = [];
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const a = items[i];
+        const b = items[j];
+        if (a.layer !== b.layer) continue;
+        if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (ox <= tolerance || oy <= tolerance) continue;
+        found.push({
+          a: describe(a.el),
+          b: describe(b.el),
+          ox: Math.round(ox * 10) / 10,
+          oy: Math.round(oy * 10) / 10,
+          at: `x=${Math.round(Math.max(a.left, b.left))} y=${Math.round(
+            Math.max(a.top, b.top) + window.scrollY,
+          )}`,
+        });
+      }
+    }
+    return found;
+  }, OVERLAP_TOLERANCE);
+}
+
+test.describe(`no overlap between targets (> ${OVERLAP_TOLERANCE}px)`, () => {
+  for (const route of ROUTES) {
+    test(`${route}`, async ({ page }) => {
+      await visit(page, route);
+      const overlaps = await findOverlaps(page);
+      expect(
+        overlaps,
+        `${route}: ${overlaps.length} overlapping pair(s)\n` +
+          overlaps
+            .map(
+              (o) =>
+                `  ${o.ox}x${o.oy}px at ${o.at}\n      ${o.a}\n      ${o.b}`,
+            )
+            .join("\n"),
+      ).toEqual([]);
+    });
+  }
+});
+
 test.describe("form controls", () => {
   // Safari on iOS auto-zooms a focused control whose font-size is under 16px,
   // and the zoom persists after blur — leaving the visitor on a magnified,
@@ -144,7 +292,8 @@ test.describe("form controls", () => {
   for (const route of ["/companies", "/properties", "/store"]) {
     test(`${route} inputs are at least 16px so iOS does not zoom`, async ({
       page,
-    }) => {
+    }, testInfo) => {
+      test.skip(!isPhone(testInfo), PHONE_ONLY);
       await visit(page, route);
 
       const tooSmall = await page.evaluate(() => {

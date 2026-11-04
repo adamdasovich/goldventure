@@ -103,7 +103,50 @@ class FetchTopCompanyPageviewsTests(SimpleTestCase):
             {'company_id': 7, 'company_name': 'Beta', 'ticker': 'BET', 'pageviews': 1},
         ])
 
-    def test_api_error_returns_empty_and_logs(self):
-        with self.assertLogs('core.reports.ga4', level='ERROR'):
+    def test_api_error_returns_empty_logs_and_alerts(self):
+        with self.assertLogs('core.reports.ga4', level='ERROR'), \
+                patch.object(ga4, '_alert_failure') as alert:
             out, _, _ = self._fetch(run_report=RuntimeError('INVALID_ARGUMENT'))
         self.assertEqual(out, [])
+        alert.assert_called_once()
+        self.assertIn('INVALID_ARGUMENT', alert.call_args.args[0])
+
+    def test_no_rows_is_not_an_alert(self):
+        with patch.object(ga4, '_alert_failure') as alert:
+            out, _, _ = self._fetch(rows=[])
+        self.assertEqual(out, [])
+        alert.assert_not_called()
+
+
+class AlertFailureTests(SimpleTestCase):
+    """The mail itself: recipients and delivery mocked, cache mocked."""
+
+    def test_mails_each_recipient_once_and_sets_the_key(self):
+        cache = MagicMock()
+        cache.get.return_value = None
+        with patch('django.core.cache.cache', cache), \
+                patch('core.socrates_quality.report_recipients', return_value=['a@x.ca', 'b@x.ca']), \
+                patch('core.notifications._deliver') as deliver:
+            ga4._alert_failure('RuntimeError: PERMISSION_DENIED')
+        self.assertEqual([c.args[3] for c in deliver.call_args_list], ['a@x.ca', 'b@x.ca'])
+        self.assertIn('PERMISSION_DENIED', deliver.call_args.args[1])
+        cache.set.assert_called_once()
+        self.assertEqual(cache.set.call_args.args[0], ga4.ALERT_KEY)
+
+    def test_already_sent_mails_nothing(self):
+        cache = MagicMock()
+        cache.get.return_value = 1.0
+        with patch('django.core.cache.cache', cache), \
+                patch('core.notifications._deliver') as deliver:
+            ga4._alert_failure('x')
+        deliver.assert_not_called()
+
+    def test_failed_delivery_leaves_the_key_unset(self):
+        cache = MagicMock()
+        cache.get.return_value = None
+        with patch('django.core.cache.cache', cache), \
+                patch('core.socrates_quality.report_recipients', return_value=['a@x.ca']), \
+                patch('core.notifications._deliver', side_effect=RuntimeError('smtp')), \
+                self.assertLogs('core.reports.ga4', level='ERROR'):
+            ga4._alert_failure('x')
+        cache.set.assert_not_called()

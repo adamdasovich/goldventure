@@ -422,7 +422,7 @@ export default function MetalCorrelationClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.metalCorrelation({})) as ToolData;
+        const res = (await toolsAPI.metalCorrelation({}, { count: false })) as ToolData;
         setAvailable(res.available_companies || []);
         setMetals(res.available_metals || []);
         // Prefer gold if present, else first available metal.

@@ -212,8 +212,17 @@ class AnsweredButNotSaved(Exception):
     Saturday re-ask) must not ask again: that would charge it twice."""
 
 
+class StoppedAfterAnswer(SoftTimeLimitExceeded):
+    """The Celery soft limit fired after the model had answered (the call
+    is billed), while the answer was being recorded or saved. Still a
+    SoftTimeLimitExceeded, so the recurring run stops on it; but a caller
+    that would retry a stopped question must not, as for
+    AnsweredButNotSaved."""
+
+
 def answer_question(user, message: str, *, usage, options: dict, company=None,
-                    conversation_history=None, log_tag: str = 'claude_chat') -> dict:
+                    conversation_history=None, log_tag: str = 'claude_chat',
+                    client_options: dict = None) -> dict:
     """
     One blocking Socrates answer, end to end: the tool loop, the tokens
     recorded against the message the caller already reserved
@@ -230,11 +239,14 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
     the caller, which classifies it (_provider_error, billing.notice). Once
     the model has answered, the message counts, and any later failure is
     raised as AnsweredButNotSaved.
+
+    `client_options` (timeout, max_retries) go to OptimizedClaudeClient; the
+    views pass none and keep the SDK's defaults.
     """
     started = time.monotonic()
     try:
-        client = (OptimizedClaudeClient(company_id=company.id, user=user) if company is not None
-                  else OptimizedClaudeClient(user=user))
+        client = OptimizedClaudeClient(company_id=company.id if company is not None else None,
+                                       user=user, **(client_options or {}))
         # Server-built prompt only: Socrates (with the company block when the
         # dialogue is scoped); the date, the entities the question names and
         # the cross-examine directive open the user turn. A request body's
@@ -266,11 +278,12 @@ def answer_question(user, message: str, *, usage, options: dict, company=None,
             result.get('sources'), result.get('follow_up'), tools_called,
             stats=_turn_stats(started, result),
         )
-    except SoftTimeLimitExceeded:
+    except SoftTimeLimitExceeded as e:
         # A Celery soft limit is the caller's signal to stop, not a save
-        # failure: let it through (the recurring run stops on it).
+        # failure: let it through (the recurring run stops on it), marked
+        # as coming after the answer so the re-ask keeps its claim.
         _release_if_unrecorded(usage, recorded)
-        raise
+        raise StoppedAfterAnswer(*e.args) from e
     except Exception as e:
         # If the usage could not be recorded the reader is not charged for
         # an answer they never see, as before; once it is recorded, the

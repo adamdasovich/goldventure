@@ -575,21 +575,6 @@ def store_ticker(request):
 
 
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def user_store_badges(request):
-    """
-    Get current user's store badges.
-
-    GET /api/store/badges/
-    """
-    badges = UserStoreBadge.objects.filter(user=request.user)
-    serializer = UserStoreBadgeSerializer(badges, many=True)
-    return Response(serializer.data)
-
-
-
-
 # ============================================================================
 # COMPANY FORUM DISCUSSION
 # ============================================================================

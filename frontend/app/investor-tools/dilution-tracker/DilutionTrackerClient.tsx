@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { toolsAPI } from "@/lib/api";
+import { usePublishToolCompany } from "../toolCompany";
 import { Badge } from "@/components/ui/Badge";
 import {
   formatMoney,
@@ -92,6 +93,7 @@ export default function DilutionTrackerClient() {
   const [available, setAvailable] = useState<AvailableCompany[]>([]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<AvailableCompany | null>(null);
+  usePublishToolCompany(selected);
   const [data, setData] = useState<DilutionData | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -100,7 +102,7 @@ export default function DilutionTrackerClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.dilutionTracker({})) as DilutionData;
+        const res = (await toolsAPI.dilutionTracker({}, { count: false })) as DilutionData;
         setAvailable(res.available_companies || []);
       } catch {
         setError("Failed to load the company list. Please refresh.");

@@ -91,6 +91,12 @@ class WeeklyMailLog(models.Model):
     kind = models.CharField(max_length=20, choices=KINDS)
     week_ending = models.DateField()
     sent_at = models.DateTimeField(auto_now_add=True)
+    # 'alerts' only: the end of the window that digest covered (6 PM, or an
+    # early manual run's start); the next digest starts here. It used to be
+    # written over sent_at, so sent_at was not the send time. Empty for the
+    # weekly kinds, and for alerts rows from before 2026-11-04, whose
+    # sent_at still holds it (migration 0128 copied it across).
+    window_end = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'weekly_mail_logs'

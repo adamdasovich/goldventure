@@ -262,6 +262,29 @@ SIMILAR_FAILURE_CACHE_S = 10 * 60
 SIMILAR_TIMEOUT_S = 3
 
 
+# What the lookup thread waits on before giving up, so a hung Chroma frees
+# the thread instead of holding it until the server recovers.
+CHROMA_HTTP_TIMEOUT = (5.0, 30.0)  # (connect, read/write/pool) seconds
+
+
+def _bound_chroma_session(client):
+    """
+    Give the client's HTTP session a timeout. chromadb (1.3.7,
+    api/fastapi.py) builds it with httpx `timeout=None` and no setting
+    changes that. The session is shared by every HttpClient for the same
+    host:port in this process (SharedSystemClient), so the Socrates RAG
+    lookups in this worker get the same bound: 30 s is far above any of
+    their queries and only ends a hang. A session already given a read
+    timeout is left alone.
+    """
+    import httpx
+
+    session = getattr(getattr(client, '_server', None), '_session', None)
+    if isinstance(session, httpx.Client) and session.timeout.read is None:
+        connect, rest = CHROMA_HTTP_TIMEOUT
+        session.timeout = httpx.Timeout(rest, connect=connect)
+
+
 def _query_profiles(company_id, n):
     """Company ids nearest to this company's profile vector, nearest first."""
     import chromadb
@@ -272,6 +295,7 @@ def _query_profiles(company_id, n):
         port=int(os.environ.get('CHROMA_PORT', 8002)),
         settings=ChromaSettings(anonymized_telemetry=False),
     )
+    _bound_chroma_session(client)
     # No embedding function: the query is the stored vector, so nothing is
     # embedded here and the model never loads in a web worker.
     collection = client.get_collection('company_profiles', embedding_function=None)
@@ -292,8 +316,8 @@ def _query_profiles(company_id, n):
     return ids
 
 
-# A hung Chroma leaves each lookup's thread blocked in the HTTP client (it
-# has no timeout of its own), and the failure cache is per company, so
+# A hung Chroma leaves each lookup's thread blocked in the HTTP client (for
+# up to CHROMA_HTTP_TIMEOUT's 30 s), and the failure cache is per company, so
 # every other company page rendered would start one more. Two bounds: at
 # most SIMILAR_MAX_INFLIGHT lookups per worker at once, and after a timeout
 # Chroma is skipped for every company for SIMILAR_FAILURE_CACHE_S.

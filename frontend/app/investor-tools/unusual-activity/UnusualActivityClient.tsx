@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Badge } from "@/components/ui/Badge";
 import CompanyActions from "@/components/ui/CompanyActions";
 import { toolsAPI } from "@/lib/api";
+import { usePublishToolCompany } from "../toolCompany";
 
 /* ---------- types ---------- */
 
@@ -108,6 +109,7 @@ export default function UnusualActivityClient() {
   const [available, setAvailable] = useState<AvailableCompany[]>([]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<AvailableCompany | null>(null);
+  usePublishToolCompany(selected);
   const [days, setDays] = useState<number>(90);
   const [multiple, setMultiple] = useState<number>(2.5);
   const [data, setData] = useState<ActivityData | null>(null);
@@ -119,7 +121,7 @@ export default function UnusualActivityClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.unusualActivity({})) as ActivityData;
+        const res = (await toolsAPI.unusualActivity({}, { count: false })) as ActivityData;
         setAvailable(res.available_companies || []);
       } catch {
         setError("Failed to load the company list. Please refresh.");

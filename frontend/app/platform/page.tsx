@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import PlatformMap from "@/components/PlatformMap";
-import AskSocratesPanel from "@/components/AskSocratesPanel";
+import AskSocratesPanel from "@/components/socrates/AskSocratesPanel";
 import AskEditorMount from "@/components/AskEditorMount";
 import { fetchPlatformStats, fmtCount, fmtRefresh } from "@/lib/platformStats";
 

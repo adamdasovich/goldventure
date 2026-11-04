@@ -185,26 +185,13 @@ class EmailService:
     @staticmethod
     def send_admin_notice(subject, text):
         """Plain-text note to ADMIN_EMAIL for operational warnings."""
-        try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content
-
-            to_email = getattr(settings, 'ADMIN_EMAIL', '')
-            if not to_email or not EmailService.is_configured():
-                logger.warning("Admin notice not sent (email not configured): %s", subject)
-                return False
-            from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@juniorminingintelligence.com')
-            message = Mail(
-                from_email=Email(from_email, 'Junior Mining Intelligence'),
-                to_emails=To(to_email),
-                subject=f"[JMI] {subject}",
-                plain_text_content=Content('text/plain', text),
-            )
-            SendGridAPIClient(_get_sendgrid_api_key()).send(message)
-            return True
-        except Exception as e:
-            logger.error(f"Admin notice failed: {e}")
+        to_email = getattr(settings, 'ADMIN_EMAIL', '')
+        if not to_email or not EmailService.is_configured():
+            logger.warning("Admin notice not sent (email not configured): %s", subject)
             return False
+        return EmailService._send_html(
+            to_email, f"[JMI] {subject}", None, text, f"admin notice '{subject}'",
+        )
 
     @staticmethod
     def send_order_confirmation(order):
@@ -236,40 +223,17 @@ class EmailService:
             return False
 
         try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
-
             html_content = EmailService._render_order_confirmation_html(context)
             text_content = strip_tags(html_content)
-
-            # Parse from_email - handle "Name <email>" format
-            from_email_setting = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@juniorminingintelligence.com')
-            if '<' in from_email_setting and '>' in from_email_setting:
-                # Extract just the email address
-                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
-                from_name = from_email_setting.split('<')[0].strip()
-            else:
-                from_email = from_email_setting
-                from_name = 'Junior Gold Mining Intelligence'
-
-            message = Mail(
-                from_email=Email(from_email, from_name),
-                to_emails=To(recipient_email),
-                subject=f"Order Confirmation - #{context['order_id']}",
-                plain_text_content=Content("text/plain", text_content),
-                html_content=HtmlContent(html_content)
-            )
-
-            api_key = _get_sendgrid_api_key()
-            sg = SendGridAPIClient(api_key)
-            response = sg.send(message)
-
-            logger.info(f"Order confirmation email sent for order {context['order_id']} to {recipient_email} (status: {response.status_code})")
-            return True
-
         except Exception as e:
-            logger.error(f"Failed to send order confirmation email for order {order.id}: {str(e)}")
+            logger.error(f"Failed to render order confirmation email for order {order.id}: {str(e)}")
             return False
+
+        return EmailService._send_html(
+            recipient_email, f"Order Confirmation - #{context['order_id']}",
+            html_content, text_content,
+            f"order confirmation email for order {context['order_id']} to {recipient_email}",
+        )
 
     @staticmethod
     def _build_order_context(order):
@@ -543,9 +507,6 @@ class EmailService:
             return False
 
         try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
-
             # Simple shipping notification
             html_content = f'''
 <!DOCTYPE html>
@@ -587,33 +548,14 @@ class EmailService:
 
             text_content = strip_tags(html_content)
 
-            # Parse from_email - handle "Name <email>" format
-            from_email_setting = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@juniorminingintelligence.com')
-            if '<' in from_email_setting and '>' in from_email_setting:
-                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
-                from_name = from_email_setting.split('<')[0].strip()
-            else:
-                from_email = from_email_setting
-                from_name = 'Junior Gold Mining Intelligence'
-
-            message = Mail(
-                from_email=Email(from_email, from_name),
-                to_emails=To(recipient_email),
-                subject=f"Your Order #{order.id} Has Shipped!",
-                plain_text_content=Content("text/plain", text_content),
-                html_content=HtmlContent(html_content)
-            )
-
-            api_key = _get_sendgrid_api_key()
-            sg = SendGridAPIClient(api_key)
-            response = sg.send(message)
-
-            logger.info(f"Shipping notification email sent for order {order.id} (status: {response.status_code})")
-            return True
-
         except Exception as e:
-            logger.error(f"Failed to send shipping notification for order {order.id}: {str(e)}")
+            logger.error(f"Failed to render shipping notification for order {order.id}: {str(e)}")
             return False
+
+        return EmailService._send_html(
+            recipient_email, f"Your Order #{order.id} Has Shipped!", html_content, text_content,
+            f"shipping notification email for order {order.id}",
+        )
 
     @staticmethod
     def send_subscription_confirmation(subscription, user, company):
@@ -636,9 +578,6 @@ class EmailService:
             return False
 
         try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
-
             # Calculate trial end date for display
             trial_end_str = ""
             if subscription.trial_end:
@@ -778,33 +717,15 @@ class EmailService:
 
             text_content = strip_tags(html_content)
 
-            # Parse from_email - handle "Name <email>" format
-            from_email_setting = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@juniorminingintelligence.com')
-            if '<' in from_email_setting and '>' in from_email_setting:
-                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
-                from_name = from_email_setting.split('<')[0].strip()
-            else:
-                from_email = from_email_setting
-                from_name = 'Junior Gold Mining Intelligence'
-
-            message = Mail(
-                from_email=Email(from_email, from_name),
-                to_emails=To(recipient_email),
-                subject=f"Welcome! You're Now the Representative for {company.name}",
-                plain_text_content=Content("text/plain", text_content),
-                html_content=HtmlContent(html_content)
-            )
-
-            api_key = _get_sendgrid_api_key()
-            sg = SendGridAPIClient(api_key)
-            response = sg.send(message)
-
-            logger.info(f"Subscription confirmation email sent for company {company.id} to {recipient_email} (status: {response.status_code})")
-            return True
-
         except Exception as e:
-            logger.error(f"Failed to send subscription confirmation email for company {company.id}: {str(e)}")
+            logger.error(f"Failed to render subscription confirmation email for company {company.id}: {str(e)}")
             return False
+
+        return EmailService._send_html(
+            recipient_email, f"Welcome! You're Now the Representative for {company.name}",
+            html_content, text_content,
+            f"subscription confirmation email for company {company.id} to {recipient_email}",
+        )
 
     # ----------------------------------------------------------------------
     # Welcome / onboarding email
@@ -829,8 +750,6 @@ class EmailService:
 
         try:
             from django.template.loader import render_to_string
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
 
             first_name = (user.first_name or '').strip()
             # Build the greeting in Python rather than with a template {% if %}:
@@ -855,31 +774,17 @@ class EmailService:
                 'welcome',
             )
             text_content = strip_tags(html_content)
-
-            # Welcome mail always comes from the monitored info@ inbox so replies
-            # (feature requests, company-add requests) land somewhere a human reads.
-            from_email = 'info@juniorminingintelligence.com'
-            from_name = 'Junior Mining Intelligence'
-
-            message = Mail(
-                from_email=Email(from_email, from_name),
-                to_emails=To(recipient_email),
-                subject="Welcome to Junior Mining Intelligence — here's where to start",
-                plain_text_content=Content("text/plain", text_content),
-                html_content=HtmlContent(html_content),
-            )
-
-            sg = SendGridAPIClient(_get_sendgrid_api_key())
-            response = sg.send(message)
-            logger.info(
-                f"Welcome email sent to {recipient_email} "
-                f"(status: {response.status_code})"
-            )
-            return True
-
         except Exception as e:
-            logger.error(f"Failed to send welcome email to {recipient_email}: {str(e)}")
+            logger.error(f"Failed to render welcome email to {recipient_email}: {str(e)}")
             return False
+
+        # Welcome mail always comes from the monitored info@ inbox so replies
+        # (feature requests, company-add requests) land somewhere a human reads.
+        return EmailService._send_html(
+            recipient_email, "Welcome to Junior Mining Intelligence — here's where to start",
+            html_content, text_content, f"welcome email to {recipient_email}",
+            from_email='info@juniorminingintelligence.com',
+        )
 
     # ----------------------------------------------------------------------
     # Forgot password
@@ -903,8 +808,6 @@ class EmailService:
 
         try:
             from django.template.loader import render_to_string
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
 
             first_name = (user.first_name or '').strip()
             greeting = f"Hi {escape(first_name)}." if first_name else "Hi."
@@ -925,34 +828,14 @@ class EmailService:
                 f"once):\n\n{reset_url}\n\nIf you did not ask for this, ignore "
                 f"this email — your password has not changed."
             )
-
-            from_email_setting = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@juniorminingintelligence.com')
-            if '<' in from_email_setting and '>' in from_email_setting:
-                from_name = from_email_setting.split('<')[0].strip()
-                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
-            else:
-                from_name = 'Junior Mining Intelligence'
-                from_email = from_email_setting
-
-            message = Mail(
-                from_email=Email(from_email, from_name),
-                to_emails=To(recipient_email),
-                subject="Reset your Junior Mining Intelligence password",
-                plain_text_content=Content("text/plain", text_content),
-                html_content=HtmlContent(html_content),
-            )
-
-            sg = SendGridAPIClient(_get_sendgrid_api_key())
-            response = sg.send(message)
-            logger.info(
-                f"Password reset email sent to user {user.pk} "
-                f"(status: {response.status_code})"
-            )
-            return True
-
         except Exception as e:
-            logger.error(f"Failed to send password reset email to user {user.pk}: {str(e)}")
+            logger.error(f"Failed to render password reset email to user {user.pk}: {str(e)}")
             return False
+
+        return EmailService._send_html(
+            recipient_email, "Reset your Junior Mining Intelligence password",
+            html_content, text_content, f"password reset email to user {user.pk}",
+        )
 
     # ----------------------------------------------------------------------
     # Early-access comp grant expiry
@@ -979,8 +862,6 @@ class EmailService:
 
         try:
             from django.template.loader import render_to_string
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
 
             first_name = (user.first_name or '').strip()
             greeting = (
@@ -1067,30 +948,18 @@ class EmailService:
                 )
                 return False
             text_content = strip_tags(html_content)
-
-            message = Mail(
-                from_email=Email(
-                    'info@juniorminingintelligence.com', 'Junior Mining Intelligence'
-                ),
-                to_emails=To(recipient_email),
-                subject=f"Your early access ends {expiry_date}",
-                plain_text_content=Content("text/plain", text_content),
-                html_content=HtmlContent(html_content),
-            )
-
-            sg = SendGridAPIClient(_get_sendgrid_api_key())
-            response = sg.send(message)
-            logger.info(
-                f"Grant expiry notice sent to {recipient_email} "
-                f"(status: {response.status_code}, days_left: {days_left})"
-            )
-            return True
-
         except Exception as e:
             logger.error(
-                f"Failed to send grant expiry notice to {recipient_email}: {str(e)}"
+                f"Failed to render grant expiry notice to {recipient_email}: {str(e)}"
             )
             return False
+
+        return EmailService._send_html(
+            recipient_email, f"Your early access ends {expiry_date}",
+            html_content, text_content,
+            f"grant expiry notice to {recipient_email} (days_left: {days_left})",
+            from_email='info@juniorminingintelligence.com',
+        )
 
     # ----------------------------------------------------------------------
     # Weekly watchlist briefing
@@ -1132,9 +1001,6 @@ class EmailService:
             return False
 
         try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
-
             html_content = add_utm(
                 EmailService._render_weekly_briefing_html(
                     user, briefing, unsubscribe_url, recurring or [],
@@ -1149,41 +1015,19 @@ class EmailService:
                 else "Your Saturday questions, answered by Socrates"
             )
 
-            from_email_setting = getattr(
-                settings, 'DEFAULT_FROM_EMAIL',
-                'noreply@juniorminingintelligence.com',
-            )
-            if '<' in from_email_setting and '>' in from_email_setting:
-                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
-                from_name = from_email_setting.split('<')[0].strip()
-            else:
-                from_email = from_email_setting
-                from_name = 'Junior Gold Mining Intelligence'
-
-            message = Mail(
-                from_email=Email(from_email, from_name),
-                to_emails=To(recipient_email),
-                subject=subject,
-                plain_text_content=Content("text/plain", text_content),
-                html_content=HtmlContent(html_content),
-            )
-
-            sg = SendGridAPIClient(_get_sendgrid_api_key())
-            response = sg.send(message)
-            logger.info(
-                f"Weekly briefing email sent to {recipient_email} "
-                f"(status: {response.status_code})"
-            )
-            return True
-
         except SoftTimeLimitExceeded:
             # The task's signal to stop, not a failed email.
             raise
         except Exception as e:
             logger.error(
-                f"Failed to send weekly briefing to {recipient_email}: {str(e)}"
+                f"Failed to render weekly briefing to {recipient_email}: {str(e)}"
             )
             return False
+
+        return EmailService._send_html(
+            recipient_email, subject, html_content, text_content,
+            f"weekly briefing email to {recipient_email}",
+        )
 
     # ----------------------------------------------------------------------
     # Weekly industry report
@@ -1223,9 +1067,6 @@ class EmailService:
             return False
 
         try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
-
             html_content = report.html or ''
             if public_url:
                 html_content = (
@@ -1264,42 +1105,19 @@ class EmailService:
                 f"Junior Mining Intelligence, {postal_address}\n"
             )
 
-            from_email_setting = getattr(
-                settings, 'DEFAULT_FROM_EMAIL',
-                'noreply@juniorminingintelligence.com',
-            )
-            if '<' in from_email_setting and '>' in from_email_setting:
-                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
-                from_name = from_email_setting.split('<')[0].strip()
-            else:
-                from_email = from_email_setting
-                from_name = 'Junior Gold Mining Intelligence'
-
             subject = (
                 f'Weekly Snapshot — week ending {report.week_ending.isoformat()}'
             )
-
-            message = Mail(
-                from_email=Email(from_email, from_name),
-                to_emails=To(recipient_email),
-                subject=subject,
-                plain_text_content=Content('text/plain', text_content),
-                html_content=HtmlContent(html_content),
-            )
-
-            sg = SendGridAPIClient(_get_sendgrid_api_key())
-            response = sg.send(message)
-            logger.info(
-                f"Weekly industry report sent to {recipient_email} "
-                f"(status: {response.status_code})"
-            )
-            return True
-
         except Exception as e:
             logger.error(
-                f"Failed to send weekly industry report to {recipient_email}: {e}"
+                f"Failed to render weekly industry report to {recipient_email}: {e}"
             )
             return False
+
+        return EmailService._send_html(
+            recipient_email, subject, html_content, text_content,
+            f"weekly industry report to {recipient_email}",
+        )
 
     @staticmethod
     def _signed_pct(v):
@@ -1389,37 +1207,42 @@ class EmailService:
         )
 
     @staticmethod
-    def _send_html(to_email, subject, html_content, text_content, log_label):
+    def _send_html(to_email, subject, html_content, text_content, log_label,
+                   from_email=None, from_name='Junior Mining Intelligence'):
         """
-        One SendGrid send from DEFAULT_FROM_EMAIL; True on success.
+        One SendGrid send; True on success.
 
-        The shared sender for new emails. The older senders above each
-        repeat this (the From parsing, Mail, send, the error log); moving
-        them onto it is a BACKLOG item. A Celery soft time limit raised
-        mid-send is re-raised, not logged as a failed email: the calling
-        task's loop stops on it instead of running on until the hard limit.
+        Every sender in this class goes through here (nine older ones each
+        repeated the From parsing, Mail, send and error log until
+        2026-11-04, and five fallback names had drifted to "Junior Gold
+        Mining Intelligence"). From is DEFAULT_FROM_EMAIL ("Name <addr>" or
+        a bare address, then named `from_name`) unless `from_email` is
+        given. `html_content` None sends plain text only. A Celery soft
+        time limit raised mid-send is re-raised, not logged as a failed
+        email: the calling task's loop stops on it instead of running on
+        until the hard limit.
         """
         try:
             from sendgrid import SendGridAPIClient
             from sendgrid.helpers.mail import Mail, Email, To, Content, HtmlContent
 
-            from_email_setting = getattr(
-                settings, 'DEFAULT_FROM_EMAIL',
-                'noreply@juniorminingintelligence.com',
-            )
-            if '<' in from_email_setting and '>' in from_email_setting:
-                from_email = from_email_setting.split('<')[1].split('>')[0].strip()
-                from_name = from_email_setting.split('<')[0].strip()
-            else:
-                from_email = from_email_setting
-                from_name = 'Junior Mining Intelligence'
+            if from_email is None:
+                from_email_setting = getattr(
+                    settings, 'DEFAULT_FROM_EMAIL',
+                    'noreply@juniorminingintelligence.com',
+                )
+                if '<' in from_email_setting and '>' in from_email_setting:
+                    from_email = from_email_setting.split('<')[1].split('>')[0].strip()
+                    from_name = from_email_setting.split('<')[0].strip() or from_name
+                else:
+                    from_email = from_email_setting
 
             message = Mail(
                 from_email=Email(from_email, from_name),
                 to_emails=To(to_email),
                 subject=subject,
                 plain_text_content=Content('text/plain', text_content),
-                html_content=HtmlContent(html_content),
+                **({'html_content': HtmlContent(html_content)} if html_content else {}),
             )
             response = SendGridAPIClient(_get_sendgrid_api_key()).send(message)
             logger.info(f"Sent {log_label} (status: {response.status_code})")

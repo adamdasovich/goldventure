@@ -90,10 +90,11 @@ def digest_window(user, today, now):
     prev = (WeeklyMailLog.objects.filter(user=user, kind=ALERTS_KIND, week_ending__lt=today)
             .order_by('-week_ending').first())
     if prev is not None:
-        # run_alerts stamps the log's sent_at with the end of the window
-        # that digest covered (6 PM, or the run's start for an early manual
-        # send), so the next window begins exactly where it stopped.
-        since = min(_cutoff(prev.week_ending), prev.sent_at)
+        # run_alerts records the end of the window that digest covered
+        # (6 PM, or the run's start for an early manual send) in window_end,
+        # so the next window begins exactly where it stopped. A row without
+        # one falls back to its sent_at.
+        since = min(_cutoff(prev.week_ending), prev.window_end or prev.sent_at)
     else:
         since = until - DEFAULT_WINDOW
     return max(since, until - MAX_WINDOW), until
@@ -359,12 +360,13 @@ def run_alerts(apply: bool = False, user_id: Optional[int] = None,
                                    f'?token={alerts_email_token(user)}')
                 if EmailService.send_watchlist_alerts(user, digest, unsubscribe_url):
                     _log_weekly_mail(user, ALERTS_KIND, today)
-                    # The log's time is the window's end, not the moment the
-                    # loop reached this reader: in a long run those differ,
-                    # and rows recorded in between fell into neither digest.
+                    # The window's end, not the moment the loop reached this
+                    # reader, is where the next digest starts: in a long run
+                    # those differ, and rows recorded in between would fall
+                    # into neither digest.
                     (WeeklyMailLog.objects
                      .filter(user=user, kind=ALERTS_KIND, week_ending=today)
-                     .update(sent_at=until))
+                     .update(window_end=until))
                     sent += 1
                     say(f"sent to {line}")
                 else:

@@ -13,8 +13,8 @@ function fmtPct(v: number): string {
 /**
  * The watchlist's biggest price moves over the briefing window, as one row
  * of chips above the briefing. Read from the briefing's own closes
- * (`price.change_pct`), not from market/top-movers, which ranks the whole
- * directory and cannot be narrowed to a watchlist.
+ * (`price.change_pct`), not from a directory-wide ranking, which cannot be
+ * narrowed to a watchlist.
  */
 export default function WatchlistMovers({
   companies,

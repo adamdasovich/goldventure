@@ -41,6 +41,11 @@ RECURRING_DEADLINE = dtime(7, 50)
 # Provider errors in a row (busy, rate limit) before the run stops: the
 # rest would fail the same way, and each was a reserved question given back.
 MAX_CONSECUTIVE_API_ERRORS = 3
+# The Claude client for a re-ask: per request (one tool round, max_tokens
+# 2000, well under a minute) and one retry, instead of the SDK's 10 minutes
+# and two. During a hung API that is ~3 minutes a dialogue before the stop
+# above, rather than ~30, and the 7:50 deadline is still reachable.
+RECURRING_CLIENT_OPTIONS = {'timeout': 90.0, 'max_retries': 1}
 
 
 @shared_task(queue='default', soft_time_limit=300, time_limit=360)
@@ -138,7 +143,8 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
     from claude_integration import billing
     from core.models import SocratesDialogue
     from core.views.ai_chat import (
-        MAX_CHAT_MESSAGE_CHARS, AnsweredButNotSaved, answer_question, get_or_create_ai_usage,
+        MAX_CHAT_MESSAGE_CHARS, AnsweredButNotSaved, StoppedAfterAnswer, answer_question,
+        get_or_create_ai_usage,
     )
     from mcp_servers.data_filter import check_prompt_injection
 
@@ -177,6 +183,7 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
         result = answer_question(
             user, question, usage=usage, company=dialogue.company, log_tag=tag,
             options={'mode': RECURRING_MODE, 'dialogue_id': dialogue.pk, 'save': True},
+            client_options=RECURRING_CLIENT_OPTIONS,
         )
     except AnsweredButNotSaved:
         # The claim stays: the model answered and the question was charged,
@@ -184,6 +191,12 @@ def ask_recurring(dialogue, week_start: datetime) -> str:
         # a second time.
         logger.exception('[SOCRATES RECURRING] dialogue %s: answered but not saved', dialogue.pk)
         return 'unsaved'
+    except StoppedAfterAnswer:
+        # The soft limit fired while the answer was being saved: the model
+        # call is billed, so the claim stays for the same reason as above.
+        logger.warning('[SOCRATES RECURRING] dialogue %s: soft time limit after the answer; not asked again',
+                       dialogue.pk)
+        raise
     except SoftTimeLimitExceeded:
         unclaim()
         raise

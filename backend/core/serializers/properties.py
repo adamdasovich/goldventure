@@ -405,7 +405,7 @@ class SavedPropertySearchSerializer(serializers.ModelSerializer):
     class Meta:
         model = SavedPropertySearch
         fields = [
-            'id', 'name', 'search_criteria', 'email_alerts',
+            'id', 'name', 'search_criteria',
             'alert_frequency', 'created_at', 'last_alerted_at'
         ]
         read_only_fields = ['id', 'created_at', 'last_alerted_at']

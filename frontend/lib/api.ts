@@ -20,7 +20,6 @@ import type {
   StoreShippingRate,
   StoreRecentPurchase,
   StoreProductInquiry,
-  UserStoreBadge,
   ShippingAddress,
   AddToCartRequest,
   UpdateCartItemRequest,
@@ -390,6 +389,24 @@ export const companyAPI = {
   },
 
   getById: (id: number) => apiFetch<Company>(`/companies/${id}/`),
+
+  /** Name / former name / ticker matches with five columns, for a picker:
+   *  `search` on the list returns the full serializer for every row. */
+  lookup: (q: string, limit = 8) =>
+    apiFetch<{
+      results: {
+        id: number;
+        name: string;
+        slug: string | null;
+        ticker_symbol: string | null;
+        exchange: string | null;
+      }[];
+    }>(
+      `/companies/lookup/?${new URLSearchParams({
+        ...(q ? { q } : {}),
+        limit: String(limit),
+      }).toString()}`,
+    ),
 
   getProjects: (companyId: number) =>
     apiFetch<Project[]>(`/companies/${companyId}/projects/`),
@@ -887,35 +904,6 @@ export const metalsAPI = {
   },
 };
 
-// Market / Top Movers API
-export interface TopMover {
-  company_id: number;
-  company_slug?: string | null;
-  company_name: string;
-  ticker: string;
-  price: number;
-  change_percent: number;
-  change_amount: number;
-  volume: number;
-  currency: string;
-  date: string;
-}
-
-export interface TopMoversResponse {
-  movers: TopMover[];
-  period_days: number;
-  total_analyzed: number;
-  timestamp: string;
-  cached?: boolean;
-}
-
-export const marketAPI = {
-  getTopMovers: (limit = 5, days = 7) =>
-    apiFetch<TopMoversResponse>(
-      `/market/top-movers/?limit=${limit}&days=${days}`,
-    ),
-};
-
 // Investor Tools API
 //
 // Every tool returns its own payload shape and each tool page narrows it to
@@ -934,20 +922,29 @@ import { trackTool } from "@/lib/analytics";
  * app/investor-tools/tools.ts (not always the endpoint's name:
  * stock-comparison is the stock-comparator tool), then the fetch and the
  * tier-gate check. Every tool page goes through toolsAPI, so counting here
- * covers all of them, including the list-loading call some make on mount.
+ * covers all of them. The picker tools' first request, with no params,
+ * only loads the company list; they pass `{ count: false }` for it.
  */
+interface RunToolOptions {
+  /** false: not a run (the picker's company-list load on opening). */
+  count?: boolean;
+}
+
 function runTool(
   slug: string,
   endpoint: string,
   params: Record<string, string> = {},
+  { count = true }: RunToolOptions = {},
 ) {
   const companyId = params.company_id;
-  trackTool("run", {
-    tool: slug,
-    ...(companyId && /^\d+$/.test(companyId)
-      ? { company_id: Number(companyId) }
-      : {}),
-  });
+  if (count) {
+    trackTool("run", {
+      tool: slug,
+      ...(companyId && /^\d+$/.test(companyId)
+        ? { company_id: Number(companyId) }
+        : {}),
+    });
+  }
   const q = new URLSearchParams(params).toString();
   return apiFetch<ToolPayload>(`/tools/${endpoint}/${q ? `?${q}` : ""}`).then(
     applyTierGate,
@@ -955,43 +952,65 @@ function runTool(
 }
 
 export const toolsAPI = {
-  gradeRanker: (params: Record<string, string> = {}) =>
-    runTool("grade-ranker", "grade-ranker", params),
-  peerComparison: (params: Record<string, string> = {}) =>
-    runTool("peer-comparison", "peer-comparison", params),
-  financingFlow: (params: Record<string, string> = {}) =>
-    runTool("financing-flow", "financing-flow", params),
+  gradeRanker: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
+    runTool("grade-ranker", "grade-ranker", params, opts),
+  peerComparison: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("peer-comparison", "peer-comparison", params, opts),
+  financingFlow: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
+    runTool("financing-flow", "financing-flow", params, opts),
   sectorPulse: () => runTool("sector-pulse", "sector-pulse"),
-  drillScanner: (params: Record<string, string> = {}) =>
-    runTool("drill-scanner", "drill-scanner", params),
-  catalystCalendar: (params: Record<string, string> = {}) =>
-    runTool("catalyst-calendar", "catalyst-calendar", params),
-  portfolioXray: (params: Record<string, string> = {}) =>
-    runTool("portfolio-xray", "portfolio-xray", params),
-  propertyValuation: (params: Record<string, string> = {}) =>
-    runTool("property-valuation", "property-valuation", params),
-  stockComparison: (params: Record<string, string> = {}) =>
-    runTool("stock-comparator", "stock-comparison", params),
-  resourceGrowth: (params: Record<string, string> = {}) =>
-    runTool("resource-growth", "resource-growth", params),
-  dilutionTracker: (params: Record<string, string> = {}) =>
-    runTool("dilution-tracker", "dilution-tracker", params),
-  unusualActivity: (params: Record<string, string> = {}) =>
-    runTool("unusual-activity", "unusual-activity", params),
-  catalystImpact: (params: Record<string, string> = {}) =>
-    runTool("catalyst-impact", "catalyst-impact", params),
-  dueDiligence: (params: Record<string, string> = {}) =>
-    runTool("due-diligence", "due-diligence", params),
-  metalCorrelation: (params: Record<string, string> = {}) =>
-    runTool("metal-correlation", "metal-correlation", params),
-  liquidityScreener: (params: Record<string, string> = {}) =>
-    runTool("liquidity-screener", "liquidity-screener", params),
-  signalToNoise: (params: Record<string, string> = {}) =>
-    runTool("signal-to-noise", "signal-to-noise", params),
-  warrantRadar: (params: Record<string, string> = {}) =>
-    runTool("warrant-radar", "warrant-radar", params),
-  insiderPlacements: (params: Record<string, string> = {}) =>
-    runTool("insider-placements", "insider-placements", params),
+  drillScanner: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
+    runTool("drill-scanner", "drill-scanner", params, opts),
+  catalystCalendar: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("catalyst-calendar", "catalyst-calendar", params, opts),
+  portfolioXray: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
+    runTool("portfolio-xray", "portfolio-xray", params, opts),
+  propertyValuation: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("property-valuation", "property-valuation", params, opts),
+  stockComparison: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("stock-comparator", "stock-comparison", params, opts),
+  resourceGrowth: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("resource-growth", "resource-growth", params, opts),
+  dilutionTracker: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("dilution-tracker", "dilution-tracker", params, opts),
+  unusualActivity: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("unusual-activity", "unusual-activity", params, opts),
+  catalystImpact: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("catalyst-impact", "catalyst-impact", params, opts),
+  dueDiligence: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
+    runTool("due-diligence", "due-diligence", params, opts),
+  metalCorrelation: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("metal-correlation", "metal-correlation", params, opts),
+  liquidityScreener: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("liquidity-screener", "liquidity-screener", params, opts),
+  signalToNoise: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
+    runTool("signal-to-noise", "signal-to-noise", params, opts),
+  warrantRadar: (params: Record<string, string> = {}, opts?: RunToolOptions) =>
+    runTool("warrant-radar", "warrant-radar", params, opts),
+  insiderPlacements: (
+    params: Record<string, string> = {},
+    opts?: RunToolOptions,
+  ) => runTool("insider-placements", "insider-placements", params, opts),
 };
 
 // Watchlist API (company watchlist powering the dashboard daily briefing)
@@ -1513,14 +1532,6 @@ export const storeAPI = {
         `/store/ticker/${query}`,
       );
     },
-  },
-
-  // User badges (backend returns a bare array, not a paginated envelope)
-  badges: {
-    getMy: (accessToken: string) =>
-      apiFetch<UserStoreBadge[]>("/store/badges/", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }),
   },
 };
 
@@ -2056,18 +2067,6 @@ export const platformAPI = {
       method: "POST",
       headers: { Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({ return_url: returnUrl }),
-    }),
-
-  cancel: (accessToken: string) =>
-    apiFetch<{ message: string }>("/platform/cancel/", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }),
-
-  reactivate: (accessToken: string) =>
-    apiFetch<{ message: string }>("/platform/reactivate/", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${accessToken}` },
     }),
 };
 

@@ -252,7 +252,7 @@ export default function StockComparatorClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.stockComparison({})) as ComparisonData;
+        const res = (await toolsAPI.stockComparison({}, { count: false })) as ComparisonData;
         setAvailable(res.available_companies || []);
       } catch {
         setError("Failed to load the company list. Please refresh.");

@@ -22,6 +22,7 @@ import {
 } from "@/lib/coreShack";
 import { trackCoreShack } from "@/lib/analytics";
 import { isInternalHref } from "@/lib/internalHref";
+import { goldCtaClasses } from "@/components/ui/Button";
 
 interface CoreShackCardProps {
   card: CoreShackCardData;
@@ -267,7 +268,7 @@ export default function CoreShackCard({ card, surface }: CoreShackCardProps) {
                   company: c.name,
                 })
               }
-              className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/50 bg-gold-500/10 px-4 py-2.5 text-sm font-semibold text-gold-200 transition-colors hover:bg-gold-500/20"
+              className={goldCtaClasses("rounded-lg px-4 py-2.5")}
             >
               Ask Socrates about {c.name.split(" ")[0]}
             </Link>

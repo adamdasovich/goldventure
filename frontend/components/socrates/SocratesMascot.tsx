@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { ASK_SOCRATES_PATH, MASCOT_TOOLTIP } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 
@@ -21,6 +21,10 @@ interface SocratesMascotProps {
  * page); right click keeps the easter egg: he vibrates and, regrettably,
  * farts. A long press on a phone, where there is no right button, does the
  * same, so nobody is denied it.
+ *
+ * Without `onAsk` he is a link, so a middle click or "open in new tab"
+ * works and the page is reachable without JS; with it (the /ask-socrates
+ * header, where he focuses the composer) he stays a button.
  */
 export default function SocratesMascot({
   className = "w-32 sm:w-40 lg:w-48",
@@ -28,7 +32,6 @@ export default function SocratesMascot({
   priority = false,
   surface = "home",
 }: SocratesMascotProps) {
-  const router = useRouter();
   const [isVibrating, setIsVibrating] = useState(false);
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClick = useRef(false);
@@ -54,15 +57,18 @@ export default function SocratesMascot({
     setTimeout(() => setIsVibrating(false), 1200);
   }, [surface]);
 
-  const ask = useCallback(() => {
-    if (suppressClick.current) {
-      suppressClick.current = false;
-      return;
-    }
-    trackSocrates("open", { surface, via: "mascot" });
-    if (onAsk) onAsk();
-    else router.push(ASK_SOCRATES_PATH);
-  }, [onAsk, router, surface]);
+  const ask = useCallback(
+    (e: React.MouseEvent) => {
+      if (suppressClick.current) {
+        suppressClick.current = false;
+        e.preventDefault();
+        return;
+      }
+      trackSocrates("open", { surface, via: "mascot" });
+      onAsk?.();
+    },
+    [onAsk, surface],
+  );
 
   const onContextMenu = useCallback(
     (e: React.MouseEvent) => {
@@ -89,20 +95,22 @@ export default function SocratesMascot({
     longPress.current = null;
   }, []);
 
-  return (
-    <button
-      type="button"
-      onClick={ask}
-      onContextMenu={onContextMenu}
-      onTouchStart={onTouchStart}
-      onTouchEnd={onTouchEnd}
-      onTouchMove={onTouchEnd}
-      onTouchCancel={onTouchEnd}
-      title={MASCOT_TOOLTIP}
-      className="relative shrink-0 cursor-pointer bg-transparent border-0 p-0 select-none focus:outline-none focus-visible:outline-2 focus-visible:outline-gold-500 focus-visible:outline-offset-4! rounded-full"
-      aria-label="Ask Socrates"
-      style={{ WebkitTouchCallout: "none" }}
-    >
+  const shared = {
+    onClick: ask,
+    onContextMenu,
+    onTouchStart,
+    onTouchEnd,
+    onTouchMove: onTouchEnd,
+    onTouchCancel: onTouchEnd,
+    title: MASCOT_TOOLTIP,
+    className:
+      "relative inline-block shrink-0 cursor-pointer bg-transparent border-0 p-0 select-none focus:outline-none focus-visible:outline-2 focus-visible:outline-gold-500 focus-visible:outline-offset-4! rounded-full",
+    "aria-label": "Ask Socrates",
+    style: { WebkitTouchCallout: "none" } as React.CSSProperties,
+  };
+
+  const figure = (
+    <>
       <div className="absolute inset-0 rounded-full bg-gold-500/10 blur-3xl scale-110"></div>
       <Image
         src="/images/socrates-miner.png"
@@ -113,6 +121,16 @@ export default function SocratesMascot({
         priority={priority}
         draggable={false}
       />
+    </>
+  );
+
+  return onAsk ? (
+    <button type="button" {...shared}>
+      {figure}
     </button>
+  ) : (
+    <Link href={ASK_SOCRATES_PATH} draggable={false} {...shared}>
+      {figure}
+    </Link>
   );
 }

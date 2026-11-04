@@ -62,12 +62,14 @@ from ._release_backup import rows_as_dicts, write_backup
 
 
 def crawl(company, months):
+    from mcp_servers.egress_proxy import proxy_url_for
     from mcp_servers.website_crawler import crawl_news_releases
     items, _ = asyncio.run(crawl_news_releases(
         url=company.website,
         months=months,
         custom_news_url=company.news_url or None,
         cached_news_url=company.last_working_news_url or None,
+        proxy_url=proxy_url_for(company, 'news crawl'),
     ))
     return items
 

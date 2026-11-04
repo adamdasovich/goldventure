@@ -54,7 +54,12 @@ export function trackSubscribe(
  * as one report. No-ops without gtag, like the two above.
  */
 export type SocratesEvent =
+  /* A click toward Socrates (mascot, chip, hero label, map card). */
   | "open"
+  /* /ask-socrates loaded, however the reader got there. Not "open": the
+     click that led here already fired that, and counting both halved the
+     open -> question rate. */
+  | "page_load"
   | "question"
   | "follow_up"
   | "cross_examine"
@@ -169,6 +174,12 @@ export function trackTool(name: ToolEvent, params: GtagParams = {}): void {
  *  with `key` (the card or the route). */
 export function trackMapClick(key: string, params: GtagParams = {}): void {
   track("map_click", { key, ...params });
+}
+
+/** The homepage hero's links that are not Socrates questions: `hero_click`
+ *  with `key` (e.g. "news"). */
+export function trackHeroClick(key: string, params: GtagParams = {}): void {
+  track("hero_click", { key, ...params });
 }
 
 export function trackToolsMenuClick(

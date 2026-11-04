@@ -21,6 +21,10 @@ const nextConfig: NextConfig = {
   // Enable React strict mode for better development experience
   reactStrictMode: true,
 
+  // `next dev` writes an untracked AGENTS.md at the project root whenever it
+  // detects a coding agent, which a broad `git add` would then commit.
+  agentRules: false,
+
   // Image optimization
   images: {
     formats: ["image/avif", "image/webp"],
