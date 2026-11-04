@@ -6,15 +6,16 @@ from datetime import date
 
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+
+from ..permissions import IsSuperUser
 
 
 logger = logging.getLogger(__name__)
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_bullboard_snippets(request):
     """Bullboard snippets for a week, for the superuser dashboard button.
 
@@ -22,8 +23,6 @@ def admin_bullboard_snippets(request):
     Defaults to the latest completed weekly report. Returns markdown text;
     nothing is posted anywhere (see core/social/bullboard.py).
     """
-    if not request.user.is_superuser:
-        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
 
     from core.models import WeeklyIndustryReport
     from core.social.bullboard import build_bullboard_snippets
@@ -56,15 +55,13 @@ def admin_bullboard_snippets(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_reddit_post(request):
     """Reddit text post (title, body, comment) for a week, for the dashboard.
 
     GET /api/admin/reddit-post/?week=YYYY-MM-DD
     Posts nothing; a person pastes it (see core/social/reddit_post.py).
     """
-    if not request.user.is_superuser:
-        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
 
     from core.models import WeeklyIndustryReport
     from core.social.reddit_post import build_reddit_post

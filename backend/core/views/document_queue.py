@@ -19,10 +19,10 @@ import logging
 from django.db import transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.models import FINANCIAL_JOB_TYPES
+from core.permissions import IsSuperUser
 
 logger = logging.getLogger(__name__)
 
@@ -69,13 +69,7 @@ def apply_source(qs, source):
 class DocumentQueueViewSet(viewsets.ViewSet):
     """Superuser-only queue management for DocumentProcessingJob."""
 
-    permission_classes = [IsAuthenticated]
-
-    def _denied(self):
-        return Response(
-            {'error': 'Superuser access required'},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+    permission_classes = [IsSuperUser]
 
     def _serialize(self, job):
         """One job plus the provenance a reviewer needs to judge it."""
@@ -133,8 +127,6 @@ class DocumentQueueViewSet(viewsets.ViewSet):
         Pending is the default because it is the only actionable state — those
         are the jobs a superuser can still stop.
         """
-        if not request.user.is_superuser:
-            return self._denied()
 
         from core.models import DocumentProcessingJob
 
@@ -166,8 +158,6 @@ class DocumentQueueViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'], url_path='counts')
     def counts(self, request):
         """Job counts per status, for the queue header."""
-        if not request.user.is_superuser:
-            return self._denied()
 
         from django.db.models import Count
 
@@ -196,8 +186,6 @@ class DocumentQueueViewSet(viewsets.ViewSet):
         and the report would never be found. The ranked candidates stay on the
         flag so the right one can be picked by hand.
         """
-        if not request.user.is_superuser:
-            return self._denied()
 
         from core.models import DocumentProcessingJob
 

@@ -13,7 +13,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny
-from ..permissions import StaffEditsOrReadOnly
+from ..permissions import IsSuperUser, StaffEditsOrReadOnly
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Max, Q
@@ -579,7 +579,7 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             'message': 'Company submitted successfully. It will be reviewed by our team.'
         }, status=status.HTTP_201_CREATED)
 
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated], url_path='pending')
+    @action(detail=False, methods=['get'], permission_classes=[IsSuperUser], url_path='pending')
     def pending_companies(self, request):
         """
         Get all companies pending approval.
@@ -588,11 +588,6 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
         Only accessible to superusers.
         """
-        if not request.user.is_superuser:
-            return Response(
-                {'error': 'You do not have permission to view pending companies.'},
-                status=status.HTTP_403_FORBIDDEN
-            )
 
         try:
             # Clamp to >= 1: page=0 produced a negative slice start, which
@@ -640,7 +635,7 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             'total_pages': (total + limit - 1) // limit
         })
 
-    @action(detail=True, methods=['patch'], permission_classes=[IsAuthenticated], url_path='approve')
+    @action(detail=True, methods=['patch'], permission_classes=[IsSuperUser], url_path='approve')
     def approve_company(self, request, pk=None):
         """
         Approve a pending company and trigger onboarding/scraping.
@@ -649,11 +644,6 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
         Only accessible to superusers.
         """
-        if not request.user.is_superuser:
-            return Response(
-                {'error': 'You do not have permission to approve companies.'},
-                status=status.HTTP_403_FORBIDDEN
-            )
 
         company = self.get_object()
 
@@ -713,7 +703,7 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
             'onboarding_completed': False
         })
 
-    @action(detail=True, methods=['patch'], permission_classes=[IsAuthenticated], url_path='reject')
+    @action(detail=True, methods=['patch'], permission_classes=[IsSuperUser], url_path='reject')
     def reject_company(self, request, pk=None):
         """
         Reject a pending company.
@@ -727,11 +717,6 @@ class CompanyViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
 
         Only accessible to superusers.
         """
-        if not request.user.is_superuser:
-            return Response(
-                {'error': 'You do not have permission to reject companies.'},
-                status=status.HTTP_403_FORBIDDEN
-            )
 
         company = self.get_object()
 

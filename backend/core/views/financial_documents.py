@@ -21,7 +21,7 @@ from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from core.models import (
@@ -32,6 +32,7 @@ from core.models import (
     FinancialHuntState,
     FinancialPipelineRun,
 )
+from core.permissions import IsSuperUser
 from core.serializers.financials import (
     FinancialDocumentDetailSerializer,
     FinancialDocumentSerializer,
@@ -117,15 +118,10 @@ class FinancialDocumentViewSet(viewsets.ReadOnlyModelViewSet):
 class FinancialPipelineViewSet(viewsets.ViewSet):
     """Superuser-only pipeline administration."""
 
-    permission_classes = [IsAuthenticated]
-
-    def _denied(self):
-        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+    permission_classes = [IsSuperUser]
 
     def list(self, request):
         """GET /api/admin/financial-pipeline/ — the status board."""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.resource_guard import check_headroom, snapshot
         from core.tasks_financials import due_hunt_states, pipeline_config
 
@@ -170,8 +166,6 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'], url_path='hunt-states')
     def hunt_states(self, request):
         """GET .../hunt-states/?status=active&due=1&limit=100"""
-        if not request.user.is_superuser:
-            return self._denied()
         qs = FinancialHuntState.objects.select_related('company')
         hunt_status = request.query_params.get('status')
         if hunt_status:
@@ -189,8 +183,6 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def runs(self, request):
         """GET .../runs/?limit=30 — run history with resource readings."""
-        if not request.user.is_superuser:
-            return self._denied()
         limit = _int_param(request.query_params, 'limit', 30, 1, 500)
         qs = FinancialPipelineRun.objects.all()[:limit]
         return Response(FinancialPipelineRunSerializer(qs, many=True).data)
@@ -198,8 +190,6 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def documents(self, request):
         """GET .../documents/?status=failed&company=<id>&limit=100 — includes rejected rows."""
-        if not request.user.is_superuser:
-            return self._denied()
         qs = FinancialDocument.objects.select_related('company', 'processing_job')
         status_value = request.query_params.get('status')
         for key in ('status', 'doc_kind'):
@@ -229,8 +219,6 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def requeue(self, request, pk=None):
         """POST .../<financial_document_id>/requeue/"""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.tasks_financials import requeue_financial_document
         fd = FinancialDocument.objects.select_related('company', 'processing_job').filter(pk=pk).first()
         if not fd:
@@ -244,8 +232,6 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
         """POST .../<financial_document_id>/reject/  {"reason": "..."}"""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.tasks_financials import reject_financial_document
         fd = FinancialDocument.objects.select_related('company', 'processing_job').filter(pk=pk).first()
         if not fd:
@@ -262,8 +248,6 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
         hard flags are seen and fine. They stop setting needs_review, and
         stay cleared through every replay and hunt; a new flag still asks.
         """
-        if not request.user.is_superuser:
-            return self._denied()
         from core.financial_quirks import HARD_FLAGS, merge_flags, needs_review
         fd = FinancialDocument.objects.select_related('company', 'processing_job').filter(pk=pk).first()
         if not fd:
@@ -279,8 +263,6 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['post'], url_path='hunt-now')
     def hunt_now(self, request):
         """POST .../hunt-now/ {"company_ids": [1, 2], "dry_run": false} — dispatch a hunt."""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.tasks_financials import hunt_financial_documents_task
         company_ids = request.data.get('company_ids') or []
         if not isinstance(company_ids, list) or not all(isinstance(i, int) for i in company_ids):
@@ -299,8 +281,6 @@ class FinancialPipelineViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['post'], url_path='hunt-state')
     def set_hunt_state(self, request):
         """POST .../hunt-state/ {"company_id": 1, "hunt_status": "disabled"|"pending", "financials_url": "..."}"""
-        if not request.user.is_superuser:
-            return self._denied()
         company_id = request.data.get('company_id')
         if not isinstance(company_id, int):
             return Response({'error': 'company_id is required'}, status=status.HTTP_400_BAD_REQUEST)

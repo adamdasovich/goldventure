@@ -13,6 +13,12 @@ company-portal views, which check `request.user.company`. The first cut
 of this class refused the create too and broke the submit page for a few
 hours the same day; the second opened every POST, which a future action
 would have inherited.
+
+IsSuperUser / IsStaffOrSuperUser: the admin endpoints' gates, in place of an
+`if not request.user.is_superuser: return 403` at the top of each view
+(docs/DATA_EXPORTS.md §5.2 B4). On a viewset that overrides
+get_permissions, an action's permission_classes are ignored, so the gate
+goes in get_permissions there.
 """
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
@@ -27,3 +33,24 @@ class StaffEditsOrReadOnly(BasePermission):
         if getattr(view, 'action', None) == 'create':
             return True
         return bool(user.is_staff)
+
+
+class IsSuperUser(BasePermission):
+    """Superusers only. DRF's IsAdminUser checks is_staff, which quietly let
+    staff-but-not-superuser accounts approve and reject glossary content
+    while every docstring said superuser."""
+    message = 'Superuser access required.'
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(user and user.is_authenticated and user.is_superuser)
+
+
+class IsStaffOrSuperUser(BasePermission):
+    """Staff or superusers: onboarding, the property-listing queue,
+    publishing a Socrates answer."""
+    message = 'Admin access required.'
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(user and user.is_authenticated and (user.is_staff or user.is_superuser))

@@ -24,11 +24,12 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from core.entitlements import FREE_PREVIEW_COUNT, meets_tier, resolve_effective_tier, tier_gated
 from core.models import Company, InsiderCoverageState, InsiderFetchRun, InsiderFiling
+from core.permissions import IsSuperUser
 from core.serializers.insiders import (
     InsiderCoverageStateSerializer,
     InsiderFetchRunSerializer,
@@ -243,15 +244,10 @@ def insider_activity_board(request):
 class InsiderPipelineViewSet(viewsets.ViewSet):
     """Superuser-only pipeline administration."""
 
-    permission_classes = [IsAuthenticated]
-
-    def _denied(self):
-        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+    permission_classes = [IsSuperUser]
 
     def list(self, request):
         """GET /api/admin/insider-pipeline/ — the status board."""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.tasks_insiders import due_states, listed_companies, pipeline_config
 
         now = timezone.now()
@@ -276,16 +272,12 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def coverage(self, request):
         """GET .../coverage/ — the companies TMX Money does not answer for, with market."""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.tasks_insiders import coverage_report
         return Response(coverage_report())
 
     @action(detail=False, methods=['get'])
     def states(self, request):
         """GET .../states/?status=no_data&q=gold&limit=200"""
-        if not request.user.is_superuser:
-            return self._denied()
         qs = InsiderCoverageState.objects.select_related('company')
         state = request.query_params.get('status')
         if state:
@@ -304,8 +296,6 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
     def companies(self, request):
         """GET .../companies/?q=&status=&exchange=&limit=1000 — every listed
         company with its coverage row (or none), conviction and filings."""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.insider_conviction import label_for
         from core.tasks_insiders import listed_companies
         qs = listed_companies()
@@ -348,16 +338,12 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def runs(self, request):
         """GET .../runs/?limit=30"""
-        if not request.user.is_superuser:
-            return self._denied()
         limit = int_param(request.query_params, 'limit', 30, 1, 500)
         return Response(InsiderFetchRunSerializer(InsiderFetchRun.objects.all()[:limit], many=True).data)
 
     @action(detail=False, methods=['post'], url_path='fetch-now')
     def fetch_now(self, request):
         """POST .../fetch-now/ {"company_ids": [1, 2], "months": 36, "dry_run": false}"""
-        if not request.user.is_superuser:
-            return self._denied()
         from django.core.cache import cache
         from core.tasks_insiders import LOCK_KEY, fetch_insider_filings_task, listed_companies
         company_ids = request.data.get('company_ids') or []
@@ -402,8 +388,6 @@ class InsiderPipelineViewSet(viewsets.ViewSet):
                          "symbol_override": "ABC:CNX", "notes": "..."}
         Setting a symbol override or re-enabling makes the company due now.
         """
-        if not request.user.is_superuser:
-            return self._denied()
         company_id = request.data.get('company_id')
         if not isinstance(company_id, int):
             return Response({'error': 'company_id is required'}, status=status.HTTP_400_BAD_REQUEST)

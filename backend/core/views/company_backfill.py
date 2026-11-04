@@ -7,14 +7,15 @@ import logging
 
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+
+from ..permissions import IsStaffOrSuperUser
 
 logger = logging.getLogger(__name__)
 
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsStaffOrSuperUser])
 def company_backfill(request, company_id):
     """
     GET  /api/admin/companies/<id>/backfill/   live counts per pipeline and
@@ -24,8 +25,6 @@ def company_backfill(request, company_id):
          core.tasks_onboarding.STEPS); {"ticker_symbol", "exchange"} to set
          the listing first, for a company the scraper found no ticker for.
     """
-    if not (request.user.is_superuser or request.user.is_staff):
-        return Response({'error': 'Admin access required'}, status=status.HTTP_403_FORBIDDEN)
 
     from django.db.models import Count
     from core.models import (

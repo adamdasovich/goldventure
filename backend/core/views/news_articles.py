@@ -84,6 +84,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsSuperUser
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -191,7 +192,7 @@ def news_sources_list(request):
 
 
 @api_view(['GET', 'POST', 'DELETE'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def news_sources_admin(request, source_id=None):
     """
     Admin endpoint for managing news sources (superuser only).
@@ -200,11 +201,6 @@ def news_sources_admin(request, source_id=None):
     POST /api/news/sources/admin/ - Add new source
     DELETE /api/news/sources/admin/<source_id>/ - Delete source
     """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Only superusers can manage news sources'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     if request.method == 'GET':
         sources = NewsSource.objects.all()
@@ -286,18 +282,13 @@ def news_sources_admin(request, source_id=None):
 
 
 @api_view(['PATCH'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def news_source_update(request, source_id):
     """
     Update a news source (superuser only).
 
     PATCH /api/news/sources/admin/<source_id>/
     """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Only superusers can manage news sources'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     try:
         source = NewsSource.objects.get(id=source_id)
@@ -334,7 +325,7 @@ def news_source_update(request, source_id):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def news_scrape_trigger(request):
     """
     Trigger an immediate news scraping job (superuser only).
@@ -343,11 +334,6 @@ def news_scrape_trigger(request):
 
     This creates a scrape job and triggers the Crawl4AI scraper to scrape all active sources.
     """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Only superusers can trigger news scraping'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     from django.utils import timezone
 
@@ -404,7 +390,7 @@ def news_scrape_trigger(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def news_scrape_status(request, job_id=None):
     """
     Get status of scrape jobs (superuser only).
@@ -412,11 +398,6 @@ def news_scrape_status(request, job_id=None):
     GET /api/news/scrape/status/ - Get all recent jobs
     GET /api/news/scrape/status/<job_id>/ - Get specific job status
     """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Only superusers can view scrape job status'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     if job_id:
         try:

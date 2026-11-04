@@ -87,6 +87,7 @@ from ..entitlements import requires_tier
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsSuperUser
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -435,7 +436,7 @@ def update_my_investment_interest(request, interest_id):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_investment_interest_dashboard(request):
     """
     Get dashboard data for investment interests (superuser only).
@@ -444,11 +445,6 @@ def admin_investment_interest_dashboard(request):
 
     Returns aggregate stats across all active financings.
     """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Superuser access required'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     from django.db.models import Sum, Count, Avg
 

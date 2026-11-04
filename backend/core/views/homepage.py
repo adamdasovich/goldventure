@@ -82,6 +82,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsSuperUser
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -325,7 +326,7 @@ def hero_section_data(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def set_featured_property(request):
     """
     Set a specific property as featured (superuser only).
@@ -333,11 +334,6 @@ def set_featured_property(request):
     POST /api/hero-section/set-featured/
     Body: { "listing_id": 123 }
     """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Only superusers can set featured properties'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     listing_id = request.data.get('listing_id')
     if not listing_id:
@@ -383,18 +379,13 @@ def set_featured_property(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def reset_featured_property(request):
     """
     Reset featured property to auto-rotation mode (superuser only).
 
     POST /api/hero-section/reset-featured/
     """
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Only superusers can reset featured properties'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     config = FeaturedPropertyConfig.rotate_featured_property()
 

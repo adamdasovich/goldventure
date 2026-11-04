@@ -85,6 +85,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsSuperUser
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -274,6 +275,8 @@ class FinancingViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         """Allow read for anyone, require auth for write operations"""
+        if self.action in ('upsize', 'tranche'):
+            return [IsSuperUser()]
         if self.action in ['create', 'update', 'partial_update', 'destroy']:
             return [IsAuthenticated()]
         return [AllowAny()]
@@ -368,8 +371,6 @@ class FinancingViewSet(viewsets.ModelViewSet):
         from .. import financing_lifecycle as lifecycle
         from ..models import NewsReleaseFlag
 
-        if not request.user.is_superuser:
-            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
         financing = self.get_object()
         flag_id = request.data.get('source_news_flag_id')
         flag = NewsReleaseFlag.objects.filter(id=flag_id).first() if flag_id else None
@@ -408,8 +409,6 @@ class FinancingViewSet(viewsets.ModelViewSet):
         from .. import financing_lifecycle as lifecycle
         from ..models import NewsReleaseFlag
 
-        if not request.user.is_superuser:
-            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
         financing = self.get_object()
         flag_id = request.data.get('source_news_flag_id')
         flag = NewsReleaseFlag.objects.filter(id=flag_id).first() if flag_id else None

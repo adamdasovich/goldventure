@@ -82,6 +82,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsSuperUser  # superusers moderate the glossary, not staff
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -157,18 +158,6 @@ class GlossaryTermViewSet(GuardedListParamsMixin, viewsets.ReadOnlyModelViewSet)
         )
 
 
-
-
-class IsSuperUser(permissions.BasePermission):
-    """Superusers only — the documented bar for glossary moderation.
-
-    IsAdminUser checks is_staff, which quietly let staff-but-not-superuser
-    accounts approve/reject glossary content while every docstring (and the
-    sibling news-source admin endpoints) said superuser.
-    """
-
-    def has_permission(self, request, view):
-        return bool(request.user and request.user.is_superuser)
 
 
 class GlossaryTermSubmissionViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):

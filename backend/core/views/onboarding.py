@@ -86,6 +86,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsStaffOrSuperUser
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -99,7 +100,7 @@ from django.db.models import Count, Q
 # ============================================================================
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsStaffOrSuperUser])
 def scrape_company_preview(request):
     """
     Start an async company scrape preview job.
@@ -115,11 +116,6 @@ def scrape_company_preview(request):
     - job_id: ID of the scraping job
     - status: 'pending' initially
     """
-    if not (request.user.is_superuser or request.user.is_staff):
-        return Response(
-            {'error': 'Admin access required'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     url = request.data.get('url')
     if not url:
@@ -177,7 +173,7 @@ def scrape_company_preview(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsStaffOrSuperUser])
 def scrape_company_save(request):
     """
     Scrape and save company data from a website (ASYNC via Celery).
@@ -192,11 +188,6 @@ def scrape_company_save(request):
     Returns immediately with job_id. Poll /api/admin/companies/scraping-jobs/{job_id}/
     to check status.
     """
-    if not (request.user.is_superuser or request.user.is_staff):
-        return Response(
-            {'error': 'Admin access required'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     url = request.data.get('url')
     if not url:
@@ -1064,18 +1055,13 @@ def _save_projects(company, projects_data: list):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsStaffOrSuperUser])
 def list_scraping_jobs(request):
     """
     List scraping jobs with pagination.
 
     GET /api/admin/companies/scraping-jobs/
     """
-    if not (request.user.is_superuser or request.user.is_staff):
-        return Response(
-            {'error': 'Admin access required'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     from core.models import ScrapingJob
 
@@ -1106,18 +1092,13 @@ def list_scraping_jobs(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsStaffOrSuperUser])
 def list_failed_discoveries(request):
     """
     List failed company discoveries.
 
     GET /api/admin/companies/failed-discoveries/
     """
-    if not (request.user.is_superuser or request.user.is_staff):
-        return Response(
-            {'error': 'Admin access required'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     from core.models import FailedCompanyDiscovery
 
@@ -1141,18 +1122,13 @@ def list_failed_discoveries(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsStaffOrSuperUser])
 def get_scraping_job(request, job_id):
     """
     Get details of a specific scraping job.
 
     GET /api/admin/companies/scraping-jobs/<job_id>/
     """
-    if not (request.user.is_superuser or request.user.is_staff):
-        return Response(
-            {'error': 'Admin access required'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     from core.models import ScrapingJob
 
@@ -1188,18 +1164,13 @@ def get_scraping_job(request, job_id):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsStaffOrSuperUser])
 def retry_failed_discovery(request, discovery_id):
     """
     Retry a failed company discovery.
 
     POST /api/admin/companies/failed-discoveries/<discovery_id>/retry/
     """
-    if not (request.user.is_superuser or request.user.is_staff):
-        return Response(
-            {'error': 'Admin access required'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     from core.models import FailedCompanyDiscovery, ScrapingJob
     from mcp_servers.company_scraper import scrape_company_website

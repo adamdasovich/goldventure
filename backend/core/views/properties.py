@@ -87,6 +87,7 @@ from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsStaffOrSuperUser
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -270,6 +271,8 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     lookup_field = 'slug'
 
     def get_permissions(self):
+        if self.action in ('pending', 'approve', 'reject'):
+            return [IsStaffOrSuperUser()]
         if self.action in ['list', 'retrieve', 'choices', 'record_view']:
             return [AllowAny()]
         return [IsAuthenticated()]
@@ -462,14 +465,9 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         listing.save(update_fields=['views_count'])
         return Response({'views_count': listing.views_count})
 
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['get'], permission_classes=[IsStaffOrSuperUser])
     def pending(self, request):
         """Get all listings pending review (admin/superuser only)"""
-        if not request.user.is_staff and not request.user.is_superuser:
-            return Response(
-                {'detail': 'You do not have permission to view pending listings'},
-                status=status.HTTP_403_FORBIDDEN
-            )
 
         listings = PropertyListing.objects.filter(
             status='pending_review'
@@ -478,14 +476,9 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         serializer = PropertyListingListSerializer(listings, many=True, context={'request': request})
         return Response(serializer.data)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    @action(detail=True, methods=['post'], permission_classes=[IsStaffOrSuperUser])
     def approve(self, request, slug=None):
         """Approve a listing (admin/superuser only)"""
-        if not request.user.is_staff and not request.user.is_superuser:
-            return Response(
-                {'detail': 'You do not have permission to approve listings'},
-                status=status.HTTP_403_FORBIDDEN
-            )
 
         listing = self.get_object()
         if listing.status != 'pending_review':
@@ -501,14 +494,9 @@ class PropertyListingViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
         serializer = PropertyListingDetailSerializer(listing, context={'request': request})
         return Response(serializer.data)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    @action(detail=True, methods=['post'], permission_classes=[IsStaffOrSuperUser])
     def reject(self, request, slug=None):
         """Reject a listing (admin/superuser only)"""
-        if not request.user.is_staff and not request.user.is_superuser:
-            return Response(
-                {'detail': 'You do not have permission to reject listings'},
-                status=status.HTTP_403_FORBIDDEN
-            )
 
         listing = self.get_object()
         if listing.status not in ['pending_review', 'active']:

@@ -13,18 +13,14 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from ..data_exports import dashboard
 from ..models import ExportSuspension
+from ..permissions import IsSuperUser
 
 PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
-
-
-def _forbidden():
-    return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
 
 
 def _int(raw, default, low, high):
@@ -35,18 +31,14 @@ def _int(raw, default, low, high):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_exports_summary(request):
-    if not request.user.is_superuser:
-        return _forbidden()
     return Response(dashboard.summary(_int(request.query_params.get('days'), 30, 1, 365)))
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_exports_logs(request):
-    if not request.user.is_superuser:
-        return _forbidden()
     try:
         qs = dashboard.search_logs(request.query_params)
     except ValueError as exc:
@@ -61,12 +53,10 @@ def admin_exports_logs(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_export_suspend(request):
     """Suspend one user's exports until `until` (ISO date-time, read as
     Toronto time when it has no offset) or until lifted (no `until`)."""
-    if not request.user.is_superuser:
-        return _forbidden()
     target = get_user_model().objects.filter(pk=request.data.get('user_id')).first()
     if target is None:
         return Response({'error': 'No such user.'}, status=status.HTTP_404_NOT_FOUND)
@@ -91,10 +81,8 @@ def admin_export_suspend(request):
 
 
 @api_view(['DELETE'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_export_lift(request, user_id):
-    if not request.user.is_superuser:
-        return _forbidden()
     deleted, _ = ExportSuspension.objects.filter(user_id=user_id).delete()
     if not deleted:
         return Response({'error': 'That user has no suspension.'}, status=status.HTTP_404_NOT_FOUND)

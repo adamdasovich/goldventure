@@ -22,7 +22,7 @@ from django.core.cache import cache
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .. import index_calc as ic
@@ -34,6 +34,7 @@ from ..index_calc import (
 from ..models import IndexConstituent
 from ..models import Company, IndexDefinition, IndexEvent, IndexValue, MetalPrice, Project
 from ..models.indexes import BASE_DATE, BASE_VALUE
+from ..permissions import IsSuperUser
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +42,6 @@ CACHE_TTL = 600
 PUBLIC_EVENT_KINDS = ('base', 'proposal', 'reconstitution', 'deletion', 'restatement', 'share_change', 'accept',
                       'correction')
 HISTORY_MAX_DAYS = 3660
-
-
-def _superuser(request):
-    if not request.user.is_superuser:
-        return Response({'error': 'Superuser only'}, status=status.HTTP_403_FORBIDDEN)
-    return None
 
 
 def _published():
@@ -223,7 +218,7 @@ def company_benchmark(request, company_id):
 
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_index_review(request):
     """GET: the latest day per index, the stored second-Friday proposal (or a
     live one with ?recompute=1), frozen names, share counts that failed
@@ -231,9 +226,6 @@ def admin_index_review(request):
     overrides. POST {action, company_id, ...}: `override` sets
     index_commodity, `accept_price` releases a frozen name at its actual
     close, `accept_count` makes the current share count the baseline."""
-    denied = _superuser(request)
-    if denied:
-        return denied
     if request.method == 'POST':
         try:
             company = Company.objects.get(pk=int(request.data.get('company_id')), is_deleted=False)

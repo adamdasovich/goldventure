@@ -11,20 +11,18 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.models import NewsRelease
 from core.news_bodies import BODY_STATUS_LABELS, FINAL, MAX_ATTEMPTS, missing_body_queryset
+from core.permissions import IsSuperUser
 
 
 class SocratesQualityViewSet(viewsets.ViewSet):
     """GET /api/admin/socrates-quality/?days=7: the weekly report's numbers."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsSuperUser]
 
     def list(self, request):
-        if not request.user.is_superuser:
-            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
         from core.socrates_quality import quality_stats, render_report
         stats = quality_stats(days=int(request.query_params.get('days', 7)))
         stats['text'] = render_report(stats)
@@ -32,14 +30,9 @@ class SocratesQualityViewSet(viewsets.ViewSet):
 
 
 class NewsBodiesViewSet(viewsets.ViewSet):
-    permission_classes = [IsAuthenticated]
-
-    def _denied(self):
-        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
+    permission_classes = [IsSuperUser]
 
     def list(self, request):
-        if not request.user.is_superuser:
-            return self._denied()
         today = timezone.localtime().date()
         days = int(request.query_params.get('days', 30))
         window = NewsRelease.objects.filter(release_date__gte=today - timedelta(days=days))
@@ -88,8 +81,6 @@ class NewsBodiesViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def fetch(self, request):
         """{release_id} or {company_id, days?}: enqueue browser fetches, final outcomes included."""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.tasks_news_bodies import fetch_release_body_task
         release_id = request.data.get('release_id')
         company_id = request.data.get('company_id')
@@ -110,8 +101,6 @@ class NewsBodiesViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['post'])
     def paste(self, request):
         """{release_id, text, url?}: store a body the admin read in a browser."""
-        if not request.user.is_superuser:
-            return self._denied()
         from core.news_bodies import store_pasted_body
         release = NewsRelease.objects.filter(id=request.data.get('release_id')).select_related('company').first()
         if release is None:
@@ -133,8 +122,6 @@ class NewsBodiesViewSet(viewsets.ViewSet):
 
     @action(detail=False, methods=['post'])
     def sweep(self, request):
-        if not request.user.is_superuser:
-            return self._denied()
         from core.tasks_news_bodies import fetch_missing_release_bodies_task
         days = int(request.data.get('days', 30))
         fetch_missing_release_bodies_task.delay(days=days)

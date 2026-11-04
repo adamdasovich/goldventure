@@ -84,6 +84,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsSuperUser
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -310,7 +311,7 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
     # posts to /api/financings/ with source_news_flag_id, and the lifecycle
     # links the flag in that same transaction (core/financing_lifecycle.py).
 
-    @action(detail=True, methods=['post'], url_path='extract-financing')
+    @action(detail=True, methods=['post'], url_path='extract-financing', permission_classes=[IsSuperUser])
     def extract_financing(self, request, pk=None):
         """Read the financing terms out of the flagged release with Claude.
 
@@ -322,8 +323,6 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
         """
         from core import financing_extraction as extraction
 
-        if not request.user.is_superuser:
-            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
         flag = self.get_object()
         refresh = bool(request.data.get('refresh'))
         try:
@@ -371,7 +370,7 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @action(detail=False, methods=['post'], url_path='bulk-dismiss')
+    @action(detail=False, methods=['post'], url_path='bulk-dismiss', permission_classes=[IsSuperUser])
     def bulk_dismiss(self, request):
         """Dismiss many pending flags at once as false positives.
 
@@ -389,8 +388,6 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
         """
         from core.models import NewsReleaseFlag
 
-        if not request.user.is_superuser:
-            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
         ids, error = _parse_flag_ids(request)
         if error:
             return error
@@ -473,7 +470,7 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
         _link_superseded(flag, financing, request.user, (request.data.get('notes') or '')[:500])
         return Response({'flag_id': flag.id, 'created_financing_id': financing.id})
 
-    @action(detail=False, methods=['post'], url_path='bulk-supersede')
+    @action(detail=False, methods=['post'], url_path='bulk-supersede', permission_classes=[IsSuperUser])
     def bulk_supersede(self, request):
         """Link many pending flags to their recorded rounds.
 
@@ -485,8 +482,6 @@ class NewsReleaseFlagViewSet(viewsets.ReadOnlyModelViewSet):
         """
         from core.models import NewsReleaseFlag
 
-        if not request.user.is_superuser:
-            return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
         ids, error = _parse_flag_ids(request)
         if error:
             return error

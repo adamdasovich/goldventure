@@ -16,6 +16,7 @@ from django.db import transaction
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from ..permissions import IsSuperUser
 from rest_framework.response import Response
 
 from ..security_utils import is_safe_url
@@ -327,7 +328,7 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    @action(detail=True, methods=['post'], url_path='approve-pick')
+    @action(detail=True, methods=['post'], url_path='approve-pick', permission_classes=[IsSuperUser])
     def approve_pick(self, request, pk=None):
         """
         Approve the Jev pick the nightly hunt held on this flag (hunt_status
@@ -341,8 +342,6 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
         cannot be queued, the flag back to awaiting approval; 400 for a flag
         that is not awaiting approval.
         """
-        if not request.user.is_superuser:
-            return Response({'error': 'Superuser only'}, status=status.HTTP_403_FORBIDDEN)
         from core import report_queue
         try:
             flag_id = int(pk)
@@ -381,15 +380,13 @@ class NewsReportFlagViewSet(viewsets.ReadOnlyModelViewSet):
             'report_url': result.url,
         }, status=status.HTTP_201_CREATED)
 
-    @action(detail=True, methods=['post'], url_path='reject-pick')
+    @action(detail=True, methods=['post'], url_path='reject-pick', permission_classes=[IsSuperUser])
     def reject_pick(self, request, pk=None):
         """
         Body: { reason?: str }. Return a flag awaiting approval (or approved
         and not yet queued) to 'found'; its picked URL is never proposed for
         this flag again, and the next hunt crawls the flag.
         """
-        if not request.user.is_superuser:
-            return Response({'error': 'Superuser only'}, status=status.HTTP_403_FORBIDDEN)
         from core import report_queue
         reason = request.data.get('reason', '') if hasattr(request, 'data') else ''
         try:

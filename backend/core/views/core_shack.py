@@ -31,7 +31,7 @@ from django.db.models import Count
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from ..models import (
@@ -41,6 +41,7 @@ from ..models import (
 from ..models.core_shack import (
     CTA_LABEL_MAX, DEFAULT_STATS, FILINGS_NOTE_MAX, HEADLINE_MAX, PITCH_MAX, STAT_CHOICES,
 )
+from ..permissions import IsSuperUser
 from ..security_utils import is_safe_url
 
 logger = logging.getLogger(__name__)
@@ -324,10 +325,6 @@ def core_shack_archive(request):
 # Admin
 # --------------------------------------------------------------------------
 
-def _superuser(request):
-    if not request.user.is_superuser:
-        return Response({'error': 'Superuser access required'}, status=status.HTTP_403_FORBIDDEN)
-    return None
 
 
 def _row(f: CoreShackFeature) -> dict:
@@ -498,11 +495,8 @@ def _invalidate():
 
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_core_shack(request):
-    denied = _superuser(request)
-    if denied:
-        return denied
     if request.method == 'POST':
         f = CoreShackFeature(created_by=request.user)
         err = _apply(f, request.data, creating=True)
@@ -521,11 +515,8 @@ def admin_core_shack(request):
 
 
 @api_view(['GET', 'PATCH', 'DELETE'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_core_shack_detail(request, feature_id):
-    denied = _superuser(request)
-    if denied:
-        return denied
     f = CoreShackFeature.objects.select_related('company').filter(pk=feature_id).first()
     if f is None:
         return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -543,12 +534,9 @@ def admin_core_shack_detail(request, feature_id):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_core_shack_preview(request, feature_id):
     """The card as the homepage would render it, for any feature."""
-    denied = _superuser(request)
-    if denied:
-        return denied
     f = (CoreShackFeature.objects.select_related('company', 'flagship_project')
          .filter(pk=feature_id).first())
     if f is None:
@@ -561,12 +549,9 @@ IMAGE_MAX_BYTES = 2 * 1024 * 1024
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_core_shack_image(request, feature_id):
     """Multipart {file}: the project photo. JPEG/PNG/WebP, 2 MB."""
-    denied = _superuser(request)
-    if denied:
-        return denied
     f = CoreShackFeature.objects.filter(pk=feature_id).first()
     if f is None:
         return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
@@ -590,12 +575,9 @@ def admin_core_shack_image(request, feature_id):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def admin_core_shack_projects(request, company_id):
     """The company's projects, for the flagship override picker."""
-    denied = _superuser(request)
-    if denied:
-        return denied
     rows = Project.objects.filter(company_id=company_id).order_by('-is_flagship', 'name').values(
         'id', 'name', 'project_stage', 'primary_commodity', 'is_flagship')[:50]
     return Response({'results': list(rows)})

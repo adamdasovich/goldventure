@@ -20,6 +20,7 @@ from django.utils.text import slugify
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from ..permissions import IsStaffOrSuperUser
 from rest_framework.response import Response
 
 from ..models import Company, GlossaryTerm, NewsRelease, SocratesDialogue, SocratesTurn
@@ -311,7 +312,7 @@ def socrates_dialogue_detail(request, dialogue_id):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsStaffOrSuperUser])
 def socrates_dialogue_publish(request, dialogue_id):
     """
     Staff only. {publish: true|false}. Publishing gives the dialogue a slug
@@ -319,8 +320,6 @@ def socrates_dialogue_publish(request, dialogue_id):
     user's dialogue needs their ``publish_consent`` (set through PATCH);
     staff could publish anyone's private dialogue until 2026-10-24.
     """
-    if not (request.user.is_staff or request.user.is_superuser):
-        return Response({'error': 'Staff only'}, status=status.HTTP_403_FORBIDDEN)
     d = SocratesDialogue.objects.select_related('company').filter(pk=dialogue_id).first()
     if d is None:
         return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)

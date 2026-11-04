@@ -84,6 +84,7 @@ from ..constants import CacheTTL, Timeouts
 
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
+from ..permissions import IsSuperUser
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.db.models import Count, Q
@@ -205,7 +206,7 @@ def closed_financings_list(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def create_closed_financing(request):
     """
     Record a closed financing.
@@ -239,12 +240,6 @@ def create_closed_financing(request):
     """
     from core import financing_lifecycle as lifecycle
     from core.models import Financing, Company, NewsReleaseFlag
-
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Only superusers can add closed financings'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     company_id = request.data.get('company_id')
     if not company_id:
@@ -304,7 +299,7 @@ def create_closed_financing(request):
 
 
 @api_view(['PUT', 'PATCH'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsSuperUser])
 def update_closed_financing(request, financing_id):
     """
     Update an existing closed financing.
@@ -341,13 +336,6 @@ def update_closed_financing(request, financing_id):
     from core.models import Financing
     from decimal import Decimal
     from django.utils import timezone
-
-    # Superuser check
-    if not request.user.is_superuser:
-        return Response(
-            {'error': 'Only superusers can update financings'},
-            status=status.HTTP_403_FORBIDDEN
-        )
 
     # Get the financing
     try:
