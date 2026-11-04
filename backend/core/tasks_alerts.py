@@ -110,8 +110,8 @@ def _when(dt) -> str:
 
 def _watched_companies(user):
     """The briefing's watchlist, found without creating one (the same rule
-    as the briefing and the header badge: views.dashboard)."""
-    from .views.dashboard import find_default_watchlist
+    as the briefing and the header badge: company_scope)."""
+    from .company_scope import find_default_watchlist
 
     watchlist = find_default_watchlist(user)
     if watchlist is None:

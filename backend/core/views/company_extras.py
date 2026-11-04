@@ -38,9 +38,10 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from core.company_scope import live_companies
 from core.entitlements import meets_tier
 from core.models import (
-    Company, Document, DocumentChunk, EconomicStudy, FinancialDocument,
+    Document, DocumentChunk, EconomicStudy, FinancialDocument,
     FinancialDocumentSection, NewsRelease, Project, ResourceEstimate,
 )
 from core.views.company_tabs import _company_or_404
@@ -342,8 +343,8 @@ def _nearest_company_ids(company_id, n):
 
 def _similar_rows(ids):
     """The listed companies among `ids`, in that order, with the flagship's commodity."""
-    companies = {c.id: c for c in Company.objects
-                 .filter(id__in=ids, is_active=True, is_deleted=False, approval_status='approved')
+    companies = {c.id: c for c in live_companies()
+                 .filter(id__in=ids)
                  .only('id', 'name', 'slug', 'ticker_symbol', 'exchange')}
     flagships = Project.flagships_for(companies.keys())
     rows = []

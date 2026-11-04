@@ -20,6 +20,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status as http_status
 
+from ..company_scope import find_default_watchlist, live_companies, with_commodity
 from ..entitlements import FREE_PREVIEW_COUNT, tier_gated
 from ..index_briefing import company_vs_index, index_strip
 from ..models import (
@@ -41,20 +42,9 @@ NOTABLE_MOVE_PCT = 5.0         # a price move this big counts as "activity"
 # Helpers
 # --------------------------------------------------------------------------
 
-def find_default_watchlist(user):
-    """The user's watchlist (the default one, else their first), or None.
-    Never creates one: the header badge and the alerts digest read it on
-    every page load and every evening, and must not write. The one rule
-    for which list is "the" watchlist; _get_default_watchlist adds the
-    create."""
-    return (
-        Watchlist.objects.filter(user=user, is_default=True).first()
-        or Watchlist.objects.filter(user=user).first()
-    )
-
-
 def _get_default_watchlist(user):
-    """Return the user's default watchlist, creating one if none exists."""
+    """Return the user's default watchlist (company_scope.find_default_watchlist),
+    creating one if none exists."""
     watchlist = find_default_watchlist(user)
     if watchlist is None:
         watchlist = Watchlist.objects.create(
@@ -826,25 +816,18 @@ def dashboard_suggestions(request):
     if cached is not None:
         return Response(cached)
 
-    from django.db.models import F, Prefetch, Q
-    from ..index_calc import assign_commodity
+    from django.db.models import F, Q
 
-    candidates = list(
-        Company.objects.filter(
-            is_active=True, is_deleted=False, approval_status='approved',
-        )
+    candidates = with_commodity(
+        live_companies()
         .filter(
             Q(index_commodity=commodity)
             | Q(projects__primary_commodity=commodity, projects__is_active=True)
         )
         .distinct()
         .order_by(F('market_cap_usd').desc(nulls_last=True), 'name')
-        .prefetch_related(Prefetch(
-            'projects', queryset=Project.objects.filter(is_active=True),
-            to_attr='active_projects',
-        ))
     )
-    primary = [c for c in candidates if assign_commodity(c, c.active_projects)[0] == commodity]
+    primary = [c for c in candidates if c.commodity == commodity]
     picked = primary[:limit]
     if len(picked) < limit:
         chosen = {c.id for c in picked}

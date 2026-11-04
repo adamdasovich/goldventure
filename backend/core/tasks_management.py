@@ -314,9 +314,8 @@ def pipeline_config() -> Dict:
 def eligible_companies():
     """The companies the pipeline reads: the ones the profile shows (active,
     not deleted, approved), with a website."""
-    from .models import Company
-    return (Company.objects.filter(is_active=True, is_deleted=False, approval_status='approved')
-            .exclude(website=''))
+    from .company_scope import live_companies
+    return live_companies().exclude(website='')
 
 
 def due_states(now):

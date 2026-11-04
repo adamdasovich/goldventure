@@ -27,14 +27,14 @@ from decimal import Decimal
 from typing import Callable
 
 from django.conf import settings
-from django.db.models import Count, F, Max, Prefetch, Q, Sum
+from django.db.models import Count, F, Max, Q, Sum
 from django.db.models.functions import TruncMonth
 
-from core.index_calc import assign_commodity
+from core.company_scope import Scope, live_companies
 from core.models import (
     Company, CompanyPerson, EconomicStudy, Financing, FinancingStructure, FinancialDocument,
     IndexConstituent, IndexDefinition, IndexValue, InsiderFiling, InvestmentInterest, MarketData,
-    MetalPrice, NewsRelease, Project, ResourceEstimate, StockPrice, Watchlist,
+    MetalPrice, NewsRelease, Project, ResourceEstimate, StockPrice,
 )
 from core.models.insiders import EQUITY_DESIGNATION
 from core.statement_metrics import STATEMENT_KINDS, readable
@@ -125,38 +125,6 @@ def f_since(days=None, label='From'):
 
 def f_until(label='To'):
     return Filter('until', label, 'date')
-
-
-def live_companies():
-    return Company.objects.filter(is_active=True, is_deleted=False, approval_status='approved')
-
-
-class Scope:
-    """The live companies an export covers after the shared filters, each
-    with `active_projects` and `commodity` (index_calc.assign_commodity, the
-    index's own rule) attached."""
-
-    def __init__(self, user, values, *, exchange='exchange', commodity='commodity'):
-        qs = live_companies()
-        if values.get('watchlist'):
-            ids = set(Watchlist.objects.filter(user=user).values_list('companies__id', flat=True)) - {None}
-            qs = qs.filter(id__in=ids)
-        if values.get('companies'):
-            qs = qs.filter(id__in=values['companies'])
-        if exchange and values.get(exchange):
-            qs = qs.filter(exchange__in=values[exchange])
-        wanted = values.get(commodity) if commodity else None
-        self.companies = {}
-        for c in qs.prefetch_related(Prefetch('projects', queryset=Project.objects.filter(is_active=True),
-                                              to_attr='active_projects')).order_by('name'):
-            c.commodity = assign_commodity(c, c.active_projects)[0]
-            if wanted and c.commodity not in wanted:
-                continue
-            self.companies[c.id] = c
-        self.ids = list(self.companies)
-
-    def __getitem__(self, company_id):
-        return self.companies[company_id]
 
 
 def _date_window(qs, field_name, values):

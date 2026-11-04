@@ -898,11 +898,11 @@ class InsightsToolsServer(BaseMCPServer):
         days_back = max(1, min(int(params.get("days_back", 7)), 60))
         watchlist_name = (params.get("watchlist_name") or "").strip()
 
-        watchlists = Watchlist.objects.filter(user=self.user)
         if watchlist_name:
-            watchlist = watchlists.filter(name__icontains=watchlist_name).first()
+            watchlist = Watchlist.objects.filter(user=self.user, name__icontains=watchlist_name).first()
         else:
-            watchlist = watchlists.filter(is_default=True).first() or watchlists.first()
+            from core.company_scope import find_default_watchlist
+            watchlist = find_default_watchlist(self.user)
 
         if watchlist is None:
             return {
