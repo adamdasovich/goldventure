@@ -113,8 +113,8 @@ export function AskSocratesBlock({
             onClick={() => ask(p)}
             className={
               i === 0
-                ? "inline-flex min-h-11 items-center justify-center rounded-lg bg-gold-500 px-5 py-3 text-left font-semibold text-slate-900 transition-colors hover:bg-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400"
-                : "inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-600 px-5 py-3 text-left font-semibold text-slate-200 transition-colors hover:border-gold-500/60 hover:text-gold-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400"
+                ? "inline-flex min-h-11 items-center justify-center rounded-lg bg-gold-500 px-5 py-3 text-left font-semibold text-slate-900 transition-colors hover:bg-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400!"
+                : "inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-600 px-5 py-3 text-left font-semibold text-slate-200 transition-colors hover:border-gold-500/60 hover:text-gold-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400!"
             }
           >
             {p.label}

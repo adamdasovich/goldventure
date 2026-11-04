@@ -289,7 +289,16 @@ export default function PlatformMap({
   const { user } = useAuth();
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7">
+    /* data-editor-launcher-avoid: the Message the Editor launcher hides
+       while the map is under it, rather than sit on the Socrates card's
+       controls (on /platform at 390x844 it covered "Ask a question" at first
+       paint) or on the feature cards that end a desktop's first screen
+       ("Open Financings" at 1280x800). The map carries its own Message the
+       Editor card, so nothing is lost while it is in view. */
+    <div
+      data-editor-launcher-avoid
+      className="relative overflow-hidden rounded-2xl border border-slate-700/50 bg-[#0a1120] px-4 py-8 sm:px-7"
+    >
       {/* Faint gold wash behind the Socrates card, echoing the hero's mascot glow. */}
       <div
         aria-hidden="true"
@@ -312,6 +321,9 @@ export default function PlatformMap({
         <h2 className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
           Ask Socrates
         </h2>
+        {/* max-w-2xl: three lines from md up. The text is 282 characters,
+            so any width under about 94 a line makes it four and the
+            collapsed card taller. */}
         <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
           Hundreds of junior mining companies, with their press releases,
           financings and technical reports, in one library refreshed every
@@ -373,13 +385,14 @@ export default function PlatformMap({
         </Link>
 
         {/* Always rendered, hidden when collapsed, so the button's
-            aria-controls names an element that exists. Capped like the
-            paragraph above: the card spans the map since 2026-11-03, and
-            these are its longest lines. */}
+            aria-controls names an element that exists. max-w-xl, about 80
+            characters a line: seven left-aligned paragraphs, the card's
+            longest reading, which opens only on request, so the narrower
+            width costs the collapsed card nothing. */}
         <div
           id="socrates-details"
           hidden={!expanded}
-          className="mx-auto mt-4 max-w-2xl border-t border-gold-500/20 pt-4 text-left"
+          className="mx-auto mt-4 max-w-xl border-t border-gold-500/20 pt-4 text-left"
         >
           <ul className="space-y-3 text-sm leading-relaxed text-slate-300">
             {HOW_IT_WORKS.map(({ lead, body }) => (

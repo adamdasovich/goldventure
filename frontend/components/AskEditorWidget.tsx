@@ -33,15 +33,21 @@ interface AskEditorWidgetProps {
   /** Opens the site's login modal — the widget needs a signed-in user so a
    *  reply has somewhere to go. */
   onSignInClick?: () => void;
-  /** Below sm, keep the launcher hidden until the page has scrolled
-   *  REVEAL_SCROLL_PX. On the homepage it otherwise sits on the hero's
-   *  "Recent Company News" pill at first paint on a 375x812 phone. */
-  revealOnScroll?: boolean;
 }
 
-/** Past this the hero pill has cleared the launcher at every phone size the
- *  mobile suite covers (it overlapped by 24px at 375x812). */
-const REVEAL_SCROLL_PX = 64;
+/**
+ * A page marks the blocks the launcher must never sit on — controls a reader
+ * stops at, such as the homepage hero, the platform map, a footer — with
+ * `data-editor-launcher-avoid`. The launcher hides while its
+ * box, grown by AVOID_CLEARANCE_PX, meets one, at any width and any scroll
+ * position, and comes back once the block has moved clear. A fixed scroll
+ * threshold could not do this: at 64px it put the launcher on the hero's
+ * label, a question chip or the news pill at 320x568, 375x667 and 360x740,
+ * and never hid it on a phone held sideways. Content in between is not
+ * marked; it passes under the launcher as under any floating button.
+ */
+const AVOID_SELECTOR = "[data-editor-launcher-avoid]";
+const AVOID_CLEARANCE_PX = 16;
 
 function formatTime(iso: string) {
   const d = new Date(iso);
@@ -56,20 +62,27 @@ function formatTime(iso: string) {
 
 export default function AskEditorWidget({
   onSignInClick,
-  revealOnScroll = false,
 }: AskEditorWidgetProps) {
   const { isAuthenticated, accessToken } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
-  // Latched: once shown it stays, so scrolling back up does not hide it.
-  const [revealed, setRevealed] = useState(!revealOnScroll);
   /* Latched: once opened, keep the socket alive while the page lives so a
      reply still arrives (and badges the launcher) after the panel is shut. */
   const [hasOpened, setHasOpened] = useState(false);
+  /* Nothing marked is under the launcher. Starts false so the server render
+     and first paint never put it on the hero; the first check runs on mount. */
+  const [clear, setClear] = useState(false);
+  const [launcherFocused, setLauncherFocused] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const signInRef = useRef<HTMLButtonElement>(null);
+  // Where focus was when the panel opened, and whether closing returns it.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const restoreFocusRef = useRef(false);
   const typingStopRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -92,9 +105,19 @@ export default function AskEditorWidget({
   const unread = thread?.unread_for_user ?? 0;
 
   const open = useCallback(() => {
+    const active = document.activeElement;
+    returnFocusRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
     setHasOpened(true);
     setIsOpen(true);
     setError(null);
+  }, []);
+
+  /* restoreFocus false when something else takes focus straight away: the
+     sign-in button hands over to the login modal. */
+  const close = useCallback((restoreFocus = true) => {
+    restoreFocusRef.current = restoreFocus;
+    setIsOpen(false);
   }, []);
 
   // Scroll the transcript as it grows, and again when the panel reopens.
@@ -109,19 +132,31 @@ export default function AskEditorWidget({
     if (isOpen && isConnected && unread > 0) markRead();
   }, [isOpen, isConnected, unread, markRead]);
 
+  /* Opening moves focus into the panel: the composer, or for a signed-out
+     reader (no composer) the sign-in button. Opening unmounts the launcher,
+     so without this focus fell to <body>. Closing returns it to where it was,
+     or to the remounted launcher when that was the launcher itself. */
   useEffect(() => {
-    if (isOpen) inputRef.current?.focus();
+    if (isOpen) {
+      (inputRef.current ?? signInRef.current ?? closeRef.current)?.focus();
+      return;
+    }
+    if (!restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const back = returnFocusRef.current;
+    returnFocusRef.current = null;
+    (back?.isConnected ? back : launcherRef.current)?.focus();
   }, [isOpen]);
 
   // Escape closes the panel, matching the site's other overlays.
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsOpen(false);
+      if (e.key === "Escape") close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen]);
+  }, [isOpen, close]);
 
   // Opened from elsewhere on the page (the platform map card).
   useEffect(() => {
@@ -129,16 +164,53 @@ export default function AskEditorWidget({
     return () => window.removeEventListener(ASK_EDITOR_OPEN_EVENT, open);
   }, [open]);
 
-  // Checked once on mount too: a reload restores the scroll position.
+  /* Re-checked on scroll, on resize (a phone turned sideways) and whenever
+     the page's height changes (images, the Core Shack card arriving), once
+     per frame. The hidden launcher keeps its box (visibility, not display),
+     so the check measures where it actually sits, safe-area inset included. */
   useEffect(() => {
-    if (revealed) return;
-    const onScroll = () => {
-      if (window.scrollY > REVEAL_SCROLL_PX) setRevealed(true);
+    if (isOpen) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const launcher = launcherRef.current;
+      if (!launcher) return;
+      const l = launcher.getBoundingClientRect();
+      const top = l.top - AVOID_CLEARANCE_PX;
+      const left = l.left - AVOID_CLEARANCE_PX;
+      const hit = Array.from(document.querySelectorAll(AVOID_SELECTOR)).some(
+        (el) => {
+          const r = el.getBoundingClientRect();
+          return (
+            r.bottom > top &&
+            r.top < l.bottom &&
+            r.right > left &&
+            r.left < l.right
+          );
+        },
+      );
+      setClear(!hit);
     };
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, [revealed]);
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(check);
+    };
+    check();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    const resize = new ResizeObserver(schedule);
+    resize.observe(document.body);
+    return () => {
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      resize.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [isOpen]);
+
+  /* Once the panel has been used the launcher stays, since it carries the
+     reply badge; while it has focus it stays too, so keyboard focus is
+     never left on an invisible control. */
+  const launcherVisible = hasOpened || clear || launcherFocused;
 
   const handleSend = useCallback(() => {
     const body = draft.trim();
@@ -178,18 +250,23 @@ export default function AskEditorWidget({
   return (
     <>
       {/* ─── Launcher ───────────────────────────────────────────────────
-          Bottom-right, above the mobile safe area. No other floating UI to
-          dodge; the page content under it at first paint is what
-          revealOnScroll is for. */}
+          Bottom-right, above the mobile safe area; hidden while it would sit
+          on a block marked data-editor-launcher-avoid (see AVOID_SELECTOR).
+          On a phone the global WatchEmailPrompt toast shares this edge and
+          sits above it (z-50) until answered. */}
       {!isOpen && (
         <button
+          ref={launcherRef}
           type="button"
           onClick={open}
+          onFocus={() => setLauncherFocused(true)}
+          onBlur={() => setLauncherFocused(false)}
           aria-label="Message the editor a question about this site"
           className={`group fixed z-40 right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] sm:right-6 sm:bottom-6
-                     ${revealed ? "flex" : "hidden sm:flex"} items-center gap-2.5 rounded-full border border-gold-500/50 bg-slate-900/95
+                     flex items-center gap-2.5 rounded-full border border-gold-500/50 bg-slate-900/95
                      px-4 py-3 min-h-12 shadow-xl shadow-black/40 backdrop-blur
-                     transition-colors hover:border-gold-500 hover:bg-slate-800`}
+                     transition-[color,background-color,border-color,opacity,visibility] duration-200 hover:border-gold-500 hover:bg-slate-800
+                     ${launcherVisible ? "visible opacity-100" : "invisible opacity-0"}`}
         >
           <span className="relative flex h-6 w-6 shrink-0 items-center justify-center">
             <svg
@@ -259,8 +336,9 @@ export default function AskEditorWidget({
               </p>
             </div>
             <button
+              ref={closeRef}
               type="button"
-              onClick={() => setIsOpen(false)}
+              onClick={() => close()}
               aria-label="Close Message the Editor"
               className="-mr-2 -mt-1 rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-700/60 hover:text-slate-200"
             >
@@ -289,9 +367,10 @@ export default function AskEditorWidget({
                 land right here.
               </p>
               <button
+                ref={signInRef}
                 type="button"
                 onClick={() => {
-                  setIsOpen(false);
+                  close(false);
                   onSignInClick?.();
                 }}
                 className="rounded-lg bg-gold-500 px-5 py-2.5 min-h-11 text-sm font-semibold text-slate-900 transition-colors hover:bg-gold-400"

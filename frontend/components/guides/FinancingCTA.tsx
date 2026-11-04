@@ -63,19 +63,19 @@ export function FinancingCTA({ heading, children }: FinancingCTAProps) {
       <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3">
         <Link
           href="/open-financings"
-          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-gold-500 px-5 py-3 font-semibold text-slate-900 transition-colors hover:bg-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400"
+          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-gold-500 px-5 py-3 font-semibold text-slate-900 transition-colors hover:bg-gold-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400!"
         >
           Browse open financings
         </Link>
         <Link
           href="/open-financings#how-this-list-works"
-          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-600 px-5 py-3 font-semibold text-slate-200 transition-colors hover:border-gold-500/60 hover:text-gold-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400"
+          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-600 px-5 py-3 font-semibold text-slate-200 transition-colors hover:border-gold-500/60 hover:text-gold-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400!"
         >
           How participation works
         </Link>
         <Link
           href="/financial-hub/qualification"
-          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-600 px-5 py-3 font-semibold text-slate-200 transition-colors hover:border-gold-500/60 hover:text-gold-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400"
+          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-600 px-5 py-3 font-semibold text-slate-200 transition-colors hover:border-gold-500/60 hover:text-gold-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400!"
         >
           Accredited investor status
         </Link>

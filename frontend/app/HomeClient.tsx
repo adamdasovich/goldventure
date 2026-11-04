@@ -18,7 +18,9 @@ import IndexTicker from "@/components/indexes/IndexTicker";
 import PlatformMap from "@/components/PlatformMap";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
 import type { PlatformStats } from "@/lib/platformStats";
-import AskSocratesLink from "@/components/socrates/AskSocratesLink";
+import AskSocratesLink, {
+  CHIP_SHAPE,
+} from "@/components/socrates/AskSocratesLink";
 import { ASK_SOCRATES_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 
@@ -150,7 +152,13 @@ export default function HomeClient({
       {/* Four stacked decorative layers came off here — a grid overlay, a
           pulsing radial wash and a particle field. Depth now comes from
           spacing and scale, which is what the 2026 reference work does. */}
-      <section className="relative pt-6 md:pt-8 pb-2 md:pb-3 px-4 sm:px-6 lg:px-8 overflow-hidden">
+      {/* data-editor-launcher-avoid: the Message the Editor launcher stays
+          off the hero (and the Core Shack card, the platform map and the
+          footer) at any size. */}
+      <section
+        data-editor-launcher-avoid
+        className="relative pt-6 md:pt-8 pb-2 md:pb-3 px-4 sm:px-6 lg:px-8 overflow-hidden"
+      >
         <div className="absolute inset-0 bg-linear-to-b from-[#0a0e1a] via-slate-900 to-slate-900"></div>
 
         {/* One composition filling the zone between the ticker and the map
@@ -182,35 +190,29 @@ export default function HomeClient({
             </h1>
             {/* Show what to ask, not only that you can: three questions
                 that prefill Socrates, and one answer he has already given,
-                readable without an account. The button row under them came
-                off 2026-11-03 for vertical room: the label is now the empty
-                entry to /ask-socrates. Its padding, cancelled by the negative
-                margin, makes a 44px target at every width (tablets included:
-                it is the hero's only real link there); the paragraph's mb-3.5
-                equals the padding below the text, so the target stops at the
-                chip row instead of running under the first chip. The focus
-                ring is drawn inside that box (the `!` beats globals.css's
-                unlayered *:focus-visible) so it crosses neither. The news
-                link sits in the chip row in slate so it does not read as a
-                fourth question. */}
-            <p className="mb-3.5 text-xs uppercase tracking-[0.14em]">
-              <Link
-                href={ASK_SOCRATES_PATH}
-                onClick={() =>
-                  trackSocrates("open", {
-                    surface: "home",
-                    via: "home_hero_label",
-                  })
-                }
-                className="-my-3.5 inline-flex items-center gap-1 py-3.5 text-slate-400 transition-colors hover:text-gold-300 focus-visible:-outline-offset-2!"
-              >
-                Ask Socrates
-                <span aria-hidden="true">&rarr;</span>
-              </Link>
-            </p>
-            <div
-              className={`${latestAnswer ? "mb-3 " : ""}flex flex-wrap items-center justify-center gap-2 sm:justify-start`}
+                readable without an account. */}
+            {/* The empty entry to /ask-socrates since the button row came
+                off (2026-11-03), and on a tablet the hero's only plain link
+                to it, so 44px at every width. The top padding sits in the
+                h1's mb-4 (-mt-3.5) and the bottom padding is the gap to the
+                chips, so the target ends where they start. The side padding,
+                cancelled the same way, keeps the ring drawn inside the box
+                off the label's own letters as well as the h1 and the chips
+                (the `!` beats globals.css's unlayered *:focus-visible). */}
+            <Link
+              href={ASK_SOCRATES_PATH}
+              onClick={() =>
+                trackSocrates("open", {
+                  surface: "home",
+                  via: "home_hero_label",
+                })
+              }
+              className="-mx-2 -mt-3.5 inline-flex items-center gap-1 px-2 py-3.5 text-xs uppercase tracking-[0.14em] text-slate-400 transition-colors hover:text-gold-300 focus-visible:-outline-offset-4!"
             >
+              Ask Socrates
+              <span aria-hidden="true">&rarr;</span>
+            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
               {HERO_QUESTIONS.map((q) => (
                 <AskSocratesLink
                   key={q.label}
@@ -220,9 +222,11 @@ export default function HomeClient({
                   {q.label}
                 </AskSocratesLink>
               ))}
+              {/* The chips' shape in slate, so it does not read as a fourth
+                  question. */}
               <Link
                 href="/news"
-                className="inline-flex min-h-11 md:min-h-9 items-center gap-1 rounded-full border border-slate-600 px-3 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-slate-400 hover:text-slate-100"
+                className={`${CHIP_SHAPE} border-slate-600 text-slate-300 hover:border-slate-400 hover:text-slate-100`}
               >
                 Recent Company News
                 <span aria-hidden="true">&rarr;</span>
@@ -237,7 +241,7 @@ export default function HomeClient({
                     via: "home_hero",
                   })
                 }
-                className="inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-0"
+                className="mt-3 inline-flex min-h-11 max-w-full items-center gap-1 text-sm text-slate-400 transition-colors hover:text-gold-300 md:min-h-0"
               >
                 <span className="shrink-0">Read an answer:</span>
                 <span className="truncate text-slate-300">
@@ -254,6 +258,7 @@ export default function HomeClient({
       {coreShack && (
         <section
           aria-label="The Core Shack"
+          data-editor-launcher-avoid
           className="px-4 sm:px-6 lg:px-8 pt-2 md:pt-3 pb-2 md:pb-4"
         >
           <div className="max-w-5xl mx-auto">
@@ -348,7 +353,10 @@ export default function HomeClient({
       )}
 
       {/* ════════ Footer ════════ */}
-      <footer className="glass-nav py-12 px-4 sm:px-6 lg:px-8">
+      <footer
+        data-editor-launcher-avoid
+        className="glass-nav py-12 px-4 sm:px-6 lg:px-8"
+      >
         <div className="max-w-7xl mx-auto">
           {/* Top: logo + nav + social */}
           <div className="flex flex-col md:flex-row items-center justify-between gap-8 mb-8">
@@ -455,11 +463,11 @@ export default function HomeClient({
       </footer>
 
       {/* Live line to a human, distinct from the AI assistant in the hero.
-          Floats bottom-right; the homepage has no other fixed UI there. */}
-      <AskEditorWidget
-        onSignInClick={() => setShowLogin(true)}
-        revealOnScroll
-      />
+          Floats bottom-right, off the blocks marked
+          data-editor-launcher-avoid above: at the top of a 375x812 phone it
+          sat on the hero's Recent Company News pill, and at the bottom of
+          the page on the footer's Privacy, Glossary and Guides links. */}
+      <AskEditorWidget onSignInClick={() => setShowLogin(true)} />
     </div>
   );
 }

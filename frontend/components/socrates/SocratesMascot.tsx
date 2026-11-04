@@ -99,7 +99,7 @@ export default function SocratesMascot({
       onTouchMove={onTouchEnd}
       onTouchCancel={onTouchEnd}
       title={MASCOT_TOOLTIP}
-      className="relative shrink-0 cursor-pointer bg-transparent border-0 p-0 select-none focus:outline-none focus-visible:outline-2 focus-visible:outline-gold-500 focus-visible:outline-offset-4 rounded-full"
+      className="relative shrink-0 cursor-pointer bg-transparent border-0 p-0 select-none focus:outline-none focus-visible:outline-2 focus-visible:outline-gold-500 focus-visible:outline-offset-4! rounded-full"
       aria-label="Ask Socrates"
       style={{ WebkitTouchCallout: "none" }}
     >

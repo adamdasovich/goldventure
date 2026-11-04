@@ -21,6 +21,14 @@ interface AskSocratesLinkProps {
   children?: ReactNode;
 }
 
+/* 44px tall on a phone: the mobile suite's touch-target goal (WCAG 2.5.5,
+   Apple's HIG; 2.5.8 is the 24px floor). Its widest viewport is a 667px
+   landscape phone, past sm, so the floor comes off only from md. Exported for a pill that shares a row with
+   these chips but is not a question (the homepage hero's news link), so the
+   row keeps one height when this changes. */
+export const CHIP_SHAPE =
+  "inline-flex min-h-11 md:min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors";
+
 /**
  * "Ask Socrates" next to a fact a reader might question: a release, a
  * financing, an insider trade, an index move, a tool's result. One
@@ -35,12 +43,9 @@ export default function AskSocratesLink({
   className = "",
   children,
 }: AskSocratesLinkProps) {
-  /* 44px tall on a phone: the mobile suite holds touch targets to WCAG
-     2.5.8. Its widest viewport is a 667px landscape phone, past sm, so the
-     floor comes off only from md. */
   const base =
     variant === "chip"
-      ? "inline-flex min-h-11 md:min-h-9 items-center gap-1.5 rounded-full border border-gold-500/40 px-3 py-1 text-xs font-medium text-gold-300 transition-colors hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200"
+      ? `${CHIP_SHAPE} border-gold-500/40 text-gold-300 hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-200`
       : "inline-flex items-center gap-1 text-sm font-medium text-gold-400 underline-offset-2 transition-colors hover:text-gold-300 hover:underline";
   return (
     <Link
