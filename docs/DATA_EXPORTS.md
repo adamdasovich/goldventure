@@ -1087,6 +1087,36 @@ required."}` or `"Admin access required."` instead of each view's own
   over whole `news_releases` rows, full text included, for up to 90 days.
   The code predates this round; it is not fixed here.
 
+### 5.6 Follow-ups (approved 2026-11-04)
+
+- **The news-bodies board.** Each of its queries was timed on production
+  (days=30, 30 s cap). Only the "with chunks" count was slow: the 8-30
+  and 31-90 day buckets ran past 30 s. As an `Exists` subquery it takes
+  0.01-0.04 s and gives the same numbers. `tests_news_bodies.BoardTests`
+  pins that a release with three chunks counts once.
+- **The other eight admin pages** now call `authorizedFetch` instead of a raw
+  `fetch` with `Bearer ${accessToken}` (13 calls): companies, its failed,
+  jobs, pending and update pages, core-shack's image upload,
+  document-summary and glossary/pending.
+  - On the update page, DRF's absolute `next` link is turned into the path
+    `authorizedFetch` takes.
+  - core-shack's server action (`actions.ts`) keeps its token argument; it
+    runs on the server.
+  - Two non-admin files build the header the same way and are not touched:
+    `companies/[id]/events/[eventId]` and `FinancingWizard`.
+- **Chips on phones.** Every ChipGroup look is now at least 44x44 under
+  `md` (768px), the site's phone cut-off, and steps down from there.
+  - The gold `chip` and `segment` looks used to step down at `sm`
+    (640px), so a phone held sideways (667px) got 30-36px chips. `pill`
+    and `tab` had no phone floor at all.
+  - The two one-off looks short of it, the answers list (36px) and the
+    weekly report's drill chips (about 24px), take the same
+    `PHONE_TARGET`.
+  - `tests/mobile/touch-targets.spec.ts` now also measures `/insiders`,
+    the insider-placements tool, `/data-exports`, `/ask-socrates/answers`
+    and `/reports/weekly`. None of the chip pages was in its routes, which
+    is how this passed.
+
 ### 5.4 The standard from here on
 
 - **A new downloadable dataset is a catalog entry.** No view writes a CSV by

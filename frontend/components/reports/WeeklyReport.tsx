@@ -12,13 +12,16 @@
  */
 
 import Link from "next/link";
-import ChipGroup, { type ChipClasses } from "@/components/ui/ChipGroup";
+import ChipGroup, {
+  PHONE_TARGET,
+  type ChipClasses,
+} from "@/components/ui/ChipGroup";
 import { formatMoney } from "@/lib/insiders";
 import { useMemo, useState } from "react";
 
 /* The drill board's commodity filter, on the report's light paper. */
 const DRILL_CHIP: ChipClasses = {
-  base: "rounded-full border px-2.5 py-1 text-xs font-medium",
+  base: `${PHONE_TARGET} rounded-full border px-2.5 py-1 text-xs font-medium md:min-h-0`,
   on: "border-gold-600 bg-gold-600 text-white",
   off: "border-slate-300 bg-white text-slate-700 hover:border-slate-400",
 };

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
-import { companyAPI, ApiError } from "@/lib/api";
+import { authorizedFetch, companyAPI, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import CoreShackCard from "@/components/core-shack/CoreShackCard";
@@ -297,14 +297,10 @@ export default function CoreShackAdminPage() {
     setSaving(true);
     try {
       // No Content-Type header: the browser adds the multipart boundary.
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/admin/core-shack/${editing}/image/`,
-        {
-          method: "POST",
-          headers: { Authorization: `Bearer ${accessToken}` },
-          body: fd,
-        },
-      );
+      const res = await authorizedFetch(`/admin/core-shack/${editing}/image/`, {
+        method: "POST",
+        body: fd,
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setForm((f) => ({ ...f, image_url: data.image_url }));

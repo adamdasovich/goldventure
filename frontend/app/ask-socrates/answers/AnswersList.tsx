@@ -3,13 +3,16 @@
 import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import ChipGroup, { type ChipClasses } from "@/components/ui/ChipGroup";
+import ChipGroup, {
+  PHONE_TARGET,
+  type ChipClasses,
+} from "@/components/ui/ChipGroup";
 import type { SocratesPublicRow } from "@/lib/api";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 
 const COMPANY_CHIP: ChipClasses = {
-  base: "inline-flex min-h-9 items-center rounded-full border px-3 py-1 text-xs transition-colors",
+  base: `${PHONE_TARGET} inline-flex items-center justify-center rounded-full border px-3 py-1 text-xs transition-colors md:min-h-9`,
   on: "border-gold-500/60 bg-gold-500/10 text-gold-200",
   off: "border-slate-700 text-slate-400 hover:border-gold-500/40 hover:text-gold-300",
 };

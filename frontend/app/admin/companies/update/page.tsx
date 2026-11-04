@@ -4,6 +4,7 @@ import { exchangeLabel } from "@/lib/companySeo";
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
+import { authorizedFetch } from "@/lib/api";
 
 interface Company {
   id: number;
@@ -45,19 +46,22 @@ export default function UpdateCompanyPage() {
         // Follow pagination: a single default fetch returned only the first
         // 50 companies, so most could never be selected for re-scraping
         const all: Company[] = [];
-        let url: string | null = "/api/companies/?page_size=100";
-        while (url) {
-          const response: Response = await fetch(url, {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
-          });
+        let path: string | null = "/companies/?page_size=100";
+        while (path) {
+          const response: Response = await authorizedFetch(path);
           if (!response.ok) {
             throw new Error("Failed to fetch companies");
           }
           const data = await response.json();
           all.push(...(data.results || data));
-          url = data.next || null;
+          // DRF's `next` is absolute (https://.../api/companies/?page=2...);
+          // authorizedFetch takes the part after /api.
+          if (data.next) {
+            const next = new URL(data.next);
+            path = next.pathname.replace(/^\/api/, "") + next.search;
+          } else {
+            path = null;
+          }
         }
         setCompanies(all);
       } catch (err) {
@@ -92,12 +96,9 @@ export default function UpdateCompanyPage() {
     setUpdateResult(null);
 
     try {
-      const response = await fetch("/api/admin/companies/scrape-save/", {
+      const response = await authorizedFetch("/admin/companies/scrape-save/", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url: selectedCompany.website,
           update_existing: true,

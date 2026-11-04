@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { authorizedFetch } from "@/lib/api";
 
 interface FailedDiscovery {
   id: number;
@@ -23,11 +24,7 @@ export default function FailedDiscoveriesPage() {
   // State is set only in the response handlers, so the effect below can
   // start the request without a synchronous state update.
   const fetchDiscoveries = () =>
-    fetch("/api/admin/companies/failed-discoveries/", {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    })
+    authorizedFetch("/admin/companies/failed-discoveries/")
       .then(async (response) => {
         if (!response.ok) {
           throw new Error("Failed to fetch failed discoveries");
@@ -47,7 +44,6 @@ export default function FailedDiscoveriesPage() {
     if (accessToken) {
       fetchDiscoveries();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchDiscoveries is recreated each render; depending on it would refetch in a loop
   }, [accessToken]);
 
   const handleRetry = async (discovery: FailedDiscovery) => {
@@ -55,14 +51,9 @@ export default function FailedDiscoveriesPage() {
     setError(null);
 
     try {
-      const response = await fetch(
-        `/api/admin/companies/failed-discoveries/${discovery.id}/retry/`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        },
+      const response = await authorizedFetch(
+        `/admin/companies/failed-discoveries/${discovery.id}/retry/`,
+        { method: "POST" },
       );
 
       if (!response.ok) {

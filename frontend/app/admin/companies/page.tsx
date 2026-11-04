@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
+import { authorizedFetch } from "@/lib/api";
 import OnboardingChecklist from "@/components/admin/OnboardingChecklist";
 
 interface ScrapedCompany {
@@ -50,89 +51,81 @@ export default function CompanyOnboardingPage() {
   }, []);
 
   // Poll for onboarding job completion
-  const pollOnboardingStatus = useCallback(
-    async (jobId: number) => {
-      try {
-        const response = await fetch(
-          `/api/admin/companies/scraping-jobs/${jobId}/`,
-          {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
-          },
+  const pollOnboardingStatus = useCallback(async (jobId: number) => {
+    try {
+      const response = await authorizedFetch(
+        `/admin/companies/scraping-jobs/${jobId}/`,
+      );
+
+      if (!response.ok) {
+        throw new Error("Failed to check onboarding status");
+      }
+
+      const jobData: ScrapingJobStatus = await response.json();
+
+      if (jobData.status === "running" || jobData.status === "pending") {
+        setOnboardingStatus(
+          jobData.status === "running"
+            ? "Scraping and saving company data..."
+            : "Waiting in queue...",
         );
+        return; // Keep polling
+      }
 
-        if (!response.ok) {
-          throw new Error("Failed to check onboarding status");
-        }
+      // Job completed - stop polling
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
 
-        const jobData: ScrapingJobStatus = await response.json();
+      setIsOnboarding(false);
 
-        if (jobData.status === "running" || jobData.status === "pending") {
-          setOnboardingStatus(
-            jobData.status === "running"
-              ? "Scraping and saving company data..."
-              : "Waiting in queue...",
-          );
-          return; // Keep polling
-        }
-
-        // Job completed - stop polling
-        if (pollIntervalRef.current) {
-          clearInterval(pollIntervalRef.current);
-          pollIntervalRef.current = null;
-        }
-
-        setIsOnboarding(false);
-
-        if (jobData.status === "success" || jobData.status === "partial") {
-          // Extract company info from job data. 'partial' means saved with
-          // some sections failed — it used to fall through silently, leaving
-          // the admin with a stopped spinner and no outcome at all.
-          const companyData = jobData.data_extracted?.company;
-          setSaveResult({
-            success: true,
-            company_id: jobData.company_id || undefined,
-            company_name: companyData?.name || "Company",
-          });
-          if (jobData.company_id) setChecklistId(jobData.company_id);
-          setOnboardingStatus(
-            jobData.status === "partial"
-              ? "Saved with some sections failed — check the job details."
-              : "",
-          );
-        } else if (
-          jobData.status === "failed" ||
-          jobData.status === "cancelled"
-        ) {
-          setError(
-            jobData.error_messages?.[0] ||
-              (jobData.status === "cancelled"
-                ? "Onboarding was cancelled"
-                : "Onboarding failed"),
-          );
-          setOnboardingStatus("");
-        } else {
-          // Unknown terminal status — surface it rather than ending silently
-          setError(`Onboarding ended with status: ${jobData.status}`);
-          setOnboardingStatus("");
-        }
-      } catch (err) {
-        if (pollIntervalRef.current) {
-          clearInterval(pollIntervalRef.current);
-          pollIntervalRef.current = null;
-        }
-        setIsOnboarding(false);
+      if (jobData.status === "success" || jobData.status === "partial") {
+        // Extract company info from job data. 'partial' means saved with
+        // some sections failed — it used to fall through silently, leaving
+        // the admin with a stopped spinner and no outcome at all.
+        const companyData = jobData.data_extracted?.company;
+        setSaveResult({
+          success: true,
+          company_id: jobData.company_id || undefined,
+          company_name: companyData?.name || "Company",
+        });
+        if (jobData.company_id) setChecklistId(jobData.company_id);
+        setOnboardingStatus(
+          jobData.status === "partial"
+            ? "Saved with some sections failed — check the job details."
+            : "",
+        );
+      } else if (
+        jobData.status === "failed" ||
+        jobData.status === "cancelled"
+      ) {
         setError(
-          err instanceof Error
-            ? err.message
-            : "An error occurred while checking status",
+          jobData.error_messages?.[0] ||
+            (jobData.status === "cancelled"
+              ? "Onboarding was cancelled"
+              : "Onboarding failed"),
         );
         setOnboardingStatus("");
+      } else {
+        // Unknown terminal status — surface it rather than ending silently
+        setError(`Onboarding ended with status: ${jobData.status}`);
+        setOnboardingStatus("");
       }
-    },
-    [accessToken],
-  );
+    } catch (err) {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+      setIsOnboarding(false);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "An error occurred while checking status",
+      );
+      setOnboardingStatus("");
+    }
+  }, []);
 
   // Single-step onboarding: scrape and save in one action
   const handleOnboard = async () => {
@@ -148,12 +141,9 @@ export default function CompanyOnboardingPage() {
 
     try {
       // Call scrape-save directly (scrapes AND saves in one step)
-      const response = await fetch("/api/admin/companies/scrape-save/", {
+      const response = await authorizedFetch("/admin/companies/scrape-save/", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: url.trim() }),
       });
 
@@ -428,9 +418,9 @@ export default function CompanyOnboardingPage() {
               </h3>
               <p className="text-slate-300">
                 <strong>{saveResult.company_name}</strong> has been added to the
-                database. The news crawl, the team-page read and the backfill
-                of every other pipeline run on their own; the checklist below
-                shows each one landing.
+                database. The news crawl, the team-page read and the backfill of
+                every other pipeline run on their own; the checklist below shows
+                each one landing.
               </p>
               <Link
                 href={`/companies/${saveResult.company_id}`}

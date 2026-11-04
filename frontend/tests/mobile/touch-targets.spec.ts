@@ -33,6 +33,13 @@ const ROUTES = [
   "/pricing",
   "/store",
   "/investor-tools",
+  // Pages built on components/ui/ChipGroup. Its pill and tab looks were
+  // 26-32px on phones until 2026-11-04, unseen because no page here used them.
+  "/insiders",
+  "/investor-tools/insider-placements",
+  "/data-exports",
+  "/ask-socrates/answers",
+  "/reports/weekly",
 ];
 
 const HARD_MIN = 24;

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { authorizedFetch } from "@/lib/api";
 
 interface ScrapingJob {
   id: number;
@@ -28,11 +29,7 @@ export default function ScrapingJobsPage() {
   // State is set only in the response handlers, so the effect below can
   // start the request without a synchronous state update.
   const fetchJobs = () =>
-    fetch("/api/admin/companies/scraping-jobs/", {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    })
+    authorizedFetch("/admin/companies/scraping-jobs/")
       .then(async (response) => {
         if (!response.ok) {
           throw new Error("Failed to fetch scraping jobs");
@@ -52,7 +49,6 @@ export default function ScrapingJobsPage() {
     if (accessToken) {
       fetchJobs();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchJobs is recreated each render; depending on it would refetch in a loop
   }, [accessToken]);
 
   const getStatusBadge = (status: string) => {

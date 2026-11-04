@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, authorizedFetch } from "@/lib/api";
 import {
   Card,
   CardHeader,
@@ -54,15 +54,8 @@ export default function PendingGlossaryTermsPage() {
   // synchronous state update.
   const fetchPendingSubmissions = () =>
     (accessToken
-      ? // Kept as a raw fetch: the 403 branch below needs the status.
-        fetch(
-          `${process.env.NEXT_PUBLIC_API_URL}/glossary/submissions/pending/`,
-          {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
-          },
-        )
+      ? // The raw Response: the 403 branch below needs the status.
+        authorizedFetch("/glossary/submissions/pending/")
       : Promise.reject(new Error("no-token"))
     )
       .then(async (response) => {

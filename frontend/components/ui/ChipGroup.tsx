@@ -7,14 +7,17 @@ import type { ReactNode } from "react";
  * means -- set it, or add / remove it -- so a click can also fetch, track or
  * navigate.
  *
- * Each variant is the classes its pages had in their own copies before
- * 2026-11-04 (docs/DATA_EXPORTS.md §5.2 F2), so moving a page here changed
- * nothing it renders. `classes` replaces the variant for a one-off look.
+ * Each variant began as the classes its pages had in their own copies
+ * (docs/DATA_EXPORTS.md §5.2 F2); all four then gained the phone floor.
+ * `classes` replaces the variant for a one-off look.
  *
- *   chip     gold, round, 44px tall on phones (tests/mobile/touch-targets)
+ *   chip     gold, round
  *   segment  gold, squarer and larger: a choice that changes a file's shape
  *   tab      gold, rounded-lg: the window or mode a board shows
  *   pill     slate and small: a filter or sort over a table
+ *
+ * All four are 44x44 on phones; a one-off `classes` look must carry that
+ * floor itself (PHONE_TARGET).
  *
  * `children` follow the chips inside the same row (a "clear" button).
  */
@@ -32,24 +35,29 @@ export interface ChipClasses {
   off: string;
 }
 
+// Every look is at least 44x44 under md (768px), the site's phone cut-off
+// (tests/mobile/touch-targets.spec.ts), and steps down from there as the
+// controls that bypass ui/Button do.
+export const PHONE_TARGET = "min-h-11 min-w-11 md:min-w-0";
+
 const VARIANTS = {
   chip: {
-    base: "min-h-[44px] rounded-full border px-3 text-xs transition-colors sm:min-h-[30px]",
+    base: `${PHONE_TARGET} rounded-full border px-3 text-xs transition-colors md:min-h-[30px]`,
     on: "border-gold-500 bg-gold-500/15 text-gold-300",
     off: "border-slate-600 text-slate-400 hover:border-slate-400",
   },
   segment: {
-    base: "min-h-[44px] rounded-md border px-4 text-sm transition-colors sm:min-h-[36px]",
+    base: `${PHONE_TARGET} rounded-md border px-4 text-sm transition-colors md:min-h-9`,
     on: "border-gold-500 bg-gold-500/15 text-gold-300",
     off: "border-slate-600 text-slate-300 hover:border-slate-400",
   },
   tab: {
-    base: "px-3 py-1.5 text-sm rounded-lg border transition-colors",
+    base: `${PHONE_TARGET} px-3 py-1.5 text-sm rounded-lg border transition-colors md:min-h-0`,
     on: "bg-gold-500/15 text-gold-300 border-gold-500/40",
     off: "text-slate-400 border-slate-700 hover:text-slate-200 hover:bg-slate-800/60",
   },
   pill: {
-    base: "px-3 py-1 text-xs rounded-full border transition-colors",
+    base: `${PHONE_TARGET} px-3 py-1 text-xs rounded-full border transition-colors md:min-h-0`,
     on: "bg-slate-700 text-slate-100 border-slate-500",
     off: "text-slate-400 border-slate-700 hover:text-slate-200",
   },

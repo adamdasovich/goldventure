@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
+import { authorizedFetch } from "@/lib/api";
 import { useRouter } from "next/navigation";
 
 interface Submitter {
@@ -61,11 +62,7 @@ export default function PendingCompaniesPage() {
 
   // State is set only in the response handlers.
   const fetchPendingCompanies = () =>
-    fetch(`/api/companies/pending/?page=${page}&limit=20`, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    })
+    authorizedFetch(`/companies/pending/?page=${page}&limit=20`)
       .then(async (response) => {
         if (!response.ok) {
           if (response.status === 403) {
@@ -109,12 +106,10 @@ export default function PendingCompaniesPage() {
 
     setActionInProgress(company.id);
     try {
-      const response = await fetch(`/api/companies/${company.id}/approve/`, {
-        method: "PATCH",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
+      const response = await authorizedFetch(
+        `/companies/${company.id}/approve/`,
+        { method: "PATCH" },
+      );
 
       if (!response.ok) {
         const data = await response.json();
@@ -139,14 +134,11 @@ export default function PendingCompaniesPage() {
 
     setActionInProgress(showRejectModal.id);
     try {
-      const response = await fetch(
-        `/api/companies/${showRejectModal.id}/reject/`,
+      const response = await authorizedFetch(
+        `/companies/${showRejectModal.id}/reject/`,
         {
           method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ reason: rejectionReason }),
         },
       );
