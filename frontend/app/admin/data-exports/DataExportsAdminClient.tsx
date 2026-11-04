@@ -7,13 +7,10 @@ import ActivityChart, {
   type ChartPoint,
   type ChartSeries,
 } from "@/components/admin/data-exports/ActivityChart";
-import LogSearch, {
-  formatMs,
-  formatWhen,
-} from "@/components/admin/data-exports/LogSearch";
+import LogSearch from "@/components/admin/data-exports/LogSearch";
 import SuspendDialog from "@/components/admin/data-exports/SuspendDialog";
 import { Button } from "@/components/ui/Button";
-import { formatBytes } from "@/lib/dataExportsApi";
+import { ago, formatBytes, formatMs, formatWhen } from "@/lib/format";
 import {
   exportsAdminAPI,
   type ExportsSummary,
@@ -48,15 +45,6 @@ const LIMIT_LABELS: Record<string, string> = {
   alert_new_account_files: "Alert: files from a new account",
   alert_shared_ip_accounts: "Alert: accounts on one IP in 24 h",
 };
-
-function ago(iso: string | null, now: number): string {
-  if (!iso) return "–";
-  const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
-  if (s < 60) return `${s} s ago`;
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
-}
 
 function Tile({
   label,
@@ -652,7 +640,8 @@ export default function DataExportsAdminClient() {
                     {formatMs(s.duration_ms)}
                   </span>{" "}
                   · {s.title} · {s.rows.toLocaleString()} rows ·{" "}
-                  {formatBytes(s.bytes)} · {s.user} · {formatWhen(s.started_at)}
+                  {formatBytes(s.bytes)} · {s.user} ·{" "}
+                  {formatWhen(s.started_at, true)}
                 </li>
               ))}
             </ul>

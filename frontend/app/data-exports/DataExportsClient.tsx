@@ -15,7 +15,6 @@ import {
   defaultValues,
   downloadExport,
   ExportRefused,
-  formatBytes,
   toQuery,
   valuesFromHistory,
   type ExportCatalog,
@@ -23,6 +22,7 @@ import {
   type ExportHistoryRow,
   type FilterValues,
 } from "@/lib/dataExportsApi";
+import { formatBytes } from "@/lib/format";
 
 /**
  * /data-exports: pick an export, set its filters, download it as CSV, see

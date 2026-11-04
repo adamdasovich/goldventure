@@ -8,8 +8,8 @@ downloads what. Built in phases; each one is approved before the next starts.
 | 1     | Schema review: tables, collections, relationships, sensitivity    | Approved 2026-11-04            |
 | 2     | Export recommendations, limits and abuse alerts                   | Approved 2026-11-04            |
 | 3     | Exports, limits, alerts and the subscriber page (`/data-exports`) | Deployed 2026-11-04 (1e433951) |
-| 4     | Admin dashboard (`/admin/data-exports`)                           | Built 2026-11-04, not deployed |
-| 5     | Shared export utilities and components                            | Waits on 4                     |
+| 4     | Admin dashboard (`/admin/data-exports`)                           | Deployed 2026-11-04 (e761bbee) |
+| 5     | Reuse analysis (§5); first batch (§5.3)                           | Batch built 2026-11-04         |
 
 The complete field-by-field listing is generated:
 [DATA_EXPORTS_SCHEMA.md](DATA_EXPORTS_SCHEMA.md).
@@ -849,13 +849,13 @@ backfill_statement_metrics --apply`: about 2.5 minutes, reading
 Admin Actions, and linked from every abuse alert email
 (`?user=<id>` opens it on that user's log rows).
 
-| Brief item                       | Where on the page                                                                                                                                                       |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Real-time and historical activity | Totals today / 7 days / window (1, 7, 30, 90 days); served vs refused per day and per hour for the last 24 h; exports running now; refreshes every 20 s while Live is on |
-| Users and download frequency     | Top 50 users: today against the daily maximum, files and data in the window, refusals, what they mostly take, last export, IP count, flags, suspension; Logs / Suspend / Lift |
-| Most popular exports             | Per export and view: share of files, files, users, rows, data, average and p95 time, refused / failed                                                                   |
-| System resource usage            | Host load, memory, memory pressure and swap now (`core/resource_guard.snapshot`); export time today and in the window; the ten slowest exports                          |
-| Filter and search the log        | Email or name, export (or every tool table), result, IP, Eastern date range, filtered or not; 50 a page; a row opens to its filters, user agent and finish time          |
+| Brief item                        | Where on the page                                                                                                                                                             |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Real-time and historical activity | Totals today / 7 days / window (1, 7, 30, 90 days); served vs refused per day and per hour for the last 24 h; exports running now; refreshes every 20 s while Live is on      |
+| Users and download frequency      | Top 50 users: today against the daily maximum, files and data in the window, refusals, what they mostly take, last export, IP count, flags, suspension; Logs / Suspend / Lift |
+| Most popular exports              | Per export and view: share of files, files, users, rows, data, average and p95 time, refused / failed                                                                         |
+| System resource usage             | Host load, memory, memory pressure and swap now (`core/resource_guard.snapshot`); export time today and in the window; the ten slowest exports                                |
+| Filter and search the log         | Email or name, export (or every tool table), result, IP, Eastern date range, filtered or not; 50 a page; a row opens to its filters, user agent and finish time               |
 
 Also on the page:
 
@@ -866,14 +866,14 @@ Also on the page:
   Staff cannot be suspended; they are never limited.
 - **The limits in force:** shown with their `.env` names.
 
-| File                                                                    | What                                                         |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `core/data_exports/dashboard.py`                                        | `summary(days)`, `flags()`, `search_logs()`                  |
-| `core/views/exports_admin.py`                                           | `admin/exports/summary/`, `logs/`, `suspensions/` (POST / DELETE) |
-| `app/admin/data-exports/`                                               | The page                                                     |
-| `components/admin/data-exports/ActivityChart.tsx`                       | Stacked columns: served `#b8860b`, refused `#6366f1`, validated on the slate-900 surface (lightness, CVD ΔE 32.5, contrast all pass); per-column tooltip, legend, table view |
-| `components/admin/data-exports/LogSearch.tsx`, `SuspendDialog.tsx`      | The log search and the suspend form                          |
-| `lib/dataExportsAdminApi.ts`                                            | Client and types                                             |
+| File                                                               | What                                                                                                                                                                         |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/data_exports/dashboard.py`                                   | `summary(days)`, `flags()`, `search_logs()`                                                                                                                                  |
+| `core/views/exports_admin.py`                                      | `admin/exports/summary/`, `logs/`, `suspensions/` (POST / DELETE)                                                                                                            |
+| `app/admin/data-exports/`                                          | The page                                                                                                                                                                     |
+| `components/admin/data-exports/ActivityChart.tsx`                  | Stacked columns: served `#b8860b`, refused `#6366f1`, validated on the slate-900 surface (lightness, CVD ΔE 32.5, contrast all pass); per-column tooltip, legend, table view |
+| `components/admin/data-exports/LogSearch.tsx`, `SuspendDialog.tsx` | The log search and the suspend form                                                                                                                                          |
+| `lib/dataExportsAdminApi.ts`                                       | Client and types                                                                                                                                                             |
 
 Fixed on the way: `ExportLog.duration_ms` measured the streaming only, so
 the company snapshot's ~2 s of joins logged as 192 ms. It now runs from the
@@ -888,3 +888,126 @@ to this page.
   for any window, 7 KB of JSON.
 - `tsc` and ESLint pass.
 - The page has not been opened in a browser; it needs the deployed API.
+  Deployed 2026-11-04 (e761bbee): the page and its 21 script and style assets
+  return 200, signed-out calls to `admin/exports/*` get 401, and the summary
+  answers through nginx in 0.12 s. The dashboard's first rows are the three
+  Phase 3 smoke-test downloads under the owner's account.
+
+---
+
+## 5. Phase 5: reuse analysis
+
+Survey of 2026-11-04. The first batch (§5.3) is built; the rest is not.
+
+### 5.1 Already shared (Phases 3-4)
+
+| Piece                                      | Serves                                                                                                      |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `data_exports/catalog.py` registry         | One `Export` per dataset: filters, columns per view, builder. A new export is one entry, no new view or URL |
+| `data_exports/filters.py`                  | The same declarations validate the query string and render the page's form                                  |
+| `data_exports/limits.py`                   | Gate, log rows and alerts for every server export and every tool ping                                       |
+| `data_exports/stream.py` `CsvStream`       | BOM, chunking, cell rules (blank for unknown, ISO dates, plain decimals), log settled on close              |
+| `components/data-exports/ExportFilterForm` | Any export's form, from its declarations                                                                    |
+| `downloadExport`, `authorizedFetch`        | Streamed download with progress, refresh on 401, the server's refusal sentence                              |
+
+### 5.2 Opportunities, ranked
+
+Effort: S under half a day, M about a day, L more.
+
+**Shared export utilities (backend)**
+
+| #   | Opportunity                                                                                                                                                                                                                                   | Effort | Risk                                                                                                                       |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------- |
+| B1  | The investment-interest CSV (`views/investment_interest.py`, a hand-written `csv.writer` into an HttpResponse) becomes a staff-only catalog entry, so it is streamed, logged and on the dashboard. Needs an `audience` field on `Export`.     | S      | Low; the old URL stays as an alias. The table has 0 rows today, so the gain is consistency, not traffic.                   |
+| B2  | One refusal shape. `requires_tier` answers `{error: "upgrade_required", detail}`; the limits answer `{error: <sentence>, code, retry_after}`. Add `code` and a sentence to the `requires_tier` payload, keeping `error` as it is.             | S      | Low while `error` stays: three clients compare it to `"upgrade_required"`.                                                 |
+| B3  | `Scope` (live companies, watchlist, picked companies, exchange, commodity) moves to `core/company_scope.py`. `views/dashboard.py` and `mcp_servers/insights_tools.py` each build the watchlist set and call `assign_commodity` their own way. | M      | Medium: the daily briefing reads it. The win is one definition of "live company" (the old company CSV used the wrong one). |
+| B4  | A shared `IsSuperUser` permission. There are 53 inline `if not request.user.is_superuser` checks in 17 view files; `views/glossary.py` defines a class that 4 views use.                                                                      | S      | Low, but wide; adjacent to exports.                                                                                        |
+| B5  | Server exports for the investor-tool tables, so their full results pass the limits rather than a browser-built CSV that only reports itself.                                                                                                  | L      | Worth it only if the dashboard shows tool exports in use.                                                                  |
+
+**Reusable UI components (frontend)**
+
+| #   | Opportunity                                                                                                                                                                        | Effort | Risk                          |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----------------------------- |
+| F1  | `components/ui/StatTile.tsx`. Five admin pages (insider coverage, insiders, news bodies, Socrates quality, data exports) each define a local `Tile` with the same look.            | S      | Cosmetic only.                |
+| F2  | `components/ui/ChipGroup.tsx`: multi-select chips with `aria-pressed` and the 44px phone target. Hand-built in ExportFilterForm, LogSearch and about 12 other files.               | M      | Low if migrated file by file. |
+| F3  | Formatters in `lib/format.ts` (which has only `fmtDate` and `num` today): `formatBytes` (dataExportsApi), `formatMs` and `formatWhen` (LogSearch), `ago` (DataExportsAdminClient). | S      | None.                         |
+| F4  | Export status labels and tones in one place: `ExportHistory.STATUS_TONE` and `LogSearch.TONE` are copies.                                                                          | S      | None.                         |
+
+**Standard download pattern and error handling (frontend)**
+
+| #   | Opportunity                                                                                                                                                                                                                                                                      | Effort | Risk                                     |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------------------- |
+| D1  | `saveBlob(blob, filename)` and `filenameFrom(response)` in `lib`. There are four hand-written copies of the anchor-and-object-URL save: exportCsv, ExportCompaniesButton, the investment-interests page and dataExportsApi.                                                      | S      | None.                                    |
+| D2  | `ExportCompaniesButton` becomes a thin wrapper over `downloadExport('companies')`. Today it is a second implementation using raw `fetch` with no refresh on 401, so a tab open over an hour gets a failed download.                                                              | S      | Low.                                     |
+| D3  | One `readRefusal(response)` returning `{message, code, retryAfter}`, used by downloadExport, the tool ping and ExportCompaniesButton. With B2 it covers the upgrade case too. The investment-interests page drops its `alert("Failed to export CSV")` for the server's sentence. | S      | Low.                                     |
+| D4  | Nine admin pages (27 raw-fetch call sites) call `fetch` with `authHeader()` and skip apiFetch's refresh-and-retry, so an admin page left open over an hour starts failing. Moving them to apiFetch fixes a real bug.                                                             | M      | Medium: nine pages, adjacent to exports. |
+
+### 5.3 First batch (approved and built 2026-11-04)
+
+Seven small items, all inside the export feature, in one commit:
+
+- **B1:** the investment-interest CSV is the staff export
+  `investment-interests` in `catalog.STAFF_EXPORTS`.
+  - `Export.audience = 'staff'`: not in the public catalog. `export_download`
+    answers an unknown export (404) to anyone not staff, and serves staff
+    whatever their tier.
+  - Its one filter, `financing`, is `required` (a new `Filter` flag) and
+    names the file: `jmi-investment-interests-financing-<id>-<date>.csv`.
+  - Same columns as before plus `Currency` (the model's own; it defaults to
+    USD). Booleans are yes / blank and amounts plain decimals, as in every
+    other file.
+  - The old URL `investment-interest/export/<id>/` is an alias in
+    `views/exports.py`, still 403 to non-staff and 404 for an unknown
+    financing.
+  - It is the one export with personal data (the contact details investors
+    gave), which is why it is staff-only and outside `catalog.EXPORTS`, the
+    list the personal-data test walks.
+  - **Found on the way:** the page's request carried `?format=csv`, which DRF
+    reads as a renderer choice and answers 404, so that button could not
+    have worked. Found from DRF's `filter_renderers`, not observed live: the
+    table has no rows.
+- **B2:** `entitlements.upgrade_refusal()`, the 403 that `requires_tier`
+  answers, now carries `code: 'upgrade_required'`. `error` keeps the same
+  value for older clients, and the sentence stays in `detail`.
+  `export_download` calls it directly, since the staff check comes first.
+- **D1:** `lib/download.ts`: `saveBlob` and `filenameFrom`, used by
+  `downloadExport` and `exportCsv`.
+- **D2:** `ExportCompaniesButton` calls `downloadExport('companies')`: refresh
+  on 401, and the server's sentence for a limit or a suspension.
+- **D3:** `readRefusal(res)` in `dataExportsApi.ts`. It is used by
+  `downloadExport` and the tool ping, and through them by the company button
+  and the investment-interests page, which shows the message inline instead
+  of an `alert()`.
+- **F3:** `formatBytes`, `formatMs`, `formatWhen(iso, withSeconds)` and `ago`
+  are in `lib/format.ts`. ExportHistory's local `when` was `formatWhen`
+  without seconds.
+- **F4:** `EXPORT_STATUS` (short label and tone per status) and the
+  `ExportStatus` type are in `dataExportsApi.ts`, read by the history, the log
+  search's chips and rows, and the admin row type.
+
+Users see three changes: the company-directory button gains refresh-on-401
+and the page's messages, and the investment-interest export works.
+
+Then, separately:
+
+- **Consistency pass:** F1, F2 and B4.
+- **Wider blast radius:** B3 and D4, each deployed and checked on its own.
+- **Only on evidence:** B5, if the dashboard shows tool exports in use.
+
+### 5.4 The standard from here on
+
+- **A new downloadable dataset is a catalog entry.** No view writes a CSV by
+  hand. It passes `limits.admit` / `record` and streams through `CsvStream`.
+- **A staff-only dataset** goes in `STAFF_EXPORTS` with `audience='staff'`;
+  it never joins `EXPORTS`.
+- **Refusals** carry a `code` and a sentence.
+  - The export limits answer `{error: <sentence>, code, retry_after?}`, with
+    `Retry-After` on a 429.
+  - `upgrade_refusal` answers
+    `{error: 'upgrade_required', code, detail: <sentence>}`.
+  - The client reads both through `readRefusal`.
+- **The client downloads** with `downloadExport`, or `ExportButton` for a
+  table already on screen. A save goes through `saveBlob`. The client shows
+  the server's sentence, not one of its own.
+- **Columns** carry units and currency in the header. No personal data in a
+  subscriber export, and no `_usd` field labelled USD unless it is.

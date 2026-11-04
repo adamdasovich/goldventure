@@ -113,7 +113,6 @@ from .investment_interest import (  # noqa: F401
     update_investment_interest_status,
     withdraw_investment_interest,
     update_my_investment_interest,
-    export_investment_interests,
     admin_investment_interest_dashboard,
 )
 from .store import (  # noqa: F401
@@ -262,6 +261,7 @@ from .exports import (  # noqa: F401
     export_catalog,
     export_companies_csv,
     export_download,
+    export_investment_interests,
     export_history,
     export_ping,
 )

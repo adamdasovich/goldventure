@@ -4,9 +4,12 @@ builder that produces its rows. docs/DATA_EXPORTS.md §2.3 is the spec for
 every column and transform here; §2.0 the owner's decisions behind them.
 
 Every export reads live companies only (active, approved, not deleted), and
-no export carries personal data: no biographies, LinkedIn URLs, photos,
-emails or phone numbers, no insider names, insider numbers or holdings.
-Officers' names and titles stay (they are on every public profile).
+no subscriber export carries personal data: no biographies, LinkedIn URLs,
+photos, emails or phone numbers, no insider names, insider numbers or
+holdings. Officers' names and titles stay (they are on every public profile).
+The staff exports (STAFF_EXPORTS) are the exception: the placement portal's
+lead list carries the contact details investors gave, and is served to staff
+only.
 
 A builder takes (values, user) and returns (header, rows), rows an iterator
 of lists. Work that has to happen before the first row (E1's joins) is done
@@ -30,8 +33,8 @@ from django.db.models.functions import TruncMonth
 from core.index_calc import assign_commodity
 from core.models import (
     Company, CompanyPerson, EconomicStudy, Financing, FinancingStructure, FinancialDocument,
-    IndexConstituent, IndexDefinition, IndexValue, InsiderFiling, MarketData, MetalPrice,
-    NewsRelease, Project, ResourceEstimate, StockPrice, Watchlist,
+    IndexConstituent, IndexDefinition, IndexValue, InsiderFiling, InvestmentInterest, MarketData,
+    MetalPrice, NewsRelease, Project, ResourceEstimate, StockPrice, Watchlist,
 )
 from core.models.insiders import EQUITY_DESIGNATION
 from core.statement_metrics import STATEMENT_KINDS, readable
@@ -801,6 +804,29 @@ def _pct_return(day_return):
     return None if day_return is None else round(day_return * 100, 4)
 
 
+# --- staff exports ------------------------------------------------------------------
+
+INTEREST_HEADER = ['ID', 'User', 'Email', 'Phone', 'Accredited', 'Shares Requested', 'Investment Amount',
+                   'Currency', 'Status', 'Term Sheet Confirmed', 'Subscription Agreement Confirmed',
+                   'Risk Acknowledged', 'Created At']
+INTEREST_STATUS = _labels(InvestmentInterest, 'status')
+
+
+def build_interests(values, user):
+    """The placement portal's lead list for one financing, newest first."""
+    qs = (InvestmentInterest.objects.filter(financing_id=int(values['financing']))
+          .select_related('user').order_by('-created_at'))
+
+    def rows():
+        for i in qs.iterator():
+            yield [i.id, i.user.get_full_name() or i.user.username, i.contact_email, i.contact_phone,
+                   i.is_accredited_investor, i.shares_requested, i.investment_amount, i.currency,
+                   INTEREST_STATUS.get(i.status, i.status), i.term_sheet_confirmed,
+                   i.subscription_agreement_confirmed, i.risk_acknowledged, i.created_at]
+
+    return INTEREST_HEADER, rows()
+
+
 # --- the registry -------------------------------------------------------------------
 
 def f_view(*options):
@@ -817,6 +843,8 @@ class Export:
     # {view value: header} for the catalog; one entry when there is no view.
     columns: dict = field(default_factory=dict)
     full_text_filter: str = ''
+    # 'staff': served to staff and superusers only, never in the public catalog.
+    audience: str = 'subscriber'
 
     def parse(self, query):
         return parse(self.filters, query)
@@ -835,7 +863,10 @@ class Export:
     def filename(self, values, filtered):
         stamp = today_et().isoformat()
         view = self.log_key(values).split(':', 1)[1] if ':' in self.log_key(values) else ''
-        return f'jmi-{self.key}{"-" + view if view else ""}-{stamp}{"-filtered" if filtered else ""}.csv'
+        # A required filter names the file: jmi-investment-interests-financing-12-<date>.csv.
+        named = ''.join(f'-{f.name}-{values[f.name]}' for f in self.filters if f.required)
+        return (f'jmi-{self.key}{named}{"-" + view if view else ""}-{stamp}'
+                f'{"-filtered" if filtered else ""}.csv')
 
     def as_json(self):
         return {
@@ -993,7 +1024,20 @@ EXPORTS = [
     ),
 ]
 
-BY_KEY = {e.key: e for e in EXPORTS}
+# Not in the public catalog; views/exports.py serves them to staff only.
+STAFF_EXPORTS = [
+    Export(
+        'investment-interests', 'Investment interests',
+        'Everyone who registered interest in one financing on the placement portal, with the contact '
+        'details they gave for follow-up.',
+        build_interests,
+        filters=(Filter('financing', 'Financing', 'number', narrows=False, required=True),),
+        columns={'': INTEREST_HEADER},
+        audience='staff',
+    ),
+]
+
+BY_KEY = {e.key: e for e in EXPORTS + STAFF_EXPORTS}
 
 
 def get(key):

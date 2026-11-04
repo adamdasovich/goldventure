@@ -3,6 +3,7 @@
  * numbers from core/data_exports/dashboard.py, docs/DATA_EXPORTS.md §4).
  */
 import { apiFetch } from "@/lib/api";
+import type { ExportStatus } from "@/lib/dataExportsApi";
 
 export interface AdminPerson {
   id: number;
@@ -151,7 +152,7 @@ export interface LogRow {
   rows: number;
   bytes: number;
   duration_ms: number;
-  status: "ok" | "throttled" | "busy" | "capped" | "blocked" | "error";
+  status: ExportStatus;
   status_label: string;
   detail: string;
   ip: string | null;

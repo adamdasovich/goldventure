@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { useAuth } from "@/contexts/AuthContext";
+import { downloadExport } from "@/lib/dataExportsApi";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
@@ -67,6 +68,7 @@ export default function InvestmentInterestDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState<number | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!authLoading && !user?.is_superuser) {
@@ -171,27 +173,17 @@ export default function InvestmentInterestDetailPage() {
   };
 
   const handleExportCsv = async () => {
-    // The export endpoint requires the JWT Authorization header; a plain
-    // window.open navigation carries no header and always returned 401 JSON
-    // in a new tab — the button never worked.
+    // The staff export "investment-interests" (core/data_exports/catalog.py):
+    // streamed, logged on the exports dashboard, token refreshed on a 401.
+    setExportError(null);
     try {
-      const res = await fetch(
-        `${API_URL}/investment-interest/export/${financingId}/?format=csv`,
-        { headers: { Authorization: `Bearer ${accessToken}` } },
+      await downloadExport(
+        "investment-interests",
+        `financing=${encodeURIComponent(financingId)}`,
+        () => {},
       );
-      if (!res.ok) throw new Error(`Export failed (${res.status})`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `investment-interests-${financingId}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
     } catch (err) {
-      console.error("CSV export failed:", err);
-      alert("Failed to export CSV");
+      setExportError(err instanceof Error ? err.message : "Export failed");
     }
   };
 
@@ -609,7 +601,12 @@ export default function InvestmentInterestDetailPage() {
             </Card>
 
             {/* Export Button */}
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {exportError && (
+                <p className="text-sm text-red-400" role="alert">
+                  {exportError}
+                </p>
+              )}
               <Button variant="primary" onClick={handleExportCsv}>
                 <svg
                   className="w-4 h-4 mr-2"

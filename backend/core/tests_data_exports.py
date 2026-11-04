@@ -2,7 +2,8 @@
 
 The gate (suspension, burst, daily / monthly / full-text maximums, one at a
 time), the log rows it writes, the abuse alerts, the personal-data
-exclusions, the filter parser and the stream that settles the log on close.
+exclusions, the staff-only lead list, the filter parser and the stream that
+settles the log on close.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -18,7 +19,7 @@ from rest_framework.test import APIClient
 from core.data_exports import catalog
 from core.data_exports.filters import Filter, FilterError, parse
 from core.data_exports.stream import BOM, CsvStream, cell
-from core.models import Company, ExportLog, ExportSuspension, InsiderFiling
+from core.models import Company, ExportLog, ExportSuspension, Financing, InsiderFiling, InvestmentInterest
 
 User = get_user_model()
 
@@ -263,6 +264,68 @@ class PersonalDataTests(TestCase):
                     self.assertFalse(any(b in column.lower() for b in banned), (export.key, column))
 
 
+@override_settings(BETA_FREE_ACCESS=False, EXPORT_LIMITS=LIMITS)
+class StaffExportTests(TestCase):
+    """The investment-interest lead list (catalog.STAFF_EXPORTS) and the
+    requires_tier refusal's code, both with the beta off."""
+
+    def setUp(self):
+        cache.clear()
+        self.staff = User.objects.create_user(username='desk', email='desk@x.test', password='x' * 16,
+                                              is_staff=True)
+        self.reader = User.objects.create_user(username='reader4', email='r4@x.test', password='x' * 16)
+        company = Company.objects.create(name='Example Zinc', slug='example-zinc', ticker_symbol='EXZ',
+                                         exchange='tsxv', status='public', approval_status='approved',
+                                         is_active=True)
+        self.financing = Financing.objects.create(company=company, financing_type='private_placement',
+                                                  status='open', announced_date=date(2026, 10, 1),
+                                                  amount_raised_usd=Decimal('1000000'))
+        InvestmentInterest.objects.create(
+            user=self.reader, financing=self.financing, company=company, is_accredited_investor=True,
+            shares_requested=10000, price_per_share=Decimal('0.25'), investment_amount=Decimal('2500'),
+            currency='CAD', contact_email='lead@x.test', contact_phone='555-0100')
+        self.client = APIClient()
+
+    def path(self, financing=None):
+        return f'/api/exports/investment-interests/csv/?financing={financing or self.financing.pk}'
+
+    def test_staff_get_the_lead_list_logged(self):
+        self.client.force_authenticate(self.staff)
+        res = self.client.get(self.path())
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(f'jmi-investment-interests-financing-{self.financing.pk}-', res['Content-Disposition'])
+        text = body(res)
+        self.assertIn('lead@x.test,555-0100,yes,10000,2500.00,CAD,Pending Review', text)
+        self.assertEqual(ExportLog.objects.get().export_key, 'investment-interests')
+
+    def test_old_url_is_an_alias(self):
+        self.client.force_authenticate(self.staff)
+        res = self.client.get(f'/api/investment-interest/export/{self.financing.pk}/')
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('lead@x.test', body(res))
+        self.assertEqual(self.client.get('/api/investment-interest/export/999999/').status_code, 404)
+
+    def test_hidden_from_everyone_else(self):
+        self.client.force_authenticate(self.reader)
+        self.assertEqual(self.client.get(self.path()).json()['code'], 'unknown_export')
+        self.assertEqual(self.client.get(f'/api/investment-interest/export/{self.financing.pk}/').status_code, 403)
+        keys = [e['key'] for e in APIClient().get('/api/exports/').json()['exports']]
+        self.assertNotIn('investment-interests', keys)
+        self.assertFalse(ExportLog.objects.exists())
+
+    def test_financing_is_required(self):
+        self.client.force_authenticate(self.staff)
+        res = self.client.get('/api/exports/investment-interests/csv/')
+        self.assertEqual((res.status_code, res.json()['code']), (400, 'bad_filter'))
+
+    def test_tier_refusal_carries_the_code(self):
+        self.client.force_authenticate(self.reader)
+        res = self.client.get('/api/exports/companies/csv/')
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual((res.json()['error'], res.json()['code']), ('upgrade_required', 'upgrade_required'))
+        self.assertTrue(res.json()['detail'])
+
+
 @override_settings(BETA_FREE_ACCESS=True, EXPORT_LIMITS=LIMITS)
 class AdminDashboardTests(TestCase):
     """The superuser dashboard (core/views/exports_admin.py, data_exports/dashboard.py)."""
@@ -363,4 +426,6 @@ class AdminDashboardTests(TestCase):
         slow = dataclasses.replace(catalog.BY_KEY['companies'], build=slow_build)
         with mock.patch.dict(catalog.BY_KEY, {'companies': slow}):
             body(self.as_reader_download())
-        self.assertGreaterEqual(ExportLog.objects.get().duration_ms, 200)
+        # Well under the 200 ms slept: Windows' monotonic clock ticks every ~15.6 ms
+        # (a run measured 187). Without the build counted it reads ~0.
+        self.assertGreaterEqual(ExportLog.objects.get().duration_ms, 150)

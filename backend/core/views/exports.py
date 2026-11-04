@@ -6,11 +6,14 @@ Subscriber CSV exports (docs/DATA_EXPORTS.md; the exports are core/data_exports)
     GET  /api/exports/history/          the caller's last 50 requests, served or refused
     POST /api/exports/ping/             a browser-side tool export reporting itself
     GET  /api/companies/export/csv/     the old company directory URL, now the company snapshot
+    GET  /api/investment-interest/export/<financing_id>/   the old lead-list URL (staff)
 
 Prospector features, open to every signed-in account while BETA_FREE_ACCESS
 is on (requires_tier resolves them to Prospector); the gate closes by itself
-when the beta ends. Every request passes core.data_exports.limits.admit,
-which logs it and enforces the per-user limits.
+when the beta ends. A staff export (catalog.STAFF_EXPORTS) is served to staff
+and superusers whatever their tier, and is an unknown export to anyone else.
+Every request passes core.data_exports.limits.admit, which logs it and
+enforces the per-user limits.
 """
 
 import logging
@@ -27,8 +30,8 @@ from rest_framework.response import Response
 from ..data_exports import catalog, limits
 from ..data_exports.filters import FilterError, to_json
 from ..data_exports.stream import CsvStream
-from ..entitlements import meets_tier, requires_tier
-from ..models import ExportLog
+from ..entitlements import meets_tier, requires_tier, upgrade_refusal
+from ..models import ExportLog, Financing
 
 logger = logging.getLogger(__name__)
 
@@ -62,12 +65,16 @@ def export_catalog(request):
     })
 
 
-def _serve(request, key):
+def _unknown():
+    return Response({'error': 'Unknown export.', 'code': 'unknown_export'}, status=status.HTTP_404_NOT_FOUND)
+
+
+def _serve(request, key, query=None):
     export = catalog.get(key)
     if export is None:
-        return Response({'error': 'Unknown export.', 'code': 'unknown_export'}, status=status.HTTP_404_NOT_FOUND)
+        return _unknown()
     try:
-        values, filtered = export.parse(request.query_params)
+        values, filtered = export.parse(request.query_params if query is None else query)
     except FilterError as exc:
         return Response({'error': str(exc), 'code': 'bad_filter'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -107,8 +114,13 @@ def _serve(request, key):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
-@requires_tier('prospector')
 def export_download(request, key):
+    export = catalog.get(key)
+    if export is not None and export.audience == 'staff':
+        if not limits.exempt(request.user):
+            return _unknown()
+    elif not meets_tier(request.user):
+        return upgrade_refusal(request.user)
     return _serve(request, key)
 
 
@@ -119,6 +131,22 @@ def export_companies_csv(request):
     """The company directory's old URL (ExportCompaniesButton), now the
     company snapshot through the same gate."""
     return _serve(request, 'companies')
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def export_investment_interests(request, financing_id):
+    """The lead list's old URL, now the staff export. Still answers 403 to
+    non-staff and 404 for an unknown financing, as it did."""
+    if not limits.exempt(request.user):
+        return Response({'error': 'Admin access required', 'code': 'staff_only'},
+                        status=status.HTTP_403_FORBIDDEN)
+    if not Financing.objects.filter(id=financing_id).exists():
+        return Response({'error': 'Financing not found', 'code': 'not_found'},
+                        status=status.HTTP_404_NOT_FOUND)
+    query = request.query_params.copy()
+    query['financing'] = str(financing_id)
+    return _serve(request, 'investment-interests', query)
 
 
 @api_view(['GET'])

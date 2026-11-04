@@ -38,6 +38,8 @@ class Filter:
     # granularity, a weekly roll-up, full text): changing one does not make
     # the export "filtered" for the whole-database alert or the filename.
     narrows: bool = True
+    # The export has no meaning without it (the financing of a staff export).
+    required: bool = False
 
     def default_value(self):
         value = self.default() if callable(self.default) else self.default
@@ -106,6 +108,8 @@ def parse(filters, query):
     values, filtered = {}, False
     for f in filters:
         raw = query.get(f.name)
+        if f.required and (raw is None or raw == ''):
+            raise FilterError(f'{f.label}: required')
         default = f.default_value()
         value = default if raw is None or raw == '' else f.parse(raw)
         values[f.name] = value

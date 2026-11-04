@@ -198,7 +198,7 @@ def summary(days):
         },
         'suspensions': [suspension_json(s) for s in suspensions.values()],
         'limits': cfg,
-        'catalog': [{'key': e.key, 'title': e.title} for e in catalog.EXPORTS],
+        'catalog': [{'key': e.key, 'title': e.title} for e in catalog.EXPORTS + catalog.STAFF_EXPORTS],
     }
 
 

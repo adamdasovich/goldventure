@@ -259,24 +259,31 @@ def requires_tier(required='prospector'):
             user = getattr(request, 'user', None)
             if meets_tier(user, required):
                 return view(request, *args, **kwargs)
-
-            from rest_framework.response import Response
-            from rest_framework import status
-
-            current = resolve_effective_tier(user)
-            return Response(
-                {
-                    'error': 'upgrade_required',
-                    'detail': (
-                        'This action is available on the Prospector plan and above.'
-                        if required == 'prospector'
-                        else f'This action requires the {required.title()} plan.'
-                    ),
-                    'required_tier': required,
-                    'current_tier': current,
-                    'is_locked': True,
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return upgrade_refusal(user, required)
         return wrapper
     return decorator
+
+
+def upgrade_refusal(user, required='prospector'):
+    """The 403 requires_tier answers. `code` is the house refusal code (the
+    export limits answer {error: <sentence>, code}); `error` stays
+    'upgrade_required' because older clients compare it, so the sentence is
+    in `detail`."""
+    from rest_framework.response import Response
+    from rest_framework import status
+
+    return Response(
+        {
+            'error': 'upgrade_required',
+            'code': 'upgrade_required',
+            'detail': (
+                'This action is available on the Prospector plan and above.'
+                if required == 'prospector'
+                else f'This action requires the {required.title()} plan.'
+            ),
+            'required_tier': required,
+            'current_tier': resolve_effective_tier(user),
+            'is_locked': True,
+        },
+        status=status.HTTP_403_FORBIDDEN,
+    )

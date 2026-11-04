@@ -5,6 +5,7 @@
  * the parameters the server accepts cannot drift apart.
  */
 import { apiFetch, authorizedFetch, hasStoredSession } from "@/lib/api";
+import { filenameFrom, saveBlob } from "@/lib/download";
 
 export type FilterKind =
   "multi" | "choice" | "bool" | "date" | "number" | "companies" | "text";
@@ -60,6 +61,23 @@ export interface ExportCatalog {
   usage: ExportUsage | null;
 }
 
+export type ExportStatus =
+  "ok" | "throttled" | "busy" | "capped" | "blocked" | "error";
+
+/** Each ExportLog status's short label (the log search's chips) and text
+ *  tone. Rows carry the server's longer `status_label`. */
+export const EXPORT_STATUS: Record<
+  ExportStatus,
+  { label: string; tone: string }
+> = {
+  ok: { label: "Served", tone: "text-emerald-400" },
+  throttled: { label: "Too many a minute", tone: "text-amber-400" },
+  busy: { label: "Another running", tone: "text-amber-400" },
+  capped: { label: "Maximum", tone: "text-amber-400" },
+  blocked: { label: "Suspended", tone: "text-red-400" },
+  error: { label: "Failed", tone: "text-red-400" },
+};
+
 export interface ExportHistoryRow {
   id: number;
   export_key: string;
@@ -69,7 +87,7 @@ export interface ExportHistoryRow {
   full_text: boolean;
   rows: number;
   bytes: number;
-  status: "ok" | "throttled" | "busy" | "capped" | "blocked" | "error";
+  status: ExportStatus;
   status_label: string;
   detail: string;
   started_at: string;
@@ -89,6 +107,32 @@ export class ExportRefused extends Error {
   ) {
     super(message);
   }
+}
+
+export interface Refusal {
+  message: string;
+  code: string | undefined;
+  retryAfter: number | null;
+}
+
+/**
+ * A refused response, read in one place. The export limits answer
+ * {error: <sentence>, code} with Retry-After on a 429; requires_tier answers
+ * {error: "upgrade_required", code, detail: <sentence>}; DRF's own 401 / 404
+ * answer {detail}.
+ */
+export async function readRefusal(res: Response): Promise<Refusal> {
+  const body = await res.json().catch(() => ({}));
+  const code: string | undefined = body.code;
+  const message =
+    (code === "upgrade_required" ? body.detail : body.error || body.detail) ||
+    `Export failed (${res.status})`;
+  const retry = Number(res.headers.get("Retry-After"));
+  return {
+    message,
+    code,
+    retryAfter: Number.isFinite(retry) && retry > 0 ? retry : null,
+  };
 }
 
 export const dataExportsAPI = {
@@ -115,8 +159,7 @@ export const dataExportsAPI = {
         body: JSON.stringify({ tool, rows }),
       });
       if (res.status === 429 || res.status === 403) {
-        const body = await res.json().catch(() => ({}));
-        return { allowed: false, message: body.error };
+        return { allowed: false, message: (await readRefusal(res)).message };
       }
       return { allowed: true };
     } catch {
@@ -221,23 +264,13 @@ export async function downloadExport(
     { signal },
   );
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const retry = Number(res.headers.get("Retry-After"));
-    // requires_tier's 403 says {error: "upgrade_required", detail}; the
-    // limits say {error: <sentence>, code}.
-    const upgrade = body.error === "upgrade_required";
-    throw new ExportRefused(
-      upgrade
-        ? body.detail
-        : body.error || body.detail || `Export failed (${res.status})`,
-      res.status,
-      upgrade ? "upgrade_required" : body.code,
-      Number.isFinite(retry) && retry > 0 ? retry : null,
-    );
+    const r = await readRefusal(res);
+    throw new ExportRefused(r.message, res.status, r.code, r.retryAfter);
   }
-  const filename =
-    res.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ||
-    `jmi-${key}-${new Date().toISOString().slice(0, 10)}.csv`;
+  const filename = filenameFrom(
+    res,
+    `jmi-${key}-${new Date().toISOString().slice(0, 10)}.csv`,
+  );
 
   const parts: BlobPart[] = [];
   let bytes = 0;
@@ -257,21 +290,6 @@ export async function downloadExport(
   }
   onProgress({ bytes, done: true });
 
-  const url = URL.createObjectURL(
-    new Blob(parts, { type: "text/csv;charset=utf-8;" }),
-  );
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  saveBlob(new Blob(parts, { type: "text/csv;charset=utf-8;" }), filename);
   return { filename, bytes };
-}
-
-export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }

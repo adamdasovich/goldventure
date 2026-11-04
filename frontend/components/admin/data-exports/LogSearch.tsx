@@ -3,12 +3,12 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
-import { formatBytes } from "@/lib/dataExportsApi";
+import { EXPORT_STATUS, type ExportStatus } from "@/lib/dataExportsApi";
+import { formatBytes, formatMs, formatWhen } from "@/lib/format";
 import {
   exportsAdminAPI,
   type LogPage,
   type LogQuery,
-  type LogRow,
 } from "@/lib/dataExportsAdminApi";
 
 /**
@@ -18,41 +18,10 @@ import {
  * from the page (a user row's "Logs", or ?user= from an alert email).
  */
 
-const STATUSES: { value: LogRow["status"]; label: string }[] = [
-  { value: "ok", label: "Served" },
-  { value: "throttled", label: "Too many a minute" },
-  { value: "busy", label: "Another running" },
-  { value: "capped", label: "Maximum" },
-  { value: "blocked", label: "Suspended" },
-  { value: "error", label: "Failed" },
-];
-
-const TONE: Record<LogRow["status"], string> = {
-  ok: "text-emerald-400",
-  throttled: "text-amber-400",
-  busy: "text-amber-400",
-  capped: "text-amber-400",
-  blocked: "text-red-400",
-  error: "text-red-400",
-};
+const STATUSES = Object.keys(EXPORT_STATUS) as ExportStatus[];
 
 const INPUT =
   "w-full rounded-md border border-slate-600 bg-slate-800 px-3 py-2 text-base text-slate-100 sm:text-sm";
-
-export function formatMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return "–";
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`;
-}
-
-export function formatWhen(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
 
 export default function LogSearch({
   catalog,
@@ -210,21 +179,21 @@ export default function LogSearch({
       </form>
 
       <div className="flex flex-wrap items-center gap-2">
-        {STATUSES.map((s) => {
-          const on = statuses.includes(s.value);
+        {STATUSES.map((value) => {
+          const on = statuses.includes(value);
           return (
             <button
-              key={s.value}
+              key={value}
               type="button"
               aria-pressed={on}
-              onClick={() => toggleStatus(s.value)}
+              onClick={() => toggleStatus(value)}
               className={`min-h-[44px] rounded-full border px-3 text-xs sm:min-h-[30px] ${
                 on
                   ? "border-gold-500 bg-gold-500/15 text-gold-300"
                   : "border-slate-600 text-slate-400 hover:border-slate-400"
               }`}
             >
-              {s.label}
+              {EXPORT_STATUS[value].label}
             </button>
           );
         })}
@@ -272,7 +241,7 @@ export default function LogSearch({
                       onClick={() => setOpen(open === r.id ? null : r.id)}
                     >
                       <td className="whitespace-nowrap px-3 py-2 text-slate-400">
-                        {formatWhen(r.started_at)}
+                        {formatWhen(r.started_at, true)}
                       </td>
                       <td className="px-3 py-2 text-slate-200">
                         {r.user.email}
@@ -290,7 +259,9 @@ export default function LogSearch({
                           </span>
                         )}
                       </td>
-                      <td className={`px-3 py-2 text-xs ${TONE[r.status]}`}>
+                      <td
+                        className={`px-3 py-2 text-xs ${EXPORT_STATUS[r.status].tone}`}
+                      >
                         {r.status_label}
                         {r.status === "ok" && !r.finished_at && " (running)"}
                       </td>
@@ -337,7 +308,7 @@ export default function LogSearch({
                             <div>
                               <span className="text-slate-500">Finished: </span>
                               {r.finished_at
-                                ? formatWhen(r.finished_at)
+                                ? formatWhen(r.finished_at, true)
                                 : "not yet"}
                             </div>
                           </div>

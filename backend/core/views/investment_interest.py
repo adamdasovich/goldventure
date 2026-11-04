@@ -427,61 +427,9 @@ def update_my_investment_interest(request, interest_id):
 
 
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def export_investment_interests(request, financing_id):
-    """
-    Export investment interests to CSV (admin only).
-
-    GET /api/investment-interest/export/<financing_id>/
-    """
-    if not (request.user.is_superuser or request.user.is_staff):
-        return Response(
-            {'error': 'Admin access required'},
-            status=status.HTTP_403_FORBIDDEN
-        )
-
-    try:
-        financing = Financing.objects.get(id=financing_id)
-    except Financing.DoesNotExist:
-        return Response(
-            {'error': 'Financing not found'},
-            status=status.HTTP_404_NOT_FOUND
-        )
-
-    import csv
-    from django.http import HttpResponse
-
-    response = HttpResponse(content_type='text/csv')
-    response['Content-Disposition'] = f'attachment; filename="investment_interests_{financing_id}.csv"'
-
-    writer = csv.writer(response)
-    writer.writerow([
-        'ID', 'User', 'Email', 'Phone', 'Accredited',
-        'Shares Requested', 'Investment Amount', 'Status',
-        'Term Sheet Confirmed', 'Subscription Agreement Confirmed',
-        'Risk Acknowledged', 'Created At'
-    ])
-
-    interests = financing.investment_interests.select_related('user').order_by('-created_at')
-
-    for interest in interests:
-        writer.writerow([
-            interest.id,
-            interest.user.get_full_name() or interest.user.username,
-            interest.contact_email,
-            interest.contact_phone,
-            'Yes' if interest.is_accredited_investor else 'No',
-            interest.shares_requested,
-            f'${interest.investment_amount:,.2f}',
-            interest.get_status_display(),
-            'Yes' if interest.term_sheet_confirmed else 'No',
-            'Yes' if interest.subscription_agreement_confirmed else 'No',
-            'Yes' if interest.risk_acknowledged else 'No',
-            interest.created_at.strftime('%Y-%m-%d %H:%M:%S'),
-        ])
-
-    return response
+# The CSV export of a financing's interests is the staff export
+# 'investment-interests' (core/data_exports/catalog.py); its old URL is
+# served by views/exports.py.
 
 
 

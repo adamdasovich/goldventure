@@ -1,7 +1,8 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
-import { formatBytes, type ExportHistoryRow } from "@/lib/dataExportsApi";
+import { EXPORT_STATUS, type ExportHistoryRow } from "@/lib/dataExportsApi";
+import { formatBytes, formatWhen } from "@/lib/format";
 
 /**
  * The signed-in user's last 50 export requests (GET /api/exports/history/),
@@ -9,15 +10,6 @@ import { formatBytes, type ExportHistoryRow } from "@/lib/dataExportsApi";
  * file. "Run again" loads the same filters into the form; it does not
  * download by itself, since every download counts against the day.
  */
-
-const STATUS_TONE: Record<ExportHistoryRow["status"], string> = {
-  ok: "text-emerald-400",
-  throttled: "text-amber-400",
-  busy: "text-amber-400",
-  capped: "text-amber-400",
-  blocked: "text-red-400",
-  error: "text-red-400",
-};
 
 function summarize(filters: Record<string, unknown>): string {
   const parts = Object.entries(filters)
@@ -31,15 +23,6 @@ function summarize(filters: Record<string, unknown>): string {
       return `${k.replace(/_/g, " ")}: ${text.length > 40 ? `${text.slice(0, 40)}…` : text}`;
     });
   return parts.join(" · ") || "No filters";
-}
-
-function when(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }
 
 export default function ExportHistory({
@@ -79,7 +62,7 @@ export default function ExportHistory({
           {rows.map((r) => (
             <tr key={r.id} className="align-top">
               <td className="whitespace-nowrap px-3 py-2 text-slate-400">
-                {when(r.started_at)}
+                {formatWhen(r.started_at)}
               </td>
               <td className="px-3 py-2 text-slate-200">{r.title}</td>
               <td className="px-3 py-2 text-xs text-slate-400">
@@ -93,7 +76,9 @@ export default function ExportHistory({
               <td className="px-3 py-2 text-right tabular-nums text-slate-300">
                 {r.status === "ok" && r.bytes ? formatBytes(r.bytes) : ""}
               </td>
-              <td className={`px-3 py-2 text-xs ${STATUS_TONE[r.status]}`}>
+              <td
+                className={`px-3 py-2 text-xs ${EXPORT_STATUS[r.status].tone}`}
+              >
                 {r.status_label}
                 {r.detail && (
                   <span className="block text-slate-500">{r.detail}</span>

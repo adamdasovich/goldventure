@@ -4,32 +4,28 @@ import { useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import UpgradeModal from "@/components/UpgradeModal";
+import { downloadExport, ExportRefused } from "@/lib/dataExportsApi";
 
 /**
- * CSV download of the company directory. Prospector and above.
+ * CSV download of the company directory: the "companies" data export
+ * (/data-exports has its filters). Prospector and above.
  *
  * The button is shown to everyone rather than hidden from free users: a
  * download they can see and cannot use is a far better upgrade prompt than one
  * they never knew existed, and it matches how ToolsGrid renders locked tools.
  *
- * The server enforces the gate independently (requires_tier on
- * export_companies_csv), so this check is presentation only — bypassing it
- * client-side gets a 403, not a file.
- *
- * The fetch carries the auth header manually because the download is a
- * streaming file rather than JSON: we need the Blob to trigger a save, and an
- * anchor href cannot carry an Authorization header.
+ * The server enforces the gate independently (requires_tier on the export),
+ * so this check is presentation only — bypassing it client-side gets a 403,
+ * not a file. downloadExport refreshes an expired token and shows the
+ * server's sentence for a limit or a suspension.
  */
-
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 export default function ExportCompaniesButton({
   className = "",
 }: {
   className?: string;
 }) {
-  const { subscription, accessToken } = useAuth();
+  const { subscription } = useAuth();
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,39 +41,14 @@ export default function ExportCompaniesButton({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/companies/export/csv/`, {
-        headers: accessToken
-          ? { Authorization: `Bearer ${accessToken}` }
-          : undefined,
-      });
-      if (res.status === 403 || res.status === 429) {
-        const body = await res.json().catch(() => ({}));
-        if (body.error === "upgrade_required") {
-          // Grant lapsed between page load and click.
-          setShowUpgrade(true);
-        } else {
-          // A download limit or a suspension (core/data_exports/limits.py):
-          // the server's sentence says which and when it resets.
-          setError(body.error || `Export refused (${res.status})`);
-        }
-        return;
-      }
-      if (!res.ok) throw new Error(`Export failed (${res.status})`);
-
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download =
-        res.headers
-          .get("Content-Disposition")
-          ?.match(/filename="([^"]+)"/)?.[1] || "companies.csv";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      await downloadExport("companies", "", () => {});
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Export failed");
+      if (e instanceof ExportRefused && e.code === "upgrade_required") {
+        // Grant lapsed between page load and click.
+        setShowUpgrade(true);
+      } else {
+        setError(e instanceof Error ? e.message : "Export failed");
+      }
     } finally {
       setBusy(false);
     }
