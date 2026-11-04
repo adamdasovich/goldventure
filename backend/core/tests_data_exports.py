@@ -261,3 +261,106 @@ class PersonalDataTests(TestCase):
             for header in export.columns.values():
                 for column in header:
                     self.assertFalse(any(b in column.lower() for b in banned), (export.key, column))
+
+
+@override_settings(BETA_FREE_ACCESS=True, EXPORT_LIMITS=LIMITS)
+class AdminDashboardTests(TestCase):
+    """The superuser dashboard (core/views/exports_admin.py, data_exports/dashboard.py)."""
+
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(username='boss', email='boss@x.test', password='x' * 16,
+                                              is_superuser=True, is_staff=True)
+        self.reader = User.objects.create_user(username='reader3', email='r3@x.test', password='x' * 16)
+        self.reader.date_joined = timezone.now() - timedelta(days=30)
+        self.reader.save(update_fields=['date_joined'])
+        Company.objects.create(name='Example Copper', slug='example-copper', ticker_symbol='EXC',
+                               exchange='tsx', status='public', approval_status='approved', is_active=True)
+        self.client = APIClient()
+
+    def as_reader_download(self, path='/api/exports/companies/csv/'):
+        self.client.force_authenticate(self.reader)
+        return self.client.get(path)
+
+    def test_superusers_only(self):
+        self.client.force_authenticate(self.reader)
+        for path in ('/api/admin/exports/summary/', '/api/admin/exports/logs/'):
+            self.assertEqual(self.client.get(path).status_code, 403)
+        self.assertEqual(self.client.post('/api/admin/exports/suspensions/', {'user_id': self.reader.pk},
+                                          format='json').status_code, 403)
+
+    def test_summary_counts_served_and_refused(self):
+        body(self.as_reader_download())
+        ExportSuspension.objects.create(user=self.reader)
+        self.as_reader_download()
+        self.client.force_authenticate(self.admin)
+        data = self.client.get('/api/admin/exports/summary/?days=7').json()
+        self.assertEqual(data['totals']['today']['served'], 1)
+        self.assertEqual(data['totals']['today']['refused'], 1)
+        self.assertEqual(len(data['daily']), 7)
+        self.assertEqual(len(data['hourly']), 24)
+        self.assertEqual(data['exports'][0]['export_key'], 'companies')
+        row = next(u for u in data['users'] if u['id'] == self.reader.pk)
+        self.assertEqual((row['served'], row['refused'], row['suspended']), (1, 1, True))
+        self.assertEqual(len(data['suspensions']), 1)
+        self.assertIn('host', data['resources'])
+
+    def test_log_search(self):
+        body(self.as_reader_download())
+        body(self.as_reader_download('/api/exports/metals/csv/'))
+        self.client.force_authenticate(self.admin)
+        page = self.client.get('/api/admin/exports/logs/?q=r3@&export=metals').json()
+        self.assertEqual(page['count'], 1)
+        self.assertEqual(page['results'][0]['export_key'], 'metals')
+        self.assertIn('ip', page['results'][0])
+        self.assertEqual(self.client.get('/api/admin/exports/logs/?status=blocked').json()['count'], 0)
+        self.assertEqual(self.client.get(f'/api/admin/exports/logs/?user={self.reader.pk}').json()['count'], 2)
+        self.assertEqual(self.client.get('/api/admin/exports/logs/?since=nope').status_code, 400)
+
+    def test_suspend_and_lift(self):
+        self.client.force_authenticate(self.admin)
+        until = (timezone.localtime() + timedelta(days=1)).strftime('%Y-%m-%dT%H:%M')
+        res = self.client.post('/api/admin/exports/suspensions/',
+                               {'user_id': self.reader.pk, 'until': until, 'reason': 'scraping'}, format='json')
+        self.assertEqual(res.status_code, 201)
+        s = ExportSuspension.objects.get(user=self.reader)
+        self.assertEqual((s.reason, s.created_by), ('scraping', self.admin))
+        self.assertEqual(self.as_reader_download().status_code, 403)
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.delete(f'/api/admin/exports/suspensions/{self.reader.pk}/').status_code, 204)
+        self.assertEqual(self.as_reader_download().status_code, 200)
+
+    def test_cannot_suspend_staff_or_the_past(self):
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.post('/api/admin/exports/suspensions/', {'user_id': self.admin.pk},
+                                          format='json').status_code, 400)
+        self.assertEqual(self.client.post('/api/admin/exports/suspensions/',
+                                          {'user_id': self.reader.pk, 'until': '2020-01-01T00:00'},
+                                          format='json').status_code, 400)
+
+    def test_flags_shared_ip_and_hammering(self):
+        from core.data_exports.dashboard import flags
+
+        others = [User.objects.create_user(username=f'o{i}', email=f'o{i}@x.test', password='x' * 16)
+                  for i in range(2)]
+        for u in [self.reader, *others]:
+            ExportLog.objects.create(user=u, export_key='companies', status='ok', ip='203.0.113.9')
+        for _ in range(3):
+            ExportLog.objects.create(user=self.reader, export_key='companies', status='throttled')
+        rows = {f['rule']: f for f in flags()}
+        self.assertEqual(len(rows['shared_ip']['users']), 3)
+        self.assertEqual(rows['shared_ip']['ip'], '203.0.113.9')
+        self.assertEqual(rows['hammering']['users'][0]['id'], self.reader.pk)
+
+    def test_duration_covers_the_build(self):
+        import dataclasses
+        import time
+
+        def slow_build(values, user):
+            time.sleep(0.2)
+            return ['A'], iter([[1]])
+
+        slow = dataclasses.replace(catalog.BY_KEY['companies'], build=slow_build)
+        with mock.patch.dict(catalog.BY_KEY, {'companies': slow}):
+            body(self.as_reader_download())
+        self.assertGreaterEqual(ExportLog.objects.get().duration_ms, 200)

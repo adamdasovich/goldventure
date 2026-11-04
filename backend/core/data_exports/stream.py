@@ -52,7 +52,7 @@ def cell(value):
 
 
 class CsvStream:
-    def __init__(self, header, rows, on_finish):
+    def __init__(self, header, rows, on_finish, started=None):
         self.header = header
         self.rows = rows
         self.on_finish = on_finish
@@ -61,7 +61,10 @@ class CsvStream:
         # None (never started), 'ok', 'abandoned' or 'error'.
         self.outcome = None
         self.error = ''
-        self.started = time.monotonic()
+        # time.monotonic() when the request began building, so the logged
+        # duration covers the queries a builder runs before the first row
+        # (E1's joins are most of its time), not the streaming alone.
+        self.started = started if started is not None else time.monotonic()
         self._gen = None
         self._finished = False
 

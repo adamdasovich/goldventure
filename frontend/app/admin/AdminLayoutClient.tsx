@@ -79,6 +79,11 @@ const adminNavItems = [
     icon: "M3 17l6-6 4 4 8-8M14 7h7v7",
   },
   {
+    href: "/admin/data-exports",
+    label: "Data Exports",
+    icon: "M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3",
+  },
+  {
     href: "/admin/ask-editor",
     label: "Message the Editor",
     icon: "M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.86 9.86 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z",

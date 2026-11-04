@@ -3,13 +3,13 @@
 CSV exports for paying subscribers after the beta, and a superuser view of who
 downloads what. Built in phases; each one is approved before the next starts.
 
-| Phase | Scope                                                                    | Status                         |
-| ----- | ------------------------------------------------------------------------ | ------------------------------ |
-| 1     | Schema review: tables, collections, relationships, sensitivity           | Approved 2026-11-04            |
-| 2     | Export recommendations, limits and abuse alerts                          | Approved 2026-11-04            |
-| 3     | Exports, limits, alerts and the subscriber page (`/data-exports`)        | Built 2026-11-04, not deployed |
-| 4     | Admin dashboard: activity, users, popular exports, resources, log search | Waits on 3                     |
-| 5     | Shared export utilities and components                                   | Waits on 4                     |
+| Phase | Scope                                                             | Status                         |
+| ----- | ----------------------------------------------------------------- | ------------------------------ |
+| 1     | Schema review: tables, collections, relationships, sensitivity    | Approved 2026-11-04            |
+| 2     | Export recommendations, limits and abuse alerts                   | Approved 2026-11-04            |
+| 3     | Exports, limits, alerts and the subscriber page (`/data-exports`) | Deployed 2026-11-04 (1e433951) |
+| 4     | Admin dashboard (`/admin/data-exports`)                           | Built 2026-11-04, not deployed |
+| 5     | Shared export utilities and components                            | Waits on 4                     |
 
 The complete field-by-field listing is generated:
 [DATA_EXPORTS_SCHEMA.md](DATA_EXPORTS_SCHEMA.md).
@@ -812,7 +812,22 @@ undeployed modules, read-only (26 variants; the slowest, unfiltered E1, took
 `tsc --noEmit` and ESLint pass on the changed files. The page has not been
 seen in a browser yet: it needs the deployed API.
 
-### 3.3 Deploy (when approved)
+### 3.3 Deploy (done 2026-11-04)
+
+These are the steps for any re-deploy. The run on 2026-11-04 went as
+follows:
+
+- **Tests:** `core.tests_data_exports` (23) and `core.tests_financials` (62)
+  passed locally.
+- **Server:** migration 0131 applied, then the services were restarted and
+  reloaded.
+- **Backfill:** stored 2,419 statements (2,389 with cash or working capital),
+  0 failed, 137 s.
+- **Frontend:** `deploy.sh` passed its asset check.
+- **Live smoke test** (superuser, user agent `deploy-smoke-test`): three
+  downloads through nginx (cash 2,356 rows; company snapshot of JMI members,
+  296 rows; financing structures, 471 rows). Each logged a finished row.
+  Signed-out downloads get 401.
 
 1. Commit and push. Then, on the server, `git pull`, then
    `manage.py migrate` (0131).
@@ -825,3 +840,51 @@ backfill_statement_metrics --apply`: about 2.5 minutes, reading
 4. Frontend: `./deploy.sh`.
 5. Check on the live site: the page loads, each export downloads, a refusal
    shows its sentence, and `/admin/core/exportlog/` has the rows.
+
+---
+
+## 4. Phase 4: admin dashboard
+
+`/admin/data-exports` (superusers): in the admin sidebar, on the dashboard's
+Admin Actions, and linked from every abuse alert email
+(`?user=<id>` opens it on that user's log rows).
+
+| Brief item                       | Where on the page                                                                                                                                                       |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Real-time and historical activity | Totals today / 7 days / window (1, 7, 30, 90 days); served vs refused per day and per hour for the last 24 h; exports running now; refreshes every 20 s while Live is on |
+| Users and download frequency     | Top 50 users: today against the daily maximum, files and data in the window, refusals, what they mostly take, last export, IP count, flags, suspension; Logs / Suspend / Lift |
+| Most popular exports             | Per export and view: share of files, files, users, rows, data, average and p95 time, refused / failed                                                                   |
+| System resource usage            | Host load, memory, memory pressure and swap now (`core/resource_guard.snapshot`); export time today and in the window; the ten slowest exports                          |
+| Filter and search the log        | Email or name, export (or every tool table), result, IP, Eastern date range, filtered or not; 50 a page; a row opens to its filters, user agent and finish time          |
+
+Also on the page:
+
+- **Abuse watch:** the five alert rules evaluated over the last 24 hours with
+  the same thresholds as the emails. An email goes once a day per account;
+  this panel shows the state now.
+- **Suspend and lift:** until a date (Eastern) or until lifted, with a reason.
+  Staff cannot be suspended; they are never limited.
+- **The limits in force:** shown with their `.env` names.
+
+| File                                                                    | What                                                         |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `core/data_exports/dashboard.py`                                        | `summary(days)`, `flags()`, `search_logs()`                  |
+| `core/views/exports_admin.py`                                           | `admin/exports/summary/`, `logs/`, `suspensions/` (POST / DELETE) |
+| `app/admin/data-exports/`                                               | The page                                                     |
+| `components/admin/data-exports/ActivityChart.tsx`                       | Stacked columns: served `#b8860b`, refused `#6366f1`, validated on the slate-900 surface (lightness, CVD ΔE 32.5, contrast all pass); per-column tooltip, legend, table view |
+| `components/admin/data-exports/LogSearch.tsx`, `SuspendDialog.tsx`      | The log search and the suspend form                          |
+| `lib/dataExportsAdminApi.ts`                                            | Client and types                                             |
+
+Fixed on the way: `ExportLog.duration_ms` measured the streaming only, so
+the company snapshot's ~2 s of joins logged as 192 ms. It now runs from the
+first query to the last byte (`CsvStream(started=)`). The alert emails link
+to this page.
+
+**Checks:**
+
+- `core.tests_data_exports` (30, of which 7 cover the dashboard) passes
+  locally.
+- `summary()` and `flags()` ran read-only against production's log: 0.05 s
+  for any window, 7 KB of JSON.
+- `tsc` and ESLint pass.
+- The page has not been opened in a browser; it needs the deployed API.

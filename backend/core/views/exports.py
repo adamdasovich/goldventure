@@ -15,6 +15,7 @@ which logs it and enforces the per-user limits.
 
 import logging
 import re
+import time
 
 from django.conf import settings
 from django.http import StreamingHttpResponse
@@ -78,11 +79,13 @@ def _serve(request, key):
         return refusal
 
     log = limits.record(request, log_key, filters, filtered, full_text)
+    started = time.monotonic()
     try:
         header, rows = export.build(values, request.user)
     except Exception:
         logger.exception('Export %s failed before streaming (log %s)', log_key, log.pk)
-        limits.finish(log, status='error', detail='failed before the first row')
+        limits.finish(log, status='error', detail='failed before the first row',
+                      duration_ms=int((time.monotonic() - started) * 1000))
         return Response({'error': 'The export failed. It has been logged and we will look at it.',
                          'code': 'export_failed'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -93,7 +96,8 @@ def _serve(request, key):
                       rows=stream.rows_out, nbytes=stream.bytes_out,
                       duration_ms=stream.duration_ms, detail=detail)
 
-    response = StreamingHttpResponse(CsvStream(header, rows, settle), content_type='text/csv; charset=utf-8')
+    response = StreamingHttpResponse(CsvStream(header, rows, settle, started=started),
+                                     content_type='text/csv; charset=utf-8')
     response['Content-Disposition'] = f'attachment; filename="{export.filename(values, filtered)}"'
     response['Cache-Control'] = 'no-store'
     response['X-Export-Id'] = str(log.pk)
