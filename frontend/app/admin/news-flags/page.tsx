@@ -52,7 +52,7 @@ interface RecordedRound {
 const ROUND_WINDOW_MS = 240 * 86400000;
 
 export default function NewsFlagsPage() {
-  const { user, accessToken } = useAuth();
+  const { user } = useAuth();
   const [flags, setFlags] = useState<NewsReleaseFlag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -911,7 +911,6 @@ export default function NewsFlagsPage() {
           companyId={selectedFlag.company_id}
           companyName={selectedFlag.company_name}
           flag={selectedFlag}
-          accessToken={accessToken}
           onClose={handleCloseFinancingModal}
           onCreateComplete={handleFinancingCreated}
         />
@@ -921,7 +920,6 @@ export default function NewsFlagsPage() {
       {showClosedFinancingModal && selectedFlag && (
         <CreateClosedFinancingModal
           flag={selectedFlag}
-          accessToken={accessToken}
           onClose={handleCloseClosedFinancingModal}
           onCreateComplete={handleClosedFinancingCreated}
         />

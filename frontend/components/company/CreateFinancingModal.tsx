@@ -8,7 +8,6 @@ import {
 interface CreateFinancingModalProps {
   companyId: number;
   companyName: string;
-  accessToken: string | null;
   /** The review-queue flag this announcement came from, if any. The wizard
    *  links it to the created round in the same request. */
   flag?: WizardFlag | null;
@@ -20,7 +19,6 @@ interface CreateFinancingModalProps {
 export function CreateFinancingModal({
   companyId,
   companyName,
-  accessToken,
   flag,
   onClose,
   onCreateComplete,
@@ -31,7 +29,6 @@ export function CreateFinancingModal({
       companyId={companyId}
       companyName={companyName}
       flag={flag}
-      accessToken={accessToken}
       onClose={onClose}
       onComplete={(r) => onCreateComplete(r.financingId, r.message)}
     />

@@ -1116,7 +1116,6 @@ export default function CompanyDetailClient({
         <CreateFinancingModal
           companyId={parseInt(companyId)}
           companyName={company.name}
-          accessToken={accessToken}
           onClose={() => setShowCreateFinancing(false)}
           onCreateComplete={() => {
             fetchFinancings();

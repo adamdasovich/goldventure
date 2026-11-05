@@ -69,7 +69,6 @@ interface Props {
   companyId: number;
   companyName: string;
   flag?: WizardFlag | null;
-  accessToken: string | null;
   onClose: () => void;
   onComplete: (result: WizardResult) => void;
 }
@@ -110,7 +109,6 @@ export function FinancingWizard({
   companyId,
   companyName,
   flag,
-  accessToken,
   onClose,
   onComplete,
 }: Props) {
@@ -209,11 +207,9 @@ export function FinancingWizard({
       UPSIZE_RE.test(flag.news_title) ||
       (isClose && CLOSING_RE.test(flag.news_title)));
 
-  // The caller's token when it passed one; apiFetch otherwise sends the
-  // stored session's, and either way refreshes it on a 401 (direct fetches
-  // here 401'd an hour after sign-in).
-  const authHeaders = (): Record<string, string> =>
-    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+  // apiFetch sends the stored session's token and refreshes it on a 401
+  // (direct fetches here 401'd an hour after sign-in). No token is passed
+  // in: a caller's copy goes stale at the hour and cost a 401 every call.
 
   // Through apiFetch a failed request is an ApiError carrying the parsed
   // body; the lifecycle's {error: 'validation', detail: {field: msg}} is
@@ -289,7 +285,7 @@ export function FinancingWizard({
         try {
           const data = await apiFetch<{ extraction: ExtractedTerms }>(
             `/news-flags/${flag.id}/extract-financing/`,
-            { method: "POST", headers: authHeaders(), body: "{}" },
+            { method: "POST", body: "{}" },
           ).catch(rethrow("Extraction failed"));
           ext = data.extraction;
         } catch (err) {
@@ -455,7 +451,6 @@ export function FinancingWizard({
         `/news-flags/${flag.id}/extract-financing/`,
         {
           method: "POST",
-          headers: authHeaders(),
           body: JSON.stringify({ refresh: true }),
         },
       ).catch(rethrow("Extraction failed"));
@@ -493,7 +488,6 @@ export function FinancingWizard({
     try {
       await apiFetch<unknown>(`/news-flags/${flag.id}/mark-reviewed/`, {
         method: "POST",
-        headers: authHeaders(),
         body: JSON.stringify({
           financing_id: r.id,
           notes: `Closing release of financing #${r.id}, already recorded (closed ${r.closing_date || "?"}, ${moneyLabel(r.amount_raised_usd)})`,
@@ -670,7 +664,6 @@ export function FinancingWizard({
 
       const data = await apiFetch<SaveResponse>(url, {
         method: "POST",
-        headers: authHeaders(),
         body: JSON.stringify(body),
       }).catch(rethrow("Failed to save financing"));
 

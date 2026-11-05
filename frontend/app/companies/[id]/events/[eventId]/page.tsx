@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
+import { authorizedFetch } from "@/lib/api";
 import { useEventWebSocket, EventQuestion } from "@/hooks/useEventWebSocket";
 
 interface Speaker {
@@ -83,10 +84,6 @@ export default function EventDetailPage() {
   const router = useRouter();
   const params = useParams();
   const { user, accessToken, isLoading: authLoading } = useAuth();
-  // Authorization header only when there is a token: the raw localStorage
-  // reads this replaces sent "Bearer null" for anonymous visitors.
-  const authHeaders = (): Record<string, string> =>
-    accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
   const [event, setEvent] = useState<SpeakerEvent | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [loading, setLoading] = useState(true);
@@ -139,12 +136,7 @@ export default function EventDetailPage() {
   // State is set only in the response handlers, so the effect below can
   // start the requests without a synchronous state update.
   const fetchEventDetails = () =>
-    fetch(
-      `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/`,
-      {
-        headers: authHeaders(),
-      },
-    )
+    authorizedFetch(`/events/${params.eventId}/`)
       .then(async (response) => {
         if (response.ok) {
           const data = await response.json();
@@ -191,11 +183,10 @@ export default function EventDetailPage() {
     }
 
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/register/`,
+      const response = await authorizedFetch(
+        `/events/${params.eventId}/register/`,
         {
           method: "POST",
-          headers: authHeaders(),
         },
       );
 
@@ -209,11 +200,10 @@ export default function EventDetailPage() {
 
   const handleUnregister = async () => {
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/unregister/`,
+      const response = await authorizedFetch(
+        `/events/${params.eventId}/unregister/`,
         {
           method: "POST",
-          headers: authHeaders(),
         },
       );
 
@@ -231,16 +221,13 @@ export default function EventDetailPage() {
     }
 
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", ...authHeaders() },
-          body: JSON.stringify({
-            status: "ended",
-          }),
-        },
-      );
+      const response = await authorizedFetch(`/events/${params.eventId}/`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "ended",
+        }),
+      });
 
       if (response.ok) {
         fetchEventDetails();
@@ -298,17 +285,14 @@ export default function EventDetailPage() {
       const embedUrl = `https://www.youtube.com/embed/${videoId}`;
       console.log("[Go Live] Final embed URL:", embedUrl);
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "/api"}/events/${params.eventId}/`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", ...authHeaders() },
-          body: JSON.stringify({
-            status: "live",
-            stream_url: embedUrl,
-          }),
-        },
-      );
+      const response = await authorizedFetch(`/events/${params.eventId}/`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "live",
+          stream_url: embedUrl,
+        }),
+      });
 
       if (response.ok) {
         setStreamUrl("");
@@ -350,17 +334,14 @@ export default function EventDetailPage() {
         setQuestionContent("");
       } else {
         // Fallback to HTTP if WebSocket not connected
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || "/api"}/event-questions/`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders() },
-            body: JSON.stringify({
-              event: params.eventId,
-              content: questionContent,
-            }),
-          },
-        );
+        const response = await authorizedFetch(`/event-questions/`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            event: params.eventId,
+            content: questionContent,
+          }),
+        });
 
         if (response.ok) {
           setQuestionContent("");
@@ -386,13 +367,9 @@ export default function EventDetailPage() {
         wsUpvoteQuestion(questionId);
       } else {
         // Fallback to HTTP if WebSocket not connected
-        await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || "/api"}/event-questions/${questionId}/upvote/`,
-          {
-            method: "POST",
-            headers: authHeaders(),
-          },
-        );
+        await authorizedFetch(`/event-questions/${questionId}/upvote/`, {
+          method: "POST",
+        });
         fetchQuestions();
       }
     } catch (error) {
