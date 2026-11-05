@@ -192,7 +192,8 @@ EXPORT_LIMITS = {
     'daily_files': int(os.getenv('EXPORT_DAILY_FILES', '20')),
     'monthly_files': int(os.getenv('EXPORT_MONTHLY_FILES', '200')),
     'fulltext_daily': int(os.getenv('EXPORT_FULLTEXT_DAILY', '3')),
-    # Releases per full-text file unless it is filtered to companies / a watchlist.
+    # Releases per full-text file unless it is filtered to companies / a watchlist of
+    # at most 200 companies (data_exports/catalog.py build_releases).
     'fulltext_max_rows': int(os.getenv('EXPORT_FULLTEXT_MAX_ROWS', '1000')),
     # One export in flight per user; the lock expires on its own after this.
     'lock_seconds': int(os.getenv('EXPORT_LOCK_SECONDS', '300')),

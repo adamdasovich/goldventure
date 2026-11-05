@@ -23,8 +23,12 @@ export interface ExportDefinition {
   key: string;
   title: string;
   summary: string;
+  /** What the file holds with every filter at its default. */
+  covers: string;
   /** Header per view ("" when the export has one view). */
   columns: Record<string, string[]>;
+  /** Notes on the columns whose names do not say what they hold. */
+  column_notes: Record<string, string>;
   filters: ExportFilter[];
   /** The bool filter that adds full text and draws on the full-text budget. */
   full_text_filter: string | null;

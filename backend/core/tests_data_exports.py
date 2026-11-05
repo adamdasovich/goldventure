@@ -142,6 +142,16 @@ class GateTests(TestCase):
         self.assertEqual(len(res.json()['exports']), 10)
         self.assertFalse(res.json()['access']['signed_in'])
 
+    def test_catalog_carries_the_page_help(self):
+        exports = {e['key']: e for e in APIClient().get('/api/exports/').json()['exports']}
+        self.assertTrue(all(e['covers'] for e in exports.values()), 'every card has a Covers line')
+        self.assertIn('Market Cap (USD)', exports['companies']['column_notes'])
+        self.assertEqual(exports['metals']['column_notes'], {}, 'notes only for columns the export has')
+        view = next(f for f in exports['financings']['filters'] if f['name'] == 'view')
+        self.assertTrue(view['help'])
+        since = next(f for f in exports['releases']['filters'] if f['name'] == 'since')
+        self.assertIn('12 months', since['help'])
+
     def test_download_needs_an_account(self):
         self.assertEqual(APIClient().get('/api/exports/companies/csv/').status_code, 401)
 

@@ -86,7 +86,12 @@ export default function ExportHistory({
               </td>
               <td className="px-3 py-2 text-right">
                 {!r.export_key.startsWith("tool:") && (
-                  <Button variant="ghost" size="sm" onClick={() => onRerun(r)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onRerun(r)}
+                    title="Loads these filters into the form. Nothing downloads until you press Download CSV."
+                  >
                     Run again
                   </Button>
                 )}

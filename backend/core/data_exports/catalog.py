@@ -120,7 +120,9 @@ def f_companies():
 
 
 def f_since(days=None, label='From'):
-    return Filter('since', label, 'date', default=_days_ago(days) if days else None)
+    note = ('The last 12 months by default; clear it for all history.' if days == 365
+            else f'The last {days} days by default; clear it for all history.' if days else '')
+    return Filter('since', label, 'date', default=_days_ago(days) if days else None, help=note)
 
 
 def f_until(label='To'):
@@ -801,8 +803,27 @@ def build_interests(values, user):
 
 # --- the registry -------------------------------------------------------------------
 
-def f_view(*options):
-    return Filter('view', 'One row per', 'choice', options=options, default=options[0][0], narrows=False)
+def f_view(*options, help=''):
+    return Filter('view', 'One row per', 'choice', options=options, default=options[0][0], narrows=False,
+                  help=help)
+
+
+# What a column holds, where its name does not say: shown under the page's
+# column list for the exports that have it (docs: Data Exports Guide, part 9).
+COLUMN_NOTES = {
+    'Market Cap (USD)': 'Shares outstanding times the close, in US dollars, on the close date.',
+    f'Raised 12M {ROUND_CURRENCY}': 'Every round of the last 12 months, each in its own currency, not converted.',
+    f'Amount {ROUND_CURRENCY}': "In the round's own currency, not converted.",
+    'Closing Date (expected while open)': 'The expected date until the round closes, then the actual date.',
+    'Days To File': 'Days from the trade to its SEDI filing.',
+    'Insider Net 90D (CAD)': 'Open-market buying minus selling over the last 90 days.',
+    'Going-Concern Note': 'yes when the statement carries a going-concern note.',
+    'Cash Change vs Prior Period': 'Cash now minus cash at the previous statement: the burn rate.',
+    'Reconstructed': 'yes for days before the indexes went live on 2026-10-13, rebuilt from history.',
+}
+
+EXCHANGE_HELP = 'Leave empty for every exchange.'
+COMMODITY_HELP = "The company's main commodity, as the JMI indexes assign it."
 
 
 @dataclass(frozen=True)
@@ -817,6 +838,8 @@ class Export:
     full_text_filter: str = ''
     # 'staff': served to staff and superusers only, never in the public catalog.
     audience: str = 'subscriber'
+    # What the file holds with every filter at its default ("The last 12 months").
+    covers: str = ''
 
     def parse(self, query):
         return parse(self.filters, query)
@@ -841,9 +864,11 @@ class Export:
                 f'{"-filtered" if filtered else ""}.csv')
 
     def as_json(self):
+        names = {c for header in self.columns.values() for c in header}
         return {
-            'key': self.key, 'title': self.title, 'summary': self.summary,
+            'key': self.key, 'title': self.title, 'summary': self.summary, 'covers': self.covers,
             'columns': self.columns,
+            'column_notes': {c: note for c, note in COLUMN_NOTES.items() if c in names},
             'filters': [f.as_json() for f in self.filters],
             'full_text_filter': self.full_text_filter or None,
         }
@@ -856,16 +881,17 @@ EXPORTS = [
         'financings, insider buying, index membership. The screening spreadsheet.',
         build_companies,
         filters=(
-            Filter('exchange', 'Exchange', 'multi', EXCHANGES),
-            Filter('commodity', 'Primary commodity', 'multi', COMMODITIES),
-            Filter('stage', 'Flagship stage', 'multi', STAGES),
+            Filter('exchange', 'Exchange', 'multi', EXCHANGES, help=EXCHANGE_HELP),
+            Filter('commodity', 'Primary commodity', 'multi', COMMODITIES, help=COMMODITY_HELP),
+            Filter('stage', 'Flagship stage', 'multi', STAGES, help="The stage of the company's flagship project."),
             Filter('country', 'Country contains', 'text', help='HQ or flagship country.'),
-            Filter('mcap_min', 'Market cap from (USD M)', 'number'),
-            Filter('mcap_max', 'Market cap to (USD M)', 'number'),
+            Filter('mcap_min', 'Market cap from (USD M)', 'number', help='In millions of US dollars: 50 means $50M.'),
+            Filter('mcap_max', 'Market cap to (USD M)', 'number', help='In millions of US dollars: 50 means $50M.'),
             Filter('jmi', 'JMI index members only', 'bool', default=False),
             f_watchlist(), f_companies(),
         ),
         columns={'': COMPANY_HEADER},
+        covers='Every company',
     ),
     Export(
         'releases', 'Press releases',
@@ -875,7 +901,7 @@ EXPORTS = [
         filters=(
             f_since(365), f_until(),
             Filter('types', 'Release type', 'multi', RELEASE_TYPES),
-            Filter('commodity', 'Company commodity', 'multi', COMMODITIES),
+            Filter('commodity', 'Company commodity', 'multi', COMMODITIES, help=COMMODITY_HELP),
             Filter('material', 'Material releases only', 'bool', default=False),
             Filter('full_text', 'Include full text', 'bool', default=False, narrows=False,
                    help='Up to 1,000 releases per file unless filtered to companies or your watchlist '
@@ -884,6 +910,7 @@ EXPORTS = [
         ),
         columns={'': RELEASE_HEADER + ['Full Text (optional)']},
         full_text_filter='full_text',
+        covers='The last 12 months',
     ),
     Export(
         'financings', 'Financings',
@@ -891,31 +918,38 @@ EXPORTS = [
         'and insider take-up.',
         build_financings,
         filters=(
-            f_view(('rounds', 'Round'), ('structures', 'Security class')),
+            f_view(('rounds', 'Round'), ('structures', 'Security class'),
+                   help='Round: one row per financing. Security class: a row for each part of a round, '
+                        'such as units, shares and flow-through.'),
             f_since(label='Announced from'), f_until('Announced to'),
             Filter('status', 'Status', 'choice', (('all', 'All'), ('open', 'Open'), ('closed', 'Closed')),
                    default='all'),
             Filter('types', 'Type', 'multi', FIN_TYPES),
-            Filter('exchange', 'Exchange', 'multi', EXCHANGES),
-            Filter('commodity', 'Company commodity', 'multi', COMMODITIES),
-            Filter('min_amount', 'Minimum amount (round currency)', 'number'),
+            Filter('exchange', 'Exchange', 'multi', EXCHANGES, help=EXCHANGE_HELP),
+            Filter('commodity', 'Company commodity', 'multi', COMMODITIES, help=COMMODITY_HELP),
+            Filter('min_amount', 'Minimum amount (round currency)', 'number',
+                   help="In the round's own currency, usually CAD."),
             f_watchlist(), f_companies(),
         ),
         columns={'rounds': ROUND_HEADER, 'structures': STRUCTURE_HEADER},
+        covers='Every round',
     ),
     Export(
         'projects', 'Projects, resources and studies',
         'One row per project with its latest resource (M&I, Inferred, P&P) and latest economic study.',
         build_projects,
         filters=(
-            f_view(('projects', 'Project'), ('estimates', 'Resource estimate line')),
-            Filter('commodity', 'Project commodity', 'multi', COMMODITIES),
+            f_view(('projects', 'Project'), ('estimates', 'Resource estimate line'),
+                   help='Project: its latest resource and study. Resource estimate line: every M&I, '
+                        'Inferred and P&P line.'),
+            Filter('commodity', 'Project commodity', 'multi', COMMODITIES, help="The project's own commodity."),
             Filter('stage', 'Stage', 'multi', STAGES),
             Filter('country', 'Country contains', 'text'),
             Filter('flagship', 'Flagship projects only', 'bool', default=False),
             f_watchlist(), f_companies(),
         ),
         columns={'projects': PROJECT_HEADER, 'estimates': ESTIMATE_HEADER},
+        covers='Every project',
     ),
     Export(
         'cash', 'Cash and working capital',
@@ -925,11 +959,12 @@ EXPORTS = [
         filters=(
             Filter('statement', 'Statements', 'choice',
                    (('all', 'Annual and interim'), ('annual', 'Annual only'), ('interim', 'Interim only')),
-                   default='all'),
+                   default='all', help='Annual and interim balance sheets, or one kind.'),
             f_since(label='Period ending from'),
             f_watchlist(), f_companies(),
         ),
         columns={'': CASH_HEADER},
+        covers='Every balance sheet read',
     ),
     Export(
         'insiders', 'Insider activity',
@@ -937,10 +972,12 @@ EXPORTS = [
         'trades by default.',
         build_insiders,
         filters=(
-            f_view(('transactions', 'Transaction'), ('monthly', 'Company and month')),
+            f_view(('transactions', 'Transaction'), ('monthly', 'Company and month'),
+                   help='Transaction: each SEDI filing. Company and month: buys, sells and net per company '
+                        'per month.'),
             f_since(365), f_until(),
             Filter('category', 'Category', 'multi', INSIDER_CATEGORIES, default=('open_market',),
-                   help='Transactions only.'),
+                   help='Open-market trades by default; clear it for every category. Transactions only.'),
             Filter('direction', 'Direction', 'choice', (('all', 'Buys and sells'), ('buy', 'Buys'),
                                                          ('sell', 'Sells')), default='all',
                    help='Transactions only.'),
@@ -948,6 +985,7 @@ EXPORTS = [
             f_watchlist(), f_companies(),
         ),
         columns={'transactions': INSIDER_HEADER, 'monthly': INSIDER_MONTHLY_HEADER},
+        covers='The last 12 months, open-market trades',
     ),
     Export(
         'prices', 'Price history',
@@ -957,10 +995,13 @@ EXPORTS = [
             f_since(365), f_until(),
             Filter('frequency', 'Frequency', 'choice', (('daily', 'Daily'), ('weekly', 'Weekly'),
                                                          ('monthly', 'Monthly')), default='daily',
-                   narrows=False),
+                   narrows=False,
+                   help='Weekly runs Monday to Sunday, monthly by calendar month: first open, highest high, '
+                        'lowest low, last close, total volume.'),
             f_watchlist(), f_companies(),
         ),
         columns={'': PRICE_HEADER},
+        covers='The last 12 months, daily',
     ),
     Export(
         'management', 'Management and board',
@@ -972,6 +1013,7 @@ EXPORTS = [
             f_watchlist(), f_companies(),
         ),
         columns={'': PEOPLE_HEADER},
+        covers='Everyone current',
     ),
     Export(
         'metals', 'Metal prices',
@@ -979,20 +1021,23 @@ EXPORTS = [
         build_metals,
         filters=(
             f_since(), f_until(),
-            Filter('metals', 'Metals', 'multi', METALS),
+            Filter('metals', 'Metals', 'multi', METALS, help='Leave empty for all ten.'),
         ),
         columns={'': ['Date'] + [name for _, name in METALS]},
+        covers='Full history',
     ),
     Export(
         'indexes', 'JMI indexes',
         'Daily levels of the five Junior Mining Indexes, or their current members with weights.',
         build_indexes,
         filters=(
-            f_view(('levels', 'Day (levels)'), ('members', 'Member')),
+            f_view(('levels', 'Day (levels)'), ('members', 'Member'),
+                   help="Day: the five index levels. Member: today's constituents and weights."),
             f_since(label='Levels from'), f_until('Levels to'),
         ),
         columns={'levels': ['Date', 'Reconstructed', '<index> Level ...', '<index> Day % ...'],
                  'members': MEMBER_HEADER},
+        covers='Full history',
     ),
 ]
 

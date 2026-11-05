@@ -60,6 +60,9 @@ export default function ExportFilterForm({
             onSelect={(v) => set("view", v)}
             disabled={disabled}
           />
+          {view.help && (
+            <p className="mt-2 text-xs text-slate-500">{view.help}</p>
+          )}
         </fieldset>
       )}
 
@@ -216,8 +219,9 @@ function FilterField({
         disabled={disabled}
         onChange={(e) => onChange(e.target.value || null)}
       />
-      {f.kind === "date" && f.default && (
-        <p className="mt-1 text-xs text-slate-500">Clear it for no limit.</p>
+      {/* An empty date is no limit; a date input cannot show a placeholder. */}
+      {f.kind === "date" && !value && (
+        <p className="mt-1 text-xs text-slate-400">No limit.</p>
       )}
       {help}
     </div>

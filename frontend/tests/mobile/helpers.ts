@@ -10,6 +10,8 @@ export const PUBLIC_ROUTES = [
   "/guides",
   "/guides/gold-grade-explained",
   "/guides/how-to-read-ni-43-101-report",
+  "/guides/data-exports",
+  "/data-exports",
   "/about",
   "/pricing",
   "/dashboard",

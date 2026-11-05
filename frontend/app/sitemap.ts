@@ -450,6 +450,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.7,
     },
     {
+      // Also how Ask Socrates learns it: import_guides reads the sitemap.
+      url: `${baseUrl}/guides/data-exports`,
+      lastModified: lastModifiedFor("/guides/data-exports"),
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
+    {
       url: `${baseUrl}/investor-tools`,
       lastModified: lastModifiedFor("/investor-tools"),
       changeFrequency: "monthly",

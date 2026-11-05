@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 
 import { Button } from "@/components/ui/Button";
 import { dataExportsAPI } from "@/lib/dataExportsApi";
@@ -78,15 +79,21 @@ export default function ExportButton<T>({
           empty
             ? "Nothing to export yet"
             : gate.isLocked
-              ? `Exports the ${rows.length} rows shown. The rest need ${tierName}.`
-              : `Export ${rows.length} rows as CSV`
+              ? `Exports the ${rows.length} rows shown. The rest need ${tierName}. Counts toward your daily file limit.`
+              : `Download these ${rows.length} rows as CSV. Counts toward your daily file limit.`
         }
       >
         {gate.isLocked && !empty ? `${label} (preview)` : label}
       </Button>
       {refusal && (
         <span role="alert" className="ml-2 text-xs text-amber-400">
-          {refusal}
+          {refusal}{" "}
+          <Link
+            href="/data-exports"
+            className="inline-flex min-h-11 items-center text-gold-400 underline hover:text-gold-300 md:min-h-0"
+          >
+            See your limits
+          </Link>
         </span>
       )}
     </>

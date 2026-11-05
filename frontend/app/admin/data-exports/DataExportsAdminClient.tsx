@@ -10,6 +10,7 @@ import ActivityChart, {
 import LogSearch from "@/components/admin/data-exports/LogSearch";
 import SuspendDialog from "@/components/admin/data-exports/SuspendDialog";
 import { Button } from "@/components/ui/Button";
+import InfoTip from "@/components/ui/InfoTip";
 import StatTile from "@/components/ui/StatTile";
 import { ago, formatBytes, formatMs, formatWhen } from "@/lib/format";
 import {
@@ -46,6 +47,25 @@ const LIMIT_LABELS: Record<string, string> = {
   alert_new_account_files: "Alert: files from a new account",
   alert_shared_ip_accounts: "Alert: accounts on one IP in 24 h",
 };
+
+/** When each alert rule trips (core/data_exports/limits.py), in the limits
+ *  now in force, so a flag reads without the guide. */
+function ruleNote(rule: string, l: Record<string, number>): string {
+  switch (rule) {
+    case "maximum":
+      return `A request was refused at the daily (${l.daily_files}), monthly (${l.monthly_files}) or full-text (${l.fulltext_daily}) maximum. Usually a heavy but normal user.`;
+    case "hammering":
+      return `${l.alert_burst_refusals_per_hour} or more "too many a minute" refusals inside an hour. Often a script retrying in a loop.`;
+    case "whole_database":
+      return `${l.alert_unfiltered_exports_per_day} or more different exports downloaded unfiltered within 24 hours: someone copying the database.`;
+    case "new_account":
+      return `An account under ${l.alert_new_account_hours} hours old downloaded ${l.alert_new_account_files} or more files.`;
+    case "shared_ip":
+      return `${l.alert_shared_ip_accounts} or more member accounts downloaded from one IP address within 24 hours. An office, or one person with several accounts.`;
+    default:
+      return "";
+  }
+}
 
 function Section({
   title,
@@ -326,8 +346,13 @@ export default function DataExportsAdminClient() {
                 key={`${f.rule}-${i}`}
                 className="flex flex-wrap items-center gap-3 py-3"
               >
-                <span className="rounded-full border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-300">
-                  ⚠ {f.label}
+                <span className="inline-flex items-center">
+                  <span className="rounded-full border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-300">
+                    ⚠ {f.label}
+                  </span>
+                  <InfoTip label={`When "${f.label}" trips`}>
+                    {ruleNote(f.rule, data.limits)}
+                  </InfoTip>
                 </span>
                 <span className="text-sm text-slate-300">{f.detail}</span>
                 <span className="flex flex-wrap gap-2">

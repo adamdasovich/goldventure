@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 
 import ExportFilterForm from "@/components/data-exports/ExportFilterForm";
 import ExportHistory from "@/components/data-exports/ExportHistory";
 import UpgradeModal from "@/components/UpgradeModal";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import InfoTip from "@/components/ui/InfoTip";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAuthModal } from "@/contexts/AuthModalContext";
 import { trackExport } from "@/lib/analytics";
@@ -33,7 +35,30 @@ import { formatBytes } from "@/lib/format";
  * own refusal text through.
  */
 
-type Status = { tone: "ok" | "error" | "info"; text: string } | null;
+/** `help`: a refusal, so the line links to the guide's troubleshooting part. */
+type Status = {
+  tone: "ok" | "error" | "info";
+  text: string;
+  help?: boolean;
+} | null;
+
+const GUIDE = "/guides/data-exports";
+const OPEN_TIP =
+  " Opens in Excel with a double-click; in Google Sheets use File > Import.";
+const OPEN_TIP_KEY = "jmi-export-open-tip";
+
+/** True for a member's first three downloads in this browser, so the tip on
+ *  opening the file shows while it helps and then stops. */
+function takeOpenTip(): boolean {
+  try {
+    const n = Number(localStorage.getItem(OPEN_TIP_KEY) || 0);
+    if (n >= 3) return false;
+    localStorage.setItem(OPEN_TIP_KEY, String(n + 1));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function viewOf(def: ExportDefinition, values: FilterValues): string {
   const v = values.view;
@@ -138,7 +163,7 @@ export default function DataExportsClient() {
       );
       setStatus({
         tone: "ok",
-        text: `Saved ${filename} (${formatBytes(bytes)}).`,
+        text: `Saved ${filename} (${formatBytes(bytes)}).${takeOpenTip() ? OPEN_TIP : ""}`,
       });
       trackExport("download", {
         export: definition.key,
@@ -151,7 +176,7 @@ export default function DataExportsClient() {
         if (e.status === 403 && e.code === "upgrade_required") {
           setShowUpgrade(true);
         } else {
-          setStatus({ tone: "error", text: e.message });
+          setStatus({ tone: "error", text: e.message, help: true });
         }
         trackExport("refused", {
           export: definition.key,
@@ -161,6 +186,7 @@ export default function DataExportsClient() {
         setStatus({
           tone: "error",
           text: "The download failed. Check your connection and try again.",
+          help: true,
         });
       }
     } finally {
@@ -198,30 +224,64 @@ export default function DataExportsClient() {
   const fullTextOn = Boolean(
     definition?.full_text_filter && current?.[definition.full_text_filter],
   );
+  const notes = definition
+    ? columns.filter((c) => definition.column_notes?.[c])
+    : [];
+  // From 80% of the day's files, say how many are left before the refusal.
+  const left = usage && !usage.exempt ? usage.daily_max - usage.today : null;
+  const lowToday =
+    left !== null && usage !== null && left <= Math.ceil(usage.daily_max / 5);
 
   return (
     <div className="space-y-10">
-      <section
-        aria-label="Access"
-        className="flex flex-wrap items-center gap-3"
-      >
-        <Badge variant="gold">Prospector feature</Badge>
-        <span className="text-sm text-slate-300">
-          {catalog.access.beta
-            ? "Free for every signed-in account during the beta."
-            : "Included with Prospector."}
-        </span>
-        {usage && !usage.exempt && (
-          <span className="text-sm text-slate-400">
-            Today {usage.today} of {usage.daily_max} · This month {usage.month}{" "}
-            of {usage.monthly_max} · Full text today {usage.fulltext_today} of{" "}
-            {usage.fulltext_daily_max}
+      <section aria-label="Access" className="space-y-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge variant="gold">Prospector feature</Badge>
+          <span className="text-sm text-slate-300">
+            {catalog.access.beta
+              ? "Free for every signed-in account during the beta."
+              : "Included with Prospector."}
           </span>
+          {!catalog.access.signed_in && (
+            <>
+              <Button size="sm" onClick={() => openLogin()}>
+                Sign in to download
+              </Button>
+              {catalog.access.beta && (
+                <span className="text-sm text-slate-400">
+                  A free account downloads all {catalog.exports.length} exports
+                  during the beta.
+                </span>
+              )}
+            </>
+          )}
+        </div>
+        <Link
+          href={GUIDE}
+          className="inline-flex min-h-11 items-center text-sm text-gold-400 hover:text-gold-300 md:min-h-6"
+        >
+          How exports work →
+        </Link>
+        {usage && !usage.exempt && (
+          <p className="flex flex-wrap items-center text-sm text-slate-400">
+            <span>
+              Today {usage.today} of {usage.daily_max} · This month{" "}
+              {usage.month} of {usage.monthly_max} · Full text today{" "}
+              {usage.fulltext_today} of {usage.fulltext_daily_max}
+            </span>
+            <InfoTip label="About these counts">
+              Files you have downloaded. The day resets at midnight Eastern, the
+              month on the 1st. Investor-tool CSVs count too; refused requests
+              do not.
+            </InfoTip>
+          </p>
         )}
-        {!catalog.access.signed_in && (
-          <Button size="sm" onClick={() => openLogin()}>
-            Sign in to download
-          </Button>
+        {lowToday && left !== null && usage && (
+          <p className="inline-block rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 text-sm text-amber-200">
+            {left > 0
+              ? `${left} file${left === 1 ? "" : "s"} left today.`
+              : `Today's ${usage.daily_max} files are used. More at midnight Eastern.`}
+          </p>
         )}
       </section>
 
@@ -263,6 +323,12 @@ export default function DataExportsClient() {
                       ? ` · ${Object.keys(e.columns).length} layouts`
                       : ""}
                   </span>
+                  {e.covers && (
+                    <span className="mt-1 text-xs text-slate-300">
+                      Covers: {e.covers.charAt(0).toLowerCase()}
+                      {e.covers.slice(1)}
+                    </span>
+                  )}
                 </button>
               </li>
             );
@@ -297,14 +363,30 @@ export default function DataExportsClient() {
                 Columns in this file ({columns.length})
               </summary>
               <p className="mt-2 leading-relaxed">{columns.join(" · ")}</p>
+              {notes.length > 0 && (
+                <dl className="mt-3 space-y-1 text-xs">
+                  {notes.map((c) => (
+                    <div key={c}>
+                      <dt className="inline font-medium text-slate-300">
+                        {c}:
+                      </dt>{" "}
+                      <dd className="inline">{definition.column_notes[c]}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
             </details>
 
             {fullTextOn && (
               <p className="mt-4 text-xs text-slate-400">
                 Full text counts against today&apos;s{" "}
-                {catalog.limits.fulltext_daily_max} full-text files, and holds
-                up to {catalog.limits.fulltext_max_rows.toLocaleString()}{" "}
-                releases unless you pick companies or your watchlist.
+                {catalog.limits.fulltext_daily_max} full-text files
+                {usage && !usage.exempt
+                  ? ` (${usage.fulltext_today} of ${usage.fulltext_daily_max} used)`
+                  : ""}
+                , and holds up to{" "}
+                {catalog.limits.fulltext_max_rows.toLocaleString()} releases
+                unless you pick companies or your watchlist.
               </p>
             )}
 
@@ -360,6 +442,17 @@ export default function DataExportsClient() {
                 }`}
               >
                 {status.text}
+                {status.help && (
+                  <>
+                    {" "}
+                    <Link
+                      href={`${GUIDE}#troubleshooting`}
+                      className="inline-flex min-h-11 items-center text-gold-400 underline hover:text-gold-300 md:min-h-0"
+                    >
+                      What can I do?
+                    </Link>
+                  </>
+                )}
               </p>
             )}
           </section>

@@ -136,6 +136,14 @@ const guides = [
     featured: true,
   },
   {
+    title: "Downloading Junior Mining Data as CSV",
+    slug: "data-exports",
+    description:
+      "The ten data exports: what each holds, how to filter it, how to open the file in Excel or Google Sheets, the daily limits, and what to do when a download is refused.",
+    readTime: "6 min read",
+    category: "Investing",
+  },
+  {
     title: "The Complete Guide to Junior Gold Mining Companies",
     slug: "junior-gold-mining-companies-guide",
     description:
