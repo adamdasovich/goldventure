@@ -55,3 +55,10 @@ export function ago(iso: string | null, now: number): string {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} d ago`;
 }
+
+/** Today in Toronto as YYYY-MM-DD, the platform's calendar (the server is
+ *  UTC, a day ahead from 8 PM Eastern). For server pages: a client render
+ *  must not read the clock. */
+export function todayToronto(now: Date = new Date()): string {
+  return now.toLocaleDateString("en-CA", { timeZone: "America/Toronto" });
+}

@@ -147,6 +147,15 @@ export interface Onboarding {
   user_type: string;
   first_company: { id: number; name: string } | null;
 }
+/** A new feature the briefing introduces, for 30 days from its launch and
+ *  only until the member has used it (core/views/dashboard._announcements). */
+export interface Announcement {
+  key: string;
+  title: string;
+  text: string;
+  href: string;
+  cta: string;
+}
 export interface Briefing {
   has_watchlist: boolean;
   date: string;
@@ -161,6 +170,7 @@ export interface Briefing {
   companies: CompanyBlock[];
   indexes?: IndexRow[];
   onboarding?: Onboarding;
+  announcements?: Announcement[];
 }
 
 export type EmailKind = "briefing" | "weekly_report";

@@ -152,6 +152,19 @@ class GateTests(TestCase):
         since = next(f for f in exports['releases']['filters'] if f['name'] == 'since')
         self.assertIn('12 months', since['help'])
 
+    def test_the_briefing_announces_exports_until_they_are_used(self):
+        from core.views.dashboard import _announcements
+
+        with mock.patch('core.views.dashboard.today_et', return_value=date(2026, 11, 20)):
+            self.assertEqual([a['key'] for a in _announcements(self.user)], ['data_exports'])
+            ExportLog.objects.create(user=self.user, export_key='tool:peer-comparison', status='ok')
+            self.assertTrue(_announcements(self.user), 'a tool CSV is not the exports page')
+            ExportLog.objects.create(user=self.user, export_key='companies', status='ok')
+            self.assertEqual(_announcements(self.user), [], 'gone once the member has downloaded a file')
+        ExportLog.objects.all().delete()
+        with mock.patch('core.views.dashboard.today_et', return_value=date(2026, 12, 5)):
+            self.assertEqual(_announcements(self.user), [], 'gone after the 30 days')
+
     def test_download_needs_an_account(self):
         self.assertEqual(APIClient().get('/api/exports/companies/csv/').status_code, 401)
 

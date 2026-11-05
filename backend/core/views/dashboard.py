@@ -7,7 +7,7 @@ a generated headline.
 """
 
 import logging
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.core.cache import cache
 from django.core import signing
@@ -740,6 +740,9 @@ def daily_briefing(request):
         # change it, and a "Start here" step that stays unticked for half
         # an hour after it was done reads as broken.
         'onboarding': _onboarding(user),
+        # Outside it too: an announcement stops once the member has used the
+        # feature, and should not keep showing for half an hour after.
+        'announcements': _announcements(user),
     })
 
 
@@ -774,6 +777,32 @@ def _onboarding(user):
             {'id': first.company.id, 'name': first.company.name} if first else None
         ),
     }
+
+
+# A new feature is announced in the briefing for ANNOUNCE_DAYS from its
+# launch (the window the JMI indexes' "new" note used), and no longer to a
+# member who has already used it. The homepage map's "New" badge on the
+# same feature runs to the same day (frontend/lib/dataExportsGuide.ts).
+ANNOUNCE_DAYS = 30
+DATA_EXPORTS_LAUNCH = date(2026, 11, 4)
+
+
+def _announcements(user):
+    from ..models import ExportLog
+
+    out = []
+    if (today_et() <= DATA_EXPORTS_LAUNCH + timedelta(days=ANNOUNCE_DAYS)
+            and not ExportLog.objects.filter(user=user, status='ok')
+            .exclude(export_key__startswith='tool:').exists()):
+        out.append({
+            'key': 'data_exports',
+            'title': 'Data Exports',
+            'text': ('Download ten datasets as CSV for Excel or Google Sheets: financings, '
+                     'insider trades, prices and more, for your whole watchlist in one file.'),
+            'href': '/data-exports',
+            'cta': 'Open Data Exports',
+        })
+    return out
 
 
 # --------------------------------------------------------------------------

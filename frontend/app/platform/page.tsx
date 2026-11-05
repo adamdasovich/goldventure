@@ -5,6 +5,7 @@ import SiteHeader from "@/components/SiteHeader";
 import PlatformMap from "@/components/PlatformMap";
 import AskSocratesPanel from "@/components/socrates/AskSocratesPanel";
 import AskEditorMount from "@/components/AskEditorMount";
+import { todayToronto } from "@/lib/format";
 import { fetchPlatformStats, fmtCount, fmtRefresh } from "@/lib/platformStats";
 
 import { jsonLd } from "@/lib/jsonLd";
@@ -114,7 +115,7 @@ export default async function PlatformPage() {
       </section>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pb-14 flex flex-col gap-16">
-        <PlatformMap stats={s} />
+        <PlatformMap stats={s} today={todayToronto()} />
 
         {/* ============ How the library works ============ */}
         {/* The id predates the 2026-11-03 rename; kept so inbound links hold. */}

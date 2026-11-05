@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { openAskEditor } from "@/components/AskEditorWidget";
 import { AVAILABLE_TOOL_COUNT } from "@/app/investor-tools/toolCount";
+import { DATA_EXPORTS_NEW_UNTIL } from "@/lib/dataExportsGuide";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackMapClick, trackSocrates } from "@/lib/analytics";
 import { useAuth } from "@/contexts/AuthContext";
@@ -79,6 +80,8 @@ interface MapNode {
   signedInHref?: string;
   /** Opens the Message the Editor panel instead of navigating. */
   editor?: boolean;
+  /** Last day (YYYY-MM-DD, Toronto) the card carries a "New" label. */
+  newUntil?: string;
 }
 
 /* Keys are the analytics `key`; the ones that predate the 2026-11-03 re-cut
@@ -99,6 +102,14 @@ const NODES: MapNode[] = [
     title: "Investor Tools Suite",
     sub: `${AVAILABLE_TOOL_COUNT} screeners & analyzers`,
     href: "/investor-tools",
+  },
+  {
+    key: "data_exports",
+    cluster: "Research",
+    title: "Data Exports",
+    sub: "Ten datasets as CSV for Excel or Sheets",
+    href: "/data-exports",
+    newUntil: DATA_EXPORTS_NEW_UNTIL,
   },
   {
     key: "answers",
@@ -280,9 +291,13 @@ const HOW_IT_WORKS: { lead: string; body: string }[] = [
 
 export default function PlatformMap({
   stats,
+  today,
 }: {
   /** Live counts from lib/platformStats.ts; the server page passes them. */
   stats?: PlatformStats;
+  /** Toronto's date from the server page (lib/format todayToronto), for the
+   *  "New" labels; a client render must not read the clock. */
+  today?: string;
 }) {
   const s = stats ?? PLATFORM_STATS_FALLBACK;
   const [expanded, setExpanded] = useState(false);
@@ -437,11 +452,17 @@ export default function PlatformMap({
                   ? "border-gold-500/50 bg-gold-500/10 hover:border-gold-400 hover:bg-gold-500/15"
                   : "border-slate-700/60 bg-white/5 hover:border-gold-500/40 hover:bg-white/9"
               }`;
+              const isNew = Boolean(today && n.newUntil && today <= n.newUntil);
               const body = (
                 <>
                   {n.flagship && (
                     <span className="mb-0.5 block font-mono text-[10px] uppercase tracking-widest text-gold-400">
                       Flagship
+                    </span>
+                  )}
+                  {isNew && (
+                    <span className="mb-0.5 block font-mono text-[10px] uppercase tracking-widest text-gold-400">
+                      New
                     </span>
                   )}
                   {n.title}

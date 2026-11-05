@@ -36,6 +36,8 @@ interface HomeClientProps {
   hero?: HeroData;
   /** The newest published Socrates answer (server-fetched), or null. */
   latestAnswer?: { slug: string; title: string } | null;
+  /** Toronto's date (server), for the platform map's "New" labels. */
+  today?: string;
 }
 
 /* The hero's three example questions: answerable from data the library
@@ -67,6 +69,7 @@ export default function HomeClient({
   coreShack,
   hero,
   latestAnswer,
+  today,
 }: HomeClientProps) {
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
@@ -286,7 +289,7 @@ export default function HomeClient({
           className="pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
         >
           <div className="max-w-5xl mx-auto">
-            <PlatformMap stats={stats} />
+            <PlatformMap stats={stats} today={today} />
             <div className="mt-6 flex justify-center">
               <Link
                 href="/platform"

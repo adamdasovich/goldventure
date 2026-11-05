@@ -610,6 +610,25 @@ export default function DailyBriefing({
         </button>
       </div>
 
+      {/* New features, with or without a watchlist: each one shows for 30
+          days from launch, and stops once the member has used it. */}
+      {briefing.announcements?.map((a) => (
+        <Link
+          key={a.key}
+          href={a.href}
+          onClick={() => trackDashboard("hint_click", { hint: `new_${a.key}` })}
+          className="relative mb-4 flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-gold-500/40 bg-gold-500/10 px-4 py-3 text-sm text-slate-200 transition-colors hover:border-gold-500/70"
+        >
+          <span>
+            <span className="mr-2 rounded bg-gold-500 px-1.5 py-px text-[10px] font-semibold uppercase tracking-widest text-slate-900">
+              New
+            </span>
+            <strong className="text-gold-300">{a.title}.</strong> {a.text}
+          </span>
+          <span className="shrink-0 text-gold-400">{a.cta} →</span>
+        </Link>
+      ))}
+
       {/* ===== EMPTY STATE ===== */}
       {!briefing.has_watchlist ? (
         <div className="relative">

@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import HomeClient from "./HomeClient";
 import { isCard, type CoreShackCard } from "@/lib/coreShack";
+import { todayToronto } from "@/lib/format";
 import { fetchPlatformStats } from "@/lib/platformStats";
 import type { HeroData } from "@/components/HeroCards";
 import { jsonLd } from "@/lib/jsonLd";
@@ -153,6 +154,7 @@ export default async function Home() {
         initialArticlesTotal={initialArticlesTotal}
         stats={stats}
         latestAnswer={latestAnswer}
+        today={todayToronto()}
       />
     </>
   );
