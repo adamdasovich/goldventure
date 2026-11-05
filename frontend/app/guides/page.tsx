@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import {
+  DATA_EXPORTS_GUIDE_SUMMARY,
+  DATA_EXPORTS_GUIDE_URL,
+} from "@/lib/dataExportsGuide";
 
 export const metadata: Metadata = {
   // The root template appends the brand; spelling it here printed it twice.
@@ -27,6 +31,26 @@ export const metadata: Metadata = {
 };
 
 const guides = [
+  {
+    // The full reference doc, outside this site: opened in a new tab.
+    title: "Data Exports Guide",
+    slug: "data-exports-guide",
+    href: DATA_EXPORTS_GUIDE_URL,
+    description: DATA_EXPORTS_GUIDE_SUMMARY,
+    readTime: "Full reference",
+    category: "Data Exports",
+    featured: true,
+    isNew: true,
+  },
+  {
+    title: "Downloading Junior Mining Data as CSV",
+    slug: "data-exports",
+    description:
+      "The ten data exports: what each holds, how to filter it, how to open the file in Excel or Google Sheets, the daily limits, and what to do when a download is refused.",
+    readTime: "6 min read",
+    category: "Data Exports",
+    featured: true,
+  },
   {
     title: "The Junior Mining Index (JMI): What It Measures",
     slug: "junior-mining-index",
@@ -136,14 +160,6 @@ const guides = [
     featured: true,
   },
   {
-    title: "Downloading Junior Mining Data as CSV",
-    slug: "data-exports",
-    description:
-      "The ten data exports: what each holds, how to filter it, how to open the file in Excel or Google Sheets, the daily limits, and what to do when a download is refused.",
-    readTime: "6 min read",
-    category: "Investing",
-  },
-  {
     title: "The Complete Guide to Junior Gold Mining Companies",
     slug: "junior-gold-mining-companies-guide",
     description:
@@ -195,31 +211,62 @@ export default function GuidesPage() {
           <div className="grid md:grid-cols-2 gap-8">
             {guides
               .filter((g) => g.featured)
-              .map((guide) => (
-                <Link
-                  key={guide.slug}
-                  href={`/guides/${guide.slug}`}
-                  className="bg-slate-800/50 border border-slate-700 rounded-xl p-8 hover:border-gold-500 transition-all hover:shadow-lg hover:shadow-gold-500/10 group"
-                >
-                  <div className="flex items-center gap-3 mb-4">
-                    <span className="bg-gold-500/20 text-gold-400 text-sm px-3 py-1 rounded-full">
-                      {guide.category}
-                    </span>
-                    <span className="text-slate-400 text-sm">
-                      {guide.readTime}
-                    </span>
-                  </div>
-                  <h3 className="text-2xl font-bold text-white group-hover:text-gold-400 transition-colors mb-4">
-                    {guide.title}
-                  </h3>
-                  <p className="text-slate-300 leading-relaxed">
-                    {guide.description}
-                  </p>
-                  <div className="mt-6 text-gold-400 font-semibold group-hover:translate-x-2 transition-transform inline-flex items-center">
-                    Read Guide →
-                  </div>
-                </Link>
-              ))}
+              .map((guide) => {
+                const card = (
+                  <>
+                    <div className="flex items-center gap-3 mb-4">
+                      {guide.isNew && (
+                        <span className="bg-gold-500 text-slate-900 text-xs font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full">
+                          New
+                        </span>
+                      )}
+                      <span className="bg-gold-500/20 text-gold-400 text-sm px-3 py-1 rounded-full">
+                        {guide.category}
+                      </span>
+                      <span className="text-slate-400 text-sm">
+                        {guide.readTime}
+                      </span>
+                    </div>
+                    <h3 className="text-2xl font-bold text-white group-hover:text-gold-400 transition-colors mb-4">
+                      {guide.title}
+                    </h3>
+                    <p className="text-slate-300 leading-relaxed">
+                      {guide.description}
+                    </p>
+                    <div className="mt-6 text-gold-400 font-semibold group-hover:translate-x-2 transition-transform inline-flex items-center">
+                      {guide.href ? (
+                        <>
+                          Read Guide ↗
+                          <span className="sr-only"> (opens in a new tab)</span>
+                        </>
+                      ) : (
+                        "Read Guide →"
+                      )}
+                    </div>
+                  </>
+                );
+                const className =
+                  "bg-slate-800/50 border border-slate-700 rounded-xl p-8 hover:border-gold-500 transition-all hover:shadow-lg hover:shadow-gold-500/10 group";
+                return guide.href ? (
+                  <a
+                    key={guide.slug}
+                    href={guide.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={className}
+                  >
+                    {card}
+                  </a>
+                ) : (
+                  <Link
+                    key={guide.slug}
+                    href={`/guides/${guide.slug}`}
+                    className={className}
+                  >
+                    {card}
+                  </Link>
+                );
+              })}
           </div>
         </section>
 

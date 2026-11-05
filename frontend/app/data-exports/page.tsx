@@ -1,6 +1,10 @@
 import { Metadata } from "next";
 
 import SiteHeader from "@/components/SiteHeader";
+import {
+  DATA_EXPORTS_GUIDE_SUMMARY,
+  DATA_EXPORTS_GUIDE_URL,
+} from "@/lib/dataExportsGuide";
 import DataExportsClient from "./DataExportsClient";
 
 export const metadata: Metadata = {
@@ -31,6 +35,25 @@ export default function DataExportsPage() {
             file opens straight into a spreadsheet: one header row, plain
             numbers, dates as YYYY-MM-DD.
           </p>
+          <aside
+            aria-label="New: Data Exports Guide"
+            className="mt-5 max-w-3xl rounded-lg border border-gold-500/40 bg-gold-500/10 p-4 text-sm text-slate-200"
+          >
+            <span className="mr-2 rounded-full bg-gold-500 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-slate-900">
+              New
+            </span>
+            <strong className="text-gold-300">Data Exports Guide</strong>.{" "}
+            {DATA_EXPORTS_GUIDE_SUMMARY}{" "}
+            <a
+              href={DATA_EXPORTS_GUIDE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-gold-400 underline hover:text-gold-300"
+            >
+              Read the guide
+              <span className="sr-only"> (opens in a new tab)</span> ↗
+            </a>
+          </aside>
         </header>
         <DataExportsClient />
       </main>

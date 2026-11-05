@@ -1196,11 +1196,20 @@ fixed; the eight most serious were checked against the code first, and
 
 ## 6. Documentation and in-app help
 
-The full reference for members, support and developers is the **Data Exports
-Guide** doc (https://claude.ai/artifact/3m4g7FTn9RBWrqMfQKXgs1, private to the
-owner until shared). Its parts 9-12 are the help plan; it was built and
-deployed on 2026-11-05 (aa3f5410), and part 9 lists the four items that
-differ from the plan.
+Two Claude Docs, split on 2026-11-05 so the member part can be shared:
+
+- **Data Exports Guide** (https://claude.ai/artifact/3m4g7FTn9RBWrqMfQKXgs1),
+  members only: what each file holds, how to download, the format, the
+  limits, troubleshooting, who can download what. Linked as "New" from
+  /data-exports and listed on /guides (`frontend/lib/dataExportsGuide.ts`);
+  it opens for visitors once the owner shares it.
+- **Data Exports Staff Reference**
+  (https://claude.ai/artifact/H7h5GJyRRKAeAntA3E9Y28), private: the support
+  playbook with the abuse-alert thresholds, the developer reference, and the
+  in-app help (built and deployed 2026-11-05, aa3f5410; its part 3 lists the
+  four items that differ from the plan). Never link it from the site or
+  share it publicly: the thresholds tell an abuser how to stay under the
+  alerts.
 
 - **Help text lives in the catalog.** A filter's `help=`, each export's
   `covers` line and `COLUMN_NOTES` (`core/data_exports/catalog.py`) reach
