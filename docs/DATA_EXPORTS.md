@@ -10,6 +10,7 @@ downloads what. Built in phases; each one is approved before the next starts.
 | 3     | Exports, limits, alerts and the subscriber page (`/data-exports`) | Deployed 2026-11-04 (1e433951)  |
 | 4     | Admin dashboard (`/admin/data-exports`)                           | Deployed 2026-11-04 (e761bbee)  |
 | 5     | Reuse analysis (§5); first batch (§5.3), second round (§5.5)      | Deployed 2026-11-04 (§5.3, 5.5) |
+| Help  | In-app help and the `/guides/data-exports` guide (§6)             | Deployed 2026-11-05 (aa3f5410)  |
 
 The complete field-by-field listing is generated:
 [DATA_EXPORTS_SCHEMA.md](DATA_EXPORTS_SCHEMA.md).
@@ -1192,3 +1193,25 @@ fixed; the eight most serious were checked against the code first, and
   the server's sentence, not one of its own.
 - **Columns** carry units and currency in the header. No personal data in a
   subscriber export, and no `_usd` field labelled USD unless it is.
+
+## 6. Documentation and in-app help
+
+The full reference for members, support and developers is the **Data Exports
+Guide** doc (https://claude.ai/artifact/3m4g7FTn9RBWrqMfQKXgs1, private to the
+owner until shared). Its parts 9-12 are the help plan; it was built and
+deployed on 2026-11-05 (aa3f5410), and part 9 lists the four items that
+differ from the plan.
+
+- **Help text lives in the catalog.** A filter's `help=`, each export's
+  `covers` line and `COLUMN_NOTES` (`core/data_exports/catalog.py`) reach
+  the page through `GET /api/exports/`. A new filter or an unclear column
+  gets its line in the same change.
+- **`components/ui/InfoTip.tsx`** is the (i) note: tap, focus or hover,
+  44px on phones, the note tied with `aria-describedby`. Use it instead of a
+  `title` attribute wherever the note matters on a phone.
+- **`/guides/data-exports`** reads the export list and the limits from
+  `/api/exports/` at build (ISR, a day). Its literals are the fallback only;
+  keep them in step with `EXPORT_LIMITS`. The sitemap entry is how Ask
+  Socrates imports it (`import_guides`, on every deploy and nightly).
+- **Mobile suite:** `/data-exports` is in the touch-target routes, and it
+  and the guide are in the overflow routes.
