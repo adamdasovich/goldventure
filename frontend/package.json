@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:unit": "node --test tests/unit/boardChair.test.mjs tests/unit/proxy.test.mjs",
+    "test:unit": "node --test tests/unit/boardChair.test.mjs tests/unit/proxy.test.mjs tests/unit/dataExportsQuery.test.mjs",
     "test:mobile": "playwright test",
     "test:mobile:report": "playwright show-report"
   },

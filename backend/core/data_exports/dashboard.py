@@ -24,7 +24,7 @@ from django.utils import timezone
 from core.models import ExportLog, ExportSuspension
 
 from . import catalog
-from .limits import RULES, day_start, limits
+from .limits import COUNTED, RULES, day_start, limits
 
 REFUSED = ('throttled', 'busy', 'capped', 'blocked')
 TOP_USERS = 50
@@ -90,7 +90,7 @@ def summary(days):
         cache.set(key, part, WINDOW_CACHE_SECONDS)
 
     in_flight = (ExportLog.objects
-                 .filter(status='ok', finished_at__isnull=True,
+                 .filter(status='running',
                          started_at__gte=now - timedelta(seconds=LIVE_SECONDS))
                  .select_related('user').order_by('started_at'))
     live = [{'id': log.id, 'user': person(log.user), 'export_key': log.export_key,
@@ -270,7 +270,7 @@ def flags(now=None):
             capped[uid] += 1
         elif status == 'throttled':
             throttled[uid].append(at)
-        elif status == 'ok':
+        elif status in COUNTED:
             served[uid] += 1
             if not filtered and not key.startswith('tool:'):
                 unfiltered[uid].add(key)

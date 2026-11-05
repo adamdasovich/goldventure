@@ -27,16 +27,16 @@ from decimal import Decimal
 from typing import Callable
 
 from django.conf import settings
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Sum
 from django.db.models.functions import TruncMonth
+from django.utils import timezone
 
 from core.company_scope import Scope, live_companies
 from core.models import (
     Company, CompanyPerson, EconomicStudy, Financing, FinancingStructure, FinancialDocument,
-    IndexConstituent, IndexDefinition, IndexValue, InsiderFiling, InvestmentInterest, MarketData,
-    MetalPrice, NewsRelease, Project, ResourceEstimate, StockPrice,
+    FinancialDocumentSection, IndexConstituent, IndexDefinition, IndexValue, InsiderFiling,
+    InvestmentInterest, MarketData, MetalPrice, NewsRelease, Project, ResourceEstimate, StockPrice,
 )
-from core.models.insiders import EQUITY_DESIGNATION
 from core.statement_metrics import STATEMENT_KINDS, readable
 from core.trading_calendar import is_trading_day, today_et
 
@@ -153,11 +153,15 @@ COMPANY_HEADER = [
 
 def latest_balance_sheets(company_ids):
     """{company_id: (period_end, metrics)}: the newest stored statement whose
-    figures read, from the newest three (the profile tab's rule)."""
+    figures read, from the newest three with a balance-sheet section (the
+    profile tab's rule, views/company_tabs._latest_balance_sheet). A
+    candidate with no stored figures uses up one of the three, as an
+    unreadable one does there."""
     out, tried = {}, defaultdict(int)
     docs = (FinancialDocument.objects
-            .filter(company_id__in=company_ids, status='processed', doc_kind__in=STATEMENT_KINDS,
-                    statement_metrics__isnull=False)
+            .filter(Exists(FinancialDocumentSection.objects.filter(
+                        financial_document=OuterRef('pk'), section_type='balance_sheet')),
+                    company_id__in=company_ids, status='processed', doc_kind__in=STATEMENT_KINDS)
             .order_by('company_id', F('period_end').desc(nulls_last=True), '-processed_at')
             .values_list('company_id', 'period_end', 'statement_metrics'))
     for cid, period_end, metrics in docs:
@@ -173,8 +177,40 @@ def build_companies(values, user):
     from core.insider_signals import net_by_company
 
     scope = Scope(user, values)
-    ids = scope.ids
     today = today_et()
+
+    indexes = defaultdict(list)
+    for cid, code in (IndexConstituent.objects
+                      .filter(company_id__in=scope.ids, effective_to__isnull=True, index__is_published=True)
+                      .values_list('company_id', 'index__code')):
+        indexes[cid].append(code)
+
+    stages = values.get('stage')
+    country = (values.get('country') or '').lower()
+    mcap_min = values.get('mcap_min')
+    mcap_max = values.get('mcap_max')
+
+    def flagship_of(c):
+        return next((p for p in c.active_projects if p.is_flagship), None)
+
+    def wanted(c):
+        flagship = flagship_of(c)
+        if stages and (not flagship or flagship.project_stage not in stages):
+            return False
+        if country and country not in (c.headquarters_country or '').lower() \
+                and not (flagship and country in (flagship.country or '').lower()):
+            return False
+        mcap_m = c.market_cap_usd / Decimal(1_000_000) if c.market_cap_usd is not None else None
+        if mcap_min is not None and (mcap_m is None or mcap_m < mcap_min):
+            return False
+        if mcap_max is not None and (mcap_m is None or mcap_m > mcap_max):
+            return False
+        return not values.get('jmi') or bool(indexes.get(c.id))
+
+    # The screen runs first, so the 400 days of prices and the rest below
+    # are read for the companies the file lists, not for every live one.
+    companies = [c for c in scope.companies.values() if wanted(c)]
+    ids = [c.id for c in companies]
 
     prices = defaultdict(list)
     for cid, d, close, vol, cur in (StockPrice.objects
@@ -182,6 +218,10 @@ def build_companies(values, user):
                                             close_price__gt=0)
                                     .order_by('company_id', 'date')
                                     .values_list('company_id', 'date', 'close_price', 'volume', 'currency')):
+        # The feed stamps a row on a TSX holiday too; the prices export
+        # drops those, and so must the last close and the returns here.
+        if scope[cid].exchange in TSX_CALENDAR and not is_trading_day(d):
+            continue
         prices[cid].append((d, close, vol, cur))
 
     financings = defaultdict(lambda: {'open': 0, 'n12': 0, 'sum12': Decimal(0), 'last': None})
@@ -199,17 +239,7 @@ def build_companies(values, user):
                 .values('company_id')
                 .annotate(n90=Count('id', filter=Q(release_date__gte=today - timedelta(days=90))),
                           last=Max('release_date'))}
-    indexes = defaultdict(list)
-    for cid, code in (IndexConstituent.objects
-                      .filter(company_id__in=ids, effective_to__isnull=True, index__is_published=True)
-                      .values_list('company_id', 'index__code')):
-        indexes[cid].append(code)
     sheets = latest_balance_sheets(ids)
-
-    stages = values.get('stage')
-    country = (values.get('country') or '').lower()
-    mcap_min = values.get('mcap_min')
-    mcap_max = values.get('mcap_max')
     year_start = today.replace(month=1, day=1) - timedelta(days=1)
 
     def close_on_or_before(series, day):
@@ -217,20 +247,8 @@ def build_companies(values, user):
         return series[i][1] if i >= 0 else None
 
     def rows():
-        for c in scope.companies.values():
-            flagship = next((p for p in c.active_projects if p.is_flagship), None)
-            if stages and (not flagship or flagship.project_stage not in stages):
-                continue
-            if country and country not in (c.headquarters_country or '').lower() \
-                    and not (flagship and country in (flagship.country or '').lower()):
-                continue
-            mcap_m = c.market_cap_usd / Decimal(1_000_000) if c.market_cap_usd is not None else None
-            if mcap_min is not None and (mcap_m is None or mcap_m < mcap_min):
-                continue
-            if mcap_max is not None and (mcap_m is None or mcap_m > mcap_max):
-                continue
-            if values.get('jmi') and not indexes.get(c.id):
-                continue
+        for c in companies:
+            flagship = flagship_of(c)
             series = prices.get(c.id, [])
             last = series[-1] if series else None
             year = [s for s in series if s[0] >= today - timedelta(days=365)]
@@ -358,7 +376,10 @@ def build_financings(values, user):
             c = scope[f.company_id]
             structures = list(f.structures.all())
             amendments = list(f.amendments.all())
-            primary = structures[0] if structures else None
+            # The flat strike / expiry columns come from the first units
+            # structure (sync_legacy_columns), so the coverage must as well:
+            # a hard-dollar share tranche listed first has no warrants.
+            first_units = next((s for s in structures if s.is_units), None)
             p = take_up.get(f.id) or {}
             yield [
                 c.name, c.ticker_symbol, EXCHANGE.get(c.exchange, c.exchange), COMMODITY.get(c.commodity, ''),
@@ -367,7 +388,7 @@ def build_financings(values, user):
                 (f.closing_date - f.announced_date).days if f.closing_date else None,
                 f.original_amount, f.amount_raised_usd, f.amount_closed_to_date, f.price_per_share,
                 f.shares_issued, ' + '.join(STRUCT_KIND.get(s.kind, s.kind) for s in structures),
-                _yes(f.has_warrants), primary.warrants_per_unit if primary else None,
+                _yes(f.has_warrants), first_units.warrants_per_unit if first_units else None,
                 f.warrant_strike_price, f.warrant_expiry_date, f.lead_agent,
                 _yes(any(a.kind == 'upsize' for a in amendments)),
                 sum(1 for a in amendments if a.kind == 'tranche'),
@@ -563,7 +584,7 @@ def build_insiders(values, user):
     qs = _date_window(InsiderFiling.objects.filter(company_id__in=scope.ids), 'transaction_date', values)
 
     if values.get('view') == 'monthly':
-        monthly = (qs.filter(EQUITY_DESIGNATION).exclude(relationship='Issuer')
+        monthly = (qs.common_shares().by_people()
                    .annotate(month=TruncMonth('transaction_date')).order_by()
                    .values('company_id', 'month')
                    .annotate(
@@ -701,7 +722,8 @@ def build_people(values, user):
         for cid, name, title, role, director, credentials, verified in qs:
             c = scope[cid]
             yield [c.name, c.ticker_symbol, name, title, ROLE_TYPE.get(role, role), _yes(director),
-                   credentials, verified.date() if verified else None, _profile(cid)]
+                   credentials, timezone.localtime(verified).date() if verified else None,
+                   _profile(cid)]
 
     return PEOPLE_HEADER, rows()
 

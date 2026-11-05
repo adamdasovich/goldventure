@@ -2517,6 +2517,16 @@ def cleanup_stuck_jobs_task(self):
     except Exception as e:
         logger.error(f"[CLEANUP] Report-upload purge failed: {e}")
 
+    # A data export whose gunicorn worker died mid-stream never settles its
+    # ExportLog row; close it so it stops counting toward the user's maximum.
+    try:
+        from core.data_exports.limits import settle_stale
+        stale_exports = settle_stale(now)
+        if stale_exports:
+            logger.info(f"[CLEANUP] Closed {stale_exports} export(s) left running")
+    except Exception as e:
+        logger.error(f"[CLEANUP] Stale export sweep failed: {e}")
+
     total_fixed = scraping_fixed + processing_fixed
     logger.info(f"[CLEANUP] Fixed {total_fixed} stuck jobs (ScrapingJobs: {scraping_fixed}, DocumentProcessingJobs: {processing_fixed}), Retried: {scraping_retried}, Documents requeued: {documents_requeued}")
 

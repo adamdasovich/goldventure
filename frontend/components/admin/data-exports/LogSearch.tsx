@@ -254,7 +254,6 @@ export default function LogSearch({
                         className={`px-3 py-2 text-xs ${EXPORT_STATUS[r.status].tone}`}
                       >
                         {r.status_label}
-                        {r.status === "ok" && !r.finished_at && " (running)"}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-slate-300">
                         {r.status === "ok" ? r.rows.toLocaleString() : ""}

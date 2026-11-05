@@ -110,8 +110,10 @@ class CsvStream:
             self._finish()
 
     def _take(self, parts):
-        chunk = ''.join(parts)
-        self.bytes_out += len(chunk.encode('utf-8'))
+        # Encoded here once: the byte count needs the bytes, and handing
+        # Django a str would have it encode the same 64 KB again.
+        chunk = ''.join(parts).encode('utf-8')
+        self.bytes_out += len(chunk)
         return chunk
 
     @property

@@ -724,8 +724,9 @@ agent are stored on the log row (Admin class, §1.4) for this rule and the
 dashboard, and are never shown to the user.
 
 **`ExportLog`** (new model, shared with Phase 4): user, export key, filters
-(JSON), rows, bytes, duration (ms), status (`ok` / `throttled` / `capped` /
-`busy` / `blocked` / `error`), IP, user agent, started and finished times.
+(JSON), rows, bytes, duration (ms), status (`running` / `ok` / `throttled` /
+`capped` / `busy` / `blocked` / `error`; `running` since §5.8), IP, user
+agent, started and finished times.
 Bytes and rows are written in the generator's `finally`, so a download the
 client abandoned is still recorded with what it got.
 
@@ -1175,6 +1176,66 @@ fixed; the eight most serious were checked against the code first, and
 15. **Duplicated helpers.** `exports_admin` uses `int_param` (a bad
     integer is now a 400, not the default), and the log search uses
     `date_param`.
+
+### 5.8 Second code review (2026-11-05)
+
+The xhigh review of `a3525798..544e8fa5` raised 15 findings. 13 were
+fixed. Two were kept by owner decision, and are behaviour, not bugs:
+
+- A cancelled download counts towards the maximums.
+- A busy refusal counts towards the per-minute throttle (§5.7 item 9).
+
+Fixes 1-8 have tests in `core/tests_data_exports.py` (`BuilderRuleTests`,
+`ExportLifecycleTests`). Fix 9 has one in
+`frontend/tests/unit/dataExportsQuery.test.mjs`.
+
+1. **Financings: warrants per unit.** The rounds view took it from the
+   first structure, which is often a hard-dollar share tranche with no
+   warrants. It now comes from the first units structure, the one the
+   strike and expiry columns already came from (`sync_legacy_columns`).
+2. **Company snapshot: holiday closes.** The feed stamps rows on TSX
+   holidays. The prices export drops them, and now the snapshot's last
+   close, returns and 52-week range do too.
+3. **Company snapshot: balance sheet.** The candidates now match the
+   profile tab's: processed statements with a balance-sheet section, the
+   newest three. A candidate without stored figures uses up one of the
+   three, as an unreadable one does on the profile.
+4. **Management: Last Verified.** This is the Toronto day; it was the
+   UTC day, a day ahead from 8 PM ET.
+5. **`running` status.** `record()` writes `running`, and `finish()`
+   settles it to `ok` or `error`.
+   - A running export counts towards the maximums, as before.
+   - The dashboard's live list reads `running`.
+   - A row still running after an hour lost its worker. The 15-minute
+     `cleanup_stuck_jobs_task` closes it as an error
+     (`limits.settle_stale`), and it then counts towards nothing.
+   - Before this, such a row stayed `ok` forever with no rows.
+   - Migration 0132 changes the choices only, so it runs no SQL.
+6. **Member history: errors.** Members see one plain sentence. The
+   stored detail is the exception's repr, and it stays on the dashboard.
+7. **Lock after a failed log write.** If `record()` or `hold()` raises,
+   `limits.give_back` frees the lock `admit()` took. Before, the next
+   export was refused as busy for five minutes.
+8. **Retry-After across DST.** The seconds are counted on timestamps.
+   Before, two Toronto datetimes subtracted as wall clocks, which was an
+   hour out on the nights the clocks change.
+9. **Download again.** A choice filter (a view, a status) newer than the
+   history row now takes its default. Before, it went to the server as
+   `*`, which only lists and dates accept, and the re-run got a 400.
+10. **Where the dashboard lands.** Once the summary has loaded, the page
+    goes to the top. The alert mail's `?user=` link goes to that user's
+    log instead. Until the summary loads the page is one line, so the
+    scroll position the browser brought from the last page survived into
+    the full page, which the owner saw as landing mid-page. The log
+    section is not mounted before the summary loads either, so the old
+    `?user=` scroll did nothing.
+11. **Insider monthly view** uses the queryset's `common_shares()` and
+    `by_people()`, the one definition the other insider readers share.
+12. **Company snapshot screen.** Stage, country, market cap and JMI are
+    applied before the price, financing, insider and release reads. Those
+    now cover only the companies the file lists.
+13. **Stream chunks** are encoded once. The byte count and the response
+    share the same bytes.
 
 ### 5.4 The standard from here on
 

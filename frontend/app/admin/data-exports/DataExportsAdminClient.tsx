@@ -144,9 +144,17 @@ export default function DataExportsAdminClient() {
     return () => window.clearInterval(id);
   }, [live, fetchSummary]);
 
+  // Where the page lands, once the summary is in (until then it is one line,
+  // so the scroll position the browser brought from the last page or a
+  // reload survives into the full page): the top, or with the alert mail's
+  // ?user= link that user's log. Once only: every poll replaces `data`.
+  const landed = useRef(false);
   useEffect(() => {
+    if (!data || landed.current) return;
+    landed.current = true;
     if (initialUser) logsRef.current?.scrollIntoView({ block: "start" });
-  }, [initialUser]);
+    else window.scrollTo(0, 0);
+  }, [initialUser, data]);
 
   const showLogs = (userId: number) => {
     setLogUser(userId);

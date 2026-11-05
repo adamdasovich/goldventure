@@ -41,6 +41,13 @@ from core.security_utils import get_client_ip
 logger = logging.getLogger(__name__)
 
 ALERT_TTL = 24 * 3600
+# A request counts toward the maximums from the moment it is admitted: an
+# export still streaming ('running') as well as one served ('ok').
+COUNTED = ('ok', 'running')
+# A 'running' row this old lost its process (a worker recycled or killed
+# mid-stream) and will never settle; cleanup_stuck_jobs_task closes it.
+STALE_SECONDS = 3600
+STALE_DETAIL = 'Stopped without finishing: the server process ended mid-export.'
 
 RULES = {
     'maximum': 'Hit the download maximum',
@@ -80,7 +87,9 @@ def month_start(now=None):
 
 
 def _seconds_until(moment, now=None):
-    return max(1, math.ceil((moment - timezone.localtime(now or timezone.now())).total_seconds()))
+    # Timestamps, not datetime subtraction: two datetimes sharing the Toronto
+    # tzinfo subtract as wall clocks, an hour out across a DST change.
+    return max(1, math.ceil(moment.timestamp() - (now or timezone.now()).timestamp()))
 
 
 def _next_month(now=None):
@@ -93,7 +102,7 @@ def _next_month(now=None):
 def usage(user, now=None):
     """Served files today / this month / full-text today. Tool pings count."""
     d0, m0 = day_start(now), month_start(now)
-    agg = (ExportLog.objects.filter(user=user, status='ok', started_at__gte=min(d0, m0))
+    agg = (ExportLog.objects.filter(user=user, status__in=COUNTED, started_at__gte=min(d0, m0))
            .aggregate(month=Count('id', filter=Q(started_at__gte=m0)),
                       today=Count('id', filter=Q(started_at__gte=d0)),
                       fulltext_today=Count('id', filter=Q(started_at__gte=d0, full_text=True))))
@@ -132,8 +141,19 @@ def _base(request, export_key, filters, filtered, full_text):
 
 
 def record(request, export_key, filters=None, filtered=False, full_text=False, **fields):
-    """An ExportLog row for a request that passed the gate."""
+    """An ExportLog row for a request that passed the gate, 'running' until
+    finish() settles it."""
+    fields.setdefault('status', 'running')
     return ExportLog.objects.create(**_base(request, export_key, filters or {}, filtered, full_text), **fields)
+
+
+def settle_stale(now=None):
+    """Close the 'running' rows whose process died, as errors (which count
+    toward no maximum). Returns how many."""
+    now = now or timezone.now()
+    return (ExportLog.objects
+            .filter(status='running', started_at__lt=now - timedelta(seconds=STALE_SECONDS))
+            .update(status='error', detail=STALE_DETAIL, finished_at=now))
 
 
 def lock_key(user):
@@ -152,6 +172,21 @@ def release(log):
     key = lock_key(log.user)
     if cache.get(key) == log.pk:
         cache.delete(key)
+
+
+def give_back(user):
+    """Free the lock admit() took for an export that never got its row
+    (record() or hold() raised), which would otherwise refuse the user's
+    next export as busy until it expired. admit()'s value is 0; never
+    raises, so the caller's own error is the one reported."""
+    if exempt(user):
+        return
+    key = lock_key(user)
+    try:
+        if cache.get(key) == 0:
+            cache.delete(key)
+    except Exception:
+        logger.exception('Could not free the export lock of user %s', user.pk)
 
 
 def _refuse(base, status, code, message, http=429, retry_after=None):
@@ -248,7 +283,7 @@ def _check(log):
         if recent >= cfg['alert_burst_refusals_per_hour']:
             fired.append(('hammering', f'user:{user.pk}'))
     elif log.status == 'ok':
-        served = ExportLog.objects.filter(user=user, status='ok', started_at__gte=day_ago)
+        served = ExportLog.objects.filter(user=user, status__in=COUNTED, started_at__gte=day_ago)
         unfiltered = (served.filter(filtered=False).exclude(export_key__startswith='tool:')
                       .values('export_key').distinct().count())
         if unfiltered >= cfg['alert_unfiltered_exports_per_day']:
@@ -259,7 +294,7 @@ def _check(log):
         if log.ip:
             # Staff are left out, as in dashboard.flags(): the owner testing
             # from home is not a shared account.
-            accounts = (ExportLog.objects.filter(ip=log.ip, status='ok', started_at__gte=day_ago)
+            accounts = (ExportLog.objects.filter(ip=log.ip, status__in=COUNTED, started_at__gte=day_ago)
                         .exclude(user__is_staff=True).exclude(user__is_superuser=True)
                         .values('user').distinct().count())
             if accounts >= cfg['alert_shared_ip_accounts']:

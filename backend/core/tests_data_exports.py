@@ -5,12 +5,15 @@ time), the log rows it writes, the abuse alerts, the personal-data
 exclusions, the staff-only lead list, the filter parser and the stream that
 settles the log on close.
 """
+import csv
+import io
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import DatabaseError
 from django.http import QueryDict
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
@@ -21,9 +24,12 @@ from core.data_exports import limits as gate
 from core.data_exports.filters import Filter, FilterError, parse
 from core.data_exports.stream import BOM, CsvStream, cell
 from core.models import (
-    Company, ExportLog, ExportSuspension, Financing, InsiderFiling, InvestmentInterest, NewsRelease, Watchlist,
+    Company, CompanyPerson, ExportLog, ExportSuspension, FinancialDocument, FinancialDocumentSection, Financing,
+    FinancingStructure, InsiderFiling, InvestmentInterest, NewsRelease, StockPrice, Watchlist,
 )
 from core.tasks_exports import send_export_alert_task
+from core.trading_calendar import prev_trading_day, today_et, tsx_holidays
+from core.views.exports import ERROR_DETAIL
 
 User = get_user_model()
 
@@ -54,6 +60,10 @@ def limits(**overrides):
 
 def body(response):
     return b''.join(response.streaming_content).decode('utf-8')
+
+
+def csv_rows(response):
+    return list(csv.DictReader(io.StringIO(body(response).removeprefix(BOM))))
 
 
 class FilterParseTests(TestCase):
@@ -90,12 +100,14 @@ class StreamTests(TestCase):
     def test_bom_rows_and_one_finish(self):
         seen = []
         stream = CsvStream(['A', 'B'], iter([[1, None], [True, Decimal('1E+3')]]), seen.append)
-        text = ''.join(iter(stream))
+        body = b''.join(iter(stream))
         stream.close()
+        text = body.decode('utf-8')
         self.assertTrue(text.startswith(BOM + 'A,B'))
         self.assertIn('1,\r\nyes,1000\r\n', text)
         self.assertEqual(len(seen), 1)
         self.assertEqual((seen[0].outcome, seen[0].rows_out), ('ok', 2))
+        self.assertEqual(seen[0].bytes_out, len(body))
 
     def test_closed_before_the_first_row_still_finishes(self):
         seen = []
@@ -595,3 +607,150 @@ class AdminDashboardTests(TestCase):
         # Well under the 200 ms slept: Windows' monotonic clock ticks every ~15.6 ms
         # (a run measured 187). Without the build counted it reads ~0.
         self.assertGreaterEqual(ExportLog.objects.get().duration_ms, 150)
+
+
+@override_settings(BETA_FREE_ACCESS=True, EXPORT_LIMITS=LIMITS)
+class BuilderRuleTests(TestCase):
+    """Columns that must follow the rule the rest of the site uses (second
+    review, docs/DATA_EXPORTS.md §5.8)."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username='reader5', email='r5@x.test', password='x' * 16)
+        self.company = Company.objects.create(name='Example Copper', slug='example-copper', ticker_symbol='EXC',
+                                              exchange='tsxv', status='public', approval_status='approved',
+                                              is_active=True)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def snapshot(self):
+        return csv_rows(self.client.get('/api/exports/companies/csv/'))[0]
+
+    def test_warrant_coverage_comes_from_the_first_units_structure(self):
+        f = Financing.objects.create(company=self.company, financing_type='private_placement', status='open',
+                                     announced_date=today_et() - timedelta(days=10),
+                                     amount_raised_usd=Decimal('2000000'))
+        FinancingStructure.objects.create(financing=f, kind='wc_shares', amount=Decimal('1000000'),
+                                          price=Decimal('0.10'), securities_count=10_000_000, sort_order=0)
+        FinancingStructure.objects.create(financing=f, kind='ft_units', amount=Decimal('1000000'),
+                                          price=Decimal('0.12'), securities_count=8_333_333,
+                                          warrants_per_unit=Decimal('0.5'), warrant_strike_price=Decimal('0.20'),
+                                          warrant_expiry_date=date(2028, 11, 1), sort_order=1)
+        f.sync_legacy_columns()
+        row = csv_rows(self.client.get('/api/exports/financings/csv/'))[0]
+        self.assertEqual(row['Warrants'], 'yes')
+        self.assertEqual(Decimal(row['Warrants Per Unit']), Decimal('0.5'))
+        self.assertEqual(Decimal(row['Warrant Strike']), Decimal('0.20'))
+        self.assertEqual(row['Warrant Expiry'], '2028-11-01')
+
+    def test_snapshot_skips_a_close_stamped_on_a_tsx_holiday(self):
+        today = today_et()
+        holiday = max(d for y in (today.year - 1, today.year) for d in tsx_holidays(y) if d < today)
+        before = prev_trading_day(holiday)
+        StockPrice.objects.create(company=self.company, date=before, close_price=Decimal('1.00'))
+        StockPrice.objects.create(company=self.company, date=holiday, close_price=Decimal('2.00'))
+        row = self.snapshot()
+        self.assertEqual(Decimal(row['Last Close']), Decimal('1.00'))
+        self.assertEqual(row['Close Date'], before.isoformat())
+
+    def test_snapshot_balance_sheet_follows_the_profile_rule(self):
+        def statement(n, period_end, cash, with_section):
+            fd = FinancialDocument.objects.create(
+                company=self.company, doc_kind='interim_fs', period_end=period_end, status='processed',
+                source_url=f'https://x.test/{n}.pdf', canonical_url=f'https://x.test/{n}.pdf',
+                statement_metrics={'cash': cash, 'working_capital': cash})
+            if with_section:
+                FinancialDocumentSection.objects.create(financial_document=fd, section_type='balance_sheet',
+                                                        first_chunk_index=0, last_chunk_index=1)
+
+        # Newer and with figures, but no balance-sheet section: the profile
+        # never considers it, so neither may the snapshot.
+        statement(1, date(2026, 9, 30), 999, with_section=False)
+        statement(2, date(2026, 6, 30), 111, with_section=True)
+        row = self.snapshot()
+        self.assertEqual((row['Cash'], row['Balance Sheet Date']), ('111', '2026-06-30'))
+
+    def test_last_verified_is_the_toronto_day(self):
+        CompanyPerson.objects.create(
+            company=self.company, full_name='Ann Example', role_type='executive', title='CEO', is_current=True,
+            last_seen_at=timezone.now(),
+            # 02:30 UTC on the 5th is 21:30 ET on the 4th.
+            last_verified_at=datetime(2026, 11, 5, 2, 30, tzinfo=dt_timezone.utc))
+        row = csv_rows(self.client.get('/api/exports/management/csv/'))[0]
+        self.assertEqual(row['Last Verified'], '2026-11-04')
+
+    def test_snapshot_screen_still_applies(self):
+        Company.objects.create(name='Example Tin', slug='example-tin', ticker_symbol='EXT', exchange='tsxv',
+                               status='public', approval_status='approved', is_active=True,
+                               market_cap_usd=Decimal('50000000'))
+        rows = csv_rows(self.client.get('/api/exports/companies/csv/?mcap_min=10'))
+        self.assertEqual([r['Company'] for r in rows], ['Example Tin'])
+
+
+@override_settings(BETA_FREE_ACCESS=True, EXPORT_LIMITS=LIMITS)
+class ExportLifecycleTests(TestCase):
+    """A row is 'running' until it settles; what happens when it never does,
+    when the row cannot be written, and the countdown across DST."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username='reader6', email='r6@x.test', password='x' * 16)
+        self.user.date_joined = timezone.now() - timedelta(days=30)
+        self.user.save(update_fields=['date_joined'])
+        Company.objects.create(name='Example Nickel', slug='example-nickel', ticker_symbol='EXN', exchange='tsxv',
+                               status='public', approval_status='approved', is_active=True)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def get(self):
+        return self.client.get('/api/exports/companies/csv/')
+
+    def test_running_until_the_stream_settles_and_counted_meanwhile(self):
+        res = self.get()
+        log = ExportLog.objects.get()
+        self.assertEqual(log.status, 'running')
+        self.assertIsNone(log.finished_at)
+        self.assertEqual(gate.usage(self.user)['today'], 1)
+        self.assertEqual(self.client.get('/api/exports/history/').json()['results'][0]['detail'], '')
+        body(res)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'ok')
+        self.assertIsNotNone(log.finished_at)
+
+    def test_a_row_left_running_is_closed_and_stops_counting(self):
+        body(self.get())
+        ExportLog.objects.update(status='running', finished_at=None)  # its worker died mid-stream
+        self.assertEqual(gate.settle_stale(), 0, 'an hour has not passed')
+        later = timezone.now() + timedelta(seconds=gate.STALE_SECONDS + 60)
+        self.assertEqual(gate.settle_stale(later), 1)
+        log = ExportLog.objects.get()
+        self.assertEqual((log.status, log.detail), ('error', gate.STALE_DETAIL))
+        self.assertEqual(gate.usage(self.user)['today'], 0)
+
+    def test_dashboard_lists_running_exports_as_live(self):
+        res = self.get()
+        self.assertEqual([r['export_key'] for r in dashboard.summary(30)['live']], ['companies'])
+        body(res)
+        self.assertEqual(dashboard.summary(30)['live'], [])
+
+    def test_members_see_a_plain_sentence_for_an_error(self):
+        ExportLog.objects.create(user=self.user, export_key='companies', status='error',
+                                 detail="OperationalError('server closed the connection unexpectedly')",
+                                 finished_at=timezone.now())
+        row = self.client.get('/api/exports/history/').json()['results'][0]
+        self.assertEqual((row['status'], row['detail']), ('error', ERROR_DETAIL))
+
+    def test_a_failed_log_write_gives_the_lock_back(self):
+        with mock.patch.object(gate, 'record', side_effect=DatabaseError('database went away')):
+            with self.assertRaises(DatabaseError):
+                self.get()
+        self.assertIsNone(cache.get(gate.lock_key(self.user)))
+        self.assertEqual(self.get().status_code, 200, 'the next export is not refused as busy')
+
+    def test_seconds_until_midnight_across_the_clock_changes(self):
+        # 00:30 EDT on 2026-11-01, the night the clocks go back: 24.5 real hours.
+        fall = datetime(2026, 11, 1, 4, 30, tzinfo=dt_timezone.utc)
+        self.assertEqual(gate._seconds_until(gate.day_start(fall) + timedelta(days=1), fall), 88200)
+        # 00:30 EST on 2027-03-14, the night they go forward: 22.5 real hours.
+        spring = datetime(2027, 3, 14, 5, 30, tzinfo=dt_timezone.utc)
+        self.assertEqual(gate._seconds_until(gate.day_start(spring) + timedelta(days=1), spring), 81000)

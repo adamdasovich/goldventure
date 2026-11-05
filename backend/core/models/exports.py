@@ -16,6 +16,9 @@ class ExportLog(models.Model):
     """One export request: a server CSV, or the ping a browser-side tool export sends."""
 
     STATUS_CHOICES = [
+        # Admitted and streaming; finish() settles it to ok or error, and
+        # limits.settle_stale() closes one whose process died mid-stream.
+        ('running', 'Running'),
         ('ok', 'Served'),
         ('throttled', 'Refused: too many a minute'),
         ('busy', 'Refused: another export running'),

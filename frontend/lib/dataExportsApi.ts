@@ -66,7 +66,7 @@ export interface ExportCatalog {
 }
 
 export type ExportStatus =
-  "ok" | "throttled" | "busy" | "capped" | "blocked" | "error";
+  "running" | "ok" | "throttled" | "busy" | "capped" | "blocked" | "error";
 
 /** Each ExportLog status's short label (the log search's chips) and text
  *  tone. Rows carry the server's longer `status_label`. */
@@ -74,6 +74,7 @@ export const EXPORT_STATUS: Record<
   ExportStatus,
   { label: string; tone: string }
 > = {
+  running: { label: "Running", tone: "text-sky-400" },
   ok: { label: "Served", tone: "text-emerald-400" },
   throttled: { label: "Too many a minute", tone: "text-amber-400" },
   busy: { label: "Another running", tone: "text-amber-400" },
@@ -197,15 +198,19 @@ export function toQuery(
     } else if (v !== null && v !== undefined && String(v).trim() !== "") {
       if (String(v).trim() !== String(f.default ?? ""))
         params.set(f.name, String(v).trim());
-    } else if (defaultSet) {
+    } else if (defaultSet && f.kind === "date") {
+      // Only a date (and a list, above) reads "*"; a choice answers it
+      // with a 400, so an empty one is left to the server's default.
       params.set(f.name, "*");
     }
   }
   return params.toString();
 }
 
-/** Form values from a history row's stored filters. A filter missing from
- *  the stored set was cleared (the server stores no empty values). */
+/** Form values from a history row's stored filters. The server stores no
+ *  empty values, so a missing list or date was cleared. A choice or a
+ *  yes/no is always stored: missing, it is newer than the row and takes
+ *  its default. */
 export function valuesFromHistory(
   definition: ExportDefinition,
   stored: Record<string, unknown>,
@@ -213,12 +218,8 @@ export function valuesFromHistory(
   const out = defaultValues(definition);
   for (const f of definition.filters) {
     if (!(f.name in stored)) {
-      out[f.name] =
-        f.kind === "multi" || f.kind === "companies"
-          ? []
-          : f.kind === "bool"
-            ? false
-            : null;
+      if (f.kind === "multi" || f.kind === "companies") out[f.name] = [];
+      else if (f.kind === "date") out[f.name] = null;
       continue;
     }
     const v = stored[f.name];

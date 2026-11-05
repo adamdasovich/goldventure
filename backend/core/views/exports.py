@@ -85,8 +85,12 @@ def _serve(request, key, query=None):
     if refusal is not None:
         return refusal
 
-    log = limits.record(request, log_key, filters, filtered, full_text)
-    limits.hold(log)
+    try:
+        log = limits.record(request, log_key, filters, filtered, full_text)
+        limits.hold(log)
+    except Exception:
+        limits.give_back(request.user)
+        raise
     started = time.monotonic()
     try:
         header, rows = export.build(values, request.user)
@@ -150,6 +154,17 @@ def export_investment_interests(request, financing_id):
     return _serve(request, 'investment-interests', query)
 
 
+ERROR_DETAIL = 'The export stopped because of an error on our side. It has been logged.'
+
+
+def _member_detail(log):
+    """A refusal's own message; nothing for a download. An error's stored
+    detail is the exception's repr, for staff (the dashboard), not members."""
+    if log.status == 'error':
+        return ERROR_DETAIL
+    return '' if log.status in limits.COUNTED else log.detail
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def export_history(request):
@@ -166,7 +181,7 @@ def export_history(request):
             'bytes': log.bytes,
             'status': log.status,
             'status_label': log.get_status_display(),
-            'detail': log.detail if log.status != 'ok' else '',
+            'detail': _member_detail(log),
             'started_at': log.started_at,
             'duration_ms': log.duration_ms,
         } for log in logs],
