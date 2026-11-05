@@ -470,7 +470,7 @@ class EmailService:
                                 Questions about your order? Contact us at support@juniorminingintelligence.com
                             </p>
                             <p style="color: #475569; font-size: 12px; margin: 0;">
-                                © 2025 Junior Gold Mining Intelligence. All rights reserved.
+                                © 2026 Junior Mining Intelligence. All rights reserved.
                             </p>
                         </td>
                     </tr>
@@ -702,7 +702,7 @@ class EmailService:
                                 Need help? Contact us at support@juniorminingintelligence.com
                             </p>
                             <p style="color: #475569; font-size: 12px; margin: 0;">
-                                © 2025 Junior Gold Mining Intelligence. All rights reserved.
+                                © 2026 Junior Mining Intelligence. All rights reserved.
                             </p>
                         </td>
                     </tr>

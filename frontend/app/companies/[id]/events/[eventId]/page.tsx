@@ -22,7 +22,7 @@ import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
-import { authorizedFetch } from "@/lib/api";
+import { apiFetch, authorizedFetch } from "@/lib/api";
 import { useEventWebSocket, EventQuestion } from "@/hooks/useEventWebSocket";
 
 interface Speaker {
@@ -134,15 +134,13 @@ export default function EventDetailPage() {
   }, [wsQuestions]);
 
   // State is set only in the response handlers, so the effect below can
-  // start the requests without a synchronous state update.
+  // start the requests without a synchronous state update. apiFetch, not
+  // authorizedFetch: when the refresh token has expired too, it re-sends
+  // this GET without a token, so the public event still shows (signed out)
+  // instead of "Event Not Found".
   const fetchEventDetails = () =>
-    authorizedFetch(`/events/${params.eventId}/`)
-      .then(async (response) => {
-        if (response.ok) {
-          const data = await response.json();
-          setEvent(data);
-        }
-      })
+    apiFetch<SpeakerEvent>(`/events/${params.eventId}/`)
+      .then((data) => setEvent(data))
       .catch((error) => {
         console.error("Error fetching event:", error);
       })

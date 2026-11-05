@@ -185,6 +185,16 @@ not yet cycled — from 404ing on chunks that just moved. It then checks every `
 asset on five pages and, if any is not a 200, **puts the previous build back and
 restarts**. A failed deploy costs a restart rather than an outage.
 
+Before the build, `deploy.sh` runs `systemctl reload gunicorn` and waits 20 s
+(since 2026-11-04): a build makes ~5k API calls, and a worker recycled by
+`--max-requests` mid-prerender failed three deploys on 2026-11-02 with
+ECONNRESET on a random company page. The reload also puts the checked-out
+backend code live in the web workers, so it is **skipped while
+`manage.py migrate --check` reports unapplied migrations** (or cannot run),
+with a yellow warning; the build then runs on the current workers. It does
+not replace the backend deploy steps: migrate, restart Celery, reload
+gunicorn as above.
+
 > **Do not go back to `npm run build` in place.** `next start` serves out of
 > `.next`, and building into that same directory rewrites it underneath the
 > running server: for the whole 2-4 minutes, live requests get chunk URLs the
@@ -1107,4 +1117,10 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 - Test performance impact before deploying scheduled task changes
 - Never use sed hacks on server files — use proper tools
 - For optional string fields: use `blank=True, default=''` (NOT `null=True`)
+- Code that runs in a gunicorn or Celery worker gets its Chroma client from
+  `core.chroma_client.chroma_client()`, never `chromadb.HttpClient(...)`:
+  chromadb 1.3.7 keeps every client it builds (a uuid identity, ~3 systems
+  each) for the life of the process, so one per call grows the worker until
+  it recycles. Management commands and the `chromadb_isolated` subprocess
+  are short-lived and may build their own
 - When `parse_date_standalone()` returns None for valid-looking dates: check for ordinal suffixes, unusual formats

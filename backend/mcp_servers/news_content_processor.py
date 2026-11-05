@@ -9,7 +9,6 @@ Uses Voyage AI for fast embeddings when available, falls back to local model.
 import re
 import logging
 import asyncio
-import os
 import requests
 
 logger = logging.getLogger(__name__)
@@ -124,8 +123,6 @@ from typing import Dict, List, Optional
 from datetime import datetime
 from bs4 import BeautifulSoup
 import tiktoken
-import chromadb
-from chromadb.config import Settings
 from django.db import transaction
 from django.db.models import Q
 
@@ -189,15 +186,16 @@ class NewsContentProcessor(BaseMCPServer):
         contain those crashes. That stays as defence in depth, but with the
         writes going through the server there should be nothing left to
         contain here.
+
+        The client is the process's one (core/chroma_client.py): a processor
+        is built per release body, per chat request and per tool server, and
+        each HttpClient of its own stayed in chromadb for the life of the
+        worker.
         """
         if self._chroma_client is None:
-            host = os.environ.get('CHROMA_HOST', 'localhost')
-            port = int(os.environ.get('CHROMA_PORT', 8002))
-            self._chroma_client = chromadb.HttpClient(
-                host=host,
-                port=port,
-                settings=Settings(anonymized_telemetry=False),
-            )
+            from core.chroma_client import chroma_client as shared_chroma_client
+
+            self._chroma_client = shared_chroma_client()
             # Fail here rather than at first query, so a stopped
             # chromadb.service is an obvious error rather than a confusing
             # retrieval failure. Same reasoning as RAGManager.
