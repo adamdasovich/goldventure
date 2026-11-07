@@ -139,6 +139,9 @@ class ClientWiringTests(TestCase):
         self.assertEqual(self.web_tools(self.make_client()), {'web_search': 3, 'web_fetch': 3})
         SocratesCostSettings.objects.filter(pk=1).update(max_searches=2, max_fetches=0)
         self.assertEqual(self.web_tools(self.make_client()), {'web_search': 2})
+        text = self.make_client()._system_text('S')  # the prompt names only the tool it sent
+        self.assertIn('web_search reaches', text)
+        self.assertNotIn('web_fetch', text)
         SocratesCostSettings.objects.filter(pk=1).update(web_access='off')
         c = self.make_client()
         self.assertEqual((self.web_tools(c), c.web_tools, c._system_text('S')), ({}, False, 'S'))

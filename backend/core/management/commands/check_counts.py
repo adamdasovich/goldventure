@@ -35,6 +35,7 @@ tells visitors is no longer true.
 """
 
 import json
+import logging
 
 from django.core.cache import cache
 from django.core.management.base import BaseCommand
@@ -133,7 +134,16 @@ class Command(BaseCommand):
 
         # An unknown parameter must be rejected, not ignored. This is the
         # guard itself, so it is worth asserting that the guard still guards.
-        r = client.get("/api/financings/", {"stauts": "open"})
+        # The 400 is the expected answer, so django.request's "Bad Request:
+        # /api/financings/" warning is held back: in every deploy log it read
+        # as a prerendered page sending a bad query (backlog, 2026-11-07).
+        request_log = logging.getLogger("django.request")
+        previous_level = request_log.level
+        request_log.setLevel(logging.ERROR)
+        try:
+            r = client.get("/api/financings/", {"stauts": "open"})
+        finally:
+            request_log.setLevel(previous_level)
         check("financings rejects unknown param", r.status_code, 400,
               "a typo must 400, not return the whole table")
 

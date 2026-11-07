@@ -7,12 +7,9 @@ Uses Voyage AI for fast embeddings when available, falls back to local model.
 """
 
 import logging
-import os
 import re
 import threading
 
-import chromadb
-from chromadb.config import Settings
 import tiktoken
 from typing import List, Dict
 from pathlib import Path
@@ -123,14 +120,14 @@ class RAGManager:
         # Routing through the server leaves exactly one process with file
         # handles. Embeddings are still computed client-side by the embedding
         # function, so retrieval behaviour is unchanged.
-        host = os.environ.get('CHROMA_HOST', 'localhost')
-        port = int(os.environ.get('CHROMA_PORT', 8002))
+        #
+        # The client is the process's shared one: workers build a RAGManager
+        # per document, reconcile run and finalize pass, and chromadb keeps
+        # every HttpClient's System for the life of the process (see
+        # core/chroma_client.py).
+        from core.chroma_client import chroma_client
 
-        self.chroma_client = chromadb.HttpClient(
-            host=host,
-            port=port,
-            settings=Settings(anonymized_telemetry=False),
-        )
+        self.chroma_client = chroma_client()
         # Fail here rather than at first query, so a stopped chromadb.service is
         # an obvious startup error instead of a confusing retrieval failure.
         self.chroma_client.heartbeat()
