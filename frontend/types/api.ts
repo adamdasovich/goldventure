@@ -148,6 +148,10 @@ export interface SocratesSource {
   date: string | null;
   subtitle: string;
   document_id?: number;
+  /** kind "action": what the button does ("watch") and on which company
+      (claude_integration/socrates.py action_rows). */
+  action?: string;
+  company_id?: number;
 }
 
 export interface ChatResponse {

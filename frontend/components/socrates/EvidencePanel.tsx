@@ -23,6 +23,7 @@ import {
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 import { isInternalHref } from "@/lib/internalHref";
+import WatchButton from "@/components/WatchButton";
 
 interface EvidencePanelProps {
   sources: SocratesSource[];
@@ -75,6 +76,8 @@ export default function EvidencePanel({
   compact = false,
   className = "",
 }: EvidencePanelProps) {
+  // A Watch button is not a source.
+  const sourceCount = sources.filter((s) => s.kind !== "action").length;
   return (
     <aside
       aria-label="Evidence"
@@ -88,8 +91,8 @@ export default function EvidencePanel({
           <span className="text-xs text-slate-500">
             {working
               ? "filling…"
-              : sources.length
-                ? `${sources.length} source${sources.length === 1 ? "" : "s"}`
+              : sourceCount
+                ? `${sourceCount} source${sourceCount === 1 ? "" : "s"}`
                 : ""}
           </span>
         </div>
@@ -104,6 +107,26 @@ export default function EvidencePanel({
         ) : (
           <ul className="space-y-1.5">
             {sources.map((s, i) => {
+              // A button the reader presses: Watch on a company's dossier
+              // (action_rows in claude_integration/socrates.py).
+              if (s.kind === "action" && s.action === "watch" && s.company_id) {
+                return (
+                  <li
+                    key={`watch-${s.company_id}-${i}`}
+                    className="flex items-center gap-2.5 rounded-lg px-2 py-2"
+                  >
+                    <WatchButton
+                      companyId={s.company_id}
+                      companyName={s.title}
+                      surface="socrates"
+                    />
+                    <span className="min-w-0 flex-1 truncate text-xs text-slate-500">
+                      {s.title}
+                      {s.subtitle ? ` · ${s.subtitle}` : ""}
+                    </span>
+                  </li>
+                );
+              }
               const Icon = ICONS[s.kind] ?? LinkIcon;
               const label = SOURCE_KIND_LABEL[s.kind] ?? s.kind;
               const inner = (

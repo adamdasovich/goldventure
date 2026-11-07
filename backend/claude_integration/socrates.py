@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import quote
 
 FOLLOW_UP_MARKER = "[[follow-up]]"
 
@@ -49,7 +50,7 @@ _TOOLS_BLOCK = """Your tools, and the order to reach for them:
 - documents_search / documents_list / reports_get_content: inside technical reports and financial filings (sections, fiscal periods), the catalogue, a whole document.
 - financial_list_financings, financial_top_movers, insights_* (price performance, catalyst impact, resource growth, economic re-rate, dilution, capital flow, peer valuation, unusual volume, daily briefing), indexes_* (the JMI indexes), insiders_* (company summary, market-wide buying, one insider's filings).
 - industry_get_metal_prices / industry_metal_price_history / industry_news: metals and the trade press.
-- glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions.
+- glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions. When the reader asks how to find, screen, compare or track something, name the investor tool that does it (guides_search with kind 'tool' has each tool's help) and link its page.
 - properties_search (properties listed for sale, option or JV on the Prospectors EX exchange), reports_weekly (the Friday Weekly Snapshot: the sector's week, or one section), events_upcoming (company webinars, conferences, AGMs): link each row's page.
 
 Prices, caps and volumes are the stored daily figures (no live quotes). SEDI is the Canadian insider-reporting system for TSX, TSX-V and CSE issuers. When a question names a company or person, the user turn may open with a resolved block of verified data for it: use that directly and call tools only for what it lacks. Check the relevant tool before saying the platform has no data; when a person or company is not found, say that and stop, and do not fill the gap from general knowledge about who they are or where they work.
@@ -323,19 +324,28 @@ def extract_sources(tool_name: str, parameters: Dict, result: Any) -> List[Dict]
         out = out + tool_links(tool_name, result)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        out = out + action_rows(tool_name, result)
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 
 # --------------------------------------------------------------------------
 # Investor tools behind an answer
 #
-# An answer that reads a company's financings or resources from a tool
-# result is the same data the Dilution Tracker, Warrant Radar and Resource
-# Growth pages chart, and the reader had no way from the answer to the page.
-# These rows (kind "tool") open the page on that company (each page adopts
-# ?company_id=). The insider placement board has no company filter, so it is
-# linked bare. The JMI index pages are already linked as kind "index".
-# Nothing here reaches the model: the answer text and the prompt are unchanged.
+# An answer that reads a company's financings, resources, price reactions or
+# reports from a tool result is the same data an investor tool charts, and the
+# reader had no way from the answer to the page. These rows (kind "tool") open
+# the page on that company (each page adopts ?company_id=), or, for a
+# comparison, a screen or a market-wide board, with the filters the answer
+# used (Stock Comparator ?company_ids=&days=, Portfolio X-Ray ?company_ids=,
+# Financing Flow ?months=&commodity=, /insiders ?days=&exchange=). Every link
+# carries via=socrates, which the tool's view event records (ToolViewTracker),
+# so a visit from an answer can be told from any other. The JMI index pages
+# are linked as kind "index". Nothing here reaches the model: the answer text
+# and the prompt are unchanged. URLs are built here from the tool's own
+# result, never from text the model wrote.
 # --------------------------------------------------------------------------
 
 _TOOL_PAGES = {
@@ -345,16 +355,42 @@ _TOOL_PAGES = {
                  "Warrants outstanding, strikes and expiries"),
     "resources": ("Resource Growth", "/investor-tools/resource-growth",
                   "The resource estimate by estimate, by category"),
+    "peers": ("Peer Comparison", "/investor-tools/peer-comparison",
+              "Valuation against the company's closest peers"),
+    "unusual": ("Unusual Activity", "/investor-tools/unusual-activity",
+                "Volume spikes, checked against the news"),
+    "catalysts": ("Catalyst Impact", "/investor-tools/catalyst-impact",
+                  "How each kind of release has moved the price"),
+    "diligence": ("Due Diligence", "/investor-tools/due-diligence",
+                  "Questions answered from the company's technical reports"),
 }
 INSIDER_PLACEMENTS_PAGE = ("Insider Placement Tracker", "/investor-tools/insider-placements",
                            "Insiders taking up private placements, every company")
+
+# The windows each page offers; a link snaps the answer's window to one of
+# them, since a page shows nothing for a value its control does not have.
+STOCK_COMPARATOR_DAYS = (30, 90, 180, 365)
+FINANCING_FLOW_MONTHS = (3, 6, 12)
+INSIDER_BOARD_DAYS = (30, 90, 365)
+STOCK_COMPARATOR_MAX = 10   # StockComparatorClient MAX_COMPANIES
+PORTFOLIO_XRAY_MAX = 25     # PortfolioXrayClient MAX_HOLDINGS
+
+VIA = "via=socrates"
+
+
+def _nearest(value, options) -> int:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return options[0]
+    return min(options, key=lambda o: abs(o - v))
 
 
 def _tool_row(page: str, company_id, company_name: str) -> Optional[Dict]:
     title, path, subtitle = _TOOL_PAGES[page]
     if not company_id or not company_name:
         return None
-    return _source("tool", f"{title}: {company_name}", f"{path}?company_id={int(company_id)}", None, subtitle)
+    return _source("tool", f"{title}: {company_name}", f"{path}?company_id={int(company_id)}&{VIA}", None, subtitle)
 
 
 def _company_id_by_name(name: Optional[str]) -> Optional[int]:
@@ -371,8 +407,58 @@ def _company_id_by_name(name: Optional[str]) -> Optional[int]:
     return ids[0] if len(ids) == 1 else None
 
 
+def _preset_rows(tool_name: str, result: Dict) -> List[Dict]:
+    """Tool pages opened with the filters the answer used."""
+    if tool_name == "insights_compare_stock_performance":
+        ids = []
+        for r in _rows(result, "results"):
+            cid = r.get("company_id") or _company_id_by_name(r.get("company"))
+            if cid and cid not in ids:
+                ids.append(int(cid))
+        if not ids:
+            return []
+        ids = ids[:STOCK_COMPARATOR_MAX]
+        days = _nearest(result.get("window_days"), STOCK_COMPARATOR_DAYS)
+        n = len(ids)
+        row = _source("tool", f"Stock Comparator: {'this company' if n == 1 else f'these {n} companies'}",
+                      f"/investor-tools/stock-comparator?company_ids={','.join(map(str, ids))}&days={days}&{VIA}",
+                      None, "The same comparison, charted")
+        return [row] if row else []
+    if tool_name == "screen_companies":
+        ids = []
+        for r in _rows(result, "rows"):
+            cid = r.get("company_id")
+            if cid and cid not in ids:
+                ids.append(int(cid))
+        if len(ids) < 2:
+            return []
+        ids = ids[:PORTFOLIO_XRAY_MAX]
+        row = _source("tool", f"Portfolio X-Ray: these {len(ids)} companies",
+                      f"/investor-tools/portfolio-xray?company_ids={','.join(map(str, ids))}&{VIA}",
+                      None, "Commodity, country and stage exposure of the set")
+        return [row] if row else []
+    if tool_name == "insights_capital_flow" and result.get("found"):
+        months = _nearest((result.get("window_days") or 180) / 30, FINANCING_FLOW_MONTHS)
+        params = f"months={months}"
+        commodity = (result.get("commodity_filter") or "").strip().lower()
+        if commodity:
+            params += f"&commodity={quote(commodity)}"
+        row = _source("tool", "Financing Flow", f"/investor-tools/financing-flow?{params}&{VIA}", None,
+                      "Where financing capital is going, month by month")
+        return [row] if row else []
+    if tool_name == "insiders_recent_buying":
+        params = f"days={_nearest(result.get('days'), INSIDER_BOARD_DAYS)}"
+        exchange = (result.get("exchange") or "").strip().lower()
+        if exchange in ("tsx", "tsxv", "cse"):
+            params += f"&exchange={exchange}"
+        row = _source("tool", "Insider Activity board", f"/insiders?{params}&{VIA}", None,
+                      "Open-market buying and selling, every company")
+        return [row] if row else []
+    return []
+
+
 def tool_links(tool_name: str, result: Any) -> List[Dict]:
-    """Investor-tool pages for the company a tool result is about (see above)."""
+    """Investor-tool pages for the company, or the filters, a tool result is about (see above)."""
     if not isinstance(result, dict) or result.get("error") or result.get("found") is False:
         return []
     pages: List[str] = []
@@ -381,12 +467,18 @@ def tool_links(tool_name: str, result: Any) -> List[Dict]:
 
     if tool_name == "company_dossier" and result.get("found"):
         company_id, company_name = result.get("company_id"), result.get("company")
+        # The profile's "Run on {company}" row (CompanyToolsRow.tsx) offers
+        # Peer Comparison always, the others where the data exists.
+        pages.append("peers")
         fins = result.get("financings")
         if isinstance(fins, dict) and (fins.get("total_on_file") or fins.get("open") or fins.get("recent_closed")):
             pages += ["dilution", "warrants"]
         res = result.get("resources")
         if isinstance(res, dict) and res and not res.get("error"):
             pages.append("resources")
+        docs = result.get("documents")
+        if isinstance(docs, dict) and docs.get("technical_reports"):
+            pages.append("diligence")
         ins = result.get("insiders")
         insiders = isinstance(ins, dict) and bool(ins.get("filings_on_record"))
     elif tool_name == "insights_dilution_history" and result.get("found"):
@@ -395,6 +487,17 @@ def tool_links(tool_name: str, result: Any) -> List[Dict]:
     elif tool_name == "insights_resource_growth" and result.get("found"):
         company_id, company_name = result.get("company_id"), result.get("company")
         pages.append("resources")
+    elif tool_name == "insights_unusual_activity" and result.get("found"):
+        company_name = result.get("company")
+        pages.append("unusual")
+    elif tool_name == "insights_catalyst_impact" and result.get("by_catalyst_type"):
+        company_name = result.get("company")
+        pages.append("catalysts")
+    elif tool_name in ("documents_search", "documents_list"):
+        tech = result.get("technical")
+        if result.get("company") and isinstance(tech, dict) and tech.get("found"):
+            company_id, company_name = result.get("company_id"), result.get("company")
+            pages.append("diligence")
     elif tool_name == "financial_list_financings":
         # Linked only when every row is one company's: a market-wide list
         # has no one company to open the tracker on. The tools return the
@@ -417,12 +520,28 @@ def tool_links(tool_name: str, result: Any) -> List[Dict]:
             row = _tool_row(page, company_id, company_name)
             if row:
                 out.append(row)
+    out += _preset_rows(tool_name, result)
     if insiders:
         title, path, subtitle = INSIDER_PLACEMENTS_PAGE
-        row = _source("tool", title, path, None, subtitle)
+        row = _source("tool", title, f"{path}?{VIA}", None, subtitle)
         if row:
             out.append(row)
     return out
+
+
+def action_rows(tool_name: str, result: Any) -> List[Dict]:
+    """Buttons the reader presses, never actions Socrates takes: a Watch
+    button under a company's dossier (kind "action", rendered by the
+    Evidence panel as WatchButton). The first watch offers the Saturday
+    email, so the opt-in stays the reader's."""
+    if tool_name == "company_dossier" and isinstance(result, dict) and result.get("found"):
+        cid, name = result.get("company_id"), result.get("company")
+        if cid and name:
+            row = _source("action", name, None, None, "Add to your watchlist")
+            if row:
+                row.update({"action": "watch", "company_id": int(cid)})
+                return [row]
+    return []
 
 
 _TOOL_RESULT_LABELS = {
@@ -706,7 +825,12 @@ def merge_sources(groups: Iterable[Iterable[Dict]], limit: int = 24) -> List[Dic
     seen = set()
     out: List[Dict] = []
     for s in ordered:
-        key = (s.get("url") or "").rstrip("/") or s.get("title", "").lower()
+        if s.get("kind") == "action":
+            # A button has no URL, and its title is the company's name, which
+            # a URL-less company row can share; it must not merge into one.
+            key = f"action:{s.get('action')}:{s.get('company_id')}"
+        else:
+            key = (s.get("url") or "").rstrip("/") or s.get("title", "").lower()
         if not key or key in seen:
             continue
         seen.add(key)

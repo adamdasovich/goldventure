@@ -182,7 +182,12 @@ export function mergeSources(groups: SocratesSource[][]): SocratesSource[] {
   const out: SocratesSource[] = [];
   for (const group of groups) {
     for (const s of group) {
-      const key = (s.url || "").replace(/\/+$/, "") || s.title.toLowerCase();
+      // A button (kind "action") has no URL and the company's name for a
+      // title, which a URL-less company row can share: key it apart.
+      const key =
+        s.kind === "action"
+          ? `action:${s.action}:${s.company_id}`
+          : (s.url || "").replace(/\/+$/, "") || s.title.toLowerCase();
       if (!key || seen.has(key)) continue;
       seen.add(key);
       out.push(s);
@@ -210,4 +215,6 @@ export const SOURCE_KIND_LABEL: Record<string, string> = {
   listing: "Property listing",
   weekly: "Weekly report",
   event: "Event",
+  /* A button the reader presses (Watch), never an action Socrates takes. */
+  action: "Watchlist",
 };

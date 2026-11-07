@@ -9,7 +9,7 @@
  */
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import InsiderUnlockBanner from "@/components/insiders/InsiderUnlockBanner";
 import ChipGroup from "@/components/ui/ChipGroup";
@@ -56,6 +56,26 @@ export default function InsidersClient() {
   const [data, setData] = useState<InsiderBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // ?days=90&exchange=tsxv&sort=conviction (an Ask Socrates answer links
+  // here with the window and market it read): adopted once, on mount, before
+  // the fetch below runs (it waits for auth). Read off window.location: the
+  // page is prerendered.
+  const adoptedParams = useRef(false);
+  useEffect(() => {
+    if (adoptedParams.current) return;
+    adoptedParams.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const d = Number(params.get("days"));
+    if (DAY_OPTIONS.some((o) => o.key === d)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts the URL's filters once; the controls own the same state
+      setDays(d);
+    }
+    const ex = params.get("exchange") || "";
+    if (EXCHANGE_OPTIONS.some((o) => o.key === ex)) setExchange(ex);
+    const s = params.get("sort") || "";
+    if (SORTS.some((o) => o.key === s)) setSort(s);
+  }, []);
 
   useEffect(() => {
     if (authLoading) return;

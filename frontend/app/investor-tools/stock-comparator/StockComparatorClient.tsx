@@ -252,7 +252,10 @@ export default function StockComparatorClient() {
   useEffect(() => {
     (async () => {
       try {
-        const res = (await toolsAPI.stockComparison({}, { count: false })) as ComparisonData;
+        const res = (await toolsAPI.stockComparison(
+          {},
+          { count: false },
+        )) as ComparisonData;
         setAvailable(res.available_companies || []);
       } catch {
         setError("Failed to load the company list. Please refresh.");
@@ -294,28 +297,71 @@ export default function StockComparatorClient() {
   // the result of a later change; only the newest request writes state.
   const fetchSeq = useRef(0);
 
-  const runComparison = useCallback(async () => {
-    if (selected.length < 1) {
-      setError("Add at least one company to compare.");
-      return;
-    }
-    const seq = ++fetchSeq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = (await toolsAPI.stockComparison({
-        company_ids: selected.map((c) => c.id).join(","),
-        days: String(days),
-      })) as ComparisonData;
-      if (seq !== fetchSeq.current) return; // stale response
-      setData(res);
-    } catch (e) {
-      if (seq !== fetchSeq.current) return;
-      setError((e as { message?: string } | undefined)?.message || "Failed to run the comparison.");
-    } finally {
-      if (seq === fetchSeq.current) setLoading(false);
-    }
-  }, [selected, days]);
+  // `picks` and `windowDays` let the ?company_ids= preset below run with the
+  // values it is setting, before the state holding them has re-rendered.
+  const runComparison = useCallback(
+    async (picks: AvailableCompany[] = selected, windowDays: number = days) => {
+      if (picks.length < 1) {
+        setError("Add at least one company to compare.");
+        return;
+      }
+      const seq = ++fetchSeq.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const res = (await toolsAPI.stockComparison({
+          company_ids: picks.map((c) => c.id).join(","),
+          days: String(windowDays),
+        })) as ComparisonData;
+        if (seq !== fetchSeq.current) return; // stale response
+        setData(res);
+      } catch (e) {
+        if (seq !== fetchSeq.current) return;
+        setError(
+          (e as { message?: string } | undefined)?.message ||
+            "Failed to run the comparison.",
+        );
+      } finally {
+        if (seq === fetchSeq.current) setLoading(false);
+      }
+    },
+    [selected, days],
+  );
+
+  // ?company_ids=1,2,3&days=180 (an Ask Socrates answer links here with the
+  // companies it compared): put them in the picker and run the comparison,
+  // once the company list has loaded to name them. Read off window.location
+  // rather than useSearchParams for the reason DilutionTrackerClient gives.
+  const adoptedIds = useRef(false);
+  useEffect(() => {
+    if (adoptedIds.current || available.length === 0) return;
+    adoptedIds.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get("company_ids");
+    if (!raw) return;
+    const byId = new Map(available.map((c) => [c.id, c]));
+    const picks = Array.from(
+      new Set(
+        raw
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => /^\d+$/.test(s))
+          .map(Number),
+      ),
+    )
+      .map((id) => byId.get(id))
+      .filter((c): c is AvailableCompany => Boolean(c))
+      .slice(0, MAX_COMPANIES);
+    if (picks.length === 0) return;
+    const requested = Number(params.get("days"));
+    const windowDays = DAYS_OPTIONS.some((o) => o.value === requested)
+      ? requested
+      : days;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts ?company_ids= once the list has loaded; the picker owns the same state
+    setSelected(picks);
+    setDays(windowDays);
+    runComparison(picks, windowDays);
+  }, [available, runComparison, days]);
 
   // Stable color per company, assigned in series order.
   const colorOf = useMemo(() => {
@@ -326,7 +372,6 @@ export default function StockComparatorClient() {
 
   return (
     <>
-
       {/* Builder */}
       <section className="px-4 sm:px-6 lg:px-8 py-6">
         <div className="max-w-7xl mx-auto">
@@ -415,7 +460,7 @@ export default function StockComparatorClient() {
               </div>
               <Button
                 variant="primary"
-                onClick={runComparison}
+                onClick={() => runComparison()}
                 disabled={loading || selected.length < 1}
               >
                 {loading ? "Comparing…" : "Compare"}

@@ -761,7 +761,11 @@ in `claude_integration/client_optimized.py` streams it.
     on news, financing, insider, index, tool, report, MD&A and briefing
     rows.
   - Sources gain kind `tool`: links to the investor tool filtered to the
-    company (`tool_links()` in `claude_integration/socrates.py`).
+    company (`tool_links()` in `claude_integration/socrates.py`). Since
+    2026-11-07 also with the answer's filters (Stock Comparator, Portfolio
+    X-Ray, Financing Flow, `/insiders` read them from the URL), every link
+    tagged `via=socrates` (recorded on `tool_view`), and a kind `action`
+    Watch button under a dossier (`action_rows()`).
   - "Ask this every Saturday": `SocratesDialogue.recurring_weekly`, at most 3
     per user.
     - `tasks_socrates.run_recurring_socrates_questions_task` runs Saturdays at

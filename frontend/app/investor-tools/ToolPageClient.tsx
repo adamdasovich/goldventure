@@ -19,7 +19,14 @@ import { getToolCompany, subscribeToolCompany } from "./toolCompany";
 /** `tool_view`, once per tool page. Renders nothing. */
 export function ToolViewTracker({ tool }: { tool: string }) {
   useEffect(() => {
-    trackTool("view", { tool });
+    // ?via=socrates marks a visit from an answer's Evidence link
+    // (claude_integration/socrates.py tool_links), so it can be told from
+    // any other visit. Read off window.location: the page is prerendered.
+    const via = new URLSearchParams(window.location.search).get("via");
+    trackTool(
+      "view",
+      via && /^[a-z_]{1,32}$/.test(via) ? { tool, via } : { tool },
+    );
   }, [tool]);
   return null;
 }

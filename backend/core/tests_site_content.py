@@ -328,3 +328,76 @@ class IndexAndFinancingDetailTests(TestCase):
         self.assertEqual(row['structures'][1]['warrant_expiry'], '2028-11-01')
         dossier_row = SocratesToolsServer._financing_row(f)
         self.assertEqual(dossier_row['structures'][1]['price'], 0.12)
+
+
+class SocratesLinkTests(TestCase):
+    """Phase 3 (2026-11-07): answers link the tools that show the same data,
+    with the filters the answer used, every link tagged via=socrates; a
+    company's dossier gets a Watch button the reader presses."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from core.models import Company
+        cls.a = Company.objects.create(name='Alpha Gold', ticker_symbol='AG', exchange='tsxv', is_active=True,
+                                       status='public')
+        cls.b = Company.objects.create(name='Beta Copper', ticker_symbol='BC', exchange='tsxv', is_active=True,
+                                       status='public')
+
+    def links(self, tool, result):
+        from claude_integration.socrates import tool_links
+        rows = tool_links(tool, result)
+        for r in rows:
+            self.assertIn('via=socrates', r['url'])
+        return {r['title']: r['url'] for r in rows}
+
+    def test_dossier_links_every_tool_the_profile_offers(self):
+        urls = self.links('company_dossier', {
+            'found': True, 'company_id': self.a.id, 'company': 'Alpha Gold',
+            'financings': {'total_on_file': 2}, 'resources': {'gold_oz': 1.0},
+            'documents': {'technical_reports': 3}, 'insiders': {'filings_on_record': 4}})
+        self.assertEqual(urls['Peer Comparison: Alpha Gold'],
+                         f'/investor-tools/peer-comparison?company_id={self.a.id}&via=socrates')
+        for title in ('Dilution Tracker: Alpha Gold', 'Warrant Radar: Alpha Gold', 'Resource Growth: Alpha Gold',
+                      'Due Diligence: Alpha Gold', 'Insider Placement Tracker'):
+            self.assertIn(title, urls)
+        bare = self.links('company_dossier', {'found': True, 'company_id': self.a.id, 'company': 'Alpha Gold'})
+        self.assertEqual(list(bare), ['Peer Comparison: Alpha Gold'])
+
+    def test_single_company_insights_resolve_the_company_by_name(self):
+        urls = self.links('insights_unusual_activity', {'found': True, 'company': 'Beta Copper'})
+        self.assertEqual(urls, {'Unusual Activity: Beta Copper':
+                                f'/investor-tools/unusual-activity?company_id={self.b.id}&via=socrates'})
+        urls = self.links('insights_catalyst_impact', {'company': 'Alpha Gold', 'by_catalyst_type': [{}]})
+        self.assertIn('Catalyst Impact: Alpha Gold', urls)
+        self.assertEqual(self.links('insights_catalyst_impact', {'company': 'Alpha Gold', 'by_catalyst_type': []}), {})
+
+    def test_comparison_and_screen_open_with_their_companies(self):
+        urls = self.links('insights_compare_stock_performance', {
+            'window_days': 200, 'results': [{'company': 'Alpha Gold'}, {'company': 'Beta Copper'},
+                                            {'company': 'Unknown Co'}]})
+        self.assertEqual(urls['Stock Comparator: these 2 companies'],
+                         f'/investor-tools/stock-comparator?company_ids={self.a.id},{self.b.id}&days=180&via=socrates')
+        urls = self.links('screen_companies', {'found': True, 'rows': [
+            {'company_id': self.a.id}, {'company_id': self.b.id}]})
+        self.assertEqual(urls['Portfolio X-Ray: these 2 companies'],
+                         f'/investor-tools/portfolio-xray?company_ids={self.a.id},{self.b.id}&via=socrates')
+        self.assertEqual(self.links('screen_companies', {'found': True, 'rows': [{'company_id': self.a.id}]}), {})
+
+    def test_market_wide_tools_carry_their_window_and_filter(self):
+        urls = self.links('insights_capital_flow', {'found': True, 'window_days': 365, 'commodity_filter': 'gold'})
+        self.assertEqual(urls['Financing Flow'], '/investor-tools/financing-flow?months=12&commodity=gold&via=socrates')
+        urls = self.links('insiders_recent_buying', {'days': 75, 'exchange': 'all'})
+        self.assertEqual(urls['Insider Activity board'], '/insiders?days=90&via=socrates')
+        self.assertEqual(urls['Insider Placement Tracker'], '/investor-tools/insider-placements?via=socrates')
+        urls = self.links('insiders_recent_buying', {'days': 30, 'exchange': 'tsxv'})
+        self.assertEqual(urls['Insider Activity board'], '/insiders?days=30&exchange=tsxv&via=socrates')
+
+    def test_dossier_gets_a_watch_button_and_it_survives_the_merge(self):
+        from claude_integration.socrates import extract_sources, merge_sources
+        rows = extract_sources('company_dossier', {}, {'found': True, 'company_id': self.a.id, 'company': 'Alpha Gold'})
+        action = [r for r in rows if r['kind'] == 'action']
+        self.assertEqual(len(action), 1)
+        self.assertEqual((action[0]['action'], action[0]['company_id'], action[0]['url']), ('watch', self.a.id, None))
+        merged = merge_sources([rows, rows])
+        self.assertEqual(len([r for r in merged if r['kind'] == 'action']), 1)
+        self.assertEqual(extract_sources('news_search', {}, {'found': True, 'results': []}), [])

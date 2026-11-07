@@ -196,6 +196,26 @@ export default function FinancingFlowClient() {
     return fetchData();
   };
 
+  // ?months=12&commodity=gold&type= (an Ask Socrates answer links here with
+  // the window and commodity it read): adopted once, on mount. Read off
+  // window.location rather than useSearchParams: the page is prerendered.
+  // The default fetch below may start first; fetchSeq drops its response.
+  const adoptedParams = useRef(false);
+  useEffect(() => {
+    if (adoptedParams.current) return;
+    adoptedParams.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const m = Number(params.get("months"));
+    if ((MONTH_OPTIONS as readonly number[]).includes(m)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- adopts the URL's filters once; the controls own the same state
+      setMonths(m);
+    }
+    const commodity = (params.get("commodity") || "").trim().toLowerCase();
+    if (/^[a-z_ -]{1,40}$/.test(commodity)) setCommodityFilter(commodity);
+    const type = (params.get("type") || "").trim();
+    if (/^[a-z_]{1,40}$/.test(type)) setTypeFilter(type);
+  }, []);
+
   useEffect(() => {
     fetchData();
   }, [fetchData]);
