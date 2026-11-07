@@ -101,7 +101,7 @@ function renderText(text: string, ctx: InlineCtx): React.ReactNode[] {
       ctx.glossaryLinks ? (
         <Link
           key={`${ctx.keyBase}g${k++}`}
-          href={`/glossary/category/${row.category || "general"}`}
+          href={row.url || "/glossary"}
           title={row.definition}
           className={`${cls} hover:text-gold-300`}
         >

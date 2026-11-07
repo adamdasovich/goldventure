@@ -308,6 +308,9 @@ class FinancialDataServer(BaseMCPServer):
                     "closing_date": f.closing_date.isoformat() if f.closing_date else None,
                     "announced_date": f.announced_date.isoformat() if f.announced_date else None,
                     "status": f.status,
+                    # Open vs closed as /open-financings counts it; the chat
+                    # tier gate (tool_gates._financings) previews open rounds only.
+                    "is_closed": bool(f.is_closed),
                 })
 
             # Add summary

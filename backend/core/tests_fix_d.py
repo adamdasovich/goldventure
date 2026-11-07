@@ -157,6 +157,7 @@ class LegacyClientGateTests(TestCase):
                      "news_content_processor", "ni43101_reports_server",
                      "insiders_server", "insights_server", "people_server", "socrates_server"):
             setattr(client, attr, server)
+        client.user = None  # read by the tier gate (mcp_servers/tool_gates.py)
         client.server_map = {
             "document_": server,
             "process_company_news": server,

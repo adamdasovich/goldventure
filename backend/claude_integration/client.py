@@ -128,7 +128,11 @@ class ClaudeClient:
 
         for prefix in sorted(self.server_map, key=len, reverse=True):
             if tool_name.startswith(prefix):
-                return self.server_map[prefix].execute_tool(tool_name, parameters)
+                result = self.server_map[prefix].execute_tool(tool_name, parameters)
+                # The same tier rules as the optimized client.
+                from core.entitlements import resolve_effective_tier
+                from mcp_servers.tool_gates import gate_tool_result
+                return gate_tool_result(tool_name, result, resolve_effective_tier(self.user))
 
         return {'error': f'No server found for tool: {tool_name}'}
 

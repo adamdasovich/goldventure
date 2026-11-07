@@ -28,6 +28,7 @@ Three things live here:
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -229,6 +230,36 @@ def _company_href(company_id, slug: Optional[str]) -> str:
     return f"/companies/{company_id}"
 
 
+# Document.document_type codes of financial filings (listed on the profile's
+# Financials tab rather than with the technical reports).
+FINANCIAL_DOCUMENT_TYPES = frozenset({"financial_stmt", "mda", "annual_report"})
+
+# GlossaryTerm.category -> the slug of its page under /glossary/category/
+# (frontend/lib/glossaryCategories.ts, `apiCategory` -> `slug`; keep the two
+# in step). A link built from the database key 404'd for every category but
+# geology (found 2026-11-07).
+GLOSSARY_CATEGORY_SLUGS = {
+    "reporting": "resource-reporting",
+    "geology": "geology",
+    "operations": "mining-operations",
+    "finance": "mining-finance",
+    "general": "metals-and-materials",
+    "regulatory": "regulation-and-standards",
+}
+
+
+def glossary_term_href(term: str, category: Optional[str]) -> str:
+    """The term on its category page: /glossary/category/<slug>#<anchor>,
+    the anchor as termAnchor() in glossaryCategories.ts builds it. Only terms
+    with expanded text have a page of their own, so the category page is the
+    one link that always resolves. An unknown category links the glossary."""
+    slug = GLOSSARY_CATEGORY_SLUGS.get((category or "").strip().lower())
+    if not slug:
+        return "/glossary"
+    anchor = re.sub(r"[^a-z0-9]+", "-", (term or "").lower()).strip("-")
+    return f"/glossary/category/{slug}#{anchor}" if anchor else f"/glossary/category/{slug}"
+
+
 def _rows(result: Any, *keys: str) -> List[Dict]:
     """The first list of dicts found under any of ``keys`` (or the result itself)."""
     if isinstance(result, list):
@@ -270,7 +301,14 @@ def _document_sources(doc_ids: Iterable[int]) -> List[Dict]:
         return []
     out = []
     for d in docs:
-        url = d.file_url or (d.company.profile_path + "?tab=reports" if d.company_id else None)
+        # No file: the profile. A filing's list is the Financials tab; the
+        # technical reports sit on Overview, the default tab. "?tab=reports"
+        # named a tab the profile does not have.
+        fallback = None
+        if d.company_id:
+            fallback = d.company.profile_path + (
+                "?tab=financials" if d.document_type in FINANCIAL_DOCUMENT_TYPES else "")
+        url = d.file_url or fallback
         row = _source(
             "report", d.title or f"Document {d.id}", url,
             d.document_date, d.company.name if d.company_id else "",
@@ -606,8 +644,9 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
             term = r.get("term")
             if not term:
                 continue
-            category = (r.get("category") or "").strip().lower()
-            url = f"/glossary/category/{category}" if category else "/glossary"
+            # glossary_search's "category" is the display label ("Reporting &
+            # Standards"); the database key is "category_code".
+            url = glossary_term_href(term, r.get("category_code") or r.get("category"))
             row = _source("glossary", term, url, None, (r.get("definition") or "")[:100])
             if row:
                 out.append(row)

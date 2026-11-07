@@ -954,7 +954,13 @@ class InsightsToolsServer(BaseMCPServer):
 
             documents = Document.objects.filter(
                 company=company, created_at__date__gte=cutoff_date
-            ).order_by("-created_at")[:5]
+            )
+            # The reports server's rule (NI43101ReportsServer._visible_documents):
+            # a non-public document is listed to staff only. This listed its
+            # title to every reader (found 2026-11-07).
+            if not (self.user and (self.user.is_staff or self.user.is_superuser)):
+                documents = documents.filter(is_public=True)
+            documents = documents.order_by("-created_at")[:5]
 
             briefing.append({
                 "company": company.name,

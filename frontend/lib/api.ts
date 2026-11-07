@@ -835,6 +835,9 @@ export interface SocratesGlossaryRow {
   term: string;
   definition: string;
   category: string;
+  /** The term on its category page, built by the server; the database
+      category key is not the page's slug. Absent from a cached older row. */
+  url?: string;
 }
 
 export interface SocratesPublicRow {

@@ -9,6 +9,7 @@ import {
   Newspaper,
   Rss,
   Search,
+  TrendingUp,
   Users,
   Wrench,
 } from "lucide-react";
@@ -41,6 +42,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   link: LinkIcon,
   checked: Search,
   tool: Wrench,
+  index: TrendingUp,
 };
 
 function fmtDate(d: string | null) {

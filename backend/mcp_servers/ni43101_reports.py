@@ -398,6 +398,9 @@ class NI43101ReportsServer(BaseMCPServer):
                     ),
                     "company": doc.company.name if doc.company_id else None,
                     "document_type": doc.get_document_type_display(),
+                    # The code, for the chat tier gate: TECHNICAL_REPORT_TYPES
+                    # includes the financial filings (tool_gates._is_filing_passage).
+                    "document_type_code": doc.document_type,
                     "report_status": "processed",  # vector hits exist only for processed reports
                 },
             })
@@ -519,7 +522,12 @@ class NI43101ReportsServer(BaseMCPServer):
             qs = qs.filter(document_type__in=TECHNICAL_REPORT_TYPES)
 
         # Company / project name matching (exact or partial, parameterized ORM).
-        if company_name:
+        # An internal caller that has already resolved the company passes its
+        # id: a name substring pulled in every issuer whose name contains it
+        # (the dossier's and documents_list's report lists, found 2026-11-07).
+        if params.get("company_id"):
+            qs = qs.filter(company_id=int(params["company_id"]))
+        elif company_name:
             lookup = "company__name__iexact" if exact_match else "company__name__icontains"
             qs = qs.filter(**{lookup: company_name.strip()})
         if project_name:

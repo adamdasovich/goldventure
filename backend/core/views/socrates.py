@@ -514,14 +514,23 @@ def socrates_question_of_the_day(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def socrates_glossary_terms(request):
-    """Every glossary term with a one-line definition, in one call, cached an hour."""
-    rows = cache.get('socrates:glossary_terms')
+    """Every glossary term with a one-line definition, in one call, cached an hour.
+
+    `url` is the term on its category page (claude_integration.socrates
+    glossary_term_href). The frontend built the link from the database key,
+    which is not the page's slug, and 404'd for all but geology. The cache key
+    is versioned so a row cached without `url` is not served after a deploy.
+    """
+    from claude_integration.socrates import glossary_term_href
+
+    rows = cache.get('socrates:glossary_terms:v2')
     if rows is None:
         rows = [{
             'term': t.term,
             'definition': (t.definition or '')[:220],
             'category': t.category,
+            'url': glossary_term_href(t.term, t.category),
         } for t in GlossaryTerm.objects.only('term', 'definition', 'category').order_by('term')[:1500]
             if t.term and len(t.term) >= 3]
-        cache.set('socrates:glossary_terms', rows, 3600)
+        cache.set('socrates:glossary_terms:v2', rows, 3600)
     return Response({'results': rows})

@@ -390,7 +390,7 @@ class SocratesToolsServer(BaseMCPServer):
 
         try:
             reports = self._server('reports')
-            tech = reports._search_technical({'company_name': c.name, 'limit': 5})
+            tech = reports._search_technical({'company_name': c.name, 'company_id': c.id, 'limit': 5})
             fin = reports._financials_list({'company_name': c.name, 'limit': 5})
             out['documents'] = {
                 'technical_reports': tech.get('total_matches', 0) if isinstance(tech, dict) else 0,
@@ -639,25 +639,52 @@ class SocratesToolsServer(BaseMCPServer):
             try:
                 status = fut.result(timeout=max(0.1, left))
             except FutureTimeout:
-                status = 'timeout'
+                # Still running, and holding the release's fetch lock until it
+                # ends: a browser task queued now would find the lock held and
+                # skip. Queue it when this fetch finishes instead.
+                out.append({'release_id': nr.id, 'status': 'timeout'})
+                fut.add_done_callback(lambda f, rid=nr.id: self._queue_unless_stored(rid, f))
+                continue
             except Exception as exc:
                 status = f'error: {exc}'[:80]
             out.append({'release_id': nr.id, 'status': status})
-            if status != 'stored':
+            # 'locked': another fetch of this release is running, and it
+            # stores the body or queues the browser itself.
+            if status not in ('stored', 'locked'):
                 self._queue_browser_fetch(nr.id)
         pool.shutdown(wait=False)
         return out
 
+    def _queue_unless_stored(self, release_id: int, fut) -> None:
+        """Done-callback of a fetch that outlived the answer's budget."""
+        try:
+            status = fut.result()
+        except Exception:
+            status = 'error'
+        if status not in ('stored', 'locked'):
+            self._queue_browser_fetch(release_id)
+
     @staticmethod
     def _fetch_one(nr) -> str:
+        from django.core.cache import cache
         from django.db import connection
         from core.news_bodies import fetch_and_store_body
+        from core.tasks_news_bodies import LOCK_TTL
+        # The lock fetch_release_body_task takes. Without it this fetch and a
+        # queued or scrape-time body task could write the same row at once,
+        # one of them deleting and re-adding its news_chunks while the other
+        # stored (found 2026-11-07).
+        lock_key = f'news-body-lock-{nr.id}'
+        if not cache.add(lock_key, 1, LOCK_TTL):
+            connection.close()
+            return 'locked'
         try:
             status = fetch_and_store_body(nr, allow_browser=False, embed=False, count_attempt=False)
             if status == 'stored':
                 nr.refresh_from_db(fields=['full_text', 'body_status'])
             return status
         finally:
+            cache.delete(lock_key)
             connection.close()
 
     @staticmethod
@@ -741,7 +768,7 @@ class SocratesToolsServer(BaseMCPServer):
         reports = self._server('reports')
         out: Dict[str, Any] = {'company': c.name, 'kind': kind or 'all', **self._company_row(c)}
         if kind in (None, '', 'all', 'technical'):
-            out['technical'] = reports._search_technical({'company_name': c.name, 'limit': limit})
+            out['technical'] = reports._search_technical({'company_name': c.name, 'company_id': c.id, 'limit': limit})
         if kind in (None, '', 'all', 'financial'):
             out['financial'] = reports._financials_list({'company_name': c.name, 'limit': limit})
         out['found'] = any(isinstance(v, dict) and v.get('found') for k, v in out.items() if k in ('technical', 'financial'))

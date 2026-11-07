@@ -171,13 +171,12 @@ class OptimizedClaudeClient:
         self.user = user
         self.registry = get_registry()
 
-        # The caller's tier, resolved once per client (2026-10-24). The
-        # insider tools and the context card withhold dollar figures below
-        # Prospector the way the views' tier_gated does; resolve_effective_tier
-        # carries the beta override, so a beta account still sees them.
-        from core.entitlements import TIER_RANK, resolve_effective_tier
+        # The caller's tier, resolved once per client (2026-10-24). Every tool
+        # result is gated with it in _route_tool_call (mcp_servers/tool_gates.py),
+        # the way the views' tier_gated gates a page; resolve_effective_tier
+        # carries the beta override, so a beta account still sees everything.
+        from core.entitlements import resolve_effective_tier
         self.user_tier = resolve_effective_tier(user)
-        self.insider_access = TIER_RANK.get(self.user_tier, 0) >= TIER_RANK['prospector']
 
         # Lazy-loaded server instances
         self._servers = {}
@@ -295,6 +294,12 @@ class OptimizedClaudeClient:
                 "error": f"{tool_name} failed: {type(exc).__name__}: {exc}",
                 "tool": tool_name,
             }
+
+        # The site's tier rules, before the model, the result cache or the
+        # Evidence panel sees the result. Below Prospector the rows and text
+        # a page locks are withheld here too; see mcp_servers/tool_gates.py.
+        from mcp_servers.tool_gates import gate_tool_result
+        result = gate_tool_result(tool_name, result, self.user_tier)
 
         # Filter result if too large. Lists keep up to 30 rows — or as many
         # as the call asked for — with a marker counting the rest.

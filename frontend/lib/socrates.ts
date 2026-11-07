@@ -204,4 +204,6 @@ export const SOURCE_KIND_LABEL: Record<string, string> = {
   /* The investor tool showing the same data, filtered to the company
      (claude_integration/socrates.py tool_links). */
   tool: "Investor tool",
+  /* A JMI index page, or a member on it (the indexes_* tools). */
+  index: "JMI index",
 };

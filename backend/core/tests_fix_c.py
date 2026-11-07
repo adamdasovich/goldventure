@@ -728,6 +728,7 @@ class ToolResultFilterTests(TestCase):
         from claude_integration.client_optimized import OptimizedClaudeClient
         client = OptimizedClaudeClient.__new__(OptimizedClaudeClient)
         client.company_id = None
+        client.user_tier = "explorer"  # read by the tier gate (mcp_servers/tool_gates.py)
         client._result_cache = {}
         client._used_tools = set()
         rows = [{"company": f"Co {i}", "title": "x" * 300, "summary": "y" * 500} for i in range(49)]
