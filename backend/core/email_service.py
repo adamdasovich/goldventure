@@ -1068,6 +1068,12 @@ class EmailService:
 
         try:
             html_content = report.html or ''
+            # What is new on the platform, per member: the Daily Briefing's
+            # announcements, so a feature is in the Snapshot for the same
+            # window and stops once this member has used it.
+            html_content = (
+                EmailService._announcements_html(user) + html_content
+            )
             if public_url:
                 html_content = (
                     f'<div style="background:#faf6ec;border-left:3px solid #b8860b;'
@@ -1117,6 +1123,44 @@ class EmailService:
         return EmailService._send_html(
             recipient_email, subject, html_content, text_content,
             f"weekly industry report to {recipient_email}",
+        )
+
+    @staticmethod
+    def _announcements_html(user):
+        """`user`'s current announcements (core.views.dashboard._announcements)
+        as a block for the top of the Friday Snapshot; empty when there are
+        none. A failure here leaves the block out and never stops the send."""
+        try:
+            from core.views.dashboard import _announcements
+            items = _announcements(user)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as e:
+            logger.warning(
+                f"Snapshot announcements left out for user "
+                f"{getattr(user, 'id', '?')}: {e}"
+            )
+            return ''
+        if not items:
+            return ''
+        rows = ''.join(
+            f'<div style="margin-top:6px;">'
+            f'<strong>{escape(a["title"])}</strong> '
+            f'<span style="color:#b8860b;font-size:11px;font-weight:700;">NEW</span><br>'
+            f'{escape(a["text"])} '
+            f'<a href="{escape(SITE_URL + a["href"])}" '
+            f'style="color:#8a6508;font-weight:600;">{escape(a["cta"])} →</a>'
+            f'</div>'
+            for a in items
+        )
+        return (
+            f'<div style="background:#faf6ec;border-left:3px solid #b8860b;'
+            f'padding:10px 12px;margin-bottom:12px;font-family:Helvetica,Arial,'
+            f'sans-serif;font-size:13px;line-height:1.5;color:#333;">'
+            f'<div style="font-size:11px;font-weight:700;letter-spacing:.06em;'
+            f'text-transform:uppercase;color:#8a6508;">'
+            f'New on Junior Mining Intelligence</div>'
+            f'{rows}</div>'
         )
 
     @staticmethod

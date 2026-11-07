@@ -177,6 +177,30 @@ class GateTests(TestCase):
         with mock.patch('core.views.dashboard.today_et', return_value=date(2026, 12, 5)):
             self.assertEqual(_announcements(self.user), [], 'gone after the 30 days')
 
+    def test_the_snapshot_email_announces_exports_until_they_are_used(self):
+        from core.email_service import EmailService
+
+        report = mock.Mock(html='<html><body><p>The week</p></body></html>',
+                           week_ending=date(2026, 11, 13))
+
+        def html_sent():
+            with mock.patch.object(EmailService, 'is_configured', return_value=True), \
+                    mock.patch.object(EmailService, '_send_html', return_value=True) as send, \
+                    mock.patch.dict('os.environ', {'OUTREACH_POSTAL_ADDRESS': '1 Test St'}):
+                self.assertTrue(EmailService.send_weekly_industry_report(
+                    self.user, report, 'https://x.test/r/', 'https://x.test/u/'))
+            return send.call_args[0][2]
+
+        with mock.patch('core.views.dashboard.today_et', return_value=date(2026, 11, 13)):
+            html = html_sent()
+            self.assertIn('Open Data Exports', html)
+            self.assertIn('juniorminingintelligence.com/data-exports?utm_source=email', html)
+            self.assertLess(html.index('Open Data Exports'), html.index('The week'))
+            ExportLog.objects.create(user=self.user, export_key='companies', status='ok')
+            self.assertNotIn('Open Data Exports', html_sent(), 'not once the member has downloaded')
+        with mock.patch('core.views.dashboard._announcements', side_effect=DatabaseError):
+            self.assertIn('The week', html_sent(), 'a failed lookup still sends the report')
+
     def test_download_needs_an_account(self):
         self.assertEqual(APIClient().get('/api/exports/companies/csv/').status_code, 401)
 

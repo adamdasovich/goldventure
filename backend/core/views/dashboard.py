@@ -782,7 +782,9 @@ def _onboarding(user):
 # A new feature is announced in the briefing for ANNOUNCE_DAYS from its
 # launch (the window the JMI indexes' "new" note used), and no longer to a
 # member who has already used it. The homepage map's "New" badge on the
-# same feature runs to the same day (frontend/lib/dataExportsGuide.ts).
+# same feature runs to the same day (frontend/lib/dataExportsGuide.ts), and
+# the Friday Snapshot email reads this same list per recipient
+# (EmailService._announcements_html).
 ANNOUNCE_DAYS = 30
 DATA_EXPORTS_LAUNCH = date(2026, 11, 4)
 
