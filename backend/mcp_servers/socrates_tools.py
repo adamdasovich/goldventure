@@ -358,7 +358,8 @@ class SocratesToolsServer(BaseMCPServer):
         out['latest_releases'] = [self._release_row(nr) for nr in rows]
         out['releases_on_file'] = NewsRelease.objects.filter(company=c).count()
 
-        fins = list(Financing.objects.filter(company=c, is_deleted=False).order_by('-announced_date')[:8])
+        fins = list(Financing.objects.filter(company=c, is_deleted=False)
+                    .prefetch_related('structures').order_by('-announced_date')[:8])
         out['financings'] = {
             'open': [self._financing_row(f) for f in fins if not f.is_closed and f.status != 'cancelled'],
             'recent_closed': [self._financing_row(f) for f in fins if f.is_closed][:4],
@@ -406,6 +407,7 @@ class SocratesToolsServer(BaseMCPServer):
 
     @staticmethod
     def _financing_row(f) -> Dict[str, Any]:
+        from .financial_data import financing_structures
         return {
             'financing_id': f.id, 'type': f.get_financing_type_display(), 'status': f.get_status_display(),
             'amount': _f(f.amount_raised_usd), 'original_amount': _f(f.original_amount),
@@ -413,6 +415,9 @@ class SocratesToolsServer(BaseMCPServer):
             'announced': _iso(f.announced_date), 'closed': _iso(f.closing_date),
             'price_per_share': _f(f.price_per_share), 'is_life': bool(getattr(f, 'is_life', False)),
             'press_release_url': f.press_release_url,
+            # Each security class with its own price and warrant terms; the
+            # flat price above is the primary class only.
+            'structures': financing_structures(f),
         }
 
     # ------------------------------------------------------------ screener

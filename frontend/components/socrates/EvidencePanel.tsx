@@ -4,8 +4,11 @@ import Link from "next/link";
 import {
   BookOpen,
   Building2,
+  CalendarDays,
+  ClipboardList,
   FileText,
   Link as LinkIcon,
+  MapPin,
   Newspaper,
   Rss,
   Search,
@@ -43,6 +46,9 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   checked: Search,
   tool: Wrench,
   index: TrendingUp,
+  listing: MapPin,
+  weekly: ClipboardList,
+  event: CalendarDays,
 };
 
 function fmtDate(d: string | null) {

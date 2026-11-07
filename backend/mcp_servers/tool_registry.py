@@ -29,6 +29,7 @@ class ToolCategory(Enum):
     GLOSSARY = "glossary"
     GUIDES = "guides"
     PEOPLE = "people"
+    SITE = "site"
 
 
 class DetailLevel(Enum):
@@ -454,6 +455,19 @@ class ToolRegistry:
             "Mining trade-press articles, latest or by keyword",
             ["industry", "trade press", "mining.com", "northern miner", "sector news", "headlines"])
 
+        # The site's own listings, weekly report and events
+        # (mcp_servers/site_tools.py, 2026-11-07): tables no tool could read.
+        self._register_metadata("properties_search", ToolCategory.SITE,
+            "Mineral properties listed for sale, option, JV or lease on the Prospectors EX exchange",
+            ["property", "properties", "claims", "for sale", "option", "joint venture", "prospector",
+             "listing", "exchange", "buy a property", "acquire"])
+        self._register_metadata("reports_weekly", ToolCategory.SITE,
+            "The Friday Weekly Snapshot: the sector's week (movers, metals, indexes, financings, releases)",
+            ["weekly", "this week", "last week", "week in review", "snapshot", "roundup", "sector week"])
+        self._register_metadata("events_upcoming", ToolCategory.SITE,
+            "Upcoming company events: platform webinars and the conferences, AGMs and roadshows companies list",
+            ["event", "events", "webinar", "conference", "agm", "roadshow", "presentation", "upcoming", "live"])
+
         # Retired in favour of the consolidated tools: seven overlapping news
         # readers, six document readers, the company dump and the project
         # list that stood in for a screener, the investors table (one row),
@@ -504,6 +518,11 @@ class ToolRegistry:
         "documents_search": "socrates",
         "documents_list": "socrates",
         "industry_news": "socrates",
+        # site_tools.py. reports_weekly would otherwise take the "reports_"
+        # prefix to the NI 43-101 server, which has no such tool.
+        "properties_search": "site",
+        "reports_weekly": "site",
+        "events_upcoming": "site",
         "search_news_releases": "news_release",
         "search_news_all_companies": "news_release",
         "search_news_content": "news_content",
@@ -678,6 +697,9 @@ class ToolRegistry:
             elif server_type == "indexes":
                 from mcp_servers.indexes_tools import IndexesToolsServer
                 self._server_instances[cache_key] = IndexesToolsServer(company_id, user)
+            elif server_type == "site":
+                from mcp_servers.site_tools import SiteToolsServer
+                self._server_instances[cache_key] = SiteToolsServer(company_id, user)
             elif server_type == "insights":
                 from mcp_servers.insights_tools import InsightsToolsServer
                 self._server_instances[cache_key] = InsightsToolsServer(company_id, user)

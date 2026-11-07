@@ -1,0 +1,375 @@
+"""
+Socrates tools over the site's own listings, reports and events (2026-11-07).
+
+  properties_search   mineral properties listed on the Prospectors EX exchange:
+                      active listings only, with the fields the public board
+                      shows; one listing in detail by slug
+  reports_weekly      the Friday Weekly Snapshot (WeeklyIndustryReport's frozen
+                      data_snapshot), the executive summary and a digest, or
+                      one section in full
+  events_upcoming     company webinars and live events on the platform, and the
+                      conferences, AGMs and roadshows companies list on their
+                      profiles
+
+The audit of 2026-11-07 found none of these tables reachable from chat, so
+"is there a gold property for option in BC" or "what happened in the sector
+last week" had no answer although the pages exist. Every tool is read-only
+and every row carries the URL of its page. Nothing here is tier-gated: the
+listings board, the weekly report and the events are free on the site.
+"""
+
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+from django.db.models import Q
+from django.utils import timezone
+
+from .base import BaseMCPServer
+from .data_filter import source_block
+
+
+def _f(value) -> Optional[float]:
+    return float(value) if value is not None else None
+
+
+def _iso(value) -> Optional[str]:
+    return value.isoformat() if value else None
+
+
+def _choice(value: Optional[str], choices) -> Optional[str]:
+    """The code for `value`, given as a code or as its label ("gold",
+    "Gold", "rare earth elements"); None when nothing matches."""
+    wanted = (value or '').strip().lower().replace('-', ' ').replace('_', ' ')
+    if not wanted:
+        return None
+    for code, label in choices:
+        if wanted in (code.lower().replace('_', ' '), str(label).lower()):
+            return code
+    for code, label in choices:
+        if wanted in str(label).lower():
+            return code
+    return None
+
+
+def _trim(value: Any, limit: int) -> Any:
+    """Lists cut to `limit` rows (a marker counts the rest), recursively."""
+    if isinstance(value, list):
+        out = [_trim(v, limit) for v in value[:limit]]
+        if len(value) > limit:
+            out.append({'_more': len(value) - limit})
+        return out
+    if isinstance(value, dict):
+        return {k: _trim(v, limit) for k, v in value.items()}
+    return value
+
+
+# Snapshot keys never returned: a duplicate of `attention` kept for older
+# readers, and two methodology notes about it.
+WEEKLY_HIDDEN_KEYS = frozenset({'ga4_top_companies', 'attention_excluded_countries', 'attention_ranked_by'})
+
+# The digest a question about "last week" gets when it names no section.
+WEEKLY_DIGEST_KEYS = ('coverage', 'metals', 'gold_silver_ratio', 'indexes', 'stock_movers', 'material_releases',
+                      'financings', 'technical_reports', 'emerging_themes', 'insider_activity')
+
+
+class SiteToolsServer(BaseMCPServer):
+    """Listings, the weekly report and events."""
+
+    def _register_tools(self):
+        self.register_tool(
+            'properties_search',
+            "Mineral properties listed for sale, option, joint venture or lease on the platform's "
+            "Prospectors EX exchange (active listings only). Filter by mineral, country, province or "
+            "state, listing type, exploration stage, maximum asking price, or words in the title and "
+            "description; or pass a listing's slug for its full detail (geology, work done, assays, "
+            "deal terms). Every row has the listing's URL: link it. A listing is the seller's own "
+            "description, not a verified fact.",
+            {
+                'type': 'object',
+                'properties': {
+                    'query': {'type': 'string', 'description': 'Words to find in the title, summary, description or location'},
+                    'mineral': {'type': 'string', 'description': 'Primary or secondary mineral, e.g. gold, copper, lithium, uranium'},
+                    'country': {'type': 'string', 'description': 'Country name or ISO code, e.g. Canada or CA'},
+                    'province': {'type': 'string', 'description': 'Province or state, e.g. British Columbia, Nevada'},
+                    'listing_type': {'type': 'string', 'enum': ['sale', 'option', 'joint_venture', 'lease']},
+                    'stage': {'type': 'string', 'enum': ['grassroots', 'early', 'advanced', 'development', 'past_producer']},
+                    'max_price': {'type': 'number', 'description': 'Maximum asking price in the listing currency'},
+                    'slug': {'type': 'string', 'description': 'One listing in full, by the slug from an earlier result'},
+                    'limit': {'type': 'integer', 'description': 'Listings to return (default 10, max 30)'},
+                },
+            },
+            self._properties_search,
+        )
+        self.register_tool(
+            'reports_weekly',
+            "The platform's Friday Weekly Snapshot: the sector's week in numbers. Without a section it "
+            "returns the executive summary and a digest (metals, the JMI indexes, top stock movers, "
+            "material releases, financings, new technical reports, themes, insider activity). Name a "
+            "section for it in full: stock_movers, metals, indexes, financings, technical_reports, "
+            "material_releases, emerging_themes, breadth, open_financings, warrant_radar, reports_due, "
+            "release_mix, financial_filings, insider_activity, attention, previous_week. Defaults to "
+            "the latest week; pass week_ending (a Friday, YYYY-MM-DD) for an earlier one. Link the "
+            "report URL.",
+            {
+                'type': 'object',
+                'properties': {
+                    'week_ending': {'type': 'string', 'description': 'YYYY-MM-DD; the report for the week ending on or before this date'},
+                    'section': {'type': 'string', 'description': 'One section in full (see the list above)'},
+                    'limit': {'type': 'integer', 'description': 'Rows per list (default 5 in the digest, 15 for a section; max 50)'},
+                },
+            },
+            self._reports_weekly,
+        )
+        self.register_tool(
+            'events_upcoming',
+            "Upcoming company events: live webinars and Q&A sessions hosted on the platform, and the "
+            "conferences, AGMs, roadshows, site visits and presentations companies list on their "
+            "profiles. Optionally one company, and how many days ahead (default 60). Each row has the "
+            "date, the company, the format or venue, and the page or registration link.",
+            {
+                'type': 'object',
+                'properties': {
+                    'company': {'type': 'string', 'description': 'Optional: a company name, ticker or id'},
+                    'days': {'type': 'integer', 'description': 'Days ahead to look (default 60, max 365)'},
+                    'limit': {'type': 'integer', 'description': 'Events to return (default 15, max 50)'},
+                },
+            },
+            self._events_upcoming,
+        )
+
+    # --------------------------------------------------------------- listings
+    def _properties_search(self, query: str = None, mineral: str = None, country: str = None,
+                           province: str = None, listing_type: str = None, stage: str = None,
+                           max_price: float = None, slug: str = None, limit: int = 10) -> Dict[str, Any]:
+        from core.models import PropertyListing
+
+        qs = PropertyListing.objects.filter(status='active').select_related('prospector')
+        if slug:
+            listing = qs.filter(slug=slug.strip()).first()
+            if listing is None:
+                return {'found': False, 'error': f'No active listing with slug "{slug}".'}
+            return {'found': True, 'listing': self._listing_detail(listing)}
+
+        applied: Dict[str, Any] = {}
+        if mineral:
+            code = _choice(mineral, PropertyListing.MINERAL_TYPES)
+            if code is None:
+                return {'found': False, 'error': f'Unknown mineral "{mineral}".',
+                        'minerals': [label for _, label in PropertyListing.MINERAL_TYPES]}
+            qs = qs.filter(Q(primary_mineral=code) | Q(secondary_minerals__contains=[code]))
+            applied['mineral'] = code
+        if country:
+            code = _choice(country, PropertyListing.COUNTRIES)
+            if code is None:
+                return {'found': False, 'error': f'No listings can be in "{country}": not a listed country.',
+                        'countries': [label for _, label in PropertyListing.COUNTRIES]}
+            qs = qs.filter(country=code)
+            applied['country'] = code
+        if province:
+            qs = qs.filter(province_state__icontains=province.strip())
+            applied['province'] = province.strip()
+        if listing_type:
+            code = _choice(listing_type, PropertyListing.LISTING_TYPES)
+            if code:
+                qs = qs.filter(listing_type=code)
+                applied['listing_type'] = code
+        if stage:
+            code = _choice(stage, PropertyListing.EXPLORATION_STAGES)
+            if code:
+                qs = qs.filter(exploration_stage=code)
+                applied['stage'] = code
+        if max_price is not None:
+            qs = qs.filter(asking_price__lte=max_price)
+            applied['max_price'] = max_price
+        if query:
+            words = query.strip()
+            qs = qs.filter(Q(title__icontains=words) | Q(summary__icontains=words) | Q(description__icontains=words)
+                           | Q(region_district__icontains=words) | Q(nearest_town__icontains=words)
+                           | Q(province_state__icontains=words))
+            applied['query'] = words
+
+        limit = max(1, min(int(limit or 10), 30))
+        total = qs.count()
+        rows = [self._listing_row(p) for p in qs.order_by('-is_featured', '-published_at', '-id')[:limit]]
+        out = {'found': bool(rows), 'total_matches': total, 'returned': len(rows), 'filters': applied,
+               'listings': rows, 'board_url': '/properties'}
+        if not rows:
+            out['message'] = ('No active listing matches. The exchange is small; say so and point the reader '
+                              'to the board, which lists every active property.')
+        return out
+
+    @staticmethod
+    def _listing_row(p) -> Dict[str, Any]:
+        location = ', '.join(x for x in (p.region_district, p.province_state, p.get_country_display()) if x)
+        return {
+            'slug': p.slug,
+            'title': p.title,
+            'url': f'/properties/{p.slug}',
+            'summary': p.summary or None,
+            'property_type': p.get_property_type_display(),
+            'location': location,
+            'primary_mineral': p.get_primary_mineral_display(),
+            'secondary_minerals': p.secondary_minerals or [],
+            'stage': p.get_exploration_stage_display(),
+            'listing_type': p.get_listing_type_display(),
+            'asking_price': _f(p.asking_price),
+            'currency': p.price_currency,
+            'price_negotiable': p.price_negotiable,
+            'hectares': _f(p.total_hectares),
+            'claims': p.total_claims,
+            'has_43_101_report': p.has_43_101_report,
+            'prospector': p.prospector.display_name if p.prospector_id else None,
+            'prospector_verified': bool(p.prospector_id and p.prospector.is_verified),
+            'featured': p.is_featured,
+            'listed': _iso(p.published_at.date() if p.published_at else None),
+        }
+
+    def _listing_detail(self, p) -> Dict[str, Any]:
+        """The public listing page's substance. The seller's own words are
+        quoted as source material; contact details are never returned (the
+        page routes inquiries through the platform)."""
+        row = self._listing_row(p)
+        url = row['url']
+
+        def quoted(text, title, n=1500):
+            text = (text or '').strip()
+            return source_block(text[:n], url=url, title=title) if text else None
+
+        row.update({
+            'description': quoted(p.description, p.title, 2500),
+            'deposit_type': p.get_deposit_type_display() if p.deposit_type else None,
+            'geological_setting': quoted(p.geological_setting, 'Geological setting'),
+            'mineralization_style': quoted(p.mineralization_style, 'Mineralization'),
+            'work_completed': (p.work_completed or [])[:12],
+            'assay_highlights': (p.assay_highlights or [])[:12],
+            'historical_production': quoted(p.historical_production, 'Historical production', 800),
+            'resource_estimate': quoted(p.resource_estimate, 'Resource estimate', 800),
+            'access': p.get_access_type_display() if p.access_type else None,
+            'nearest_town': p.nearest_town or None,
+            'claim_status': p.claim_status or None,
+            'mineral_rights': p.get_mineral_rights_type_display() if p.mineral_rights_type else None,
+            'surface_rights_included': p.surface_rights_included,
+            'option_terms': quoted(p.option_terms, 'Option terms', 800),
+            'joint_venture_terms': quoted(p.joint_venture_terms, 'Joint venture terms', 800),
+            'lease_terms': quoted(p.lease_terms, 'Lease terms', 800),
+            'nsr_royalty_pct': _f(p.nsr_royalty),
+            'includes_equipment': p.includes_equipment,
+            'note': "The seller's own description, not verified by the platform. Inquiries go through the listing page.",
+        })
+        return row
+
+    # ---------------------------------------------------------- weekly report
+    def _reports_weekly(self, week_ending: str = None, section: str = None, limit: int = None) -> Dict[str, Any]:
+        from core.models import WeeklyIndustryReport
+
+        qs = WeeklyIndustryReport.objects.filter(status='completed').defer('html').order_by('-week_ending')
+        if week_ending:
+            try:
+                wanted = datetime.strptime(week_ending.strip()[:10], '%Y-%m-%d').date()
+            except ValueError:
+                return {'found': False, 'error': f'week_ending must be YYYY-MM-DD, got "{week_ending}".'}
+            qs = qs.filter(week_ending__lte=wanted)
+        report = qs.first()
+        if report is None:
+            return {'found': False, 'error': 'No weekly report on or before that date.'}
+
+        snapshot = report.data_snapshot or {}
+        week = report.week_ending.isoformat()
+        available = [k for k in snapshot if k not in WEEKLY_HIDDEN_KEYS
+                     and k not in ('week_ending', 'window_start', 'window_end')]
+        out: Dict[str, Any] = {
+            'found': True,
+            'week_ending': week,
+            'window': {'start': snapshot.get('window_start'), 'end': snapshot.get('window_end')},
+            'url': f'/reports/weekly/{week}',
+            'financings_roundup_url': f'/reports/financings/{week}',
+            'sections_available': available,
+        }
+        if section:
+            key = section.strip().lower().replace(' ', '_').replace('-', '_')
+            if key not in available:
+                return {**out, 'found': False, 'error': f'No section "{section}" in this report.'}
+            out['section'] = key
+            out[key] = _trim(snapshot.get(key), max(1, min(int(limit or 15), 50)))
+            return out
+
+        n = max(1, min(int(limit or 5), 50))
+        out['executive_summary'] = report.executive_summary or None
+        out['digest'] = {k: _trim(snapshot.get(k), n) for k in WEEKLY_DIGEST_KEYS if k in snapshot}
+        out['note'] = 'A digest: name a section for it in full. Amounts are as the report states them.'
+        return out
+
+    # ----------------------------------------------------------------- events
+    def _events_upcoming(self, company: str = None, days: int = 60, limit: int = 15) -> Dict[str, Any]:
+        from core.models import SpeakerEvent, SpeakingEvent
+
+        now = timezone.now()
+        days = max(1, min(int(days or 60), 365))
+        limit = max(1, min(int(limit or 15), 50))
+        until = now + timedelta(days=days)
+
+        c = None
+        if company:
+            c = self._resolve_company(company)
+            if c is None:
+                return {'found': False, 'error': f'No single company matches "{company}".'}
+
+        # Hosted on the platform: what the homepage card shows, scheduled or
+        # live and not more than an hour past its start.
+        hosted = (SpeakerEvent.objects
+                  .filter(status__in=['scheduled', 'live'], scheduled_start__gte=now - timedelta(hours=1),
+                          scheduled_start__lte=until, company__is_deleted=False)
+                  .select_related('company').prefetch_related('speakers__user'))
+        # Listed by the company: the profile's events (SpeakingEventViewSet.upcoming).
+        listed = (SpeakingEvent.objects
+                  .filter(status__in=['upcoming', 'live'], start_datetime__gte=now, start_datetime__lte=until,
+                          company__is_deleted=False)
+                  .select_related('company'))
+        if c is not None:
+            hosted = hosted.filter(company=c)
+            listed = listed.filter(company=c)
+
+        rows: List[Dict[str, Any]] = []
+        for e in hosted.order_by('scheduled_start')[:limit]:
+            speakers = []
+            for s in e.speakers.all():
+                name = s.user.get_full_name().strip() if s.user_id else ''
+                speakers.append({'name': name or None, 'title': s.title or None})
+            rows.append({
+                'kind': 'hosted',
+                'title': e.title,
+                'company': e.company.name,
+                'company_id': e.company_id,
+                'start': _iso(e.scheduled_start),
+                'timezone': e.timezone,
+                'format': e.get_format_display(),
+                'status': e.get_status_display(),
+                'topic': e.topic or None,
+                'speakers': speakers,
+                'url': f'{e.company.profile_path}/events/{e.id}',
+                'note': 'Hosted on the platform: register and ask questions on the event page.',
+            })
+        for e in listed.order_by('start_datetime')[:limit]:
+            rows.append({
+                'kind': 'listed',
+                'title': e.title,
+                'company': e.company.name,
+                'company_id': e.company_id,
+                'start': _iso(e.start_datetime),
+                'timezone': e.timezone,
+                'type': e.get_event_type_display(),
+                'event_name': e.event_name or None,
+                'location': 'Virtual' if e.is_virtual and not e.location else (e.location or None),
+                'status': e.get_status_display(),
+                'speakers': e.speakers or None,
+                'registration_url': e.registration_url or None,
+                'url': f'{e.company.profile_path}?tab=events',
+            })
+        rows.sort(key=lambda r: r['start'] or '')
+        rows = rows[:limit]
+        out = {'found': bool(rows), 'days_ahead': days, 'company': c.name if c else None,
+               'returned': len(rows), 'events': rows}
+        if not rows:
+            out['message'] = (f'No upcoming events in the next {days} days'
+                              f'{" for " + c.name if c else ""} are on the platform.')
+        return out

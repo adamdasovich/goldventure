@@ -521,7 +521,7 @@ def socrates_glossary_terms(request):
     which is not the page's slug, and 404'd for all but geology. The cache key
     is versioned so a row cached without `url` is not served after a deploy.
     """
-    from claude_integration.socrates import glossary_term_href
+    from core.glossary_links import glossary_term_href
 
     rows = cache.get('socrates:glossary_terms:v2')
     if rows is None:
@@ -529,8 +529,10 @@ def socrates_glossary_terms(request):
             'term': t.term,
             'definition': (t.definition or '')[:220],
             'category': t.category,
-            'url': glossary_term_href(t.term, t.category),
-        } for t in GlossaryTerm.objects.only('term', 'definition', 'category').order_by('term')[:1500]
+            # The term's own page when it has one (has_page, copied from the
+            # frontend by import_guides), else its place on the category page.
+            'url': glossary_term_href(t.term, t.category, t.has_page),
+        } for t in GlossaryTerm.objects.only('term', 'definition', 'category', 'has_page').order_by('term')[:1500]
             if t.term and len(t.term) >= 3]
         cache.set('socrates:glossary_terms:v2', rows, 3600)
     return Response({'results': rows})

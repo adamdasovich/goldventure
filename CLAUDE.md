@@ -692,7 +692,7 @@ in `claude_integration/client_optimized.py` streams it.
   `lib/analytics.ts`.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
   (no dependency; bold, lists, tables, links, glossary underlines).
-- **Tools (2026-10-14 consolidation):** ~32 tools, all sent on every message.
+- **Tools (2026-10-14 consolidation):** 36 tools, all sent on every message.
   `mcp_servers/socrates_tools.py` holds the seven that replaced 29 overlapping
   ones (`ToolRegistry.RETIRED_TOOLS`): `company_dossier` (one call per
   company), `screen_companies` (the screener), `news_search` (keyword via the
@@ -704,6 +704,19 @@ in `claude_integration/client_optimized.py` streams it.
   `is_chat_tool`. Tool rounds cap at 8 with a nudge at 6; several tool_use
   blocks in one response run in parallel. Every tool call adds a `checked`
   row to the Evidence panel (what was consulted, found or not).
+- **Tier gate (2026-11-07):** every tool result passes through
+  `mcp_servers/tool_gates.py` in `OptimizedClaudeClient._route_tool_call`,
+  which applies the matching page's `tier_gated` teaser below Prospector.
+  A new tool with a gated page needs a rule in `RULES`. Inert while the beta
+  override makes every signed-in reader Prospector.
+- **Site content (2026-11-07):** `mcp_servers/site_tools.py` has
+  `properties_search` (active listings), `reports_weekly` (the Weekly Snapshot
+  by section) and `events_upcoming`. `import_guides` also copies the index
+  methodology, each tool page's help text, pricing, the platform tour, the
+  board explainers and the privacy policy into `Guide` (`kind`), and the
+  glossary's expanded text (`/glossary-extras.json`, from
+  `lib/glossaryTermExtras.ts`) onto `GlossaryTerm`. Pages that mix live data
+  with prose are read only where the markup has `data-socrates-content`.
 - **Question context:** `core/socrates_context.py` resolves the companies
   (name or ticker), projects, people and metals a question names and puts a
   verified card per company into the system prompt before the model runs.

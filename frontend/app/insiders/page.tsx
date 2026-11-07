@@ -14,9 +14,10 @@ export default function InsidersPage() {
       <InsidersClient />
       {/*
         The board is a client component; this static block gives the crawler
-        a description of the page and how to read it.
+        a description of the page and how to read it. data-socrates-content:
+        the text `manage.py import_guides` copies for Socrates.
       */}
-      <section className="max-w-6xl mx-auto px-4 pb-16">
+      <section data-socrates-content className="max-w-6xl mx-auto px-4 pb-16">
         <h2 className="text-2xl font-semibold text-slate-100 mb-3">
           How to read insider filings
         </h2>

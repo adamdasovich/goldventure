@@ -20,7 +20,7 @@ class GlossaryServer:
         return [
             {
                 "name": "glossary_search",
-                "description": "Search the mining industry glossary for term definitions. Use this when users ask about mining terminology, technical terms, standards (like NI 43-101), or need explanations of industry concepts (e.g., 'What is M&I?', 'Define PEA', 'Explain TSXV'). Returns the term name, definition, category, and related links if available.",
+                "description": "Search the mining industry glossary for term definitions. Use this when users ask about mining terminology, technical terms, standards (like NI 43-101), or need explanations of industry concepts (e.g., 'What is M&I?', 'Define PEA', 'Explain TSXV'). Returns the term, its definition and category, the site's expanded explanation where it has one (summary, why it matters, in practice, a common pitfall, related terms) and the URL of the term's glossary page; link that URL.",
                 "input_schema": {
                     "type": "object",
                     "properties": {
@@ -93,17 +93,26 @@ class GlossaryServer:
                 "results": []
             }
 
-        # Search in term name and definition (case-insensitive)
-        terms = GlossaryTerm.objects.filter(
-            Q(term__icontains=term_query) | Q(definition__icontains=term_query)
-        ).order_by('term')[:10]  # Limit to top 10 results
+        # Search the term, its definition, its keywords and the expanded
+        # text (case-insensitive). The term's own name ranks first: "PEA"
+        # must not lose to the definitions that mention a PEA.
+        query_lower = term_query.lower()
+        terms = sorted(
+            GlossaryTerm.objects.filter(
+                Q(term__icontains=term_query) | Q(definition__icontains=term_query)
+                | Q(keywords__icontains=term_query) | Q(summary__icontains=term_query)
+            ).order_by('term')[:40],
+            key=lambda t: (t.term.lower() != query_lower, query_lower not in t.term.lower(), t.term.lower()),
+        )[:10]
 
-        if not terms.exists():
+        if not terms:
             return {
                 "query": term_query,
                 "results": [],
                 "message": f"No glossary terms found matching '{term_query}'"
             }
+
+        from core.glossary_links import glossary_term_href
 
         results = []
         for term in terms:
@@ -111,8 +120,18 @@ class GlossaryServer:
                 "term": term.term,
                 "definition": term.definition,
                 "category": term.get_category_display(),
-                "category_code": term.category
+                "category_code": term.category,
+                "url": glossary_term_href(term.term, term.category, term.has_page),
             }
+
+            # The expanded text the term's page shows, copied from the
+            # frontend by import_guides (empty for a term without one).
+            for field in ("summary", "why_it_matters", "in_practice", "pitfall"):
+                value = getattr(term, field, "")
+                if value:
+                    term_data[field] = value
+            if term.see_also:
+                term_data["see_also"] = term.see_also
 
             # Add keywords if available
             if term.keywords:

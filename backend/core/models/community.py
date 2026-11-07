@@ -397,6 +397,19 @@ class GlossaryTerm(models.Model):
     # SEO fields
     keywords = models.CharField(max_length=500, blank=True, help_text='Comma-separated keywords for SEO')
 
+    # The expanded text of a term's own page. The frontend is authoritative
+    # (frontend/lib/glossaryTermExtras.ts, published as /glossary-extras.json);
+    # `manage.py import_guides` copies it here after every deploy and nightly
+    # so Socrates can quote it. Do not edit these by hand: the next import
+    # overwrites them.
+    summary = models.TextField(blank=True, default='')
+    why_it_matters = models.TextField(blank=True, default='')
+    in_practice = models.TextField(blank=True, default='')
+    pitfall = models.TextField(blank=True, default='')
+    see_also = models.JSONField(default=list, blank=True, help_text='Related term anchors')
+    # True when the frontend gives the term a page of its own (/glossary/<anchor>).
+    has_page = models.BooleanField(default=False)
+
     # Metadata
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -427,9 +440,24 @@ class Guide(models.Model):
     rendered page, strips the chrome, and upserts the article text here so
     the assistant can search, quote and link to it. Nothing edits these rows
     by hand; re-run the importer after publishing or changing a guide.
+
+    Since 2026-11-07 the same importer also copies the site's other written
+    pages (the index methodology, each investor tool's help text, pricing,
+    the platform tour, feature explainers, FAQs, the privacy policy); `kind`
+    says which a row is, so Socrates can cite it for what it is.
     """
 
+    KIND_CHOICES = [
+        ('guide', 'Guide'),
+        ('methodology', 'Methodology'),
+        ('tool', 'Investor tool help'),
+        ('product', 'Product page'),
+        ('faq', 'FAQ'),
+        ('policy', 'Policy'),
+    ]
+
     slug = models.SlugField(max_length=120, unique=True, db_index=True)
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, default='guide', db_index=True)
     title = models.CharField(max_length=300)
     url = models.URLField(max_length=300, unique=True)
     description = models.TextField(blank=True, default='')

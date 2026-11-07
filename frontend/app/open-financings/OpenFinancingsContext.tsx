@@ -83,7 +83,12 @@ export default function OpenFinancingsContext() {
         dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbJsonLd) }}
       />
 
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-14 flex flex-col gap-12">
+      {/* data-socrates-content: the text `manage.py import_guides` copies
+          for Socrates. The board above is live data and stays out. */}
+      <div
+        data-socrates-content
+        className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-14 flex flex-col gap-12"
+      >
         <section>
           <h2 className="text-2xl font-bold text-gold-400 mb-4">
             How to read an open financing

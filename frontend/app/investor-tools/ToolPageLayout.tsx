@@ -113,7 +113,13 @@ export default function ToolPageLayout({
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-gold-400 mb-3 tracking-tight italic">
             {title}
           </h1>
-          <p className="text-slate-300 max-w-2xl mx-auto leading-relaxed">
+          {/* data-socrates-content marks the text `manage.py import_guides`
+              copies for Socrates: the intro, the sections and the FAQ. The
+              tool itself and the related grid stay out. */}
+          <p
+            data-socrates-content
+            className="text-slate-300 max-w-2xl mx-auto leading-relaxed"
+          >
             {intro}
           </p>
           {socratesPrompt && (
@@ -128,7 +134,12 @@ export default function ToolPageLayout({
       {/* Explanatory content */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-20 pt-14 mt-6 flex flex-col gap-14 border-t border-slate-800">
         {sections.map((s) => (
-          <section key={s.id} id={s.id} className="scroll-mt-20">
+          <section
+            key={s.id}
+            id={s.id}
+            data-socrates-content
+            className="scroll-mt-20"
+          >
             <h2 className="text-2xl font-bold text-gold-400 mb-4">
               {s.heading}
             </h2>
@@ -178,7 +189,7 @@ export default function ToolPageLayout({
         )}
 
         {faqs.length > 0 && (
-          <section id="faq" className="scroll-mt-20">
+          <section id="faq" data-socrates-content className="scroll-mt-20">
             <h2 className="text-2xl font-bold text-gold-400 mb-5">
               Frequently asked questions
             </h2>

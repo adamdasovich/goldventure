@@ -15,6 +15,25 @@ from decimal import Decimal
 logger = logging.getLogger(__name__)
 
 
+def financing_structures(financing) -> List[Dict[str, Any]]:
+    """A financing's security classes (FinancingStructure: working-capital or
+    flow-through, shares or units), each with its own size, price and warrant
+    terms. The flat columns on Financing mirror only the primary one, so a
+    round with flow-through units at a premium read as one price before
+    2026-11-07. Uses a prefetch of `structures` when the caller made one."""
+    def num(v):
+        return float(v) if v is not None else None
+    return [{
+        'kind': s.get_kind_display(),
+        'amount': num(s.amount),
+        'price': num(s.price),
+        'securities': s.securities_count,
+        'warrants_per_unit': num(s.warrants_per_unit),
+        'warrant_strike': num(s.warrant_strike_price),
+        'warrant_expiry': s.warrant_expiry_date.isoformat() if s.warrant_expiry_date else None,
+    } for s in financing.structures.all()]
+
+
 class FinancialDataServer(BaseMCPServer):
     """
     MCP Server for financial and market data queries.
@@ -286,7 +305,7 @@ class FinancialDataServer(BaseMCPServer):
                 one_year_ago = datetime.now().date() - timedelta(days=365)
                 queryset = queryset.filter(closing_date__gte=one_year_ago)
 
-            financings = queryset.select_related('company').order_by('-closing_date')
+            financings = queryset.select_related('company').prefetch_related('structures').order_by('-closing_date')
 
             result = {
                 "total_count": financings.count(),
@@ -311,6 +330,7 @@ class FinancialDataServer(BaseMCPServer):
                     # Open vs closed as /open-financings counts it; the chat
                     # tier gate (tool_gates._financings) previews open rounds only.
                     "is_closed": bool(f.is_closed),
+                    "structures": financing_structures(f),
                 })
 
             # Add summary

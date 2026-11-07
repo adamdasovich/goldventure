@@ -78,9 +78,14 @@ export default function ClosedFinancingsPage() {
 
       <ClosedFinancingsClient />
 
-      {/* ---------- server-rendered explanatory content ---------- */}
+      {/* ---------- server-rendered explanatory content ----------
+          data-socrates-content: the text `manage.py import_guides` copies for
+          Socrates. The board above is live data and stays out. */}
       <div className="bg-slate-900">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-20 pt-14 flex flex-col gap-14 border-t border-slate-800">
+        <div
+          data-socrates-content
+          className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-20 pt-14 flex flex-col gap-14 border-t border-slate-800"
+        >
           <section id="what-this-is">
             <h2 className="text-2xl font-bold text-gold-400 mb-4">
               What a closed financing tells you

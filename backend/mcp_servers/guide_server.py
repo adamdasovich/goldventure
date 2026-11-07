@@ -1,6 +1,8 @@
 """
 Guide MCP Server
-Gives the assistant the educational guides published under /guides/*.
+Gives the assistant the educational guides published under /guides/*, and
+since 2026-11-07 the site's other written pages (Guide.kind: the index
+methodology, tool help, product pages, FAQs, the privacy policy).
 
 Rows come from `manage.py import_guides` (core/management/commands), which
 fetches the rendered pages and stores their text on Guide; the vectors live in
@@ -51,15 +53,20 @@ class GuideServer:
             {
                 "name": "guides_search",
                 "description": (
-                    "Search the platform's educational guides — plain-English explainers on how "
-                    "to read an NI 43-101 report, interpret drill results, gold grade units, "
-                    "inferred vs indicated vs measured resources, how juniors raise money, "
-                    "private placements and warrants, flow-through shares, TSXV mechanics, "
-                    "evaluating junior mining stocks, uranium juniors, critical minerals, "
-                    "mining newsletters and subscription agreements. Use this for 'how do I', "
-                    "'what does X mean', 'explain', 'is X good or bad' and other conceptual or "
-                    "educational questions. Returns the most relevant passages with the guide "
-                    "title and URL — always give the reader the URL so they can read the full guide."
+                    "Search the platform's own written pages. Guides (kind 'guide'): plain-English "
+                    "explainers on how to read an NI 43-101 report, interpret drill results, gold "
+                    "grade units, inferred vs indicated vs measured resources, how juniors raise "
+                    "money, private placements and warrants, flow-through shares, TSXV mechanics, "
+                    "evaluating junior mining stocks, uranium juniors, critical minerals, mining "
+                    "newsletters, subscription agreements, data exports and the JMI index. Site "
+                    "pages: the JMI index methodology ('methodology'), what each investor tool does "
+                    "and how to read it ('tool'), pricing and plans, the platform tour and feature "
+                    "explainers ('product'), how to read the insider and financing boards ('faq'), "
+                    "the privacy policy ('policy'). Use this for 'how do I', 'what does X mean', "
+                    "'explain', 'which tool', 'how is the index built', 'what does a plan include' "
+                    "and other conceptual, educational or product questions. Returns the most "
+                    "relevant passages with the page title, kind and URL — always give the reader "
+                    "the URL so they can read the full page."
                 ),
                 "input_schema": {
                     "type": "object",
@@ -75,7 +82,12 @@ class GuideServer:
                         },
                         "slug": {
                             "type": "string",
-                            "description": "Optional: restrict to one guide by slug (from guides_list)",
+                            "description": "Optional: restrict to one page by slug (from an earlier result)",
+                        },
+                        "kind": {
+                            "type": "string",
+                            "enum": ["guide", "methodology", "tool", "product", "faq", "policy"],
+                            "description": "Optional: restrict to one kind of page",
                         },
                     },
                     "required": ["query"],
@@ -145,38 +157,48 @@ class GuideServer:
             return {"error": "query is required", "results": []}
         max_results = max(1, min(int(params.get("max_results") or 4), 8))
         slug = (params.get("slug") or "").strip() or None
+        kind = (params.get("kind") or "").strip() or None
 
         results: List[Dict] = []
         source = "semantic"
         try:
-            hits = self.rag_manager.search_guides(query, n_results=max_results, slug=slug)
+            # A kind is filtered here against the table (vectors written
+            # before 2026-11-07 carry no kind), so ask for more to filter from.
+            hits = self.rag_manager.search_guides(query, n_results=max_results * (3 if kind else 1), slug=slug)
         except Exception as exc:  # noqa: BLE001
             hits = []
             source = f"keyword (vector search unavailable: {type(exc).__name__})"
 
-        active_slugs = set(Guide.objects.filter(is_active=True).values_list("slug", flat=True))
+        kinds = dict(Guide.objects.filter(is_active=True).values_list("slug", "kind"))
         for hit in hits:
-            if hit.get("slug") and hit["slug"] not in active_slugs:
-                continue  # deactivated guide whose vectors were not cleaned up
+            if hit.get("slug") and hit["slug"] not in kinds:
+                continue  # deactivated page whose vectors were not cleaned up
+            hit_kind = kinds.get(hit.get("slug"), "guide")
+            if kind and hit_kind != kind:
+                continue
             results.append({
                 "guide": hit.get("title"),
+                "kind": hit_kind,
                 "url": hit.get("url"),
                 "slug": hit.get("slug"),
                 "passage": hit["text"],
                 "relevance": round(hit["rerank_score"], 3) if hit.get("rerank_score") is not None else None,
             })
+            if len(results) >= max_results:
+                break
 
         # Keyword fallback: exact terms the embedding may blur ("2.5 g/t",
         # "four-month hold"), or a cold guide_chunks collection.
         if not results:
             source = "keyword" if source == "semantic" else source
-            results = self._keyword_search(query, max_results, slug)
+            results = self._keyword_search(query, max_results, slug, kind)
 
         if not results:
             return {
                 "found": False,
                 "query": query,
-                "message": "No guide covers this. Answer from general knowledge and say the platform has no guide on it.",
+                "message": ("No guide or site page covers this. Answer from general knowledge and say the "
+                            "platform has no page on it."),
                 "results": [],
             }
 
@@ -186,16 +208,19 @@ class GuideServer:
             "search": source,
             "count": len(results),
             "results": results,
-            "note": "These are the platform's own educational guides, not company filings. Link the URL when you use one.",
+            "note": ("These are the platform's own pages (guides, the index methodology, tool help, product "
+                     "pages, FAQs, the privacy policy), not company filings. Link the URL when you use one."),
         }
 
-    def _keyword_search(self, query: str, max_results: int, slug: str = None) -> List[Dict]:
+    def _keyword_search(self, query: str, max_results: int, slug: str = None, kind: str = None) -> List[Dict]:
         terms = [w for w in _WORD.findall(query.lower()) if w not in _STOP and len(w) > 2]
         if not terms:
             return []
         qs = Guide.objects.filter(is_active=True)
         if slug:
             qs = qs.filter(slug=slug)
+        if kind:
+            qs = qs.filter(kind=kind)
 
         cond = Q()
         for term in terms:
@@ -214,6 +239,7 @@ class GuideServer:
         for score, guide in scored[:max_results]:
             out.append({
                 "guide": guide.title,
+                "kind": guide.kind,
                 "url": guide.url,
                 "slug": guide.slug,
                 "passage": self._best_window(guide.body_text, terms),
@@ -246,6 +272,7 @@ class GuideServer:
         for guide in Guide.objects.filter(is_active=True).order_by("title"):
             item = {
                 "title": guide.title,
+                "kind": guide.kind,
                 "slug": guide.slug,
                 "url": guide.url,
                 "description": guide.description,
@@ -268,7 +295,7 @@ class GuideServer:
                 "available": list(Guide.objects.filter(is_active=True).values_list("slug", flat=True)),
             }
 
-        base = {"guide": guide.title, "url": guide.url, "slug": guide.slug}
+        base = {"guide": guide.title, "kind": guide.kind, "url": guide.url, "slug": guide.slug}
         if not heading:
             return {**base, "sections": self._quoted(guide, guide.sections), "word_count": guide.word_count}
 

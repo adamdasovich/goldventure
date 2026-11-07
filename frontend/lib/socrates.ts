@@ -206,4 +206,8 @@ export const SOURCE_KIND_LABEL: Record<string, string> = {
   tool: "Investor tool",
   /* A JMI index page, or a member on it (the indexes_* tools). */
   index: "JMI index",
+  /* The site's own listings, weekly report and events (site_tools.py). */
+  listing: "Property listing",
+  weekly: "Weekly report",
+  event: "Event",
 };

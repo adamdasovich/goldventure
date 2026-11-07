@@ -580,6 +580,8 @@ class RAGManager:
             metadatas.append({
                 'guide_id': guide.id,
                 'slug': guide.slug,
+                # guide, methodology, tool, product, faq, policy (Guide.kind)
+                'kind': getattr(guide, 'kind', '') or 'guide',
                 'title': guide.title[:200],
                 'url': guide.url,
                 'chunk_index': idx,

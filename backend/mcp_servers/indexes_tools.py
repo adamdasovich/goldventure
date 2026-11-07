@@ -50,8 +50,9 @@ class IndexesToolsServer(BaseMCPServer):
         self.register_tool(
             'indexes_constituents',
             "Members of one JMI index with current weights, prices, day moves and market caps, largest "
-            "weight first. Use for 'who is in the copper index', 'largest weights in the JMI', "
-            "'is X in the gold index'.",
+            "weight first, and its recent changes (adds and drops at each quarterly review, deletions "
+            "between reviews, restatements). Use for 'who is in the copper index', 'largest weights in "
+            "the JMI', 'is X in the gold index', 'who was added at the last review'.",
             {
                 'type': 'object',
                 'properties': {
@@ -175,7 +176,22 @@ class IndexesToolsServer(BaseMCPServer):
                 out['lookup'] = {'company': c.name, 'found': True, 'in_index': hit is not None, 'member': hit}
         limit = max(1, min(int(limit or 25), 300))
         out['members'] = members[:limit]
+        out['recent_changes'] = self._recent_changes(idx)
         return out
+
+    @staticmethod
+    def _recent_changes(idx, n: int = 8):
+        """The index's latest public events (adds and drops at a review, a
+        deletion between reviews, a restatement), as the index page lists
+        them (core/views/indexes.py index_events). The full member list a
+        review event carries is left out: the members are in the result."""
+        from core.models import IndexEvent
+        from core.views.indexes import PUBLIC_EVENT_KINDS, _public_detail
+        events = (IndexEvent.objects.filter(index=idx, kind__in=PUBLIC_EVENT_KINDS)
+                  .exclude(kind='base').order_by('-date', '-id')[:n])
+        return [{'date': e.date.isoformat(), 'kind': e.get_kind_display(),
+                 'detail': {k: v for k, v in _public_detail(e).items() if k != 'members'}}
+                for e in events]
 
     def _benchmark(self, company: str) -> Dict:
         from core.index_calc import benchmark

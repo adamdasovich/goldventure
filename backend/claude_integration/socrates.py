@@ -28,7 +28,6 @@ Three things live here:
 
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -50,7 +49,8 @@ _TOOLS_BLOCK = """Your tools, and the order to reach for them:
 - documents_search / documents_list / reports_get_content: inside technical reports and financial filings (sections, fiscal periods), the catalogue, a whole document.
 - financial_list_financings, financial_top_movers, insights_* (price performance, catalyst impact, resource growth, economic re-rate, dilution, capital flow, peer valuation, unusual volume, daily briefing), indexes_* (the JMI indexes), insiders_* (company summary, market-wide buying, one insider's filings).
 - industry_get_metal_prices / industry_metal_price_history / industry_news: metals and the trade press.
-- glossary_search, guides_search, guides_get_section: definitions and the platform's own guides; link the guide URL for how-to questions.
+- glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions.
+- properties_search (properties listed for sale, option or JV on the Prospectors EX exchange), reports_weekly (the Friday Weekly Snapshot: the sector's week, or one section), events_upcoming (company webinars, conferences, AGMs): link each row's page.
 
 Prices, caps and volumes are the stored daily figures (no live quotes). SEDI is the Canadian insider-reporting system for TSX, TSX-V and CSE issuers. When a question names a company or person, the user turn may open with a resolved block of verified data for it: use that directly and call tools only for what it lacks. Check the relevant tool before saying the platform has no data; when a person or company is not found, say that and stop, and do not fill the gap from general knowledge about who they are or where they work.
 
@@ -234,30 +234,19 @@ def _company_href(company_id, slug: Optional[str]) -> str:
 # Financials tab rather than with the technical reports).
 FINANCIAL_DOCUMENT_TYPES = frozenset({"financial_stmt", "mda", "annual_report"})
 
-# GlossaryTerm.category -> the slug of its page under /glossary/category/
-# (frontend/lib/glossaryCategories.ts, `apiCategory` -> `slug`; keep the two
-# in step). A link built from the database key 404'd for every category but
-# geology (found 2026-11-07).
-GLOSSARY_CATEGORY_SLUGS = {
-    "reporting": "resource-reporting",
-    "geology": "geology",
-    "operations": "mining-operations",
-    "finance": "mining-finance",
-    "general": "metals-and-materials",
-    "regulatory": "regulation-and-standards",
+# Glossary links (category slugs, term anchors, a term's own page) live in
+# core/glossary_links.py, shared with the importer and the glossary view.
+from core.glossary_links import GLOSSARY_CATEGORY_SLUGS, glossary_term_href  # noqa: E402,F401
+
+# Evidence subtitle for each kind of imported page (Guide.kind).
+_PAGE_KIND_LABELS = {
+    "guide": "Guide",
+    "methodology": "Methodology",
+    "tool": "Investor tool help",
+    "product": "Platform page",
+    "faq": "How to read",
+    "policy": "Policy",
 }
-
-
-def glossary_term_href(term: str, category: Optional[str]) -> str:
-    """The term on its category page: /glossary/category/<slug>#<anchor>,
-    the anchor as termAnchor() in glossaryCategories.ts builds it. Only terms
-    with expanded text have a page of their own, so the category page is the
-    one link that always resolves. An unknown category links the glossary."""
-    slug = GLOSSARY_CATEGORY_SLUGS.get((category or "").strip().lower())
-    if not slug:
-        return "/glossary"
-    anchor = re.sub(r"[^a-z0-9]+", "-", (term or "").lower()).strip("-")
-    return f"/glossary/category/{slug}#{anchor}" if anchor else f"/glossary/category/{slug}"
 
 
 def _rows(result: Any, *keys: str) -> List[Dict]:
@@ -451,7 +440,10 @@ _TOOL_RESULT_LABELS = {
     "financial_list_financings": "financings",
     "reports_get_content": "document",
     "glossary_search": "glossary",
-    "guides_search": "guides",
+    "guides_search": "guides and site pages",
+    "properties_search": "property listings",
+    "reports_weekly": "weekly report",
+    "events_upcoming": "upcoming events",
 }
 
 
@@ -627,13 +619,40 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
 
     # Guides: the platform's own pages.
     if tool_name.startswith("guides_"):
+        # The page title is "guide" in guides_search / guides_get_section
+        # ("title" in the retired guides_list); reading "title" alone showed
+        # the slug as the title and gave guides_get_section no row at all.
         for r in _rows(result, "results", "guides")[:6]:
             url = r.get("url") or (f"/guides/{r['slug']}" if r.get("slug") else None)
-            row = _source("guide", r.get("title") or r.get("heading") or r.get("slug"), url, None, "Guide")
+            title = r.get("guide") or r.get("title") or r.get("heading") or r.get("slug")
+            row = _source("guide", title, url, None, _PAGE_KIND_LABELS.get(r.get("kind"), "Guide"))
             if row:
                 out.append(row)
-        if isinstance(result, dict) and result.get("slug") and result.get("title") and not out:
-            row = _source("guide", result["title"], f"/guides/{result['slug']}", None, "Guide")
+        if isinstance(result, dict) and result.get("slug") and not out:
+            title = result.get("guide") or result.get("title")
+            url = result.get("url") or f"/guides/{result['slug']}"
+            row = _source("guide", title, url, None, _PAGE_KIND_LABELS.get(result.get("kind"), "Guide"))
+            if row:
+                out.append(row)
+        return out
+
+    # The site's listings, weekly report and events (site_tools.py).
+    if tool_name == "properties_search" and isinstance(result, dict):
+        rows = _rows(result, "listings") or ([result["listing"]] if isinstance(result.get("listing"), dict) else [])
+        for r in rows[:8]:
+            row = _source("listing", r.get("title"), r.get("url"), r.get("listed"),
+                          " · ".join(x for x in (r.get("primary_mineral"), r.get("location")) if x))
+            if row:
+                out.append(row)
+        return out
+    if tool_name == "reports_weekly" and isinstance(result, dict) and result.get("found"):
+        week = result.get("week_ending")
+        row = _source("weekly", f"Weekly Snapshot, week ending {week}", result.get("url"), week,
+                      (result.get("section") or "digest").replace("_", " "))
+        return [row] if row else []
+    if tool_name == "events_upcoming":
+        for r in _rows(result, "events")[:8]:
+            row = _source("event", r.get("title"), r.get("url"), r.get("start"), r.get("company") or "")
             if row:
                 out.append(row)
         return out
@@ -646,7 +665,7 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
                 continue
             # glossary_search's "category" is the display label ("Reporting &
             # Standards"); the database key is "category_code".
-            url = glossary_term_href(term, r.get("category_code") or r.get("category"))
+            url = r.get("url") or glossary_term_href(term, r.get("category_code") or r.get("category"))
             row = _source("glossary", term, url, None, (r.get("definition") or "")[:100])
             if row:
                 out.append(row)
