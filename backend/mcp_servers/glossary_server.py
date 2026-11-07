@@ -5,7 +5,8 @@ Provides tools for accessing mining glossary terms and definitions
 
 from typing import Dict, List
 from core.models import GlossaryTerm
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
+from django.db.models.functions import Lower
 
 
 class GlossaryServer:
@@ -96,14 +97,18 @@ class GlossaryServer:
         # Search the term, its definition, its keywords and the expanded
         # text (case-insensitive). The term's own name ranks first: "PEA"
         # must not lose to the definitions that mention a PEA.
-        query_lower = term_query.lower()
-        terms = sorted(
+        # Ranked in the database, before the cut: an alphabetical cut first
+        # dropped the exact term whenever more terms ahead of it matched.
+        terms = list(
             GlossaryTerm.objects.filter(
                 Q(term__icontains=term_query) | Q(definition__icontains=term_query)
                 | Q(keywords__icontains=term_query) | Q(summary__icontains=term_query)
-            ).order_by('term')[:40],
-            key=lambda t: (t.term.lower() != query_lower, query_lower not in t.term.lower(), t.term.lower()),
-        )[:10]
+            ).annotate(_rank=Case(
+                When(term__iexact=term_query, then=Value(0)),
+                When(term__icontains=term_query, then=Value(1)),
+                default=Value(2), output_field=IntegerField(),
+            )).order_by('_rank', Lower('term'))[:10]
+        )
 
         if not terms:
             return {

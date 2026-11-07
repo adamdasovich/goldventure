@@ -456,6 +456,7 @@ class InsightsToolsServer(BaseMCPServer):
             if len(history) < 2:
                 results.append({
                     "company": company.name,
+                    "company_id": company.id,
                     "ticker": self._ticker_display(company),
                     "error": "Not enough price history in this window.",
                     "data_points": len(history),
@@ -479,6 +480,9 @@ class InsightsToolsServer(BaseMCPServer):
 
             results.append({
                 "company": company.name,
+                # For the answer's Stock Comparator link (socrates._preset_rows),
+                # which otherwise looks each company up by name.
+                "company_id": company.id,
                 "ticker": self._ticker_display(company),
                 "currency": last.currency,
                 "start_date": first.date.isoformat(),

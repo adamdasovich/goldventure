@@ -625,6 +625,9 @@ class OptimizedClaudeClient:
         # Handle tool calling loop
         rounds = 0
         pauses = 0
+        # Text the model wrote before a pause_turn: the continuation carries
+        # on from it, so it is part of the answer (chat_stream streams it).
+        paused_text = ""
         _drain(self._web_round(response, all_tool_calls))
         while response.stop_reason in ("tool_use", "pause_turn"):
             if response.stop_reason == "pause_turn":
@@ -633,8 +636,12 @@ class OptimizedClaudeClient:
                 pauses += 1
                 if pauses > MAX_PAUSE_CONTINUATIONS:
                     break
+                paused_text += "".join(getattr(b, "text", "") or "" for b in response.content
+                                       if getattr(b, "type", "") == "text")
                 messages.append({"role": "assistant", "content": response.content})
             else:
+                # An intermediate round's text is not the answer's, as before.
+                paused_text = ""
                 rounds += 1
                 tool_results = _drain(self._run_tool_round(
                     response, tools, all_tool_calls, tools_loaded_dynamically, rounds=rounds
@@ -663,7 +670,7 @@ class OptimizedClaudeClient:
             _drain(self._web_round(response, all_tool_calls))
 
         # Extract final response
-        final_message = ""
+        final_message = paused_text
         for content_block in response.content:
             if hasattr(content_block, "text"):
                 final_message += content_block.text
@@ -918,8 +925,13 @@ class OptimizedClaudeClient:
         # client as its own field, never as bubble text.
         splitter = FollowUpSplitter()
 
+        resumed_pause = False
         while True:
-            emitted_this_round = False
+            # A pause_turn continuation is the same assistant turn: no
+            # paragraph break between the text before and after the pause.
+            if not resumed_pause:
+                emitted_this_round = False
+            resumed_pause = False
             with self.client.messages.stream(
                 model=ASSISTANT_MODEL,
                 max_tokens=max_tokens,
@@ -943,10 +955,11 @@ class OptimizedClaudeClient:
                             yield {"type": "text", "text": "\n\n"}
                         emitted_any_text = emitted_this_round = True
                         yield {"type": "text", "text": shown}
-                except GeneratorExit:
-                    # The reader left mid-answer: the prompt and the output so
-                    # far are billed all the same, so meter what the stream
-                    # had reported before it is torn down.
+                except BaseException:
+                    # The reader left mid-answer (GeneratorExit), or the
+                    # stream failed part-way: the prompt and the output so far
+                    # are billed all the same, so meter what the stream had
+                    # reported before it is torn down.
                     self._meter_add(self._snapshot_usage(stream))
                     raise
                 response = stream.get_final_message()
@@ -962,6 +975,7 @@ class OptimizedClaudeClient:
                 # its state: the answer continues where it stopped.
                 pauses += 1
                 messages.append({"role": "assistant", "content": response.content})
+                resumed_pause = True
                 continue
             if response.stop_reason != "tool_use":
                 break

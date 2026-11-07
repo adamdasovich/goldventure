@@ -27,7 +27,7 @@ Which view each rule copies:
     insights_compare_stock_performance  stock_comparison  stub=('series', 'summary')
     insights_resource_growth      resource_growth       stub=('projects',)
     insights_daily_briefing       daily_briefing        stub=('companies',)
-    insights_unusual_activity     unusual_activity      truncate=('flagged_days',)
+    insights_unusual_activity     unusual_activity      truncate=('unusual_days',)
     insights_dilution_history     dilution_tracker      stub=('financings',)
     insights_peer_valuation       peer_comparison       stub=('peers',)
 
@@ -101,10 +101,11 @@ def _stub_rows(rows: Any, keep: int = FREE_PREVIEW_COUNT) -> Tuple[Any, int]:
 
 
 def _stub(*keys: str, also_lock: Tuple[str, ...] = (), clear: Tuple[str, ...] = ()) -> Rule:
-    """tier_gated(stub=keys) for a tool result. When anything was locked, the
-    single-row keys in `also_lock` (a best or worst performer drawn from the
-    whole list) are cut to identity too, and the keys in `clear` (a ranking
-    of every row) are set to None, so the withheld rows do not leak through a
+    """tier_gated(stub=keys) for a tool result. The single-row keys in
+    `also_lock` (a best or worst performer drawn from the whole list) are cut
+    to identity when any row was locked, or when they are not one of the
+    preview rows; when anything was locked the keys in `clear` (a ranking of
+    every row) are set to None, so the withheld rows do not leak through a
     summary of them."""
     def rule(result):
         out, withheld = dict(result), 0
@@ -113,11 +114,20 @@ def _stub(*keys: str, also_lock: Tuple[str, ...] = (), clear: Tuple[str, ...] = 
             if n:
                 out[key] = rows
                 withheld += n
+        # A single-row summary is open only when it is one of the preview
+        # rows. It is drawn from the whole list, which a `limit` can make
+        # longer than the rows returned (peer valuation's most_expensive is
+        # the last of every company ranked, not of the `results` sent).
+        preview = [r for key in keys if isinstance(result.get(key), list)
+                   for r in result[key][:FREE_PREVIEW_COUNT]]
+        rows_locked = withheld > 0
+        for key in also_lock:
+            row = out.get(key)
+            if isinstance(row, dict) and (rows_locked or row not in preview):
+                out[key] = locked_row(row)
+                withheld += 1
         if not withheld:
             return result, 0
-        for key in also_lock:
-            if isinstance(out.get(key), dict):
-                out[key] = locked_row(out[key])
         for key in clear:
             if key in out:
                 out[key] = None

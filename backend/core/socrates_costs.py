@@ -215,8 +215,13 @@ def pays(user) -> bool:
         sub = user.platform_subscription
     except PlatformSubscription.DoesNotExist:
         return False
+    # Stripe-backed in both modes: outside the beta effective_tier also
+    # carries the 30-day Prospector comp every registration gets, which
+    # would put the web tools on every new account under 'paid'.
+    if not (sub.stripe_subscription_id and sub.is_active):
+        return False
     if getattr(settings, 'BETA_FREE_ACCESS', False):
-        return bool(sub.stripe_subscription_id and sub.is_active)
+        return True
     return sub.effective_tier in PAID_TIERS
 
 
