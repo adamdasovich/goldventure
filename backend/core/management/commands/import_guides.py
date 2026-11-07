@@ -87,7 +87,8 @@ SITE_PAGES = {
     "/platform": ("platform-tour", "product", False),
     "/about": ("about", "product", False),
     "/daily-briefing": ("daily-briefing", "product", False),
-    "/data-exports": ("data-exports-overview", "product", False),
+    # Not /data-exports: its body renders on the client (0 characters in the
+    # served HTML on 2026-11-07), and /guides/data-exports covers it.
     "/insiders": ("insiders-how-to-read", "faq", True),
     "/open-financings": ("open-financings-explained", "faq", True),
     "/closed-financings": ("closed-financings-explained", "faq", True),
@@ -95,6 +96,12 @@ SITE_PAGES = {
 }
 
 MARKER = "data-socrates-content"
+
+# Less text than this means the page layout changed and the extractor found
+# the wrong root. A listed site page may be short by design: during the beta
+# /pricing is a 77-word notice that everything is free, which is the answer.
+MIN_BODY_CHARS = 500
+MIN_SITE_PAGE_CHARS = 200
 
 # The glossary's expanded term text, as the frontend build publishes it.
 GLOSSARY_EXTRAS_PATH = "/glossary-extras.json"
@@ -431,7 +438,7 @@ class Command(BaseCommand):
                 seen_slugs.discard(slug)
                 self.stdout.write(f"  {slug}: no {MARKER} content — skipped")
                 continue
-            if len(data["body_text"]) < 500:
+            if len(data["body_text"]) < (MIN_SITE_PAGE_CHARS if path in SITE_PAGES else MIN_BODY_CHARS):
                 failed += 1
                 self.stderr.write(self.style.ERROR(
                     f"  {slug}: extracted only {len(data['body_text'])} chars — page layout changed? skipped"))
