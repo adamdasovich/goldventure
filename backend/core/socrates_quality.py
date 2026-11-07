@@ -80,7 +80,23 @@ def quality_stats(days: int = 7) -> Dict[str, Any]:
     repeats = [{'question': q, 'times': k} for q, k in questions.most_common(10) if k > 1]
     slow = list(turns.filter(duration_ms__isnull=False).order_by('-duration_ms')[:5]
                 .values('id', 'duration_ms', 'rounds', 'tools_called'))
+    # What it cost (core/socrates_costs.py) and Anthropic's own figure for it
+    # (core/anthropic_usage.py, cached an hour). Neither may sink the report.
+    try:
+        from core.socrates_costs import cost_summary
+        costs = cost_summary()
+    except Exception:  # noqa: BLE001
+        logger.exception('[SOCRATES QUALITY] cost summary failed')
+        costs = None
+    try:
+        from core.anthropic_usage import reconcile
+        anthropic = reconcile()
+    except Exception:  # noqa: BLE001
+        logger.exception('[SOCRATES QUALITY] Anthropic cost check failed')
+        anthropic = None
     return {
+        'costs': costs,
+        'anthropic': anthropic,
         'days': days, 'since': since.isoformat(), 'answers': n,
         'users': SocratesTurn.objects.filter(created_at__gte=since).values('dialogue__user').distinct().count(),
         'negative_answers': turns.filter(negative=True).count(),
@@ -103,6 +119,10 @@ def render_report(stats: Dict[str, Any]) -> str:
         f"Answers: {stats['answers']} from {stats['users']} users; negative answers: {stats['negative_answers']}",
         f"Average: {stats['avg_duration_ms'] / 1000:.1f} s, {stats['avg_rounds']} tool rounds, "
         f"{stats['avg_input_tokens']:,} input / {stats['avg_output_tokens']:,} output tokens",
+    ]
+    from core.socrates_costs import render_cost_lines
+    lines += render_cost_lines(stats.get('costs'), stats.get('anthropic'))
+    lines += [
         '',
         'Tools (calls / empty / errors / avg s):',
     ]

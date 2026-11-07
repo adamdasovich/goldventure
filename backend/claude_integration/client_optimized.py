@@ -20,6 +20,7 @@ Expected improvements:
 
 import anthropic
 import logging
+import time
 from datetime import datetime
 from django.conf import settings
 from django.core.cache import cache
@@ -199,12 +200,13 @@ class OptimizedClaudeClient:
     CACHE_TTL = 300  # 5 minutes
 
     def __init__(self, company_id: int = None, user=None, timeout: float = None,
-                 max_retries: int = None, web_tools: bool = True):
+                 max_retries: int = None, web_tools: bool = True, source: str = 'chat'):
         """Initialize optimized Claude client. `timeout` (seconds per request)
         and `max_retries` override the SDK's defaults (10 minutes, 2 retries)
         for a caller that would rather fail fast, such as the Saturday
         re-ask; a reader's question keeps the defaults. `web_tools=False`
-        keeps web search and fetch out even when SOCRATES_WEB_TOOLS is on."""
+        keeps web search and fetch out even when SOCRATES_WEB_TOOLS is on.
+        `source` labels the answer's cost row ('chat', 'recurring')."""
         overrides = {}
         if timeout is not None:
             overrides['timeout'] = timeout
@@ -227,7 +229,15 @@ class OptimizedClaudeClient:
         # Anthropic's web search and fetch, when switched on (WEB_TOOLS above).
         # _server_inputs maps a server_tool_use id to its (name, input): a
         # result block can arrive in a later response than its call.
-        self.web_tools = bool(web_tools) and web_tools_enabled()
+        # Below the .env master switch, the cost governor decides per answer
+        # (core/socrates_costs.web_policy: who gets them, how many uses, and
+        # the daily / monthly budgets); it fails closed.
+        self.source = source or 'chat'
+        self.web_policy = None
+        if web_tools and web_tools_enabled():
+            from core.socrates_costs import web_policy
+            self.web_policy = web_policy(user, self.user_tier)
+        self.web_tools = bool(self.web_policy and self.web_policy.enabled)
         self._server_inputs: Dict[str, Any] = {}
 
         # Lazy-loaded server instances
@@ -318,7 +328,18 @@ class OptimizedClaudeClient:
             tools[-1] = {**tools[-1], "cache_control": {"type": "ephemeral"}}
         if self.web_tools:
             # First, so the breakpoint on the last client tool caches them too.
-            tools = [dict(t) for t in WEB_TOOLS] + tools
+            # max_uses comes from the cost governor; a tool given 0 uses is
+            # left out. A change of level changes this block, so the first
+            # answer after it rewrites the cached prefix once.
+            policy = getattr(self, 'web_policy', None)
+            searches = policy.searches if policy else WEB_TOOLS[0]["max_uses"]
+            fetches = policy.fetches if policy else WEB_TOOLS[1]["max_uses"]
+            web = []
+            if searches > 0:
+                web.append(dict(WEB_TOOLS[0], max_uses=searches))
+            if fetches > 0:
+                web.append(dict(WEB_TOOLS[1], max_uses=fetches))
+            tools = web + tools
         return tools
 
     def _system_text(self, system_prompt: str) -> str:
@@ -488,6 +509,55 @@ class OptimizedClaudeClient:
             company = Company.objects.filter(pk=self.company_id).first()
         return socrates_turn_context(message, company=company, user=self.user, mode=mode)
 
+    # ------------------------------------------------------------------
+    # Cost ledger (core/socrates_costs.py): every response's usage goes
+    # into a SpendMeter; one SocratesSpend row per answer is written when
+    # the answer ends, however it ends (answered, failed, reader left).
+    # ------------------------------------------------------------------
+
+    def _begin_spend(self) -> None:
+        from core.socrates_costs import SpendMeter
+        self._spend_meter = SpendMeter()
+        self._spend_started = time.monotonic()
+        self._spend_calls: List[Dict] = []
+
+    def _meter_add(self, usage) -> None:
+        meter = getattr(self, '_spend_meter', None)
+        if meter is not None:
+            try:
+                meter.add(usage)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning('[SOCRATES COST] could not read usage: %s', exc)
+
+    @staticmethod
+    def _snapshot_usage(stream):
+        """The usage a stream has reported so far (message_start's prompt
+        counts, the output so far), or None before the first event: the
+        SDK's snapshot property asserts there is one."""
+        try:
+            return getattr(stream.current_message_snapshot, 'usage', None)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _finish_spend(self, message: str, outcome: str) -> None:
+        meter = getattr(self, '_spend_meter', None)
+        self._spend_meter = None
+        if meter is None or meter.calls == 0:
+            return  # nothing came back, so nothing was billed
+        policy = getattr(self, 'web_policy', None)
+        try:
+            from core.socrates_costs import record_answer
+            record_answer(
+                user=getattr(self, 'user', None), tier=getattr(self, 'user_tier', '') or '',
+                source=getattr(self, 'source', 'chat'), company_id=getattr(self, 'company_id', None),
+                question=message, model=ASSISTANT_MODEL, meter=meter,
+                web_level=policy.level if policy else 'off', outcome=outcome,
+                duration_ms=int((time.monotonic() - self._spend_started) * 1000),
+                tools_called=[tc.get('tool') for tc in getattr(self, '_spend_calls', [])],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('[SOCRATES COST] could not record the answer cost: %s', exc)
+
     def chat(self, message: str, conversation_history: List[Dict] = None,
              system_prompt: str = None, max_tokens: int = 2000,
              turn_context: Optional[str] = None) -> Dict:
@@ -502,6 +572,18 @@ class OptimizedClaudeClient:
         ``turn_context`` (socrates_turn_context) opens the user turn as its
         own text block; built here from the message when not given.
         """
+        self._begin_spend()
+        outcome = 'error'
+        try:
+            result = self._chat_impl(message, conversation_history, system_prompt, max_tokens, turn_context)
+            outcome = 'ok'
+            return result
+        finally:
+            self._finish_spend(message, outcome)
+
+    def _chat_impl(self, message: str, conversation_history: Optional[List[Dict]],
+                   system_prompt: Optional[str], max_tokens: int,
+                   turn_context: Optional[str]) -> Dict:
         if conversation_history is None:
             conversation_history = []
 
@@ -534,8 +616,9 @@ class OptimizedClaudeClient:
             extra_body={"cache_control": {"type": "ephemeral"}}
         )
 
-        all_tool_calls = []
+        all_tool_calls = self._spend_calls = []
         tools_loaded_dynamically = []
+        self._meter_add(response.usage)
         total_input_tokens = _prompt_tokens(response.usage)
         total_output_tokens = response.usage.output_tokens
 
@@ -574,6 +657,7 @@ class OptimizedClaudeClient:
                 extra_body={"cache_control": {"type": "ephemeral"}},
                 **self._round_cap_kwargs(rounds),
             )
+            self._meter_add(response.usage)
             total_input_tokens += _prompt_tokens(response.usage)
             total_output_tokens += response.usage.output_tokens
             _drain(self._web_round(response, all_tool_calls))
@@ -794,7 +878,24 @@ class OptimizedClaudeClient:
 
         Runs the same tool loop as chat(); the caller (an SSE view) is
         responsible for framing these as wire events and recording usage.
+        The cost row is written when the generator ends, including when
+        the reader leaves and the view closes it (outcome 'closed').
         """
+        self._begin_spend()
+        outcome = 'error'
+        try:
+            yield from self._chat_stream_impl(message, conversation_history, system_prompt,
+                                              max_tokens, turn_context)
+            outcome = 'ok'
+        except GeneratorExit:
+            outcome = 'closed'
+            raise
+        finally:
+            self._finish_spend(message, outcome)
+
+    def _chat_stream_impl(self, message: str, conversation_history: Optional[List[Dict]],
+                          system_prompt: Optional[str], max_tokens: int,
+                          turn_context: Optional[str]):
         if conversation_history is None:
             conversation_history = []
         if system_prompt is None:
@@ -806,7 +907,7 @@ class OptimizedClaudeClient:
         messages = conversation_history + [user_turn(message, turn_context)]
         tools = self._get_chat_tools()
 
-        all_tool_calls = []
+        all_tool_calls = self._spend_calls = []
         tools_loaded_dynamically = []
         total_input_tokens = 0
         total_output_tokens = 0
@@ -828,21 +929,29 @@ class OptimizedClaudeClient:
                 extra_body={"cache_control": {"type": "ephemeral"}},
                 **self._round_cap_kwargs(rounds),
             ) as stream:
-                for delta in stream.text_stream:
-                    if not delta:
-                        continue
-                    shown = splitter.feed(delta)
-                    if not shown:
-                        continue
-                    # Rounds are separate assistant turns ("Let me check..."
-                    # then tools, then the answer); without a break they would
-                    # concatenate mid-sentence in the client's single bubble.
-                    if emitted_any_text and not emitted_this_round:
-                        yield {"type": "text", "text": "\n\n"}
-                    emitted_any_text = emitted_this_round = True
-                    yield {"type": "text", "text": shown}
+                try:
+                    for delta in stream.text_stream:
+                        if not delta:
+                            continue
+                        shown = splitter.feed(delta)
+                        if not shown:
+                            continue
+                        # Rounds are separate assistant turns ("Let me check..."
+                        # then tools, then the answer); without a break they would
+                        # concatenate mid-sentence in the client's single bubble.
+                        if emitted_any_text and not emitted_this_round:
+                            yield {"type": "text", "text": "\n\n"}
+                        emitted_any_text = emitted_this_round = True
+                        yield {"type": "text", "text": shown}
+                except GeneratorExit:
+                    # The reader left mid-answer: the prompt and the output so
+                    # far are billed all the same, so meter what the stream
+                    # had reported before it is torn down.
+                    self._meter_add(self._snapshot_usage(stream))
+                    raise
                 response = stream.get_final_message()
 
+            self._meter_add(response.usage)
             total_input_tokens += _prompt_tokens(response.usage)
             total_output_tokens += response.usage.output_tokens
             yield from self._web_round(response, all_tool_calls)

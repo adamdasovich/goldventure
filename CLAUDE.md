@@ -722,12 +722,42 @@ in `claude_integration/client_optimized.py` streams it.
   www twin) before and after redirects, SSRF-checked `fetch_page`, no
   browser, cached a day. Anthropic's `web_search` / `web_fetch` (basic
   versions, `WEB_ALLOWED_DOMAINS` in `client_optimized.py`: newswires, trade
-  press, exchanges, regulators; 3 searches and 3 fetches an answer) are on
-  only with `SOCRATES_WEB_TOOLS=1` in `.env` (restart gunicorn and Celery),
-  never on the Saturday re-ask. $10 per 1,000 searches plus result tokens:
-  keep it off until the Anthropic console has auto-reload and a spend limit.
+  press, exchanges, regulators; 3 searches and 3 fetches an answer) are
+  switched by `SOCRATES_WEB_TOOLS` in the server `.env`, **on since
+  2026-11-07**. A change needs only `systemctl reload gunicorn` (each worker's
+  `load_dotenv()` reads it); Celery does not, the Saturday re-ask is always
+  without them. $10 per 1,000 searches plus result tokens; one measured web
+  answer (2 searches, 2 fetches) was ~287K prompt tokens with cache reads,
+  at most ~$0.60. The search allowlist leaks `sec.gov`: every search
+  returned 4-5 EDGAR results despite `allowed_domains` (other off-list
+  hosts stayed out); left as is by the owner. `web_fetch` does enforce it
+  (`url_not_allowed`), so a sec.gov page is never read in full.
   The chat loop resumes `pause_turn` (3 at most); web results are `web`
   Evidence rows and `web_search` / `web_fetch` entries in the tool_log.
+- **Cost ledger and web governor (2026-11-07):** every answer writes a
+  `SocratesSpend` row (`core/models/socrates.py`, migration 0134) from the
+  API's own usage summed over its requests: uncached input, 5m / 1h cache
+  writes, cache reads, output, web searches and fetches, priced by `PRICES`
+  in `core/socrates_costs.py` (Sonnet 5: $2 / $2.50 / $4 / $0.20 / $10 per
+  MTok, $0.01 a search; a new model needs a row there or it counts $0 and
+  the page flags it). Written by `OptimizedClaudeClient` for saved and
+  unsaved answers, failed ones and readers who left mid-stream
+  (`outcome`). Below the `.env` master switch, `web_policy` decides per
+  answer from `SocratesCostSettings` (one row, edited on
+  `/admin/socrates-costs`, applied to the next question): who (off / staff
+  / paying subscribers / everyone), searches and fetches per answer, and a
+  daily and monthly web budget (Toronto days); from `step_down_pct` (80%)
+  of either, the reduced allowance (1 and 1); at 100% off until midnight or
+  the 1st. It fails closed. The web budget counts the whole cost of the
+  answers that used the web. Each crossing mails the report recipients
+  once (`check_budget_alerts`). The Monday quality mail carries the cost
+  section and the week's cost in its subject. `core/anthropic_usage.py`
+  reads Anthropic's own bill (Usage and Cost Analytics API, raw HTTP since
+  SDK 0.75.0 has no client for it) with `ANTHROPIC_ADMIN_API_KEY` in
+  `.env` and compares `claude-sonnet-5`'s cost (Socrates alone uses that
+  model; keep it so) with the ledger per complete UTC day, cached an hour.
+  Not active: the account is an individual org, which the Admin API
+  refuses (BACKLOG, 2026-11-07); the page says "not checked".
 - **Question context:** `core/socrates_context.py` resolves the companies
   (name or ticker), projects, people and metals a question names and puts a
   verified card per company into the system prompt before the model runs.

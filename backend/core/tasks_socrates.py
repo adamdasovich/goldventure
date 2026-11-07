@@ -48,7 +48,8 @@ MAX_CONSECUTIVE_API_ERRORS = 3
 # web_tools: no web search on an unattended re-ask, even when
 # SOCRATES_WEB_TOOLS is on (client_optimized.WEB_TOOLS): a scheduled run
 # would spend search fees with no reader there to want them.
-RECURRING_CLIENT_OPTIONS = {'timeout': 90.0, 'max_retries': 1, 'web_tools': False}
+# source: labels the cost row (core/socrates_costs.py) as a re-ask.
+RECURRING_CLIENT_OPTIONS = {'timeout': 90.0, 'max_retries': 1, 'web_tools': False, 'source': 'recurring'}
 
 
 @shared_task(queue='default', soft_time_limit=300, time_limit=360)
@@ -63,6 +64,9 @@ def socrates_quality_report_task(days: int = 7, send: bool = True) -> dict:
     if send:
         subject = (f"Ask Socrates: {stats['answers']} answers, {stats['negative_answers']} negative, "
                    f"{stats['avg_duration_ms'] / 1000:.0f} s average")
+        week = (stats.get('costs') or {}).get('last_7_days')
+        if week:
+            subject += f", ${week['cost']:.2f} (web ${week['web_cost']:.2f})"
         html = '<pre style="font: 13px/1.4 monospace">' + text.replace('<', '&lt;') + '</pre>'
         for email in report_recipients():
             try:

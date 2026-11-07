@@ -89,6 +89,8 @@ from .community import (  # noqa: F401
 from .socrates import (  # noqa: F401
     SocratesDialogue,
     SocratesTurn,
+    SocratesSpend,
+    SocratesCostSettings,
 )
 from .core_shack import (  # noqa: F401
     CoreShackFeature,

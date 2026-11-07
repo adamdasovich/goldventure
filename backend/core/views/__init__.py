@@ -179,6 +179,7 @@ from .financial_documents import (  # noqa: F401
     FinancialPipelineViewSet,
 )
 from .news_bodies import NewsBodiesViewSet, SocratesQualityViewSet  # noqa: F401
+from .socrates_costs import SocratesCostsViewSet  # noqa: F401
 from .insiders import (  # noqa: F401
     company_insider_activity,
     insider_activity_board,

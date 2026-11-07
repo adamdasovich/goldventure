@@ -75,6 +75,7 @@ router.register(r'admin/financial-pipeline', views.FinancialPipelineViewSet, bas
 router.register(r'admin/insider-pipeline', views.InsiderPipelineViewSet, basename='insider-pipeline')
 router.register(r'admin/news-bodies', views.NewsBodiesViewSet, basename='news-bodies')
 router.register(r'admin/socrates-quality', views.SocratesQualityViewSet, basename='socrates-quality')
+router.register(r'admin/socrates-costs', views.SocratesCostsViewSet, basename='socrates-costs')
 
 urlpatterns = [
     # Authentication endpoints

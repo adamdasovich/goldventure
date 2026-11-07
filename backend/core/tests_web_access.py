@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 
 PROSE = ('Red Lake is the flagship project. The 2026 program drilled 12,000 metres across the '
          'north zone and extended mineralisation 400 metres down plunge. ') * 6
@@ -109,7 +109,9 @@ def _text(s):
     return SimpleNamespace(type='text', text=s)
 
 
-class WebToolSwitchTests(SimpleTestCase):
+class WebToolSwitchTests(TestCase):
+    # TestCase: below the .env switch the cost governor reads its controls
+    # and the day's spend from the database (core/socrates_costs.py).
     def make_client(self, on, **kw):
         from claude_integration.client_optimized import OptimizedClaudeClient
         with mock.patch.dict(os.environ, {'SOCRATES_WEB_TOOLS': '1' if on else '0'}):
@@ -151,7 +153,7 @@ class WebToolSwitchTests(SimpleTestCase):
         self.assertEqual((rows, found, error), ([], False, 'max_uses_exceeded'))
 
 
-class WebTurnLoopTests(SimpleTestCase):
+class WebTurnLoopTests(TestCase):
     """The loop resumes a paused turn with the paused content, carries a web
     call made next to a client tool into the next request, and records every
     web result as a source and a tool_log entry."""

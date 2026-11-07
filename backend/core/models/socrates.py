@@ -113,3 +113,101 @@ class SocratesTurn(models.Model):
 
     def __str__(self):
         return f"{self.role}: {self.content[:60]}"
+
+
+class SocratesSpend(models.Model):
+    """
+    What one Socrates answer cost (2026-11-07), from the API's own usage
+    figures summed over every request of the answer: uncached input, cache
+    writes (5-minute and 1-hour), cache reads, output, and the server-side
+    web searches and fetches. Written by OptimizedClaudeClient for every
+    answer, saved dialogue or not, finished or not (a reader who leaves
+    mid-stream has still been billed). Priced in core/socrates_costs.py.
+
+    ``web_level`` is what the cost governor allowed for this answer (full,
+    reduced, off); ``web_used`` is whether a web tool actually ran. The
+    web budget counts the whole cost of the answers with ``web_used``.
+    """
+    OUTCOME_CHOICES = [('ok', 'Answered'), ('error', 'Failed'), ('closed', 'Reader left')]
+    WEB_LEVEL_CHOICES = [('full', 'Full'), ('reduced', 'Reduced'), ('off', 'Off')]
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                             on_delete=models.SET_NULL, related_name='+')
+    tier = models.CharField(max_length=20, blank=True, default='')
+    # 'chat' (a reader's question) or 'recurring' (the Saturday re-ask).
+    source = models.CharField(max_length=20, blank=True, default='chat')
+    company_id = models.IntegerField(null=True, blank=True)
+    question = models.CharField(max_length=300, blank=True, default='')
+    model = models.CharField(max_length=60, blank=True, default='')
+    outcome = models.CharField(max_length=10, choices=OUTCOME_CHOICES, default='ok')
+    calls = models.PositiveSmallIntegerField(default=0)
+    uncached_input_tokens = models.PositiveIntegerField(default=0)
+    cache_write_5m_tokens = models.PositiveIntegerField(default=0)
+    cache_write_1h_tokens = models.PositiveIntegerField(default=0)
+    cache_read_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    web_searches = models.PositiveSmallIntegerField(default=0)
+    web_fetches = models.PositiveSmallIntegerField(default=0)
+    web_level = models.CharField(max_length=10, choices=WEB_LEVEL_CHOICES, default='off')
+    web_used = models.BooleanField(default=False)
+    token_cost_usd = models.DecimalField(max_digits=10, decimal_places=6, default=0)
+    search_cost_usd = models.DecimalField(max_digits=10, decimal_places=6, default=0)
+    cost_usd = models.DecimalField(max_digits=10, decimal_places=6, default=0)
+    # False when the model is not in the price table: cost_usd is then 0.
+    priced = models.BooleanField(default=True)
+    duration_ms = models.IntegerField(null=True, blank=True)
+    tools_called = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        db_table = 'socrates_spend'
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['web_used', 'created_at'])]
+
+    def __str__(self):
+        return f"${self.cost_usd} {self.created_at:%Y-%m-%d %H:%M} {self.question[:40]}"
+
+
+class SocratesCostSettings(models.Model):
+    """
+    The owner's controls over Socrates' web tools (2026-11-07), one row
+    (pk=1), edited on /admin/socrates-costs and read on every question, so a
+    change applies to the next answer with no .env edit or reload.
+    SOCRATES_WEB_TOOLS in .env stays the master switch above it.
+
+    Budgets are in USD and cover the answers that used the web. From
+    ``step_down_pct`` of either budget, answers get ``reduced_searches`` /
+    ``reduced_fetches``; at 100% the web tools are off until the Toronto day
+    (or month) turns over. Each crossing mails the superusers once.
+    """
+    ACCESS_CHOICES = [
+        ('off', 'Off'),
+        ('staff', 'Staff only'),
+        ('paid', 'Paying subscribers and staff'),
+        ('everyone', 'Everyone signed in'),
+    ]
+
+    web_access = models.CharField(max_length=10, choices=ACCESS_CHOICES, default='everyone')
+    max_searches = models.PositiveSmallIntegerField(default=3)
+    max_fetches = models.PositiveSmallIntegerField(default=3)
+    reduced_searches = models.PositiveSmallIntegerField(default=1)
+    reduced_fetches = models.PositiveSmallIntegerField(default=1)
+    daily_budget_usd = models.DecimalField(max_digits=8, decimal_places=2, default=3)
+    monthly_budget_usd = models.DecimalField(max_digits=8, decimal_places=2, default=40)
+    step_down_pct = models.PositiveSmallIntegerField(default=80)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        db_table = 'socrates_cost_settings'
+        verbose_name = 'Socrates cost settings'
+        verbose_name_plural = 'Socrates cost settings'
+
+    @classmethod
+    def load(cls) -> 'SocratesCostSettings':
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self):
+        return f"web {self.web_access}, ${self.daily_budget_usd}/day, ${self.monthly_budget_usd}/month"

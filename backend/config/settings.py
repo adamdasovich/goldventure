@@ -242,6 +242,10 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 
 # Anthropic API Key
 ANTHROPIC_API_KEY = os.getenv('ANTHROPIC_API_KEY', '')
+# Admin API credential (an sk-ant-admin01- key, or a personal key not scoped
+# to a workspace): read-only use, the cost report that checks the Socrates
+# cost ledger (core/anthropic_usage.py). Optional.
+ANTHROPIC_ADMIN_API_KEY = os.getenv('ANTHROPIC_ADMIN_API_KEY', '')
 
 # Voyage AI API Key (for fast embeddings)
 VOYAGE_API_KEY = os.getenv('VOYAGE_API_KEY', '')
