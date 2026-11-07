@@ -692,7 +692,7 @@ in `claude_integration/client_optimized.py` streams it.
   `lib/analytics.ts`.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
   (no dependency; bold, lists, tables, links, glossary underlines).
-- **Tools (2026-10-14 consolidation):** 36 tools, all sent on every message.
+- **Tools (2026-10-14 consolidation):** 37 tools, all sent on every message.
   `mcp_servers/socrates_tools.py` holds the seven that replaced 29 overlapping
   ones (`ToolRegistry.RETIRED_TOOLS`): `company_dossier` (one call per
   company), `screen_companies` (the screener), `news_search` (keyword via the
@@ -717,6 +717,17 @@ in `claude_integration/client_optimized.py` streams it.
   glossary's expanded text (`/glossary-extras.json`, from
   `lib/glossaryTermExtras.ts`) onto `GlossaryTerm`. Pages that mix live data
   with prose are read only where the markup has `data-socrates-content`.
+- **Web access (2026-11-07):** `company_web_read` (site_tools.py) reads one
+  page of a company's own website: host must be `Company.website`'s (or its
+  www twin) before and after redirects, SSRF-checked `fetch_page`, no
+  browser, cached a day. Anthropic's `web_search` / `web_fetch` (basic
+  versions, `WEB_ALLOWED_DOMAINS` in `client_optimized.py`: newswires, trade
+  press, exchanges, regulators; 3 searches and 3 fetches an answer) are on
+  only with `SOCRATES_WEB_TOOLS=1` in `.env` (restart gunicorn and Celery),
+  never on the Saturday re-ask. $10 per 1,000 searches plus result tokens:
+  keep it off until the Anthropic console has auto-reload and a spend limit.
+  The chat loop resumes `pause_turn` (3 at most); web results are `web`
+  Evidence rows and `web_search` / `web_fetch` entries in the tool_log.
 - **Question context:** `core/socrates_context.py` resolves the companies
   (name or ticker), projects, people and metals a question names and puts a
   verified card per company into the system prompt before the model runs.

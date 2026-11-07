@@ -217,4 +217,7 @@ export const SOURCE_KIND_LABEL: Record<string, string> = {
   event: "Event",
   /* A button the reader presses (Watch), never an action Socrates takes. */
   action: "Watchlist",
+  /* A page read off the web: a company's own site (company_web_read) or
+     the allowlisted newswires, press and regulators (web_search/fetch). */
+  web: "Web page",
 };

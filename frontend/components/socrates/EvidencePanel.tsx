@@ -7,6 +7,7 @@ import {
   CalendarDays,
   ClipboardList,
   FileText,
+  Globe,
   Link as LinkIcon,
   MapPin,
   Newspaper,
@@ -50,6 +51,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   listing: MapPin,
   weekly: ClipboardList,
   event: CalendarDays,
+  web: Globe,
 };
 
 function fmtDate(d: string | null) {

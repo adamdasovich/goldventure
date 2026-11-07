@@ -10,6 +10,8 @@ Socrates tools over the site's own listings, reports and events (2026-11-07).
   events_upcoming     company webinars and live events on the platform, and the
                       conferences, AGMs and roadshows companies list on their
                       profiles
+  company_web_read    one page of a covered company's own website, refused
+                      for any other host (added 2026-11-07 with the web tools)
 
 The audit of 2026-11-07 found none of these tables reachable from chat, so
 "is there a gold property for option in BC" or "what happened in the sector
@@ -67,6 +69,13 @@ def _trim(value: Any, limit: int) -> Any:
 # readers, and two methodology notes about it.
 WEEKLY_HIDDEN_KEYS = frozenset({'ga4_top_companies', 'attention_excluded_countries', 'attention_ranked_by'})
 
+# company_web_read: how much of a page and how many of its links reach the
+# model, how long a read is kept, and the links that are files, not pages.
+COMPANY_WEB_MAX_CHARS = 6000
+COMPANY_WEB_MAX_LINKS = 40
+COMPANY_WEB_CACHE_S = 24 * 3600
+COMPANY_WEB_ASSET_SUFFIXES = ('.jpg', '.jpeg', '.png', '.gif', '.svg', '.webp', '.css', '.js', '.zip', '.mp4', '.mp3')
+
 # The digest a question about "last week" gets when it names no section.
 WEEKLY_DIGEST_KEYS = ('coverage', 'metals', 'gold_silver_ratio', 'indexes', 'stock_movers', 'material_releases',
                       'financings', 'technical_reports', 'emerging_themes', 'insider_activity')
@@ -119,6 +128,26 @@ class SiteToolsServer(BaseMCPServer):
                 },
             },
             self._reports_weekly,
+        )
+        self.register_tool(
+            'company_web_read',
+            "Read one page of a covered company's OWN website (its home page, a project page, its "
+            "investor or news page): for what the platform has not stored, such as a project page with "
+            "no technical report on file, a presentation page, or the team page. Only the company's own "
+            "site can be read; another site is refused. Returns the page text and the site's other "
+            "links (pass one's path as `page` to read it). The text is the company's own claims, not "
+            "verified facts: say so when you use it, and link the page.",
+            {
+                'type': 'object',
+                'properties': {
+                    'company': {'type': 'string', 'description': 'Company name, ticker or id'},
+                    'page': {'type': 'string', 'description': (
+                        "A path on the company's site ('/projects/red-lake') or a full URL on it; "
+                        "omit for the home page")},
+                },
+                'required': ['company'],
+            },
+            self._company_web_read,
         )
         self.register_tool(
             'events_upcoming',
@@ -297,6 +326,104 @@ class SiteToolsServer(BaseMCPServer):
         out['executive_summary'] = report.executive_summary or None
         out['digest'] = {k: _trim(snapshot.get(k), n) for k in WEEKLY_DIGEST_KEYS if k in snapshot}
         out['note'] = 'A digest: name a section for it in full. Amounts are as the report states them.'
+        return out
+
+    # ------------------------------------------------------ company websites
+    def _company_web_read(self, company: str, page: str = None) -> Dict[str, Any]:
+        """One page of the company's own site (Option 1 of the 2026-11-07
+        audit). The host must be the company's `website` host or its www
+        twin, before and after redirects, so a URL in a question or a release
+        cannot point the fetch anywhere else; the fetch itself is the
+        release-body one (financing_extraction.fetch_page: SSRF check on the
+        URL and on every redirect, 3 MB cap). No browser: a page built by
+        JavaScript or behind a bot check is reported, not rendered. Results
+        are cached a day per URL."""
+        import hashlib
+        from urllib.parse import urljoin, urlsplit
+
+        from bs4 import BeautifulSoup
+        from django.core.cache import cache
+
+        from core.financing_extraction import ExtractionError, fetch_page, html_to_text, unusable
+
+        c = self._resolve_company(company)
+        if c is None:
+            return {'found': False, 'error': f'No single company matches "{company}".'}
+        site = (c.website or '').strip()
+        if not site:
+            return {'found': False, 'error': f'No website is on file for {c.name}.'}
+        if '://' not in site:
+            site = 'https://' + site
+        root = urlsplit(site)
+        host = (root.hostname or '').lower()
+        if not host:
+            return {'found': False, 'error': f'The website on file for {c.name} ({site}) is not a usable URL.'}
+        bare = host[4:] if host.startswith('www.') else host
+        hosts = {bare, 'www.' + bare}
+
+        target = urljoin(f'{root.scheme or "https"}://{host}/', (page or '').strip() or '/')
+        parts = urlsplit(target)
+        if parts.scheme not in ('http', 'https') or (parts.hostname or '').lower() not in hosts:
+            return {'found': False, 'website': site,
+                    'error': (f'"{page}" is not on {c.name}\'s website ({bare}). This tool reads only the '
+                              'company\'s own site.')}
+        target = parts._replace(fragment='').geturl()
+
+        key = 'company-web:' + hashlib.sha256(target.encode('utf-8')).hexdigest()
+        cached = cache.get(key)
+        if cached is not None:
+            return {**cached, 'cached': True}
+
+        try:
+            final_url, content_type, body = fetch_page(target)
+        except ExtractionError as exc:
+            return {'found': False, 'url': target, 'error': str(exc)[:200]}
+        except Exception as exc:  # DNS, TLS, timeouts, HTTP errors
+            return {'found': False, 'url': target, 'error': f'{type(exc).__name__}: {exc}'[:200]}
+        if (urlsplit(final_url).hostname or '').lower() not in hosts:
+            return {'found': False, 'url': target,
+                    'error': 'The page redirected off the company\'s website, so it was not read.'}
+        if content_type == 'application/pdf' or final_url.lower().endswith('.pdf'):
+            return {'found': False, 'url': final_url,
+                    'error': ('That link is a PDF, which this tool does not read. Processed reports and '
+                              'filings are in documents_search; otherwise give the reader the link.')}
+
+        text = html_to_text(body)
+        if unusable(text):
+            return {'found': False, 'url': final_url,
+                    'error': ('The site did not return readable text (a bot check, or a page built by '
+                              'JavaScript). Give the reader the link instead.')}
+
+        soup = BeautifulSoup(body, 'html.parser')
+        title = soup.title.get_text(' ', strip=True)[:200] if soup.title else ''
+        links, seen = [], {urlsplit(final_url)._replace(fragment='').geturl()}
+        for a in soup.find_all('a', href=True):
+            href = urljoin(final_url, a['href'].strip())
+            p = urlsplit(href)
+            if p.scheme not in ('http', 'https') or (p.hostname or '').lower() not in hosts:
+                continue
+            clean = p._replace(fragment='').geturl()
+            if clean in seen or p.path.lower().endswith(COMPANY_WEB_ASSET_SUFFIXES):
+                continue
+            seen.add(clean)
+            label = a.get_text(' ', strip=True)[:80]
+            links.append({'path': p.path + (f'?{p.query}' if p.query else ''), 'label': label or None})
+            if len(links) >= COMPANY_WEB_MAX_LINKS:
+                break
+
+        out = {
+            'found': True,
+            'company': c.name,
+            'company_id': c.id,
+            'url': final_url,
+            'title': title or None,
+            'text': source_block(text[:COMPANY_WEB_MAX_CHARS], url=final_url, title=title or c.name),
+            'truncated': len(text) > COMPANY_WEB_MAX_CHARS,
+            'links': links,
+            'note': ("The company's own website: its claims, not verified facts. Pass a link's path as "
+                     "`page` to read it."),
+        }
+        cache.set(key, out, COMPANY_WEB_CACHE_S)
         return out
 
     # ----------------------------------------------------------------- events

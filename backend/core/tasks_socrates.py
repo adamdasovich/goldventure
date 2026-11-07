@@ -45,7 +45,10 @@ MAX_CONSECUTIVE_API_ERRORS = 3
 # 2000, well under a minute) and one retry, instead of the SDK's 10 minutes
 # and two. During a hung API that is ~3 minutes a dialogue before the stop
 # above, rather than ~30, and the 7:50 deadline is still reachable.
-RECURRING_CLIENT_OPTIONS = {'timeout': 90.0, 'max_retries': 1}
+# web_tools: no web search on an unattended re-ask, even when
+# SOCRATES_WEB_TOOLS is on (client_optimized.WEB_TOOLS): a scheduled run
+# would spend search fees with no reader there to want them.
+RECURRING_CLIENT_OPTIONS = {'timeout': 90.0, 'max_retries': 1, 'web_tools': False}
 
 
 @shared_task(queue='default', soft_time_limit=300, time_limit=360)

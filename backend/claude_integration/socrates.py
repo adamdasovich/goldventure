@@ -52,6 +52,7 @@ _TOOLS_BLOCK = """Your tools, and the order to reach for them:
 - industry_get_metal_prices / industry_metal_price_history / industry_news: metals and the trade press.
 - glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions. When the reader asks how to find, screen, compare or track something, name the investor tool that does it (guides_search with kind 'tool' has each tool's help) and link its page.
 - properties_search (properties listed for sale, option or JV on the Prospectors EX exchange), reports_weekly (the Friday Weekly Snapshot: the sector's week, or one section), events_upcoming (company webinars, conferences, AGMs): link each row's page.
+- company_web_read: one page of a company's own website, for what the platform has not stored (a project page, a presentation, the team page). Platform data first; what the site says is the company's claim, so say so.
 
 Prices, caps and volumes are the stored daily figures (no live quotes). SEDI is the Canadian insider-reporting system for TSX, TSX-V and CSE issuers. When a question names a company or person, the user turn may open with a resolved block of verified data for it: use that directly and call tools only for what it lacks. Check the relevant tool before saying the platform has no data; when a person or company is not found, say that and stop, and do not fill the gap from general knowledge about who they are or where they work.
 
@@ -529,6 +530,65 @@ def tool_links(tool_name: str, result: Any) -> List[Dict]:
     return out
 
 
+def _field(obj: Any, key: str, default=None):
+    """A field of an SDK content block or of its dict form."""
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def web_result_sources(tool_name: str, tool_input: Optional[Dict], block: Any,
+                       label: str) -> Tuple[Dict, List[Dict], bool, Optional[str]]:
+    """(trail, sources, found, error) for one web_search / web_fetch result
+    block: the API's server tools, which never pass through extract_sources
+    (client_optimized._web_round). Each search result and each fetched page
+    is a kind "web" row; the trail says what was searched or read."""
+    from urllib.parse import urlsplit
+
+    def host(url):
+        return ((urlsplit(url).hostname or "") if url else "").removeprefix("www.")
+
+    content = _field(block, "content")
+    sources: List[Dict] = []
+    error: Optional[str] = None
+    query = str((tool_input or {}).get("query") or "")[:80]
+    what = (f'the web for "{query}"' if query else "the web") if tool_name == "web_search" \
+        else ((tool_input or {}).get("url") or "a web page")
+    if isinstance(content, list):
+        for r in content[:8]:
+            url = _field(r, "url")
+            row = _source("web", _field(r, "title") or url, url, None,
+                          " · ".join(x for x in (host(url), _field(r, "page_age")) if x))
+            if row:
+                sources.append(row)
+        found = bool(sources)
+        outcome = f"{len(content)} result{'s' if len(content) != 1 else ''}" if content else "nothing found"
+    else:
+        kind = str(_field(content, "type") or "")
+        if kind.endswith("_error"):
+            error = str(_field(content, "error_code") or "error")
+            found, outcome = False, f"error ({error})"
+        elif kind == "web_fetch_result":
+            url = _field(content, "url")
+            document = _field(content, "content")
+            title = _field(document, "title") if document is not None else None
+            row = _source("web", title or url, url, None, host(url))
+            if row:
+                sources.append(row)
+            found, outcome = True, "read"
+        else:
+            found, outcome = False, "nothing returned"
+    trail = {
+        "kind": "checked",
+        "title": f"Checked {what}: {outcome}",
+        "url": None,
+        "date": None,
+        "subtitle": label,
+        "found": found,
+    }
+    return trail, sources, found, error
+
+
 def action_rows(tool_name: str, result: Any) -> List[Dict]:
     """Buttons the reader presses, never actions Socrates takes: a Watch
     button under a company's dossier (kind "action", rendered by the
@@ -563,6 +623,9 @@ _TOOL_RESULT_LABELS = {
     "properties_search": "property listings",
     "reports_weekly": "weekly report",
     "events_upcoming": "upcoming events",
+    "company_web_read": "the company's website",
+    "web_search": "the web",
+    "web_fetch": "a web page",
 }
 
 
@@ -768,6 +831,10 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
         week = result.get("week_ending")
         row = _source("weekly", f"Weekly Snapshot, week ending {week}", result.get("url"), week,
                       (result.get("section") or "digest").replace("_", " "))
+        return [row] if row else []
+    if tool_name == "company_web_read" and isinstance(result, dict) and result.get("found"):
+        row = _source("web", result.get("title") or result.get("url"), result.get("url"), None,
+                      f"{result.get('company')}'s website")
         return [row] if row else []
     if tool_name == "events_upcoming":
         for r in _rows(result, "events")[:8]:

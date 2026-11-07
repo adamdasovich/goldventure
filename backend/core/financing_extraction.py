@@ -240,11 +240,22 @@ MAX_REDIRECTS = 5
 def fetch_release_text(url: str) -> str:
     """Fetch a release page and reduce it to readable text.
 
+    The body goes to BeautifulSoup as bytes so the charset comes from the
+    document, not from requests' Latin-1 default for HTML without one.
+    """
+    return html_to_text(fetch_page(url)[2])
+
+
+def fetch_page(url: str):
+    """(final URL, content type, body bytes) for `url`, SSRF-checked.
+
     Redirects are followed by hand so each hop passes the SSRF check
     (validate_redirect_url), the same way mcp_servers/news_content_processor
     fetches articles: a public URL that 302s to a private host must not be
-    read. The body goes to BeautifulSoup as bytes so the charset comes from
-    the document, not from requests' Latin-1 default for HTML without one.
+    read. The body stops at FETCH_MAX_BYTES. Raises ExtractionError for a
+    refused URL or redirect, requests' errors for the rest. Shared by the
+    release-body fetch and Socrates' company_web_read (site_tools.py), which
+    needs the final URL to keep a read on the company's own site.
     """
     from urllib.parse import urljoin
     from .security_utils import is_safe_url, validate_redirect_url
@@ -279,7 +290,8 @@ def fetch_release_text(url: str) -> str:
             size += len(chunk)
             if size > FETCH_MAX_BYTES:
                 break
-        return html_to_text(b''.join(chunks))
+        content_type = (resp.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+        return current, content_type, b''.join(chunks)
     finally:
         if resp is not None:
             resp.close()

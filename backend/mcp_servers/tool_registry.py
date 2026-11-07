@@ -464,6 +464,10 @@ class ToolRegistry:
         self._register_metadata("reports_weekly", ToolCategory.SITE,
             "The Friday Weekly Snapshot: the sector's week (movers, metals, indexes, financings, releases)",
             ["weekly", "this week", "last week", "week in review", "snapshot", "roundup", "sector week"])
+        self._register_metadata("company_web_read", ToolCategory.SITE,
+            "One page of a covered company's own website, read on the spot",
+            ["website", "company website", "project page", "investor page", "presentation", "team page",
+             "on their site", "says on its website"])
         self._register_metadata("events_upcoming", ToolCategory.SITE,
             "Upcoming company events: platform webinars and the conferences, AGMs and roadshows companies list",
             ["event", "events", "webinar", "conference", "agm", "roadshow", "presentation", "upcoming", "live"])
@@ -523,6 +527,7 @@ class ToolRegistry:
         "properties_search": "site",
         "reports_weekly": "site",
         "events_upcoming": "site",
+        "company_web_read": "site",
         "search_news_releases": "news_release",
         "search_news_all_companies": "news_release",
         "search_news_content": "news_content",
