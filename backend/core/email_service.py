@@ -378,6 +378,8 @@ class EmailService:
                 </tr>
             '''
 
+        from django.utils import timezone as dj_timezone
+
         html = f'''
 <!DOCTYPE html>
 <html>
@@ -470,7 +472,7 @@ class EmailService:
                                 Questions about your order? Contact us at support@juniorminingintelligence.com
                             </p>
                             <p style="color: #475569; font-size: 12px; margin: 0;">
-                                © 2026 Junior Mining Intelligence. All rights reserved.
+                                © {dj_timezone.localdate().year} Junior Mining Intelligence. All rights reserved.
                             </p>
                         </td>
                     </tr>
@@ -582,6 +584,8 @@ class EmailService:
             trial_end_str = ""
             if subscription.trial_end:
                 trial_end_str = subscription.trial_end.strftime("%B %d, %Y")
+
+            from django.utils import timezone as dj_timezone
 
             html_content = f'''
 <!DOCTYPE html>
@@ -702,7 +706,7 @@ class EmailService:
                                 Need help? Contact us at support@juniorminingintelligence.com
                             </p>
                             <p style="color: #475569; font-size: 12px; margin: 0;">
-                                © 2026 Junior Mining Intelligence. All rights reserved.
+                                © {dj_timezone.localdate().year} Junior Mining Intelligence. All rights reserved.
                             </p>
                         </td>
                     </tr>

@@ -68,3 +68,36 @@ class ChromaClientTests(SimpleTestCase):
         with patch('chromadb.HttpClient', real_factory):
             other = cc.chroma_client(read_timeout=None)
         self.assertIsNot(mocked, other)
+
+
+def _processor():
+    """NewsContentProcessor without its tokenizer download (as tests_fix_c)."""
+    from mcp_servers.news_content_processor import NewsContentProcessor
+    proc = NewsContentProcessor.__new__(NewsContentProcessor)
+    proc._chroma_client = None
+    return proc
+
+
+class NewsContentProcessorClientTests(SimpleTestCase):
+    """A processor is built per release body and per chat request; each one
+    used to leave its own HttpClient in chromadb for the worker's life."""
+
+    def test_processors_share_the_process_client(self):
+        from mcp_servers.news_content_processor import HEARTBEAT_TIMEOUT_S
+        factory = _factory()
+        with patch('chromadb.HttpClient', factory), patch.object(cc, 'heartbeat') as beat:
+            first, second = _processor(), _processor()
+            self.assertIs(first.chroma_client, second.chroma_client)
+            self.assertIs(first.chroma_client, cc.chroma_client())
+        factory.assert_called_once()
+        self.assertEqual([c.args for c in beat.call_args_list], [(HEARTBEAT_TIMEOUT_S,)] * 2)
+
+    def test_a_failed_heartbeat_is_checked_again_on_next_use(self):
+        factory = _factory()
+        proc = _processor()
+        with patch('chromadb.HttpClient', factory), \
+                patch.object(cc, 'heartbeat', side_effect=[httpx.ReadTimeout('wedged'), None]):
+            with self.assertRaises(httpx.ReadTimeout):
+                proc.chroma_client
+            self.assertIsNone(proc._chroma_client)
+            self.assertIs(proc.chroma_client, cc.chroma_client())

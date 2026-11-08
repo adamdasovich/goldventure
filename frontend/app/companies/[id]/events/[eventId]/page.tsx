@@ -22,7 +22,7 @@ import { Badge } from "@/components/ui/Badge";
 import SiteHeader from "@/components/SiteHeader";
 import { LoginModal, RegisterModal } from "@/components/auth";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiFetch, authorizedFetch } from "@/lib/api";
+import { authorizedFetch, hasStoredSession } from "@/lib/api";
 import { useEventWebSocket, EventQuestion } from "@/hooks/useEventWebSocket";
 
 interface Speaker {
@@ -134,13 +134,23 @@ export default function EventDetailPage() {
   }, [wsQuestions]);
 
   // State is set only in the response handlers, so the effect below can
-  // start the requests without a synchronous state update. apiFetch, not
-  // authorizedFetch: when the refresh token has expired too, it re-sends
-  // this GET without a token, so the public event still shows (signed out)
-  // instead of "Event Not Found".
+  // start the requests without a synchronous state update.
   const fetchEventDetails = () =>
-    apiFetch<SpeakerEvent>(`/events/${params.eventId}/`)
-      .then((data) => setEvent(data))
+    authorizedFetch(`/events/${params.eventId}/`)
+      .then(async (response) => {
+        // A 401 after authorizedFetch's refresh: when the refresh token had
+        // expired too, the session is now cleared and the event is public,
+        // so load it signed out rather than say "Event Not Found". A refresh
+        // that only failed for now (a 5xx, offline) keeps the session; an
+        // anonymous copy would then show a registered user "Register".
+        if (response.status === 401 && !hasStoredSession()) {
+          response = await authorizedFetch(`/events/${params.eventId}/`);
+        }
+        if (response.ok) {
+          const data: SpeakerEvent = await response.json();
+          setEvent(data);
+        }
+      })
       .catch((error) => {
         console.error("Error fetching event:", error);
       })

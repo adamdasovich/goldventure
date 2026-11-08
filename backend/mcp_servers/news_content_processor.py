@@ -118,6 +118,8 @@ MIN_BODY_CHARS = 400
 # (Goldgroup's 10,381-character newsroom page on every release): the site
 # answered each release URL with one template page.
 DUPLICATE_PREFIX_CHARS = 3000
+# Read timeout of the fail-fast heartbeat before a processor's first Chroma use.
+HEARTBEAT_TIMEOUT_S = 5.0
 
 from typing import Dict, List, Optional
 from datetime import datetime
@@ -193,13 +195,18 @@ class NewsContentProcessor(BaseMCPServer):
         worker.
         """
         if self._chroma_client is None:
-            from core.chroma_client import chroma_client as shared_chroma_client
+            from core.chroma_client import chroma_client as shared_chroma_client, heartbeat
 
-            self._chroma_client = shared_chroma_client()
+            client = shared_chroma_client()
             # Fail here rather than at first query, so a stopped
             # chromadb.service is an obvious error rather than a confusing
-            # retrieval failure. Same reasoning as RAGManager.
-            self._chroma_client.heartbeat()
+            # retrieval failure. Same reasoning as RAGManager. A bounded GET:
+            # the client's own heartbeat() rides chromadb's session, which has
+            # no timeout, so a Chroma that accepts and never answers would
+            # hold the worker. Kept only once it answers, so a processor that
+            # met a stopped Chroma checks again on its next use.
+            heartbeat(HEARTBEAT_TIMEOUT_S)
+            self._chroma_client = client
         return self._chroma_client
 
     @property
