@@ -61,6 +61,20 @@ class SpeakerEventViewSet(GuardedListParamsMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = SpeakerEvent.objects.select_related('company', 'created_by').prefetch_related('speakers__user')
 
+        # A draft is visible only to staff, its creator and accounts of its
+        # company. list/retrieve are AllowAny and 'draft' is the model's
+        # default status, so until 2026-11-08 /api/events/<id>/ served any
+        # company's draft to any visitor. Every action reads this queryset,
+        # so a hidden draft is a 404 for the rest of the routes too.
+        user = self.request.user
+        if not (user.is_staff or user.is_superuser):
+            visible = ~Q(status='draft')
+            if user.is_authenticated:
+                visible |= Q(created_by=user)
+                if user.company_id:
+                    visible |= Q(company_id=user.company_id)
+            queryset = queryset.filter(visible)
+
         # Filter by company
         company_id = self.request.query_params.get('company', None)
         if company_id:
