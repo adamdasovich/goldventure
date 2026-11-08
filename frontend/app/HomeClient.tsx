@@ -181,6 +181,7 @@ export default function HomeClient({
               priority
               surface="home"
               bubble="Ask me what my capabilities are!"
+              prefill="What are your capabilities?"
             />
 
             <div className="flex flex-col items-center sm:items-start">

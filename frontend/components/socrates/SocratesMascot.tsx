@@ -3,8 +3,28 @@
 import { useCallback, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ASK_SOCRATES_PATH, MASCOT_TOOLTIP } from "@/lib/socrates";
+import {
+  ASK_SOCRATES_PATH,
+  MASCOT_TOOLTIP,
+  askSocratesHref,
+} from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+
+/* Everything minus a 2x7px strip of the bubble's left border, 17px up from
+   its bottom: where the tail's two strokes (svg y 1 and 10, the svg 10px
+   off the bottom) meet it. */
+const BUBBLE_TAIL_GAP: React.CSSProperties = {
+  WebkitMaskImage: "linear-gradient(#000,#000), linear-gradient(#000,#000)",
+  maskImage: "linear-gradient(#000,#000), linear-gradient(#000,#000)",
+  WebkitMaskSize: "100% 100%, 2px 7px",
+  maskSize: "100% 100%, 2px 7px",
+  WebkitMaskPosition: "0 0, left 0 bottom 17px",
+  maskPosition: "0 0, left 0 bottom 17px",
+  WebkitMaskRepeat: "no-repeat",
+  maskRepeat: "no-repeat",
+  WebkitMaskComposite: "xor",
+  maskComposite: "exclude",
+};
 
 interface SocratesMascotProps {
   /** Rendered width classes; the image is 280x280. */
@@ -16,6 +36,9 @@ interface SocratesMascotProps {
   surface?: string;
   /** A cartoon speech bubble over his upper right, tail toward his beard. */
   bubble?: string;
+  /** Without `onAsk`: the question his link prefills on /ask-socrates
+   *  (`?q=`, never sent by itself). */
+  prefill?: string;
 }
 
 /**
@@ -36,6 +59,7 @@ export default function SocratesMascot({
   priority = false,
   surface = "home",
   bubble,
+  prefill,
 }: SocratesMascotProps) {
   const [isVibrating, setIsVibrating] = useState(false);
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -129,25 +153,30 @@ export default function SocratesMascot({
       {bubble && (
         /* Inside the link, so a click on the bubble asks him too. The
            aria-label above already names the link; the bubble is decoration
-           to a screen reader. The tail's fill overlaps the bubble's left
-           border by its 2px so the join shows no line. */
+           to a screen reader. Outline only, no fill: the mask cuts the 7px
+           of left border where the tail joins, so the tail opens into the
+           bubble. The tail is a sibling, not a child, or the mask would
+           clip it too. */
         <span
           aria-hidden="true"
-          className="absolute left-[60%] sm:left-[56%] lg:left-[60%] top-[8%] z-10 block w-28 rounded-[1.1rem] border-2 border-slate-900 bg-white px-2.5 py-1.5 text-left text-[11px] font-bold leading-tight text-slate-900 shadow-[3px_3px_0_0_rgba(0,0,0,0.45)] lg:w-32 lg:text-xs"
+          className="absolute left-[60%] sm:left-[56%] lg:left-[60%] top-[8%] z-10 block w-28 lg:w-32 [filter:drop-shadow(0_0_1px_#000)_drop-shadow(0_0_1px_#000)_drop-shadow(0_0_4px_rgba(0,0,0,0.9))]"
         >
-          {bubble}
+          <span
+            className="block rounded-[1.1rem] border-2 border-gold-400 px-2.5 py-1.5 text-left text-[11px] font-bold leading-tight text-gold-400 lg:text-xs"
+            style={BUBBLE_TAIL_GAP}
+          >
+            {bubble}
+          </span>
           <svg
-            className="absolute -left-[18px] bottom-2 h-4 w-[18px] overflow-visible"
+            className="absolute -left-4 bottom-2.5 h-4 w-[18px] overflow-visible"
             viewBox="0 0 18 16"
           >
-            <polygon points="18,1 1,14 18,10" className="fill-white" />
             <polyline
               points="18,1 1,14 18,10"
-              className="fill-none stroke-slate-900"
+              className="fill-none stroke-gold-400"
               strokeWidth="2"
               strokeLinejoin="round"
             />
-            <rect x="16" y="2" width="2" height="7" className="fill-white" />
           </svg>
         </span>
       )}
@@ -159,7 +188,11 @@ export default function SocratesMascot({
       {figure}
     </button>
   ) : (
-    <Link href={ASK_SOCRATES_PATH} draggable={false} {...shared}>
+    <Link
+      href={prefill ? askSocratesHref(prefill) : ASK_SOCRATES_PATH}
+      draggable={false}
+      {...shared}
+    >
       {figure}
     </Link>
   );
