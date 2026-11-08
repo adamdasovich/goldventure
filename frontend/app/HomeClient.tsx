@@ -177,7 +177,11 @@ export default function HomeClient({
           <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-6 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
             {/* Left click: /ask-socrates. Right click (or a long press on a
               phone): the easter egg — he vibrates and farts. */}
-            <SocratesMascot priority surface="home" />
+            <SocratesMascot
+              priority
+              surface="home"
+              bubble="Ask me what my capabilities are!"
+            />
 
             <div className="flex flex-col items-center sm:items-start">
               {BETA_FREE_ACCESS && (
