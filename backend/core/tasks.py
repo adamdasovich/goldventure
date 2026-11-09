@@ -4922,3 +4922,7 @@ from . import tasks_onboarding  # noqa: E402,F401
 from . import tasks_alerts  # noqa: E402,F401
 # Data-export abuse alerts (core/tasks_exports.py).
 from . import tasks_exports  # noqa: E402,F401
+# Service and dealer directory (core/tasks_services.py). Missing on the
+# 2026-11-09 deploy: the first onboarding run sat at "queued" because the
+# workers did not know the task.
+from . import tasks_services  # noqa: E402,F401
