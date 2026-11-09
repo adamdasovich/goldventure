@@ -292,12 +292,18 @@ const HOW_IT_WORKS: { lead: string; body: string }[] = [
 export default function PlatformMap({
   stats,
   today,
+  socratesCard = true,
 }: {
   /** Live counts from lib/platformStats.ts; the server page passes them. */
   stats?: PlatformStats;
   /** Toronto's date from the server page (lib/format todayToronto), for the
    *  "New" labels; a client render must not read the clock. */
   today?: string;
+  /** false: a "Platform Map" heading instead of the Socrates card and its
+   *  connector. The homepage, since 2026-11-09: the hero's "See what
+   *  Socrates can do!" button made the card redundant there, and its
+   *  "Read published answers" link moved under the map. */
+  socratesCard?: boolean;
 }) {
   const s = stats ?? PLATFORM_STATS_FALLBACK;
   const [expanded, setExpanded] = useState(false);
@@ -321,6 +327,12 @@ export default function PlatformMap({
         className="pointer-events-none absolute -top-1/3 left-1/2 h-2/3 w-[120%] -translate-x-1/2 bg-[radial-gradient(ellipse_at_center,rgba(212,161,42,0.10),transparent_65%)]"
       />
 
+      {!socratesCard && (
+        <h2 className="relative mb-5 text-center font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
+          Platform Map
+        </h2>
+      )}
+
       {/* ── Ask Socrates ── */}
       {/* Collapsed: three sentences, one live line, a row of two pills
           (ask, see how it works), which wraps to two rows on a 320px phone,
@@ -333,109 +345,113 @@ export default function PlatformMap({
           were a row of pills above the card, which wrapped to four rows on a
           phone and pushed the card — the point of the map — off the first
           screen. */}
-      <div className="relative rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-5 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] sm:px-6">
-        <h2 className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
-          Ask Socrates
-        </h2>
-        {/* max-w-2xl: three lines from md up. The text is 282 characters,
+      {socratesCard && (
+        <>
+          <div className="relative rounded-2xl border border-gold-500/50 bg-linear-to-br from-gold-500/15 to-gold-500/5 px-5 py-5 text-center shadow-[0_4px_30px_rgba(212,161,42,0.18)] sm:px-6">
+            <h2 className="font-display text-lg font-bold tracking-tight text-gold-400 sm:text-xl">
+              Ask Socrates
+            </h2>
+            {/* max-w-2xl: three lines from md up. The text is 282 characters,
             so any width under about 94 a line makes it four and the
             collapsed card taller. */}
-        <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
-          Hundreds of junior mining companies, with their press releases,
-          financings and technical reports, in one library refreshed every
-          morning. Ask Socrates a question in plain English and get a sourced
-          answer in seconds, not a search results page. Nothing else in the
-          sector can do that.
-        </p>
+            <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
+              Hundreds of junior mining companies, with their press releases,
+              financings and technical reports, in one library refreshed every
+              morning. Ask Socrates a question in plain English and get a
+              sourced answer in seconds, not a search results page. Nothing else
+              in the sector can do that.
+            </p>
 
-        {/* One live line proves the library is real. Read from the API,
+            {/* One live line proves the library is real. Read from the API,
             never typed: a figure typed here is wrong by the next crawl. Not
             "real-time": the crawls run on a schedule, and the stamp proves
             it ran. */}
-        <p className="mt-3 font-mono text-[11px] text-slate-500">
-          {fmtCount(s.companies)} companies
-          {s.last_release_added && (
-            <> · latest release filed {fmtRefresh(s.last_release_added)}</>
-          )}
-          {s.last_price_date && (
-            <> · prices to {fmtRefresh(s.last_price_date)}</>
-          )}
-        </p>
+            <p className="mt-3 font-mono text-[11px] text-slate-500">
+              {fmtCount(s.companies)} companies
+              {s.last_release_added && (
+                <> · latest release filed {fmtRefresh(s.last_release_added)}</>
+              )}
+              {s.last_price_date && (
+                <> · prices to {fmtRefresh(s.last_price_date)}</>
+              )}
+            </p>
 
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-          <Link
-            href={ASK_SOCRATES_PATH}
-            onClick={() =>
-              trackSocrates("open", {
-                surface: pathname === "/platform" ? "platform" : "home",
-                via: "platform_map",
-              })
-            }
-            className={goldCtaClasses("rounded-full px-4 py-2")}
-          >
-            Ask a question →
-          </Link>
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            aria-expanded={expanded}
-            aria-controls="socrates-details"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gold-500/40 px-4 py-2 text-sm font-medium text-gold-400 transition-colors hover:border-gold-400 hover:bg-gold-500/10"
-          >
-            {expanded ? "Show less" : "See how it works"}
-            <span
-              aria-hidden="true"
-              className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              <Link
+                href={ASK_SOCRATES_PATH}
+                onClick={() =>
+                  trackSocrates("open", {
+                    surface: pathname === "/platform" ? "platform" : "home",
+                    via: "platform_map",
+                  })
+                }
+                className={goldCtaClasses("rounded-full px-4 py-2")}
+              >
+                Ask a question →
+              </Link>
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                aria-expanded={expanded}
+                aria-controls="socrates-details"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gold-500/40 px-4 py-2 text-sm font-medium text-gold-400 transition-colors hover:border-gold-400 hover:bg-gold-500/10"
+              >
+                {expanded ? "Show less" : "See how it works"}
+                <span
+                  aria-hidden="true"
+                  className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+                >
+                  ▾
+                </span>
+              </button>
+            </div>
+
+            <Link
+              href={SOCRATES_ANSWERS_PATH}
+              onClick={() => trackMapClick("socrates_answers")}
+              className="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-gold-400 transition-colors hover:text-gold-300"
             >
-              ▾
-            </span>
-          </button>
-        </div>
+              Read published answers &rarr;
+            </Link>
 
-        <Link
-          href={SOCRATES_ANSWERS_PATH}
-          onClick={() => trackMapClick("socrates_answers")}
-          className="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-gold-400 transition-colors hover:text-gold-300"
-        >
-          Read published answers &rarr;
-        </Link>
-
-        {/* Always rendered, hidden when collapsed, so the button's
+            {/* Always rendered, hidden when collapsed, so the button's
             aria-controls names an element that exists. max-w-xl, about 80
             characters a line: seven left-aligned paragraphs, the card's
             longest reading, which opens only on request, so the narrower
             width costs the collapsed card nothing. */}
-        <div
-          id="socrates-details"
-          hidden={!expanded}
-          className="mx-auto mt-4 max-w-xl border-t border-gold-500/20 pt-4 text-left"
-        >
-          <ul className="space-y-3 text-sm leading-relaxed text-slate-300">
-            {HOW_IT_WORKS.map(({ lead, body }) => (
-              <li key={lead}>
-                <span className="font-semibold text-slate-100">{lead}</span>{" "}
-                {body}
-              </li>
-            ))}
-          </ul>
+            <div
+              id="socrates-details"
+              hidden={!expanded}
+              className="mx-auto mt-4 max-w-xl border-t border-gold-500/20 pt-4 text-left"
+            >
+              <ul className="space-y-3 text-sm leading-relaxed text-slate-300">
+                {HOW_IT_WORKS.map(({ lead, body }) => (
+                  <li key={lead}>
+                    <span className="font-semibold text-slate-100">{lead}</span>{" "}
+                    {body}
+                  </li>
+                ))}
+              </ul>
 
-          {/* The last bullet's proof: what it reads, and on what schedule. */}
-          <div className="mt-4 border-t border-gold-500/20 pt-3 text-center text-xs leading-relaxed text-slate-400">
-            <p>
-              Refreshed every morning at 7 AM ET · share prices at every close ·
-              industry media three times a day
-            </p>
-            <p className="mt-1 font-mono text-[11px] text-slate-500">
-              {SOURCES.join(" · ")}
-            </p>
+              {/* The last bullet's proof: what it reads, and on what schedule. */}
+              <div className="mt-4 border-t border-gold-500/20 pt-3 text-center text-xs leading-relaxed text-slate-400">
+                <p>
+                  Refreshed every morning at 7 AM ET · share prices at every
+                  close · industry media three times a day
+                </p>
+                <p className="mt-1 font-mono text-[11px] text-slate-500">
+                  {SOURCES.join(" · ")}
+                </p>
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
 
-      <div
-        aria-hidden="true"
-        className="mx-auto my-3 h-8 w-px bg-linear-to-b from-gold-500/70 to-slate-700"
-      />
+          <div
+            aria-hidden="true"
+            className="mx-auto my-3 h-8 w-px bg-linear-to-b from-gold-500/70 to-slate-700"
+          />
+        </>
+      )}
 
       {/* ── The features, grouped by what you want to do ── */}
       {/* Two rows of three at lg: six clusters in one row would leave each

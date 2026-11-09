@@ -21,8 +21,13 @@ import type { PlatformStats } from "@/lib/platformStats";
 import AskSocratesLink, {
   CHIP_SHAPE,
 } from "@/components/socrates/AskSocratesLink";
-import { ASK_SOCRATES_PATH, askSocratesHref } from "@/lib/socrates";
-import { trackHeroClick, trackSocrates } from "@/lib/analytics";
+import {
+  ASK_SOCRATES_PATH,
+  SOCRATES_ANSWERS_PATH,
+  askSocratesHref,
+} from "@/lib/socrates";
+import { trackHeroClick, trackMapClick, trackSocrates } from "@/lib/analytics";
+import { goldCtaClasses } from "@/components/ui/Button";
 
 interface HomeClientProps {
   initialArticles?: ComponentProps<typeof NewsArticles>["initialArticles"];
@@ -208,14 +213,11 @@ export default function HomeClient({
                 that prefill Socrates, and one answer he has already given,
                 readable without an account. */}
               {/* The entry to /ask-socrates since the button row came off
-                (2026-11-03; prefilled with CAPABILITIES_QUESTION since
-                2026-11-09), and on a tablet the hero's only plain link
-                to it, so 44px at every width. The top padding sits in the
-                h1's mb-4 (-mt-3.5) and the bottom padding is the gap to the
-                chips, so the target ends where they start. The side padding,
-                cancelled the same way, keeps the ring drawn inside the box
-                off the label's own letters as well as the h1 and the chips
-                (the `!` beats globals.css's unlayered *:focus-visible). */}
+                (2026-11-03), prefilled with CAPABILITIES_QUESTION and drawn
+                as the gold CTA pill since 2026-11-09, when it replaced the
+                platform map's Socrates card here. 44px tall at every width
+                (goldCtaClasses). `via` keeps its old name so the counts stay
+                comparable. */}
               <Link
                 href={askSocratesHref(CAPABILITIES_QUESTION)}
                 onClick={() =>
@@ -224,7 +226,9 @@ export default function HomeClient({
                     via: "home_hero_label",
                   })
                 }
-                className="-mx-2 -mt-3.5 inline-flex items-center gap-1 px-2 py-3.5 text-xs font-semibold uppercase tracking-[0.14em] text-gold-300 transition-colors hover:text-gold-100 focus-visible:-outline-offset-4!"
+                className={goldCtaClasses(
+                  "mb-4 gap-1.5 rounded-full px-5 py-2 uppercase tracking-[0.12em]",
+                )}
               >
                 See what Socrates can do!
                 <span aria-hidden="true">&rarr;</span>
@@ -291,19 +295,29 @@ export default function HomeClient({
           job, one difference: the map leads with WHY the features exist — the
           library at the top, through Socrates's card since 2026-11-03 —
           instead of listing them flat. Every card links straight to its
-          page. */}
+          page. Here the Socrates card is off since 2026-11-09 (the hero's
+          button does its job); /platform keeps it. */}
         <section
           id="features"
           className="pb-10 md:pb-14 px-4 sm:px-6 lg:px-8 scroll-mt-24"
         >
           <div className="max-w-5xl mx-auto">
-            <PlatformMap stats={stats} today={today} />
-            <div className="mt-6 flex justify-center">
+            <PlatformMap stats={stats} today={today} socratesCard={false} />
+            <div className="mt-6 flex flex-col items-center gap-1">
               <Link
                 href="/platform"
                 className="inline-flex min-h-11 items-center rounded-lg border border-gold-500/30 px-5 py-2.5 text-sm font-semibold text-gold-300 transition-colors hover:bg-gold-500/10"
               >
                 Explore the full platform map →
+              </Link>
+              {/* From the map's Socrates card, which the homepage no longer
+                shows; same analytics key. */}
+              <Link
+                href={SOCRATES_ANSWERS_PATH}
+                onClick={() => trackMapClick("socrates_answers")}
+                className="inline-flex min-h-11 items-center text-sm font-medium text-gold-400 transition-colors hover:text-gold-300"
+              >
+                Read published answers &rarr;
               </Link>
             </div>
           </div>

@@ -410,8 +410,10 @@ test.describe("Message the Editor focus", () => {
       ).toBe(false);
     });
 
-    // Checked alongside the launcher on 2026-11-04: two hero focus rings
-    // whose offsets only hold with Tailwind's `!` over the global ring.
+    // Checked alongside the launcher on 2026-11-04: hero focus rings whose
+    // offsets only hold with Tailwind's `!` over the global ring. The
+    // label's inset ring went on 2026-11-09, when it became a pill button
+    // with room around it; the mascot's remains.
     test("hero focus rings keep their offsets", async ({ page }, testInfo) => {
       onceOnly(testInfo.project.name);
       await visit(page, "/");
@@ -431,13 +433,9 @@ test.describe("Message the Editor focus", () => {
       // homepage it is a link (2026-11-04); a button only where it focuses
       // the composer (/ask-socrates).
       await page.keyboard.press("Tab");
-      const label = await ring(
-        'a[href="/ask-socrates"][class*="-outline-offset-4"]',
-      );
       const mascot = await ring(
         'section[data-editor-launcher-avoid] a[aria-label="Ask Socrates"]',
       );
-      expect(label.offset, `label ring ${JSON.stringify(label)}`).toBe("-4px");
       expect(mascot.offset, `mascot ring ${JSON.stringify(mascot)}`).toBe(
         "4px",
       );

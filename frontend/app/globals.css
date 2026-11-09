@@ -333,8 +333,8 @@ body {
    carry `focus:outline-none`, and this is what still gives them a keyboard
    ring. Moving it into @layer base would strip the ring from all of them.
    The cost is that a focus-visible:outline-* utility loses to it too, so a
-   control that wants a different ring adds `!` (the homepage hero's Ask
-   Socrates label, SocratesMascot's offset, the gold-400 rings in
+   control that wants a different ring adds `!` (SocratesMascot's offset,
+   the gold-400 rings in
    FinancingCTA, AskSocratesBlock and InvestmentInterestModal). */
 *:focus-visible {
   outline: 2px solid var(--gold-500);
