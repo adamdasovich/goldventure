@@ -621,6 +621,10 @@ CELERY_TASK_ROUTES = {
     # queue=), and a site that needs Chromium re-queues itself on `scrape`.
     'core.tasks_services.extract_service_mentions_task':       {'queue': 'default'},
     'core.tasks_services.onboard_service_provider_task':       {'queue': 'interactive'},
+    # A firm's own posts: plain HTTP and a feed mostly, the issuer crawler's
+    # browser as the last fallback, so the scrape worker.
+    'core.tasks_services.crawl_service_releases_task':         {'queue': 'scrape'},
+    'core.tasks_services.refresh_service_releases_task':       {'queue': 'scrape'},
     # Nightly financing hygiene and the weekly Socrates quality mail: small
     # queries and a few Claude reads, no browser.
     'core.tasks_financing_hygiene.financing_hygiene_task':      {'queue': 'default'},
@@ -1014,6 +1018,12 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'core.tasks_services.extract_service_mentions_task',
         'schedule': crontab(hour=2, minute=50),  # 2:50 AM ET
         'kwargs': {'days': 3, 'recent_body_hours': 30},
+    },
+    # Service firms' own posts (core/service_releases.py): the 40 least
+    # recently checked, Sunday morning when the scrape queue is quiet.
+    'refresh-service-releases-weekly': {
+        'task': 'core.tasks_services.refresh_service_releases_task',
+        'schedule': crontab(day_of_week=0, hour=6, minute=30),  # Sunday 6:30 AM ET
     },
     'embed-recent-news-daily': {
         'task': 'core.tasks.embed_recent_news_for_rag_task',

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   BookOpen,
+  Briefcase,
   Building2,
   CalendarDays,
   ClipboardList,
@@ -52,6 +53,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   weekly: ClipboardList,
   event: CalendarDays,
   web: Globe,
+  provider: Briefcase,
 };
 
 function fmtDate(d: string | null) {

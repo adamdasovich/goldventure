@@ -255,12 +255,23 @@ def load_patterns(provider_ids: Optional[Iterable[int]] = None) -> List[AliasPat
     return compile_patterns((pid, alias, cs, roles[pid]) for pid, alias, cs in rows)
 
 
+def trusted_provider_ids() -> set:
+    """Firms an admin has trusted (ServiceProvider.mentions_trusted_at)."""
+    from .models.services import ServiceProvider
+    return set(ServiceProvider.objects.filter(mentions_trusted_at__isnull=False).values_list('id', flat=True))
+
+
 def save_found(found: Sequence[Found], *, company_id: int, mentioned_on, project_id=None,
-               news_release_id=None, financing_id=None, source: str = 'release') -> Tuple[int, int]:
+               news_release_id=None, financing_id=None, source: str = 'release',
+               trusted_ids: Optional[set] = None) -> Tuple[int, int]:
     """(created, updated). A rejected mention is never revived; a pending one
-    takes a more confident reading's evidence."""
+    takes a more confident reading's evidence. A new mention of a trusted
+    firm at or above CONFIRM_THRESHOLD is saved confirmed (reviewed_by empty:
+    confirmed by the firm-level trust, not by a person)."""
+    from django.utils import timezone
     from .models.services import ServiceMention
 
+    trusted_ids = trusted_ids or set()
     created = updated = 0
     for f in found:
         key = {'provider_id': f.provider_id, 'role': f.role}
@@ -270,12 +281,12 @@ def save_found(found: Sequence[Found], *, company_id: int, mentioned_on, project
             key['financing_id'] = financing_id
         else:
             continue
-        row, made = ServiceMention.objects.get_or_create(
-            **key,
-            defaults={'company_id': company_id, 'project_id': project_id, 'source': source,
-                      'alias': f.alias[:200], 'evidence': f.evidence[:MAX_EVIDENCE],
-                      'mentioned_on': mentioned_on, 'confidence': f.confidence},
-        )
+        defaults = {'company_id': company_id, 'project_id': project_id, 'source': source,
+                    'alias': f.alias[:200], 'evidence': f.evidence[:MAX_EVIDENCE],
+                    'mentioned_on': mentioned_on, 'confidence': f.confidence}
+        if f.provider_id in trusted_ids and f.confidence >= ServiceMention.CONFIRM_THRESHOLD:
+            defaults.update(status='confirmed', reviewed_at=timezone.now())
+        row, made = ServiceMention.objects.get_or_create(**key, defaults=defaults)
         if made:
             created += 1
         elif row.status == 'pending' and f.confidence > row.confidence:
@@ -301,6 +312,7 @@ def extract(days: int = 365, company_id: Optional[int] = None, provider_ids=None
     from .trading_calendar import today_et
 
     patterns = load_patterns(provider_ids)
+    trusted = trusted_provider_ids()
     summary = {'releases': 0, 'financings': 0, 'found': 0, 'created': 0, 'updated': 0,
                'by_provider': {}, 'patterns': len(patterns)}
     if not patterns:
@@ -331,7 +343,8 @@ def extract(days: int = 365, company_id: Optional[int] = None, provider_ids=None
         tally(found)
         if apply:
             c, u = save_found(found, company_id=r.company_id, project_id=r.project_id,
-                              mentioned_on=r.release_date, news_release_id=r.id, source='release')
+                              mentioned_on=r.release_date, news_release_id=r.id, source='release',
+                              trusted_ids=trusted)
             summary['created'] += c
             summary['updated'] += u
 
@@ -347,7 +360,7 @@ def extract(days: int = 365, company_id: Optional[int] = None, provider_ids=None
             tally(found)
             if apply:
                 c, u = save_found(found, company_id=fin.company_id, mentioned_on=fin.announced_date,
-                                  financing_id=fin.id, source='financing')
+                                  financing_id=fin.id, source='financing', trusted_ids=trusted)
                 summary['created'] += c
                 summary['updated'] += u
     return summary

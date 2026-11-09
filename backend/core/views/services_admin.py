@@ -11,6 +11,9 @@ Superuser API for the service and dealer directory (Phase 1).
   GET  /api/admin/services/mentions/                  the review queue (?status, ?provider, ?max_confidence, ?offset)
   POST /api/admin/services/mentions/review/           {ids: [..], status: confirmed | rejected | pending}
   GET  /api/admin/services/categories/                the category tree
+  GET  /api/admin/services/review/                    the firm-level review: one card per firm
+  POST /api/admin/services/providers/<id>/trust/      {trusted: bool}: confirm its 0.8 mentions, now and later
+  POST /api/admin/services/providers/<id>/releases/   crawl its own news or blog posts (24 months)
 
 Nothing here is public: the directory pages come in Phase 2.
 """
@@ -37,7 +40,7 @@ MAX_URLS_PER_POST = 50
 EDITABLE_FIELDS = (
     'name', 'legal_name', 'website', 'logo_url', 'tagline', 'description', 'hq_city', 'hq_region',
     'hq_country', 'listed_ticker', 'listed_exchange', 'general_email', 'phone', 'linkedin_url',
-    'inquiry_email', 'registration_note', 'employee_band',
+    'inquiry_email', 'registration_note', 'employee_band', 'news_url',
 )
 BOOL_FIELDS = ('serves_worldwide', 'ciro_member', 'offers_retail_accounts', 'is_active')
 STATUS_VALUES = {k for k, _ in ServiceProvider.STATUS}
@@ -62,6 +65,7 @@ def _row(p) -> dict:
         'categories': [c.slug for c in p.categories.all()],
         'mentions_12m': getattr(p, 'mentions_12m', None), 'companies_12m': getattr(p, 'companies_12m', None),
         'pending': getattr(p, 'pending', None), 'alias_count': getattr(p, 'alias_count', None),
+        'mentions_trusted_at': p.mentions_trusted_at.isoformat() if p.mentions_trusted_at else None,
         'updated_at': p.updated_at.isoformat() if p.updated_at else None,
     }
 
@@ -87,6 +91,12 @@ def _detail(p) -> dict:
         'recent_mentions': [_mention(m) for m in p.mentions.select_related('provider', 'company', 'news_release')
                             .exclude(status='rejected').order_by('-mentioned_on')[:15]],
         'runs': [_run(r) for r in p.onboarding_runs.order_by('-created_at')[:5]],
+        'releases_checked_at': p.releases_checked_at.isoformat() if p.releases_checked_at else None,
+        'release_count': p.releases.count(),
+        'releases': [{'id': r.id, 'title': r.title, 'url': r.url,
+                      'date': r.release_date.isoformat() if r.release_date else None,
+                      'chars': len(r.full_text or ''), 'body_status': r.body_status}
+                     for r in p.releases.order_by('-release_date', '-id')[:10]],
     })
     return d
 
@@ -319,3 +329,91 @@ def admin_service_categories(request):
         {'slug': t.slug, 'name': t.name, 'kind': t.kind,
          'children': [{'slug': c.slug, 'name': c.name} for c in t.children.order_by('sort_order')]}
         for t in tops]})
+
+
+@api_view(['POST'])
+@permission_classes([IsSuperUser])
+def admin_service_provider_trust(request, provider_id):
+    """{trusted: true}: the admin has read a sample of the firm's matches.
+    Its pending mentions at or above the threshold are confirmed now, and
+    later extraction runs confirm its new ones (service_mentions.save_found).
+    {trusted: false} stops that; what is confirmed stays confirmed."""
+    p = ServiceProvider.objects.filter(pk=provider_id, is_deleted=False).first()
+    if p is None:
+        return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
+    confirmed = 0
+    with transaction.atomic():
+        if request.data.get('trusted', True) is not False:
+            p.mentions_trusted_at, p.mentions_trusted_by = timezone.now(), request.user
+            confirmed = p.mentions.filter(status='pending', confidence__gte=ServiceMention.CONFIRM_THRESHOLD).update(
+                status='confirmed', reviewed_by=request.user, reviewed_at=timezone.now())
+        else:
+            p.mentions_trusted_at, p.mentions_trusted_by = None, None
+        p.save(update_fields=['mentions_trusted_at', 'mentions_trusted_by', 'updated_at'])
+    return Response({'trusted': bool(p.mentions_trusted_at), 'confirmed': confirmed,
+                     'mentions_trusted_at': p.mentions_trusted_at.isoformat() if p.mentions_trusted_at else None})
+
+
+@api_view(['POST'])
+@permission_classes([IsSuperUser])
+def admin_service_provider_releases(request, provider_id):
+    from ..tasks_services import crawl_service_releases_task
+
+    p = ServiceProvider.objects.filter(pk=provider_id, is_deleted=False).first()
+    if p is None:
+        return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
+    if not p.website:
+        return Response({'error': 'The firm has no website'}, status=status.HTTP_400_BAD_REQUEST)
+    res = crawl_service_releases_task.apply_async(args=[p.id], kwargs={'months': 24}, queue='scrape')
+    return Response({'queued': res.id}, status=status.HTTP_202_ACCEPTED)
+
+
+REVIEW_SAMPLES = 5
+REVIEW_LOW_ROWS = 25
+
+
+@api_view(['GET'])
+@permission_classes([IsSuperUser])
+def admin_service_review(request):
+    """The firm-level review: one card per firm with something left to
+    decide. A firm needs a decision while it is untrusted and has pending
+    mentions at or above the threshold; its pending mentions below the
+    threshold are listed one by one, trusted or not."""
+    threshold = ServiceMention.CONFIRM_THRESHOLD
+    high = Q(mentions__status='pending', mentions__confidence__gte=threshold)
+    low = Q(mentions__status='pending', mentions__confidence__lt=threshold)
+    firms = (ServiceProvider.objects.filter(is_deleted=False)
+             .annotate(pending_high=Count('mentions', filter=high, distinct=True),
+                       pending_low=Count('mentions', filter=low, distinct=True),
+                       confirmed=Count('mentions', filter=Q(mentions__status='confirmed'), distinct=True),
+                       companies=Count('mentions__company', filter=~Q(mentions__status='rejected'), distinct=True))
+             .filter(Q(pending_high__gt=0, mentions_trusted_at__isnull=True) | Q(pending_low__gt=0))
+             .order_by('-pending_high', '-pending_low', 'name'))
+    role_labels = dict(ServiceMention.ROLES)
+    cards = []
+    for p in firms[:100]:
+        live = p.mentions.exclude(status='rejected')
+        roles = {r['role']: r['n'] for r in live.values('role').annotate(n=Count('id'))}
+        samples = (p.mentions.filter(status='pending', confidence__gte=threshold)
+                   .select_related('provider', 'company', 'news_release').order_by('?')[:REVIEW_SAMPLES])
+        lows = (p.mentions.filter(status='pending', confidence__lt=threshold)
+                .select_related('provider', 'company', 'news_release').order_by('-mentioned_on')[:REVIEW_LOW_ROWS])
+        cards.append({
+            'id': p.id, 'name': p.name, 'kind': p.kind, 'domain': p.domain,
+            'trusted': bool(p.mentions_trusted_at),
+            'pending_high': p.pending_high, 'pending_low': p.pending_low, 'confirmed': p.confirmed,
+            'companies': p.companies,
+            'roles': [{'role': k, 'label': role_labels.get(k, k), 'n': n}
+                      for k, n in sorted(roles.items(), key=lambda kv: -kv[1])],
+            'aliases': list(p.aliases.values_list('alias', flat=True)),
+            'samples': [_mention(m) for m in samples],
+            'low': [_mention(m) for m in lows],
+        })
+    trusted = ServiceProvider.objects.filter(is_deleted=False, mentions_trusted_at__isnull=False).count()
+    return Response({
+        'cards': cards,
+        'firms_to_decide': sum(1 for c in cards if not c['trusted'] and c['pending_high']),
+        'low_to_read': ServiceMention.objects.filter(status='pending', confidence__lt=threshold).count(),
+        'trusted_firms': trusted,
+        'threshold': threshold,
+    })

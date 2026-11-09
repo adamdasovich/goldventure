@@ -220,4 +220,6 @@ export const SOURCE_KIND_LABEL: Record<string, string> = {
   /* A page read off the web: a company's own site (company_web_read) or
      the allowlisted newswires, press and regulators (web_search/fetch). */
   web: "Web page",
+  /* A service company or dealer in the directory (services_tools.py). */
+  provider: "Service provider",
 };

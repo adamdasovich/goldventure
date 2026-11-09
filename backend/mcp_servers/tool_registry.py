@@ -30,6 +30,7 @@ class ToolCategory(Enum):
     GUIDES = "guides"
     PEOPLE = "people"
     SITE = "site"
+    SERVICES = "services"
 
 
 class DetailLevel(Enum):
@@ -472,6 +473,15 @@ class ToolRegistry:
             "Upcoming company events: platform webinars and the conferences, AGMs and roadshows companies list",
             ["event", "events", "webinar", "conference", "agm", "roadshow", "presentation", "upcoming", "live"])
 
+        # Service companies and dealers (mcp_servers/services_tools.py, 2026-11-09).
+        self._register_metadata("services_search", ToolCategory.SERVICES,
+            "Service companies and investment dealers: labs, drillers, geophysics, consultants, dealers",
+            ["lab", "assay lab", "driller", "drilling contractor", "geophysics", "consultant", "engineer",
+             "dealer", "broker", "underwriter", "agent", "service provider", "who drills", "which lab"])
+        self._register_metadata("services_provider", ToolCategory.SERVICES,
+            "One service company or dealer: profile, the juniors' releases naming it, its own posts",
+            ["firm", "service company", "lab", "dealer", "who uses", "clients", "posts", "blog", "news"])
+
         # Retired in favour of the consolidated tools: seven overlapping news
         # readers, six document readers, the company dump and the project
         # list that stood in for a screener, the investors table (one row),
@@ -546,6 +556,8 @@ class ToolRegistry:
             return cls.EXPLICIT_SERVERS[name]
         if name.startswith("industry_"):
             return "industry"
+        if name.startswith("services_"):
+            return "services"
         if name.startswith("insiders_"):
             return "insiders"
         if name.startswith("people_"):
@@ -705,6 +717,9 @@ class ToolRegistry:
             elif server_type == "site":
                 from mcp_servers.site_tools import SiteToolsServer
                 self._server_instances[cache_key] = SiteToolsServer(company_id, user)
+            elif server_type == "services":
+                from mcp_servers.services_tools import ServicesToolsServer
+                self._server_instances[cache_key] = ServicesToolsServer(company_id, user)
             elif server_type == "insights":
                 from mcp_servers.insights_tools import InsightsToolsServer
                 self._server_instances[cache_key] = InsightsToolsServer(company_id, user)

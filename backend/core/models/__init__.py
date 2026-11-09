@@ -104,6 +104,7 @@ from .services import (  # noqa: F401
     ServiceCertification,
     ServiceMention,
     ServiceOnboardingRun,
+    ServiceProviderRelease,
 )
 from .properties import (  # noqa: F401
     ProspectorProfile,

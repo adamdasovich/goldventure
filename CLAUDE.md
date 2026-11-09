@@ -522,6 +522,24 @@ superuser tools; nothing is public yet.
 - API `core/views/services_admin.py` under `/api/admin/services/`
   (superuser); page `/admin/service-providers` (onboard, firms and aliases,
   mention review), in the admin sidebar and the dashboard's Admin Actions.
+- Firm-level review (2026-11-09): the queue is one card per firm
+  (`admin/services/review/`) with five random 0.8 samples; "trust" sets
+  `mentions_trusted_at`, confirms the firm's pending 0.8 mentions and makes
+  every later extraction confirm its new ones (`save_found`). Below 0.8 is
+  still read sentence by sentence.
+- A firm's own posts: `ServiceProviderRelease` (not `NewsRelease`, which
+  needs an issuer), filled by `core/service_releases.py`: the site's RSS /
+  Atom feed first (firm blogs are HubSpot, WordPress, Squarespace, Wix; the
+  issuer crawler finds nothing on them), then the news page's links with
+  `/page/N`, then `crawl_news_releases` (browser) last; 24 months, own
+  domain only, SSRF-checked fetches. Queued on `scrape` by every onboarding
+  (step `releases`), weekly for the 40 least recently checked firms (Sunday
+  6:30 AM ET), and from the firm's admin card. `manage.py
+crawl_service_releases --provider ID [--news-url URL] [--apply]`.
+- Socrates: `services_search` and `services_provider`
+  (`mcp_servers/services_tools.py`, server `services`): published firms
+  only, the tier never read; mentions count when confirmed or at 0.8;
+  Evidence rows kind `provider` (the firm), `web` (its posts), `release`.
 - Tests: `core/tests_service_mentions.py` (no database).
 
 ---
@@ -731,7 +749,8 @@ in `claude_integration/client_optimized.py` streams it.
   `lib/analytics.ts`.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
   (no dependency; bold, lists, tables, links, glossary underlines).
-- **Tools (2026-10-14 consolidation):** 37 tools, all sent on every message.
+- **Tools (2026-10-14 consolidation):** 39 tools (with the two `services_`
+  tools of 2026-11-09), all sent on every message.
   `mcp_servers/socrates_tools.py` holds the seven that replaced 29 overlapping
   ones (`ToolRegistry.RETIRED_TOOLS`): `company_dossier` (one call per
   company), `screen_companies` (the screener), `news_search` (keyword via the
@@ -1052,6 +1071,7 @@ status, POST run); `manage.py backfill_company --company ID [--steps a,b]`.
 | `send_weekly_briefings_task` (watchlist briefing email) | Saturday 8:00 AM ET (`default` queue) |
 | `tasks_alerts.send_watchlist_alerts_task`               | 6:15 PM ET daily (`default` queue)    |
 | `tasks_services.extract_service_mentions_task`          | 2:50 AM ET daily (`default` queue)    |
+| `tasks_services.refresh_service_releases_task`          | Sunday 6:30 AM ET (`scrape` queue)    |
 
 ### Celery Workers — three queues, one worker each
 

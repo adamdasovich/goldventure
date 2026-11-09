@@ -205,9 +205,10 @@ class RegistryTests(_Base):
                      "documents_search", "documents_list", "industry_news", "people_search_person"):
             self.assertTrue(reg.is_chat_tool(name), name)
             self.assertEqual(ToolRegistry.server_for(name), "people" if name.startswith("people") else "socrates")
-        # 37 since 2026-11-07 (33 before): properties_search, reports_weekly,
-        # events_upcoming and company_web_read (site_tools.py).
-        self.assertLessEqual(len(reg.get_chat_tools()), 37)
+        # 39 since 2026-11-09: services_search and services_provider
+        # (services_tools.py). 37 from 2026-11-07 (33 before): properties_search,
+        # reports_weekly, events_upcoming and company_web_read (site_tools.py).
+        self.assertLessEqual(len(reg.get_chat_tools()), 39)
 
     def test_retired_tool_is_refused_by_the_client(self):
         from claude_integration.client_optimized import OptimizedClaudeClient

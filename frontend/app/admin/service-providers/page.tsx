@@ -13,6 +13,7 @@ import {
   type ServiceCategoryNode,
   type ServiceMentionRow,
   type ServiceProviderDetail,
+  type ReviewQueue,
   type ServiceProviderRow,
 } from "@/lib/services";
 
@@ -117,6 +118,9 @@ export default function ServiceProvidersAdminPage() {
   const [mentionProvider, setMentionProvider] = useState<number | null>(null);
   const [offset, setOffset] = useState(0);
   const [ticked, setTicked] = useState<Set<number>>(new Set());
+  // "firms": one card per firm (the default); "list": one sentence at a time.
+  const [mentionMode, setMentionMode] = useState<"firms" | "list">("firms");
+  const [queue, setQueue] = useState<ReviewQueue | null>(null);
 
   const loadRuns = useCallback(
     () =>
@@ -157,6 +161,15 @@ export default function ServiceProvidersAdminPage() {
     [mentionStatus, mentionProvider, offset],
   );
 
+  const loadQueue = useCallback(
+    () =>
+      servicesAdminAPI
+        .reviewQueue()
+        .then((r) => setQueue(r))
+        .catch((e) => setError(errorText(e))),
+    [],
+  );
+
   const openFirm = useCallback(
     (id: number) =>
       servicesAdminAPI
@@ -184,8 +197,10 @@ export default function ServiceProvidersAdminPage() {
   }, [accessToken, tab, loadFirms]);
 
   useEffect(() => {
-    if (accessToken && tab === "mentions") loadMentions();
-  }, [accessToken, tab, loadMentions]);
+    if (!accessToken || tab !== "mentions") return;
+    if (mentionMode === "list") loadMentions();
+    else loadQueue();
+  }, [accessToken, tab, mentionMode, loadMentions, loadQueue]);
 
   // Poll while a run is still working.
   const active = runs.some(
@@ -255,6 +270,7 @@ export default function ServiceProvidersAdminPage() {
         tagline: draft.tagline,
         description: draft.description,
         general_email: draft.general_email,
+        news_url: draft.news_url,
         phone: draft.phone,
         hq_city: draft.hq_city,
         hq_region: draft.hq_region,
@@ -332,7 +348,46 @@ export default function ServiceProvidersAdminPage() {
     if (!ids.length) return;
     try {
       await servicesAdminAPI.review(ids, status);
-      await loadMentions();
+      if (mentionMode === "list") await loadMentions();
+      else await loadQueue();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const trustFirm = async (id: number, name: string, trusted: boolean) => {
+    setError(null);
+    setNotice(null);
+    try {
+      const r = await servicesAdminAPI.trust(id, trusted);
+      setNotice(
+        trusted
+          ? `${name}: trusted. ${r.confirmed.toLocaleString()} mentions confirmed; new ones will be confirmed as they are found.`
+          : `${name}: no longer trusted. New mentions will wait for review.`,
+      );
+      if (tab === "mentions") await loadQueue();
+      if (selected?.id === id) {
+        const d = await servicesAdminAPI.provider(id);
+        setSelected(d);
+        setDraft(d);
+      }
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const fetchPosts = async () => {
+    if (!selected) return;
+    try {
+      if (draft && draft.news_url !== selected.news_url) {
+        await servicesAdminAPI.updateProvider(selected.id, {
+          news_url: draft.news_url,
+        });
+      }
+      await servicesAdminAPI.crawlReleases(selected.id);
+      setNotice(
+        `Fetching ${selected.name}'s posts (24 months) on the scrape worker. Reload the firm in a minute or two.`,
+      );
     } catch (e) {
       setError(errorText(e));
     }
@@ -391,7 +446,9 @@ export default function ServiceProvidersAdminPage() {
             }`}
           >
             {text}
-            {key === "mentions" && totals ? ` (${totals.pending})` : ""}
+            {key === "mentions" && queue
+              ? ` (${queue.firms_to_decide} firms)`
+              : ""}
           </button>
         ))}
       </div>
@@ -776,6 +833,18 @@ export default function ServiceProvidersAdminPage() {
                       }
                     />
                   </div>
+                  <div className="sm:col-span-2">
+                    <label className={label}>
+                      News or blog page (empty = found by the crawl)
+                    </label>
+                    <input
+                      className={field}
+                      value={draft.news_url}
+                      onChange={(e) =>
+                        setDraft({ ...draft, news_url: e.target.value })
+                      }
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -928,6 +997,7 @@ export default function ServiceProvidersAdminPage() {
                     variant="secondary"
                     onClick={() => {
                       setMentionProvider(selected.id);
+                      setMentionMode("list");
                       setMentionStatus("pending");
                       setOffset(0);
                       setTab("mentions");
@@ -984,6 +1054,67 @@ export default function ServiceProvidersAdminPage() {
                   </div>
                 )}
 
+                <div className="rounded-lg border border-slate-700 p-3 text-xs text-slate-400">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span>
+                      {selected.mentions_trusted_at
+                        ? `Matches trusted ${selected.mentions_trusted_at.slice(0, 10)}: new 0.8 mentions are confirmed as they are found.`
+                        : "Matches not trusted yet: its mentions wait for review."}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        trustFirm(
+                          selected.id,
+                          selected.name,
+                          !selected.mentions_trusted_at,
+                        )
+                      }
+                    >
+                      {selected.mentions_trusted_at
+                        ? "Stop trusting"
+                        : "Trust its matches"}
+                    </Button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <p className={label}>
+                      Its own posts ({selected.release_count})
+                    </p>
+                    <Button size="sm" variant="secondary" onClick={fetchPosts}>
+                      Fetch its posts (24 months)
+                    </Button>
+                    <span className="text-xs text-slate-500">
+                      {selected.releases_checked_at
+                        ? `Checked ${selected.releases_checked_at.slice(0, 10)}`
+                        : "Not checked yet"}
+                    </span>
+                  </div>
+                  {selected.releases.length > 0 && (
+                    <ul className="mt-2 space-y-1 text-xs">
+                      {selected.releases.map((r) => (
+                        <li key={r.id} className="text-slate-400">
+                          <span className="text-slate-500">
+                            {r.date ?? "undated"}
+                          </span>{" "}
+                          <a
+                            href={r.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-200 hover:underline"
+                          >
+                            {r.title}
+                          </a>{" "}
+                          · {r.chars.toLocaleString()} chars
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
                 {selected.recent_mentions.length > 0 && (
                   <div>
                     <p className={label}>Recent mentions</p>
@@ -1008,9 +1139,160 @@ export default function ServiceProvidersAdminPage() {
         </section>
       )}
 
-      {tab === "mentions" && (
+      {tab === "mentions" && mentionMode === "firms" && (
+        <section className="mt-6 space-y-4">
+          {queue && (
+            <p className="text-sm text-slate-400">
+              {queue.firms_to_decide} firms to decide · {queue.low_to_read}{" "}
+              low-confidence sentences to read · {queue.trusted_firms} firms
+              trusted. Read a firm&apos;s samples; if they are right, trust it
+              and its {queue.threshold.toFixed(1)} matches are confirmed in one
+              go.
+            </p>
+          )}
+          {queue && queue.cards.length === 0 && (
+            <p className="text-sm text-slate-500">Nothing left to decide.</p>
+          )}
+          {queue?.cards.map((c) => (
+            <div
+              key={c.id}
+              className="rounded-2xl border border-slate-700/60 bg-slate-900/50 p-4"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="font-display text-base font-semibold text-slate-100 hover:underline"
+                  onClick={() => openFirm(c.id)}
+                >
+                  {c.name}
+                </button>
+                {c.trusted && <Badge variant="success">trusted</Badge>}
+                <span className="text-xs text-slate-500">
+                  {c.kind === "dealer" ? "Dealer" : "Service"} · {c.companies}{" "}
+                  companies ·{" "}
+                  {c.roles.map((r) => `${r.label} ${r.n}`).join(", ")} ·
+                  aliases: {c.aliases.join(", ")}
+                </span>
+              </div>
+
+              {!c.trusted && c.pending_high > 0 && (
+                <>
+                  <p className="mt-3 text-xs uppercase tracking-wide text-slate-500">
+                    {Math.min(c.samples.length, c.pending_high)} of{" "}
+                    {c.pending_high.toLocaleString()} matches, picked at random
+                  </p>
+                  <ul className="mt-1 space-y-2 text-sm">
+                    {c.samples.map((m) => (
+                      <li key={m.id} className="text-slate-300">
+                        <span className="text-xs text-slate-500">
+                          {m.company.name} · {m.role_label} · {m.mentioned_on}
+                          {m.release?.url && (
+                            <>
+                              {" · "}
+                              <a
+                                href={m.release.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="underline decoration-slate-600"
+                              >
+                                release
+                              </a>
+                            </>
+                          )}
+                        </span>
+                        <div>
+                          <Highlighted text={m.evidence} alias={m.alias} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => trustFirm(c.id, c.name, true)}
+                    >
+                      These are right: confirm all{" "}
+                      {c.pending_high.toLocaleString()}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setMentionProvider(c.id);
+                        setMentionStatus("pending");
+                        setOffset(0);
+                        setMentionMode("list");
+                      }}
+                    >
+                      Review one by one
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => openFirm(c.id)}
+                    >
+                      Fix its aliases
+                    </Button>
+                  </div>
+                </>
+              )}
+
+              {c.low.length > 0 && (
+                <div className="mt-4">
+                  <p className="text-xs uppercase tracking-wide text-slate-500">
+                    {c.pending_low} low-confidence (the role is in a
+                    neighbouring sentence): read each
+                  </p>
+                  <ul className="mt-1 space-y-2 text-sm">
+                    {c.low.map((m) => (
+                      <li key={m.id} className="flex gap-3 text-slate-300">
+                        <div className="min-w-0 flex-1">
+                          <span className="text-xs text-slate-500">
+                            {m.company.name} · {m.role_label} · {m.mentioned_on}
+                          </span>
+                          <div>
+                            <Highlighted text={m.evidence} alias={m.alias} />
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 gap-1">
+                          <Button
+                            size="sm"
+                            onClick={() => review([m.id], "confirmed")}
+                          >
+                            Confirm
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => review([m.id], "rejected")}
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {tab === "mentions" && mentionMode === "list" && (
         <section className="mt-6 space-y-4">
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="text-xs text-gold-400 hover:underline"
+              onClick={() => {
+                setMentionProvider(null);
+                setOffset(0);
+                setMentionMode("firms");
+              }}
+            >
+              ← Back to firms
+            </button>
             <select
               className={`${field} max-w-[10rem]`}
               value={mentionStatus}

@@ -40,6 +40,9 @@ from .services_admin import (  # noqa: F401
     admin_service_mentions,
     admin_service_mention_review,
     admin_service_categories,
+    admin_service_review,
+    admin_service_provider_trust,
+    admin_service_provider_releases,
 )
 from .socrates import (  # noqa: F401
     socrates_dialogues,

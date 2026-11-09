@@ -211,6 +211,11 @@ urlpatterns = [
     path('admin/services/mentions/review/', views.admin_service_mention_review,
          name='admin_service_mention_review'),
     path('admin/services/categories/', views.admin_service_categories, name='admin_service_categories'),
+    path('admin/services/review/', views.admin_service_review, name='admin_service_review'),
+    path('admin/services/providers/<int:provider_id>/trust/', views.admin_service_provider_trust,
+         name='admin_service_provider_trust'),
+    path('admin/services/providers/<int:provider_id>/releases/', views.admin_service_provider_releases,
+         name='admin_service_provider_releases'),
 
     # JMI market indexes (core/views/indexes.py)
     path('indexes/', views.indexes_list, name='indexes_list'),

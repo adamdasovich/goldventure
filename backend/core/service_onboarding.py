@@ -16,6 +16,8 @@ One run = one ServiceOnboardingRun, a checklist of steps:
                  held as a draft
   aliases        the names the mention extractor will look for
   mentions       12 months of stored releases and financings, for this firm
+  releases       the firm's own news or blog posts, 24 months
+                 (core/service_releases.py), queued on `scrape`
   dealer_checks  dealers only: the CIRO membership is left for an admin
 
 An IR or stock-promotion firm is stopped at `save`: a paid listing for a
@@ -57,7 +59,7 @@ MAX_PAGE_CHARS = 15_000
 MAX_TOTAL_CHARS = 60_000
 MIN_HOMEPAGE_CHARS = 500  # less than this from plain HTTP = a script-built site
 
-STEPS = ['check_url', 'read_site', 'extract', 'save', 'aliases', 'mentions', 'dealer_checks']
+STEPS = ['check_url', 'read_site', 'extract', 'save', 'aliases', 'mentions', 'releases', 'dealer_checks']
 
 # Link text or path words that point at the pages worth reading, with a
 # weight; the highest-scoring six are read.
@@ -685,6 +687,13 @@ def run_onboarding(run, browser: bool = False) -> str:
             s = service_mentions.extract(days=365, provider_ids=[provider.id], apply=True)
             run.mark('mentions', 'done', f"{s['found']} mentions in {s['releases']:,} releases "
                                          f"and {s['financings']} financings ({s['created']} new)")
+
+        if not run.step_done('releases'):
+            # The firm's own posts: queued, not read here, so the interactive
+            # worker never starts the crawler's browser.
+            from .tasks_services import crawl_service_releases_task
+            crawl_service_releases_task.apply_async(args=[provider.id], kwargs={'months': 24}, queue='scrape')
+            run.mark('releases', 'done', 'its own posts, 24 months: queued on the scrape worker')
 
         if not run.step_done('dealer_checks'):
             if provider.kind == 'dealer':

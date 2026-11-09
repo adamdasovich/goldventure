@@ -137,6 +137,71 @@ class CatalogTests(SimpleTestCase):
             self.assertTrue(aliases, name)
 
 
+class ReleaseParsingTests(SimpleTestCase):
+    """core/service_releases.py: feeds, listing pages, post dates."""
+
+    RSS = b'''<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+<item><title>Bell Geospace joins Critical Mineral Association</title>
+<link>https://www.bellgeo.com/bgblog/bell-geospace-joins-critical-mineral-association</link>
+<pubDate>Sat, 04 Jan 2025 10:00:00 GMT</pubDate><description>Short.</description>
+<content:encoded><![CDATA[<p>Full body of the post.</p>]]></content:encoded></item>
+<item><title>No link</title></item>
+</channel></rss>'''
+
+    ATOM = b'''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Survey season</title>
+<link rel="alternate" href="https://lab.example.com/news/survey-season"/>
+<published>2026-03-02T09:00:00Z</published><summary>Summary</summary></entry></feed>'''
+
+    def test_rss(self):
+        from datetime import date
+        from core.service_releases import parse_feed
+        items = parse_feed(self.RSS)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['date'], date(2025, 1, 4))
+        self.assertIn('Full body', items[0]['content_html'])
+
+    def test_atom(self):
+        from datetime import date
+        from core.service_releases import parse_feed
+        items = parse_feed(self.ATOM)
+        self.assertEqual([(i['url'], i['date']) for i in items],
+                         [('https://lab.example.com/news/survey-season', date(2026, 3, 2))])
+
+    def test_not_a_feed(self):
+        from core.service_releases import parse_feed
+        self.assertEqual(parse_feed(b'<html><body>hi</body></html>'), [])
+        self.assertEqual(parse_feed(b'not xml at all'), [])
+
+    def test_listing_links_and_paging(self):
+        from core.service_releases import listing_links
+        html = ('<a href="/bgblog/cornishlithium">Cornish Lithium survey</a>'
+                '<a href="/bgblog/page/2">Next</a><a href="/bgblog/tag/gravity">gravity</a>'
+                '<a href="/bgblog/rss.xml">RSS</a><a href="https://notbellgeo.com/bgblog/x">Elsewhere</a>'
+                '<a href="/solutions">Solutions</a>')
+        posts, pages = listing_links(html, 'https://www.bellgeo.com/bgblog', 'https://www.bellgeo.com/bgblog',
+                                     'bellgeo.com')
+        self.assertEqual(posts, [('https://www.bellgeo.com/bgblog/cornishlithium', 'Cornish Lithium survey')])
+        self.assertEqual(pages, ['https://www.bellgeo.com/bgblog/page/2'])
+
+    def test_page_meta_and_feed_links(self):
+        from datetime import date
+        from core.service_releases import feed_links, page_meta
+        html = ('<html><head><meta property="og:title" content="Drill season update">'
+                '<meta property="article:published_time" content="2025-06-30T12:00:00Z">'
+                '<link rel="alternate" type="application/rss+xml" href="/news/feed/"></head><body></body></html>')
+        self.assertEqual(page_meta(html), {'title': 'Drill season update', 'date': date(2025, 6, 30)})
+        self.assertEqual(feed_links(html, 'https://lab.example.com/news'), ['https://lab.example.com/news/feed/'])
+
+    def test_on_site(self):
+        from core.service_releases import on_site
+        self.assertTrue(on_site('https://www.bellgeo.com/x', 'bellgeo.com'))
+        self.assertTrue(on_site('https://blog.bellgeo.com/x', 'bellgeo.com'))
+        self.assertFalse(on_site('https://notbellgeo.com/x', 'bellgeo.com'))
+        self.assertFalse(on_site('https://bellgeo.com.evil.net/x', 'bellgeo.com'))
+
+
 class OnboardingPureTests(SimpleTestCase):
     PAGES = [SitePage('https://lab.example.com/', 'Acme Labs Inc. Acme Labs is an ISO/IEC 17025 accredited '
                       'laboratory in Timmins, Ontario. Contact info@lab.example.com or 705-555-0100. '

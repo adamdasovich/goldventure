@@ -21,6 +21,7 @@ export interface ServiceProviderRow {
   companies_12m: number | null;
   pending: number | null;
   alias_count: number | null;
+  mentions_trusted_at: string | null;
   updated_at: string | null;
 }
 
@@ -115,6 +116,42 @@ export interface ServiceProviderDetail extends ServiceProviderRow {
   }[];
   recent_mentions: ServiceMentionRow[];
   runs: OnboardingRun[];
+  news_url: string;
+  releases_checked_at: string | null;
+  release_count: number;
+  releases: {
+    id: number;
+    title: string;
+    url: string;
+    date: string | null;
+    chars: number;
+    body_status: string;
+  }[];
+}
+
+/** One firm in the firm-level review (GET /admin/services/review/). */
+export interface ReviewCard {
+  id: number;
+  name: string;
+  kind: ProviderKind;
+  domain: string;
+  trusted: boolean;
+  pending_high: number;
+  pending_low: number;
+  confirmed: number;
+  companies: number;
+  roles: { role: string; label: string; n: number }[];
+  aliases: string[];
+  samples: ServiceMentionRow[];
+  low: ServiceMentionRow[];
+}
+
+export interface ReviewQueue {
+  cards: ReviewCard[];
+  firms_to_decide: number;
+  low_to_read: number;
+  trusted_firms: number;
+  threshold: number;
 }
 
 export interface ServiceCategoryNode {
@@ -131,6 +168,7 @@ export const ONBOARDING_STEPS: { key: string; label: string }[] = [
   { key: "save", label: "Save" },
   { key: "aliases", label: "Aliases" },
   { key: "mentions", label: "Back-fill mentions" },
+  { key: "releases", label: "Its own posts" },
   { key: "dealer_checks", label: "Dealer checks" },
 ];
 
@@ -196,4 +234,14 @@ export const servicesAdminAPI = {
     }),
   categories: () =>
     apiFetch<{ results: ServiceCategoryNode[] }>("/admin/services/categories/"),
+  reviewQueue: () => apiFetch<ReviewQueue>("/admin/services/review/"),
+  trust: (id: number, trusted: boolean) =>
+    apiFetch<{ trusted: boolean; confirmed: number }>(
+      `/admin/services/providers/${id}/trust/`,
+      { method: "POST", body: JSON.stringify({ trusted }) },
+    ),
+  crawlReleases: (id: number) =>
+    apiFetch<{ queued: string }>(`/admin/services/providers/${id}/releases/`, {
+      method: "POST",
+    }),
 };

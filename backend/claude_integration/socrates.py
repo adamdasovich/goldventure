@@ -53,6 +53,7 @@ _TOOLS_BLOCK = """Your tools, and the order to reach for them:
 - glossary_search, guides_search, guides_get_section: definitions (with the term's longer explanation where the site has one) and the platform's own pages: the guides, the JMI index methodology, what each investor tool does, pricing and plans, the platform tour, how to read the boards, the privacy policy. Link the page URL for how-to, "which tool" and product questions. When the reader asks how to find, screen, compare or track something, name the investor tool that does it (guides_search with kind 'tool' has each tool's help) and link its page.
 - properties_search (properties listed for sale, option or JV on the Prospectors EX exchange), reports_weekly (the Friday Weekly Snapshot: the sector's week, or one section), events_upcoming (company webinars, conferences, AGMs): link each row's page.
 - company_web_read: one page of a company's own website, for what the platform has not stored (a project page, a presentation, the team page). Platform data first; what the site says is the company's claim, so say so.
+- services_search / services_provider: service companies and investment dealers (assay labs, drillers, geophysical contractors, consultants, engineers, dealers): who does what and where, which juniors' releases name each firm and in what role, and a firm's own news or blog posts. A firm's profile and posts are its own words; the release mentions are the platform's evidence. Never rank or recommend a firm.
 
 Prices, caps and volumes are the stored daily figures (no live quotes). SEDI is the Canadian insider-reporting system for TSX, TSX-V and CSE issuers. When a question names a company or person, the user turn may open with a resolved block of verified data for it: use that directly and call tools only for what it lacks. Check the relevant tool before saying the platform has no data; when a person or company is not found, say that and stop, and do not fill the gap from general knowledge about who they are or where they work.
 
@@ -624,6 +625,8 @@ _TOOL_RESULT_LABELS = {
     "reports_weekly": "weekly report",
     "events_upcoming": "upcoming events",
     "company_web_read": "the company's website",
+    "services_search": "service providers",
+    "services_provider": "a service provider's file",
     "web_search": "the web",
     "web_fetch": "a web page",
 }
@@ -839,6 +842,30 @@ def _extract(tool_name: str, parameters: Dict, result: Any) -> List[Dict]:
     if tool_name == "events_upcoming":
         for r in _rows(result, "events")[:8]:
             row = _source("event", r.get("title"), r.get("url"), r.get("start"), r.get("company") or "")
+            if row:
+                out.append(row)
+        return out
+
+    # Service companies and dealers (services_tools.py).
+    if tool_name == "services_search":
+        for r in _rows(result, "firms")[:8]:
+            row = _source("provider", r.get("name"), r.get("website"), None,
+                          ", ".join((r.get("categories") or [])[:2]) or r.get("kind") or "")
+            if row:
+                out.append(row)
+        return out
+    if tool_name == "services_provider" and isinstance(result, dict) and result.get("found"):
+        prof = result.get("profile") or {}
+        row = _source("provider", prof.get("name"), prof.get("website"), None, prof.get("kind") or "")
+        if row:
+            out.append(row)
+        for r in ((result.get("own_posts") or {}).get("posts") or [])[:5]:
+            row = _source("web", r.get("title"), r.get("url"), r.get("date"), f"{prof.get('name')}'s news")
+            if row:
+                out.append(row)
+        for r in ((result.get("mentions") or {}).get("recent") or [])[:4]:
+            row = _source("release", r.get("release") or r.get("company"), r.get("url"), r.get("date"),
+                          r.get("company") or "")
             if row:
                 out.append(row)
         return out

@@ -111,6 +111,17 @@ class ServiceProvider(models.Model):
     linkedin_url = models.URLField(blank=True, default='')
     inquiry_email = models.EmailField(blank=True, default='', help_text="Where leads go (Premium, later)")
 
+    # The firm's own news or blog page (core/service_releases.py); found by
+    # the crawl when empty, editable on the admin page.
+    news_url = models.URLField(max_length=500, blank=True, default='')
+    releases_checked_at = models.DateTimeField(null=True, blank=True)
+    # Firm-level review (2026-11-09): once an admin has read a sample of the
+    # firm's matches and trusts them, its 0.8 mentions are confirmed, now and
+    # by every later extraction run. Below 0.8 is still read one by one.
+    mentions_trusted_at = models.DateTimeField(null=True, blank=True)
+    mentions_trusted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                            on_delete=models.SET_NULL, related_name='+')
+
     tier = models.CharField(max_length=10, choices=TIERS, default='free')
     status = models.CharField(max_length=20, choices=STATUS, default='unclaimed')
     source = models.CharField(max_length=20, choices=SOURCES, default='admin')
@@ -280,6 +291,41 @@ class ServiceMention(models.Model):
 
     def __str__(self):
         return f"{self.provider_id} {self.role} @ company {self.company_id}"
+
+
+class ServiceProviderRelease(models.Model):
+    """A post on the firm's own news page or blog. Not a NewsRelease: that
+    table needs an issuer and feeds financing flags, Jev typing, summaries,
+    embeddings and the weekly report, none of which a lab's blog belongs in.
+    Read by Socrates (mcp_servers/services_tools.py)."""
+    BODY_STATUS = [
+        ('feed', 'Text from the feed'),
+        ('fetched', 'Fetched from the page'),
+        ('failed', 'Page did not load'),
+        ('empty', 'No text on the page'),
+        ('binary', 'Not text'),
+    ]
+    SOURCES = [('feed', 'RSS or Atom feed'), ('listing', 'News page links'), ('crawler', 'News crawler')]
+
+    provider = models.ForeignKey(ServiceProvider, on_delete=models.CASCADE, related_name='releases')
+    title = models.CharField(max_length=500)
+    url = models.URLField(max_length=500)
+    release_date = models.DateField(null=True, blank=True)
+    summary = models.TextField(blank=True, default='', help_text="The feed's own excerpt, when it has one")
+    full_text = models.TextField(blank=True, default='')
+    body_status = models.CharField(max_length=10, choices=BODY_STATUS, blank=True, default='')
+    source = models.CharField(max_length=10, choices=SOURCES, default='feed')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'service_provider_releases'
+        ordering = ['-release_date', '-id']
+        constraints = [models.UniqueConstraint(fields=['provider', 'url'], name='uniq_svc_release_url')]
+        indexes = [models.Index(fields=['provider', '-release_date'], name='idx_svc_release_provider')]
+
+    def __str__(self):
+        return f"{self.provider_id}: {self.title[:60]}"
 
 
 class ServiceOnboardingRun(models.Model):
