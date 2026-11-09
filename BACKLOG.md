@@ -11,6 +11,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## In progress
 
+- [>] billing -- advertising programme, Phase 1 of 4 (plan: claude.ai/artifact/Pk8fJXpMjVgzgJZMBehNYT): service and dealer directory models, release-mention extraction, superuser onboarding from a website URL, /admin/service-providers; written 2026-11-09. Next gate: 50 firms with five or more verified mentions <!-- 2026-11-09 -->
+
 ## Waiting on someone else
 
 - [?] assistant -- /ask-socrates scroll behaviour after the 2026-11-02 rework (question pinned to the top until the answer below it is tall enough, the stream followed only from the end, a reader's wheel/touch recognised against the browser's own scroll events, the pin dropped when the stream ends) is checked only by reasoning and the signed-out DOM; owner runs a two-question dialogue, scrolls up mid-stream, presses ↑ then Tab in the empty box, opens another dialogue from the rail (should open at its end) <!-- 2026-11-02 -->

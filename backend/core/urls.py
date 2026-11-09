@@ -198,6 +198,19 @@ urlpatterns = [
     path('admin/core-shack/<int:feature_id>/preview/', views.admin_core_shack_preview, name='admin_core_shack_preview'),
     path('admin/core-shack/<int:feature_id>/image/', views.admin_core_shack_image, name='admin_core_shack_image'),
     path('admin/core-shack/projects/<int:company_id>/', views.admin_core_shack_projects, name='admin_core_shack_projects'),
+    # Service and dealer directory, superuser side (core/views/services_admin.py)
+    path('admin/services/providers/', views.admin_service_providers, name='admin_service_providers'),
+    path('admin/services/providers/<int:provider_id>/', views.admin_service_provider_detail,
+         name='admin_service_provider_detail'),
+    path('admin/services/providers/<int:provider_id>/extract/', views.admin_service_provider_extract,
+         name='admin_service_provider_extract'),
+    path('admin/services/onboard/', views.admin_service_onboard, name='admin_service_onboard'),
+    path('admin/services/onboard/<int:run_id>/', views.admin_service_onboard_detail,
+         name='admin_service_onboard_detail'),
+    path('admin/services/mentions/', views.admin_service_mentions, name='admin_service_mentions'),
+    path('admin/services/mentions/review/', views.admin_service_mention_review,
+         name='admin_service_mention_review'),
+    path('admin/services/categories/', views.admin_service_categories, name='admin_service_categories'),
 
     # JMI market indexes (core/views/indexes.py)
     path('indexes/', views.indexes_list, name='indexes_list'),

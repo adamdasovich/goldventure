@@ -487,6 +487,45 @@ the platform's rows and the buyer cannot remove them. Promotional language
 
 ---
 
+## Service and dealer directory (advertising programme, Phase 1)
+
+The plan is the "JMI Advertising Revenue Plan" doc
+(claude.ai/artifact/Pk8fJXpMjVgzgJZMBehNYT): flat-fee placements sold to
+issuers, service companies and dealers, and a directory built from the firms
+the releases already name. Phase 1 (2026-11-09) is the data and the
+superuser tools; nothing is public yet.
+
+- Models `core/models/services.py` (migration 0135): `ServiceCategory`
+  (two-level tree), `ServiceProvider` (kind `service` / `dealer`; `domain`
+  is the duplicate check and, later, the claim check), `ServiceProviderAlias`,
+  `ServiceOffering`, `ServiceOffice`, `ServiceCertification`,
+  `ServiceMention`, `ServiceOnboardingRun`. Deliberately not `Company` rows:
+  nothing in the issuer pipelines has to learn to skip a lab or a dealer.
+- `core/service_catalog.py`: category tree, the roles each top-level
+  category can hold (a lab is only ever `assay_lab`, a dealer `lead_agent` /
+  `finder`), and the seed firms (names and aliases, never a guessed
+  website). `manage.py seed_service_directory [--apply]`.
+- `core/service_mentions.py`: regex extraction, no model calls. A name
+  counts only with a role cue in its sentence (0.8) or a neighbour (0.6, the
+  review queue); `Financing.lead_agent` gives 0.9. Binary bodies (raw PDF
+  bytes, 214 releases on 2026-11-09) are skipped. Dry run on prod
+  2026-11-09: 2,992 mentions in 6,858 releases, 60 s.
+  `manage.py extract_service_mentions [--provider ID] [--apply]`; nightly
+  2:50 AM ET (`tasks_services.extract_service_mentions_task`, `default`).
+- `core/service_onboarding.py`: superuser onboarding from a website URL
+  (check, read up to 7 pages plain HTTP, one Claude call with structured
+  output, keep only what the pages support, save or fill the seeded row,
+  aliases, back-fill mentions, dealer checks). One URL on `interactive`, a
+  list on `scrape`; a site needing Chromium re-queues on `scrape`. IR and
+  promotion firms are stopped (51-356). `manage.py onboard_service_provider
+--url URL [--preview | --apply]`.
+- API `core/views/services_admin.py` under `/api/admin/services/`
+  (superuser); page `/admin/service-providers` (onboard, firms and aliases,
+  mention review), in the admin sidebar and the dashboard's Admin Actions.
+- Tests: `core/tests_service_mentions.py` (no database).
+
+---
+
 ## JMI Market Indexes (the Junior Mining Index and four sub-indexes)
 
 Five divisor-based, capped market-cap price indexes in CAD, built 2026-10-12
@@ -1012,6 +1051,7 @@ status, POST run); `manage.py backfill_company --company ID [--steps a,b]`.
 | `tasks_socrates.run_recurring_socrates_questions_task`  | Saturday 6:00 AM ET (`scrape` queue)  |
 | `send_weekly_briefings_task` (watchlist briefing email) | Saturday 8:00 AM ET (`default` queue) |
 | `tasks_alerts.send_watchlist_alerts_task`               | 6:15 PM ET daily (`default` queue)    |
+| `tasks_services.extract_service_mentions_task`          | 2:50 AM ET daily (`default` queue)    |
 
 ### Celery Workers — three queues, one worker each
 

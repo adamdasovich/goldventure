@@ -1,0 +1,353 @@
+"""
+Find service companies and dealers named in the issuer data.
+
+A firm counts as mentioned only when a sentence names it AND says what it
+did: samples shipped to a lab, a survey flown by a contractor, a report
+prepared by a consultant, a placement led by a dealer. A bare name (a dealer
+in an analyst-coverage line, a lab in a list of peers) is not a mention.
+The role a firm can hold comes from its categories
+(service_catalog.ROLES_BY_TOP_CATEGORY): a lab is never a lead agent.
+
+Two confidences:
+  0.8  the role cue sits in the same sentence as the name;
+  0.6  only in the sentence before or after (the admin's review queue,
+       ServiceMention.CONFIRM_THRESHOLD).
+A financing record's lead_agent field gives 0.9: it is a structured field
+that already says "agent".
+
+Regex only, no model: 6,842 releases a year run in well under a minute, and
+the admin's review is the check. The pure part (split_sentences,
+find_mentions, roles) takes plain arguments so core/tests_service_mentions
+needs no database.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+logger = logging.getLogger(__name__)
+
+MAX_EVIDENCE = 500
+RELEASE_CONFIDENCE = 0.8
+NEIGHBOUR_CONFIDENCE = 0.6
+FINANCING_CONFIDENCE = 0.9
+
+# (role, cue). Tried in order; a role may appear twice (a strong cue first,
+# a weak one later). Cues are searched with the matched name blanked out,
+# so "Major Drilling" or "SLR Consulting" never supplies its own cue.
+_I = re.IGNORECASE
+ROLE_CUES: List[Tuple[str, re.Pattern]] = [
+    # A lab can hold no other role, so any sampling or analytical wording
+    # beside its name is the lab at work ("Analytical work was completed by
+    # ALS Canada Ltd.", "transportation to the Elko MSALABS facility").
+    ('assay_lab', re.compile(
+        r'\b(samples?|sampling|assay\w*|analy\w*|laborator\w*|QA\s*/\s*QC|pulps?|preparation|'
+        r'geochemi\w*|metallurg\w*|ISO\s*/?\s*IEC\s*17025)\b|\bfire[- ]assay', _I)),
+    ('driller', re.compile(r'\b(drill(ing|ed|s)?|rigs?|drillholes?|boreholes?)\b', _I)),
+    ('geophysics', re.compile(
+        r'\b(survey(s|ed)?|geophysic\w*|magnetics?|electromagnetic|induced polari[sz]ation|gravity|'
+        r'radiometric|VTEM|ZTEM|MAG|EM|IP)\b', _I)),
+    ('report_author', re.compile(
+        r'\b(technical report|NI\s*43-101|mineral resource estimate|resource estimate|MRE|'
+        r'preliminary economic assessment|PEA|pre-?feasibility|feasibility study|qualified persons?|QPs?)\b', _I)),
+    ('lead_agent', re.compile(
+        r'\b(lead agent|co-lead\w*|lead underwriter|underwrit\w*|bookrunners?|agency agreement|'
+        r'bought deal|syndicate)\b', _I)),
+    ('finder', re.compile(r"\bfinders?\b|\bfinder'?s'? fees?\b", _I)),
+    ('lead_agent', re.compile(r'\bagents?\b|\bbrokered\b', _I)),
+    ('consultant', re.compile(
+        r'\b(engaged|retained|appointed|commissioned|contracted|hired|consultants?|consulting|'
+        r'independent)\b', _I)),
+]
+# A neighbouring sentence may supply any cue but the generic consultant one,
+# which matches too much prose to be trusted at a distance.
+NEIGHBOUR_ROLES = {'assay_lab', 'driller', 'geophysics', 'report_author', 'lead_agent', 'finder'}
+
+# Tokens after which a period does not end a sentence. Lower case, without
+# the period; single capitals (initials) are handled separately.
+ABBREVIATIONS = frozenset((
+    'inc', 'ltd', 'corp', 'co', 'cos', 'no', 'nos', 'mr', 'mrs', 'ms', 'dr', 'st', 'mt', 'ft', 'jr', 'sr',
+    'p', 'geo', 'eng', 'ing', 'approx', 'e.g', 'i.e', 'u.s', 'vs', 'fig', 'figs', 'ph', 'msc', 'bsc',
+    'sa', 's.a', 's.a.c', 'plc', 'llc', 'lp', 'ulc', 'ltda', 'gmbh', 'pty', 'cia', 'av', 'approx',
+    'a.g.p', 'est', 'dept', 'univ', 'assoc', 'bros', 'int', 'intl',
+))
+_SENTENCE_END = re.compile(r'(?<=[.!?])["\')\]]?\s+(?=["\'(\[]?[A-Z0-9])')
+_LAST_TOKEN = re.compile(r'(?<![A-Za-z.])([A-Za-z][A-Za-z.]{0,15})\.["\')\]]?$')
+
+
+def split_sentences(text: str) -> List[str]:
+    """Sentences of `text`, not split after "Inc.", "Ltd.", "No." or an
+    initial: "Red Cloud Securities Inc. (the "Agent")" stays one sentence.
+    Newlines end a sentence too (release text keeps its paragraphs)."""
+    out: List[str] = []
+    for para in re.split(r'\n\s*\n|\r\n\s*\r\n', text or ''):
+        para = re.sub(r'\s+', ' ', para).strip()
+        if not para:
+            continue
+        pieces = _SENTENCE_END.split(para)
+        buf = ''
+        for piece in pieces:
+            buf = f'{buf} {piece}'.strip() if buf else piece
+            # Only the piece's own tail: searching the whole growing buffer
+            # after every "Inc." is quadratic on a one-paragraph release.
+            last = _LAST_TOKEN.search(piece[-24:])
+            if last:
+                token = last.group(1).lower()
+                if token in ABBREVIATIONS or len(token) == 1:
+                    continue  # the period belongs to an abbreviation or an initial
+            out.append(buf)
+            buf = ''
+        if buf:
+            out.append(buf)
+    return out
+
+
+@dataclass(frozen=True)
+class AliasPattern:
+    provider_id: int
+    alias: str
+    roles: Tuple[str, ...]
+    regex: re.Pattern
+    # The alias's first word, lower case unless case_sensitive: a plain
+    # substring test (C speed) that rules most texts out before any regex.
+    needle: str = ''
+    case_sensitive: bool = False
+
+
+@dataclass
+class Found:
+    provider_id: int
+    alias: str
+    role: str
+    evidence: str
+    confidence: float
+
+
+def alias_regex(alias: str, case_sensitive: bool) -> re.Pattern:
+    """The alias as a whole word. Lookarounds rather than \\b, so aliases
+    that start or end with '&' or '.' ("P&E", "A.G.P.") still anchor."""
+    flags = 0 if case_sensitive else re.IGNORECASE
+    body = re.escape(alias.strip()).replace(r'\ ', r'\s+')
+    return re.compile(rf'(?<![\w&]){body}(?![\w&])', flags)
+
+
+def compile_patterns(rows: Iterable[Tuple[int, str, bool, Sequence[str]]]) -> List[AliasPattern]:
+    """rows: (provider_id, alias, case_sensitive, roles). Longest alias
+    first, so "ALS Global" is tried before "ALS"."""
+    pats = []
+    for pid, alias, cs, roles in rows:
+        alias = (alias or '').strip()
+        if not alias or not roles:
+            continue
+        first = alias.split()[0]
+        pats.append(AliasPattern(pid, alias, tuple(roles), alias_regex(alias, cs),
+                                 needle=first if cs else first.lower(), case_sensitive=bool(cs)))
+    return sorted(pats, key=lambda p: -len(p.alias))
+
+
+def _evidence(sentence: str, start: int, end: int) -> str:
+    if len(sentence) <= MAX_EVIDENCE:
+        return sentence
+    half = (MAX_EVIDENCE - (end - start)) // 2
+    lo = max(0, start - half)
+    hi = min(len(sentence), lo + MAX_EVIDENCE)
+    return sentence[lo:hi]
+
+
+def _role_in(text: str, roles: Sequence[str], allowed: Optional[set] = None) -> Optional[str]:
+    for role, cue in ROLE_CUES:
+        if role in roles and (allowed is None or role in allowed) and cue.search(text):
+            return role
+    return None
+
+
+MAX_TEXT_CHARS = 300_000
+_BINARY_SAMPLE = 20_000
+_BINARY_LIMIT = 200
+
+
+def looks_binary(text: str) -> bool:
+    """A body stored as raw PDF bytes (~2.5 MB of them on some releases,
+    2026-11-09): replacement characters and control codes, not prose."""
+    sample = text[:_BINARY_SAMPLE]
+    bad = sample.count('�') + sum(1 for ch in sample if ord(ch) < 32 and ch not in '\n\r\t')
+    return bad > _BINARY_LIMIT
+
+
+def find_mentions(text: str, patterns: Sequence[AliasPattern]) -> List[Found]:
+    """One Found per (provider, role) in `text`, the most confident kept.
+    A binary body is skipped and a very long one read to MAX_TEXT_CHARS."""
+    if not text or not patterns or looks_binary(text):
+        return []
+    text = text[:MAX_TEXT_CHARS]
+    lower = text.lower()
+    present = [p for p in patterns
+               if (p.needle in text if p.case_sensitive else p.needle in lower) and p.regex.search(text)]
+    if not present:
+        return []
+    sentences = split_sentences(text)
+    found: Dict[Tuple[int, str], Found] = {}
+    for i, sentence in enumerate(sentences):
+        claimed: List[Tuple[int, int]] = []
+        for p in present:
+            m = next((m for m in p.regex.finditer(sentence)
+                      if not any(a <= m.start() < b or a < m.end() <= b for a, b in claimed)), None)
+            if m is None:
+                continue
+            claimed.append((m.start(), m.end()))
+            blanked = sentence[:m.start()] + ' FIRM ' + sentence[m.end():]
+            role = _role_in(blanked, p.roles)
+            confidence = RELEASE_CONFIDENCE
+            if role is None:
+                near = ' '.join(sentences[max(0, i - 1):i] + sentences[i + 1:i + 2])
+                role = _role_in(near, p.roles, NEIGHBOUR_ROLES)
+                confidence = NEIGHBOUR_CONFIDENCE
+            if role is None:
+                continue
+            key = (p.provider_id, role)
+            if key not in found or found[key].confidence < confidence:
+                found[key] = Found(p.provider_id, p.alias, role, _evidence(sentence, m.start(), m.end()),
+                                   confidence)
+    return list(found.values())
+
+
+def find_in_lead_agent(text: str, patterns: Sequence[AliasPattern]) -> List[Found]:
+    """Dealers in a Financing.lead_agent string ("Cormark Securities Inc.
+    (with Canaccord Genuity Corp. and Haywood Securities Inc.)")."""
+    if not text:
+        return []
+    role = 'finder' if re.search(r'\bfinders?\b', text, re.IGNORECASE) else 'lead_agent'
+    out: Dict[int, Found] = {}
+    claimed: List[Tuple[int, int]] = []
+    for p in patterns:
+        if role not in p.roles:
+            continue
+        m = next((m for m in p.regex.finditer(text)
+                  if not any(a <= m.start() < b for a, b in claimed)), None)
+        if m is None or p.provider_id in out:
+            continue
+        claimed.append((m.start(), m.end()))
+        out[p.provider_id] = Found(p.provider_id, p.alias, role, text[:MAX_EVIDENCE], FINANCING_CONFIDENCE)
+    return list(out.values())
+
+
+# ---------------------------------------------------------------------------
+# database side
+# ---------------------------------------------------------------------------
+
+def load_patterns(provider_ids: Optional[Iterable[int]] = None) -> List[AliasPattern]:
+    from .models.services import ServiceProvider, ServiceProviderAlias
+    from .service_catalog import roles_for
+
+    # An opted-out firm is still extracted: its profile is hidden, but the
+    # mentions are facts about the issuers' work and stay on their pages.
+    providers = ServiceProvider.objects.filter(is_active=True, is_deleted=False)
+    if provider_ids is not None:
+        providers = providers.filter(id__in=list(provider_ids))
+    roles = {p.id: roles_for(p.kind, [c.slug for c in p.categories.all()])
+             for p in providers.prefetch_related('categories')}
+    rows = ServiceProviderAlias.objects.filter(provider_id__in=list(roles)).values_list(
+        'provider_id', 'alias', 'case_sensitive')
+    return compile_patterns((pid, alias, cs, roles[pid]) for pid, alias, cs in rows)
+
+
+def save_found(found: Sequence[Found], *, company_id: int, mentioned_on, project_id=None,
+               news_release_id=None, financing_id=None, source: str = 'release') -> Tuple[int, int]:
+    """(created, updated). A rejected mention is never revived; a pending one
+    takes a more confident reading's evidence."""
+    from .models.services import ServiceMention
+
+    created = updated = 0
+    for f in found:
+        key = {'provider_id': f.provider_id, 'role': f.role}
+        if news_release_id:
+            key['news_release_id'] = news_release_id
+        elif financing_id:
+            key['financing_id'] = financing_id
+        else:
+            continue
+        row, made = ServiceMention.objects.get_or_create(
+            **key,
+            defaults={'company_id': company_id, 'project_id': project_id, 'source': source,
+                      'alias': f.alias[:200], 'evidence': f.evidence[:MAX_EVIDENCE],
+                      'mentioned_on': mentioned_on, 'confidence': f.confidence},
+        )
+        if made:
+            created += 1
+        elif row.status == 'pending' and f.confidence > row.confidence:
+            row.confidence, row.evidence, row.alias = f.confidence, f.evidence[:MAX_EVIDENCE], f.alias[:200]
+            row.save(update_fields=['confidence', 'evidence', 'alias'])
+            updated += 1
+    return created, updated
+
+
+def extract(days: int = 365, company_id: Optional[int] = None, provider_ids=None,
+            release_ids: Optional[Iterable[int]] = None, apply: bool = False,
+            include_financings: bool = True, recent_body_hours: Optional[int] = None) -> Dict:
+    """Run the extractor over stored releases (and financing lead agents).
+    Dry run unless apply: the summary counts what would be written, by
+    provider. Returns {'releases', 'financings', 'found', 'created',
+    'updated', 'by_provider': {provider_id: {role: n}}}.
+    recent_body_hours: also take any release whose body was fetched in that
+    window, however old the release (the nightly run: the 2:15 AM sweep
+    fetches bodies across 30 days)."""
+    from django.db.models import Q
+    from django.utils import timezone
+    from .models import Financing, NewsRelease
+    from .trading_calendar import today_et
+
+    patterns = load_patterns(provider_ids)
+    summary = {'releases': 0, 'financings': 0, 'found': 0, 'created': 0, 'updated': 0,
+               'by_provider': {}, 'patterns': len(patterns)}
+    if not patterns:
+        return summary
+
+    def tally(found):
+        for f in found:
+            roles = summary['by_provider'].setdefault(f.provider_id, {})
+            roles[f.role] = roles.get(f.role, 0) + 1
+        summary['found'] += len(found)
+
+    since = today_et() - timedelta(days=days)
+    releases = NewsRelease.objects.exclude(full_text='')
+    if release_ids is not None:
+        releases = releases.filter(id__in=list(release_ids))
+    elif recent_body_hours:
+        checked = timezone.now() - timedelta(hours=recent_body_hours)
+        releases = releases.filter(Q(release_date__gte=since) | Q(body_checked_at__gte=checked))
+    else:
+        releases = releases.filter(release_date__gte=since)
+    if company_id:
+        releases = releases.filter(company_id=company_id)
+    for r in releases.only('id', 'company_id', 'project_id', 'release_date', 'full_text').iterator(chunk_size=200):
+        summary['releases'] += 1
+        found = find_mentions(r.full_text, patterns)
+        if not found:
+            continue
+        tally(found)
+        if apply:
+            c, u = save_found(found, company_id=r.company_id, project_id=r.project_id,
+                              mentioned_on=r.release_date, news_release_id=r.id, source='release')
+            summary['created'] += c
+            summary['updated'] += u
+
+    if include_financings and release_ids is None:
+        fins = Financing.objects.exclude(lead_agent='').filter(announced_date__gte=since)
+        if company_id:
+            fins = fins.filter(company_id=company_id)
+        for fin in fins.only('id', 'company_id', 'announced_date', 'lead_agent').iterator(chunk_size=200):
+            summary['financings'] += 1
+            found = find_in_lead_agent(fin.lead_agent, patterns)
+            if not found:
+                continue
+            tally(found)
+            if apply:
+                c, u = save_found(found, company_id=fin.company_id, mentioned_on=fin.announced_date,
+                                  financing_id=fin.id, source='financing')
+                summary['created'] += c
+                summary['updated'] += u
+    return summary

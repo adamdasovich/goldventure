@@ -31,6 +31,16 @@ from .core_shack import (  # noqa: F401
     admin_core_shack_image,
     admin_core_shack_projects,
 )
+from .services_admin import (  # noqa: F401
+    admin_service_providers,
+    admin_service_provider_detail,
+    admin_service_provider_extract,
+    admin_service_onboard,
+    admin_service_onboard_detail,
+    admin_service_mentions,
+    admin_service_mention_review,
+    admin_service_categories,
+)
 from .socrates import (  # noqa: F401
     socrates_dialogues,
     socrates_dialogue_detail,

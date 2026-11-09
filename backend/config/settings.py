@@ -614,6 +614,13 @@ CELERY_TASK_ROUTES = {
     # embedding function both live on the scrape worker.
     'core.tasks_news_bodies.fetch_release_body_task':          {'queue': 'scrape'},
     'core.tasks_news_bodies.fetch_missing_release_bodies_task': {'queue': 'scrape'},
+    # Service and dealer directory (core/tasks_services.py). The mention
+    # extractor is regex over stored text, no network. An onboarding from a
+    # website URL is plain HTTP plus one Claude call; the admin view sends a
+    # single URL to `interactive` and a pasted list to `scrape` (apply_async
+    # queue=), and a site that needs Chromium re-queues itself on `scrape`.
+    'core.tasks_services.extract_service_mentions_task':       {'queue': 'default'},
+    'core.tasks_services.onboard_service_provider_task':       {'queue': 'interactive'},
     # Nightly financing hygiene and the weekly Socrates quality mail: small
     # queries and a few Claude reads, no browser.
     'core.tasks_financing_hygiene.financing_hygiene_task':      {'queue': 'default'},
@@ -999,6 +1006,14 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'core.tasks_news_bodies.fetch_missing_release_bodies_task',
         'schedule': crontab(hour=2, minute=15),  # 2:15 AM ET
         'kwargs': {'days': 365, 'limit': 300},
+    },
+    # Service and dealer mentions (core/service_mentions.py) in the last few
+    # days' releases and in every body fetched in the last 30 hours, however
+    # old the release: regex only, seconds. Idempotent.
+    'extract-service-mentions-nightly': {
+        'task': 'core.tasks_services.extract_service_mentions_task',
+        'schedule': crontab(hour=2, minute=50),  # 2:50 AM ET
+        'kwargs': {'days': 3, 'recent_body_hours': 30},
     },
     'embed-recent-news-daily': {
         'task': 'core.tasks.embed_recent_news_for_rag_task',

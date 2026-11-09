@@ -95,6 +95,16 @@ from .socrates import (  # noqa: F401
 from .core_shack import (  # noqa: F401
     CoreShackFeature,
 )
+from .services import (  # noqa: F401
+    ServiceCategory,
+    ServiceProvider,
+    ServiceProviderAlias,
+    ServiceOffering,
+    ServiceOffice,
+    ServiceCertification,
+    ServiceMention,
+    ServiceOnboardingRun,
+)
 from .properties import (  # noqa: F401
     ProspectorProfile,
     ProspectorCommissionAgreement,
