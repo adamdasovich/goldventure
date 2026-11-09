@@ -1,0 +1,210 @@
+"""
+The /advertise media kit: the rate card (the one place its prices are
+written down) and the monthly audience snapshot it quotes.
+
+Prices and gates are the "JMI Advertising Revenue Plan" doc's, accepted by
+the owner on 2026-11-09: founding rates for the first buyers, list rates once
+gate A is met. Only what can be bought today is priced on the page (the
+Core Shack); the directory's paid tiers are named as coming.
+
+The audience is GA4 for the last full calendar month (Toronto), with the
+crawler countries excluded (Singapore, as core/reports/ga4.py does, and
+China, whose sessions are bot-shaped: 0.15 s from scattered ISP addresses),
+plus the platform's own counts from the database. GA4 credentials live in
+/etc/goldventure/ga4.env, which the Celery worker and beat load; the
+management command reads that file itself when the variables are missing.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+CURRENCY = 'CAD'
+# The Core Shack rate card: (term, what it buys, founding, list).
+CORE_SHACK_RATES = [
+    ('Week', 'One week, Monday to Sunday', 150, 500),
+    ('Month', 'Four weeks within a quarter', 500, 1600),
+    ('Quarter', 'Six weeks within a quarter', 700, 2250),
+    ('Year', 'Twelve weeks within a year', 1300, 4200),
+]
+# A week that shows fewer teaser impressions than this is followed by a free one.
+MAKE_GOOD_IMPRESSIONS = 150
+# Gate A: list rates apply from here (engaged sessions a month, two months running).
+LIST_RATE_ENGAGED_SESSIONS = 3000
+EXCLUDED_COUNTRIES = ('Singapore', 'China')
+GA4_ENV_FILE = '/etc/goldventure/ga4.env'
+
+
+def rate_card() -> Dict:
+    return {
+        'currency': CURRENCY,
+        'core_shack': [{'term': t, 'buys': b, 'founding': f, 'list': li} for t, b, f, li in CORE_SHACK_RATES],
+        'make_good_impressions': MAKE_GOOD_IMPRESSIONS,
+        'list_rate_engaged_sessions': LIST_RATE_ENGAGED_SESSIONS,
+    }
+
+
+def last_full_month(today: Optional[date] = None) -> Tuple[date, date]:
+    from .trading_calendar import today_et
+    today = today or today_et()
+    end = today.replace(day=1) - timedelta(days=1)
+    return end.replace(day=1), end
+
+
+def _load_ga4_env() -> None:
+    if os.environ.get('GA4_PROPERTY_ID') and os.environ.get('GA4_CREDENTIALS_PATH'):
+        return
+    try:
+        with open(GA4_ENV_FILE) as fh:
+            for line in fh:
+                line = line.strip()
+                if line and not line.startswith('#') and '=' in line:
+                    k, v = line.split('=', 1)
+                    os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+
+
+def ga4_figures(start: date, end: date) -> Dict:
+    """{'totals', 'by_month', 'countries', 'core_shack_impressions'} for the
+    period, crawler countries excluded; {'error': ...} when GA4 is not
+    reachable. by_month covers the two months before the period too."""
+    _load_ga4_env()
+    if not (os.environ.get('GA4_PROPERTY_ID') and os.environ.get('GA4_CREDENTIALS_PATH')):
+        return {'error': 'GA4 is not configured'}
+    try:
+        from google.analytics.data_v1beta import BetaAnalyticsDataClient
+        from google.analytics.data_v1beta.types import (
+            DateRange, Dimension, Filter, FilterExpression, FilterExpressionList, Metric, OrderBy,
+            RunReportRequest,
+        )
+        from google.oauth2 import service_account
+
+        creds = service_account.Credentials.from_service_account_file(
+            os.environ['GA4_CREDENTIALS_PATH'], scopes=['https://www.googleapis.com/auth/analytics.readonly'])
+        client = BetaAnalyticsDataClient(credentials=creds)
+        prop = f"properties/{os.environ['GA4_PROPERTY_ID']}"
+        not_bots = FilterExpression(not_expression=FilterExpression(filter=Filter(
+            field_name='country', in_list_filter=Filter.InListFilter(values=list(EXCLUDED_COUNTRIES)))))
+        mets = ['sessions', 'engagedSessions', 'screenPageViews', 'activeUsers']
+
+        def run(dims, metrics, rng, extra=None, limit=50, order=None):
+            flt = not_bots if extra is None else FilterExpression(
+                and_group=FilterExpressionList(expressions=[not_bots, extra]))
+            req = RunReportRequest(property=prop, dimensions=[Dimension(name=d) for d in dims],
+                                   metrics=[Metric(name=m) for m in metrics],
+                                   date_ranges=[DateRange(start_date=rng[0].isoformat(), end_date=rng[1].isoformat())],
+                                   dimension_filter=flt, limit=limit, order_bys=order or [])
+            return client.run_report(req).rows
+
+        period = (start, end)
+        rows = run([], mets, period)
+        totals = dict(zip(mets, (int(float(v.value)) for v in rows[0].metric_values))) if rows else {}
+        trend_start = (start.replace(day=1) - timedelta(days=1)).replace(day=1)
+        trend_start = (trend_start - timedelta(days=1)).replace(day=1)
+        by_month = [{'month': r.dimension_values[0].value,
+                     **dict(zip(mets, (int(float(v.value)) for v in r.metric_values)))}
+                    for r in run(['yearMonth'], mets, (trend_start, end),
+                                 order=[OrderBy(dimension=OrderBy.DimensionOrderBy(dimension_name='yearMonth'))])]
+        countries = [{'country': r.dimension_values[0].value, 'engaged_sessions': int(r.metric_values[0].value)}
+                     for r in run(['country'], ['engagedSessions'], period, limit=8,
+                                  order=[OrderBy(metric=OrderBy.MetricOrderBy(metric_name='engagedSessions'),
+                                                 desc=True)])]
+        shack = FilterExpression(filter=Filter(field_name='eventName', string_filter=Filter.StringFilter(
+            value='core_shack_impression')))
+        shack_rows = run([], ['eventCount'], period, extra=shack)
+        return {
+            'totals': totals, 'by_month': by_month, 'countries': countries,
+            'core_shack_impressions': int(shack_rows[0].metric_values[0].value) if shack_rows else 0,
+        }
+    except Exception as e:  # noqa: BLE001 - reported on the snapshot, never raised
+        logger.warning(f'[ADVERTISE] GA4 failed: {type(e).__name__}: {e}')
+        return {'error': f'{type(e).__name__}: {e}'[:300]}
+
+
+def platform_figures(start: date, end: date) -> Dict:
+    from django.db.models import Count
+    from django.utils import timezone
+
+    from .models import Company, NewsRelease, SocratesSpend, User
+    from .models.services import ServiceProvider
+    from .models.users import WeeklyMailLog
+
+    from datetime import datetime, time
+
+    tz = timezone.get_current_timezone()
+    lo = timezone.make_aware(datetime.combine(start, time.min), tz)
+    hi = timezone.make_aware(datetime.combine(end + timedelta(days=1), time.min), tz)
+    users = User.objects.filter(is_active=True)
+    labels = dict(User.USER_TYPES)
+    last_send = (WeeklyMailLog.objects.filter(kind='industry_report', week_ending__lte=end)
+                 .order_by('-week_ending').values_list('week_ending', flat=True).first())
+    return {
+        'accounts': users.filter(date_joined__lt=hi).count(),
+        'accounts_joined': users.filter(date_joined__gte=lo, date_joined__lt=hi).count(),
+        'account_types': [{'type': labels.get(r['user_type'], r['user_type']), 'n': r['n']}
+                          for r in users.filter(date_joined__lt=hi).exclude(user_type='admin')
+                          .values('user_type').annotate(n=Count('id')).order_by('-n')],
+        'weekly_snapshot_recipients': (WeeklyMailLog.objects.filter(kind='industry_report', week_ending=last_send)
+                                       .count() if last_send else 0),
+        'socrates_answers': SocratesSpend.objects.filter(created_at__gte=lo, created_at__lt=hi).count(),
+        'companies_covered': Company.objects.filter(is_active=True, is_deleted=False).count(),
+        'releases_12m': NewsRelease.objects.filter(release_date__gt=end - timedelta(days=365),
+                                                   release_date__lte=end).count(),
+        'service_firms': ServiceProvider.objects.filter(is_active=True, is_deleted=False,
+                                                        status__in=ServiceProvider.PUBLIC_STATUSES).count(),
+    }
+
+
+def build_snapshot(start: Optional[date] = None, end: Optional[date] = None) -> Dict:
+    if start is None or end is None:
+        start, end = last_full_month()
+    return {'period_start': start.isoformat(), 'period_end': end.isoformat(),
+            'ga4': ga4_figures(start, end), 'platform': platform_figures(start, end),
+            'excluded_countries': list(EXCLUDED_COUNTRIES)}
+
+
+def save_snapshot(data: Dict):
+    """Write (or replace) the month's row. A GA4 failure keeps the previous
+    month's GA4 block out of it: the page then falls back to the last row
+    that has one."""
+    from .models.advertising import AudienceSnapshot
+    row, _ = AudienceSnapshot.objects.update_or_create(
+        period_end=date.fromisoformat(data['period_end']),
+        defaults={'period_start': date.fromisoformat(data['period_start']), 'data': data})
+    return row
+
+
+def latest_snapshot() -> Optional[Dict]:
+    """The newest snapshot whose GA4 block is complete."""
+    from .models.advertising import AudienceSnapshot
+    for row in AudienceSnapshot.objects.order_by('-period_end')[:6]:
+        if not (row.data.get('ga4') or {}).get('error'):
+            return row.data
+    return None
+
+
+def month_label(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return d.strftime('%B %Y')
+
+
+def summary_lines(data: Dict) -> List[str]:
+    ga, pf = data.get('ga4') or {}, data.get('platform') or {}
+    t = ga.get('totals') or {}
+    lines = [f"{data['period_start']} to {data['period_end']}"]
+    if ga.get('error'):
+        lines.append(f"GA4: {ga['error']}")
+    else:
+        lines.append(f"GA4: {t.get('sessions', 0):,} sessions, {t.get('engagedSessions', 0):,} engaged, "
+                     f"{t.get('screenPageViews', 0):,} page views, {t.get('activeUsers', 0):,} users; "
+                     f"Core Shack impressions {ga.get('core_shack_impressions', 0):,}")
+    lines.append(f"Platform: {pf.get('accounts', 0):,} accounts (+{pf.get('accounts_joined', 0)}), "
+                 f"{pf.get('weekly_snapshot_recipients', 0):,} Snapshot recipients, "
+                 f"{pf.get('socrates_answers', 0):,} Socrates answers, {pf.get('companies_covered', 0)} companies")
+    return lines

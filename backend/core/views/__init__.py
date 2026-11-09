@@ -31,6 +31,7 @@ from .core_shack import (  # noqa: F401
     admin_core_shack_image,
     admin_core_shack_projects,
 )
+from .advertising import advertise_info  # noqa: F401
 from .services_admin import (  # noqa: F401
     admin_service_providers,
     admin_service_provider_detail,

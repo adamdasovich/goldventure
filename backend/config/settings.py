@@ -625,6 +625,9 @@ CELERY_TASK_ROUTES = {
     # browser as the last fallback, so the scrape worker.
     'core.tasks_services.crawl_service_releases_task':         {'queue': 'scrape'},
     'core.tasks_services.refresh_service_releases_task':       {'queue': 'scrape'},
+    # The /advertise audience snapshot: four GA4 reports and some counts. On
+    # default, whose unit loads ga4.env.
+    'core.tasks_advertising.refresh_audience_snapshot_task':   {'queue': 'default'},
     # Nightly financing hygiene and the weekly Socrates quality mail: small
     # queries and a few Claude reads, no browser.
     'core.tasks_financing_hygiene.financing_hygiene_task':      {'queue': 'default'},
@@ -1021,6 +1024,12 @@ CELERY_BEAT_SCHEDULE = {
     },
     # Service firms' own posts (core/service_releases.py): the 40 least
     # recently checked, Sunday morning when the scrape queue is quiet.
+    # The /advertise media kit's audience figures for the month just ended
+    # (core/advertising.py), frozen so the page quotes one set all month.
+    'refresh-audience-snapshot-monthly': {
+        'task': 'core.tasks_advertising.refresh_audience_snapshot_task',
+        'schedule': crontab(day_of_month=1, hour=5, minute=20),  # 1st, 5:20 AM ET
+    },
     'refresh-service-releases-weekly': {
         'task': 'core.tasks_services.refresh_service_releases_task',
         'schedule': crontab(day_of_week=0, hour=6, minute=30),  # Sunday 6:30 AM ET

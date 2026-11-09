@@ -4926,3 +4926,5 @@ from . import tasks_exports  # noqa: E402,F401
 # 2026-11-09 deploy: the first onboarding run sat at "queued" because the
 # workers did not know the task.
 from . import tasks_services  # noqa: E402,F401
+# The /advertise media kit's monthly audience snapshot (core/tasks_advertising.py).
+from . import tasks_advertising  # noqa: E402,F401

@@ -198,6 +198,8 @@ urlpatterns = [
     path('admin/core-shack/<int:feature_id>/preview/', views.admin_core_shack_preview, name='admin_core_shack_preview'),
     path('admin/core-shack/<int:feature_id>/image/', views.admin_core_shack_image, name='admin_core_shack_image'),
     path('admin/core-shack/projects/<int:company_id>/', views.admin_core_shack_projects, name='admin_core_shack_projects'),
+    # The /advertise media kit: rate card and the monthly audience (core/views/advertising.py)
+    path('advertise/', views.advertise_info, name='advertise_info'),
     # Service and dealer directory, superuser side (core/views/services_admin.py)
     path('admin/services/providers/', views.admin_service_providers, name='admin_service_providers'),
     path('admin/services/providers/<int:provider_id>/', views.admin_service_provider_detail,

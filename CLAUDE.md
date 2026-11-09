@@ -541,6 +541,14 @@ crawl_service_releases --provider ID [--news-url URL] [--apply]`.
   only, the tier never read; mentions count when confirmed or at 0.8;
   Evidence rows kind `provider` (the firm), `web` (its posts), `release`.
 - Tests: `core/tests_service_mentions.py` (no database).
+- Media kit `/advertise` (2026-11-09, unlisted: `robots` noindex, not in the
+  menu or sitemap until the owner publishes it): the Core Shack rate card
+  from `core/advertising.py` (`CORE_SHACK_RATES`, the one place the prices
+  live) and the month's audience from `AudienceSnapshot` (migration 0137):
+  GA4 with Singapore and China excluded plus the database's own counts,
+  frozen on the 1st at 5:20 AM ET (`tasks_advertising`, `default`);
+  `manage.py refresh_audience_snapshot [--month YYYY-MM] [--apply]`.
+  API `advertise/` (public, cached an hour).
 
 ---
 
@@ -1052,26 +1060,27 @@ status, POST run); `manage.py backfill_company --company ID [--steps a,b]`.
 
 ## Celery Beat Schedule
 
-| Task                                                    | Schedule                              |
-| ------------------------------------------------------- | ------------------------------------- |
-| `scrape_all_companies_news_task`                        | 7 AM ET                               |
-| `scrape_mining_news_task`                               | 8 AM, 1 PM, 6 PM ET                   |
-| `scrape_metals_prices_task`                             | 9 AM, 4 PM ET                         |
-| `fetch_stock_prices_task`                               | 4:30 PM ET (weekdays)                 |
-| `cleanup_stuck_jobs_task`                               | Every 15 min                          |
-| `auto_discover_and_process_documents_task`              | Monday 2 AM                           |
-| `hunt_technical_reports_task`                           | 4 AM ET (chains discovery)            |
-| `tasks_financials.hunt_financial_documents_task`        | 4:05 AM ET (shares the GPU droplet)   |
-| `tasks_financials.finalize_financial_documents_task`    | Every 30 min                          |
-| `tasks_insiders.fetch_insider_filings_task`             | 9:30 PM ET (`default` queue)          |
-| `tasks_share_counts.refresh_share_counts_task`          | Saturday 7 AM ET (`default` queue)    |
-| `tasks_management.refresh_management_task`              | 1:30 AM ET (`scrape` queue)           |
-| `flush_expired_tokens_task` (JWT blacklist tables)      | Sunday 5:10 AM ET (`default` queue)   |
-| `tasks_socrates.run_recurring_socrates_questions_task`  | Saturday 6:00 AM ET (`scrape` queue)  |
-| `send_weekly_briefings_task` (watchlist briefing email) | Saturday 8:00 AM ET (`default` queue) |
-| `tasks_alerts.send_watchlist_alerts_task`               | 6:15 PM ET daily (`default` queue)    |
-| `tasks_services.extract_service_mentions_task`          | 2:50 AM ET daily (`default` queue)    |
-| `tasks_services.refresh_service_releases_task`          | Sunday 6:30 AM ET (`scrape` queue)    |
+| Task                                                    | Schedule                                |
+| ------------------------------------------------------- | --------------------------------------- |
+| `scrape_all_companies_news_task`                        | 7 AM ET                                 |
+| `scrape_mining_news_task`                               | 8 AM, 1 PM, 6 PM ET                     |
+| `scrape_metals_prices_task`                             | 9 AM, 4 PM ET                           |
+| `fetch_stock_prices_task`                               | 4:30 PM ET (weekdays)                   |
+| `cleanup_stuck_jobs_task`                               | Every 15 min                            |
+| `auto_discover_and_process_documents_task`              | Monday 2 AM                             |
+| `hunt_technical_reports_task`                           | 4 AM ET (chains discovery)              |
+| `tasks_financials.hunt_financial_documents_task`        | 4:05 AM ET (shares the GPU droplet)     |
+| `tasks_financials.finalize_financial_documents_task`    | Every 30 min                            |
+| `tasks_insiders.fetch_insider_filings_task`             | 9:30 PM ET (`default` queue)            |
+| `tasks_share_counts.refresh_share_counts_task`          | Saturday 7 AM ET (`default` queue)      |
+| `tasks_management.refresh_management_task`              | 1:30 AM ET (`scrape` queue)             |
+| `flush_expired_tokens_task` (JWT blacklist tables)      | Sunday 5:10 AM ET (`default` queue)     |
+| `tasks_socrates.run_recurring_socrates_questions_task`  | Saturday 6:00 AM ET (`scrape` queue)    |
+| `send_weekly_briefings_task` (watchlist briefing email) | Saturday 8:00 AM ET (`default` queue)   |
+| `tasks_alerts.send_watchlist_alerts_task`               | 6:15 PM ET daily (`default` queue)      |
+| `tasks_services.extract_service_mentions_task`          | 2:50 AM ET daily (`default` queue)      |
+| `tasks_services.refresh_service_releases_task`          | Sunday 6:30 AM ET (`scrape` queue)      |
+| `tasks_advertising.refresh_audience_snapshot_task`      | 1st of the month 5:20 AM ET (`default`) |
 
 ### Celery Workers — three queues, one worker each
 

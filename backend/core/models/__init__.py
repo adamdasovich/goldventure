@@ -95,6 +95,7 @@ from .socrates import (  # noqa: F401
 from .core_shack import (  # noqa: F401
     CoreShackFeature,
 )
+from .advertising import AudienceSnapshot  # noqa: F401
 from .services import (  # noqa: F401
     ServiceCategory,
     ServiceProvider,
