@@ -131,7 +131,7 @@ def platform_figures(start: date, end: date) -> Dict:
     from django.db.models import Count
     from django.utils import timezone
 
-    from .models import Company, NewsRelease, SocratesSpend, User
+    from .models import Company, NewsRelease, SocratesSpend, SocratesTurn, User
     from .models.services import ServiceProvider
     from .models.users import WeeklyMailLog
 
@@ -152,7 +152,12 @@ def platform_figures(start: date, end: date) -> Dict:
                           .values('user_type').annotate(n=Count('id')).order_by('-n')],
         'weekly_snapshot_recipients': (WeeklyMailLog.objects.filter(kind='industry_report', week_ending=last_send)
                                        .count() if last_send else 0),
-        'socrates_answers': SocratesSpend.objects.filter(created_at__gte=lo, created_at__lt=hi).count(),
+        # Saved answer turns (stored since 2026-10-10) or the spend ledger
+        # (every answer, saved or not, since 2026-11-07), whichever is more:
+        # the ledger alone reads 0 for any month before it existed.
+        'socrates_answers': max(
+            SocratesTurn.objects.filter(role='assistant', created_at__gte=lo, created_at__lt=hi).count(),
+            SocratesSpend.objects.filter(created_at__gte=lo, created_at__lt=hi).count()),
         'companies_covered': Company.objects.filter(is_active=True, is_deleted=False).count(),
         'releases_12m': NewsRelease.objects.filter(release_date__gt=end - timedelta(days=365),
                                                    release_date__lte=end).count(),
