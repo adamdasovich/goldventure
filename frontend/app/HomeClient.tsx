@@ -21,7 +21,7 @@ import type { PlatformStats } from "@/lib/platformStats";
 import AskSocratesLink, {
   CHIP_SHAPE,
 } from "@/components/socrates/AskSocratesLink";
-import { ASK_SOCRATES_PATH } from "@/lib/socrates";
+import { ASK_SOCRATES_PATH, askSocratesHref } from "@/lib/socrates";
 import { trackHeroClick, trackSocrates } from "@/lib/analytics";
 
 interface HomeClientProps {
@@ -39,6 +39,9 @@ interface HomeClientProps {
   /** Toronto's date (server), for the platform map's "New" labels. */
   today?: string;
 }
+
+/* What the mascot and the "See what Socrates can do!" label prefill. */
+const CAPABILITIES_QUESTION = "What are your capabilities?";
 
 /* The hero's three example questions: answerable from data the library
    always has (insider filings, the month's placements, the JMI Gold
@@ -180,7 +183,7 @@ export default function HomeClient({
             <SocratesMascot
               priority
               surface="home"
-              prefill="What are your capabilities?"
+              prefill={CAPABILITIES_QUESTION}
             />
 
             <div className="flex flex-col items-center sm:items-start">
@@ -204,8 +207,9 @@ export default function HomeClient({
               {/* Show what to ask, not only that you can: three questions
                 that prefill Socrates, and one answer he has already given,
                 readable without an account. */}
-              {/* The empty entry to /ask-socrates since the button row came
-                off (2026-11-03), and on a tablet the hero's only plain link
+              {/* The entry to /ask-socrates since the button row came off
+                (2026-11-03; prefilled with CAPABILITIES_QUESTION since
+                2026-11-09), and on a tablet the hero's only plain link
                 to it, so 44px at every width. The top padding sits in the
                 h1's mb-4 (-mt-3.5) and the bottom padding is the gap to the
                 chips, so the target ends where they start. The side padding,
@@ -213,16 +217,16 @@ export default function HomeClient({
                 off the label's own letters as well as the h1 and the chips
                 (the `!` beats globals.css's unlayered *:focus-visible). */}
               <Link
-                href={ASK_SOCRATES_PATH}
+                href={askSocratesHref(CAPABILITIES_QUESTION)}
                 onClick={() =>
                   trackSocrates("open", {
                     surface: "home",
                     via: "home_hero_label",
                   })
                 }
-                className="-mx-2 -mt-3.5 inline-flex items-center gap-1 px-2 py-3.5 text-xs uppercase tracking-[0.14em] text-slate-400 transition-colors hover:text-gold-300 focus-visible:-outline-offset-4!"
+                className="-mx-2 -mt-3.5 inline-flex items-center gap-1 px-2 py-3.5 text-xs font-semibold uppercase tracking-[0.14em] text-gold-300 transition-colors hover:text-gold-100 focus-visible:-outline-offset-4!"
               >
-                Ask Socrates
+                See what Socrates can do!
                 <span aria-hidden="true">&rarr;</span>
               </Link>
               <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
