@@ -180,7 +180,6 @@ export default function HomeClient({
             <SocratesMascot
               priority
               surface="home"
-              bubble="Ask me what my capabilities are!"
               prefill="What are your capabilities?"
             />
 

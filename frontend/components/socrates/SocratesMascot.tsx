@@ -10,22 +10,6 @@ import {
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 
-/* Everything minus a 2x7px strip of the bubble's left border, 17px up from
-   its bottom: where the tail's two strokes (svg y 1 and 10, the svg 10px
-   off the bottom) meet it. */
-const BUBBLE_TAIL_GAP: React.CSSProperties = {
-  WebkitMaskImage: "linear-gradient(#000,#000), linear-gradient(#000,#000)",
-  maskImage: "linear-gradient(#000,#000), linear-gradient(#000,#000)",
-  WebkitMaskSize: "100% 100%, 2px 7px",
-  maskSize: "100% 100%, 2px 7px",
-  WebkitMaskPosition: "0 0, left 0 bottom 17px",
-  maskPosition: "0 0, left 0 bottom 17px",
-  WebkitMaskRepeat: "no-repeat",
-  maskRepeat: "no-repeat",
-  WebkitMaskComposite: "xor",
-  maskComposite: "exclude",
-};
-
 interface SocratesMascotProps {
   /** Rendered width classes; the image is 280x280. */
   className?: string;
@@ -34,8 +18,6 @@ interface SocratesMascotProps {
   priority?: boolean;
   /** Where the click came from, for analytics. */
   surface?: string;
-  /** A cartoon speech bubble over his upper right, tail toward his beard. */
-  bubble?: string;
   /** Without `onAsk`: the question his link prefills on /ask-socrates
    *  (`?q=`, never sent by itself). */
   prefill?: string;
@@ -58,7 +40,6 @@ export default function SocratesMascot({
   onAsk,
   priority = false,
   surface = "home",
-  bubble,
   prefill,
 }: SocratesMascotProps) {
   const [isVibrating, setIsVibrating] = useState(false);
@@ -150,36 +131,6 @@ export default function SocratesMascot({
         priority={priority}
         draggable={false}
       />
-      {bubble && (
-        /* Inside the link, so a click on the bubble asks him too. The
-           aria-label above already names the link; the bubble is decoration
-           to a screen reader. Outline only, no fill: the mask cuts the 7px
-           of left border where the tail joins, so the tail opens into the
-           bubble. The tail is a sibling, not a child, or the mask would
-           clip it too. */
-        <span
-          aria-hidden="true"
-          className="absolute left-[60%] sm:left-[56%] lg:left-[60%] top-[8%] z-10 block w-28 lg:w-32 [filter:drop-shadow(0_0_1px_#000)_drop-shadow(0_0_1px_#000)_drop-shadow(0_0_4px_rgba(0,0,0,0.9))]"
-        >
-          <span
-            className="block rounded-[1.1rem] border-2 border-gold-400 px-2.5 py-1.5 text-left text-[11px] font-bold leading-tight text-gold-400 lg:text-xs"
-            style={BUBBLE_TAIL_GAP}
-          >
-            {bubble}
-          </span>
-          <svg
-            className="absolute -left-4 bottom-2.5 h-4 w-[18px] overflow-visible"
-            viewBox="0 0 18 16"
-          >
-            <polyline
-              points="18,1 1,14 18,10"
-              className="fill-none stroke-gold-400"
-              strokeWidth="2"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </span>
-      )}
     </>
   );
 
