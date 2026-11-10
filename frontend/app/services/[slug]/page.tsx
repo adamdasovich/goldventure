@@ -14,12 +14,10 @@ import {
 
 const BASE = "https://juniorminingintelligence.com";
 
-export const revalidate = 600;
-export const dynamicParams = true;
-
-export function generateStaticParams() {
-  return [];
-}
+// Rendered per request: the category pages read the query string (filters,
+// page), which an ISR render cannot (DYNAMIC_SERVER_USAGE, a 500). The API
+// calls stay cached ten minutes in the fetch cache.
+export const dynamic = "force-dynamic";
 
 type Params = Promise<{ slug: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
