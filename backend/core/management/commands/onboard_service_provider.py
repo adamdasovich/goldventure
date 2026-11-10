@@ -32,10 +32,18 @@ class Command(BaseCommand):
         parser.add_argument('--preview', action='store_true', help='Ask Claude (billed) and print; write nothing')
         parser.add_argument('--apply', action='store_true', help='Run and save the onboarding')
         parser.add_argument('--draft', action='store_true', help='With --apply: save as a draft, not published')
+        parser.add_argument('--provider', type=int, help='Fill in this firm (id) rather than match by name')
 
     def handle(self, *args, **opts):
         if opts['apply']:
-            run = ServiceOnboardingRun.objects.create(url=opts['url'], kind=opts['kind'], publish=not opts['draft'])
+            target = None
+            if opts.get('provider'):
+                from core.models.services import ServiceProvider
+                target = ServiceProvider.objects.filter(pk=opts['provider'], is_deleted=False).first()
+                if target is None:
+                    raise CommandError(f"No firm {opts['provider']}")
+            run = ServiceOnboardingRun.objects.create(url=opts['url'], kind=opts['kind'], publish=not opts['draft'],
+                                                      provider=target)
             outcome = run_onboarding(run, browser=opts['browser'])
             if outcome == 'needs_browser':
                 outcome = run_onboarding(run, browser=True)
@@ -46,7 +54,7 @@ class Command(BaseCommand):
             return
 
         try:
-            url, domain = check_url(opts['url'])
+            url, domain = check_url(opts['url'], target_id=opts.get('provider'))
         except StepStop as stop:
             raise CommandError(str(stop))
         try:

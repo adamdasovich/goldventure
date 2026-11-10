@@ -453,5 +453,8 @@ class ServiceClaimRequest(models.Model):
 
     @property
     def domain_matches(self) -> bool:
+        # Either side may be a subdomain of the other: staff at bmo.com for a
+        # firm whose site is capitalmarkets.bmo.com, or ca.alsglobal.com
+        # mail for alsglobal.com.
         d, firm = self.email_domain, (self.provider.domain or '').lower()
-        return bool(d and firm and (d == firm or d.endswith('.' + firm)))
+        return bool(d and firm and '.' in d and (d == firm or d.endswith('.' + firm) or firm.endswith('.' + d)))

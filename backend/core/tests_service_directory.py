@@ -16,6 +16,8 @@ class ClaimDomainTests(SimpleTestCase):
         self.assertFalse(self.claim('a@notalsglobal.com', 'alsglobal.com').domain_matches)
         self.assertFalse(self.claim('a@alsglobal.com', '').domain_matches)
         self.assertEqual(self.claim('A@ALSGlobal.com', 'alsglobal.com').email_domain, 'alsglobal.com')
+        self.assertTrue(self.claim('a@bmo.com', 'capitalmarkets.bmo.com').domain_matches)
+        self.assertFalse(self.claim('a@mo.com', 'capitalmarkets.bmo.com').domain_matches)
 
     def test_token_hash_and_free_mail(self):
         self.assertEqual(len(_hash('x')), 64)

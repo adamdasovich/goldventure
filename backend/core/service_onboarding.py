@@ -34,7 +34,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
 from django.conf import settings
@@ -108,8 +108,9 @@ def normalise_url(url: str) -> str:
     return url
 
 
-def check_url(url: str) -> Tuple[str, str]:
-    """(normalised url, domain), or StepStop."""
+def check_url(url: str, target_id: Optional[int] = None) -> Tuple[str, str]:
+    """(normalised url, domain), or StepStop. ``target_id`` is the firm the
+    run fills in, which may already hold the domain."""
     from .models.services import ServiceProvider
     from .security_utils import is_safe_url
 
@@ -122,7 +123,7 @@ def check_url(url: str) -> Tuple[str, str]:
     domain = domain_of(url)
     if not domain:
         raise StepStop(f'No host in {url}')
-    existing = ServiceProvider.objects.filter(domain=domain, is_deleted=False).first()
+    existing = ServiceProvider.objects.filter(domain=domain, is_deleted=False).exclude(pk=target_id).first()
     if existing is not None:
         raise StepStop(f'{existing.name} (id {existing.id}) already has {domain}')
     return url, domain
@@ -548,9 +549,11 @@ def find_seeded_match(name: str, legal_name: str = ''):
     return alias.provider if alias else None
 
 
-def save_provider(clean: Dict, url: str, kind: str, publish: bool):
-    """Create the provider, or fill in the seeded row of the same name.
-    Returns (provider, created)."""
+def save_provider(clean: Dict, url: str, kind: str, publish: bool, target=None):
+    """Create the provider, or fill in the seeded row of the same name, or
+    ``target`` when the run was started for a named firm (the site's own
+    name often differs from the seed's: "Activation Laboratories" for
+    Actlabs). Returns (provider, created)."""
     from .models.services import (ServiceCategory, ServiceCertification, ServiceOffering, ServiceOffice,
                                   ServiceProvider)
 
@@ -561,7 +564,7 @@ def save_provider(clean: Dict, url: str, kind: str, publish: bool):
     kind = kind if kind in ('service', 'dealer') else clean.get('kind') or 'service'
 
     with transaction.atomic():
-        provider = find_seeded_match(clean['name'], clean.get('legal_name', ''))
+        provider = target or find_seeded_match(clean['name'], clean.get('legal_name', ''))
         created = provider is None
         if created:
             provider = ServiceProvider(name=clean['name'], kind=kind, source='url_onboarding')
@@ -638,7 +641,7 @@ def run_onboarding(run, browser: bool = False) -> str:
     run.save(update_fields=['status'])
     try:
         if not run.step_done('check_url'):
-            url, domain = check_url(run.url)
+            url, domain = check_url(run.url, target_id=run.provider_id)
             run.url = url
             run.save(update_fields=['url'])
             run.mark('check_url', 'done', domain)
@@ -672,7 +675,7 @@ def run_onboarding(run, browser: bool = False) -> str:
         clean = (run.extracted or {}).get('clean') or {}
 
         if not run.step_done('save'):
-            provider, created = save_provider(clean, run.url, run.kind, run.publish)
+            provider, created = save_provider(clean, run.url, run.kind, run.publish, target=run.provider)
             run.provider = provider
             run.save(update_fields=['provider'])
             run.mark('save', 'done', ('created ' if created else 'filled in the seeded row ') +
