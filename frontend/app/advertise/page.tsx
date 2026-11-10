@@ -13,14 +13,12 @@ const CONTACT = "info@juniorminingintelligence.com";
 // is cached an hour and the save clears it).
 export const revalidate = 60;
 
-// Unlisted until the owner has read it: no index, no menu link, no sitemap
-// entry. Remove `robots` and add the page to the sitemap to publish it.
+// Published 2026-11-10: in the sitemap and the homepage footer.
 export const metadata: Metadata = {
   title: "Advertise on Junior Mining Intelligence",
   description:
     "Flat-fee placements on Junior Mining Intelligence, sold directly and labelled as paid, with the audience measured each month.",
   alternates: { canonical: `${BASE}/advertise` },
-  robots: { index: false, follow: false },
 };
 
 interface Totals {

@@ -469,7 +469,7 @@ export default function HomeClient({
               &copy; {new Date().getFullYear()} Junior Mining Intelligence. All
               rights reserved.
             </p>
-            <div className="flex gap-4 text-sm text-slate-500">
+            <div className="flex flex-wrap justify-center gap-x-4 gap-y-6 text-sm text-slate-500">
               <Link
                 href="/about"
                 className="inline-block py-3 -my-3 hover:text-gold-400 transition-colors"
@@ -493,6 +493,12 @@ export default function HomeClient({
                 className="inline-block py-3 -my-3 hover:text-gold-400 transition-colors"
               >
                 Guides
+              </Link>
+              <Link
+                href="/advertise"
+                className="inline-block py-3 -my-3 hover:text-gold-400 transition-colors"
+              >
+                Advertise
               </Link>
             </div>
           </div>

@@ -48,6 +48,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/privacy": "2026-11-03",
   "/platform": "2026-11-03",
   "/daily-briefing": "2026-11-03",
+  "/advertise": "2026-11-10",
 
   // Guides
   "/guides": "2026-11-03",

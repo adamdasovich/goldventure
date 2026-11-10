@@ -541,8 +541,8 @@ crawl_service_releases --provider ID [--news-url URL] [--apply]`.
   only, the tier never read; mentions count when confirmed or at 0.8;
   Evidence rows kind `provider` (the firm), `web` (its posts), `release`.
 - Tests: `core/tests_service_mentions.py` (no database).
-- Media kit `/advertise` (2026-11-09, unlisted: `robots` noindex, not in the
-  menu or sitemap until the owner publishes it): the Core Shack rate card,
+- Media kit `/advertise` (2026-11-09; published 2026-11-10: indexed, in the
+  sitemap and the homepage footer): the Core Shack rate card,
   edited by the owner on `/admin/advertise` (`AdvertisingRates`, one row,
   migration 0138; terms and default prices in `core/advertising.py`
   `CORE_SHACK_RATES`; a save clears the API cache and the page's ISR is
