@@ -9,7 +9,9 @@ const API_BASE_URL =
   "http://localhost:8000/api";
 const CONTACT = "info@juniorminingintelligence.com";
 
-export const revalidate = 3600;
+// A minute, so a rate change on /admin/advertise shows at once (the API
+// is cached an hour and the save clears it).
+export const revalidate = 60;
 
 // Unlisted until the owner has read it: no index, no menu link, no sitemap
 // entry. Remove `robots` and add the page to the sitemap to publish it.
@@ -56,6 +58,7 @@ interface Rates {
   core_shack: { term: string; buys: string; founding: number; list: number }[];
   make_good_impressions: number;
   list_rate_engaged_sessions: number;
+  directory_founding?: number;
 }
 
 async function getAdvertise(): Promise<{
@@ -64,7 +67,7 @@ async function getAdvertise(): Promise<{
 } | null> {
   try {
     const res = await fetch(`${API_BASE_URL}/advertise/`, {
-      next: { revalidate: 3600 },
+      next: { revalidate: 60 },
     });
     if (!res.ok) return null;
     return await res.json();
@@ -323,7 +326,8 @@ export default async function AdvertisePage() {
               ? `: ${n(a.platform.service_firms)} firms so far`
               : ""}
             . Listings and page sponsorships open when its pages go live, with
-            founding listings from C$300 a year. Write to be on the first list.
+            founding listings from C${n(rates?.directory_founding ?? 300)} a
+            year. Write to be on the first list.
           </p>
         </section>
 

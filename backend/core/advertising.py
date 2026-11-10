@@ -25,7 +25,8 @@ from typing import Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 CURRENCY = 'CAD'
-# The Core Shack rate card: (term, what it buys, founding, list).
+# The Core Shack terms: (term, what it buys, founding, list). The prices are
+# the defaults; the owner's prices live in AdvertisingRates (/admin/advertise).
 CORE_SHACK_RATES = [
     ('Week', 'One week, Monday to Sunday', 150, 500),
     ('Month', 'Four weeks within a quarter', 500, 1600),
@@ -36,17 +37,89 @@ CORE_SHACK_RATES = [
 MAKE_GOOD_IMPRESSIONS = 150
 # Gate A: list rates apply from here (engaged sessions a month, two months running).
 LIST_RATE_ENGAGED_SESSIONS = 3000
+# A founding directory listing, a year (the directory's paid tiers are not sold yet).
+DIRECTORY_FOUNDING = 300
 EXCLUDED_COUNTRIES = ('Singapore', 'China')
 GA4_ENV_FILE = '/etc/goldventure/ga4.env'
 
+PRICE_RANGE = (0, 100_000)
+MAKE_GOOD_RANGE = (0, 100_000)
+LIST_RATE_RANGE = (100, 10_000_000)
+SETTINGS_FIELDS = ('make_good_impressions', 'list_rate_engaged_sessions', 'directory_founding')
 
-def rate_card() -> Dict:
+
+def rate_card(row=None) -> Dict:
+    """The card /advertise shows: ``row`` is the AdvertisingRates row, None
+    for the defaults."""
+    prices = (getattr(row, 'core_shack', None) or {}) if row is not None else {}
+    card = []
+    for term, buys, founding, list_price in CORE_SHACK_RATES:
+        p = prices.get(term) or {}
+        card.append({'term': term, 'buys': buys,
+                     'founding': int(p.get('founding', founding)), 'list': int(p.get('list', list_price))})
     return {
         'currency': CURRENCY,
-        'core_shack': [{'term': t, 'buys': b, 'founding': f, 'list': li} for t, b, f, li in CORE_SHACK_RATES],
-        'make_good_impressions': MAKE_GOOD_IMPRESSIONS,
-        'list_rate_engaged_sessions': LIST_RATE_ENGAGED_SESSIONS,
+        'core_shack': card,
+        'make_good_impressions': getattr(row, 'make_good_impressions', MAKE_GOOD_IMPRESSIONS),
+        'list_rate_engaged_sessions': getattr(row, 'list_rate_engaged_sessions', LIST_RATE_ENGAGED_SESSIONS),
+        'directory_founding': getattr(row, 'directory_founding', DIRECTORY_FOUNDING),
     }
+
+
+def _whole(value, lo: int, hi: int) -> Tuple[Optional[int], Optional[str]]:
+    if isinstance(value, bool):
+        return None, 'A whole number.'
+    try:
+        n = int(str(value).replace(',', '').strip())
+    except (TypeError, ValueError):
+        return None, 'A whole number.'
+    if not lo <= n <= hi:
+        return None, f'Between {lo:,} and {hi:,}.'
+    return n, None
+
+
+def validate_rates(body: Dict, current: Dict) -> Tuple[Dict, Dict]:
+    """(changes, errors) for a PATCH to the rate card. ``current`` is
+    rate_card(row). ``body`` may carry ``core_shack`` as
+    [{term, founding, list}] and any of SETTINGS_FIELDS; anything else is
+    ignored. Changes hold the full price dict (every term) when any price
+    is sent. A founding price above the term's list price is refused."""
+    errors: Dict[str, str] = {}
+    changes: Dict = {}
+    terms = [t for t, *_ in CORE_SHACK_RATES]
+    if 'core_shack' in body:
+        sent = body.get('core_shack')
+        if not isinstance(sent, list):
+            errors['core_shack'] = 'A list of terms.'
+        else:
+            prices = {r['term']: {'founding': r['founding'], 'list': r['list']} for r in current['core_shack']}
+            for item in sent:
+                term = (item or {}).get('term') if isinstance(item, dict) else None
+                if term not in terms:
+                    errors['core_shack'] = f"Unknown term {term!r}."
+                    continue
+                for key in ('founding', 'list'):
+                    if key in item:
+                        n, err = _whole(item[key], *PRICE_RANGE)
+                        if err:
+                            errors[f'{term}.{key}'] = err
+                        else:
+                            prices[term][key] = n
+            for term in terms:
+                if (f'{term}.founding' not in errors and f'{term}.list' not in errors
+                        and prices[term]['founding'] > prices[term]['list']):
+                    errors[f'{term}.founding'] = 'No more than the list price.'
+            changes['core_shack'] = prices
+    ranges = {'make_good_impressions': MAKE_GOOD_RANGE, 'list_rate_engaged_sessions': LIST_RATE_RANGE,
+              'directory_founding': PRICE_RANGE}
+    for field in SETTINGS_FIELDS:
+        if field in body:
+            n, err = _whole(body[field], *ranges[field])
+            if err:
+                errors[field] = err
+            else:
+                changes[field] = n
+    return changes, errors
 
 
 def last_full_month(today: Optional[date] = None) -> Tuple[date, date]:

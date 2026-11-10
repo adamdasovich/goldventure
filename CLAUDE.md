@@ -542,9 +542,11 @@ crawl_service_releases --provider ID [--news-url URL] [--apply]`.
   Evidence rows kind `provider` (the firm), `web` (its posts), `release`.
 - Tests: `core/tests_service_mentions.py` (no database).
 - Media kit `/advertise` (2026-11-09, unlisted: `robots` noindex, not in the
-  menu or sitemap until the owner publishes it): the Core Shack rate card
-  from `core/advertising.py` (`CORE_SHACK_RATES`, the one place the prices
-  live) and the month's audience from `AudienceSnapshot` (migration 0137):
+  menu or sitemap until the owner publishes it): the Core Shack rate card,
+  edited by the owner on `/admin/advertise` (`AdvertisingRates`, one row,
+  migration 0138; terms and default prices in `core/advertising.py`
+  `CORE_SHACK_RATES`; a save clears the API cache and the page's ISR is
+  60 s) and the month's audience from `AudienceSnapshot` (migration 0137):
   GA4 with Singapore and China excluded plus the database's own counts,
   frozen on the 1st at 5:20 AM ET (`tasks_advertising`, `default`);
   `manage.py refresh_audience_snapshot [--month YYYY-MM] [--apply]`.
