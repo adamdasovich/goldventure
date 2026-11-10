@@ -548,7 +548,32 @@ crawl_service_releases --provider ID [--news-url URL] [--apply]`.
   (`mcp_servers/services_tools.py`, server `services`): published firms
   only, the tier never read; mentions count when confirmed or at 0.8;
   Evidence rows kind `provider` (the firm), `web` (its posts), `release`.
-- Tests: `core/tests_service_mentions.py` (no database).
+- Tests: `core/tests_service_mentions.py`, `core/tests_service_directory.py`
+  (no database).
+- Public directory (Phase 2, 2026-11-10; unlisted until the owner publishes:
+  `DIRECTORY_PUBLIC` in `frontend/lib/serviceDirectory.ts` switches the
+  noindex, the sitemap entries and the company/project panels, which show
+  to superusers only while it is false). `/services` (filters: kind,
+  commodity, region code, words), `/services/<category-slug>`,
+  `/services/<id>-<slug>` (evidence table, quoted release sentences, the
+  firm's own words and posts, claim panel); unknown ids and categories call
+  `notFound()`. Data and ordering in `core/service_directory.py` (public
+  statuses only, the tier never read, cached under a version key that every
+  admin, claim and member change bumps); API in `core/views/services.py`
+  (`services/`, `services/<id>/`, `services/sitemap/`,
+  `companies/<id>/service-providers/`, `projects/<id>/service-providers/`).
+  Panels: `components/services/ServiceProvidersPanel.tsx` on the company
+  profile (after Reports on file) and the project page (before Related).
+- Claims (migration 0140, `core/service_claims.py`): a signed-in user asks
+  to claim or remove a profile with a work email (personal domains refused)
+  and job title; a link (SHA-256 stored, 7 days) confirms the address, the
+  admin is mailed, and the Claims tab on `/admin/service-providers` approves
+  or rejects. A claim adds a `ServiceProviderMember` and sets `claimed`
+  (`verification_method` domain_email when the email's domain is the
+  firm's, else admin); a removal sets `opted_out`, which hides the firm
+  everywhere, Socrates included. Members edit the basics on
+  `/account/service-listing` (`account/service-listings/<id>/`); categories,
+  aliases and mentions stay the admin's. Privacy policy updated 2026-11-10.
 - Media kit `/advertise` (2026-11-09; published 2026-11-10: indexed, in the
   sitemap and the homepage footer): the Core Shack rate card,
   edited by the owner on `/admin/advertise` (`AdvertisingRates`, one row,

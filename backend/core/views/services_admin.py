@@ -14,8 +14,11 @@ Superuser API for the service and dealer directory (Phase 1).
   GET  /api/admin/services/review/                    the firm-level review: one card per firm
   POST /api/admin/services/providers/<id>/trust/      {trusted: bool}: confirm its 0.8 mentions, now and later
   POST /api/admin/services/providers/<id>/releases/   crawl its own news or blog posts (24 months)
+  GET  /api/admin/services/claims/                    claim and removal requests (?status)
+  POST /api/admin/services/claims/<id>/               {action: approve | reject, notes}
 
-Nothing here is public: the directory pages come in Phase 2.
+Every change here moves the public directory's cache version
+(core/service_directory.bump_cache), so /services shows it at once.
 """
 
 import logging
@@ -32,6 +35,7 @@ from ..models.services import (KINDS, ServiceCategory, ServiceMention, ServiceOn
                                ServiceProviderAlias)
 from ..permissions import IsSuperUser
 from ..service_catalog import domain_of
+from ..service_directory import bump_cache
 from ..trading_calendar import today_et
 
 logger = logging.getLogger(__name__)
@@ -156,6 +160,7 @@ def admin_service_providers(request):
             cats = ServiceCategory.objects.filter(slug__in=request.data.get('categories') or [])
             p.categories.add(*cats)
             _apply_aliases(p, request.data.get('aliases') or [{'alias': name, 'case_sensitive': False}])
+        bump_cache()
         return Response(_detail(p), status=status.HTTP_201_CREATED)
 
     qs = ServiceProvider.objects.filter(is_deleted=False).prefetch_related('categories')
@@ -181,6 +186,7 @@ def admin_service_provider_detail(request, provider_id):
         return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
     if request.method == 'DELETE':
         p.soft_delete()
+        bump_cache()
         return Response(status=status.HTTP_204_NO_CONTENT)
     if request.method == 'PATCH':
         data = request.data
@@ -216,6 +222,7 @@ def admin_service_provider_detail(request, provider_id):
                 p.categories.set(ServiceCategory.objects.filter(slug__in=data.get('categories') or []))
             if 'aliases' in data:
                 _apply_aliases(p, data.get('aliases'))
+        bump_cache()
         p = _counts(ServiceProvider.objects.filter(pk=p.pk)).first()
     return Response(_detail(p))
 
@@ -318,6 +325,7 @@ def admin_service_mention_review(request):
     reviewed = {'reviewed_by': request.user, 'reviewed_at': timezone.now()} if new_status != 'pending' \
         else {'reviewed_by': None, 'reviewed_at': None}
     n = ServiceMention.objects.filter(id__in=ids).update(status=new_status, **reviewed)
+    bump_cache()
     return Response({'updated': n})
 
 
@@ -350,6 +358,7 @@ def admin_service_provider_trust(request, provider_id):
         else:
             p.mentions_trusted_at, p.mentions_trusted_by = None, None
         p.save(update_fields=['mentions_trusted_at', 'mentions_trusted_by', 'updated_at'])
+    bump_cache()
     return Response({'trusted': bool(p.mentions_trusted_at), 'confirmed': confirmed,
                      'mentions_trusted_at': p.mentions_trusted_at.isoformat() if p.mentions_trusted_at else None})
 
@@ -417,3 +426,53 @@ def admin_service_review(request):
         'trusted_firms': trusted,
         'threshold': threshold,
     })
+
+
+def _claim(c) -> dict:
+    p = c.provider
+    return {
+        'id': c.id, 'intent': c.intent, 'intent_label': c.get_intent_display(),
+        'status': c.status, 'status_label': c.get_status_display(),
+        'provider': {'id': p.id, 'name': p.name, 'path': p.profile_path, 'domain': p.domain or None,
+                     'status': p.status, 'members': p.members.count()},
+        'user': {'id': c.user_id, 'email': c.user.email, 'name': c.user.get_full_name() or c.user.username},
+        'work_email': c.work_email, 'email_domain': c.email_domain, 'domain_matches': c.domain_matches,
+        'job_title': c.job_title, 'message': c.message,
+        'email_verified_at': c.email_verified_at.isoformat() if c.email_verified_at else None,
+        'review_notes': c.review_notes, 'reviewed_at': c.reviewed_at.isoformat() if c.reviewed_at else None,
+        'created_at': c.created_at.isoformat(),
+    }
+
+
+@api_view(['GET'])
+@permission_classes([IsSuperUser])
+def admin_service_claims(request):
+    from ..models.services import ServiceClaimRequest
+
+    qs = ServiceClaimRequest.objects.select_related('provider', 'user')
+    st = request.GET.get('status') or 'open'
+    if st == 'open':
+        qs = qs.filter(status__in=ServiceClaimRequest.OPEN)
+    elif st in {k for k, _ in ServiceClaimRequest.STATUS}:
+        qs = qs.filter(status=st)
+    counts = dict(ServiceClaimRequest.objects.values_list('status').annotate(n=Count('id')))
+    return Response({'results': [_claim(c) for c in qs.order_by('-created_at')[:200]], 'counts': counts})
+
+
+@api_view(['POST'])
+@permission_classes([IsSuperUser])
+def admin_service_claim_decide(request, claim_id):
+    from ..models.services import ServiceClaimRequest
+    from ..service_claims import decide
+
+    c = ServiceClaimRequest.objects.select_related('provider', 'user').filter(pk=claim_id).first()
+    if c is None:
+        return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
+    action = request.data.get('action')
+    if action not in ('approve', 'reject'):
+        return Response({'error': 'action must be approve or reject'}, status=status.HTTP_400_BAD_REQUEST)
+    err = decide(c, request.user, action == 'approve', str(request.data.get('notes') or ''))
+    if err:
+        return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
+    c.refresh_from_db()
+    return Response(_claim(c))

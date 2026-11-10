@@ -15,6 +15,7 @@ import { termPageAnchors } from "@/lib/glossaryTermExtras";
 import { lastModifiedFor, safeLastModified } from "@/lib/routeLastModified";
 import { TOOLS } from "./investor-tools/tools";
 import { BETA_FREE_ACCESS } from "@/lib/beta";
+import { DIRECTORY_PUBLIC } from "@/lib/serviceDirectory";
 import { insiderPageIndexable } from "@/lib/insiderIndexing";
 import {
   fetchProjectPages,
@@ -792,11 +793,49 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.6,
   }));
 
+  // The service and dealer directory: /services, its categories and every
+  // public profile, once the owner publishes it (DIRECTORY_PUBLIC).
+  let directoryRoutes: MetadataRoute.Sitemap = [];
+  if (DIRECTORY_PUBLIC) {
+    try {
+      const res = await fetch(`${API_BASE_URL}/services/sitemap/`, {
+        next: { revalidate: 3600 },
+      });
+      if (res.ok) {
+        const data: {
+          results: { path: string; updated_at: string | null }[];
+          categories: string[];
+        } = await res.json();
+        directoryRoutes = [
+          {
+            url: `${baseUrl}/services`,
+            changeFrequency: "weekly" as const,
+            priority: 0.6,
+          },
+          ...data.categories.map((slug) => ({
+            url: `${baseUrl}/services/${slug}`,
+            changeFrequency: "weekly" as const,
+            priority: 0.5,
+          })),
+          ...data.results.map((r) => ({
+            url: `${baseUrl}${r.path}`,
+            lastModified: safeLastModified(r.updated_at),
+            changeFrequency: "weekly" as const,
+            priority: 0.5,
+          })),
+        ];
+      }
+    } catch (error) {
+      console.error("Failed to fetch the directory for sitemap:", error);
+    }
+  }
+
   // One entry per URL. The tool catalogue lists the /insiders board, which
   // is also a static route, so /insiders was submitted twice.
   const seen = new Set<string>();
   return [
     ...staticRoutes,
+    ...directoryRoutes,
     ...publicAnswerRoutes,
     ...commodityFacetRoutes,
     ...glossaryCategoryRoutes,

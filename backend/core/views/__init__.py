@@ -45,6 +45,19 @@ from .services_admin import (  # noqa: F401
     admin_service_review,
     admin_service_provider_trust,
     admin_service_provider_releases,
+    admin_service_claims,
+    admin_service_claim_decide,
+)
+from .services import (  # noqa: F401
+    services_directory,
+    services_provider_detail,
+    company_service_providers,
+    project_service_providers,
+    services_sitemap,
+    services_claim,
+    services_claim_verify,
+    account_service_listings,
+    account_service_listing_detail,
 )
 from .socrates import (  # noqa: F401
     socrates_dialogues,

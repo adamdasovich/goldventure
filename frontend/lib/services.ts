@@ -244,4 +244,39 @@ export const servicesAdminAPI = {
     apiFetch<{ queued: string }>(`/admin/services/providers/${id}/releases/`, {
       method: "POST",
     }),
+  claims: (status = "open") =>
+    apiFetch<{ results: ServiceClaimRow[]; counts: Record<string, number> }>(
+      `/admin/services/claims/?status=${encodeURIComponent(status)}`,
+    ),
+  decideClaim: (id: number, action: "approve" | "reject", notes = "") =>
+    apiFetch<ServiceClaimRow>(`/admin/services/claims/${id}/`, {
+      method: "POST",
+      body: JSON.stringify({ action, notes }),
+    }),
 };
+
+export interface ServiceClaimRow {
+  id: number;
+  intent: "claim" | "remove";
+  intent_label: string;
+  status: string;
+  status_label: string;
+  provider: {
+    id: number;
+    name: string;
+    path: string;
+    domain: string | null;
+    status: string;
+    members: number;
+  };
+  user: { id: number; email: string; name: string };
+  work_email: string;
+  email_domain: string;
+  domain_matches: boolean;
+  job_title: string;
+  message: string;
+  email_verified_at: string | null;
+  review_notes: string;
+  reviewed_at: string | null;
+  created_at: string;
+}

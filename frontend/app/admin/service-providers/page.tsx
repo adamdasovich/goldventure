@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import ClaimsQueue from "@/components/services/ClaimsQueue";
 import {
   ONBOARDING_STEPS,
   servicesAdminAPI,
@@ -17,7 +18,7 @@ import {
   type ServiceProviderRow,
 } from "@/lib/services";
 
-type Tab = "onboard" | "firms" | "mentions";
+type Tab = "onboard" | "firms" | "mentions" | "claims";
 
 const field =
   "w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-gold-500 focus:outline-none";
@@ -423,8 +424,9 @@ export default function ServiceProvidersAdminPage() {
         Service providers and dealers
       </h1>
       <p className="mt-1 text-sm text-slate-400">
-        Onboard firms from their websites, keep their aliases right, and confirm
-        what the releases say they did. Nothing here is public yet.
+        Onboard firms from their websites, keep their aliases right, confirm
+        what the releases say they did, and review the firms&apos; claims. The
+        public pages are at <Link href="/services" className="text-gold-300 underline">/services</Link>.
       </p>
 
       <div className="mt-6 flex gap-2 border-b border-slate-700">
@@ -433,6 +435,7 @@ export default function ServiceProvidersAdminPage() {
             ["onboard", "Onboard from a URL"],
             ["firms", "Firms"],
             ["mentions", "Mentions to confirm"],
+            ["claims", "Claims"],
           ] as [Tab, string][]
         ).map(([key, text]) => (
           <button
@@ -463,6 +466,8 @@ export default function ServiceProvidersAdminPage() {
           {notice}
         </div>
       )}
+
+      {tab === "claims" && <ClaimsQueue />}
 
       {tab === "onboard" && (
         <section className="mt-6 space-y-6">

@@ -98,6 +98,8 @@ from .core_shack import (  # noqa: F401
 from .advertising import AdvertisingRates, AudienceSnapshot  # noqa: F401
 from .services import (  # noqa: F401
     ServiceCategory,
+    ServiceClaimRequest,
+    ServiceProviderMember,
     ServiceProvider,
     ServiceProviderAlias,
     ServiceOffering,

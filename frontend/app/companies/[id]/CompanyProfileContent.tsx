@@ -20,6 +20,7 @@ import FinancingTimeline, {
 } from "@/components/company/FinancingTimeline";
 import ReportsOnFile from "@/components/company/ReportsOnFile";
 import SimilarCompanies from "@/components/company/SimilarCompanies";
+import ServiceProvidersPanel from "@/components/services/ServiceProvidersPanel";
 
 /**
  * Server-rendered reference section for a company profile.
@@ -815,6 +816,9 @@ export default function CompanyProfileContent({
 
         {/* ---------- processed technical reports ---------- */}
         <ReportsOnFile reports={reports} company={company} />
+
+        {/* ---------- firms its releases name (directory, Phase 2) ---------- */}
+        <ServiceProvidersPanel companyId={company.id} name={company.name} />
 
         {/* ---------- financing history ---------- */}
         {financings.length > 0 && (

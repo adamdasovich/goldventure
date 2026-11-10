@@ -220,6 +220,21 @@ urlpatterns = [
          name='admin_service_provider_trust'),
     path('admin/services/providers/<int:provider_id>/releases/', views.admin_service_provider_releases,
          name='admin_service_provider_releases'),
+    path('admin/services/claims/', views.admin_service_claims, name='admin_service_claims'),
+    path('admin/services/claims/<int:claim_id>/', views.admin_service_claim_decide, name='admin_service_claim_decide'),
+    # The public directory (core/views/services.py, Phase 2)
+    path('services/', views.services_directory, name='services_directory'),
+    path('services/sitemap/', views.services_sitemap, name='services_sitemap'),
+    path('services/claims/verify/', views.services_claim_verify, name='services_claim_verify'),
+    path('services/<int:provider_id>/', views.services_provider_detail, name='services_provider_detail'),
+    path('services/<int:provider_id>/claim/', views.services_claim, name='services_claim'),
+    path('companies/<int:company_id>/service-providers/', views.company_service_providers,
+         name='company_service_providers'),
+    path('projects/<int:project_id>/service-providers/', views.project_service_providers,
+         name='project_service_providers'),
+    path('account/service-listings/', views.account_service_listings, name='account_service_listings'),
+    path('account/service-listings/<int:provider_id>/', views.account_service_listing_detail,
+         name='account_service_listing_detail'),
 
     # JMI market indexes (core/views/indexes.py)
     path('indexes/', views.indexes_list, name='indexes_list'),

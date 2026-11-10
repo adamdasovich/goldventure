@@ -26,6 +26,7 @@ import {
   type ProjectDetail,
 } from "./projectData";
 import { fmtDate, num } from "@/lib/format";
+import ServiceProvidersPanel from "@/components/services/ServiceProvidersPanel";
 
 /**
  * /companies/{id}-{slug}/projects/{projectId}: one mineral project, with
@@ -789,6 +790,8 @@ export default async function ProjectPage({ params }: Props) {
               </ul>
             </section>
           )}
+
+          <ServiceProvidersPanel projectId={project.id} name={company.name} />
 
           <section id="related">
             <h2 className="text-2xl font-bold text-gold-400 mb-4">Related</h2>

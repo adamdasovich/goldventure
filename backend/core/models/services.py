@@ -128,6 +128,8 @@ class ServiceProvider(models.Model):
     verified_at = models.DateTimeField(null=True, blank=True)
     verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                     on_delete=models.SET_NULL, related_name='+')
+    verification_method = models.CharField(max_length=20, blank=True, default='',
+                                           help_text="How the claim was checked: domain_email or admin")
 
     is_active = models.BooleanField(default=True)
     is_deleted = models.BooleanField(default=False, db_index=True)
@@ -379,3 +381,77 @@ class ServiceOnboardingRun(models.Model):
 
     def step_done(self, step: str) -> bool:
         return (self.steps or {}).get(step, {}).get('status') in ('done', 'skipped')
+
+
+class ServiceProviderMember(models.Model):
+    """A user who manages a firm's profile, added when an admin approves
+    their claim (ServiceClaimRequest). Members edit the profile's basics on
+    /account/service-listing; categories, aliases and mentions stay the
+    admin's."""
+    ROLES = [('owner', 'Owner'), ('editor', 'Editor')]
+    VERIFIED_VIA = [('domain_email', "Work email on the firm's domain"), ('admin', 'Checked by an admin')]
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='service_memberships')
+    provider = models.ForeignKey(ServiceProvider, on_delete=models.CASCADE, related_name='members')
+    role = models.CharField(max_length=10, choices=ROLES, default='owner')
+    verified_via = models.CharField(max_length=20, choices=VERIFIED_VIA, default='admin')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'service_provider_members'
+        constraints = [models.UniqueConstraint(fields=['user', 'provider'], name='uniq_svc_member')]
+
+    def __str__(self):
+        return f"{self.user_id} -> {self.provider_id}"
+
+
+class ServiceClaimRequest(models.Model):
+    """A firm claiming its profile, or asking for it to be removed. The
+    requester confirms the work email by a link sent to it, then an admin
+    approves on /admin/service-providers (the CompanyAccessRequest pattern
+    with the email step added): a claim adds a member, a removal sets the
+    profile to opted_out. Only the token's SHA-256 is stored."""
+    INTENTS = [('claim', 'Claim the profile'), ('remove', 'Remove the profile')]
+    STATUS = [
+        ('awaiting_email', 'Waiting for the email link'),
+        ('pending', 'Waiting for review'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+        ('cancelled', 'Cancelled'),
+    ]
+    OPEN = ('awaiting_email', 'pending')
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='service_claims')
+    provider = models.ForeignKey(ServiceProvider, on_delete=models.CASCADE, related_name='claims')
+    intent = models.CharField(max_length=10, choices=INTENTS, default='claim')
+    work_email = models.EmailField()
+    job_title = models.CharField(max_length=120)
+    message = models.CharField(max_length=1000, blank=True, default='')
+    token_hash = models.CharField(max_length=64, db_index=True)
+    email_verified_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS, default='awaiting_email')
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                 on_delete=models.SET_NULL, related_name='+')
+    review_notes = models.CharField(max_length=500, blank=True, default='')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'service_claim_requests'
+        ordering = ['-created_at']
+        constraints = [models.UniqueConstraint(
+            fields=['user', 'provider'], condition=models.Q(status__in=('awaiting_email', 'pending')),
+            name='uniq_open_svc_claim_per_user')]
+        indexes = [models.Index(fields=['status', '-created_at'], name='idx_svc_claim_status')]
+
+    def __str__(self):
+        return f"{self.intent} {self.provider_id} by {self.user_id} ({self.status})"
+
+    @property
+    def email_domain(self) -> str:
+        return self.work_email.rsplit('@', 1)[-1].lower() if '@' in self.work_email else ''
+
+    @property
+    def domain_matches(self) -> bool:
+        d, firm = self.email_domain, (self.provider.domain or '').lower()
+        return bool(d and firm and (d == firm or d.endswith('.' + firm)))
