@@ -72,13 +72,18 @@ def _list(names):
 def render(p, ev: dict, email: str, sender_name: str, postal: str) -> tuple[str, str]:
     url = f"{SITE}{p.profile_path}"
     dealer = p.kind == "dealer"
-    roles = ", ".join(f"{r} {n}" for r, n in ev["roles"][:3])
-    examples = f", including {_list(ev['examples'])}" if ev["examples"] else ""
-    where = f" with a work email at {p.domain}" if p.domain else ""
+    if len(ev["roles"]) == 1:
+        roles = f", as their {ev['roles'][0][0]}"
+    elif ev["roles"]:
+        roles = " (" + ", ".join(f"{r} {n}" for r, n in ev["roles"][:3]) + ")"
+    else:
+        roles = ""
+    examples = f". They include {_list(ev['examples'])}" if ev["examples"] else ""
+    where = f" (it takes a work email at {p.domain})" if p.domain else ""
     subject = f"{p.name} in the Junior Mining Intelligence directory"
     body = f"""Hi,
 
-I run Junior Mining Intelligence, a free research site for junior mining investors. In the last 12 months, {ev['companies']} junior mining companies named {p.name} in {ev['named']} of their news releases ({roles}){examples}.
+I run Junior Mining Intelligence, a free research site for junior mining investors. In the last 12 months, {ev['companies']} junior mining companies named {p.name} in {ev['named']} of their news releases{roles}{examples}.
 
 Those mentions are now on a free profile in our new directory of {"investment dealers" if dealer else "service companies"} that work with junior miners:
 
@@ -86,7 +91,7 @@ Those mentions are now on a free profile in our new directory of {"investment de
 
 Each entry quotes the sentence from the company's release and links to the release itself.
 
-From the "Is this your firm?" box on the page{where}, you can claim the profile and add your description, services, offices and contacts, correct anything we have wrong, or ask us to take the page down. The profile is free.
+From the "Is this your firm?" box on the page, you can claim the profile{where} and add your description, services, offices and contacts, correct anything we have wrong, or ask us to take the page down. The profile is free.
 
 If this isn't the right inbox, I'd be grateful if you passed it to whoever handles marketing or business development.
 
