@@ -550,10 +550,12 @@ crawl_service_releases --provider ID [--news-url URL] [--apply]`.
   Evidence rows kind `provider` (the firm), `web` (its posts), `release`.
 - Tests: `core/tests_service_mentions.py`, `core/tests_service_directory.py`
   (no database).
-- Public directory (Phase 2, 2026-11-10; unlisted until the owner publishes:
-  `DIRECTORY_PUBLIC` in `frontend/lib/serviceDirectory.ts` switches the
-  noindex, the sitemap entries and the company/project panels, which show
-  to superusers only while it is false). `/services` (filters: kind,
+- Public directory (Phase 2, published 2026-11-10: `DIRECTORY_PUBLIC` in
+  `frontend/lib/serviceDirectory.ts` switches the noindex, the sitemap
+  entries and the company/project panels, which show to superusers only
+  when it is false; the menu link is "Service Directory" in the Tools
+  menu's Research group, `TOOLS_MENU` in `components/SiteHeader.tsx`, which
+  the homepage footer also lists). `/services` (filters: kind,
   commodity, region code, words), `/services/<category-slug>`,
   `/services/<id>-<slug>` (evidence table, quoted release sentences, the
   firm's own words and posts, claim panel); unknown ids and categories call

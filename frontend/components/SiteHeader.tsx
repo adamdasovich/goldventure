@@ -127,6 +127,12 @@ export const TOOLS_MENU: ToolsLink[] = [
     group: "Research",
   },
   {
+    href: "/services",
+    label: "Service Directory",
+    desc: "Labs, drillers, consultants and dealers",
+    group: "Research",
+  },
+  {
     href: "/platform",
     label: "Platform Map",
     desc: "Everything on the platform, in one view",

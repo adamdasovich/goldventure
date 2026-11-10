@@ -7,11 +7,12 @@
 import { apiFetch } from "@/lib/api";
 
 /**
- * Off until the owner has reviewed the directory: the pages carry noindex,
- * the sitemap leaves them out, nothing in the menu links to them, and the
- * company and project panels show only to superusers. Flip to publish.
+ * Published 2026-11-10 after the owner's review. False puts the directory
+ * back to unlisted: the pages carry noindex, the sitemap leaves them out,
+ * and the company and project panels show only to superusers (the Tools
+ * menu link in components/SiteHeader.tsx is separate).
  */
-export const DIRECTORY_PUBLIC = false;
+export const DIRECTORY_PUBLIC = true;
 
 const SERVER_API =
   process.env.API_BASE_URL ||

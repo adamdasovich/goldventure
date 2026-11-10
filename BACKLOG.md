@@ -11,7 +11,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## In progress
 
-- [>] billing -- advertising programme, Phase 2 of 4 built 2026-11-10 and deployed unlisted (public /services directory, company and project panels, claim and removal with email confirmation, member editing, privacy policy; publish = `DIRECTORY_PUBLIC` in frontend/lib/serviceDirectory.ts after the owner's review). Phase 1 (plan: claude.ai/artifact/Pk8fJXpMjVgzgJZMBehNYT): service and dealer directory models, release-mention extraction, superuser onboarding from a website URL, /admin/service-providers; written 2026-11-09. Next gate: 50 firms with five or more verified mentions <!-- 2026-11-09 -->
+- [>] billing -- advertising programme, Phase 2 of 4 published 2026-11-10 (public /services directory in the Tools menu, company and project panels, claim and removal with email confirmation, member editing, privacy policy). Next gate: 20 claimed profiles, then Phase 3 (paid tiers). Phase 1 (plan: claude.ai/artifact/Pk8fJXpMjVgzgJZMBehNYT): service and dealer directory models, release-mention extraction, superuser onboarding from a website URL, /admin/service-providers; written 2026-11-09. Next gate: 50 firms with five or more verified mentions <!-- 2026-11-09 -->
 
 ## Waiting on someone else
 
