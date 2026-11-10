@@ -69,16 +69,22 @@ def _list(names):
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def possessive(name: str) -> str:
+    return f"{name}'" if name.endswith("s") else f"{name}'s"
+
+
 def render(p, ev: dict, email: str, sender_name: str, postal: str) -> tuple[str, str]:
     url = f"{SITE}{p.profile_path}"
     dealer = p.kind == "dealer"
+    # The leading role only: a breakdown shows the extractor's stray roles
+    # ("laboratory" for an engineering firm) to the one reader who knows.
     if len(ev["roles"]) == 1:
         roles = f", as their {ev['roles'][0][0]}"
     elif ev["roles"]:
-        roles = " (" + ", ".join(f"{r} {n}" for r, n in ev["roles"][:3]) + ")"
+        roles = f", mostly as their {ev['roles'][0][0]}"
     else:
         roles = ""
-    examples = f". They include {_list(ev['examples'])}" if ev["examples"] else ""
+    examples = f". They include {_list(ev['examples'])}".rstrip(".") if ev["examples"] else ""
     where = f" (it takes a work email at {p.domain})" if p.domain else ""
     subject = f"{p.name} in the Junior Mining Intelligence directory"
     body = f"""Hi,
@@ -100,7 +106,7 @@ Thanks,
 Junior Mining Intelligence
 {SITE}
 """
-    reason = (f"{email} is published on {p.domain} as {p.name}'s contact address" if email and p.domain
+    reason = (f"{email} is published on {p.domain} as {possessive(p.name)} contact address" if email and p.domain
               else f"you work with {p.name}")
     body += f"""
 --
