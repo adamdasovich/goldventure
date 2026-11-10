@@ -54,3 +54,14 @@ class AdvertisingTests(SimpleTestCase):
         self.assertIn('core_shack', errors)
         _, errors = ad.validate_rates({'list_rate_engaged_sessions': 'lots', 'directory_founding': True}, current)
         self.assertEqual(set(errors), {'list_rate_engaged_sessions', 'directory_founding'})
+
+    def test_feature_weeks(self):
+        self.assertEqual(ad.feature_weeks(date(2026, 11, 16), date(2026, 11, 22)), 1)
+        self.assertEqual(ad.feature_weeks(date(2026, 11, 16), date(2026, 11, 16)), 1)
+        self.assertEqual(ad.feature_weeks(date(2026, 11, 16), date(2026, 11, 23)), 2)
+        self.assertEqual(ad.feature_weeks(date(2026, 11, 16), date(2026, 11, 29)), 2)
+
+    def test_rate_card_names_the_plan_weeks(self):
+        card = ad.rate_card()
+        self.assertEqual(card['company_plan_weeks'], ad.COMPANY_PLAN_CORE_SHACK_WEEKS)
+        self.assertEqual(card['company_plan_annual'], 500)

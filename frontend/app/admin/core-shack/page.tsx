@@ -12,6 +12,8 @@ import {
   type CoreShackAdminList,
   type CoreShackAdminRow,
   type CoreShackCard as CoreShackCardData,
+  type CoreShackPaidBy,
+  type CoreShackPlanWeeks,
   fmtDate,
 } from "@/lib/coreShack";
 import { revalidateCoreShack } from "./actions";
@@ -27,6 +29,7 @@ type Form = {
   start_date: string;
   end_date: string;
   is_active: boolean;
+  paid_by: CoreShackPaidBy;
   disclosure_text: string;
   image_url: string;
   video_url: string;
@@ -67,6 +70,7 @@ function emptyForm(): Form {
     start_date: w.start,
     end_date: w.end,
     is_active: true,
+    paid_by: "invoice",
     disclosure_text: "",
     image_url: "",
     video_url: "",
@@ -92,6 +96,7 @@ function fromRow(r: CoreShackAdminRow): Form {
     start_date: r.start_date,
     end_date: r.end_date,
     is_active: r.is_active,
+    paid_by: r.paid_by ?? "invoice",
     disclosure_text: r.disclosure_text,
     image_url: r.image_url,
     video_url: r.video_url,
@@ -106,6 +111,17 @@ function fromRow(r: CoreShackAdminRow): Form {
     filings_url: r.filings_url,
   };
 }
+
+const PAID_BY_FALLBACK: { key: CoreShackPaidBy; label: string }[] = [
+  { key: "invoice", label: "Invoiced" },
+  { key: "company_plan", label: "Annual company plan" },
+  { key: "unpaid", label: "Unpaid (test or demonstration)" },
+];
+const PAID_BY_SHORT: Record<CoreShackPaidBy, string> = {
+  invoice: "invoiced",
+  company_plan: "plan week",
+  unpaid: "unpaid",
+};
 
 const STATUS_VARIANT: Record<string, "success" | "info" | "slate" | "warning"> =
   {
@@ -141,6 +157,7 @@ export default function CoreShackAdminPage() {
   const [projects, setProjects] = useState<
     { id: number; name: string; project_stage: string; is_flagship: boolean }[]
   >([]);
+  const [plan, setPlan] = useState<CoreShackPlanWeeks | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // State is set only in the response handlers, so the effect below can
@@ -199,6 +216,20 @@ export default function CoreShackAdminPage() {
       .catch(() => setProjects([]));
   }, [form.company_id]);
 
+  // The annual company plan's weeks, for the "Paid by" choice. The feature
+  // being edited is left out of the count, so its own week is not "used".
+  useEffect(() => {
+    if (!form.company_id) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the plan line when the company is removed; the fetch below only runs with one
+      setPlan(null);
+      return;
+    }
+    coreShackAPI.admin
+      .plan(form.company_id, typeof editing === "number" ? editing : undefined)
+      .then(setPlan)
+      .catch(() => setPlan(null));
+  }, [form.company_id, editing]);
+
   const limits = list?.limits ?? {
     headline: 60,
     pitch: 160,
@@ -236,6 +267,7 @@ export default function CoreShackAdminPage() {
     start_date: form.start_date,
     end_date: form.end_date,
     is_active: form.is_active,
+    paid_by: form.paid_by,
     disclosure_text: form.disclosure_text,
     image_url: form.image_url,
     video_url: form.video_url,
@@ -393,6 +425,9 @@ export default function CoreShackAdminPage() {
                   <Badge variant={STATUS_VARIANT[r.status] ?? "slate"}>
                     {r.status}
                   </Badge>
+                  <span className="ml-2 text-xs text-slate-500">
+                    {PAID_BY_SHORT[r.paid_by] ?? r.paid_by}
+                  </span>
                 </td>
                 <td className="px-3 py-2 text-slate-100">
                   {r.company.name}
@@ -611,6 +646,43 @@ export default function CoreShackAdminPage() {
               />
               Active (off = never shown, whatever the dates)
             </label>
+
+            <div>
+              <label className={label} htmlFor="core-shack-paid-by">
+                Paid by
+              </label>
+              <select
+                id="core-shack-paid-by"
+                className={field}
+                value={form.paid_by}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    paid_by: e.target.value as CoreShackPaidBy,
+                  }))
+                }
+              >
+                {(list?.paid_by_choices ?? PAID_BY_FALLBACK).map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              {form.company_id && plan && (
+                <p
+                  className={`mt-1 text-[11px] ${
+                    form.paid_by === "company_plan" &&
+                    (!plan.eligible || plan.remaining === 0)
+                      ? "text-amber-400"
+                      : "text-slate-500"
+                  }`}
+                >
+                  {plan.eligible
+                    ? `Annual company plan: ${plan.remaining} of ${plan.included} weeks left this plan year (${plan.period_start} to ${plan.period_end}).`
+                    : `No plan weeks: ${plan.reason}`}
+                </p>
+              )}
+            </div>
 
             <div>
               <label className={label}>Three live stats</label>

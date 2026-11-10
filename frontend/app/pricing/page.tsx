@@ -638,6 +638,19 @@ export default function PricingPage() {
                 <span className="text-gold-400 mt-0.5">&#10003;</span>
                 Post speaking events and conferences
               </li>
+              <li className="flex items-start gap-2 text-sm text-slate-300">
+                <span className="text-gold-400 mt-0.5">&#10003;</span>
+                <span>
+                  Annual plan: two weeks in the{" "}
+                  <Link
+                    href="/core-shack"
+                    className="text-gold-300 underline hover:text-gold-200"
+                  >
+                    Core Shack
+                  </Link>
+                  , the homepage&apos;s featured company
+                </span>
+              </li>
             </ul>
             <Button
               variant="secondary"

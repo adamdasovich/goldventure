@@ -341,6 +341,7 @@ def _row(f: CoreShackFeature) -> dict:
         'start_date': f.start_date.isoformat(),
         'end_date': f.end_date.isoformat(),
         'is_active': f.is_active,
+        'paid_by': f.paid_by,
         'disclosure_text': f.disclosure_text,
         'image_url': f.image_url,
         'video_url': f.video_url,
@@ -453,6 +454,20 @@ def _apply(f: CoreShackFeature, data: dict, creating: bool):
     if f.end_date < f.start_date:
         return 'end_date must be on or after start_date'
 
+    if 'paid_by' in data:
+        if data.get('paid_by') not in dict(CoreShackFeature.PAID_BY):
+            return f"paid_by must be one of {', '.join(dict(CoreShackFeature.PAID_BY))}"
+        f.paid_by = data['paid_by']
+    # A plan week is checked against the annual plan's allowance whenever
+    # what it counts against changes; editing the copy of a past plan week
+    # whose plan has since lapsed is not refused.
+    if f.paid_by == 'company_plan' and (
+            creating or any(k in data for k in ('paid_by', 'start_date', 'end_date', 'company_id'))):
+        from ..advertising import check_plan_week
+        err = check_plan_week(f.company, f.start_date, f.end_date, exclude_feature_id=f.pk)
+        if err:
+            return err
+
     if 'is_active' in data:
         f.is_active = bool(data.get('is_active'))
     if 'disclosure_text' in data:
@@ -509,6 +524,7 @@ def admin_core_shack(request):
     return Response({
         'results': [_row(f) for f in qs],
         'stat_choices': [{'key': k, 'label': v} for k, v in STAT_CHOICES],
+        'paid_by_choices': [{'key': k, 'label': v} for k, v in CoreShackFeature.PAID_BY],
         'limits': {'headline': HEADLINE_MAX, 'pitch': PITCH_MAX, 'cta_label': CTA_LABEL_MAX,
                    'filings_note': FILINGS_NOTE_MAX},
     })
@@ -581,3 +597,21 @@ def admin_core_shack_projects(request, company_id):
     rows = Project.objects.filter(company_id=company_id).order_by('-is_flagship', 'name').values(
         'id', 'name', 'project_stage', 'primary_commodity', 'is_flagship')[:50]
     return Response({'results': list(rows)})
+
+
+@api_view(['GET'])
+@permission_classes([IsSuperUser])
+def admin_core_shack_plan(request, company_id):
+    """The annual company plan's Core Shack weeks for the company this plan
+    year (core/advertising.py plan_weeks). ?feature=<id> leaves that
+    feature out of the count, for the form editing it."""
+    from ..advertising import plan_weeks
+
+    company = Company.objects.filter(pk=company_id).first()
+    if company is None:
+        return Response({'error': 'Company not found'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        exclude = int(request.query_params.get('feature') or 0) or None
+    except ValueError:
+        exclude = None
+    return Response(plan_weeks(company, exclude_feature_id=exclude))

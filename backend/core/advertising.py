@@ -39,6 +39,10 @@ MAKE_GOOD_IMPRESSIONS = 150
 LIST_RATE_ENGAGED_SESSIONS = 3000
 # A founding directory listing, a year (the directory's paid tiers are not sold yet).
 DIRECTORY_FOUNDING = 300
+# Core Shack weeks included in each year of a paid annual company plan
+# (accepted 2026-11-09). Scheduled by the admin on /admin/core-shack with
+# paid_by='company_plan'; plan_weeks() is the count the form checks.
+COMPANY_PLAN_CORE_SHACK_WEEKS = 2
 EXCLUDED_COUNTRIES = ('Singapore', 'China')
 GA4_ENV_FILE = '/etc/goldventure/ga4.env'
 
@@ -57,13 +61,71 @@ def rate_card(row=None) -> Dict:
         p = prices.get(term) or {}
         card.append({'term': term, 'buys': buys,
                      'founding': int(p.get('founding', founding)), 'list': int(p.get('list', list_price))})
+    from .company_stripe_service import COMPANY_PRICING
     return {
         'currency': CURRENCY,
         'core_shack': card,
         'make_good_impressions': getattr(row, 'make_good_impressions', MAKE_GOOD_IMPRESSIONS),
         'list_rate_engaged_sessions': getattr(row, 'list_rate_engaged_sessions', LIST_RATE_ENGAGED_SESSIONS),
         'directory_founding': getattr(row, 'directory_founding', DIRECTORY_FOUNDING),
+        'company_plan_weeks': COMPANY_PLAN_CORE_SHACK_WEEKS,
+        'company_plan_annual': COMPANY_PRICING['year'] // 100,
     }
+
+
+def feature_weeks(start: date, end: date) -> int:
+    """Weeks a feature's window uses: seven days or part of them is one."""
+    return max(1, -(-((end - start).days + 1) // 7))
+
+
+def plan_weeks(company, exclude_feature_id: Optional[int] = None) -> Dict:
+    """The annual company plan's Core Shack allowance for ``company`` in its
+    current plan year: {'eligible', 'reason', 'period_start', 'period_end',
+    'included', 'used', 'remaining'}. Only a paid annual plan ('active', not
+    a trial) counts; its plan year is Stripe's current billing period."""
+    from .models import CoreShackFeature
+    from .models.properties import CompanySubscription
+
+    out = {'eligible': False, 'reason': '', 'period_start': None, 'period_end': None,
+           'included': COMPANY_PLAN_CORE_SHACK_WEEKS, 'used': 0, 'remaining': 0}
+    sub = CompanySubscription.objects.filter(company=company).first()
+    if sub is None:
+        out['reason'] = 'No company plan.'
+        return out
+    if sub.plan_type != 'annual':
+        out['reason'] = 'The company plan is monthly; the weeks come with the annual plan.'
+        return out
+    if sub.status != 'active':
+        out['reason'] = f'The annual plan is {sub.get_status_display().lower()}, not paid and active.'
+        return out
+    if not (sub.current_period_start and sub.current_period_end):
+        out['reason'] = 'The annual plan has no billing period on record.'
+        return out
+    lo, hi = sub.current_period_start.date(), sub.current_period_end.date()
+    qs = CoreShackFeature.objects.filter(company=company, paid_by='company_plan',
+                                         start_date__gte=lo, start_date__lt=hi)
+    if exclude_feature_id:
+        qs = qs.exclude(pk=exclude_feature_id)
+    used = sum(feature_weeks(s, e) for s, e in qs.values_list('start_date', 'end_date'))
+    out.update(eligible=True, period_start=lo.isoformat(), period_end=hi.isoformat(), used=used,
+               remaining=max(0, COMPANY_PLAN_CORE_SHACK_WEEKS - used))
+    return out
+
+
+def check_plan_week(company, start: date, end: date, exclude_feature_id: Optional[int] = None) -> Optional[str]:
+    """None when a feature from ``start`` to ``end`` fits the company's
+    annual plan allowance, otherwise the reason it does not."""
+    plan = plan_weeks(company, exclude_feature_id)
+    if not plan['eligible']:
+        return f"{company.name} cannot use plan weeks: {plan['reason']}"
+    if not (plan['period_start'] <= start.isoformat() < plan['period_end']):
+        return (f"The plan year runs {plan['period_start']} to {plan['period_end']}; "
+                f"a plan week must start inside it.")
+    weeks = feature_weeks(start, end)
+    if weeks > plan['remaining']:
+        return (f"This feature uses {weeks} week(s); the plan has {plan['remaining']} of "
+                f"{plan['included']} left this plan year (to {plan['period_end']}).")
+    return None
 
 
 def _whole(value, lo: int, hi: int) -> Tuple[Optional[int], Optional[str]]:

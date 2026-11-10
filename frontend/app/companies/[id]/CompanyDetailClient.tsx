@@ -1017,7 +1017,7 @@ export default function CompanyDetailClient({
               <p className="text-sm text-slate-300">
                 {paymentNeedsAttention
                   ? "The last payment didn't go through. Update the payment method to restore editing."
-                  : "Subscribe to edit this page — the description, projects, resources and speaking events."}
+                  : "Subscribe to edit this page — the description, projects, resources and speaking events. The annual plan also includes two weeks in the Core Shack, the homepage's featured company."}
               </p>
               {subscriptionNotice && (
                 <p className="mt-1 text-sm text-red-300">

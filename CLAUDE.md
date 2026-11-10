@@ -484,6 +484,14 @@ the platform's rows and the buyer cannot remove them. Promotional language
   button on the dashboard's Admin Actions and the admin sidebar).
 - Not built: Stripe checkout for the slot (beta blocks company checkout
   anyway) and the Monday recap email to the buyer. Pricing is by email.
+- `paid_by` on each feature (migration 0139): `invoice`, `company_plan`,
+  `unpaid` (every run before 2026-11-10 was a demo). A paid, `active` annual
+  company plan includes two weeks per Stripe billing period
+  (`COMPANY_PLAN_CORE_SHACK_WEEKS`, `plan_weeks()` / `check_plan_week()` in
+  `core/advertising.py`); a `company_plan` feature is refused when the plan is
+  absent, monthly, trialing or lapsed, starts outside the plan year, or would
+  exceed the weeks left. `admin/core-shack/plan/<company>/` is the form's
+  count. The weeks are scheduled by the admin; nothing books them itself.
 
 ---
 

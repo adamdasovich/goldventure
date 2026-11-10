@@ -57,6 +57,8 @@ interface Rates {
   make_good_impressions: number;
   list_rate_engaged_sessions: number;
   directory_founding?: number;
+  company_plan_weeks?: number;
+  company_plan_annual?: number;
 }
 
 async function getAdvertise(): Promise<{
@@ -306,6 +308,19 @@ export default async function AdvertisePage() {
                   impressions of the card, measured in Google Analytics, is
                   followed by a second week free.
                 </li>
+                {rates.company_plan_weeks && rates.company_plan_annual ? (
+                  <li>
+                    The annual{" "}
+                    <Link href="/pricing" className="text-gold-300 underline">
+                      company plan
+                    </Link>{" "}
+                    (C${n(rates.company_plan_annual)} a year) includes{" "}
+                    {rates.company_plan_weeks === 2
+                      ? "two weeks"
+                      : `${rates.company_plan_weeks} weeks`}{" "}
+                    a year.
+                  </li>
+                ) : null}
                 <li>Prices in Canadian dollars, before tax.</li>
               </ul>
             </>

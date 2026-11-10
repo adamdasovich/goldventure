@@ -54,6 +54,16 @@ class CoreShackFeature(models.Model):
     end_date = models.DateField()
     is_active = models.BooleanField(default=True, help_text="Off = never shown, whatever the dates.")
 
+    # Who paid. 'company_plan' weeks come out of the annual company plan's
+    # allowance (core/advertising.py plan_weeks, checked in the view);
+    # 'unpaid' is a test or a demonstration (every run before 2026-11-10).
+    PAID_BY = [
+        ('invoice', 'Invoiced'),
+        ('company_plan', 'Annual company plan'),
+        ('unpaid', 'Unpaid (test or demonstration)'),
+    ]
+    paid_by = models.CharField(max_length=20, choices=PAID_BY, default='invoice')
+
     # Disclosure. The text is rendered under the card as written.
     disclosure_text = models.CharField(
         max_length=200, blank=True, default='',

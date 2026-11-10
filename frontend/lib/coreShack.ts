@@ -103,6 +103,7 @@ export interface CoreShackAdminRow {
   start_date: string;
   end_date: string;
   is_active: boolean;
+  paid_by: CoreShackPaidBy;
   disclosure_text: string;
   image_url: string;
   video_url: string;
@@ -117,9 +118,24 @@ export interface CoreShackAdminRow {
   updated_at: string;
 }
 
+export type CoreShackPaidBy = "invoice" | "company_plan" | "unpaid";
+
+/** The annual company plan's Core Shack weeks this plan year
+ * (backend core/advertising.py plan_weeks). */
+export interface CoreShackPlanWeeks {
+  eligible: boolean;
+  reason: string;
+  period_start: string | null;
+  period_end: string | null;
+  included: number;
+  used: number;
+  remaining: number;
+}
+
 export interface CoreShackAdminList {
   results: CoreShackAdminRow[];
   stat_choices: { key: string; label: string }[];
+  paid_by_choices?: { key: CoreShackPaidBy; label: string }[];
   limits: { headline: number; pitch: number; cta_label: number; filings_note: number };
 }
 
@@ -155,6 +171,10 @@ export const coreShackAPI = {
           is_flagship: boolean;
         }[];
       }>(`/admin/core-shack/projects/${companyId}/`),
+    plan: (companyId: number, featureId?: number) =>
+      apiFetch<CoreShackPlanWeeks>(
+        `/admin/core-shack/plan/${companyId}/${featureId ? `?feature=${featureId}` : ""}`,
+      ),
   },
 };
 

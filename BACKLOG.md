@@ -48,6 +48,8 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [ ] scraping -- `fetch_and_store_body` and the /admin/news-bodies retry refuse any row marked `not_a_release`, even when the verdict was given to an old URL's page: a repointed row stays empty until the mark is cleared by hand (c:/tmp/decisions/aztec_rejected_marks.py, 8 Aztec rows on 2026-11-08). Clear the mark when the URL changes, or let the admin retry clear it <!-- 2026-11-08 -->
 - [ ] scraping -- each `NewsContentProcessor` still pays a heartbeat GET and a `get_or_create_collection` round trip on its first Chroma use, and builds its own Voyage embedding function (`get_embedding_function()` caches nothing); `fetch_and_store_body` builds a processor per release, so the 2:15 AM sweep pays all three per body. Cache the `news_chunks` handle and the embedding function per process (review of 38c61b11) <!-- 2026-11-08 -->
 
+- [ ] scraping -- 214 NewsRelease rows store raw PDF bytes as `full_text` (found 2026-11-09 by the service-mention extraction, which skips them with `looks_binary`; the embed path has refused such bodies since 2026-10-17): find where the body fetch saves a PDF response as text, re-fetch those rows through the PDF path, and check none reached `news_chunks` before 2026-10-17 <!-- 2026-11-10 -->
+
 ## Someday
 
 - [~] frontend -- /ask-socrates takes `calc(100dvh - var(--beta-banner-h))`, with BetaBanner publishing its height; a viewport-tall site shell with the page as flex-1 would remove the variable, but the shell needs a definite `h-dvh`, not `min-h-dvh` (flex-1 is a percentage basis and resolved to content size on 2026-11-02, growing with the answer), and `h-dvh` on every page's wrapper is untested <!-- 2026-11-02 -->
