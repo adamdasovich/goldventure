@@ -97,6 +97,13 @@ const NODES: MapNode[] = [
     href: "/companies",
   },
   {
+    key: "services",
+    cluster: "Research",
+    title: "Service Directory",
+    sub: "Labs, drillers, consultants and dealers, from the releases that name them",
+    href: "/services",
+  },
+  {
     key: "tools",
     cluster: "Research",
     title: "Investor Tools Suite",
