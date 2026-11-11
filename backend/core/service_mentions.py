@@ -158,33 +158,53 @@ def _evidence(sentence: str, start: int, end: int) -> str:
     return sentence[lo:hi]
 
 
-# What an author list says: people with their designations, or the report.
-# "Mineral resource estimate" alone is not it ("samples supporting the
-# Mineral Resource Estimate were analyzed by ... MSALABS" is lab work).
+# Roles in report and author-list sentences (2026-11-10). The lab cue is
+# tried first and such sentences are full of lab-ish words, so G Mining
+# Services, AGP and Moose Mountain (which onboarding also gave lab
+# categories) and SGS (a lab here, an MRE author in its QP lines) all came
+# out as labs:
+#   "Louis-Pierre Gignac, P.Eng., G Mining Services Inc., for mining and
+#    metallurgical recovery"            -> report author
+#   "... cost estimation, financial analysis, AGP Mining Consultants Inc
+#    covering mine engineering"         -> report author
+#   "Moose Mountain ... will manage preparation of the PEA" -> report author
+#   "Allan Armitage, Ph.D., P.Geo., SGS Canada Inc. - 2025 Mineral Resource
+#    Estimate"                          -> no role (SGS is only a lab here)
+# while these stay lab work:
+#   "samples supporting the Mineral Resource Estimate were prepared and
+#    analyzed by ... MSALABS"
+#   "delivered to AGAT Laboratories ... processed for Sodium Peroxide
+#    Fusion", in a sentence that ends with the QP's sign-off.
+_REPORT_CUE = next(cue for role, cue in ROLE_CUES if role == 'report_author')
+# A person's designation or the report itself, read beside the firm's name.
 _AUTHORSHIP = re.compile(
     r'\b(qualified persons?|QPs?|technical report|authors?|authored)\b|\bP\.\s?(Geo|Eng)\b', _I)
-_LAB_CUE = next(cue for role, cue in ROLE_CUES if role == 'assay_lab')
-# How close to the firm's name a lab word must be in a report-author
-# sentence for the firm to count as the lab.
+# Words that prove lab work when they sit beside the name. Narrower than the
+# lab cue: "metallurgical", "preparation" and "financial analysis" are also
+# what engineers write.
+_LAB_NEAR = re.compile(
+    r'\b(samples?|assay\w*|analy[sz]ed|analytical|laborator\w*|pulps?|geochemi\w*|ISO\s*/?\s*IEC\s*17025)\b'
+    r'|\bfire[- ]assay', _I)
+# How far either side of the firm's name "beside" reaches.
 LAB_NEAR_CHARS = 40
 
 
 def _role_in(text: str, roles: Sequence[str], allowed: Optional[set] = None,
              near: Optional[str] = None) -> Optional[str]:
-    """The firm's role in `text`. A sentence that names qualified persons or
-    a technical report is about authorship (2026-11-10: "Allan Armitage,
-    P.Geo., SGS Canada Inc. - 2025 Mineral Resource Estimate" and G Mining
-    Services in a QP list came out as labs, because the lab cue is tried
-    first and such lists also say "metallurgical"): a firm that can be a
-    report author is one there, and the lab role then needs a lab word in
-    `near`, the text beside the firm's name."""
+    """The firm's role in `text`; `near` is the text either side of its name.
+
+    A firm that can be a report author is one in a sentence about a report
+    or study, unless lab words sit beside its name. A lab whose name sits
+    beside a person's designation (an author line) needs lab words there
+    too, or it has no role in that sentence."""
     candidates = [r for r in roles if allowed is None or r in allowed]
-    authorship = bool(_AUTHORSHIP.search(text))
-    if authorship and 'report_author' in candidates:
+    lab_near = bool(near and _LAB_NEAR.search(near))
+    if 'report_author' in candidates and _REPORT_CUE.search(text) and not lab_near:
         return 'report_author'
+    author_near = bool(near and _AUTHORSHIP.search(near))
     for role, cue in ROLE_CUES:
         if role in candidates and cue.search(text):
-            if role == 'assay_lab' and authorship and near is not None and not _LAB_CUE.search(near):
+            if role == 'assay_lab' and author_near and not lab_near:
                 continue
             return role
     return None

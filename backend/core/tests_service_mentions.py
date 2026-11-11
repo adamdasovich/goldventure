@@ -279,6 +279,27 @@ class AuthorshipRoleTests(SimpleTestCase):
         pats = sm.compile_patterns([(9, 'MSALABS', True, LAB)])
         self.assertEqual({f.role for f in sm.find_mentions(text, pats)}, {'assay_lab'})
 
+    def test_lab_in_a_sentence_ending_with_the_qp_sign_off_stays_a_lab(self):
+        text = ('Assay results above came from drill core bagged, tagged and sealed and delivered to AGAT '
+                'Laboratories in Val d\'Or where '
+                'it was processed for sodium peroxide fusion, as reviewed by John Smith, P.Geo., the Qualified '
+                'Person for the Company.')
+        pats = sm.compile_patterns([(10, 'AGAT Laboratories', False, LAB)])
+        self.assertEqual({f.role for f in sm.find_mentions(text, pats)}, {'assay_lab'})
+
+    def test_engineer_preparing_a_pea_is_the_report_author(self):
+        text = ('Moose Mountain Technical Services will manage preparation of the PEA supported by RGC Hydro '
+                'Services LLC and Stantec.')
+        pats = sm.compile_patterns([(11, 'Moose Mountain Technical Services', False, self.ENGINEER_LAB)])
+        self.assertEqual({f.role for f in sm.find_mentions(text, pats)}, {'report_author'})
+
+    def test_financial_analysis_is_not_lab_work(self):
+        text = ('The Qualified Persons responsible for the Study include personnel from KCA covering capital and '
+                'operating cost estimation, financial analysis, AGP Mining Consultants Inc covering mine '
+                'engineering.')
+        pats = sm.compile_patterns([(12, 'AGP Mining Consultants', False, self.ENGINEER_LAB)])
+        self.assertEqual({f.role for f in sm.find_mentions(text, pats)}, {'report_author'})
+
     def test_plain_lab_sentence_unchanged(self):
         text = 'Analytical work was completed by ALS Canada Ltd. in North Vancouver.'
         roles = {f.role for f in sm.find_mentions(text, self.patterns()) if f.provider_id == 1}
