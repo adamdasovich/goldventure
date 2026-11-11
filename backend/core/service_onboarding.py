@@ -289,7 +289,7 @@ SYSTEM_PROMPT = """You read pages from the website of a firm that sells services
 - is_mining_sector: true when the firm serves mining or mineral exploration (alone or among other sectors).
 - is_promoter: true when the firm's business is investor relations, investor awareness, stock promotion or paid market commentary.
 - tagline: the site's own slogan or one-line description, copied. description: the site's own description of the firm, copied word for word, up to about 100 words, ending at the end of a sentence. Never write or summarize one.
-- categories: every directory category that fits what the firm sells. offerings: the services the site lists, each with its category ("" if none fits) and the site's own short description.
+- categories: every directory category that fits what the firm sells. The Laboratories categories (geochemical-assaying, metallurgical-testing, sample-preparation) only for a firm that runs its own laboratory, not one that designs or manages test work; legal-financial only for a law, audit or accounting firm, never for a dealer or an engineer's financial analysis. offerings: the services the site lists, each with its category ("" if none fits) and the site's own short description.
 - commodities: only commodities the site names as ones it works on.
 - service_regions: where the firm says it works, as ISO 3166-2 codes for Canadian provinces and US states (CA-ON, US-NV) and ISO country codes elsewhere (PE, MX, AU). serves_worldwide: true only when the site says it works worldwide or globally.
 - offices: the locations the site lists. region as ISO 3166-2 where it applies.
@@ -592,7 +592,11 @@ def save_provider(clean: Dict, url: str, kind: str, publish: bool, target=None):
             provider.hq_city, provider.hq_region, provider.hq_country = head['city'], head['region'], head['country']
         provider.save()
 
-        cats = list(ServiceCategory.objects.filter(slug__in=clean.get('categories') or []))
+        # Only categories of the firm's own kind: onboarding put three
+        # dealers under "Legal, audit and accounting" (2026-11-10).
+        from .service_catalog import kind_of_category
+        cats = [c for c in ServiceCategory.objects.filter(slug__in=clean.get('categories') or [])
+                if kind_of_category(c.slug) == provider.kind]
         if cats:
             provider.categories.add(*cats)
         by_slug = {c.slug: c for c in ServiceCategory.objects.all()}

@@ -102,6 +102,12 @@ def top_of(slug: str) -> str:
     return ''
 
 
+def kind_of_category(slug: str) -> str:
+    """'service' or 'dealer': the kind of the category's top level."""
+    top = top_of(slug)
+    return next((kind for s, _name, kind, _children in CATEGORY_TREE if s == top), '')
+
+
 def roles_for(kind: str, category_slugs) -> tuple:
     roles = []
     for slug in category_slugs:
