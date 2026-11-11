@@ -272,6 +272,13 @@ class AuthorshipRoleTests(SimpleTestCase):
         roles = {f.role for f in sm.find_mentions(text, self.patterns()) if f.provider_id == 1}
         self.assertEqual(roles, {'assay_lab'})
 
+    def test_samples_supporting_an_estimate_are_still_lab_work(self):
+        text = ('The diamond drill core samples supporting the Mineral Resource Estimate were prepared and '
+                'analyzed by ALS Canada Ltd. at its facilities in North Vancouver, and by MSALABS at its '
+                'facilities in Prince George.')
+        pats = sm.compile_patterns([(9, 'MSALABS', True, LAB)])
+        self.assertEqual({f.role for f in sm.find_mentions(text, pats)}, {'assay_lab'})
+
     def test_plain_lab_sentence_unchanged(self):
         text = 'Analytical work was completed by ALS Canada Ltd. in North Vancouver.'
         roles = {f.role for f in sm.find_mentions(text, self.patterns()) if f.provider_id == 1}

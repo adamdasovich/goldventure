@@ -158,7 +158,11 @@ def _evidence(sentence: str, start: int, end: int) -> str:
     return sentence[lo:hi]
 
 
-_REPORT_CUE = next(cue for role, cue in ROLE_CUES if role == 'report_author')
+# What an author list says: people with their designations, or the report.
+# "Mineral resource estimate" alone is not it ("samples supporting the
+# Mineral Resource Estimate were analyzed by ... MSALABS" is lab work).
+_AUTHORSHIP = re.compile(
+    r'\b(qualified persons?|QPs?|technical report|authors?|authored)\b|\bP\.\s?(Geo|Eng)\b', _I)
 _LAB_CUE = next(cue for role, cue in ROLE_CUES if role == 'assay_lab')
 # How close to the firm's name a lab word must be in a report-author
 # sentence for the firm to count as the lab.
@@ -175,7 +179,7 @@ def _role_in(text: str, roles: Sequence[str], allowed: Optional[set] = None,
     report author is one there, and the lab role then needs a lab word in
     `near`, the text beside the firm's name."""
     candidates = [r for r in roles if allowed is None or r in allowed]
-    authorship = bool(_REPORT_CUE.search(text))
+    authorship = bool(_AUTHORSHIP.search(text))
     if authorship and 'report_author' in candidates:
         return 'report_author'
     for role, cue in ROLE_CUES:
@@ -393,9 +397,10 @@ def reclassify(provider_ids=None, apply: bool = False) -> Dict:
     any whose role changed: the firm is still named in the release, but in
     another role (the 2026-11-10 report-author fix). The wrong-role row is
     deleted and the right one saved through save_found, so a trusted firm's
-    new row is confirmed as before. A firm the release no longer yields at
-    all is left alone (its text may have been re-fetched); rejected rows are
-    never touched. Returns {'releases', 'moved': {(provider_id, old, new): n},
+    new row is confirmed as before. A firm still named in the release but in
+    no role now (SGS in an author list) loses the row; a firm whose name is
+    gone from the text is left alone (the body may have been re-fetched).
+    Rejected rows are never touched. Returns {'releases', 'moved': {(provider_id, old, new): n},
     'deleted', 'created'}."""
     from collections import defaultdict
     from .models import NewsRelease
@@ -421,14 +426,16 @@ def reclassify(provider_ids=None, apply: bool = False) -> Dict:
         roles_now = defaultdict(set)
         for f in found:
             roles_now[f.provider_id].add(f.role)
-        stale = [r for r in stored if roles_now.get(r['provider_id']) and r['role'] not in roles_now[r['provider_id']]]
+        text = (rel.full_text or '')[:MAX_TEXT_CHARS]
+        named = {p.provider_id for p in patterns if p.provider_id in wanted and p.regex.search(text)}
+        stale = [r for r in stored if r['provider_id'] in named and r['role'] not in roles_now.get(r['provider_id'], set())]
         if not stale:
             continue
         have = {(r['provider_id'], r['role']) for r in stored}
         fresh = [f for f in found if f.provider_id in {r['provider_id'] for r in stale}
                  and (f.provider_id, f.role) not in have]
         for r in stale:
-            new = ','.join(sorted(roles_now[r['provider_id']]))
+            new = ','.join(sorted(roles_now[r['provider_id']])) or '(no role)'
             key = (r['provider_id'], r['role'], new)
             out['moved'][key] = out['moved'].get(key, 0) + 1
         if apply:
