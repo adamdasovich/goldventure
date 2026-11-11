@@ -6,6 +6,7 @@ GET  /api/services/<id>/                    one firm's profile, mentions and pos
 GET  /api/companies/<id>/service-providers/ firms the company's releases name in a role (2 years)
 GET  /api/projects/<id>/service-providers/  the same for one project
 GET  /api/services/sitemap/                 every public profile path, for sitemap.ts
+GET  /api/financings/<id>/dealers/          the directory's dealers named in the round's lead_agent
 POST /api/services/<id>/claim/              (signed in) claim the profile or ask for its removal
 POST /api/services/claims/verify/           the emailed link's token
 GET  /api/account/service-listings/         (signed in) the firms you manage and your open requests
@@ -79,6 +80,12 @@ def project_service_providers(request, project_id):
         return Response({'results': []})
     return Response({'results': sd.cached(f'project:{project_id}',
                                           lambda: sd.company_panel(company_id, project_id=project_id))})
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def financing_dealers(request, financing_id):
+    return Response({'results': sd.cached(f'financing:{financing_id}', lambda: sd.financing_dealers(financing_id))})
 
 
 @api_view(['GET'])

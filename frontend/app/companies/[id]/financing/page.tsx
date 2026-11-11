@@ -20,6 +20,7 @@ import FinancingTimeline, {
   type TimelineAmendment,
 } from "@/components/company/FinancingTimeline";
 import { useAuth } from "@/contexts/AuthContext";
+import FinancingDealerLinks from "@/components/services/FinancingDealerLinks";
 import { listingPrefix } from "@/lib/companyFormat";
 
 interface Company {
@@ -727,6 +728,9 @@ export default function CompanyFinancingPage() {
                           <p className="text-slate-300">
                             {selectedFinancing.lead_agent}
                           </p>
+                          <FinancingDealerLinks
+                            financingId={selectedFinancing.id}
+                          />
                         </div>
                       )}
 

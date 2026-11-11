@@ -54,6 +54,7 @@ from .services import (  # noqa: F401
     company_service_providers,
     project_service_providers,
     services_sitemap,
+    financing_dealers,
     services_claim,
     services_claim_verify,
     account_service_listings,

@@ -282,6 +282,23 @@ def company_panel(company_id: int, project_id: Optional[int] = None) -> List[Dic
     return sorted(rows.values(), key=lambda r: (r['last'] or ''), reverse=True)
 
 
+def financing_dealers(financing_id: int) -> List[Dict]:
+    """The dealers a round's lead_agent names (the extractor's 'financing'
+    mentions), each linked to its profile."""
+    from .models.services import ServiceMention
+
+    labels = dict(ServiceMention.ROLES)
+    out, seen = [], set()
+    for m in (ServiceMention.objects.filter(mention_filter(), financing_id=financing_id, provider__in=visible())
+              .select_related('provider').order_by('role', 'provider__name')):
+        if m.provider_id in seen:
+            continue
+        seen.add(m.provider_id)
+        out.append({'id': m.provider.id, 'name': m.provider.name, 'path': m.provider.profile_path,
+                    'role': labels.get(m.role, m.role)})
+    return out
+
+
 def sitemap_rows() -> List[Dict]:
     return [{'path': p.profile_path, 'updated_at': _iso(p.updated_at)}
             for p in visible().order_by('id')]

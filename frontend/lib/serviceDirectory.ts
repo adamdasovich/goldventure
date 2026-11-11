@@ -242,6 +242,10 @@ export const directoryAPI = {
       `/projects/${projectId}/service-providers/`,
       { anonymous: true },
     ),
+  financingDealers: (financingId: number) =>
+    apiFetch<{
+      results: { id: number; name: string; path: string; role: string }[];
+    }>(`/financings/${financingId}/dealers/`, { anonymous: true }),
   claim: (
     providerId: number,
     body: {

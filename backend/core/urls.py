@@ -232,6 +232,7 @@ urlpatterns = [
          name='company_service_providers'),
     path('projects/<int:project_id>/service-providers/', views.project_service_providers,
          name='project_service_providers'),
+    path('financings/<int:financing_id>/dealers/', views.financing_dealers, name='financing_dealers'),
     path('account/service-listings/', views.account_service_listings, name='account_service_listings'),
     path('account/service-listings/<int:provider_id>/', views.account_service_listing_detail,
          name='account_service_listing_detail'),

@@ -584,6 +584,9 @@ crawl_service_releases --provider ID [--news-url URL] [--apply]`.
   `companies/<id>/service-providers/`, `projects/<id>/service-providers/`).
   Panels: `components/services/ServiceProvidersPanel.tsx` on the company
   profile (after Reports on file) and the project page (before Related).
+  A round's lead agent links to the dealer's profile on the company's
+  financing page (`FinancingDealerLinks`, `financings/<id>/dealers/`, from
+  the extractor's `source='financing'` mentions).
 - Claims (migration 0140, `core/service_claims.py`): a signed-in user asks
   to claim or remove a profile with a work email (personal domains refused)
   and job title; a link (SHA-256 stored, 7 days) confirms the address, the
