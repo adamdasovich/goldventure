@@ -89,7 +89,7 @@ def render(p, ev: dict, email: str, sender_name: str, postal: str) -> tuple[str,
     subject = f"{p.name} in the Junior Mining Intelligence directory"
     body = f"""Hi,
 
-I run Junior Mining Intelligence, a free research site for junior mining investors. In the last 12 months, {ev['companies']} junior mining companies named {p.name} in {ev['named']} of their news releases{roles}{examples}.
+I'm the editor of Junior Mining Intelligence, a free research site for junior mining investors. In the last 12 months, {ev['companies']} junior mining companies named {p.name} in {ev['named']} of their news releases{roles}{examples}.
 
 Those mentions are now on a free profile in our new directory of {"investment dealers" if dealer else "service companies"} that work with junior miners:
 
@@ -102,7 +102,7 @@ From the "Is this your firm?" box on the page, you can claim the profile{where} 
 If this isn't the right inbox, I'd be grateful if you passed it to whoever handles marketing or business development.
 
 Thanks,
-{sender_name}
+The Editor
 Junior Mining Intelligence
 {SITE}
 """
@@ -143,7 +143,9 @@ class Command(BaseCommand):
         parser.add_argument("--provider", type=int, help="only this firm id")
         parser.add_argument("--draft", default="", help="comma-separated firm ids: print their text, send nothing")
         parser.add_argument("--from-email", default=os.getenv("OUTREACH_FROM_EMAIL", "info@juniorminingintelligence.com"))
-        parser.add_argument("--from-name", default=os.getenv("OUTREACH_FROM_NAME", "Adam Dasovich"))
+        # Signed by the editor, not a person (owner, 2026-11-10), so the From
+        # name is the site's and OUTREACH_FROM_NAME (the IR outreach's) is not read.
+        parser.add_argument("--from-name", default="Junior Mining Intelligence")
         parser.add_argument("--reply-to", default=os.getenv("OUTREACH_REPLY_TO", ""))
         parser.add_argument("--postal", default=os.getenv("OUTREACH_POSTAL_ADDRESS", ""))
 

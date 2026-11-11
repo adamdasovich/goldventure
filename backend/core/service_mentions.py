@@ -158,9 +158,30 @@ def _evidence(sentence: str, start: int, end: int) -> str:
     return sentence[lo:hi]
 
 
-def _role_in(text: str, roles: Sequence[str], allowed: Optional[set] = None) -> Optional[str]:
+_REPORT_CUE = next(cue for role, cue in ROLE_CUES if role == 'report_author')
+_LAB_CUE = next(cue for role, cue in ROLE_CUES if role == 'assay_lab')
+# How close to the firm's name a lab word must be in a report-author
+# sentence for the firm to count as the lab.
+LAB_NEAR_CHARS = 40
+
+
+def _role_in(text: str, roles: Sequence[str], allowed: Optional[set] = None,
+             near: Optional[str] = None) -> Optional[str]:
+    """The firm's role in `text`. A sentence that names qualified persons or
+    a technical report is about authorship (2026-11-10: "Allan Armitage,
+    P.Geo., SGS Canada Inc. - 2025 Mineral Resource Estimate" and G Mining
+    Services in a QP list came out as labs, because the lab cue is tried
+    first and such lists also say "metallurgical"): a firm that can be a
+    report author is one there, and the lab role then needs a lab word in
+    `near`, the text beside the firm's name."""
+    candidates = [r for r in roles if allowed is None or r in allowed]
+    authorship = bool(_REPORT_CUE.search(text))
+    if authorship and 'report_author' in candidates:
+        return 'report_author'
     for role, cue in ROLE_CUES:
-        if role in roles and (allowed is None or role in allowed) and cue.search(text):
+        if role in candidates and cue.search(text):
+            if role == 'assay_lab' and authorship and near is not None and not _LAB_CUE.search(near):
+                continue
             return role
     return None
 
@@ -200,7 +221,8 @@ def find_mentions(text: str, patterns: Sequence[AliasPattern]) -> List[Found]:
                 continue
             claimed.append((m.start(), m.end()))
             blanked = sentence[:m.start()] + ' FIRM ' + sentence[m.end():]
-            role = _role_in(blanked, p.roles)
+            beside = sentence[max(0, m.start() - LAB_NEAR_CHARS):m.start()] + ' ' +                 sentence[m.end():m.end() + LAB_NEAR_CHARS]
+            role = _role_in(blanked, p.roles, near=beside)
             confidence = RELEASE_CONFIDENCE
             if role is None:
                 near = ' '.join(sentences[max(0, i - 1):i] + sentences[i + 1:i + 2])
@@ -364,3 +386,56 @@ def extract(days: int = 365, company_id: Optional[int] = None, provider_ids=None
                 summary['created'] += c
                 summary['updated'] += u
     return summary
+
+
+def reclassify(provider_ids=None, apply: bool = False) -> Dict:
+    """Re-read every stored release mention with the current rules and move
+    any whose role changed: the firm is still named in the release, but in
+    another role (the 2026-11-10 report-author fix). The wrong-role row is
+    deleted and the right one saved through save_found, so a trusted firm's
+    new row is confirmed as before. A firm the release no longer yields at
+    all is left alone (its text may have been re-fetched); rejected rows are
+    never touched. Returns {'releases', 'moved': {(provider_id, old, new): n},
+    'deleted', 'created'}."""
+    from collections import defaultdict
+    from .models import NewsRelease
+    from .models.services import ServiceMention
+
+    patterns = load_patterns(provider_ids)
+    trusted = trusted_provider_ids()
+    out = {'releases': 0, 'moved': {}, 'deleted': 0, 'created': 0}
+    if not patterns:
+        return out
+    by_id = {p.provider_id for p in patterns}
+    rows = (ServiceMention.objects.filter(source='release', news_release__isnull=False, provider_id__in=by_id)
+            .exclude(status='rejected').values('id', 'provider_id', 'role', 'news_release_id'))
+    by_release = defaultdict(list)
+    for r in rows:
+        by_release[r['news_release_id']].append(r)
+    for rel in NewsRelease.objects.filter(id__in=list(by_release)).only(
+            'id', 'company_id', 'project_id', 'release_date', 'full_text').iterator(chunk_size=200):
+        out['releases'] += 1
+        stored = by_release[rel.id]
+        wanted = {p for p in {r['provider_id'] for r in stored}}
+        found = [f for f in find_mentions(rel.full_text, [p for p in patterns if p.provider_id in wanted])]
+        roles_now = defaultdict(set)
+        for f in found:
+            roles_now[f.provider_id].add(f.role)
+        stale = [r for r in stored if roles_now.get(r['provider_id']) and r['role'] not in roles_now[r['provider_id']]]
+        if not stale:
+            continue
+        have = {(r['provider_id'], r['role']) for r in stored}
+        fresh = [f for f in found if f.provider_id in {r['provider_id'] for r in stale}
+                 and (f.provider_id, f.role) not in have]
+        for r in stale:
+            new = ','.join(sorted(roles_now[r['provider_id']]))
+            key = (r['provider_id'], r['role'], new)
+            out['moved'][key] = out['moved'].get(key, 0) + 1
+        if apply:
+            ServiceMention.objects.filter(id__in=[r['id'] for r in stale]).delete()
+            out['deleted'] += len(stale)
+            c, _u = save_found(fresh, company_id=rel.company_id, project_id=rel.project_id,
+                               mentioned_on=rel.release_date, news_release_id=rel.id, source='release',
+                               trusted_ids=trusted)
+            out['created'] += c
+    return out

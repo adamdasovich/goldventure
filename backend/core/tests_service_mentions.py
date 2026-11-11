@@ -241,3 +241,38 @@ class OnboardingPureTests(SimpleTestCase):
                 '<a href="/fr/a-propos">À propos</a><a href="/brochure.pdf">Brochure</a>')
         links = candidate_links(html, 'https://lab.example.com/', 'lab.example.com')
         self.assertEqual(set(links), {'https://lab.example.com/about-us', 'https://lab.example.com/services/assaying'})
+
+
+class AuthorshipRoleTests(SimpleTestCase):
+    """2026-11-10: author lists named engineering firms and SGS as labs."""
+    ENGINEER_LAB = sc.roles_for('service', ['mine-engineering', 'metallurgical-testing'])
+
+    def patterns(self):
+        return sm.compile_patterns([
+            (7, 'G Mining Services', False, self.ENGINEER_LAB),
+            (8, 'SGS Canada', False, LAB),
+            (1, 'ALS', True, LAB),
+        ])
+
+    def test_engineer_in_a_qp_list_is_the_report_author(self):
+        text = ('The Qualified Persons responsible for the technical report include Louis-Pierre Gignac, '
+                'P.Eng., G Mining Services Inc., for mining and metallurgical recovery.')
+        roles = {f.role for f in sm.find_mentions(text, self.patterns()) if f.provider_id == 7}
+        self.assertEqual(roles, {'report_author'})
+
+    def test_lab_only_firm_in_an_author_list_is_not_a_lab(self):
+        text = ('Allan Armitage, Ph.D., P.Geo., SGS Canada Inc. - 2025 Mineral Resource Estimate; Ben Eggers, '
+                'MAIG, P.Geo., SGS Canada Inc. - 2025 Mineral Resource Estimate; Hind Zniber, P.Eng. - mineral '
+                'processing and metallurgical testing.')
+        self.assertNotIn(8, {f.provider_id for f in sm.find_mentions(text, self.patterns())})
+
+    def test_lab_named_beside_its_work_in_a_report_sentence_stays_a_lab(self):
+        text = ('Samples for the mineral resource estimate were assayed by ALS in Vancouver, an ISO/IEC '
+                '17025 accredited laboratory.')
+        roles = {f.role for f in sm.find_mentions(text, self.patterns()) if f.provider_id == 1}
+        self.assertEqual(roles, {'assay_lab'})
+
+    def test_plain_lab_sentence_unchanged(self):
+        text = 'Analytical work was completed by ALS Canada Ltd. in North Vancouver.'
+        roles = {f.role for f in sm.find_mentions(text, self.patterns()) if f.provider_id == 1}
+        self.assertEqual(roles, {'assay_lab'})
