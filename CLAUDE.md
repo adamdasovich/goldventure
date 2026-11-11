@@ -550,6 +550,24 @@ crawl_service_releases --provider ID [--news-url URL] [--apply]`.
   Evidence rows kind `provider` (the firm), `web` (its posts), `release`.
 - Tests: `core/tests_service_mentions.py`, `core/tests_service_directory.py`
   (no database).
+- Roles in report sentences (2026-11-10, `_role_in` in
+  `core/service_mentions.py`): a firm that can be a report author is one in
+  a sentence about a report or study unless lab words (`_LAB_NEAR`: samples,
+  assay, analysed, laboratory...) sit within 40 characters of its name; a lab
+  named beside a P.Geo./P.Eng./QP is a lab only with lab words there too.
+  QP lists had filed G Mining, AGP, Moose Mountain and SGS as labs (22 rows
+  removed). `extract_service_mentions --reclassify [--provider ID] [--apply]`
+  re-reads stored mentions after a rule change; a firm whose name has gone
+  from a release is left alone. Onboarding can add categories that widen a
+  firm's roles (engineering firms got "Metallurgical testing", MSALABS
+  "Engineering"); check them on the firm's admin card.
+- Outreach: `manage.py send_directory_outreach [--status | --send --limit N
+| --draft IDS]` (dry run by default) mails each public, unclaimed firm
+  with a published address on record once (log
+  `backend/outreach/directory_outreach_log.csv`), signed "The Editor" from
+  "Junior Mining Intelligence", with the CASL footer and the firm's own
+  12-month numbers; `--draft` prints the text for the large firms the owner
+  writes to himself. First send 2026-11-11: 13 firms.
 - Public directory (Phase 2, published 2026-11-10: `DIRECTORY_PUBLIC` in
   `frontend/lib/serviceDirectory.ts` switches the noindex, the sitemap
   entries and the company/project panels, which show to superusers only
