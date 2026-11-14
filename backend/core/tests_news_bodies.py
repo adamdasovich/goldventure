@@ -178,7 +178,9 @@ class TaskTests(TestCase):
 class OnDemandAttemptTests(TestCase):
     def test_a_tool_fetch_does_not_spend_the_attempt_budget(self):
         company = Company.objects.create(name="Discovery Silver Corp.", is_active=True, status="public")
-        release = _release(company, title="Asset Purchase Agreement")
+        # Dated from today: the queryset's window is the last 30 days.
+        from django.utils import timezone
+        release = _release(company, title="Asset Purchase Agreement", day=timezone.localtime().date())
         with mock.patch("core.financing_extraction.fetch_release_text", return_value=""):
             for _ in range(3):
                 fetch_and_store_body(release, allow_browser=False, embed=False, count_attempt=False)

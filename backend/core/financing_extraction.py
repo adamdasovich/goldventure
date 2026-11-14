@@ -235,27 +235,61 @@ FETCH_HEADERS = {
     'Accept-Language': 'en-US,en;q=0.5',
 }
 MAX_REDIRECTS = 5
+# A PDF release is read whole or not at all: a truncated file has no
+# readable text layer. Same ceiling as NewsContentProcessor.MAX_PDF_BYTES.
+PDF_MAX_BYTES = 25 * 1024 * 1024
+# Payloads with no text for the HTML parser to find.
+_BINARY_TYPE_PREFIXES = ('image/', 'audio/', 'video/', 'font/')
+_BINARY_TYPES = ('application/octet-stream', 'application/zip', 'application/msword',
+                 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint')
+
+
+def is_pdf_payload(content_type: str, body: bytes) -> bool:
+    """The server says PDF, or the file opens like one (ISO 32000 allows a
+    preamble before the header, hence the first 1,024 bytes)."""
+    return 'pdf' in (content_type or '') or b'%PDF-' in (body or b'')[:1024]
+
+
+def is_binary_payload(content_type: str, body: bytes) -> bool:
+    ct = content_type or ''
+    return (ct.startswith(_BINARY_TYPE_PREFIXES) or ct in _BINARY_TYPES
+            or 'officedocument' in ct or (body or b'')[:4] == b'PK\x03\x04')
 
 
 def fetch_release_text(url: str) -> str:
     """Fetch a release page and reduce it to readable text.
 
-    The body goes to BeautifulSoup as bytes so the charset comes from the
+    HTML goes to BeautifulSoup as bytes so the charset comes from the
     document, not from requests' Latin-1 default for HTML without one.
+
+    A PDF release is read through its text layer, by the reader the embed
+    path uses (NewsContentProcessor._extract_pdf_text: pdfplumber, 40 pages).
+    Until 2026-11-14 it went to the HTML parser too and came back as its raw
+    bytes: the body backfill of 2026-10-14..17 stored 283 of them and chunked
+    them into 138,176 byte vectors, 45% of the news collection. Other binary
+    payloads (images, Office files, archives) have no text here and give ''.
     """
-    return html_to_text(fetch_page(url)[2])
+    final_url, content_type, body = fetch_page(url, pdf_max_bytes=PDF_MAX_BYTES)
+    if is_pdf_payload(content_type, body):
+        from mcp_servers.news_content_processor import NewsContentProcessor
+        return NewsContentProcessor._extract_pdf_text(body, final_url) or ''
+    if is_binary_payload(content_type, body):
+        return ''
+    return html_to_text(body)
 
 
-def fetch_page(url: str):
+def fetch_page(url: str, pdf_max_bytes: Optional[int] = None):
     """(final URL, content type, body bytes) for `url`, SSRF-checked.
 
     Redirects are followed by hand so each hop passes the SSRF check
     (validate_redirect_url), the same way mcp_servers/news_content_processor
     fetches articles: a public URL that 302s to a private host must not be
-    read. The body stops at FETCH_MAX_BYTES. Raises ExtractionError for a
-    refused URL or redirect, requests' errors for the rest. Shared by the
-    release-body fetch and Socrates' company_web_read (site_tools.py), which
-    needs the final URL to keep a read on the company's own site.
+    read. The body stops at FETCH_MAX_BYTES, or at `pdf_max_bytes` when the
+    response is a PDF (by Content-Type or a .pdf path) and the caller can
+    read one. Raises ExtractionError for a refused URL or redirect,
+    requests' errors for the rest. Shared by the release-body fetch and
+    Socrates' company_web_read (site_tools.py), which needs the final URL to
+    keep a read on the company's own site and refuses PDFs itself.
     """
     from urllib.parse import urljoin
     from .security_utils import is_safe_url, validate_redirect_url
@@ -284,13 +318,16 @@ def fetch_page(url: str):
             current = location
             hops += 1
         resp.raise_for_status()
+        content_type = (resp.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+        cap = FETCH_MAX_BYTES
+        if pdf_max_bytes and ('pdf' in content_type or current.lower().split('?')[0].endswith('.pdf')):
+            cap = pdf_max_bytes
         chunks, size = [], 0
         for chunk in resp.iter_content(65536):
             chunks.append(chunk)
             size += len(chunk)
-            if size > FETCH_MAX_BYTES:
+            if size > cap:
                 break
-        content_type = (resp.headers.get('Content-Type') or '').split(';')[0].strip().lower()
         return current, content_type, b''.join(chunks)
     finally:
         if resp is not None:
@@ -371,7 +408,13 @@ def looks_like_not_found(text: str) -> bool:
 
 
 def unusable(text: str) -> bool:
-    return len((text or '').strip()) < MIN_STORED_TEXT or looks_like_challenge(text) or looks_like_not_found(text)
+    """Too short, a challenge page, a soft 404, or bytes wearing a str (a
+    stored PDF body: the financing auto-fill read and kept those as release
+    text until 2026-11-14)."""
+    if len((text or '').strip()) < MIN_STORED_TEXT or looks_like_challenge(text) or looks_like_not_found(text):
+        return True
+    from mcp_servers.news_content_processor import NewsContentProcessor
+    return NewsContentProcessor.looks_binary(text.strip())
 
 
 def fetch_release_text_browser(url: str) -> str:
@@ -460,9 +503,10 @@ def _store_full_text(release, text: str) -> None:
     """Persist a fetched body so the Jev decision, the RAG embedding job
     and any re-extraction reuse it instead of fetching again.
 
-    Replaces stored text that is empty, too short to be a release, or a
-    challenge page an earlier crawl saved; a real stored body is kept."""
-    if len(text) < MIN_STORED_TEXT:
+    Replaces stored text that is empty, too short to be a release, a
+    challenge page an earlier crawl saved, or bytes; a real stored body is
+    kept, and an unusable one is never written."""
+    if unusable(text):
         return
     existing = (release.full_text or '').strip()
     if existing and not unusable(existing):

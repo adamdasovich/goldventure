@@ -700,6 +700,18 @@ class NewsContentProcessor(BaseMCPServer):
                 return 'same body as a different release'
         return None
 
+    VECTOR_DELETE_BATCH = 1000
+
+    def _delete_chunks(self, chunks, extra_ids=()) -> int:
+        """Delete these NewsChunk rows and their vectors, found by the rows'
+        own chroma ids (plus `extra_ids`, which need not exist). Vectors
+        first: when Chroma refuses, the rows stay, so a later run still finds
+        what to delete. Returns the number of rows deleted."""
+        ids = list(dict.fromkeys([*chunks.values_list('chroma_id', flat=True), *extra_ids]))
+        for i in range(0, len(ids), self.VECTOR_DELETE_BATCH):
+            self.collection.delete(ids=ids[i:i + self.VECTOR_DELETE_BATCH])
+        return chunks.delete()[0]
+
     def _process_news_item(
         self,
         content_type: str,
@@ -743,18 +755,15 @@ class NewsContentProcessor(BaseMCPServer):
                     _record(row, _REASON_TO_STATUS.get(reason, 'error') if text else 'error')
             return 0
 
-        # Delete existing chunks (a replacement is in hand)
-        NewsChunk.objects.filter(
-            content_type=content_type,
-            **{f"{content_type}_id": source_id}
-        ).delete()
-
-        # Remove from ChromaDB
-        try:
-            existing_ids = [f"{prefix}_chunk_{i}" for i in range(100)]
-            self.collection.delete(ids=existing_ids)
-        except Exception:
-            pass  # ChromaDB may not have these IDs
+        # Delete existing chunks and their vectors (a replacement is in hand).
+        # By the rows' own ids: deleting chunk_0..chunk_99 by name left every
+        # vector past the hundredth behind, and the PDF-byte bodies of
+        # October had ~600 chunks each. The first hundred names stay in the
+        # list for vectors whose rows were rolled back after a failed add.
+        self._delete_chunks(
+            NewsChunk.objects.filter(content_type=content_type, **{f"{content_type}_id": source_id}),
+            extra_ids=[f"{prefix}_chunk_{i}" for i in range(100)],
+        )
 
         # Sanitize text and title
         text = self._sanitize_text(text)
