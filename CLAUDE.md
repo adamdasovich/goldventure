@@ -893,8 +893,13 @@ in `claude_integration/client_optimized.py` streams it.
   embed run (now every company, 30 days, reading stored text).
   `manage.py fetch_release_bodies` (dry run by default), `/admin/news-bodies`
   (coverage by age, outcomes, retry with browser, run the sweep),
-  `NEWS_BODY_FETCH_AUTO=0` switches the per-release enqueue off.
-  A PDF release is read through its text layer (`fetch_release_text`, 25 MB
+  `NEWS_BODY_FETCH_AUTO=0` switches the per-release enqueue off. Since
+  2026-11-14: fetches for one host are queued 5 s apart
+  (`enqueue_body_fetch`); a summariser verdict (`not_a_release` /
+  `wrong_body`) goes with the URL it judged (`set_release_url` clears it,
+  the admin's single-release retry overrides it); the soft-404 check reads
+  past a cookie banner and counts a long page whose error is a line of its
+  own. A PDF release is read through its text layer (`fetch_release_text`, 25 MB
   cap); until 2026-11-14 it was stored as its raw bytes, 140,612 byte chunks
   and vectors cleared that day. `manage.py repair_binary_bodies [--apply]`
   re-reads byte bodies and removes byte chunks; its strict test spares the
@@ -1078,8 +1083,17 @@ is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   proxy rides on the per-read `CrawlerRunConfig` (own Playwright context, so
   it never leaks to the next company) and on the company news crawl's own
   browser and aiohttp session. One INFO `[EGRESS]` line per proxied fetch,
-  never the credentials. No proxy is bought yet; until the URL is set every
-  company takes the direct route. Doc: `docs/MANAGEMENT_DATA.md` §6.
+  never the credentials. Doc: `docs/MANAGEMENT_DATA.md` §6.
+  Live since 2026-11-14: DataImpulse residential (Canada, sticky ports
+  10000-20000, one exit address per port; a `sid.` in the login is ignored)
+  for Golden Cariboo, Gold X2, Lafleur, Liberty Gold, Solitario and
+  Tartisan. `SCRAPER_EGRESS_PROXY_PORT_SPREAD=1000` puts each company on its
+  own port per Toronto day (`egress_proxy.spread_port`), so one site's ban
+  stays with that company for a day. The release-body fetch goes through it
+  too (`news_bodies.fetch_release_body`); service onboarding does not.
+  SiteGround drops a plain request that claims Chrome or names itself a bot
+  through any address; the browser path passes. Solitario's host bans an
+  address that probes many URLs: never run a full pattern crawl against it.
 - `ManagementScrapeState.enabled` is the admin's switch (no read writes it);
   `status` is the last read's outcome. Reads take a per-company cache lock.
 - `manage.py scrape_management --status | --company X [--preview | --apply]
