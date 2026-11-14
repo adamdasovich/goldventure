@@ -82,14 +82,17 @@ class NewsBodiesViewSet(viewsets.ViewSet):
 
     @action(detail=False, methods=['post'])
     def fetch(self, request):
-        """{release_id} or {company_id, days?}: enqueue browser fetches, final outcomes included."""
+        """{release_id} or {company_id, days?}: enqueue browser fetches, final outcomes included.
+        A single release's retry also overrides a summariser verdict on it
+        (the admin asked for that page); a company's batch does not."""
         from core.tasks_news_bodies import fetch_release_body_task
         release_id = request.data.get('release_id')
         company_id = request.data.get('company_id')
         if release_id:
             if not NewsRelease.objects.filter(id=release_id).exists():
                 return Response({'error': 'No such release'}, status=status.HTTP_404_NOT_FOUND)
-            fetch_release_body_task.apply_async(args=[int(release_id)], kwargs={'force': True})
+            fetch_release_body_task.apply_async(args=[int(release_id)],
+                                                kwargs={'force': True, 'override_verdict': True})
             return Response({'enqueued': 1})
         if company_id:
             days = int(request.data.get('days', 90))

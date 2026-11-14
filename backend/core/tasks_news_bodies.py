@@ -42,7 +42,10 @@ def _acquire_browser_slot():
 
 
 @shared_task(bind=True, queue='scrape', max_retries=5, soft_time_limit=200, time_limit=260)
-def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, force: bool = False):
+def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, force: bool = False,
+                            override_verdict: bool = False):
+    """``override_verdict``: the admin retried this one release, so a
+    summariser verdict on it does not refuse the fetch (news_bodies)."""
     from core.models import NewsRelease
     lock_key = f'news-body-lock-{release_id}'
     if not cache.add(lock_key, 1, LOCK_TTL):
@@ -66,7 +69,7 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
                 if self.request.retries < self.max_retries:
                     raise self.retry(countdown=45 + random.randint(0, 30))
                 allow_browser = False   # read without a browser rather than never
-        status = fetch_and_store_body(release, allow_browser=allow_browser)
+        status = fetch_and_store_body(release, allow_browser=allow_browser, override_verdict=override_verdict)
         logger.info('[NEWS BODY] release %s (%s): %s%s', release_id, release.company.name[:30], status,
                     ' (browser allowed)' if allow_browser else '')
         return {'release_id': release_id, 'status': status, 'browser': bool(slot)}

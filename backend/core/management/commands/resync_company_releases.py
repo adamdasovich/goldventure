@@ -383,6 +383,7 @@ class Command(BaseCommand):
         }, opts['backup_dir'])
         w(f"Backup written: {path}")
         with transaction.atomic():
+            from core.news_bodies import set_release_url
             for nr, new_url, _ in moves:
-                NewsRelease.objects.filter(id=nr.id).update(url=new_url)
+                set_release_url(nr, new_url)  # a verdict on the old URL's page goes with it
         w(self.style.SUCCESS(f"Moved {len(moves)} flagged releases to their own document."))

@@ -27,7 +27,7 @@ from collections import Counter
 
 from django.core.management.base import BaseCommand
 
-from core.news_bodies import alternate_urls, fetch_and_store_body
+from core.news_bodies import alternate_urls, fetch_and_store_body, set_release_url
 
 
 class Command(BaseCommand):
@@ -132,8 +132,7 @@ class Command(BaseCommand):
                     continue
                 matched_total += 1
                 if apply:
-                    NewsRelease.objects.filter(id=r.id).update(url=hit)
-                    r.url = hit
+                    set_release_url(r, hit)  # a verdict on the old URL's page goes with it
                     outcomes[fetch_and_store_body(r, allow_browser=allow_browser, count_attempt=False)] += 1
         if apply:
             self.stdout.write('Outcomes: ' + ', '.join(f'{k}={v}' for k, v in sorted(outcomes.items())))

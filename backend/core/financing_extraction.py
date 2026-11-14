@@ -381,9 +381,42 @@ CHALLENGE_MARKERS = (
 # dollar amounts: "Suite 404 - 999 Canada Place" is not a missing page.
 NOT_FOUND_RE = re.compile(
     r'(page not found|page (?:does not|doesn\'t) exist|not a current|'
-    r'page you (?:are|were) looking for|error 404|404 (?:error|not found))',
+    r'page you (?:are|were) looking for|error 404|404 (?:error|not found)|'
+    # Aztec Minerals' dead content_id URLs: "ERROR: Content does not exist."
+    r'content (?:does not|doesn\'t) exist)',
     re.I,
 )
+# A cookie-consent banner a browser render puts above the page's own text:
+# TermsFeed's on aztecminerals.com ("We use cookies ... I agree / I decline /
+# Change my preferences") is 450 characters, so the dead page's error sat
+# past the 200 that looks_like_not_found reads.
+_CONSENT_HEAD = re.compile(
+    r'\b(?:we use cookies|uses? cookies|cookie (?:policy|settings|preferences|notice|consent)|'
+    r'consent to (?:the use of )?cookies)\b', re.I)
+_CONSENT_BUTTON = re.compile(
+    r'^[ \t]*(?:i agree|i accept|i decline|accept(?: all)?(?: cookies)?|reject(?: all)?|decline(?: all)?|'
+    r'got it|ok(?:ay)?|allow(?: all)?(?: cookies)?|deny|change my preferences|'
+    r'manage (?:preferences|cookies|options|settings)|cookie settings|customi[sz]e)[ \t]*$', re.I | re.M)
+CONSENT_WINDOW = 1500
+# An error line of its own is the template's message, not a release's
+# sentence; a dead page can still be long (Aztec's sidebar widgets: 2,362
+# characters around "ERROR: Content does not exist.").
+NOT_FOUND_LINE_MAX = 60
+
+
+def after_consent_banner(text: str) -> str:
+    """`text` without a cookie-consent banner at its top: when the opening
+    speaks of cookies, everything up to the banner's last button line ("I
+    agree", "Accept all", "Change my preferences") inside the first
+    CONSENT_WINDOW characters goes. Text without one comes back as it was."""
+    text = text or ''
+    head = text[:CONSENT_WINDOW]
+    if not _CONSENT_HEAD.search(head[:400]):
+        return text
+    last = None
+    for last in _CONSENT_BUTTON.finditer(head):
+        pass
+    return text[last.end():].lstrip() if last else text
 # Deliberately NOT in the list: 'please wait', 'enable cookies', 'security
 # check', 'one moment'. A cookie banner or a loading placeholder at the top
 # of a normal release page says those too, and a false positive throws away
@@ -398,13 +431,26 @@ def looks_like_challenge(text: str) -> bool:
 
 
 def looks_like_not_found(text: str) -> bool:
-    """A soft 404: a short page that opens by saying the address is gone.
+    """A soft 404: a page that opens, after any cookie banner, by saying the
+    address is gone, and is either short or carries the message as a line of
+    its own.
 
     Phrases only, never a bare "404": a two-paragraph release mentioning
-    "Suite 404" or "$404,000" is not a missing page.
+    "Suite 404" or "$404,000" is not a missing page, and a phrase inside a
+    sentence ("is not a current mineral resource") fails the line test. On
+    2026-11-14 the line test found one more stored dead page among 11,715
+    bodies: Tartisan's "Oops! Page Not Found" with 6,500 characters of
+    advisors' bios after it (release 17327).
     """
-    head = (text or '')[:200]
-    return bool(NOT_FOUND_RE.search(head)) and len((text or '').strip()) < 1500
+    body = after_consent_banner((text or '').strip())
+    m = NOT_FOUND_RE.search(body[:200])
+    if not m:
+        return False
+    if len(body) < 1500:
+        return True
+    start = body.rfind('\n', 0, m.start()) + 1
+    end = body.find('\n', m.end())
+    return len(body[start:end if end != -1 else len(body)].strip()) <= NOT_FOUND_LINE_MAX
 
 
 def unusable(text: str) -> bool:

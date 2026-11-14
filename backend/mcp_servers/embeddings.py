@@ -112,20 +112,29 @@ class VoyageEmbeddingFunction(EmbeddingFunction[Documents]):
         return all_embeddings
 
 
+# One Voyage function per process and key. Built per call until 2026-11-14:
+# the release-body fetch makes a NewsContentProcessor per release, so the
+# 2:15 AM sweep built a new client for every body it stored.
+_VOYAGE_BY_KEY = {}
+
+
 def get_embedding_function() -> Optional[EmbeddingFunction]:
     """
     Get the best available embedding function.
 
     Returns:
-        VoyageEmbeddingFunction if Voyage AI is configured,
-        None to use ChromaDB's default (all-MiniLM-L6-v2)
+        VoyageEmbeddingFunction if Voyage AI is configured (the process's
+        one for that key), None to use ChromaDB's default (all-MiniLM-L6-v2)
     """
     # Check for Voyage AI configuration
     api_key = _voyage_api_key()
 
     if api_key and VOYAGE_AVAILABLE:
+        if api_key in _VOYAGE_BY_KEY:
+            return _VOYAGE_BY_KEY[api_key]
         try:
-            return VoyageEmbeddingFunction(api_key=api_key)
+            _VOYAGE_BY_KEY[api_key] = VoyageEmbeddingFunction(api_key=api_key)
+            return _VOYAGE_BY_KEY[api_key]
         except Exception as e:
             logger.warning(f"Failed to initialize Voyage AI embeddings: {e}")
             logger.info("Falling back to ChromaDB default embeddings.")

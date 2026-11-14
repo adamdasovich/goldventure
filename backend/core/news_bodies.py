@@ -173,6 +173,33 @@ def alternate_urls(release) -> List[str]:
     return out[:MAX_ALTERNATES]
 
 
+def set_release_url(release, url: str) -> None:
+    """Point a release at a new URL. A summariser verdict on the row
+    (BODY_REJECTED_MARKS) judged the old URL's page, so it goes with the old
+    URL and the new page gets its own reading. Until 2026-11-14 the verdict
+    stayed, and fetch_and_store_body refused a repointed row for good: eight
+    Aztec releases moved to their live /news/<slug> pages had to be cleared
+    by hand (2026-11-08)."""
+    from core.models import NewsRelease
+    from core.news_summaries import BODY_REJECTED_MARKS
+    fields = {'url': url}
+    if release.summary_model in BODY_REJECTED_MARKS and url != release.url:
+        fields['summary_model'] = ''
+        release.summary_model = ''
+    NewsRelease.objects.filter(id=release.id).update(**fields)
+    release.url = url
+
+
+def _clear_verdict(release) -> None:
+    """A usable body is now stored: a verdict given to an earlier page no
+    longer stands, and the summariser reads the row again."""
+    from core.models import NewsRelease
+    from core.news_summaries import BODY_REJECTED_MARKS
+    if release.summary_model in BODY_REJECTED_MARKS:
+        NewsRelease.objects.filter(id=release.id, summary_model__in=BODY_REJECTED_MARKS).update(summary_model='')
+        release.summary_model = ''
+
+
 def _try_alternates(release, processor) -> Tuple[Optional[str], Optional[str], str]:
     """(text, url, note) for the first alternate URL that serves the release,
     or (None, None, note) listing what was tried."""
@@ -194,14 +221,19 @@ def _try_alternates(release, processor) -> Tuple[Optional[str], Optional[str], s
 
 
 def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = True,
-                         count_attempt: bool = True) -> str:
+                         count_attempt: bool = True, override_verdict: bool = False) -> str:
     """Fetch one release's body, store it, chunk and embed it. Returns the
     body_status written. Safe to call on a row that already has text: the
-    text is replaced only by a usable fetch, and chunks are rebuilt."""
+    text is replaced only by a usable fetch, and chunks are rebuilt.
+
+    A summariser verdict (the page is not the release) refuses the row
+    without a fetch, unless ``override_verdict``: an admin's retry of that
+    one release on /admin/news-bodies. A usable body stored that way clears
+    the verdict."""
     from core.news_summaries import BODY_REJECTED_MARKS
     from mcp_servers.news_content_processor import NewsContentProcessor
 
-    if release.summary_model in BODY_REJECTED_MARKS:
+    if release.summary_model in BODY_REJECTED_MARKS and not override_verdict:
         _record(release, 'rejected', 'summariser marked the page as not the release', count_attempt)
         return 'rejected'
     if not release.url:
@@ -236,9 +268,7 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
             # before calling the release lost.
             alt_text, alt_url, alt_note = _try_alternates(release, processor)
             if alt_text is not None:
-                from core.models import NewsRelease
-                NewsRelease.objects.filter(id=release.id).update(url=alt_url)
-                release.url = alt_url
+                set_release_url(release, alt_url)
                 text, note, reason = alt_text, alt_note, None
             else:
                 note = f'{note}; alternates: {alt_note}' if alt_note else note
@@ -262,6 +292,7 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         from core.models import NewsRelease
         NewsRelease.objects.filter(id=release.id).update(full_text=processor._sanitize_text(text))
     release.full_text = text
+    _clear_verdict(release)
     _record(release, 'stored', f'{len(text)} chars via {note}' + ('' if stored_by_processor else ', not embedded'), count_attempt)
     return 'stored'
 
@@ -285,8 +316,7 @@ def store_pasted_body(release, text: str, url: str = '') -> str:
         return reason
     from core.models import NewsRelease
     if url and url != release.url:
-        NewsRelease.objects.filter(id=release.id).update(url=url)
-        release.url = url
+        set_release_url(release, url)
     stored = False
     try:
         stored = processor._process_news_item(
@@ -298,6 +328,7 @@ def store_pasted_body(release, text: str, url: str = '') -> str:
     if not stored:
         NewsRelease.objects.filter(id=release.id).update(full_text=processor._sanitize_text(text))
     release.full_text = text
+    _clear_verdict(release)  # the admin read the release; the summariser should too
     _record(release, 'stored', f'{len(text)} chars pasted by an admin' + ('' if stored else ', not embedded'),
             count_attempt=False)
     return ''

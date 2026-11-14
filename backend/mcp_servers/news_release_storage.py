@@ -122,7 +122,11 @@ def store_news_releases(company_name: str, news_releases: List[Dict], overwrite_
 
             if existing:
                 if overwrite_duplicates:
-                    # Update existing
+                    # Update existing. A summariser verdict judged the old
+                    # URL's page (core/news_bodies.set_release_url).
+                    from core.news_summaries import BODY_REJECTED_MARKS
+                    if url != existing.url and existing.summary_model in BODY_REJECTED_MARKS:
+                        existing.summary_model = ''
                     existing.title = title
                     existing.url = url
                     existing.release_date = release_date

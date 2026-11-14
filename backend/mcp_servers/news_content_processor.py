@@ -135,6 +135,26 @@ from core.security_utils import is_safe_url, validate_redirect_url
 from .base import BaseMCPServer
 from .embeddings import get_embedding_function
 
+# The process's news_chunks handle and when it was fetched (monotonic).
+_NEWS_COLLECTION = {'handle': None, 'at': 0.0}
+
+
+def _shared_news_collection(processor):
+    """news_chunks for this process, re-fetched after COLLECTION_TTL_S. Only a
+    refresh touches processor.chroma_client, so only a refresh pays its
+    heartbeat; a failed one caches nothing and the next use asks again."""
+    import time
+    now = time.monotonic()
+    if _NEWS_COLLECTION['handle'] is not None and now - _NEWS_COLLECTION['at'] < processor.COLLECTION_TTL_S:
+        return _NEWS_COLLECTION['handle']
+    handle = processor.chroma_client.get_or_create_collection(
+        name="news_chunks",
+        metadata={"hnsw:space": "cosine"},
+        embedding_function=processor.embedding_function,
+    )
+    _NEWS_COLLECTION.update(handle=handle, at=now)
+    return handle
+
 
 class NewsContentProcessor(BaseMCPServer):
     """
@@ -147,6 +167,12 @@ class NewsContentProcessor(BaseMCPServer):
     4. Stores chunks in PostgreSQL and ChromaDB
     5. Enables semantic search across all news content
     """
+
+    # How long the process keeps one news_chunks handle before asking Chroma
+    # again (heartbeat + get_or_create): a collection rebuilt by another
+    # process (reindex_chroma) is picked up within this, not at the next
+    # worker restart.
+    COLLECTION_TTL_S = 600
 
     def __init__(self, company_id: int = None, user=None):
         super().__init__(company_id=company_id, user=user)
@@ -211,12 +237,11 @@ class NewsContentProcessor(BaseMCPServer):
 
     @property
     def collection(self):
+        """The process's news_chunks handle (_shared_news_collection): a
+        processor is built per release body, and each one paid a heartbeat
+        GET and a get_or_create_collection round trip on first use."""
         if self._collection is None:
-            self._collection = self.chroma_client.get_or_create_collection(
-                name="news_chunks",
-                metadata={"hnsw:space": "cosine"},
-                embedding_function=self.embedding_function
-            )
+            self._collection = _shared_news_collection(self)
         return self._collection
 
     def _register_tools(self):
