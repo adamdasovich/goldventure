@@ -15,6 +15,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Waiting on someone else
 
+- [?] seo -- Google Ads (owner): the ad's Final URL went from /companies to the homepage on 2026-11-14 and Ad preview and diagnosis then said "low Ad Rank" for "junior mining". On 2026-11-16 re-run the diagnosis (Tools → Troubleshooting, Desktop and Mobile), check the week's impressions on the Ads screen, and add the Quality Score columns on Search keywords (Landing page exp., Ad relevance, Exp. CTR). Still not showing: put the Final URL back to /companies, or reword the ad copy ("The full list of 396 junior miners") to fit the homepage <!-- 2026-11-14 -->
 - [?] billing -- send the drafted outreach emails to the larger directory firms (owner, in progress 2026-11-14; drafts from `send_directory_outreach --draft`) <!-- 2026-11-14 -->
 - [?] billing -- Stifel Canada's staff email domain (owner): its directory domain is now stifelinstitutional.com, so a claim from a stifel.com address goes to admin approval; set the domain staff email uses, or approve such claims by hand <!-- 2026-11-14 -->
 - [?] billing -- the homepage Core Shack slot is empty: no feature covers today and the four on file are unpaid demos; schedule one on /admin/core-shack or leave it empty until a buyer <!-- 2026-11-14 -->
