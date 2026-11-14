@@ -894,6 +894,11 @@ in `claude_integration/client_optimized.py` streams it.
   `manage.py fetch_release_bodies` (dry run by default), `/admin/news-bodies`
   (coverage by age, outcomes, retry with browser, run the sweep),
   `NEWS_BODY_FETCH_AUTO=0` switches the per-release enqueue off.
+  A PDF release is read through its text layer (`fetch_release_text`, 25 MB
+  cap); until 2026-11-14 it was stored as its raw bytes, 140,612 byte chunks
+  and vectors cleared that day. `manage.py repair_binary_bodies [--apply]`
+  re-reads byte bodies and removes byte chunks; its strict test spares the
+  drill tables that `looks_binary`'s letter ratio flags at chunk size.
 - **Full-text indexes:** GIN on `news_chunks.text`, `news_releases.search_vector`
   (a stored generated tsvector of `full_text`, migration 0125, deferred by
   the default manager; the expression index it replaced re-parsed every
