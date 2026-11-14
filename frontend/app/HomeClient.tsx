@@ -145,7 +145,7 @@ export default function HomeClient({
               keeps the 24px floor the suite checks at every width, 820px
               tablets included (20px failed there on 2026-11-04). */}
           <div className="flex flex-wrap items-center justify-between gap-x-4 md:mt-1">
-            <p className="text-sm text-slate-400">
+            <p className="hidden text-sm text-slate-400 md:block">
               <span className="font-semibold text-gold-400">JMI</span> is the
               Junior Mining Intelligence Index: the price of Canada&apos;s
               listed juniors, 1,000 on March 2, 2026.
