@@ -256,7 +256,7 @@ def is_binary_payload(content_type: str, body: bytes) -> bool:
             or 'officedocument' in ct or (body or b'')[:4] == b'PK\x03\x04')
 
 
-def fetch_release_text(url: str) -> str:
+def fetch_release_text(url: str, proxy_url: str = '') -> str:
     """Fetch a release page and reduce it to readable text.
 
     HTML goes to BeautifulSoup as bytes so the charset comes from the
@@ -268,8 +268,11 @@ def fetch_release_text(url: str) -> str:
     bytes: the body backfill of 2026-10-14..17 stored 283 of them and chunked
     them into 138,176 byte vectors, 45% of the news collection. Other binary
     payloads (images, Office files, archives) have no text here and give ''.
+
+    `proxy_url`: the company's egress proxy (egress_proxy.proxy_url_for), ''
+    for the direct route.
     """
-    final_url, content_type, body = fetch_page(url, pdf_max_bytes=PDF_MAX_BYTES)
+    final_url, content_type, body = fetch_page(url, pdf_max_bytes=PDF_MAX_BYTES, proxy_url=proxy_url)
     if is_pdf_payload(content_type, body):
         from mcp_servers.news_content_processor import NewsContentProcessor
         return NewsContentProcessor._extract_pdf_text(body, final_url) or ''
@@ -278,7 +281,7 @@ def fetch_release_text(url: str) -> str:
     return html_to_text(body)
 
 
-def fetch_page(url: str, pdf_max_bytes: Optional[int] = None):
+def fetch_page(url: str, pdf_max_bytes: Optional[int] = None, proxy_url: str = ''):
     """(final URL, content type, body bytes) for `url`, SSRF-checked.
 
     Redirects are followed by hand so each hop passes the SSRF check
@@ -290,18 +293,21 @@ def fetch_page(url: str, pdf_max_bytes: Optional[int] = None):
     requests' errors for the rest. Shared by the release-body fetch and
     Socrates' company_web_read (site_tools.py), which needs the final URL to
     keep a read on the company's own site and refuses PDFs itself.
+    `proxy_url` (a company's egress proxy) carries every hop when given.
     """
     from urllib.parse import urljoin
+    from mcp_servers.egress_proxy import requests_proxies
     from .security_utils import is_safe_url, validate_redirect_url
 
     ok, reason = is_safe_url(url)
     if not ok:
         raise ExtractionError(f'Refusing to fetch {url}: {reason}')
 
+    proxies = requests_proxies(proxy_url)
     resp = None
     try:
         resp = requests.get(url, headers=FETCH_HEADERS, timeout=FETCH_TIMEOUT,
-                            allow_redirects=False, stream=True)
+                            allow_redirects=False, stream=True, proxies=proxies)
         current = url
         hops = 0
         while resp.is_redirect and hops < MAX_REDIRECTS:
@@ -314,7 +320,7 @@ def fetch_page(url: str, pdf_max_bytes: Optional[int] = None):
                 raise ExtractionError(f'Refusing redirect to {location}: {reason}')
             resp.close()
             resp = requests.get(location, headers=FETCH_HEADERS, timeout=FETCH_TIMEOUT,
-                                allow_redirects=False, stream=True)
+                                allow_redirects=False, stream=True, proxies=proxies)
             current = location
             hops += 1
         resp.raise_for_status()
@@ -463,7 +469,7 @@ def unusable(text: str) -> bool:
     return NewsContentProcessor.looks_binary(text.strip())
 
 
-def fetch_release_text_browser(url: str) -> str:
+def fetch_release_text_browser(url: str, proxy_url: str = '') -> str:
     """Fetch with a headless browser (crawl4ai / Playwright): for pages that
     are an empty JavaScript shell to a plain GET (Framer, Vercel, Next
     sites) and for bot-challenge pages, which clear after a wait.
@@ -481,7 +487,7 @@ def fetch_release_text_browser(url: str) -> str:
         raise ExtractionError(f'Refusing to fetch {url}: {reason}')
 
     try:
-        crawl = asyncio.run(_browser_crawl(url))
+        crawl = asyncio.run(_browser_crawl(url, proxy_url) if proxy_url else _browser_crawl(url))
     except Exception as exc:  # crawl4ai raises a mix of its own and Playwright errors
         raise ExtractionError(f'Browser fetch failed: {exc}') from exc
 
@@ -512,7 +518,7 @@ def fetch_release_text_browser(url: str) -> str:
     return text
 
 
-async def _browser_crawl(url: str) -> dict:
+async def _browser_crawl(url: str, proxy_url: str = '') -> dict:
     """One crawl4ai session: html, landing url, status, success. Kept apart
     from the checks so tests can stand in for the browser."""
     import asyncio
@@ -527,7 +533,11 @@ async def _browser_crawl(url: str) -> dict:
             'error': getattr(result, 'error_message', '') if result else 'no result',
         }
 
-    async with AsyncWebCrawler(config=BrowserConfig(headless=True, verbose=False)) as crawler:
+    from mcp_servers.egress_proxy import crawl4ai_proxy_config
+    proxy = crawl4ai_proxy_config(proxy_url)
+    browser_config = (BrowserConfig(headless=True, verbose=False, proxy_config=proxy) if proxy
+                      else BrowserConfig(headless=True, verbose=False))
+    async with AsyncWebCrawler(config=browser_config) as crawler:
         result = await crawler.arun(url=url, config=CrawlerRunConfig(
             cache_mode='bypass', delay_before_return_html=5.0,
             page_timeout=60000, wait_until='domcontentloaded',

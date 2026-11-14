@@ -93,13 +93,40 @@ def fetch_missing_release_bodies_task(days: int = 30, limit: int = 300, allow_br
     return {'days': days, 'enqueued': len(ids)}
 
 
+# Body fetches for one host are spread this far apart. A crawl that stores a
+# year of releases queued them all for +10 s; Solitario's host (pair
+# Networks) bans an address that asks for many pages at once, and did ban
+# the droplet, a proxy exit and a home connection on 2026-11-14.
+HOST_GAP_S = 5
+HOST_WINDOW_S = 1800
+
+
+def _host_slot(release_id: int) -> int:
+    """How many fetches for this release's host were queued in the last
+    HOST_WINDOW_S (0 for the first). 0 when the cache or the row is missing."""
+    from urllib.parse import urlparse
+    from core.models import NewsRelease
+    try:
+        url = NewsRelease.objects.filter(id=release_id).values_list('url', flat=True).first() or ''
+        host = (urlparse(url).hostname or '').lower()
+        if not host:
+            return 0
+        key = f'news-body-host-slot:{host}'
+        cache.add(key, 0, HOST_WINDOW_S)
+        return max(cache.incr(key) - 1, 0)
+    except Exception:  # noqa: BLE001 - spacing is a courtesy, never a failure
+        return 0
+
+
 def enqueue_body_fetch(release_id: int, countdown: int = 10) -> None:
-    """What the scrape paths call for a created row. Never raises: a broker
-    hiccup must not fail the scrape that stored the release."""
+    """What the scrape paths call for a created row, spaced per host
+    (HOST_GAP_S). Never raises: a broker hiccup must not fail the scrape
+    that stored the release."""
     from core.news_bodies import body_fetch_auto
     if not body_fetch_auto():
         return
     try:
+        countdown += _host_slot(release_id) * HOST_GAP_S
         fetch_release_body_task.apply_async(args=[release_id], countdown=countdown)
     except Exception as exc:
         logger.warning('[NEWS BODY] could not enqueue release %s: %s', release_id, exc)

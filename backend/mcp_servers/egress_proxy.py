@@ -38,9 +38,35 @@ def proxy_url_for(company, what: str = 'fetch') -> str:
     url = (getattr(settings, 'SCRAPER_EGRESS_PROXY_URL', '') or '').strip()
     if not url:
         return ''
+    url = spread_port(url, company, int(getattr(settings, 'SCRAPER_EGRESS_PROXY_PORT_SPREAD', 0) or 0))
     logger.info(f"[EGRESS] {getattr(company, 'name', company)}: {what} through the egress proxy "
                 f"{proxy_host(url)}")
     return url
+
+
+def spread_port(url: str, company, spread: int, day=None) -> str:
+    """`url` on a port of its own for this company and Toronto day: the
+    URL's port plus a stable hash of (company id, date) modulo `spread`;
+    the URL unchanged when `spread` < 2 or it names no port.
+
+    DataImpulse keeps one exit address per port on its sticky range
+    (10000-20000, checked 2026-11-14). On the single port of the dashboard,
+    one site's ban (Solitario's host, after a crawl's pattern probing) shut
+    every proxied company out; per company and per day it stays with that
+    company for a day. A read keeps one address throughout, which a
+    challenge's cookie needs."""
+    if spread < 2:
+        return url
+    parts = urlsplit(url)
+    if not parts.port:
+        return url
+    import zlib
+    if day is None:
+        from core.trading_calendar import today_et
+        day = today_et()
+    key = f"{getattr(company, 'id', company)}:{day.isoformat()}"
+    port = parts.port + zlib.crc32(key.encode()) % spread
+    return urlunsplit(parts._replace(netloc=f"{parts.netloc.rsplit(':', 1)[0]}:{port}"))
 
 
 def proxy_host(url: str) -> str:

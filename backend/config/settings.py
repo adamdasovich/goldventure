@@ -1185,6 +1185,11 @@ MANAGEMENT_EXTRACTION_MODEL = os.environ.get('MANAGEMENT_EXTRACTION_MODEL', 'cla
 # every other company keeps the direct route. Approved 2026-10-10.
 # ----------------------------------------------------------------------------
 SCRAPER_EGRESS_PROXY_URL = os.environ.get('SCRAPER_EGRESS_PROXY_URL', '').strip()
+# Spread proxied companies over this many ports above the URL's (one exit
+# address per company per Toronto day: egress_proxy.spread_port). 0 or 1 =
+# every company on the URL's own port. DataImpulse residential since
+# 2026-11-14: sticky ports 10000-20000, the server sets 1000.
+SCRAPER_EGRESS_PROXY_PORT_SPREAD = int(os.environ.get('SCRAPER_EGRESS_PROXY_PORT_SPREAD', '0') or 0)
 
 LOGGING = {
     'version': 1,

@@ -92,15 +92,22 @@ def _record(release, status: str, note: str = '', count_attempt: bool = True) ->
         logger.info('[NEWS BODY] %s %s: %s (%s)', release.company_id, release.id, status, note[:400])
 
 
-def fetch_release_body(url: str, allow_browser: bool) -> Tuple[Optional[str], str]:
+def _through(fn, url: str, proxy_url: str):
+    """fn(url), with the company's egress proxy when it has one."""
+    return fn(url, proxy_url=proxy_url) if proxy_url else fn(url)
+
+
+def fetch_release_body(url: str, allow_browser: bool, proxy_url: str = '') -> Tuple[Optional[str], str]:
     """(text, note). A plain get first; when that is unusable and a browser is
-    allowed, the browser. The note says what happened for the log."""
+    allowed, the browser. The note says what happened for the log.
+    `proxy_url`: the company's egress proxy (egress_proxy.proxy_url_for);
+    Solitario's and Tartisan's hosts refuse the droplet itself."""
     from core.financing_extraction import (
         ExtractionError, fetch_release_text, fetch_release_text_browser, unusable,
     )
     text, note = None, ''
     try:
-        text = fetch_release_text(url)
+        text = _through(fetch_release_text, url, proxy_url)
     except ExtractionError as exc:
         note = str(exc)
         if 'Refusing' in note:
@@ -109,7 +116,7 @@ def fetch_release_body(url: str, allow_browser: bool) -> Tuple[Optional[str], st
         note = f'{type(exc).__name__}: {exc}'
     if allow_browser and unusable(text):
         try:
-            browser_text = fetch_release_text_browser(url)
+            browser_text = _through(fetch_release_text_browser, url, proxy_url)
             if not unusable(browser_text):
                 return browser_text, 'browser'
             note = (note + '; browser: unusable').strip('; ')
@@ -200,14 +207,14 @@ def _clear_verdict(release) -> None:
         release.summary_model = ''
 
 
-def _try_alternates(release, processor) -> Tuple[Optional[str], Optional[str], str]:
+def _try_alternates(release, processor, proxy_url: str = '') -> Tuple[Optional[str], Optional[str], str]:
     """(text, url, note) for the first alternate URL that serves the release,
     or (None, None, note) listing what was tried."""
     from core.financing_extraction import ExtractionError, fetch_release_text
     tried = []
     for alt in alternate_urls(release):
         try:
-            text = fetch_release_text(alt)
+            text = _through(fetch_release_text, alt, proxy_url)
         except ExtractionError as exc:
             tried.append(f'{alt}: {str(exc)[:60]}')
             continue
@@ -240,7 +247,9 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         _record(release, 'error', 'no url', count_attempt)
         return 'error'
 
-    text, note = fetch_release_body(release.url, allow_browser)
+    from mcp_servers.egress_proxy import proxy_url_for
+    proxy_url = proxy_url_for(release.company, 'release body')
+    text, note = fetch_release_body(release.url, allow_browser, proxy_url)
     if note.startswith('unsafe:'):
         _record(release, 'unsafe', note, count_attempt)
         return 'unsafe'
@@ -266,7 +275,7 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
             # (/<slug> for /news/<slug>) or a bare host that now redirects
             # to www. Try the same slug where the site keeps its releases
             # before calling the release lost.
-            alt_text, alt_url, alt_note = _try_alternates(release, processor)
+            alt_text, alt_url, alt_note = _try_alternates(release, processor, proxy_url)
             if alt_text is not None:
                 set_release_url(release, alt_url)
                 text, note, reason = alt_text, alt_note, None

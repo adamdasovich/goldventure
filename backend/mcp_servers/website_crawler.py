@@ -2582,6 +2582,57 @@ def _seen_slugs_map() -> Dict[str, str]:
     return seen
 
 
+# A table cell that holds only a date: "October 5, 2026", "2026-10-05".
+TABLE_DATE_CELL_MAX = 25
+TABLE_TITLE_MIN = 15
+# Fewer qualifying rows than this and the table is not a news list (a
+# financial table or an events box with a date or two).
+TABLE_MIN_ROWS = 3
+
+
+def _table_date_rows(soup, news_url: str) -> List[Dict]:
+    """News items from table rows whose cells are a date and a headline,
+    with the link on either cell. Solitario's WP Table Builder "News
+    Library" (2026-11-14): <td><a href="/news/10052026.pdf">October 5,
+    2026</a></td><td>Solitario CEO to Present ...</td>. The link strategies
+    took the date as the headline there and stored nothing.
+
+    A table counts only with TABLE_MIN_ROWS such rows; the date cell must be
+    a bare date, the headline the row's longest other cell. Items still pass
+    _add_news_item's gates (title, release URL, media, events, cutoff)."""
+    items = []
+    for table in soup.find_all('table'):
+        found = []
+        for row in table.find_all('tr'):
+            cells = row.find_all(['td', 'th'], recursive=False)
+            if len(cells) < 2:
+                continue
+            date_str = date_idx = None
+            for i, cell in enumerate(cells):
+                text = cell.get_text(' ', strip=True)
+                if 6 <= len(text) <= TABLE_DATE_CELL_MAX:
+                    parsed = parse_date_standalone(text)
+                    if parsed:
+                        date_str, date_idx = parsed, i
+                        break
+            if not date_str:
+                continue
+            others = [c for i, c in enumerate(cells) if i != date_idx]
+            title_cell = max(others, key=lambda c: len(c.get_text(' ', strip=True)))
+            title = re.sub(r'\s+', ' ', title_cell.get_text(' ', strip=True))
+            link = title_cell.find('a', href=True) or cells[date_idx].find('a', href=True)
+            if not link or len(title) < TABLE_TITLE_MIN:
+                continue
+            href = link['href'].strip()
+            if not href.startswith('http'):
+                href = urljoin(news_url, href)
+            found.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
+                          'document_type': 'news_release', 'year': date_str[:4]})
+        if len(found) >= TABLE_MIN_ROWS:
+            items.extend(found)
+    return items
+
+
 def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: datetime, source: str) -> bool:
     """
     Add news item to collection, preferring items WITH dates over items WITHOUT dates.
@@ -5147,6 +5198,14 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     except Exception as e:
                         logger.debug(f"Skipping malformed joomla cat-list item: {e}")
                         continue
+
+                # STRATEGY 4d.7b: table rows of a bare date and a headline,
+                # the link on either cell (Solitario's WP Table Builder list).
+                try:
+                    for news in _table_date_rows(soup, news_url):
+                        _add_news_item(news_by_url, news, cutoff_date, "TABLE-DATE-ROW")
+                except Exception as e:
+                    logger.debug(f"Skipping table date rows: {e}")
 
                 # ============================================================
                 # STRATEGY 4d.8: Super RSS Reader Pro plugin (Metals Group)
