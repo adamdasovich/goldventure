@@ -15,7 +15,6 @@ One line per item. Newest sections at top, `Done` at the bottom.
 
 ## Waiting on someone else
 
-- [?] seo -- Google Ads (owner): the ad's Final URL went from /companies to the homepage on 2026-11-14 and Ad preview and diagnosis then said "low Ad Rank" for "junior mining". On 2026-11-16 re-run the diagnosis (Tools → Troubleshooting, Desktop and Mobile), check the week's impressions on the Ads screen, and add the Quality Score columns on Search keywords (Landing page exp., Ad relevance, Exp. CTR). Still not showing: put the Final URL back to /companies, or reword the ad copy ("The full list of 396 junior miners") to fit the homepage <!-- 2026-11-14 -->
 - [?] billing -- send the drafted outreach emails to the larger directory firms (owner, in progress 2026-11-14; drafts from `send_directory_outreach --draft`) <!-- 2026-11-14 -->
 - [?] billing -- Stifel Canada's staff email domain (owner): its directory domain is now stifelinstitutional.com, so a claim from a stifel.com address goes to admin approval; set the domain staff email uses, or approve such claims by hand <!-- 2026-11-14 -->
 - [?] billing -- the homepage Core Shack slot is empty: no feature covers today and the four on file are unpaid demos; schedule one on /admin/core-shack or leave it empty until a buyer <!-- 2026-11-14 -->
@@ -32,6 +31,7 @@ One line per item. Newest sections at top, `Done` at the bottom.
 - [?] billing -- Anthropic console (owner): turn on auto-reload and set a monthly spend limit (~$60) at console.anthropic.com/settings/billing; the prepaid balance ran dry on 2026-10-22 and every Claude call 400d for an afternoon. Code now mails the Socrates report recipients once per 6 h when it happens (`claude_integration/billing.py`), but only a top-up restores service <!-- 2026-11-04 --> 2026-11-07: auto-reload is on (Console dashboard); no custom monthly spend limit yet, the Console shows the $200K tier limit. Socrates' web spend is capped on the site (/admin/socrates-costs)
 - [?] billing -- unlinked legacy API keys in the Anthropic Console (owner): `slutton` (created 2025-10-06, no spend) and `adam-onboarding-api-key` (2025-10-01, $0.05). Production runs on `goldventure-prod-2026-09`; confirm nothing else uses the other two (local dev `.env` included) and delete them <!-- 2026-11-07 -->
 - [?] billing -- CIRO membership on the directory admin cards (owner): onboarding leaves it unconfirmed, so no badge shows, for Stifel Canada (44, its site says member), Desjardins Capital Markets (55) and Velocity Trade (65, neither site says) <!-- 2026-11-14 -->
+- [?] seo -- Google Ads (owner): the ad's Final URL went from /companies to the homepage on 2026-11-14 and Ad preview and diagnosis then said "low Ad Rank" for "junior mining". On 2026-11-16 re-run the diagnosis (Tools → Troubleshooting, Desktop and Mobile), check the week's impressions on the Ads screen, and add the Quality Score columns on Search keywords (Landing page exp., Ad relevance, Exp. CTR). Still not showing: put the Final URL back to /companies, or reword the ad copy ("The full list of 396 junior miners") to fit the homepage <!-- 2026-11-14 -->
 
 ## Next up
 

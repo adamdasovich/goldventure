@@ -138,9 +138,10 @@ export default function HomeClient({
           <IndexTicker />
           {/* 44px tall and 14px: the 11px / 21px link failed the mobile
               suite's 44px touch-target goal (WCAG 2.5.5; 2.5.8 is the 24px
-              floor) on 2026-10-17, and it was the only
-              place the homepage explained the strip above it. The 44px rows
-              are the band's only vertical padding on a phone; from md the
+              floor) on 2026-10-17. The sentence beside it shows from md
+              only (hidden on phones since 2026-11-14, where the link is the
+              one thing that explains the strip above it). The link's 44px
+              row is the band's only vertical padding on a phone; from md the
               44px goal comes off (it is phone-only by design) but the link
               keeps the 24px floor the suite checks at every width, 820px
               tablets included (20px failed there on 2026-11-04). */}

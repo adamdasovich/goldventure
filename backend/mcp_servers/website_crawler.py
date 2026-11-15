@@ -259,6 +259,22 @@ def resolve_ambiguous_dates(items: List[Dict], evidence) -> int:
     return changed
 
 
+def _short_dashed_date(a: str, b: str, c: str) -> Optional[str]:
+    """'22-09-26' read as DD-MM-YY or as YY-MM-DD, for a dashed date whose
+    first number is above 12 and whose year has two digits. Both shapes are
+    in use and the digits alone do not say which; of the readings that are
+    real dates and not in the future, the one nearest today is taken (a news
+    list is recent: '22-09-26' is 22 September 2026 rather than 2022, and
+    '26-11-05' is 5 November 2026 rather than 26 November 2005)."""
+    today = datetime.now().date()
+    best = None
+    for year, month, day in ((c, b, a), (a, b, c)):
+        candidate = reject_if_future(f"20{int(year):02d}-{int(month):02d}-{int(day):02d}")
+        if candidate and (best is None or candidate > best):
+            best = candidate
+    return best
+
+
 def reject_if_future(date_str: Optional[str]) -> Optional[str]:
     """Drop a parsed date that lands beyond today + FUTURE_DATE_SLACK_DAYS.
 
@@ -526,9 +542,16 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
     # Mining company websites are predominantly North American and use MM.DD.YYYY
     # Even with dots (e.g., Aztec Minerals uses 01.07.2026 for January 7th)
     # Prefer MM.DD.YYYY for ambiguous cases
-    match = re.match(r'^(\d{1,2})\.(\d{1,2})\.(20\d{2}|\d{2})$', text)
+    # Dashes are read the same way (Silver Dollar's Joomla list: "07-10-26").
+    match = re.match(r'^(\d{1,2})([.\-])(\d{1,2})\2(20\d{2}|\d{2})$', text)
     if match:
-        first, second, year = match.groups()
+        first, sep, second, year = match.groups()
+        if sep == '-' and len(year) == 2 and int(first) > 12 and 1 <= int(second) <= 12:
+            # Day-first or year-first: see _short_dashed_date.
+            dashed = _short_dashed_date(first, second, year)
+            if dashed and dashed.endswith(f"-{int(first):02d}"):
+                _note_date_order('dmy')
+            return dashed
         if len(year) == 2:
             year = f"20{year}"
         first_int, second_int = int(first), int(second)
@@ -2631,6 +2654,67 @@ def _table_date_rows(soup, news_url: str) -> List[Dict]:
         if len(found) >= TABLE_MIN_ROWS:
             items.extend(found)
     return items
+
+
+# A button whose words say it opens the release ("View Release", "Read
+# More", "Full Article"), as against "Download PDF", "Subscribe", "Share".
+RELEASE_BUTTON_RE = re.compile(
+    r'^\s*(view|read|see|open|full)\b.{0,20}\b(release|more|article|news|story)\b|^\s*(read more|more|view)\s*$',
+    re.IGNORECASE)
+ARTICLE_DATE_MAX = 25
+# Fewer such articles than this and the page is not a news list.
+ARTICLE_MIN_ITEMS = 3
+
+
+def _article_button_items(soup, news_url: str) -> List[Dict]:
+    """News items from a list of <article> cards made of a bare date, an
+    unlinked heading and one button to the release. Fortune Bay's news page
+    (2026-11-15), which no other strategy read:
+
+        <article><span>June 4, 2026</span><h1>Title</h1><p>...</p>
+          <a href="/news/post/slug" class="btn">View Release</a></article>
+
+    Kept narrow, since it sees every <article> on every site: the article
+    holds no other article (a page wrapper does), exactly one heading, with
+    no link in or around it (linked headings belong to other strategies),
+    exactly one button whose words open the release, and a short span or
+    <time> that is only a date. A page counts with ARTICLE_MIN_ITEMS of
+    them. Items still pass _add_news_item's gates."""
+    items = []
+    for art in soup.find_all('article'):
+        if art.find('article'):
+            continue
+        headings = art.find_all(['h1', 'h2', 'h3'])
+        if len(headings) != 1:
+            continue
+        heading = headings[0]
+        if heading.find('a') or heading.find_parent('a'):
+            continue
+        title = re.sub(r'\s+', ' ', heading.get_text(' ', strip=True))
+        if len(title) < 10:
+            continue
+        buttons = [
+            a for a in art.find_all('a', href=True)
+            if {'btn', 'button'} & set(a.get('class') or [])
+            and RELEASE_BUTTON_RE.search(a.get_text(' ', strip=True))
+        ]
+        if len(buttons) != 1:
+            continue
+        date_str = None
+        for el in art.find_all(['time', 'span']):
+            text = el.get_text(' ', strip=True)
+            if 6 <= len(text) <= ARTICLE_DATE_MAX:
+                date_str = parse_date_standalone(text)
+                if date_str:
+                    break
+        if not date_str:
+            continue
+        href = urljoin(news_url, buttons[0]['href'].strip())
+        if not is_valid_news_url(href):
+            continue
+        items.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
+                      'document_type': 'news_release', 'year': date_str[:4]})
+    return items if len(items) >= ARTICLE_MIN_ITEMS else []
 
 
 def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: datetime, source: str) -> bool:
@@ -5144,7 +5228,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         _dc = _cr.select_one('.list-date')
                         if _dc:
                             # Dots or dashes: Silver Dollar's list reads "07-10-26".
-                            _dm = re.match(r'^(\d{1,2})[.\-](\d{1,2})[.\-]\d{2,4}$', _dc.get_text(strip=True))
+                            _dm = re.match(r'^(\d{1,2})([.\-])(\d{1,2})\2\d{2,4}$', _dc.get_text(strip=True))
                             if _dm and int(_dm.group(1)) > 12:
                                 joomla_is_dmy = True
                                 break
@@ -5177,12 +5261,18 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             date_text = date_cell.get_text(strip=True)
                             # If DD.MM.YYYY format detected, parse directly
                             if joomla_is_dmy:
-                                dmy_match = re.match(r'^(\d{1,2})[.\-](\d{1,2})[.\-](20\d{2}|\d{2})$', date_text)
+                                dmy_match = re.match(r'^(\d{1,2})([.\-])(\d{1,2})\2(20\d{2}|\d{2})$', date_text)
                                 if dmy_match:
-                                    day, month, year = dmy_match.groups()
-                                    if len(year) == 2:
-                                        year = f"20{year}"
-                                    date_str = f"{year}-{month.zfill(2)}-{day.zfill(2)}"
+                                    day, sep, month, year = dmy_match.groups()
+                                    if sep == '-' and len(year) == 2 and int(day) > 12:
+                                        # "26-11-05" may be year-first.
+                                        date_str = _short_dashed_date(day, month, year)
+                                    else:
+                                        if len(year) == 2:
+                                            year = f"20{year}"
+                                        # None for a month above 12 or a future date.
+                                        date_str = reject_if_future(
+                                            f"{year}-{month.zfill(2)}-{day.zfill(2)}")
                                 else:
                                     date_str = parse_date_standalone(date_text)
                             else:
@@ -5208,38 +5298,13 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 except Exception as e:
                     logger.debug(f"Skipping table date rows: {e}")
 
-                # STRATEGY 4d.7c: an <article> holding a bare date, an
-                # unlinked heading and a "View Release" button (Fortune Bay):
-                #   <article><span>June 4, 2026</span><h1>Title</h1>
-                #     <p>...</p><a href="/news/post/slug" class="btn">View Release</a>
-                #   </article>
-                # The date is required, and a heading that carries its own link
-                # is left to the strategies that read linked headings.
-                for art in soup.find_all('article'):
-                    try:
-                        heading = art.find(['h1', 'h2', 'h3'])
-                        link = art.find('a', href=True, class_='btn')
-                        date_el = art.find('span')
-                        if not heading or not link or not date_el or heading.find('a'):
-                            continue
-                        title = heading.get_text(' ', strip=True)
-                        date_str = parse_date_standalone(date_el.get_text(strip=True))
-                        if not date_str or len(title) < 10:
-                            continue
-                        href = urljoin(news_url, link.get('href', ''))
-                        if not is_valid_news_url(href):
-                            continue
-                        news = {
-                            'title': clean_news_title(title, href),
-                            'url': href,
-                            'date': date_str,
-                            'document_type': 'news_release',
-                            'year': date_str[:4],
-                        }
+                # STRATEGY 4d.7c: articles of a bare date, an unlinked heading
+                # and a "View Release" button (Fortune Bay's news page).
+                try:
+                    for news in _article_button_items(soup, news_url):
                         _add_news_item(news_by_url, news, cutoff_date, "ARTICLE-BTN")
-                    except Exception as e:
-                        logger.debug(f"Skipping malformed article-button item: {e}")
-                        continue
+                except Exception as e:
+                    logger.debug(f"Skipping article-button items: {e}")
 
                 # ============================================================
                 # STRATEGY 4d.8: Super RSS Reader Pro plugin (Metals Group)
