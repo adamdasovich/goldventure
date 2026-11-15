@@ -5143,7 +5143,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     for _cr in joomla_cat_rows:
                         _dc = _cr.select_one('.list-date')
                         if _dc:
-                            _dm = re.match(r'^(\d{1,2})\.(\d{1,2})\.\d{2,4}$', _dc.get_text(strip=True))
+                            # Dots or dashes: Silver Dollar's list reads "07-10-26".
+                            _dm = re.match(r'^(\d{1,2})[.\-](\d{1,2})[.\-]\d{2,4}$', _dc.get_text(strip=True))
                             if _dm and int(_dm.group(1)) > 12:
                                 joomla_is_dmy = True
                                 break
@@ -5176,7 +5177,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             date_text = date_cell.get_text(strip=True)
                             # If DD.MM.YYYY format detected, parse directly
                             if joomla_is_dmy:
-                                dmy_match = re.match(r'^(\d{1,2})\.(\d{1,2})\.(20\d{2}|\d{2})$', date_text)
+                                dmy_match = re.match(r'^(\d{1,2})[.\-](\d{1,2})[.\-](20\d{2}|\d{2})$', date_text)
                                 if dmy_match:
                                     day, month, year = dmy_match.groups()
                                     if len(year) == 2:
@@ -5206,6 +5207,39 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         _add_news_item(news_by_url, news, cutoff_date, "TABLE-DATE-ROW")
                 except Exception as e:
                     logger.debug(f"Skipping table date rows: {e}")
+
+                # STRATEGY 4d.7c: an <article> holding a bare date, an
+                # unlinked heading and a "View Release" button (Fortune Bay):
+                #   <article><span>June 4, 2026</span><h1>Title</h1>
+                #     <p>...</p><a href="/news/post/slug" class="btn">View Release</a>
+                #   </article>
+                # The date is required, and a heading that carries its own link
+                # is left to the strategies that read linked headings.
+                for art in soup.find_all('article'):
+                    try:
+                        heading = art.find(['h1', 'h2', 'h3'])
+                        link = art.find('a', href=True, class_='btn')
+                        date_el = art.find('span')
+                        if not heading or not link or not date_el or heading.find('a'):
+                            continue
+                        title = heading.get_text(' ', strip=True)
+                        date_str = parse_date_standalone(date_el.get_text(strip=True))
+                        if not date_str or len(title) < 10:
+                            continue
+                        href = urljoin(news_url, link.get('href', ''))
+                        if not is_valid_news_url(href):
+                            continue
+                        news = {
+                            'title': clean_news_title(title, href),
+                            'url': href,
+                            'date': date_str,
+                            'document_type': 'news_release',
+                            'year': date_str[:4],
+                        }
+                        _add_news_item(news_by_url, news, cutoff_date, "ARTICLE-BTN")
+                    except Exception as e:
+                        logger.debug(f"Skipping malformed article-button item: {e}")
+                        continue
 
                 # ============================================================
                 # STRATEGY 4d.8: Super RSS Reader Pro plugin (Metals Group)
