@@ -1187,7 +1187,19 @@ GAMBLING_SPAM_RE = re.compile(
     r'|bdm ?bet|bet(?:ting)? (?:sites?|bonus|odds)|sports? betting'
     r'|bonus(?:y| \d+%| codes?)|kasyno|kasino\w*|pokies|aviator|crash[- ](?:game|spiel)'
     r'|plinko|roobet|mobilebet|billionairespin|sportsbook|gewinne|voittojen|storting|avi ?masters'
-    r'|chicken road|golden panda|lucky vibe|playngo|reel kingdom|quick.hit|short.session)\b',
+    r'|chicken road|golden panda|lucky vibe|playngo|reel kingdom|quick.hit|short.session'
+    # 2026-11-16: BULGOLD's and American Lithium's compromised sites, in
+    # French, German, Spanish, Russian and Azeri, which the list above let
+    # through (57 and 9 rows). Never the bare word "casino": Western
+    # Copper's project is the Casino Project.
+    # Nor bare "poker" or "blackjack", which name claims and zones.
+    r'|american roulette|roulette (?:rules|un|canada)|blackjack (?:card|game|online|for)|(?:online|free|of) blackjack'
+    r'|online poker|gambling|spielbank\w*|spielautomat\w*|slotsliste|tragamonedas|salle de jeu'
+    r'|(?:kostenlose?|freie|free|gratis) (?:spins?|slots?)|spins? (?:keine|ohne|gratis|sans)'
+    r'|giros? (?:gratis|gratuitos?|regalados?|sin|de balde|sobre)|tiradas (?:gratis|regalado|de balde)'
+    r'|bonos? (?:sin|carente|falto) (?:tanque|dep[oó]sito)|casinos? (?:con|sobre|online|bono|reviews?|uk|en)'
+    r'|slots? (?:online|sites?|websites?|demo|sweet|shade)|(?:online|real|canada) (?:bingo|slots?)|bingo online'
+    r'|казино|kazino|1win|1xbet|1хбет|1khbet|пинко|pinko|pinco giri\w*|ставки)\b',
     re.IGNORECASE,
 )
 

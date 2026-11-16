@@ -157,3 +157,25 @@ class OrdinalDateTests(Frozen):
         self.assertEqual(wc.parse_date_comprehensive('Jan 26 2023 Title of a release here')[0], '2023-01-26')
         self.assertEqual(wc.parse_date_comprehensive('Dec. 17, 2025 Title of a release')[0], '2025-12-17')
         self.assertEqual(wc.parse_date_comprehensive('January 5, 2026Lavras Gold Reports')[0], '2026-01-05')
+
+
+class GamblingSpamTests(SimpleTestCase):
+    """2026-11-16: BULGOLD's and American Lithium's compromised sites."""
+
+    def test_spam_in_other_languages(self):
+        for title in ('Roulette un peu Sans aucun frais Distraire pour ma galet Gratuitement',
+                      'Kostenlose Spielbank Spiele bloß Einzahlung freie Spins auf extra cash',
+                      'Vulkan Vegas 50 Giros Gratuito: La última parada de giros gratis',
+                      'VegasBerry Gambling enterprise Comment Ensure you get your bonus',
+                      'Что отличает 1win казино от других онлайн-казино?',
+                      'Learn American Roulette Canada', 'Free Online Blackjack Game',
+                      'Real Money Canada Bingo Online'):
+            self.assertTrue(wc.is_gambling_spam(title), title)
+        self.assertTrue(wc.is_gambling_spam('Pinco', 'https://www.bulgold.com/pinko-kazino-ofitsialnyi-sait/'))
+
+    def test_mining_headlines_are_not_spam(self):
+        for title in ('Western Copper and Gold Announces Casino Project Feasibility Study',
+                      'Company Stakes the Poker Flats Claims in Nevada',
+                      'Drilling Extends the Blackjack Zone by 200 Metres',
+                      'BULGOLD Announces Closing of Private Placement'):
+            self.assertFalse(wc.is_gambling_spam(title), title)
