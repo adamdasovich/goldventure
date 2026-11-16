@@ -361,7 +361,7 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
 
     # Pattern 2: Month DD, YYYY at start (January 5, 2026Lavras Gold...)
     match = re.match(
-        r'^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s*(20\d{2})\s*[-–]?\s*(.*)$',
+        r'^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(20\d{2})\s*[-–]?\s*(.*)$',
         text, re.IGNORECASE
     )
     if match:
@@ -434,7 +434,7 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
 
     # Pattern 5: Abbreviated month (Jan 26 2023 or Jan262023 or Dec. 17, 2025)
     match = re.match(
-        r'^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s*(\d{1,2})\s*,?\s*(20\d{2})\s*[-–]?\s*(.*)$',
+        r'^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s*(\d{1,2})(?:st|nd|rd|th)?\s*,?\s*(20\d{2})\s*[-–]?\s*(.*)$',
         text, re.IGNORECASE
     )
     if match:
@@ -465,7 +465,7 @@ def _parse_date_comprehensive_raw(text: str) -> Tuple[Optional[str], str]:
 
     # Pattern 8: Month DD, YYYY anywhere (including abbreviated with period like "Dec. 17, 2025")
     match = re.search(
-        r'(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+(\d{1,2}),?\s*(20\d{2})',
+        r'(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(20\d{2})',
         text, re.IGNORECASE
     )
     if match:
@@ -2715,6 +2715,86 @@ def _article_button_items(soup, news_url: str) -> List[Dict]:
         items.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
                       'document_type': 'news_release', 'year': date_str[:4]})
     return items if len(items) >= ARTICLE_MIN_ITEMS else []
+
+
+def _has_date_class(c) -> bool:
+    return bool(c) and 'date' in str(c).lower()
+
+
+def _date_inside_link(link) -> Optional[str]:
+    """The date a list-row anchor carries in an element of its own (<time>,
+    or a class naming a date). MetalSource's rows are one <a> around
+    <div class="date"> and <div class="title">; until 2026-11-16 the generic
+    link pass looked for the date only in the anchor's parent, which there
+    is the whole list, and gave all 30 releases the first row's date."""
+    el = link.find(['div', 'span', 'time', 'p'], class_=_has_date_class) or link.find('time')
+    if el is None:
+        return None
+    return parse_date_standalone(el.get_text(' ', strip=True))
+
+
+def _in_another_link(element, link) -> bool:
+    """True when `element` sits inside an anchor other than `link`: a date
+    there is that row's, not this one's."""
+    owner = element.find_parent('a')
+    return owner is not None and owner is not link
+
+
+def _holds_dated_links(parent, link) -> bool:
+    """True when `parent` holds another anchor with a date element of its
+    own, which makes it a list of rows and its text no one row's date."""
+    for other in parent.find_all('a', href=True):
+        if other is not link and other.find(['div', 'span', 'time', 'p'], class_=_has_date_class):
+            return True
+    return False
+
+
+# href="20260210-some-release": a bare, dated slug.
+DATED_SLUG_RE = re.compile(r'^20\d{2}[01]\d[0-3]\d-[a-z0-9][a-z0-9-]{8,}/?$', re.IGNORECASE)
+# A bare href to the news list or a year of it ("news", "news-2025").
+ROOT_NEWS_HREF_RE = re.compile(r'^news(-20\d{2})?/?$', re.IGNORECASE)
+DATED_SLUG_MIN_ITEMS = 3
+
+
+def _dated_slug_row_items(soup, news_url: str) -> List[Dict]:
+    """News items from rows that are one anchor with a bare dated slug for
+    its href, around a date element and a title element. MetalSource Mining
+    (a JR X Media site, 2026-11-16):
+
+        <a class="item" href="20260210-metalsource-mining-announces-...">
+          <div class="date">Feb 10th, 2026</div>
+          <div class="title">Metalsource Mining Announces ...</div></a>
+
+    The site serves the same list at /news and /news-releases/, and every
+    href on it is written from the site root (its menu links to "news" and
+    "news-2025"). Read at /news-releases/, the links resolved to
+    /news-releases/<slug>, a "This release cannot be found" page answered
+    with a 200, so 30 releases were stored with dead URLs and no body. The
+    hrefs are resolved against the root here, only when the page itself
+    links to the news list that way; a list that really lives in a
+    directory has no bare link to "news" and is left to the other
+    strategies."""
+    anchors = soup.find_all('a', href=True)
+    if not any(ROOT_NEWS_HREF_RE.match(a['href'].strip()) for a in anchors):
+        return []
+    root = urljoin(news_url, '/')
+    items = []
+    for a in anchors:
+        href = a['href'].strip()
+        if not DATED_SLUG_RE.match(href):
+            continue
+        date_str = _date_inside_link(a)
+        title_el = a.find(['div', 'span', 'p', 'h2', 'h3', 'h4'],
+                          class_=lambda c: c and 'title' in str(c).lower())
+        if not date_str or title_el is None:
+            continue
+        title = re.sub(r'\s+', ' ', title_el.get_text(' ', strip=True))
+        if len(title) < 10:
+            continue
+        url = urljoin(root, href)
+        items.append({'title': clean_news_title(title, url), 'url': url, 'date': date_str,
+                      'document_type': 'news_release', 'year': date_str[:4]})
+    return items if len(items) >= DATED_SLUG_MIN_ITEMS else []
 
 
 def _add_news_item(news_by_url: Dict[str, Dict], news: Dict, cutoff_date: datetime, source: str) -> bool:
@@ -5306,6 +5386,16 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 except Exception as e:
                     logger.debug(f"Skipping article-button items: {e}")
 
+                # STRATEGY 4d.7d: rows that are one <a href="YYYYMMDD-slug">
+                # around a date and a title, on a site whose bare hrefs mean
+                # the site root (MetalSource). Before the generic link pass,
+                # so its slug wins the de-duplication.
+                try:
+                    for news in _dated_slug_row_items(soup, news_url):
+                        _add_news_item(news_by_url, news, cutoff_date, "DATED-SLUG")
+                except Exception as e:
+                    logger.debug(f"Skipping dated-slug rows: {e}")
+
                 # ============================================================
                 # STRATEGY 4d.8: Super RSS Reader Pro plugin (Metals Group)
                 # WordPress plugin that pulls RSS feeds and renders as tabbed grid
@@ -6727,21 +6817,27 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                     # Extract date and clean title using comprehensive parser
                     date_str, cleaned_title = parse_date_comprehensive(text)
 
+                    # The row's own date element first: a theme that wraps the
+                    # whole row in one <a> keeps the date inside it.
+                    if not date_str:
+                        date_str = _date_inside_link(link)
+
                     # If no date in link text, check parent element
                     if not date_str:
                         parent = link.find_parent(['div', 'li', 'article', 'tr', 'td', 'p'])
                         if parent:
                             # Look for itemprop="datePublished" (WP Posts Pro pattern)
                             date_elem = parent.find(['span', 'time'], attrs={'itemprop': 'datePublished'})
-                            if date_elem:
+                            if date_elem and not _in_another_link(date_elem, link):
                                 date_str = parse_date_standalone(date_elem.get_text(strip=True))
                             # Look for dedicated date element by class
                             if not date_str:
                                 date_elem = parent.find(['div', 'span', 'time'], class_=lambda c: c and 'date' in str(c).lower())
-                                if date_elem:
+                                if date_elem and not _in_another_link(date_elem, link):
                                     date_str = parse_date_standalone(date_elem.get_text(strip=True))
-                            # Fallback to parsing parent text
-                            if not date_str:
+                            # Fallback to parsing parent text, unless the parent
+                            # is the whole list (its first date is another row's)
+                            if not date_str and not _holds_dated_links(parent, link):
                                 date_str, _ = parse_date_comprehensive(parent.get_text(strip=True))
 
                     # Use cleaned title or original
