@@ -104,6 +104,24 @@ class LinkDateTests(Frozen):
         link = BeautifulSoup('<a href="/news/x"><h3>A headline of some length</h3></a>', 'html.parser').a
         self.assertIsNone(wc._date_inside_link(link))
 
+    def test_a_short_element_that_is_only_a_date(self):
+        # Bold Ventures: no class names the date.
+        rows = ''.join(
+            f'<a class="x-col" href="/news/{slug}/"><article><div><span class="x-text-content-text-subheadline">'
+            f'{d}</span>\n<h2 class="x-text-content-text-primary">{t}</h2></div></article></a>'
+            for d, slug, t in [('Nov. 11, 2026', 'a', 'Bold Ventures Closes Sale of 42 Claim Units at Burchell'),
+                               ('Nov. 02, 2026', 'b', 'Bold Ventures and Gold X2 Sign Definitive Agreement'),
+                               ('Oct. 28, 2026', 'c', 'Bold Ventures Samples High Grade Gold at Traxxin')])
+        soup = BeautifulSoup(f'<div class="x-row-inner">{rows}</div>', 'html.parser')
+        links = soup.find_all('a')
+        self.assertEqual([wc._date_inside_link(a) for a in links], ['2026-11-11', '2026-11-02', '2026-10-28'])
+        # And the list's text is no one row's date.
+        self.assertTrue(wc._holds_dated_links(soup.div, links[2]))
+
+    def test_a_headline_is_not_read_as_a_date(self):
+        link = BeautifulSoup('<a href="/news/x"><span>Results of the May 5, 2026 Meeting</span></a>', 'html.parser').a
+        self.assertIsNone(wc._date_inside_link(link))
+
     def test_another_rows_date_is_not_borrowed(self):
         soup = _page()
         links = soup.find_all('a', class_='item')

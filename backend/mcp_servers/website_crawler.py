@@ -2728,9 +2728,24 @@ def _date_inside_link(link) -> Optional[str]:
     link pass looked for the date only in the anchor's parent, which there
     is the whole list, and gave all 30 releases the first row's date."""
     el = link.find(['div', 'span', 'time', 'p'], class_=_has_date_class) or link.find('time')
-    if el is None:
-        return None
-    return parse_date_standalone(el.get_text(' ', strip=True))
+    if el is not None:
+        found = parse_date_standalone(el.get_text(' ', strip=True))
+        if found:
+            return found
+    # No class says "date": a short element that is nothing but one. Bold
+    # Ventures' rows are <a><span class="...subheadline">Nov. 11, 2026</span>
+    # <h2>Title</h2></a>; since the heading alone became the headline
+    # (2026-10-17) the date was looked for in the parent, the whole list,
+    # and 51 releases were stored under the first row's date on 2026-10-19.
+    for el in link.find_all(['span', 'div', 'p', 'small', 'em', 'strong']):
+        if el.find(['span', 'div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5']):
+            continue
+        text = el.get_text(' ', strip=True)
+        if 6 <= len(text) <= ARTICLE_DATE_MAX:
+            found = parse_date_standalone(text)
+            if found:
+                return found
+    return None
 
 
 def _in_another_link(element, link) -> bool:
@@ -2746,7 +2761,17 @@ def _holds_dated_links(parent, link) -> bool:
     for other in parent.find_all('a', href=True):
         if other is not link and other.find(['div', 'span', 'time', 'p'], class_=_has_date_class):
             return True
-    return False
+    # Or its text simply carries several dates: three or more different
+    # ones are a list's (a single row may name its own date and an event's).
+    return len(set(m.group(0).lower() for m in _ANY_DATE_RE.finditer(parent.get_text(' ', strip=True)))) >= 3
+
+
+_ANY_DATE_RE = re.compile(
+    r'\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+20\d{2}'
+    r'|\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+20\d{2}'
+    r'|\b20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b'
+    r'|\b\d{1,2}[-/.]\d{1,2}[-/.](?:20)?\d{2}\b',
+    re.IGNORECASE)
 
 
 # href="20260210-some-release": a bare, dated slug.
