@@ -2739,6 +2739,14 @@ def _date_inside_link(link) -> Optional[str]:
     <div class="date"> and <div class="title">; until 2026-11-16 the generic
     link pass looked for the date only in the anchor's parent, which there
     is the whole list, and gave all 30 releases the first row's date."""
+    # The machine date first: Forte Minerals' rows are
+    # <a><time dateTime="2024-02-28">Feb 28</time><h3>Title</h3></a>, and
+    # read from the visible text every release became this year's.
+    stamped = link.find('time', datetime=True)
+    if stamped is not None:
+        iso = re.match(r'\s*(\d{4})-(\d{2})-(\d{2})', stamped['datetime'])
+        if iso:
+            return '-'.join(iso.groups())
     el = link.find(['div', 'span', 'time', 'p'], class_=_has_date_class) or link.find('time')
     if el is not None:
         found = parse_date_standalone(el.get_text(' ', strip=True))

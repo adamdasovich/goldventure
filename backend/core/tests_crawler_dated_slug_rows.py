@@ -118,6 +118,13 @@ class LinkDateTests(Frozen):
         # And the list's text is no one row's date.
         self.assertTrue(wc._holds_dated_links(soup.div, links[2]))
 
+    def test_a_time_elements_machine_date_wins_over_its_text(self):
+        # Forte Minerals: the visible text has no year.
+        link = BeautifulSoup('<a class="news-release-row" href="/news/forte-minerals-attends-92nd-annual-pdac/">'
+                             '<time dateTime="2024-02-28">Feb 28</time>'
+                             '<h3>Forte Minerals Attends 92nd Annual PDAC</h3></a>', 'html.parser').a
+        self.assertEqual(wc._date_inside_link(link), '2024-02-28')
+
     def test_a_headline_is_not_read_as_a_date(self):
         link = BeautifulSoup('<a href="/news/x"><span>Results of the May 5, 2026 Meeting</span></a>', 'html.parser').a
         self.assertIsNone(wc._date_inside_link(link))
