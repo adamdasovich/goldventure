@@ -2692,6 +2692,55 @@ def _table_date_rows(soup, news_url: str) -> List[Dict]:
     return items
 
 
+# Tags a Webflow collection puts on items that are not press releases.
+WEBFLOW_SKIP_TAGS = frozenset({'video', 'videos', 'blog', 'blogs', 'interview', 'interviews',
+                               'presentation', 'presentations', 'media', 'media coverage', 'event', 'events'})
+WEBFLOW_MIN_ITEMS = 3
+
+
+def _webflow_collection_items(soup, news_url: str) -> List[Dict]:
+    """News items from a Webflow CMS collection list: each `.w-dyn-item`
+    holding a link, a heading and a bare date. Churchill Resources
+    (2026-11-17): <div role="listitem" class="... w-dyn-item"><a
+    href="/media/slug"><div class="date-tag">November 13, 2026</div><h4>
+    Title</h4>; Oreterra puts the date and the link side by side. The
+    link strategies found nothing on either: the link's text is the whole
+    card, date and "read more" included.
+
+    The date is the item's first short leaf text that parses as one; an
+    item tagged as a video, blog or interview is not a release. A page
+    counts only with WEBFLOW_MIN_ITEMS such items. Items still pass
+    _add_news_item's gates."""
+    found = []
+    for item in soup.select('.w-dyn-item'):
+        link = next((a for a in item.find_all('a', href=True)
+                     if a['href'].strip() and not a['href'].strip().startswith(('#', 'javascript:'))), None)
+        heading = item.find(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+        if not link or not heading:
+            continue
+        title = re.sub(r'\s+', ' ', heading.get_text(' ', strip=True))
+        date_str, skip = None, False
+        for el in item.find_all(['div', 'span', 'p', 'time']):
+            if el.find(True):
+                continue  # leaves only
+            text = el.get_text(' ', strip=True)
+            if not text or len(text) > ARTICLE_DATE_MAX:
+                continue
+            if text.lower() in WEBFLOW_SKIP_TAGS:
+                skip = True
+                break
+            if date_str is None and len(text) >= 6:
+                date_str = parse_date_standalone(text)
+        if skip or not date_str or len(title) < TABLE_TITLE_MIN:
+            continue
+        href = link['href'].strip()
+        if not href.startswith('http'):
+            href = urljoin(news_url, href)
+        found.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
+                      'document_type': 'news_release', 'year': date_str[:4]})
+    return found if len(found) >= WEBFLOW_MIN_ITEMS else []
+
+
 # A button whose words say it opens the release ("View Release", "Read
 # More", "Full Article"), as against "Download PDF", "Subscribe", "Share".
 RELEASE_BUTTON_RE = re.compile(
@@ -5517,6 +5566,14 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         _add_news_item(news_by_url, news, cutoff_date, "TABLE-DATE-ROW")
                 except Exception as e:
                     logger.debug(f"Skipping table date rows: {e}")
+
+                # STRATEGY 4d.7b2: a Webflow CMS collection list (Churchill,
+                # Oreterra): link, heading and bare date per `.w-dyn-item`.
+                try:
+                    for news in _webflow_collection_items(soup, news_url):
+                        _add_news_item(news_by_url, news, cutoff_date, "WEBFLOW")
+                except Exception as e:
+                    logger.debug(f"Skipping webflow collection items: {e}")
 
                 # STRATEGY 4d.7c: articles of a bare date, an unlinked heading
                 # and a "View Release" button (Fortune Bay's news page).
