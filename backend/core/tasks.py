@@ -700,6 +700,7 @@ def scrape_company_news_task(self, company_id):
         from core.models import Project, NewsReleaseFlag, NewsReportFlag
         from core.project_linking import match_project
         from core.release_type_decisions import JevBudget, classify_created_release
+        from core.news_language import is_french_title
         jev_budget = JevBudget()
         company_projects = list(
             Project.objects.filter(company=company, is_active=True).values_list('id', 'name')
@@ -716,6 +717,11 @@ def scrape_company_news_task(self, company_id):
             url = news.get('url', '').strip()
             date_str = news.get('date')
             doc_type = news.get('document_type')
+            # The platform is English: a bilingual site's French twin of a
+            # release is not stored (core/news_language.py).
+            if is_french_title(title):
+                logger.info(f"  [FRENCH] not stored: {title[:70]}")
+                continue
             crawler_type = doc_type if doc_type in VALID_RELEASE_TYPES else None
             keyword_type = classify_release_type(title, company.name)
             # Stored on create; a created row is then retyped by Jev below.
@@ -1499,6 +1505,7 @@ def scrape_single_company_news_task(self, company_id: int):
         from core.models import Project, NewsReleaseFlag, NewsReportFlag
         from core.project_linking import match_project
         from core.release_type_decisions import JevBudget, classify_created_release
+        from core.news_language import is_french_title
         jev_budget = JevBudget()
         company_projects = list(
             Project.objects.filter(company=company, is_active=True).values_list('id', 'name')
@@ -1513,6 +1520,11 @@ def scrape_single_company_news_task(self, company_id: int):
             url = news.get('url', '').strip()
             date_str = news.get('date')
             doc_type = news.get('document_type')
+            # The platform is English: a bilingual site's French twin of a
+            # release is not stored (core/news_language.py).
+            if is_french_title(title):
+                logger.info(f"  [FRENCH] not stored: {title[:70]}")
+                continue
             crawler_type = doc_type if doc_type in VALID_RELEASE_TYPES else None
             keyword_type = classify_release_type(title, company.name)
             # Stored on create; a created row is then retyped by Jev below.
