@@ -5,9 +5,6 @@ import SiteHeader from "@/components/SiteHeader";
 import { companyHref, parseCompanyIdParam } from "@/lib/companyUrl";
 import { companyStaticParams } from "@/lib/companyStaticParams";
 import { tickerLine } from "@/lib/companySeo";
-// Fewer releases than this and the page is a handful of links: keep it
-// reachable but out of the index. The sitemap applies the same bar.
-import { MIN_INDEXABLE_NEWS } from "@/lib/companyNewsIndexing";
 import { fetchWithRetry } from "@/lib/newsFeed";
 import { releaseHref } from "@/lib/newsReleases";
 import { jsonLd } from "@/lib/jsonLd";
@@ -248,22 +245,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonicalUrl = `${BASE}${companyHref(company)}/news`;
   const title = newsTitle(company);
   const description = newsDescription(company, archive);
-  // Only a fetched archive can be judged thin. A dropped connection used to
-  // read as "zero releases" here and stamp noindex on a page the sitemap
-  // lists; nine archives sat in that state on 2026-09-16. When the fetch
-  // failed, leave the page indexable: the body throws (see below) so ISR
-  // keeps the last good render rather than caching an empty one.
-  const thin = archive !== null && archive.count < MIN_INDEXABLE_NEWS;
-
-  // `robots` here overrides the profile layout's thin-profile rule: a company
-  // with no description can still have a real news archive, and one with a
-  // full profile can have three releases.
+  // No noindex here, whatever the count. An archive under the bar
+  // (MIN_INDEXABLE_NEWS, lib/companyNewsIndexing.ts) is noindexed by an
+  // X-Robots-Tag header that proxy.ts sets per request. As a meta tag it was
+  // cached with the page, and an archive that had crossed the bar went on
+  // saying noindex to its first visitor, often Googlebot (see `serve` there).
+  //
+  // `robots` still overrides the profile layout's thin-profile rule: a
+  // company with no description can have a real news archive.
   return {
     title: { absolute: title },
     description,
-    robots: thin
-      ? { index: false, follow: true }
-      : { index: true, follow: true },
+    robots: { index: true, follow: true },
     alternates: { canonical: canonicalUrl },
     openGraph: {
       title,

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { newsPageIndexable } from "@/lib/companyNewsIndexing";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -46,20 +47,33 @@ const LEADING_DIGITS = /^(\d+)/;
  * walking garbage ids costs one API call per id per window, not per hit.
  */
 const SLUG_TTL_MS = 60 * 60 * 1000;
+// A company under the news-archive bar is looked up again this soon, so the
+// noindex header below goes within minutes of its fifth release.
+const THIN_TTL_MS = 5 * 60 * 1000;
 const MISSING_TTL_MS = 10 * 60 * 1000;
 const MISSING_CACHE_MAX = 5000;
-const slugCache = new Map<string, { slug: string | null; at: number }>();
+const slugCache = new Map<
+  string,
+  { slug: string | null; newsCount: number | null; at: number }
+>();
 const missingCache = new Map<string, number>();
 
 type Lookup =
-  | { status: "found"; slug: string | null }
+  | { status: "found"; slug: string | null; newsCount: number | null }
   | { status: "missing" }
   | { status: "unavailable" };
 
+function isThin(newsCount: number | null): boolean {
+  return newsCount !== null && !newsPageIndexable(newsCount);
+}
+
 async function lookupCanonicalSlug(id: string): Promise<Lookup> {
   const hit = slugCache.get(id);
-  if (hit && Date.now() - hit.at < SLUG_TTL_MS) {
-    return { status: "found", slug: hit.slug };
+  if (
+    hit &&
+    Date.now() - hit.at < (isThin(hit.newsCount) ? THIN_TTL_MS : SLUG_TTL_MS)
+  ) {
+    return { status: "found", slug: hit.slug, newsCount: hit.newsCount };
   }
   const missedAt = missingCache.get(id);
   if (missedAt && Date.now() - missedAt < MISSING_TTL_MS) {
@@ -67,8 +81,10 @@ async function lookupCanonicalSlug(id: string): Promise<Lookup> {
   }
 
   try {
+    // no-store: slugCache above is the cache, and its thin entries must be
+    // able to see a count that changed five minutes ago.
     const res = await fetch(`${API_BASE_URL}/companies/${id}/`, {
-      next: { revalidate: 3600 },
+      cache: "no-store",
     });
     if (res.status === 404) {
       // Bounded: the ids that miss are an unbounded space (a crawler
@@ -89,9 +105,11 @@ async function lookupCanonicalSlug(id: string): Promise<Lookup> {
     const company = await res.json();
     const slug =
       typeof company.slug === "string" && company.slug ? company.slug : null;
-    slugCache.set(id, { slug, at: Date.now() });
+    const newsCount =
+      typeof company.news_count === "number" ? company.news_count : null;
+    slugCache.set(id, { slug, newsCount, at: Date.now() });
     missingCache.delete(id);
-    return { status: "found", slug };
+    return { status: "found", slug, newsCount };
   } catch {
     return { status: "unavailable" };
   }
@@ -225,6 +243,25 @@ function notFound(request: NextRequest) {
   return NextResponse.rewrite(url);
 }
 
+/**
+ * Serve the route; on a news archive under the bar, with a noindex header.
+ *
+ * The rule used to be a robots meta tag in the page, which ISR caches: an
+ * archive rendered with four releases kept saying noindex after the fifth
+ * arrived, until its first visitor, who was served that stale copy and was
+ * often Googlebot, coming from the sitemap that already listed the page
+ * (Vista Gold 2026-11-04, TomaGold 2026-11-17; Google then holds the noindex
+ * for months). A header set here is decided per request from a count at
+ * most THIN_TTL_MS old, on both pm2 instances, whatever the page cache
+ * holds. A failed lookup never reaches here, so it leaves the page indexable.
+ */
+function serve(suffix: string, newsCount: number | null) {
+  const response = NextResponse.next();
+  if (suffix && isThin(newsCount))
+    response.headers.set("X-Robots-Tag", "noindex, follow");
+  return response;
+}
+
 // Next 16 renamed the file convention from middleware.ts to proxy.ts (the
 // build warned on every run); the function name follows. Same matcher, same
 // behaviour.
@@ -246,13 +283,12 @@ export async function proxy(request: NextRequest) {
     // A lookup failure must not turn a good page into a redirect loop or a
     // 404 -- serve it and let the route decide.
     if (result.status !== "found") return NextResponse.next();
-    // No slug on record: nothing better to point at.
-    if (!result.slug) return NextResponse.next();
     // Stale or wrong slug for a real company -- send it to the canonical URL.
-    if (result.slug !== slug)
+    // (No slug on record: nothing better to point at, serve it.)
+    if (result.slug && result.slug !== slug)
       return canonicalRedirect(request, id, result.slug, suffix);
 
-    return NextResponse.next();
+    return serve(suffix, result.newsCount);
   }
 
   if (NUMERIC_ONLY.test(segment)) {

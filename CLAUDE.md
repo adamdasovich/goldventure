@@ -1137,6 +1137,15 @@ status, POST run); `manage.py backfill_company --company ID [--steps a,b]`.
 404 for an unknown id (rewrite to `/_company-not-found`), which is what keeps
 `/companies/<anything>` from being a soft 404.
 
+**News archive noindex (2026-11-17):** `/companies/<id>/news` with fewer than
+`MIN_INDEXABLE_NEWS` (5) releases is noindexed by an `X-Robots-Tag` header
+that `frontend/proxy.ts` sets per request from the company's `news_count`
+(looked up again every 5 minutes while under the bar); the page's own
+metadata always says index. As a meta tag the rule was cached by ISR, and an
+archive that had crossed the bar served noindex to its first visitor, often
+Googlebot from the sitemap, which then held it for months. Check with
+`curl -sI`, not the HTML. The sitemap applies the same bar.
+
 ---
 
 ## Celery Beat Schedule
