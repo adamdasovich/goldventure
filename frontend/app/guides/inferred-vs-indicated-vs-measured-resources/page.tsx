@@ -28,8 +28,7 @@ export const metadata: Metadata = {
     "CIM resource definitions",
   ],
   openGraph: {
-    title:
-      "Inferred vs Indicated vs Measured Resources: The Difference, Explained",
+    title: "Inferred vs Indicated vs Measured Resources Explained",
     description:
       "The three NI 43-101 resource categories side-by-side, what drill spacing produces each, and the conversion ladder to Probable and Proven Reserves.",
     type: "article",
@@ -45,7 +44,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Inferred vs Indicated vs Measured Resources — Explained Simply",
+    title: "Inferred vs Indicated vs Measured Resources Explained",
     description:
       "The three NI 43-101 resource categories: what drill spacing produces each, and why the mix matters more than the headline number.",
     images: ["/og-image.png"],

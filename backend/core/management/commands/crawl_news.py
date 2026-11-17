@@ -94,6 +94,8 @@ class Command(BaseCommand):
                     url=company.website,
                     months=months,
                     max_depth=max_depth,
+                    custom_news_url=company.news_url or None,
+                    cached_news_url=company.last_working_news_url or None,
                     proxy_url=proxy_url_for(company, 'news crawl'),
                 )
 

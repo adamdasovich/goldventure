@@ -117,6 +117,10 @@ def infer_year_for_month_day(month: int, day: int, today=None) -> int:
 
 
 _URL_FULL_DATE_RE = re.compile(r'(?<!\d)(20\d{2})[/_-]?(0[1-9]|1[0-2])[/_-]?(0[1-9]|[12]\d|3[01])(?!\d)')
+_URL_NAMED_DATE_RE = re.compile(
+    r'(?<![A-Za-z])(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[-_](\d{1,2})[-_](20\d{2})(?!\d)',
+    re.IGNORECASE,
+)
 
 
 def reconcile_year_with_url(date_str: Optional[str], url: Optional[str]) -> Optional[str]:
@@ -137,9 +141,16 @@ def reconcile_year_with_url(date_str: Optional[str], url: Optional[str]) -> Opti
     if not date_str or not url:
         return date_str
     m = _URL_FULL_DATE_RE.search(url)
-    if not m:
-        return date_str
-    url_year, url_month, url_day = m.groups()
+    if m:
+        url_year, url_month, url_day = m.groups()
+    else:
+        # Targa lists "November 10" and names its PDFs "...Nov-10-2025...".
+        m = _URL_NAMED_DATE_RE.search(url)
+        if not m:
+            return date_str
+        url_month = MONTH_MAP[m.group(1).lower()]
+        url_day = m.group(2).zfill(2)
+        url_year = m.group(3)
     if date_str[5:7] == url_month and date_str[8:10] == url_day and date_str[:4] != url_year:
         return f"{url_year}-{url_month}-{url_day}"
     return date_str
@@ -537,6 +548,16 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
     # Strip ordinal suffixes from day numbers (1st, 2nd, 3rd, 4th, 22nd, etc.)
     # e.g., "January 22nd, 2026" → "January 22, 2026"
     text = re.sub(r'(\d)(st|nd|rd|th)\b', r'\1', text)
+
+    # YYYY-MM-DD - a bare ISO date (also with dots or slashes); year first
+    # is never ambiguous.
+    match = re.match(r'^(20\d{2})([.\-/])(\d{1,2})\2(\d{1,2})$', text)
+    if match:
+        year, _sep, month, day = match.groups()
+        try:
+            return datetime(int(year), int(month), int(day)).strftime('%Y-%m-%d')
+        except ValueError:
+            return None
 
     # XX.XX.YYYY - Dot-separated dates
     # Mining company websites are predominantly North American and use MM.DD.YYYY

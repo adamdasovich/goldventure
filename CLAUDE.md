@@ -795,7 +795,9 @@ in `claude_integration/client_optimized.py` streams it.
   `hooks/useSocrates.ts` + `components/socrates/SocratesConversation.tsx`;
   the send policy is `lib/chatStream.ts`.
 - **Mascot:** `components/socrates/SocratesMascot.tsx`. Left click goes to
-  `/ask-socrates`; right click (long press on a phone) vibrates and plays
+  `/ask-socrates` (the homepage's mascot and the hero's "See what Socrates
+  can do!" button pass `prefill`, so it opens with "What are your
+  capabilities?" in the box, `?q=`, not sent); right click (long press on a phone) vibrates and plays
   `public/sounds/fart.mp3`.
 - **Wire format additions:** SSE `sources` events (per tool result), and
   `follow_up`, `sources`, `tools_called`, `dialogue_id` on `done` / the
@@ -929,8 +931,10 @@ in `claude_integration/client_optimized.py` streams it.
     surface (page, modal via `AssistantProvider`, a company's dock, the
     NI 43-101 embed) sends it, counted against the cap.
   - `/ask-socrates/answers` lists published answers (`socrates/public/`,
-    `?company=` filter). It is linked from the empty state, the dock, the
-    homepage hero, the map card and the sitemap.
+    `?company=` filter). It is linked from the empty state, the dock, under
+    the homepage's platform map, the map's Ask Socrates card (shown on
+    /platform only since 2026-11-09, `socratesCard` on `PlatformMap`) and
+    the sitemap.
   - `components/socrates/AskSocratesLink.tsx` is the contextual "Ask
     Socrates" chip, a `?q=` prefill that never sends, tagged `via`. It sits
     on news, financing, insider, index, tool, report, MD&A and briefing

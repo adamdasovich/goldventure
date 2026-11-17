@@ -1118,6 +1118,9 @@ class EmailService:
             subject = (
                 f'Weekly Snapshot — week ending {report.week_ending.isoformat()}'
             )
+        except SoftTimeLimitExceeded:
+            # The task's signal to stop, not a failed email.
+            raise
         except Exception as e:
             logger.error(
                 f"Failed to render weekly industry report to {recipient_email}: {e}"
@@ -1130,10 +1133,12 @@ class EmailService:
         )
 
     @staticmethod
-    def _announcements_html(user):
+    def _announcements_html(user, dark=False):
         """`user`'s current announcements (core.views.dashboard._announcements)
         as a block for the top of the Friday Snapshot; empty when there are
-        none. A failure here leaves the block out and never stops the send."""
+        none. A failure here leaves the block out and never stops the send.
+        `dark` gives the Saturday briefing's version: a table row in that
+        email's colours."""
         try:
             from core.views.dashboard import _announcements
             items = _announcements(user)
@@ -1147,6 +1152,26 @@ class EmailService:
             return ''
         if not items:
             return ''
+        if dark:
+            rows = ''.join(
+                f'<div style="margin-top:6px;color:#cbd5e1;">'
+                f'<strong style="color:#f8fafc;">{escape(a["title"])}</strong> '
+                f'<span style="color:#d4af37;font-size:11px;font-weight:700;">NEW</span><br>'
+                f'{escape(a["text"])} '
+                f'<a href="{escape(SITE_URL + a["href"])}" '
+                f'style="color:#d4af37;font-weight:600;">{escape(a["cta"])} →</a>'
+                f'</div>'
+                for a in items
+            )
+            return (
+                f'<tr><td style="padding:8px 32px 8px;">'
+                f'<div style="background:#0f172a;border-left:3px solid #d4af37;'
+                f'padding:10px 12px;font-size:13px;line-height:1.5;">'
+                f'<div style="font-size:11px;font-weight:700;letter-spacing:.06em;'
+                f'text-transform:uppercase;color:#d4af37;">'
+                f'New on Junior Mining Intelligence</div>'
+                f'{rows}</div></td></tr>'
+            )
         rows = ''.join(
             f'<div style="margin-top:6px;">'
             f'<strong>{escape(a["title"])}</strong> '
@@ -1670,6 +1695,7 @@ class EmailService:
             Good morning, {escape(first_name)}.
           </div>
         </td></tr>
+        {EmailService._announcements_html(user, dark=True)}
         {watchlist_html}
         {questions_html}
         <!-- CTA -->

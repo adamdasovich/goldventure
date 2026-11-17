@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     title:
-      "Drill Result Scanner - Search Junior Mining Drill Results | Junior Mining Intelligence",
+      "Drill Result Scanner: Search Drilling Press Releases | Junior Mining Intelligence",
     description,
     type: "website",
     url,
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Drill Result Scanner - Search Junior Mining Drill Results",
+    title: "Drill Result Scanner: Search Drilling Press Releases",
     description,
     images: ["/og-image.png"],
   },

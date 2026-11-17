@@ -314,15 +314,6 @@ export default function GuidesPage() {
                   "Reserves vs Resources: Why Reserves Can Shrink at Lower Metal Prices",
                 category: "Technical Analysis",
               },
-              {
-                title:
-                  "Flow-Through Shares: A Canadian Investor's Complete Guide",
-                category: "Financing",
-              },
-              {
-                title: "Junior Mining Due Diligence: The 12-Point Checklist",
-                category: "Investment Strategy",
-              },
             ].map((upcoming, idx) => (
               <div
                 key={idx}

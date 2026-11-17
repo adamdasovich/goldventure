@@ -31,8 +31,7 @@ export const metadata: Metadata = {
     "drill core sampling",
   ],
   openGraph: {
-    title:
-      "How to Read Mining Drill Results — Grade, Width & Spotting the Winners",
+    title: "How to Read Mining Drill Results: Grade, Width & Red Flags",
     description:
       "What g/t actually means, why width matters as much as grade, and the press-release tricks that make ordinary intercepts look spectacular.",
     type: "article",
@@ -48,7 +47,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "How to Read Mining Drill Results",
+    title: "How to Read Mining Drill Results: Grade, Width & Red Flags",
     description:
       "What g/t means, why width matters, and the press-release tricks to watch for.",
     images: ["/og-image.png"],
