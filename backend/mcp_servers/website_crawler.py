@@ -2692,6 +2692,18 @@ def _table_date_rows(soup, news_url: str) -> List[Dict]:
     return items
 
 
+# Pages in a row answering 429 before the pattern sweep gives up on a site.
+RATE_LIMIT_STOP_AFTER = 2
+
+
+def _is_rate_limit_answer(result) -> bool:
+    """A failed crawl4ai result that is the host's HTTP 429."""
+    if getattr(result, 'status_code', None) == 429:
+        return True
+    message = str(getattr(result, 'error_message', '') or '')
+    return '429' in message or 'too many requests' in message.lower()
+
+
 # Tags a Webflow collection puts on items that are not press releases.
 WEBFLOW_SKIP_TAGS = frozenset({'video', 'videos', 'blog', 'blogs', 'interview', 'interviews',
                                'presentation', 'presentations', 'media', 'media coverage', 'event', 'events'})
@@ -3409,6 +3421,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             "User-Agent": "Mozilla/5.0 (compatible; NewsBot/1.0)"
                         },
                     ) as response:
+                        if response.status == 429:
+                            # Rate-limited: five more endpoints only extend it.
+                            logger.info(f"[WORDPRESS] {base_url} answered 429, not trying further endpoints")
+                            break
                         if response.status != 200:
                             continue
                         content_type = response.headers.get('Content-Type', '')
@@ -4135,7 +4151,19 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         time_limit_with_news = 300 if months > 6 else 150  # 5 min for onboarding, 2.5 min for daily
         time_limit_no_news = 300 if months > 6 else 180    # 5 min for onboarding, 3 min for daily
 
+        rate_limited_pages = 0
         for news_url in news_page_patterns:
+            # A host that has started answering 429 is not asked for sixty
+            # more guessed URLs: each one extends the limit it has put on
+            # this address. Renforth's (WordPress.com), Magma Silver's,
+            # Prismo's and Golden Pursuit's answered every pattern of the
+            # daily sweep that way and stored nothing for months
+            # (2026-11-17); Solitario's banned the address outright.
+            if rate_limited_pages >= RATE_LIMIT_STOP_AFTER:
+                logger.info(f"[RATE-LIMITED] {rate_limited_pages} pages in a row answered 429, "
+                            f"skipping remaining patterns")
+                break
+
             # PRE-PATTERN TIME CHECK: Skip remaining patterns if we've exceeded time limits
             # This check runs BEFORE each URL fetch, so we don't waste time on slow URLs
             elapsed_so_far = (datetime.now() - scrape_start_time).total_seconds()
@@ -4152,7 +4180,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             try:
                 result = await crawler.arun(url=news_url, config=crawler_config)
                 if not result.success:
+                    if _is_rate_limit_answer(result):
+                        rate_limited_pages += 1
+                    else:
+                        rate_limited_pages = 0
                     continue
+                rate_limited_pages = 0
 
                 soup = BeautifulSoup(result.html, 'html.parser')
                 logger.info(f"[SCAN] {news_url}")
