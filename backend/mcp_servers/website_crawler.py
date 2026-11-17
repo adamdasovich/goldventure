@@ -2753,6 +2753,150 @@ def _webflow_collection_items(soup, news_url: str) -> List[Dict]:
     return found if len(found) >= WEBFLOW_MIN_ITEMS else []
 
 
+# The date of a row that sits under a year heading: "OCT 5", "Sept. 22".
+YEARLESS_DATE_RE = re.compile(
+    r'^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})$', re.IGNORECASE)
+YEAR_HEADING_RE = re.compile(r'^20\d{2}$')
+LISTED_TITLE_MAX = 300
+LISTED_MIN_ITEMS = 3
+_LEAF_TAGS = ['div', 'span', 'p', 'time', 'h2', 'h3', 'h4', 'h5', 'h6']
+
+
+def _own_href(a, news_url: str) -> str:
+    """The absolute URL of a link, '' for an anchor, script or mail link."""
+    href = (a.get('href') or '').strip()
+    if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+        return ''
+    return href if href.startswith('http') else urljoin(news_url, href)
+
+
+def _year_heading_before(el) -> str:
+    """The nearest year heading before el: a previous sibling of el, or of
+    one of its three nearest ancestors, whose whole text is a year."""
+    node = el
+    for _ in range(4):
+        if node is None:
+            break
+        for sibling in node.find_previous_siblings():
+            text = sibling.get_text(' ', strip=True)
+            if YEAR_HEADING_RE.match(text):
+                return text
+        node = node.parent
+    return ''
+
+
+def _year_group_row_items(soup, news_url: str) -> List[Dict]:
+    """Rows that are one link around a date with no year, a type badge and
+    the headline, grouped under a year heading. Power Metallic
+    (2026-11-17): <div>2026</div><div><a href="/slug/"><div>OCT 5</div>
+    <div><span>NEWS RELEASE</span></div><div><div>Title</div></div></a>...
+    The link strategies saw one text, "OCT 5 NEWS RELEASE Title", with no
+    year to date it by.
+
+    The date is the row's first leaf text, the year the nearest heading
+    before the row, the headline the next leaf of a headline's length (a
+    summary may follow it; inline tags such as <sub> stay inside). A page
+    counts only with LISTED_MIN_ITEMS such rows."""
+    found = []
+    for a in soup.find_all('a', href=True):
+        href = _own_href(a, news_url)
+        if not href:
+            continue
+        leaves = [re.sub(r'\s+', ' ', el.get_text(' ', strip=True))
+                  for el in a.find_all(_LEAF_TAGS) if not el.find(_LEAF_TAGS)]
+        leaves = [t for t in leaves if t]
+        if len(leaves) < 2:
+            continue
+        match = YEARLESS_DATE_RE.match(leaves[0])
+        if not match:
+            continue
+        year = _year_heading_before(a)
+        month = MONTH_MAP.get(match.group(1)[:3].lower())
+        if not year or not month:
+            continue
+        try:
+            date_str = datetime(int(year), int(month), int(match.group(2))).strftime('%Y-%m-%d')
+        except ValueError:
+            continue
+        # The headline comes before its summary; a badge is short capitals.
+        title = next((t for t in leaves[1:] if TABLE_TITLE_MIN <= len(t) <= LISTED_TITLE_MAX
+                      and not (t.isupper() and len(t) < 40)), '')
+        if not title:
+            continue
+        found.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
+                      'document_type': 'news_release', 'year': date_str[:4]})
+    return found if len(found) >= LISTED_MIN_ITEMS else []
+
+
+def _date_link_title_items(soup, news_url: str) -> List[Dict]:
+    """Paragraphs whose only link is the date and whose remaining words are
+    the headline. Almadex (Squarespace, 2026-11-17): <p><a
+    href="/s/DEX-10-21-26.pdf">October 21st, 2026</a><br>Almadex Expands
+    Claim Block...</p>. The link's own text is a date, which no strategy
+    takes for a title, and the file name carries no words.
+
+    A page counts only with LISTED_MIN_ITEMS such paragraphs."""
+    found = []
+    for a in soup.find_all('a', href=True):
+        text = re.sub(r'\s+', ' ', a.get_text(' ', strip=True))
+        if not (6 <= len(text) <= ARTICLE_DATE_MAX) or not re.search(r'\d', text):
+            continue
+        parent = a.parent
+        if parent is None or parent.name not in ('p', 'li', 'div', 'td'):
+            continue
+        if len(parent.find_all('a', href=True)) != 1:
+            continue
+        href = _own_href(a, news_url)
+        date_str = parse_date_standalone(text) if href else None
+        if not date_str:
+            continue
+        whole = re.sub(r'\s+', ' ', parent.get_text(' ', strip=True))
+        title = whole.replace(text, '', 1).strip(' -\u2013\u2014:|')
+        if not (TABLE_TITLE_MIN <= len(title) <= LISTED_TITLE_MAX):
+            continue
+        found.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
+                      'document_type': 'news_release', 'year': date_str[:4]})
+    return found if len(found) >= LISTED_MIN_ITEMS else []
+
+
+def _avada_post_card_items(soup, news_url: str) -> List[Dict]:
+    """News items from Avada's post-card grid: each
+    `.fusion-post-cards-grid-column` holding a bare date and a headline
+    link. Silver X (2026-11-17): <li class="... fusion-post-cards-grid-column
+    2026"><div class="fusion-text"><p>October 30, 2026</p></div><div
+    class="fusion-title"><div><a href="/slug/">Title</a></div></div></li>.
+    The article URL carries no news word and the date is not in the link.
+
+    The date is the card's first short leaf text that parses as one, the
+    headline its first link with a headline's length of text. A page counts
+    only with LISTED_MIN_ITEMS such cards."""
+    found = []
+    for card in soup.select('.fusion-post-cards-grid-column'):
+        link, title = None, ''
+        for a in card.find_all('a', href=True):
+            words = re.sub(r'\s+', ' ', a.get_text(' ', strip=True))
+            if _own_href(a, news_url) and len(words) >= TABLE_TITLE_MIN:
+                link, title = a, words
+                break
+        if link is None:
+            continue
+        date_str = None
+        for el in card.find_all(['div', 'span', 'p', 'time']):
+            if el.find(True):
+                continue  # leaves only
+            words = el.get_text(' ', strip=True)
+            if 6 <= len(words) <= ARTICLE_DATE_MAX:
+                date_str = parse_date_standalone(words)
+                if date_str:
+                    break
+        if not date_str:
+            continue
+        href = _own_href(link, news_url)
+        found.append({'title': clean_news_title(title, href), 'url': href, 'date': date_str,
+                      'document_type': 'news_release', 'year': date_str[:4]})
+    return found if len(found) >= LISTED_MIN_ITEMS else []
+
+
 # A button whose words say it opens the release ("View Release", "Read
 # More", "Full Article"), as against "Download PDF", "Subscribe", "Share".
 RELEASE_BUTTON_RE = re.compile(
@@ -5607,6 +5751,19 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         _add_news_item(news_by_url, news, cutoff_date, "WEBFLOW")
                 except Exception as e:
                     logger.debug(f"Skipping webflow collection items: {e}")
+
+                # STRATEGY 4d.7b3: three listing shapes with the date outside
+                # the headline link: rows under a year heading (Power
+                # Metallic), a date link followed by the headline (Almadex),
+                # Avada post cards (Silver X).
+                for label, finder in (("YEAR-GROUP-ROW", _year_group_row_items),
+                                      ("DATE-LINK-TITLE", _date_link_title_items),
+                                      ("AVADA-POST-CARD", _avada_post_card_items)):
+                    try:
+                        for news in finder(soup, news_url):
+                            _add_news_item(news_by_url, news, cutoff_date, label)
+                    except Exception as e:
+                        logger.debug(f"Skipping {label} items: {e}")
 
                 # STRATEGY 4d.7c: articles of a bare date, an unlinked heading
                 # and a "View Release" button (Fortune Bay's news page).
