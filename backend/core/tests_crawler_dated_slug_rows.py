@@ -69,7 +69,7 @@ class DatedSlugRowTests(Frozen):
                          [i['url'] for i in wc._dated_slug_row_items(_page(), LISTING)])
 
     def test_they_pass_the_shared_gates_and_win_the_slug(self):
-        wc._seen_slugs.set({})
+        self.addCleanup(wc._seen_slugs.reset, wc._seen_slugs.set({}))
         news_by_url = {}
         for news in wc._dated_slug_row_items(_page(), LISTING):
             wc._add_news_item(news_by_url, news, datetime(2026, 1, 1), "DATED-SLUG")
@@ -84,8 +84,11 @@ class DatedSlugRowTests(Frozen):
         # No bare link to "news": the hrefs may well mean this directory.
         self.assertEqual(wc._dated_slug_row_items(_page(menu='<nav><a href="/news">News</a></nav>'), LISTING), [])
 
-    def test_two_rows_are_not_a_news_list(self):
-        self.assertEqual(wc._dated_slug_row_items(_page(rows=ROWS[:2]), LISTING), [])
+    def test_a_new_years_list_with_one_release(self):
+        # January: one row, and the generic pass would store its dead URL.
+        items = wc._dated_slug_row_items(_page(rows=ROWS[:1]), LISTING)
+        self.assertEqual([i['url'] for i in items],
+                         ['https://www.metalsourcemining.com/' + ROWS[0][1]])
 
     def test_rooted_and_undated_hrefs_are_not_these_rows(self):
         rows = [(d, '/news/' + s, t) for d, s, t in ROWS]
@@ -124,6 +127,47 @@ class LinkDateTests(Frozen):
                              '<time dateTime="2024-02-28">Feb 28</time>'
                              '<h3>Forte Minerals Attends 92nd Annual PDAC</h3></a>', 'html.parser').a
         self.assertEqual(wc._date_inside_link(link), '2024-02-28')
+
+    def test_a_utc_stamp_keeps_the_day_the_page_shows(self):
+        link = BeautifulSoup('<a href="/news/x"><time datetime="2025-11-13T03:00:00Z">Nov 12</time>'
+                             '<h3>A headline of some length</h3></a>', 'html.parser').a
+        self.assertEqual(wc._date_inside_link(link), '2025-11-12')
+        link = BeautifulSoup('<a href="/news/x"><time datetime="2026-01-01T02:00:00Z">Dec 31</time>'
+                             '<h3>A headline of some length</h3></a>', 'html.parser').a
+        self.assertEqual(wc._date_inside_link(link), '2025-12-31')
+
+    def test_a_future_or_impossible_stamp_is_refused(self):
+        for stamp in ('2027-03-01', '2026-02-31'):
+            link = BeautifulSoup(f'<a href="/news/x"><time datetime="{stamp}"></time>'
+                                 '<h3>Company to present at a conference</h3></a>', 'html.parser').a
+            self.assertIsNone(wc._date_inside_link(link), stamp)
+
+    def test_a_date_in_bold_inside_the_headline_is_not_the_rows(self):
+        link = BeautifulSoup('<a href="/news/agm"><h3>Results of Meeting Held <strong>May 5, 2026</strong></h3></a>',
+                             'html.parser').a
+        self.assertIsNone(wc._date_inside_link(link))
+
+    def test_a_cards_image_link_and_title_link_are_one_row(self):
+        card = BeautifulSoup('<div><a href="/news/x"><span class="date">Nov 1, 2026</span><img src="a.png"></a>'
+                             '<h3><a href="/news/x">Company Announces Drill Results</a></h3></div>', 'html.parser')
+        title_link = card.h3.a
+        self.assertFalse(wc._in_another_link(card.find('span', class_='date'), title_link))
+        self.assertFalse(wc._holds_dated_links(card.div, title_link))
+
+    def test_one_row_whose_excerpt_names_three_dates_is_not_a_list(self):
+        row = BeautifulSoup('<div class="post">November 12, 2026 <a href="/news/x">Company Closes Private Placement</a>'
+                            '<p>closing on December 1, 2026, record date November 20, 2026, holes at 5-1.25 m</p>'
+                            '<a href="/files/x.pdf">PDF</a></div>', 'html.parser')
+        self.assertFalse(wc._holds_dated_links(row.div, row.a))
+
+    def test_the_list_verdict_is_the_same_from_the_cache(self):
+        soup = _page()
+        links = soup.find_all('a', class_='item')
+        parent = links[0].find_parent('div')
+        cache = {}
+        first = [wc._holds_dated_links(parent, a, cache) for a in links]
+        self.assertEqual(first, [wc._holds_dated_links(parent, a) for a in links])
+        self.assertEqual(first, [wc._holds_dated_links(parent, a, cache) for a in links])
 
     def test_a_headline_is_not_read_as_a_date(self):
         link = BeautifulSoup('<a href="/news/x"><span>Results of the May 5, 2026 Meeting</span></a>', 'html.parser').a
@@ -184,5 +228,7 @@ class GamblingSpamTests(SimpleTestCase):
         for title in ('Western Copper and Gold Announces Casino Project Feasibility Study',
                       'Company Stakes the Poker Flats Claims in Nevada',
                       'Drilling Extends the Blackjack Zone by 200 Metres',
+                      'Sitka Gold Drills 150 m Step-Out East of Blackjack Zone',
+                      'Western Copper and Gold Provides Update on Casino Review Panel',
                       'BULGOLD Announces Closing of Private Placement'):
             self.assertFalse(wc.is_gambling_spam(title), title)

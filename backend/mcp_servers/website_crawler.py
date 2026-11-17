@@ -1193,11 +1193,14 @@ GAMBLING_SPAM_RE = re.compile(
     # through (57 and 9 rows). Never the bare word "casino": Western
     # Copper's project is the Casino Project.
     # Nor bare "poker" or "blackjack", which name claims and zones.
-    r'|american roulette|roulette (?:rules|un|canada)|blackjack (?:card|game|online|for)|(?:online|free|of) blackjack'
+    # "of blackjack" and "casino review" are not gambling phrases: "East of
+    # Blackjack Zone", "Casino Review Panel".
+    r'|american roulette|roulette (?:rules|un|canada)|blackjack (?:card|game|online|for)'
+    r'|(?:online|free|play|rules of|game of) blackjack'
     r'|online poker|gambling|spielbank\w*|spielautomat\w*|slotsliste|tragamonedas|salle de jeu'
     r'|(?:kostenlose?|freie|free|gratis) (?:spins?|slots?)|spins? (?:keine|ohne|gratis|sans)'
     r'|giros? (?:gratis|gratuitos?|regalados?|sin|de balde|sobre)|tiradas (?:gratis|regalado|de balde)'
-    r'|bonos? (?:sin|carente|falto) (?:tanque|dep[oó]sito)|casinos? (?:con|sobre|online|bono|reviews?|uk|en)'
+    r'|bonos? (?:sin|carente|falto) (?:tanque|dep[oó]sito)|casinos? (?:con|sobre|online|bono|uk|en)'
     r'|slots? (?:online|sites?|websites?|demo|sweet|shade)|(?:online|real|canada) (?:bingo|slots?)|bingo online'
     r'|казино|kazino|1win|1xbet|1хбет|1khbet|пинко|pinko|pinco giri\w*|ставки)\b',
     re.IGNORECASE,
@@ -2714,11 +2717,9 @@ def _article_button_items(soup, news_url: str) -> List[Dict]:
             continue
         date_str = None
         for el in art.find_all(['time', 'span']):
-            text = el.get_text(' ', strip=True)
-            if 6 <= len(text) <= ARTICLE_DATE_MAX:
-                date_str = parse_date_standalone(text)
-                if date_str:
-                    break
+            date_str = _only_a_date(el)
+            if date_str:
+                break
         if not date_str:
             continue
         href = urljoin(news_url, buttons[0]['href'].strip())
@@ -2733,20 +2734,53 @@ def _has_date_class(c) -> bool:
     return bool(c) and 'date' in str(c).lower()
 
 
+def _only_a_date(el) -> Optional[str]:
+    """The date of an element whose whole text is one, else None."""
+    text = el.get_text(' ', strip=True)
+    if 6 <= len(text) <= ARTICLE_DATE_MAX:
+        return parse_date_standalone(text)
+    return None
+
+
+def _time_element_date(el) -> Optional[str]:
+    """The date of a <time datetime="...">: the attribute's year, since the
+    visible text often has none (Forte Minerals: <time dateTime="2024-02-28">
+    Feb 28</time>, which read from the text became this year's). The
+    attribute may be a UTC stamp a day off the date the page shows, so when
+    the text is the same date within a day, the text's day stands. A future
+    date is refused like any other."""
+    iso = re.match(r'\s*(\d{4})-(\d{2})-(\d{2})', el.get('datetime') or '')
+    if not iso:
+        return None
+    try:
+        stamped = datetime(int(iso.group(1)), int(iso.group(2)), int(iso.group(3))).date()
+    except ValueError:
+        return None
+    shown = parse_date_standalone(el.get_text(' ', strip=True))
+    if shown:
+        month, day = int(shown[5:7]), int(shown[8:10])
+        for year in (stamped.year, stamped.year - 1, stamped.year + 1):
+            try:
+                candidate = datetime(year, month, day).date()
+            except ValueError:
+                continue
+            if abs((candidate - stamped).days) <= 1:
+                stamped = candidate
+                break
+    return reject_if_future(stamped.strftime('%Y-%m-%d'))
+
+
 def _date_inside_link(link) -> Optional[str]:
     """The date a list-row anchor carries in an element of its own (<time>,
     or a class naming a date). MetalSource's rows are one <a> around
     <div class="date"> and <div class="title">; until 2026-11-16 the generic
     link pass looked for the date only in the anchor's parent, which there
     is the whole list, and gave all 30 releases the first row's date."""
-    # The machine date first: Forte Minerals' rows are
-    # <a><time dateTime="2024-02-28">Feb 28</time><h3>Title</h3></a>, and
-    # read from the visible text every release became this year's.
     stamped = link.find('time', datetime=True)
     if stamped is not None:
-        iso = re.match(r'\s*(\d{4})-(\d{2})-(\d{2})', stamped['datetime'])
-        if iso:
-            return '-'.join(iso.groups())
+        found = _time_element_date(stamped)
+        if found:
+            return found
     el = link.find(['div', 'span', 'time', 'p'], class_=_has_date_class) or link.find('time')
     if el is not None:
         found = parse_date_standalone(el.get_text(' ', strip=True))
@@ -2757,40 +2791,77 @@ def _date_inside_link(link) -> Optional[str]:
     # <h2>Title</h2></a>; since the heading alone became the headline
     # (2026-10-17) the date was looked for in the parent, the whole list,
     # and 51 releases were stored under the first row's date on 2026-10-19.
+    # Not one inside the headline: "Results of Meeting Held <strong>May 5,
+    # 2026</strong>" names the meeting.
     for el in link.find_all(['span', 'div', 'p', 'small', 'em', 'strong']):
         if el.find(['span', 'div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5']):
             continue
-        text = el.get_text(' ', strip=True)
-        if 6 <= len(text) <= ARTICLE_DATE_MAX:
-            found = parse_date_standalone(text)
-            if found:
-                return found
+        if el.find_parent(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) or el.find_parent(class_=_has_title_class):
+            continue
+        found = _only_a_date(el)
+        if found:
+            return found
     return None
 
 
+def _has_title_class(c) -> bool:
+    return bool(c) and 'title' in str(c).lower()
+
+
+def _same_target(a, b) -> bool:
+    """Two anchors to one address are one row's (a card's image link and its
+    title link)."""
+    return (a.get('href') or '').strip() == (b.get('href') or '').strip()
+
+
 def _in_another_link(element, link) -> bool:
-    """True when `element` sits inside an anchor other than `link`: a date
-    there is that row's, not this one's."""
+    """True when `element` sits inside an anchor to somewhere other than
+    `link` goes: a date there is that row's, not this one's."""
     owner = element.find_parent('a')
-    return owner is not None and owner is not link
+    return owner is not None and owner is not link and not _same_target(owner, link)
 
 
-def _holds_dated_links(parent, link) -> bool:
-    """True when `parent` holds another anchor with a date element of its
-    own, which makes it a list of rows and its text no one row's date."""
-    for other in parent.find_all('a', href=True):
-        if other is not link and other.find(['div', 'span', 'time', 'p'], class_=_has_date_class):
-            return True
-    # Or its text simply carries several dates: three or more different
-    # ones are a list's (a single row may name its own date and an event's).
-    return len(set(m.group(0).lower() for m in _ANY_DATE_RE.finditer(parent.get_text(' ', strip=True)))) >= 3
+# A parent that links to fewer other addresses than this is one row (its
+# release and, say, a PDF), however many dates its excerpt names.
+LIST_MIN_OTHER_TARGETS = 2
+
+
+def _holds_dated_links(parent, link, cache: Optional[Dict] = None) -> bool:
+    """True when `parent` is a list of rows, so its text is no one row's
+    date: it holds an anchor to another address with a date element of its
+    own, or its text carries three or more different dates across at least
+    LIST_MIN_OTHER_TARGETS other addresses (one row may name its own date, a
+    closing date and a record date in an excerpt).
+
+    `cache` (one dict per page) keeps what was read of each parent: the
+    generic link pass asks about the same list once per link."""
+    profile = cache.get(id(parent)) if cache is not None else None
+    if profile is None:
+        targets, dated = set(), set()
+        for other in parent.find_all('a', href=True):
+            href = other['href'].strip()
+            targets.add(href)
+            if other.find(['div', 'span', 'time', 'p'], class_=_has_date_class):
+                dated.add(href)
+        dates = set(m.group(0).lower() for m in _ANY_DATE_RE.finditer(parent.get_text(' ', strip=True)))
+        profile = (targets, dated, len(dates))
+        if cache is not None:
+            # The parent is kept with its profile so its id cannot be reused.
+            cache[id(parent)] = profile
+            cache.setdefault('_parents', []).append(parent)
+    targets, dated, n_dates = profile
+    own = (link.get('href') or '').strip()
+    if dated - {own}:
+        return True
+    return n_dates >= 3 and len(targets - {own}) >= LIST_MIN_OTHER_TARGETS
 
 
 _ANY_DATE_RE = re.compile(
     r'\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+20\d{2}'
     r'|\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+20\d{2}'
-    r'|\b20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b'
-    r'|\b\d{1,2}[-/.]\d{1,2}[-/.](?:20)?\d{2}\b',
+    r'|\b20\d{2}([-/.])\d{1,2}\1\d{1,2}\b'
+    # One separator throughout: "5-1.25" in a drill table is not a date.
+    r'|\b\d{1,2}([-/.])\d{1,2}\2(?:20)?\d{2}\b',
     re.IGNORECASE)
 
 
@@ -2798,7 +2869,11 @@ _ANY_DATE_RE = re.compile(
 DATED_SLUG_RE = re.compile(r'^20\d{2}[01]\d[0-3]\d-[a-z0-9][a-z0-9-]{8,}/?$', re.IGNORECASE)
 # A bare href to the news list or a year of it ("news", "news-2025").
 ROOT_NEWS_HREF_RE = re.compile(r'^news(-20\d{2})?/?$', re.IGNORECASE)
-DATED_SLUG_MIN_ITEMS = 3
+# One row is enough: the shape (a bare dated slug around a date element and
+# a title element, on a page whose menu links "news" the same way) is not
+# met by chance, and with a higher floor a year's list with one or two
+# releases in January went back to the generic link pass and its dead URLs.
+DATED_SLUG_MIN_ITEMS = 1
 
 
 def _dated_slug_row_items(soup, news_url: str) -> List[Dict]:
@@ -2818,7 +2893,7 @@ def _dated_slug_row_items(soup, news_url: str) -> List[Dict]:
     hrefs are resolved against the root here, only when the page itself
     links to the news list that way; a list that really lives in a
     directory has no bare link to "news" and is left to the other
-    strategies."""
+    strategies. (The page declares no <base href>; checked 2026-11-16.)"""
     anchors = soup.find_all('a', href=True)
     if not any(ROOT_NEWS_HREF_RE.match(a['href'].strip()) for a in anchors):
         return []
@@ -2829,8 +2904,7 @@ def _dated_slug_row_items(soup, news_url: str) -> List[Dict]:
         if not DATED_SLUG_RE.match(href):
             continue
         date_str = _date_inside_link(a)
-        title_el = a.find(['div', 'span', 'p', 'h2', 'h3', 'h4'],
-                          class_=lambda c: c and 'title' in str(c).lower())
+        title_el = a.find(['div', 'span', 'p', 'h2', 'h3', 'h4'], class_=_has_title_class)
         if not date_str or title_el is None:
             continue
         title = re.sub(r'\s+', ' ', title_el.get_text(' ', strip=True))
@@ -6837,6 +6911,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # ============================================================
                 # STRATEGY 3: All links - catch external news services and internal
                 # ============================================================
+                list_profiles: Dict = {}
                 for link in soup.find_all('a', href=True):
                     href = link.get('href', '')
                     text = link_headline(link)
@@ -6877,12 +6952,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                 date_str = parse_date_standalone(date_elem.get_text(strip=True))
                             # Look for dedicated date element by class
                             if not date_str:
-                                date_elem = parent.find(['div', 'span', 'time'], class_=lambda c: c and 'date' in str(c).lower())
+                                date_elem = parent.find(['div', 'span', 'time'], class_=_has_date_class)
                                 if date_elem and not _in_another_link(date_elem, link):
                                     date_str = parse_date_standalone(date_elem.get_text(strip=True))
                             # Fallback to parsing parent text, unless the parent
                             # is the whole list (its first date is another row's)
-                            if not date_str and not _holds_dated_links(parent, link):
+                            if not date_str and not _holds_dated_links(parent, link, list_profiles):
                                 date_str, _ = parse_date_comprehensive(parent.get_text(strip=True))
 
                     # Use cleaned title or original
