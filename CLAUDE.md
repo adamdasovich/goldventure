@@ -1087,7 +1087,7 @@ is_current` rows are shown** (`CompanyPerson.displayed()`); the onboarding
   Live since 2026-11-14: DataImpulse residential (Canada, sticky ports
   10000-20000, one exit address per port; a `sid.` in the login is ignored)
   for Golden Cariboo, Gold X2, Lafleur, Liberty Gold, Solitario and
-  Tartisan. `SCRAPER_EGRESS_PROXY_PORT_SPREAD=1000` puts each company on its
+  Tartisan; TomaGold since 2026-11-17 (its host answers the droplet 403). `SCRAPER_EGRESS_PROXY_PORT_SPREAD=1000` puts each company on its
   own port per Toronto day (`egress_proxy.spread_port`), so one site's ban
   stays with that company for a day. The release-body fetch goes through it
   too (`news_bodies.fetch_release_body`); service onboarding does not.
