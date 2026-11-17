@@ -28,7 +28,7 @@ const CANONICAL = "https://juniorminingintelligence.com/daily-briefing";
 
 export const metadata: Metadata = {
   // The root template appends "| Junior Mining Intelligence" itself.
-  title: "Daily Briefing — Track Your Junior Mining Watchlist",
+  title: { absolute: "Daily Briefing — Track Your Junior Mining Watchlist" },
   description:
     "A daily briefing on the junior miners you follow: price moves with the news behind them, financings, and new NI 43-101 documents. Build a watchlist and see what changed while you were away.",
   alternates: { canonical: CANONICAL },

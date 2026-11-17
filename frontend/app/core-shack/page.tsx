@@ -18,7 +18,9 @@ const API_BASE_URL =
 export const revalidate = 600;
 
 export const metadata: Metadata = {
-  title: "The Core Shack: One Junior Miner a Week, Beside Its Own Filings",
+  title: {
+    absolute: "The Core Shack: One Junior Miner a Week, Beside Its Own Filings",
+  },
   description:
     "The Core Shack is Junior Mining Intelligence's paid featured-company placement: one issuer a week, labelled as paid, shown beside the platform's own data on its price, financings, insider filings and releases.",
   alternates: { canonical: `${BASE}/core-shack` },

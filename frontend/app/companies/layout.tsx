@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title:
-    "Junior Mining Companies - Gold, Silver & Critical Minerals | TSXV & TSX Stocks",
+  title: {
+    absolute: "Junior Mining Companies & Stocks on the TSX, TSXV and CSE",
+  },
   description:
     "Browse 390+ junior mining companies exploring gold, silver, lithium, copper, rare earths & critical minerals on TSXV and TSX. View resource estimates, project data, and investment opportunities.",
   keywords: [

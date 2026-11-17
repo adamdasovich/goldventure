@@ -15,7 +15,7 @@ export const revalidate = 60;
 
 // Published 2026-11-10: in the sitemap and the homepage footer.
 export const metadata: Metadata = {
-  title: "Advertise on Junior Mining Intelligence",
+  title: { absolute: "Advertise on Junior Mining Intelligence" },
   description:
     "Flat-fee placements on Junior Mining Intelligence, sold directly and labelled as paid, with the audience measured each month.",
   alternates: { canonical: `${BASE}/advertise` },

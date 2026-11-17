@@ -14,7 +14,9 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-to-evaluate-junior-mining-stocks";
 
 export const metadata: Metadata = {
-  title: "How to Evaluate Junior Mining Stocks: A 10-Point Checklist",
+  title: {
+    absolute: "How to Evaluate Junior Mining Stocks: A 10-Point Checklist",
+  },
   description:
     "A ten-point junior mining due diligence checklist: management, share structure, cash runway, jurisdiction, drill results, valuation and warning signs.",
   keywords: [

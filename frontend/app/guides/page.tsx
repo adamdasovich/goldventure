@@ -61,7 +61,17 @@ const guides = [
     featured: true,
   },
   {
-    title: "How to Evaluate a Junior Mining Stock",
+    title: "How to Invest in Junior Mining Stocks",
+    slug: "how-to-invest-in-junior-mining-stocks",
+    description:
+      "The beginner's guide: where junior miners trade and how to buy them, the four ways to get exposure, the life cycle of a discovery, position sizing, and the seven mistakes that cost newcomers most.",
+    readTime: "9 min read",
+    category: "Investing",
+    featured: true,
+    isNew: true,
+  },
+  {
+    title: "How to Evaluate Junior Mining Stocks",
     slug: "how-to-evaluate-junior-mining-stocks",
     description:
       "A ten-point checklist for junior mining due diligence: management, share structure, cash runway, jurisdiction, stage, drill results, resource quality, who else owns it, valuation against peers, and the promotion red flags.",
@@ -203,6 +213,28 @@ export default function GuidesPage() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 py-12">
+        {/* Where to start: named links so the specific guide, not this
+            hub, is what search shows for "how to invest / evaluate". */}
+        <p className="text-slate-300 text-lg leading-relaxed max-w-3xl mb-12">
+          New to the sector? Start with{" "}
+          <Link
+            href="/guides/how-to-invest-in-junior-mining-stocks"
+            className="text-gold-400 hover:underline"
+          >
+            how to invest in junior mining stocks
+          </Link>
+          , then use the checklist in{" "}
+          <Link
+            href="/guides/how-to-evaluate-junior-mining-stocks"
+            className="text-gold-400 hover:underline"
+          >
+            how to evaluate junior mining stocks
+          </Link>{" "}
+          on any company you are considering. The rest go deeper on one subject
+          each: drill results, resource categories, technical reports and
+          financings.
+        </p>
+
         {/* Featured Guides */}
         <section className="mb-16">
           <h2 className="text-2xl font-bold text-gold-400 mb-8">

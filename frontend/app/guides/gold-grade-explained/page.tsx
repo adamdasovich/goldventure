@@ -13,8 +13,9 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/gold-grade-explained";
 
 export const metadata: Metadata = {
-  title:
-    "Gold Grade Explained: g/t, oz/t, ppm, and What Counts as 'High Grade'",
+  title: {
+    absolute: "Gold Grade Explained: g/t, oz/t, ppm and What Is High Grade",
+  },
   description:
     "What gold grade actually means. g/t vs oz/t vs ppm conversions, the historical decline in mined grades, what 'high grade' means today by mining method, and why grade alone doesn't make a deposit economic.",
   keywords: [

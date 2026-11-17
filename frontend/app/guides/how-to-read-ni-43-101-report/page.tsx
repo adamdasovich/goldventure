@@ -13,7 +13,7 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/how-to-read-ni-43-101-report";
 
 export const metadata: Metadata = {
-  title: "How to Read an NI 43-101 Report: A Plain-English Guide for Investors",
+  title: { absolute: "How to Read an NI 43-101 Report: A Plain-English Guide" },
   description:
     "Step-by-step guide to reading an NI 43-101 technical report. Learn which sections to skim, which to read, what resource categories mean, and 10 red flags that signal a weak report.",
   keywords: [

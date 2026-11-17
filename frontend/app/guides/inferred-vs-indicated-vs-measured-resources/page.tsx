@@ -13,7 +13,7 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/inferred-vs-indicated-vs-measured-resources";
 
 export const metadata: Metadata = {
-  title: "Inferred vs Indicated vs Measured Resources: What's the Difference?",
+  title: { absolute: "Inferred vs Indicated vs Measured Resources Explained" },
   description:
     "The three NI 43-101 resource categories explained simply. What drill spacing makes the difference, why Inferred Resources can't be used in PFS or DFS, and how to read a category-mixed resource table.",
   keywords: [

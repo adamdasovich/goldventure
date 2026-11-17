@@ -46,7 +46,7 @@ export async function generateMetadata(): Promise<Metadata> {
       ? `${n} press releases from ${m} junior mining companies in the past ${FEED_DAYS} days. Drill results, financings, resource updates and corporate news, updated every morning, with links to the originals.`
       : `Press releases from junior mining companies over the past ${FEED_DAYS} days, updated every morning, with links to the originals.`;
   return {
-    title: { absolute: `${title} | Junior Mining Intelligence` },
+    title: { absolute: title },
     description,
     alternates: { canonical: CANONICAL },
     openGraph: {

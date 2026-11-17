@@ -195,6 +195,24 @@ function newsDescription(
         ? ` from ${yearOf(archive.newest)}`
         : ` from ${yearOf(archive.oldest)} to ${yearOf(archive.newest)}`
       : "";
+  // Lead with the newest headline and its date: these pages are shown for
+  // "<company> news" at positions 4-10 and a bare count earned a 0.57%
+  // click rate (Search Console, 90 days to 2026-11-14).
+  const latest =
+    archive.releases.find((r) => r.release_date && r.title?.trim()) ?? null;
+  if (latest) {
+    const lead = `${name} news, ${fmtDate(latest.release_date)}: `;
+    const tail = ` ${archive.count} releases${span}.`;
+    const room = 158 - lead.length - tail.length;
+    if (room >= 30) {
+      const headline = latest.title.trim().replace(/\s+/g, " ");
+      const shown =
+        headline.length <= room
+          ? headline.replace(/[.\s]+$/, "")
+          : `${headline.slice(0, room - 1).trimEnd()}…`;
+      return `${lead}${shown}.${tail}`;
+    }
+  }
   const kinds = typeSentence(typeCounts(archive.releases));
   const base = `${archive.count} news releases from ${who}${span}, newest first.`;
   const tail = kinds

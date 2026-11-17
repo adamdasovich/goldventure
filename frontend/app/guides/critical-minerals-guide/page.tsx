@@ -11,8 +11,9 @@ import { jsonLd } from "@/lib/jsonLd";
 
 export const metadata: Metadata = {
   // The root template appends the brand; a suffix here printed it twice.
-  title:
-    "Critical Minerals Investment Guide 2026: Lithium, Copper, Rare Earths",
+  title: {
+    absolute: "Critical Minerals Investment Guide 2026: Lithium, Copper, REE",
+  },
   description:
     "Comprehensive guide to investing in critical minerals including lithium, copper, rare earth elements, nickel, cobalt, graphite, and uranium. Learn about supply chains, demand drivers, and top junior mining companies.",
   keywords: [

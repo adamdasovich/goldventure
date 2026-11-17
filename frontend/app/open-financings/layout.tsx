@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Open Financings - Active Junior Mining Capital Raises",
+  title: { absolute: "Open Financings - Active Junior Mining Capital Raises" },
   description:
     "Browse open financing rounds from junior mining companies — private placements, bought deals, and flow-through offerings currently raising capital across TSXV and TSX.",
   keywords: [

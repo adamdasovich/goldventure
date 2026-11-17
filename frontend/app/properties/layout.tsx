@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 import { jsonLd } from "@/lib/jsonLd";
 
 export const metadata: Metadata = {
-  title:
-    "Prospector's Property Exchange - Mining Claims & Mineral Properties For Sale",
+  title: { absolute: "Prospector's Property Exchange: Mining Claims for Sale" },
   description:
     "Browse mineral claims, exploration properties, and mining development projects for sale. Connect directly with prospectors and list your properties for free.",
   keywords: [

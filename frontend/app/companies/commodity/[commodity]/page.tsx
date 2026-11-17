@@ -12,6 +12,11 @@ import {
   getFacet,
   type FacetConfig,
 } from "@/lib/commodityFacets";
+import {
+  COMMODITY_COMPARE,
+  COMPARE_GUIDES,
+  NEWS_FACET_SLUGS,
+} from "@/lib/commodityCompare";
 import SiteHeader from "@/components/SiteHeader";
 import IndexContextCard from "@/components/indexes/IndexContextCard";
 import { jsonLd } from "@/lib/jsonLd";
@@ -281,6 +286,47 @@ export default async function CommodityFacetPage({ params }: Props) {
             </div>
           )}
         </div>
+
+        {/* How to compare: prose + guide links (lib/commodityCompare.ts) */}
+        {COMMODITY_COMPARE[facet.slug] && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-12">
+            <h2 className="text-2xl font-bold text-gold-400 mb-5">
+              How to compare {facet.label.toLowerCase()} juniors
+            </h2>
+            <div className="max-w-3xl space-y-5">
+              {COMMODITY_COMPARE[facet.slug].map((s) => (
+                <div key={s.heading}>
+                  <h3 className="text-lg font-semibold text-slate-100 mb-1.5">
+                    {s.heading}
+                  </h3>
+                  <p className="text-slate-300 leading-relaxed">{s.body}</p>
+                </div>
+              ))}
+            </div>
+            <ul className="mt-6 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+              {COMPARE_GUIDES.map((g) => (
+                <li key={g.href}>
+                  <Link
+                    href={g.href}
+                    className="inline-flex min-h-11 items-center text-gold-400 hover:underline"
+                  >
+                    {g.label}
+                  </Link>
+                </li>
+              ))}
+              {NEWS_FACET_SLUGS.has(facet.slug) && (
+                <li>
+                  <Link
+                    href={`/news/${facet.slug}`}
+                    className="inline-flex min-h-11 items-center text-gold-400 hover:underline"
+                  >
+                    {facet.label} mining news
+                  </Link>
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
 
         {/* Cross-links to other commodity facets */}
         <div className="bg-slate-800/50 border-t border-slate-700">

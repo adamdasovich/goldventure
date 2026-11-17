@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Placement Portal: Private Placements for Accredited Investors",
+  title: {
+    absolute: "Placement Portal: Private Placements for Accredited Investors",
+  },
   description:
     "Qualify as an accredited investor, sign subscription agreements for junior mining private placements, and track the placements you have joined.",
   keywords: [

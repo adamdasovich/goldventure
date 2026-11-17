@@ -61,6 +61,7 @@ export const ROUTE_LAST_MODIFIED: Record<string, string> = {
   "/guides/how-junior-mining-companies-raise-money": "2026-09-10",
   "/guides/private-placements-and-warrants": "2026-09-10",
   "/guides/data-exports": "2026-11-04",
+  "/guides/how-to-invest-in-junior-mining-stocks": "2026-11-17",
   "/guides/how-to-evaluate-junior-mining-stocks": "2026-09-10",
   "/guides/tsxv-mining-stocks": "2026-09-10",
   "/guides/flow-through-shares-explained": "2026-09-10",

@@ -11,8 +11,9 @@ import { jsonLd } from "@/lib/jsonLd";
 export const revalidate = 3600;
 
 export const metadata: Metadata = {
-  title:
-    "Junior Mining Glossary - Gold, Silver, Lithium, REE & Critical Minerals Terms",
+  title: {
+    absolute: "Junior Mining Glossary: Mining & Exploration Terms Explained",
+  },
   description:
     "Comprehensive glossary of 100+ mining terms including gold, silver, lithium, rare earths, battery metals, critical minerals, NI 43-101 standards, TSXV definitions, resource classifications, and investment concepts.",
   openGraph: {

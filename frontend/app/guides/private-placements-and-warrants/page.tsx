@@ -13,7 +13,9 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/private-placements-and-warrants";
 
 export const metadata: Metadata = {
-  title: "Junior Mining Private Placements: Units & Warrants Explained",
+  title: {
+    absolute: "Junior Mining Private Placements: Units & Warrants Explained",
+  },
   description:
     "How a junior mining private placement works: what a unit is, how warrants are priced and expire, how to read the announcement, and where to see this week's placements.",
   alternates: { canonical: CANONICAL },

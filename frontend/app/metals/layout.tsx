@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { jsonLd } from "@/lib/jsonLd";
 
 export const metadata: Metadata = {
-  title: "Gold & Precious Metals Prices - Live Gold, Silver, Platinum Charts",
+  title: {
+    absolute: "Gold & Precious Metals Prices: Live Gold, Silver & Platinum",
+  },
   description:
     "Track gold, silver, platinum, and palladium prices, lightning fast. View historical price charts, market analysis, and precious metals trends for mining investors.",
   openGraph: {

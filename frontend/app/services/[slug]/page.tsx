@@ -46,7 +46,7 @@ export async function generateMetadata({
         ? ` Named in ${p.mentions.named_12m} releases from ${p.mentions.companies_12m} junior miners in the last 12 months.`
         : "";
     return {
-      title: `${p.name}: ${p.kind_label} | Directory`,
+      title: { absolute: `${p.name}: ${p.kind_label} | Directory` },
       description:
         `${p.tagline || `${p.name}, ${p.kind_label.toLowerCase()} working with junior miners.`}${evidence}`.slice(
           0,
@@ -59,7 +59,9 @@ export async function generateMetadata({
   const data = await directoryServer.list({ category: slug });
   if (!data?.category) return { title: "Not found", robots: { index: false } };
   return {
-    title: `${data.category.name}: firms working with junior miners | Directory`,
+    title: {
+      absolute: `${data.category.name}: firms working with junior miners`,
+    },
     description:
       data.category.description ||
       `${data.category.name} that junior miners work with, by how many companies' releases named each one.`,

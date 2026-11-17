@@ -122,7 +122,8 @@ export default async function CompanyProfileLayout({
     },
     author: { "@type": "Organization", name: company.name },
     ...(nr.summary && { description: nr.summary.slice(0, 280) }),
-    mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+    // No mainEntityOfPage: ten releases cannot each be the main entity of
+    // the profile, whose main entity is the Corporation block.
   }));
 
   return (

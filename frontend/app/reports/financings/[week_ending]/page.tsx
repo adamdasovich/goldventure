@@ -111,13 +111,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 
   const dateLabel = formatWeekEnding(week.week_ending);
-  // "Junior Mining" stays in the full title: the root template appends
-  // "| Junior Mining Intelligence".
-  const title = `Weekly Financing Roundup — Week of ${dateLabel}: ${formatCAD(week.total_amount_usd)} Across ${week.count} Deals`;
+  // Absolute (no brand suffix): with it and the old wording the title ran
+  // past 100 characters.
+  const title = `Junior Mining Financings, ${dateLabel}: ${formatCAD(week.total_amount_usd)}, ${week.count} Deal${week.count === 1 ? "" : "s"}`;
   const description = `${week.count} junior mining financings totalling ${formatCAD(week.total_amount_usd, false)} were announced in the week ending ${dateLabel} — private placements, bought deals and flow-through raises across gold, silver, copper, lithium and critical minerals.`;
 
   return {
-    title,
+    title: { absolute: title },
     description,
     alternates: { canonical },
     openGraph: {

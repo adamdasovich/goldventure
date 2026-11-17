@@ -14,7 +14,9 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/junior-mining-index";
 
 export const metadata: Metadata = {
-  title: "The Junior Mining Index (JMI): What It Measures and How to Use It",
+  title: {
+    absolute: "The Junior Mining Index (JMI): What It Measures, How to Use It",
+  },
   description:
     "The five JMI indexes of Canada's listed junior miners: what a level means, how members are chosen and capped, the quarterly reviews, and how to use an index to judge a stock, a commodity and the sector's mood.",
   keywords: [

@@ -3,8 +3,9 @@ import { Metadata } from "next";
 import TierGateBanner from "@/components/TierGateBanner";
 
 export const metadata: Metadata = {
-  title:
-    "Investor Tools - Junior Mining Screeners, Analyzers & Portfolio Analytics",
+  title: {
+    absolute: "Junior Mining Investor Tools: Screeners, Analyzers & Trackers",
+  },
   description:
     "Purpose-built analytics for junior mining investors. Screen companies by resource grade, compare peers on EV/oz and P/NAV, track financing flows, analyze NI 43-101 reports, and scan drill results across 500+ companies.",
   keywords: [

@@ -13,7 +13,9 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/junior-uranium-stocks";
 
 export const metadata: Metadata = {
-  title: "Junior Uranium Stocks: How to Evaluate Uranium Explorers",
+  title: {
+    absolute: "Junior Uranium Stocks: How to Evaluate Uranium Explorers",
+  },
   description:
     "How to evaluate junior uranium stocks: what U3O8 is, term vs spot price, the Athabasca Basin, ISR economics, and how to screen a uranium mining companies list.",
   keywords: [

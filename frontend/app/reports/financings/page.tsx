@@ -12,7 +12,9 @@ const API_BASE_URL =
 export const revalidate = 3600;
 
 export const metadata: Metadata = {
-  title: "Weekly Financing Roundup — Junior Mining Private Placements & Raises",
+  title: {
+    absolute: "Weekly Financing Roundup: Junior Mining Private Placements",
+  },
   description:
     "The Weekly Financing Roundup: junior mining private placements, bought deals, and flow-through raises across gold, silver, copper, lithium and critical minerals. Amounts raised, deal counts, and the companies behind each raise.",
   alternates: { canonical: CANONICAL },

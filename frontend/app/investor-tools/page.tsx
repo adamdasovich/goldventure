@@ -527,7 +527,21 @@ export default async function InvestorToolsPage() {
           </ol>
 
           <p className="text-slate-400 mt-8 max-w-3xl leading-relaxed">
-            New to the sector? Start with{" "}
+            The written version of this method is the checklist in{" "}
+            <Link
+              href="/guides/how-to-evaluate-junior-mining-stocks"
+              className="text-gold-400 hover:underline"
+            >
+              how to evaluate junior mining stocks
+            </Link>
+            . New to the sector? Start with{" "}
+            <Link
+              href="/guides/how-to-invest-in-junior-mining-stocks"
+              className="text-gold-400 hover:underline"
+            >
+              how to invest in junior mining stocks
+            </Link>
+            ,{" "}
             <Link
               href="/guides/junior-gold-mining-companies-guide"
               className="text-gold-400 hover:underline"

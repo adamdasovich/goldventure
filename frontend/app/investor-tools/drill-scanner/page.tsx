@@ -239,7 +239,7 @@ export default function DrillScannerPage() {
                 href="/guides/how-to-interpret-mining-drill-results"
                 className="text-gold-400 hover:underline"
               >
-                guide to interpreting drill results
+                guide on how to read mining drill results
               </Link>{" "}
               works through grade tiers by metal, true versus down-hole width,
               and ten presentation tricks worth recognising. For the grade

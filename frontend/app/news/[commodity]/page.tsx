@@ -52,14 +52,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonical = `${BASE}/news/${facet.slug}`;
   const n = releases.length;
   const m = distinctCompanies(releases);
-  const title = `${facet.label} Mining News: Junior ${facet.label} Company Press Releases`;
+  const title = `${facet.label} Mining News: Junior ${facet.label} Press Releases`;
   const description =
     n > 0
       ? `${n} press releases from ${m} junior ${facet.label.toLowerCase()} companies in the past ${COMMODITY_FEED_DAYS} days. Drill results, financings and corporate news, updated every morning, with links to the originals.`
       : `Press releases from junior ${facet.label.toLowerCase()} companies over the past ${COMMODITY_FEED_DAYS} days, updated every morning.`;
   const indexable = commodityPageIndexable(n);
   return {
-    title: { absolute: `${title} | Junior Mining Intelligence` },
+    title: { absolute: title },
     description,
     robots: indexable
       ? { index: true, follow: true }

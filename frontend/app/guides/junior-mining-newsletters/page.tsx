@@ -13,7 +13,9 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/junior-mining-newsletters";
 
 export const metadata: Metadata = {
-  title: "Junior Mining Newsletters: What They Cover and How to Use Them",
+  title: {
+    absolute: "Junior Mining Newsletters: What They Cover and How to Use Them",
+  },
   description:
     "Four types of junior mining newsletter, who funds each, what a good letter gives you, what to check before paying, and a free daily junior mining news routine.",
   keywords: [

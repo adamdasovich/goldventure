@@ -13,7 +13,9 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/flow-through-shares-explained";
 
 export const metadata: Metadata = {
-  title: "Flow-Through Shares Explained: Canada's Exploration Tax Break",
+  title: {
+    absolute: "Flow-Through Shares Explained: Canada's Exploration Tax Break",
+  },
   description:
     "How flow-through shares work in Canada: the CEE deduction, the 15% and 30% federal credits, the premium, the four-month hold, and flow-through vs common shares.",
   keywords: [

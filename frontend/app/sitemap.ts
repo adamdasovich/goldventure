@@ -438,6 +438,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.8,
     },
     ...[
+      "how-to-invest-in-junior-mining-stocks",
       "how-to-evaluate-junior-mining-stocks",
       "tsxv-mining-stocks",
       "flow-through-shares-explained",

@@ -56,13 +56,13 @@ export async function generateMetadata({
   if (!isValidDate(week_ending)) return {};
 
   const canonical = `${SITE_URL}/reports/weekly/${week_ending}`;
-  // The root template appends the brand (Junior Mining Intelligence).
-  const title = `Weekly Snapshot — Week ending ${formatWeekEnding(week_ending)}`;
+  // Absolute (no brand suffix): with it the title ran to 77 characters.
+  const title = `Junior Mining Weekly Snapshot: Week Ending ${formatWeekEnding(week_ending)}`;
   // Dated, so the 19 reports stop sharing one description.
   const description = `Junior mining, week ending ${formatWeekEnding(week_ending)}: market breadth by commodity, top movers and their catalysts, financings with terms, drill results and metal prices.`;
 
   return {
-    title,
+    title: { absolute: title },
     description,
     alternates: { canonical },
     // An image is what turns a shared link into a card on X and LinkedIn;

@@ -14,7 +14,9 @@ import { jsonLd } from "@/lib/jsonLd";
 
 export const metadata: Metadata = {
   // The root template appends the brand; a suffix here printed it twice.
-  title: "The Complete Guide to Junior Gold Mining Companies 2026",
+  title: {
+    absolute: "The Complete Guide to Junior Gold Mining Companies 2026",
+  },
   description:
     "Comprehensive guide to junior gold mining companies covering evaluation criteria, development stages, risks, investment strategies, and how to find the best junior gold stocks on TSXV and TSX exchanges.",
   keywords: [
@@ -1185,8 +1187,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
 
               <p className="text-slate-300 mb-4 leading-relaxed">
                 To explore current junior gold mining companies with detailed
-                data, resource estimates, project information, and lightning-fast
-                updates, visit our comprehensive{" "}
+                data, resource estimates, project information, and
+                lightning-fast updates, visit our comprehensive{" "}
                 <Link
                   href="/companies"
                   className="text-gold-400 hover:underline font-semibold"
@@ -1773,8 +1775,8 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 </h3>
                 <p className="text-slate-300 mb-6 max-w-2xl mx-auto">
                   Access our comprehensive database of 390+ junior gold mining
-                  companies with lightning-fast data, NI 43-101 resource estimates,
-                  exploration updates, and AI-powered analysis.
+                  companies with lightning-fast data, NI 43-101 resource
+                  estimates, exploration updates, and AI-powered analysis.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-4 justify-center">
                   <Link
@@ -1860,9 +1862,9 @@ export default function JuniorGoldMiningCompaniesGuide() {
                 <p className="text-slate-300 text-sm leading-relaxed">
                   Junior Gold Mining Intelligence provides comprehensive data,
                   analysis, and tools for tracking 390+ junior gold mining
-                  companies. Our platform combines lightning-fast exploration data,
-                  NI 43-101 technical reports, and AI-powered insights to help
-                  investors make informed decisions.
+                  companies. Our platform combines lightning-fast exploration
+                  data, NI 43-101 technical reports, and AI-powered insights to
+                  help investors make informed decisions.
                 </p>
               </div>
             </div>

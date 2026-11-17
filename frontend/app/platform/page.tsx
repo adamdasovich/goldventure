@@ -12,7 +12,9 @@ import { jsonLd } from "@/lib/jsonLd";
 const BASE = "https://juniorminingintelligence.com";
 
 export const metadata: Metadata = {
-  title: "Platform Map: The Junior Mining Database Behind Every Feature",
+  title: {
+    absolute: "Platform Map: The Junior Mining Database Behind Every Feature",
+  },
   description:
     "Everything Junior Mining Intelligence does, in one view: a private database of the junior mining sector refreshed every morning, Ask Socrates, a research assistant that cites its sources, open and closed financings, investor tools, market indexes, briefings, events and a property marketplace.",
   openGraph: {

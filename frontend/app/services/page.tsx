@@ -8,7 +8,9 @@ const BASE = "https://juniorminingintelligence.com";
 export const revalidate = 600;
 
 export const metadata: Metadata = {
-  title: "Mining Service Companies and Investment Dealers | Directory",
+  title: {
+    absolute: "Mining Service Companies and Investment Dealers | Directory",
+  },
   description:
     "Assay labs, drillers, geophysical contractors, consultants and investment dealers, with how many junior miners' releases named each one in the last 12 months.",
   alternates: { canonical: `${BASE}/services` },

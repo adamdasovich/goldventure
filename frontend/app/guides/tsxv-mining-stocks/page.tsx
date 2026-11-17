@@ -14,7 +14,7 @@ const CANONICAL =
   "https://juniorminingintelligence.com/guides/tsxv-mining-stocks";
 
 export const metadata: Metadata = {
-  title: "TSXV Mining Stocks: How the TSX Venture Exchange Works",
+  title: { absolute: "TSXV Mining Stocks: How the TSX Venture Exchange Works" },
   description:
     "What the TSX Venture Exchange is, why junior miners list in Canada, Tier 1 vs Tier 2, CPCs, the .V ticker, OTC access, and how to build a junior miners list.",
   keywords: [

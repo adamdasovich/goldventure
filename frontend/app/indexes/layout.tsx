@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "JMI Junior Mining Indexes: Gold, Silver, Copper and Lithium Juniors",
+  title: {
+    absolute: "JMI Junior Mining Indexes: Gold, Silver, Copper & Lithium",
+  },
   description:
     "Daily market-cap-weighted indexes of Canadian-listed junior mining companies: the JMI Junior Mining Index and its gold, silver, copper and lithium sub-indexes, with members, weights and methodology.",
   alternates: { canonical: "https://juniorminingintelligence.com/indexes" },

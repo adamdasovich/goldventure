@@ -34,8 +34,7 @@ const SITE_DESCRIPTION =
 export const metadata: Metadata = {
   metadataBase: new URL("https://juniorminingintelligence.com"),
   title: {
-    default:
-      "Junior Mining Stocks: Gold, Silver & Critical Minerals Intelligence 2026",
+    default: "Junior Mining Stocks & News: Gold, Silver & Critical Minerals",
     template: "%s | Junior Mining Intelligence",
   },
   description: SITE_DESCRIPTION,
@@ -52,8 +51,7 @@ export const metadata: Metadata = {
     locale: "en_US",
     url: "https://juniorminingintelligence.com",
     siteName: "Junior Mining Intelligence",
-    title:
-      "Junior Mining Stocks: Gold, Silver & Critical Minerals Intelligence 2026",
+    title: "Junior Mining Stocks & News: Gold, Silver & Critical Minerals",
     description: SITE_DESCRIPTION,
     images: [
       {
@@ -66,8 +64,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title:
-      "Junior Mining Stocks: Gold, Silver & Critical Minerals Intelligence 2026",
+    title: "Junior Mining Stocks & News: Gold, Silver & Critical Minerals",
     description: SITE_DESCRIPTION,
     images: ["/og-image.png"],
     site: "@JuniorMini82636",
