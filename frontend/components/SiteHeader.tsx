@@ -558,6 +558,17 @@ export default function SiteHeader({
                 </svg>
                 Ask Socrates
               </button>
+              {/* The logo is the only other way home, and with the panel
+                  open people read the list, not the logo. */}
+              {pathname !== "/" && (
+                <Link
+                  href="/"
+                  onClick={closeMenu}
+                  className="block px-4 py-3 rounded-lg text-slate-300 hover:text-gold-400 hover:bg-slate-800/50 transition-colors"
+                >
+                  Home
+                </Link>
+              )}
               {links.map((link) => (
                 <Link
                   key={link.href}
