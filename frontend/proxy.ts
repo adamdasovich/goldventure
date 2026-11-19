@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { newsPageIndexable } from "@/lib/companyNewsIndexing";
+import { profileIndexable } from "@/lib/companyProfileIndexing";
 
 const API_BASE_URL =
   process.env.API_BASE_URL ||
@@ -47,19 +48,22 @@ const LEADING_DIGITS = /^(\d+)/;
  * walking garbage ids costs one API call per id per window, not per hit.
  */
 const SLUG_TTL_MS = 60 * 60 * 1000;
-// A company under the news-archive bar is looked up again this soon, so the
-// noindex header below goes within minutes of its fifth release.
+// A company under the news-archive bar or the profile bar is looked up again
+// this soon, so the noindex header below goes within minutes of its fifth
+// release, or of its description and first project.
 const THIN_TTL_MS = 5 * 60 * 1000;
 const MISSING_TTL_MS = 10 * 60 * 1000;
 const MISSING_CACHE_MAX = 5000;
-const slugCache = new Map<
-  string,
-  { slug: string | null; newsCount: number | null; at: number }
->();
+type CompanyFacts = {
+  slug: string | null;
+  newsCount: number | null;
+  thinProfile: boolean;
+};
+const slugCache = new Map<string, CompanyFacts & { at: number }>();
 const missingCache = new Map<string, number>();
 
 type Lookup =
-  | { status: "found"; slug: string | null; newsCount: number | null }
+  | ({ status: "found" } & CompanyFacts)
   | { status: "missing" }
   | { status: "unavailable" };
 
@@ -71,9 +75,15 @@ async function lookupCanonicalSlug(id: string): Promise<Lookup> {
   const hit = slugCache.get(id);
   if (
     hit &&
-    Date.now() - hit.at < (isThin(hit.newsCount) ? THIN_TTL_MS : SLUG_TTL_MS)
+    Date.now() - hit.at <
+      (hit.thinProfile || isThin(hit.newsCount) ? THIN_TTL_MS : SLUG_TTL_MS)
   ) {
-    return { status: "found", slug: hit.slug, newsCount: hit.newsCount };
+    return {
+      status: "found",
+      slug: hit.slug,
+      newsCount: hit.newsCount,
+      thinProfile: hit.thinProfile,
+    };
   }
   const missedAt = missingCache.get(id);
   if (missedAt && Date.now() - missedAt < MISSING_TTL_MS) {
@@ -107,9 +117,10 @@ async function lookupCanonicalSlug(id: string): Promise<Lookup> {
       typeof company.slug === "string" && company.slug ? company.slug : null;
     const newsCount =
       typeof company.news_count === "number" ? company.news_count : null;
-    slugCache.set(id, { slug, newsCount, at: Date.now() });
+    const thinProfile = !profileIndexable(company);
+    slugCache.set(id, { slug, newsCount, thinProfile, at: Date.now() });
     missingCache.delete(id);
-    return { status: "found", slug, newsCount };
+    return { status: "found", slug, newsCount, thinProfile };
   } catch {
     return { status: "unavailable" };
   }
@@ -244,7 +255,8 @@ function notFound(request: NextRequest) {
 }
 
 /**
- * Serve the route; on a news archive under the bar, with a noindex header.
+ * Serve the route; on a news archive under the bar, or a thin profile (no
+ * description or no projects), with a noindex header.
  *
  * The rule used to be a robots meta tag in the page, which ISR caches: an
  * archive rendered with four releases kept saying noindex after the fifth
@@ -254,11 +266,13 @@ function notFound(request: NextRequest) {
  * for months). A header set here is decided per request from a count at
  * most THIN_TTL_MS old, on both pm2 instances, whatever the page cache
  * holds. A failed lookup never reaches here, so it leaves the page indexable.
+ * The profile's rule moved here from the layout's metadata on 2026-11-19 for
+ * the same reason.
  */
-function serve(suffix: string, newsCount: number | null) {
+function serve(suffix: string, facts: CompanyFacts) {
   const response = NextResponse.next();
-  if (suffix && isThin(newsCount))
-    response.headers.set("X-Robots-Tag", "noindex, follow");
+  const noindex = suffix ? isThin(facts.newsCount) : facts.thinProfile;
+  if (noindex) response.headers.set("X-Robots-Tag", "noindex, follow");
   return response;
 }
 
@@ -288,7 +302,7 @@ export async function proxy(request: NextRequest) {
     if (result.slug && result.slug !== slug)
       return canonicalRedirect(request, id, result.slug, suffix);
 
-    return serve(suffix, result.newsCount);
+    return serve(suffix, result);
   }
 
   if (NUMERIC_ONLY.test(segment)) {

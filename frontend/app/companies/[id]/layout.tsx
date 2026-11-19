@@ -60,23 +60,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const title = companyTitle(company);
     const description = companyDescription(company);
 
-    // Thin profiles (no real description or zero projects) read as soft-404s to
-    // Google. Keep them reachable for users but out of the index — this is the
-    // page-level counterpart to the sitemap inclusion bar.
-    //
-    // NOTE: the DETAIL endpoint serializes `projects` (an array); only the LIST
-    // endpoint carries `project_count`. Reading `project_count` alone here made
-    // `isThin` unconditionally true and noindexed every company page on the
-    // site — count the array first and keep the scalar as a fallback.
-    const projectCount = Array.isArray(company.projects)
-      ? company.projects.length
-      : (company.project_count ?? 0);
-    const isThin = !company.description || projectCount === 0;
-
+    // No robots rule here. A thin profile (no description or no projects,
+    // lib/companyProfileIndexing.ts) is noindexed by an X-Robots-Tag header
+    // that proxy.ts sets per request. As a meta tag it was cached by ISR, and
+    // a profile that had since been filled in went on saying noindex to its
+    // first visitor, often Googlebot (see `serve` there).
     return {
       title: { absolute: title },
       description,
-      ...(isThin && { robots: { index: false, follow: true } }),
       openGraph: {
         title,
         description,
@@ -151,7 +142,9 @@ export default async function CompanyLayout({ children, params }: Props) {
     "@id": `${canonicalUrl}#corporation`,
     name: company.name,
     url: canonicalUrl,
-    ...(ticker && { tickerSymbol: exchange ? `${exchange}:${ticker}` : ticker }),
+    ...(ticker && {
+      tickerSymbol: exchange ? `${exchange}:${ticker}` : ticker,
+    }),
     ...(company.description && {
       description: String(company.description).slice(0, 300),
     }),

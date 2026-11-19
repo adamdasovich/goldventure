@@ -17,9 +17,16 @@ const API = "http://api.test/api";
 // Read once, when the module is evaluated.
 process.env.API_BASE_URL = API;
 
+// `next()` carries the response headers the proxy may set (X-Robots-Tag).
+// They are a non-enumerable property, so a served page still deep-equals
+// NEXT below and only the tests about the header look at it.
 const STUB = `
 export const NextResponse = {
-  next: () => ({ kind: "next" }),
+  next: () => {
+    const res = { kind: "next" };
+    Object.defineProperty(res, "headers", { value: new Map() });
+    return res;
+  },
   redirect: (url, status) => ({ kind: "redirect", url: String(url), status }),
   rewrite: (url) => ({ kind: "rewrite", url: String(url) }),
 };
@@ -27,27 +34,44 @@ export const NextResponse = {
 const dataUrl = (js) =>
   `data:text/javascript;base64,${Buffer.from(js).toString("base64")}`;
 
-const source = readFileSync(new URL("../../proxy.ts", import.meta.url), "utf8");
-const transpiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.ESNext,
-    target: ts.ScriptTarget.ES2022,
-    // So a comment quoting `from "..."` cannot confuse the import check.
-    removeComments: true,
-  },
-}).outputText;
+const transpile = (path) =>
+  ts.transpileModule(
+    readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+        // So a comment quoting `from "..."` cannot confuse the import check.
+        removeComments: true,
+      },
+    },
+  ).outputText;
+
+const transpiled = transpile("proxy.ts");
+
+// What proxy.ts may import: next/server (the stub above) and the two
+// indexing bars, which import nothing themselves and are loaded as they are.
+const MODULES = {
+  "next/server": dataUrl(STUB),
+  "@/lib/companyNewsIndexing": dataUrl(transpile("lib/companyNewsIndexing.ts")),
+  "@/lib/companyProfileIndexing": dataUrl(
+    transpile("lib/companyProfileIndexing.ts"),
+  ),
+};
 
 // Fail with a clear message, not a module-resolution error, if proxy.ts
-// grows another import or stops importing next/server the way this expects.
-const specifiers = [...transpiled.matchAll(/\bfrom\s+["']([^"']+)["']/g)].map(
-  (m) => m[1],
-);
+// grows another import or stops importing these the way this expects.
+const IMPORT = /\bfrom\s+(["'])([^"']+)\1/g;
+const specifiers = [...transpiled.matchAll(IMPORT)].map((m) => m[2]);
 assert.deepEqual(
-  specifiers,
-  ["next/server"],
-  `proxy.ts imports changed (${specifiers.join(", ")}); update the stub in this test`,
+  [...specifiers].sort(),
+  Object.keys(MODULES).sort(),
+  `proxy.ts imports changed (${specifiers.join(", ")}); update MODULES in this test`,
 );
-const js = transpiled.replace(/(["'])next\/server\1/, `"${dataUrl(STUB)}"`);
+const js = transpiled.replace(
+  IMPORT,
+  (_all, _quote, name) => `from "${MODULES[name]}"`,
+);
 
 /**
  * A fresh module per call. The slug, project and missing-id caches live in
@@ -260,6 +284,122 @@ test("a found slug is cached: a second hit makes no second lookup", async () => 
     redirect("/companies/123-acme-gold"),
   );
   assert.equal(calls.length, 1);
+});
+
+// ── noindex by header, decided per request ────────────────────────────────
+
+const robots = (res) => res.headers.get("X-Robots-Tag");
+const company = (fields) => ({
+  "companies/123": { id: 123, slug: "acme-gold", ...fields },
+});
+const FULL = { description: "A gold explorer.", projects: [{ id: 1 }] };
+
+test("a news archive under five releases is served with a noindex header", async () => {
+  for (const [count, expected] of [
+    [0, "noindex, follow"],
+    [4, "noindex, follow"],
+    [5, undefined],
+    [60, undefined],
+  ]) {
+    const { res } = await run(
+      "/companies/123-acme-gold/news",
+      company({ ...FULL, news_count: count }),
+    );
+    assert.deepEqual(res, NEXT, String(count));
+    assert.equal(robots(res), expected, `news_count ${count}`);
+  }
+});
+
+test("an archive whose count the API did not give stays indexable", async () => {
+  const { res } = await run("/companies/123-acme-gold/news", company(FULL));
+  assert.equal(robots(res), undefined);
+});
+
+test("a profile with no description or no projects is served with a noindex header", async () => {
+  for (const [fields, expected] of [
+    [FULL, undefined],
+    [{ description: "A gold explorer.", project_count: 2 }, undefined],
+    [{ description: "", projects: [{ id: 1 }] }, "noindex, follow"],
+    [{ description: null, projects: [{ id: 1 }] }, "noindex, follow"],
+    [{ description: "A gold explorer.", projects: [] }, "noindex, follow"],
+    [{ description: "A gold explorer." }, "noindex, follow"],
+    // The array is what the detail endpoint sends; it wins over the scalar.
+    [
+      { description: "A gold explorer.", projects: [], project_count: 3 },
+      "noindex, follow",
+    ],
+  ]) {
+    const { res } = await run("/companies/123-acme-gold", company(fields));
+    assert.deepEqual(res, NEXT, JSON.stringify(fields));
+    assert.equal(robots(res), expected, JSON.stringify(fields));
+  }
+});
+
+test("the two bars are separate: each page answers for itself", async () => {
+  // A thin profile with a real archive, and a full profile with a thin one.
+  const thinProfile = company({ description: "", news_count: 40 });
+  const thinArchive = company({ ...FULL, news_count: 2 });
+  for (const [path, routes, expected] of [
+    ["/companies/123-acme-gold", thinProfile, "noindex, follow"],
+    ["/companies/123-acme-gold/news", thinProfile, undefined],
+    ["/companies/123-acme-gold", thinArchive, undefined],
+    ["/companies/123-acme-gold/news", thinArchive, "noindex, follow"],
+  ]) {
+    const { res } = await run(path, routes);
+    assert.equal(robots(res), expected, path);
+  }
+});
+
+test("a failed lookup never adds the header", async () => {
+  for (const path of [
+    "/companies/123-acme-gold",
+    "/companies/123-acme-gold/news",
+  ]) {
+    const { res } = await run(path, { "companies/123": 503 });
+    assert.deepEqual(res, NEXT, path);
+    assert.equal(robots(res), undefined, path);
+  }
+});
+
+test("a page under either bar is looked up again after five minutes, a full one after an hour", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  const minutes = (n) => t.mock.timers.tick(n * 60 * 1000);
+
+  for (const [label, first, path] of [
+    ["thin profile", { description: "" }, "/companies/123-acme-gold"],
+    [
+      "thin archive",
+      { ...FULL, news_count: 4 },
+      "/companies/123-acme-gold/news",
+    ],
+  ]) {
+    const routes = company(first);
+    const calls = mockApi(routes);
+    const { proxy } = await loadProxy();
+    const hit = async () => robots(await proxy(request(`${SITE}${path}`)));
+
+    assert.equal(await hit(), "noindex, follow", label);
+    // The company is filled in; the cached answer holds for five minutes.
+    routes["companies/123"] = {
+      id: 123,
+      slug: "acme-gold",
+      ...FULL,
+      news_count: 9,
+    };
+    minutes(4);
+    assert.equal(await hit(), "noindex, follow", `${label}, cached`);
+    assert.equal(calls.length, 1, label);
+    minutes(2);
+    assert.equal(await hit(), undefined, `${label}, after the second lookup`);
+    assert.equal(calls.length, 2, label);
+    // Now over both bars: held for the hour.
+    minutes(55);
+    assert.equal(await hit(), undefined, label);
+    assert.equal(calls.length, 2, label);
+    minutes(10);
+    await hit();
+    assert.equal(calls.length, 3, label);
+  }
 });
 
 test("a segment that is not a number is left to the page, unlooked-up", async () => {

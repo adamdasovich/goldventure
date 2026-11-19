@@ -3349,6 +3349,25 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             logger.warning(f"[SSRF] Blocked unsafe URL: {base_url}")
             return list(news_by_url.values()), None
 
+        # The company's known news page is asked for before anything else,
+        # and the pattern loop below reads this answer instead of asking
+        # again. The fixed probes that follow (three .aspx pages, six
+        # WordPress endpoints, Strapi, the Wix feeds, the investors page)
+        # are a dozen requests in ten seconds, and a host that rate-limits
+        # answered the news page, asked after them, with 429: Magma Silver,
+        # Prismo, Golden Pursuit and Carolina Rush stored nothing for months
+        # while each page answered a lone request (2026-11-19).
+        prefetched_pages = {}
+        if custom_news_url and is_safe_url(custom_news_url.rstrip('/')):
+            first_url = custom_news_url.rstrip('/')
+            try:
+                first_result = await crawler.arun(url=first_url, config=crawler_config)
+                if first_result.success:
+                    prefetched_pages[first_url] = first_result
+                    logger.info(f"[CUSTOM-URL] Read the known news page first: {first_url}")
+            except Exception as e:
+                logger.debug(f"Known news page first read failed ({first_url}): {e}")
+
         aspx_news_urls = [
             f'{base_url}/news/default.aspx',
             f'{base_url}/news/news.aspx',
@@ -4322,7 +4341,9 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             news_count_before = len(news_by_url)
 
             try:
-                result = await crawler.arun(url=news_url, config=crawler_config)
+                result = prefetched_pages.pop(news_url, None)
+                if result is None:
+                    result = await crawler.arun(url=news_url, config=crawler_config)
                 if not result.success:
                     if _is_rate_limit_answer(result):
                         rate_limited_pages += 1
