@@ -32,7 +32,11 @@ export default function ReportsOnFile({
 }) {
   if (!reports.length) return null;
   return (
-    <section id="reports-on-file" aria-labelledby="reports-on-file-heading">
+    <section
+      id="reports-on-file"
+      aria-labelledby="reports-on-file-heading"
+      className="scroll-mt-20 lg:scroll-mt-28"
+    >
       <h2
         id="reports-on-file-heading"
         className="text-2xl font-bold text-gold-400 mb-4"

@@ -175,6 +175,7 @@ export default async function CompanyDetailPage({ params }: Props) {
       <CompanyDetailClient
         initialCompany={company}
         initialProjects={projectList}
+        reportCount={reports.length}
       />
       {/*
         Server-rendered facts below the interactive tabs. The tabs are a client

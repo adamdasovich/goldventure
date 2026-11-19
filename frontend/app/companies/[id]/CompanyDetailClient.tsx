@@ -179,6 +179,8 @@ function marketCap(
 interface CompanyDetailClientProps {
   initialCompany?: Company;
   initialProjects?: Project[];
+  /** Processed technical reports listed under the tabs ("Reports on file"). */
+  reportCount?: number;
 }
 
 const TAB_IDS = [
@@ -220,6 +222,7 @@ function readTabFromUrl(): TabId {
 export default function CompanyDetailClient({
   initialCompany,
   initialProjects,
+  reportCount = 0,
 }: CompanyDetailClientProps) {
   const params = useParams();
   const router = useRouter();
@@ -1537,6 +1540,39 @@ export default function CompanyDetailClient({
                       + Add fact sheet
                     </button>
                   ) : null}
+                  {/* Down to the server-rendered "Reports on file" list,
+                      which exists only when a report has been processed. */}
+                  {reportCount > 0 && (
+                    <a
+                      href="#reports-on-file"
+                      onClick={(e) => {
+                        const el = document.getElementById("reports-on-file");
+                        if (!el) return;
+                        e.preventDefault();
+                        el.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 text-slate-300 hover:text-gold-400 transition-colors whitespace-nowrap"
+                    >
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d={ICON_REPORT}
+                        />
+                      </svg>
+                      Technical Reports
+                    </a>
+                  )}
                   {company.technical_report_url && (
                     <HeaderLink
                       href={company.technical_report_url}
