@@ -1573,13 +1573,6 @@ export default function CompanyDetailClient({
                       Technical Reports
                     </a>
                   )}
-                  {company.technical_report_url && (
-                    <HeaderLink
-                      href={company.technical_report_url}
-                      label="Technical report"
-                      icon={ICON_REPORT}
-                    />
-                  )}
                 </div>
               </div>
 

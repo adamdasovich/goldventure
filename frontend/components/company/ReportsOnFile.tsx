@@ -6,9 +6,9 @@ import { projectHref, type CompanyReport } from "@/lib/companyExtrasApi";
  * "Reports on file": every technical report the GPU pipeline has processed
  * for the company (GET /api/companies/<id>/reports/), newest first.
  *
- * The header's single "Technical report" link is the latest scraped one;
- * this lists the reports Socrates can search, which is why each row
- * offers a question about it.
+ * The header's "Technical Reports" link scrolls here (it replaced the link
+ * to the latest scraped PDF on 2026-11-19). These are the reports Socrates
+ * can search, which is why each row offers a question about it.
  */
 
 function fmtDate(iso?: string | null): string {
