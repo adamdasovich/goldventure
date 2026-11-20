@@ -96,6 +96,34 @@ def _save(report: Dict) -> None:
     cache.set(CACHE_KEY.format(report['company_id']), report, CACHE_TTL)
 
 
+QUEUED_TTL = 30 * 60
+
+
+def mark_queued(company_id: int) -> bool:
+    """
+    Show a manual run as 'waiting' from the click, not from the moment a
+    worker picks it up: with the interactive worker busy (the onboarding job
+    itself, on 2026-11-20) the task sat 80 s in the queue, the checklist
+    showed nothing, and the button was clicked five times. A run already in
+    progress keeps its own report. Short TTL: a task that never starts must
+    not pin the button for the week the report lives.
+    """
+    current = report_for(company_id) or {}
+    if current.get('status') in ('running', 'waiting'):
+        return False
+    cache.set(CACHE_KEY.format(company_id), {
+        'company_id': company_id, 'status': 'waiting', 'steps': {},
+        'started_at': timezone.now().isoformat(), 'finished_at': None,
+        'detail': 'queued, starts when a worker is free',
+    }, QUEUED_TTL)
+    return True
+
+
+def clear_queued(company_id: int) -> None:
+    """Take the mark back when the enqueue itself failed."""
+    cache.delete(CACHE_KEY.format(company_id))
+
+
 def _step(report: Dict, name: str, status: str, detail: str = '') -> None:
     report['steps'][name] = {'status': status, 'detail': detail[:500],
                              'at': timezone.now().isoformat()}

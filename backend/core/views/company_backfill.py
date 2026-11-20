@@ -32,7 +32,9 @@ def company_backfill(request, company_id):
         InsiderCoverageState, InsiderFiling, NewsChunk, NewsRelease, NewsReleaseFlag,
         NewsReportFlag, Project, StockPrice,
     )
-    from core.tasks_onboarding import STEPS, backfill_company_task, report_for
+    from core.tasks_onboarding import (
+        STEPS, backfill_company_task, clear_queued, mark_queued, report_for,
+    )
 
     try:
         company = Company.objects.get(id=company_id, is_deleted=False)
@@ -81,9 +83,17 @@ def company_backfill(request, company_id):
             unknown = [s for s in steps if s not in STEPS]
             if unknown:
                 return Response({'error': f'unknown steps {unknown}'}, status=status.HTTP_400_BAD_REQUEST)
-        task = backfill_company_task.apply_async(kwargs={
-            'company_id': company.id, 'steps': steps, 'wait_for_news': False,
-        })
+        # Marked before the enqueue, so a worker that starts at once writes
+        # its 'running' report over the mark and not the other way round.
+        marked = mark_queued(company.id)
+        try:
+            task = backfill_company_task.apply_async(kwargs={
+                'company_id': company.id, 'steps': steps, 'wait_for_news': False,
+            })
+        except Exception:
+            if marked:
+                clear_queued(company.id)
+            raise
         queued = task.id
         logger.info(f"[BACKFILL] {request.user.username} queued {task.id} for company {company.id}"
                     f"{' (set ' + ', '.join(fields) + ')' if fields else ''}")
