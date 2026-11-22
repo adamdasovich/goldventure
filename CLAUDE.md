@@ -950,11 +950,22 @@ in `claude_integration/client_optimized.py` streams it.
     vectors cleared that day. `manage.py repair_binary_bodies [--apply]`
     re-reads byte bodies and removes byte chunks; its strict test spares the
     drill tables that `looks_binary`'s letter ratio flags at chunk size.
-  - Known limits after the 2026-11-22 trial: Mayfair's PDFs (SiteGround;
-    the in-page fetch fails), Green Bridge's page (renders on some reads
-    only), Golden Cariboo through the proxy (144 s a read), and releases
-    whose page the site no longer has anywhere (Hi-View, Arya, First
-    Canadian Graphite).
+  - **Long runs:** never queue a fetch with a countdown past about 90
+    minutes. The broker's `visibility_timeout` is 2 h, after which Redis
+    hands a reserved task to the worker a second time, and a worker restart
+    leaves reserved countdown tasks parked in the `unacked` hash until then.
+    `fetch_release_bodies --drip` (under nohup, as the service user) sends
+    each fetch when it is due; `--gap 15` suits the two browser slots (at 4 s
+    a run of hundreds waits five minutes for a slot and reads without one);
+    `--skip-days` leaves out the newest days. A forced fetch of a row that
+    has a body, or that was checked in the last 30 minutes, is skipped
+    (`TWIN_WINDOW`). The all-years backfill of 2026-11-22 (7,513 releases)
+    ran this way: `/root/body_backfill.log`.
+  - Known limits after the 2026-11-22 trial: pages that render on some
+    reads only (Stallion, Green Bridge; the retry steps are for these),
+    Golden Cariboo through the proxy (144-177 s a read), and releases whose
+    page the site no longer has anywhere (Hi-View, Arya, First Canadian
+    Graphite).
 - **Full-text indexes:** GIN on `news_chunks.text`, `news_releases.search_vector`
   (a stored generated tsvector of `full_text`, migration 0125, deferred by
   the default manager; the expression index it replaced re-parsed every
@@ -1359,6 +1370,9 @@ curl -X POST "https://juniorminingintelligence.com/api/companies/{id}/scrape-new
 - Wix has 3+ layout patterns (WIX-HTML, WIX-BUTTON, WIX-RICHTEXT)
 - JS-rendered sites (Strapi, BrighterIR, Beaver Builder): check for API endpoints
 - When slug deduplication fails: exclude generic filenames (default.aspx, index.html)
+- A listing item's date may sit in a bare text node with no "date" class (Q2 Metals: `<strong>10 November 2026</strong>` under "Published :"); `_extract_news_from_element` takes a short node that is a whole date by itself when its other steps find none (2026-11-22). A release read without a date is logged `| None` and not stored
+- The daily crawl looks back 3 months (`NEWS_SCRAPE_MONTHS_DAILY`), so "0 new, 0 updated" and no item lines also describe a quiet company with a working crawl. To tell a blind crawl from a quiet one, call `crawl_news_releases(url, months=12, custom_news_url=...)` (it stores nothing) and compare with the rows on file. On 2026-11-22, 52 companies had logged no item in 18 days: Westhaven and Amarc had moved their news page (fix: `Company.news_url`), Q2 Metals had the undated cards above
+- Before changing `Company.website` to a domain a site redirects to, run the crawler from the new address: from dsvmining.com it returned 0 releases where discoverysilver.com returned 7 (2026-11-22)
 
 ### Date Parsing
 
