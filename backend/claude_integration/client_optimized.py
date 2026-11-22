@@ -103,6 +103,38 @@ def web_tools_guidance(search: bool = True, fetch: bool = True) -> str:
 MAX_PAUSE_CONTINUATIONS = 3
 
 
+def _without_none(value):
+    if isinstance(value, dict):
+        return {k: _without_none(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_without_none(v) for v in value]
+    return value
+
+
+def _resendable(content) -> list:
+    """
+    A response's content blocks in a form the API takes back.
+
+    SDK 0.75.0 has no class for a web_fetch_tool_result block, so it builds
+    the first member of its union, a TextBlock, around the block's data, and
+    that serialises with `citations: None` and `text: None` added. The API
+    refuses the keys ("web_fetch_tool_result.citations: Extra inputs are not
+    permitted"), which failed every answer that read a web page and then
+    needed another round (2026-11-22). A block whose type is not its class's
+    own is sent as its data without the None keys; the rest go as they came.
+    """
+    blocks = []
+    for block in content:
+        fields = getattr(type(block), "model_fields", None)
+        declared = getattr(fields.get("type"), "annotation", None) if fields else None
+        kind = getattr(block, "type", None)
+        if declared is not None and kind not in getattr(declared, "__args__", ()):
+            blocks.append(_without_none(block.model_dump()))
+        else:
+            blocks.append(block)
+    return blocks
+
+
 def web_tools_enabled() -> bool:
     """SOCRATES_WEB_TOOLS=1 in the server's .env (read at process start)."""
     import os
@@ -667,7 +699,7 @@ class OptimizedClaudeClient:
                     break
                 paused_text += "".join(getattr(b, "text", "") or "" for b in response.content
                                        if getattr(b, "type", "") == "text")
-                messages.append({"role": "assistant", "content": response.content})
+                messages.append({"role": "assistant", "content": _resendable(response.content)})
             else:
                 # An intermediate round's text is not the answer's, as before.
                 paused_text = ""
@@ -680,7 +712,7 @@ class OptimizedClaudeClient:
                 # tool has no result yet; the API runs it when these
                 # tool_result blocks arrive (nothing else may follow them).
                 messages.extend([
-                    {"role": "assistant", "content": response.content},
+                    {"role": "assistant", "content": _resendable(response.content)},
                     {"role": "user", "content": tool_results}
                 ])
 
@@ -732,7 +764,7 @@ class OptimizedClaudeClient:
                 'total_tool_calls': len(all_tool_calls)
             },
             'conversation_history': messages + [
-                {"role": "assistant", "content": response.content}
+                {"role": "assistant", "content": _resendable(response.content)}
             ]
         }
 
@@ -1003,7 +1035,7 @@ class OptimizedClaudeClient:
                 # content back as-is and the API carries on. The splitter keeps
                 # its state: the answer continues where it stopped.
                 pauses += 1
-                messages.append({"role": "assistant", "content": response.content})
+                messages.append({"role": "assistant", "content": _resendable(response.content)})
                 resumed_pause = True
                 continue
             if response.stop_reason != "tool_use":
@@ -1025,7 +1057,7 @@ class OptimizedClaudeClient:
             )
 
             messages.extend([
-                {"role": "assistant", "content": response.content},
+                {"role": "assistant", "content": _resendable(response.content)},
                 {"role": "user", "content": tool_results}
             ])
 
