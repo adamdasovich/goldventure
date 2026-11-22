@@ -11,14 +11,15 @@ import html
 import json
 import logging
 from collections import Counter
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 from typing import List, Dict, Set, Optional, Tuple
 import re
 import sys
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import aiohttp
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment, NavigableString
 from core.security_utils import check_url_safety as is_safe_url
 # ID_PARAM_WORDS (the query-param tokens that identify an article) lives with
 # extract_url_slug so the slug and the URL normaliser agree on them.
@@ -548,6 +549,10 @@ def _parse_date_standalone_raw(text: str) -> Optional[str]:
     # Strip ordinal suffixes from day numbers (1st, 2nd, 3rd, 4th, 22nd, etc.)
     # e.g., "January 22nd, 2026" → "January 22, 2026"
     text = re.sub(r'(\d)(st|nd|rd|th)\b', r'\1', text)
+
+    # "Sept" is September (Juggernaut's headings: "Sept 10,2026"); every
+    # month pattern below knows "Sep" only.
+    text = re.sub(r'^Sept(?=[.\s])', 'Sep', text, flags=re.IGNORECASE)
 
     # YYYY-MM-DD - a bare ISO date (also with dots or slashes); year first
     # is never ambiguous.
@@ -3108,6 +3113,315 @@ _ANY_DATE_RE = re.compile(
     re.IGNORECASE)
 
 
+# ---------------------------------------------------------------------------
+# A row's date when it is not beside the link (2026-11-22)
+#
+# The generic link pass looked for an item's date in the anchor, in the
+# anchor's first block parent, or in an element there whose class says
+# "date"; the Elementor pass in a class of its own choosing. Seven sites keep
+# theirs elsewhere, every release was read without a date, and an undated
+# item is never stored:
+#
+#   Talisker, Silver Hammer (Adnet)  a sibling column two or three levels up:
+#                                    <div class="w-full md:w-1/5">Oct 26, 2026</div>
+#   Arya (Wix repeater)              a sibling rich-text block: <p>November 09, 2026</p>
+#   Eloro                            <div class="date"> split into day, month and year
+#   Epic Gold (Elementor grid)       <p class="elementor-heading-title">Nov 19, 2026</p>
+#                                    in the widget beside the headline's
+#   Juggernaut (Avada)               <h3>Oct 27,2026</h3> before each <p>, all the
+#                                    rows children of one container
+#   Westward                         nowhere in the markup: the page's script data
+#
+# _row_date reads the first five from the row itself; _script_slug_dates the
+# last. Both are asked only once every nearer source has found nothing.
+# ---------------------------------------------------------------------------
+ROW_CLIMB_MAX = 6
+# A row with an excerpt; more text than this is a section of the page.
+ROW_TEXT_MAX = 1500
+# An anchor to another address with this much text is another release's
+# headline; less is a PDF icon, "Read more" or a share button of this row.
+ROW_HEADLINE_MIN = 15
+# "Published :" beside a date is a label; more words make it a sentence.
+ROW_LABEL_MAX = 14
+ROW_DATE_MAX = 30
+_ROW_STOP_TAGS = frozenset((
+    '[document]', 'html', 'body', 'main', 'ul', 'ol', 'table', 'tbody', 'thead', 'tfoot',
+    'nav', 'header', 'footer', 'form',
+))
+_UNREAD_TAGS = ('script', 'style', 'noscript', 'template')
+
+
+def _row_profile(container, cache: Optional[Dict]) -> tuple:
+    """(anchors as (href, words), characters of text) of `container`, read
+    once a page: every link of a list asks about the list itself."""
+    profile = cache.get(id(container)) if cache is not None else None
+    if profile is None:
+        anchors = [((a.get('href') or '').strip(), len(a.get_text(' ', strip=True)))
+                   for a in container.find_all('a', href=True)]
+        profile = (anchors, len(container.get_text(' ', strip=True)))
+        if cache is not None:
+            # The container is kept with its profile so its id cannot be reused.
+            cache[id(container)] = profile
+            cache.setdefault('_kept', []).append(container)
+    return profile
+
+
+def _is_one_row(container, link, cache: Optional[Dict]) -> bool:
+    """True while `container` is `link`'s row alone: no second headline in
+    it, and no more text than a row has."""
+    anchors, chars = _row_profile(container, cache)
+    if chars > ROW_TEXT_MAX:
+        return False
+    own = (link.get('href') or '').strip()
+    return not any(href != own and words >= ROW_HEADLINE_MIN for href, words in anchors)
+
+
+def _row_block(link, cache: Optional[Dict] = None):
+    """The largest element around `link` that is its row and nothing else;
+    `link` itself when its parent is already the list."""
+    row = link
+    for _ in range(ROW_CLIMB_MAX):
+        parent = row.parent
+        if parent is None or parent.name in _ROW_STOP_TAGS or not _is_one_row(parent, link, cache):
+            break
+        row = parent
+    return row
+
+
+def _stands_alone(node) -> bool:
+    """False when `node` has running text beside it in its parent: a date in
+    "Results of the Meeting Held <strong>May 5, 2026</strong>" is the
+    meeting's. A short label ("Published :") is not running text."""
+    parent = node.parent
+    if parent is None:
+        return True
+    for sibling in parent.children:
+        if sibling is node or isinstance(sibling, Comment):
+            continue
+        if isinstance(sibling, NavigableString) and len(sibling.strip()) > ROW_LABEL_MAX:
+            return False
+    return True
+
+
+def _inside(node, element) -> bool:
+    return any(parent is element for parent in node.parents)
+
+
+def _date_in_row(row, link) -> Optional[str]:
+    """The date `row` carries outside its headline: a <time datetime>, an
+    element whose class names a date (read with spaces between its parts:
+    Eloro's is three <div>s), or a text that is a whole date and stands
+    alone. Nothing inside an anchor to another address counts."""
+    for stamped in row.find_all('time', datetime=True):
+        if not _in_another_link(stamped, link):
+            found = _time_element_date(stamped)
+            if found:
+                return found
+    for el in row.find_all(['div', 'span', 'time', 'p'], class_=_has_date_class):
+        if _in_another_link(el, link):
+            continue
+        found = parse_date_standalone(re.sub(r'\s+', ' ', el.get_text(' ', strip=True)))
+        if found:
+            return found
+    for node in row.find_all(string=True):
+        if isinstance(node, Comment) or node.parent.name in _UNREAD_TAGS:
+            continue
+        piece = re.sub(r'\s+', ' ', node.strip())
+        if not (6 <= len(piece) <= ROW_DATE_MAX) or not any(ch.isdigit() for ch in piece):
+            continue
+        if _inside(node, link) or _in_another_link(node, link):
+            continue  # the headline's own words, or another row's
+        # The outermost element that is this text and nothing else:
+        # <li><strong>10 November 2026</strong></li> stands alone as the <li>.
+        holder = node
+        while (holder.parent is not None and holder.parent is not row
+               and holder.parent.get_text(strip=True) == node.strip()):
+            holder = holder.parent
+        if not _stands_alone(holder):
+            continue
+        found = parse_date_standalone(piece)
+        if found:
+            return found
+    return None
+
+
+def _is_blank(node) -> bool:
+    if isinstance(node, Comment):
+        return True
+    if isinstance(node, NavigableString):
+        return not node.strip()
+    return node.name in ('br', 'hr')
+
+
+def _only_date_element(el) -> Optional[str]:
+    """The date of an element that links nowhere and whose whole text is one."""
+    if isinstance(el, NavigableString) or el.find('a', href=True):
+        return None
+    text = re.sub(r'\s+', ' ', el.get_text(' ', strip=True))
+    if 6 <= len(text) <= ROW_DATE_MAX:
+        return parse_date_standalone(text)
+    return None
+
+
+def _dates_lead_rows(container, cache: Optional[Dict]) -> bool:
+    """True when `container`'s children run date, release, date, release:
+    the first of either kind is a date, and there are at least two dates
+    (one date above a list is the page's, not the first row's)."""
+    key = ('lead', id(container))
+    known = cache.get(key) if cache is not None else None
+    if known is None:
+        dates, opens_with_date = 0, None
+        for child in container.children:
+            if isinstance(child, NavigableString):
+                continue
+            if _only_date_element(child):
+                dates += 1
+                if opens_with_date is None:
+                    opens_with_date = True
+                continue
+            if opens_with_date is None:
+                anchors = [child] if child.name == 'a' and child.get('href') else child.find_all('a', href=True)
+                if any(len(a.get_text(' ', strip=True)) >= ROW_HEADLINE_MIN for a in anchors):
+                    opens_with_date = False
+        known = bool(opens_with_date) and dates >= 2
+        if cache is not None:
+            cache[key] = known
+            cache.setdefault('_kept', []).append(container)
+    return known
+
+
+def _date_before_row(row, cache: Optional[Dict] = None) -> Optional[str]:
+    """The date in the element just before `row`, where a list is a run of
+    date, release, date, release in one container (Juggernaut). Where each
+    date follows its release, the element before a row is the row above's,
+    so the container must open with a date."""
+    container = row.parent
+    if container is None:
+        return None
+    before = row.previous_sibling
+    while before is not None and _is_blank(before):
+        before = before.previous_sibling
+    if before is None:
+        return None
+    found = _only_date_element(before)
+    if found and _dates_lead_rows(container, cache):
+        return found
+    return None
+
+
+def _row_date(link, cache: Optional[Dict] = None) -> Optional[str]:
+    """The date of the list row `link` is the headline of, read from the row
+    itself or from a date element just before it. `cache` is one dict a
+    page."""
+    row = _row_block(link, cache)
+    if row is not link:
+        found = _date_in_row(row, link)
+        if found:
+            return found
+    return _date_before_row(row, cache)
+
+
+# A record of a page's script data that names a release by its slug and,
+# after it, the instant it was published. Westward (2026-11-22) prints
+# headlines only; its hydration data holds, unquoted keys and all,
+#   {slug:"westward-gold-...",title:"...",publishedAt:"2026-11-13T12:30:00.000Z",...}
+_SCRIPT_SLUG_RE = re.compile(r'''["']?\bslug["']?\s*:\s*"([^"\\\s]{6,300})"''')
+_SCRIPT_PUBLISHED_RE = re.compile(
+    r'''["']?\b(?:publishedAt|published_at|publishDate|datePublished|publicationDate)["']?\s*:\s*'''
+    r'''"(20\d{2})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})[^"]*?(Z|[+-]\d{2}:?\d{2})?)?"''')
+SCRIPT_RECORD_MAX = 2000
+# A release is dated where its issuer is: 00:30 UTC is still the day before.
+_RELEASE_TZ = ZoneInfo('America/Toronto')
+
+
+def _record_tail(text: str, start: int) -> str:
+    """`text` from `start` to the end of the object it is in (the first
+    unmatched closing bracket), strings skipped: the rest of one record."""
+    depth, i, end, in_string = 0, start, min(len(text), start + SCRIPT_RECORD_MAX), False
+    while i < end:
+        ch = text[i]
+        if in_string:
+            if ch == '\\':
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in '{[':
+            depth += 1
+        elif ch in '}]':
+            if depth == 0:
+                break
+            depth -= 1
+        i += 1
+    return text[start:i]
+
+
+def _script_date(match) -> Optional[str]:
+    year, month, day, hour, minute, zone = match.groups()
+    try:
+        if hour is not None and zone:
+            if zone != 'Z' and ':' not in zone:
+                zone = f"{zone[:3]}:{zone[3:]}"
+            stamp = datetime.fromisoformat(
+                f"{year}-{month}-{day}T{hour}:{minute}:00{'+00:00' if zone == 'Z' else zone}")
+            return reject_if_future(stamp.astimezone(_RELEASE_TZ).strftime('%Y-%m-%d'))
+        return reject_if_future(datetime(int(year), int(month), int(day)).strftime('%Y-%m-%d'))
+    except ValueError:
+        return None
+
+
+def _script_slug_dates(soup) -> Dict[str, str]:
+    """{slug: YYYY-MM-DD} from the page's inline scripts. A slug counts only
+    with a published date after it in its own record; the first record of a
+    slug stands."""
+    dates: Dict[str, str] = {}
+    for script in soup.find_all('script'):
+        if script.get('src'):
+            continue
+        text = script.string or script.get_text()
+        if not text or 'slug' not in text:
+            continue
+        for match in _SCRIPT_SLUG_RE.finditer(text):
+            slug = match.group(1)
+            if slug in dates:
+                continue
+            published = _SCRIPT_PUBLISHED_RE.search(_record_tail(text, match.end()))
+            found = _script_date(published) if published else None
+            if found:
+                dates[slug] = found
+    return dates
+
+
+def _url_slug(url: str) -> str:
+    """The last path segment of `url`, as a script record would spell it."""
+    return unquote(urlparse(url).path.rstrip('/').rsplit('/', 1)[-1])
+
+
+# Undated releases on one page before its script data is looked at.
+SCRIPT_DATA_MIN_ITEMS = 3
+RAW_READS_PER_CRAWL = 2
+
+
+async def _raw_page_html(http_session, url: str) -> str:
+    """`url` as the server sends it, before any script has run; '' when it
+    cannot be had. The browser's copy of a page that hydrates itself
+    (Westward's was 88 KB against 177 KB sent) no longer has the data script."""
+    if not is_safe_url(url):
+        return ''
+    try:
+        async with http_session.get(
+            url, headers={"Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; NewsBot/1.0)"},
+        ) as response:
+            if response.status != 200 or 'html' not in response.headers.get('Content-Type', ''):
+                return ''
+            return await _read_text_capped(response)
+    except Exception as e:
+        logger.debug(f"Plain read of {url} for its script data failed: {e}")
+        return ''
+
+
 # href="20260210-some-release": a bare, dated slug.
 DATED_SLUG_RE = re.compile(r'^20\d{2}[01]\d[0-3]\d-[a-z0-9][a-z0-9-]{8,}/?$', re.IGNORECASE)
 # A bare href to the news list or a year of it ("news", "news-2025").
@@ -4332,6 +4646,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         time_limit_no_news = 300 if months > 6 else 180    # 5 min for onboarding, 3 min for daily
 
         rate_limited_pages = 0
+        raw_reads = 0  # plain re-reads of a page for its script data (RAW_READS_PER_CRAWL)
         for news_url in news_page_patterns:
             # A host that has started answering 429 is not asked for sixty
             # more guessed URLs: each one extends the limit it has put on
@@ -7218,6 +7533,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # STRATEGY 3: All links - catch external news services and internal
                 # ============================================================
                 list_profiles: Dict = {}
+                row_profiles: Dict = {}
+                undated_links: List[Dict] = []
                 for link in soup.find_all('a', href=True):
                     href = link.get('href', '')
                     text = link_headline(link)
@@ -7266,6 +7583,12 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             if not date_str and not _holds_dated_links(parent, link, list_profiles):
                                 date_str, _ = parse_date_comprehensive(parent.get_text(strip=True))
 
+                    # Still none: the row's own block, however far up its
+                    # date sits, or the element just before the row (see
+                    # _row_date).
+                    if not date_str:
+                        date_str = _row_date(link, row_profiles)
+
                     # Use cleaned title or original
                     title = cleaned_title if cleaned_title and len(cleaned_title) > 15 else text
                     title = clean_news_title(title, full_url)
@@ -7280,7 +7603,27 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         'document_type': 'news_release',
                         'year': date_str[:4] if date_str else None
                     }
-                    _add_news_item(news_by_url, news, cutoff_date, "LINK")
+                    if _add_news_item(news_by_url, news, cutoff_date, "LINK") and not news.get('date'):
+                        undated_links.append(news)
+
+                # Releases this page lists with no date anywhere in its
+                # markup: the page's script data may hold it by slug
+                # (Westward). The rendered page has usually dropped that
+                # script once it ran, so the page is asked for once more,
+                # plainly; twice a crawl at most, since a site with one such
+                # page has it on every year's list.
+                if len(undated_links) >= SCRIPT_DATA_MIN_ITEMS:
+                    script_dates = _script_slug_dates(soup)
+                    if not script_dates and raw_reads < RAW_READS_PER_CRAWL:
+                        raw_reads += 1
+                        raw_html = await _raw_page_html(http_session, news_url)
+                        if raw_html:
+                            script_dates = _script_slug_dates(BeautifulSoup(raw_html, 'html.parser'))
+                    for undated in undated_links:
+                        found = script_dates.get(_url_slug(undated['url']))
+                        if found:
+                            _add_news_item(news_by_url, {**undated, 'date': found, 'year': found[:4]},
+                                           cutoff_date, "SCRIPT-DATA")
 
                 # ============================================================
                 # STRATEGY 4: Elementor-based news layouts
@@ -7322,6 +7665,11 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             date_str = parse_date_standalone(elem.get_text(strip=True))
                             if date_str:
                                 break
+
+                    # Epic Gold's grid: the date is a heading widget beside
+                    # the headline's, with no class that says so.
+                    if not date_str:
+                        date_str = _row_date(heading_link, row_profiles)
 
                     # Clean and validate
                     title = clean_news_title(cleaned_title if cleaned_title else title, full_url)
