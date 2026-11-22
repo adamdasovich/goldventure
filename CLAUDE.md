@@ -901,7 +901,12 @@ in `claude_integration/client_optimized.py` streams it.
   `wrong_body`) goes with the URL it judged (`set_release_url` clears it,
   the admin's single-release retry overrides it); the soft-404 check reads
   past a cookie banner and counts a long page whose error is a line of its
-  own. A PDF release is read through its text layer (`fetch_release_text`, 25 MB
+  own. A page that is only a headline and a link to the release as a PDF
+  (Red Canyon's Wix pages; every fetch ended `short`) is read through that
+  PDF since 2026-11-22 (`_try_linked_pdf`): own host, outside nav / header /
+  footer, three tried at most, and it must open with the release's headline
+  (`pdf_is_the_release`); the row's URL stays the page.
+  A PDF release is read through its text layer (`fetch_release_text`, 25 MB
   cap); until 2026-11-14 it was stored as its raw bytes, 140,612 byte chunks
   and vectors cleared that day. `manage.py repair_binary_bodies [--apply]`
   re-reads byte bodies and removes byte chunks; its strict test spares the
