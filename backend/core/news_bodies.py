@@ -738,7 +738,9 @@ def listing_urls(release, proxy_url: str = '', allow_browser: bool = False) -> L
     2026-11-22 were on their company's listing under the same headline.
     The link may be the release's PDF (Gemdale's listing names each file)."""
     company = release.company
-    listing = (getattr(company, 'last_working_news_url', '') or getattr(company, 'news_url', '') or '').strip()
+    # The address an admin set comes before the one a crawl last cached:
+    # Westhaven's cached listing was its home page (2026-11-22).
+    listing = (getattr(company, 'news_url', '') or getattr(company, 'last_working_news_url', '') or '').strip()
     if not listing:
         return []
     page = _plain(listing, proxy_url)
