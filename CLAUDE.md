@@ -834,8 +834,13 @@ in `claude_integration/client_optimized.py` streams it.
   `SocratesMarkdown`).
 - **Published answers (2026-11-22):** an answer is public only once its
   dialogue is published. 154 dialogues had been answered and none published
-  until that day, when 40 of the owner's own went out in one batch (ids on
-  the server, `/root/socrates_publish_batch_2026_11_22.json`). The rules are
+  until that day, when 44 of the owner's own went out (ids on the server,
+  `/root/socrates_publish_batch_2026_11_22.json` and
+  `socrates_publish_ten_2026_11_22.json`). Chosen by title and flags, 55
+  looked fit; read in full, eleven were not (an empty answer, an answer cut
+  off mid-table, "not on the platform", a +7,643% move that looks like an
+  unadjusted consolidation, a solvency verdict, a takeover shortlist): read
+  the text before publishing, the flags only say where to look. The rules are
   `core/socrates_publishing.py`: staff publish their own dialogue, or one
   whose owner switched `publish_consent` on ("Allow the editor to publish
   this dialogue" in the dialogue menu, shown to non-staff, off by default);
@@ -849,7 +854,8 @@ in `claude_integration/client_optimized.py` streams it.
   what to read for (empty or cut-off answer, nothing found, no sources, a
   view on a stock, a repeat of a published question). `public_title` is the
   page's heading when the typed question will not do, `publish_passed_at`
-  the Pass mark (migration 0143). The public list and page carry `asked_at`.
+  the Pass mark (migration 0143). The public list and page carry `asked_at`
+  and the list is in that order, newest question first.
   `/ask-socrates/answers` reads the API again on arrival: `revalidatePath`
   reaches only the pm2 instance that ran it (Next 16 keeps tag invalidations
   in process memory), so a Server Action cannot make a change show at once
