@@ -227,6 +227,96 @@ def _try_alternates(release, processor, proxy_url: str = '') -> Tuple[Optional[s
     return None, None, '; '.join(tried)
 
 
+# A release page that is only a headline and a "Download" link to the PDF:
+# Red Canyon's Wix pages hold 760 characters of menu, title and date, and
+# the release is the PDF beside them. Every fetch ended 'short' and Socrates
+# could not say what the drill results were (2026-11-22).
+MAX_LINKED_PDFS = 3
+LINKED_PDF_TITLE_MATCH = 0.7
+_LINKED_PDF_HEAD_CHARS = 6000
+
+
+def _same_site(host_a: str, host_b: str) -> bool:
+    strip = lambda h: h.lower()[4:] if h.lower().startswith('www.') else h.lower()  # noqa: E731
+    return bool(host_a) and strip(host_a) == strip(host_b)
+
+
+def linked_pdf_urls(html, page_url: str) -> List[str]:
+    """The PDFs a release page links on its own host, in page order, links
+    in the page's navigation, header and footer left out."""
+    from urllib.parse import urljoin, urlparse
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, 'html.parser')
+    for tag in soup(['nav', 'header', 'footer']):
+        tag.decompose()
+    host = urlparse(page_url).netloc
+    out: List[str] = []
+    for a in soup.find_all('a', href=True):
+        url = urljoin(page_url, a['href'].strip())
+        p = urlparse(url)
+        if p.scheme not in ('http', 'https') or not p.path.lower().endswith('.pdf'):
+            continue
+        if not _same_site(p.netloc, host):
+            continue
+        if url not in out:
+            out.append(url)
+    return out
+
+
+def pdf_is_the_release(title: str, pdf_text: str) -> bool:
+    """The PDF opens with the release's headline: at least
+    LINKED_PDF_TITLE_MATCH of the title's words (4+ characters) are among the
+    first words of the PDF. A title with fewer than four such words proves
+    nothing either way and is refused."""
+    import re
+    from urllib.parse import unquote
+    words = {w for w in re.findall(r'[a-z0-9]+', unquote(title or '').lower()) if len(w) >= 4}
+    if len(words) < 4:
+        return False
+    head = set(re.findall(r'[a-z0-9]+', (pdf_text or '')[:_LINKED_PDF_HEAD_CHARS].lower()))
+    return len(words & head) / len(words) >= LINKED_PDF_TITLE_MATCH
+
+
+def _try_linked_pdf(release, processor, proxy_url: str = '') -> Tuple[Optional[str], str]:
+    """(text, note) from the PDF the release's page links to, when the page
+    itself holds no body; (None, why not) otherwise. The PDF must be on the
+    page's own host, open with the release's headline and pass the same
+    checks as any body."""
+    from core.financing_extraction import (
+        ExtractionError, fetch_page, fetch_release_text, is_binary_payload, is_pdf_payload,
+    )
+    try:
+        final_url, content_type, body = _through(fetch_page, release.url, proxy_url)
+    except ExtractionError as exc:
+        return None, f'linked pdf: {str(exc)[:80]}'
+    except Exception as exc:  # DNS, TLS, timeouts, 4xx
+        return None, f'linked pdf: {type(exc).__name__}'
+    if is_pdf_payload(content_type, body) or is_binary_payload(content_type, body):
+        return None, ''
+    candidates = linked_pdf_urls(body, final_url)
+    if not candidates:
+        return None, ''
+    tried = []
+    for pdf_url in candidates[:MAX_LINKED_PDFS]:
+        try:
+            text = _through(fetch_release_text, pdf_url, proxy_url)
+        except ExtractionError as exc:
+            tried.append(f'{pdf_url}: {str(exc)[:60]}')
+            continue
+        except Exception as exc:
+            tried.append(f'{pdf_url}: {type(exc).__name__}')
+            continue
+        if not pdf_is_the_release(release.title, text):
+            tried.append(f'{pdf_url}: not this headline')
+            continue
+        reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
+        if reason is None:
+            return text, f'pdf linked from the page: {pdf_url}'
+        tried.append(f'{pdf_url}: {reason}')
+    return None, 'linked pdf: ' + '; '.join(tried)
+
+
 def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = True,
                          count_attempt: bool = True, override_verdict: bool = False) -> str:
     """Fetch one release's body, store it, chunk and embed it. Returns the
@@ -256,6 +346,13 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
 
     processor = NewsContentProcessor()
     reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
+    if reason == 'short':
+        # The page may be a headline and a link to the release as a PDF.
+        pdf_text, pdf_note = _try_linked_pdf(release, processor, proxy_url)
+        if pdf_text is not None:
+            text, note, reason, pdf_note = pdf_text, pdf_note, None, ''
+    else:
+        pdf_note = ''
     if reason:
         status = _REASON_TO_STATUS.get(reason, 'error')
         if status == 'short' and not (text or '').strip():
@@ -282,6 +379,8 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
             else:
                 note = f'{note}; alternates: {alt_note}' if alt_note else note
         if reason:
+            if pdf_note:
+                note = f'{note}; {pdf_note}'
             _record(release, status, f'{reason}; {note}', count_attempt)
             return status
 
