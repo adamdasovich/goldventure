@@ -213,6 +213,18 @@ class QueueTests(PublishingBase):
         mine = self.rd.get('/api/socrates/dialogues/').json()['results'][0]
         self.assertEqual(mine['title'], 'tell me about acme gold')
 
+    def test_the_public_list_is_newest_question_first(self):
+        older = dialogue(self.editor, question='What did Acme Gold report in October?')
+        newer = dialogue(self.editor, question='What did Acme Gold report in November?')
+        SocratesDialogue.objects.filter(pk=older.pk).update(
+            created_at=timezone.now() - timedelta(days=30))
+        # Published in the other order: the newer question first, the older last.
+        for d in (newer, older):
+            self.ed.post(f'/api/admin/socrates-answers/{d.pk}/publish/', {'publish': True}, format='json')
+        titles = [r['title'] for r in self.anon.get('/api/socrates/public/').json()['results']]
+        self.assertEqual(titles, ['What did Acme Gold report in November?',
+                                  'What did Acme Gold report in October?'])
+
     def test_flags(self):
         published = dialogue(self.editor, question='What is Acme Gold worth?')
         self.ed.post(f'/api/admin/socrates-answers/{published.pk}/publish/', {'publish': True}, format='json')

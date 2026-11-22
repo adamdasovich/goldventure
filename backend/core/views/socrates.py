@@ -410,7 +410,9 @@ def socrates_public_list(request):
     the answers library and, with ?company=<id>, the company dock.
 
     ``asked_at`` is when the first question was put: an answer's figures are
-    as of then, and a dialogue can be published weeks later."""
+    as of then, and a dialogue can be published weeks later. The list is in
+    that order, newest question first: it is the date a reader is shown, and
+    by publication date four October answers published last sat on top."""
     rows = cache.get(publishing.PUBLIC_LIST_CACHE_KEY)
     if rows is None:
         rows = [{
@@ -420,7 +422,7 @@ def socrates_public_list(request):
             'asked_at': d.created_at.isoformat(),
             'published_at': d.published_at.isoformat() if d.published_at else None,
             'updated_at': d.updated_at.isoformat(),
-        } for d in _public_qs()[:PUBLIC_LIST_LIMIT]]
+        } for d in _public_qs().order_by('-created_at')[:PUBLIC_LIST_LIMIT]]
         cache.set(publishing.PUBLIC_LIST_CACHE_KEY, rows, 300)
     company = request.query_params.get('company')
     if company and company.isdigit():
