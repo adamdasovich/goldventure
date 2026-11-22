@@ -1056,10 +1056,13 @@ def has_body(release) -> bool:
     return len((release.full_text or '').strip()) >= MIN_BODY_CHARS
 
 
-def missing_body_queryset(days: int = 30, company_id: Optional[int] = None, include_final: bool = False):
+def missing_body_queryset(days: int = 30, company_id: Optional[int] = None, include_final: bool = False,
+                          skip_days: int = 0):
     """Releases inside the window with no body (none, or a stub under
     MIN_BODY_CHARS) that may be fetched now: see `retry_due`.
-    ``include_final`` takes every one of them, whatever its outcome."""
+    ``include_final`` takes every one of them, whatever its outcome.
+    ``skip_days`` leaves out the newest days (a backfill of older years
+    after the last year has had its own)."""
     from core.models import NewsRelease
     from django.db.models import Q
     from django.db.models.functions import Length
@@ -1067,6 +1070,8 @@ def missing_body_queryset(days: int = 30, company_id: Optional[int] = None, incl
     qs = (NewsRelease.objects.filter(release_date__gte=timezone.localtime().date() - timedelta(days=days))
           .annotate(_body_chars=Length('full_text')).filter(_body_chars__lt=MIN_BODY_CHARS)
           .exclude(url=''))
+    if skip_days:
+        qs = qs.filter(release_date__lt=timezone.localtime().date() - timedelta(days=skip_days))
     if company_id:
         qs = qs.filter(company_id=company_id)
     if not include_final:

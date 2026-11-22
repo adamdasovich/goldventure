@@ -18,15 +18,20 @@ from __future__ import annotations
 
 import logging
 import random
+from datetime import timedelta
 
 from celery import shared_task
 from django.core.cache import cache
+from django.utils import timezone
 
 from core.news_bodies import (
     fetch_and_store_body, has_body, missing_body_queryset, retry_due,
 )
 
 logger = logging.getLogger(__name__)
+
+# A forced fetch of a row checked this recently is the same fetch again.
+TWIN_WINDOW = timedelta(minutes=30)
 
 BROWSER_SLOTS = 2
 # Seconds. A browser fetch is 5-15 s; a release that walks every source
@@ -60,9 +65,19 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
         release = NewsRelease.objects.select_related('company').filter(id=release_id).first()
         if release is None:
             return {'release_id': release_id, 'skipped': 'gone'}
+        if has_body(release) and not override_verdict:
+            # Forced or not. A forced fetch is for a row without a body (a
+            # backfill, the sources after a verdict); only the admin's retry
+            # of one release reads over a stored text.
+            return {'release_id': release_id, 'skipped': 'has body'}
+        if force and not override_verdict and release.body_checked_at is not None \
+                and timezone.now() - release.body_checked_at < TWIN_WINDOW:
+            # The same fetch delivered twice. Redis hands a reserved task to
+            # the worker again after visibility_timeout (2 h), so a fetch
+            # queued with a longer countdown arrives twice: the backfill of
+            # 2026-11-22 was queued up to four hours ahead.
+            return {'release_id': release_id, 'skipped': 'just checked'}
         if not force:
-            if has_body(release):
-                return {'release_id': release_id, 'skipped': 'has body'}
             if not retry_due(release.body_status, release.body_attempts, release.body_checked_at):
                 logger.info('[NEWS BODY] release %s skipped: %s after %d attempts',
                             release_id, release.body_status or 'no status', release.body_attempts)

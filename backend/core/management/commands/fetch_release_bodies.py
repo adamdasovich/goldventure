@@ -15,6 +15,18 @@ taken (news_bodies.retry_due). --sync runs the fetches in this process
 (useful on the server for a small set); the browser sources then need the
 browser dependencies of the scrape worker, so run it as the service user.
 
+--drip (with --apply) sends each fetch when it is due and stays running
+until the last is sent, instead of queueing them all with a countdown: use
+it for any run longer than about 90 minutes. Redis gives a reserved task to
+the worker a second time after visibility_timeout (2 h), so a fetch queued
+with a longer countdown runs twice. Run it under nohup as the service user:
+
+    nohup runuser -u goldventure -- venv/bin/python manage.py fetch_release_bodies \
+        --days 3650 --skip-days 365 --include-final --limit 10000 --gap 15 --drip --apply \
+        > /root/body_backfill.log 2>&1 &
+
+--skip-days leaves out the newest days of the window.
+
 Enqueued fetches are spaced --gap seconds apart overall (4; use 15 for a
 run of hundreds that mostly needs the browser: two browser slots, 20-60 s
 a walk, and a task that waits five minutes for a slot reads without one)
@@ -46,6 +58,9 @@ class Command(BaseCommand):
                             help='Every release without a body, whatever its last outcome or attempt count')
         parser.add_argument('--status', action='store_true', help='Only print outcomes by status for the window')
         parser.add_argument('--gap', type=int, default=4, help='Seconds between enqueued fetches (default 4)')
+        parser.add_argument('--skip-days', type=int, default=0, help='Leave out releases of the newest N days')
+        parser.add_argument('--drip', action='store_true',
+                            help='Send each fetch when it is due and keep running (for runs over ~90 minutes)')
 
     def handle(self, *args, **opts):
         from datetime import timedelta
@@ -66,7 +81,8 @@ class Command(BaseCommand):
         if opts['status']:
             return
 
-        qs = missing_body_queryset(days=opts['days'], company_id=opts['company'], include_final=opts['include_final'])
+        qs = missing_body_queryset(days=opts['days'], company_id=opts['company'], include_final=opts['include_final'],
+                                   skip_days=opts['skip_days'])
         candidates = list(qs[:opts['limit']])
         self.stdout.write(f'{qs.count()} without a body may be fetched; taking {len(candidates)}')
         for r in candidates[:15]:
@@ -84,6 +100,8 @@ class Command(BaseCommand):
             return
 
         from core.tasks_news_bodies import fetch_release_body_task
+        if opts['drip']:
+            return self._drip(candidates, allow_browser, opts['include_final'], opts['gap'], fetch_release_body_task)
         host_next, last = {}, 0
         for i, r in enumerate(candidates):
             host = (urlparse(r.url).hostname or '').lower()
@@ -96,3 +114,28 @@ class Command(BaseCommand):
             )
         self.stdout.write(f'Enqueued {len(candidates)} fetches on the scrape queue; the last starts in '
                           f'{last // 60} min ({HOST_GAP_S} s apart per host).')
+
+    def _drip(self, candidates, allow_browser, force, gap, task):
+        """Send one fetch every `gap` seconds, none to a host inside
+        HOST_GAP_S of its last, until all are sent."""
+        import time
+        from collections import deque
+        pending = deque((r.id, (urlparse(r.url).hostname or '').lower()) for r in candidates)
+        host_last, sent, started = {}, 0, time.monotonic()
+        while pending:
+            now = time.monotonic()
+            for _ in range(len(pending)):
+                release_id, host = pending[0]
+                if now - host_last.get(host, -HOST_GAP_S) >= HOST_GAP_S:
+                    pending.popleft()
+                    task.apply_async(args=[release_id], kwargs={'allow_browser': allow_browser, 'force': force})
+                    host_last[host] = now
+                    sent += 1
+                    if sent % 50 == 0:
+                        self.stdout.write(f'sent {sent}, {len(pending)} to go, '
+                                          f'{(time.monotonic() - started) / 60:.0f} min')
+                        self.stdout.flush()
+                    break
+                pending.rotate(-1)
+            time.sleep(gap)
+        self.stdout.write(f'Sent {sent} fetches in {(time.monotonic() - started) / 60:.0f} min.')

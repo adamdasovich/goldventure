@@ -454,6 +454,36 @@ class TaskTests(TestCase):
             out = fetch_release_body_task.apply(args=[self.release.id], kwargs={"force": True}).get()
         self.assertEqual(out["status"], "stored")
 
+    def test_a_second_delivery_of_a_forced_fetch_is_skipped(self):
+        from django.utils import timezone
+        from core.tasks_news_bodies import fetch_release_body_task
+        NewsRelease.objects.filter(id=self.release.id).update(body_status="error", body_attempts=1,
+                                                              body_checked_at=timezone.now())
+        with mock.patch("core.tasks_news_bodies.fetch_and_store_body", return_value="stored") as f:
+            out = fetch_release_body_task.apply(args=[self.release.id], kwargs={"force": True}).get()
+        self.assertEqual(out["skipped"], "just checked")
+        self.assertFalse(f.called)
+
+    def test_a_forced_fetch_never_reads_over_a_body(self):
+        from core.tasks_news_bodies import fetch_release_body_task
+        NewsRelease.objects.filter(id=self.release.id).update(full_text=LONG, body_status="stored")
+        with mock.patch("core.tasks_news_bodies.fetch_and_store_body", return_value="stored") as f:
+            out = fetch_release_body_task.apply(args=[self.release.id], kwargs={"force": True}).get()
+            self.assertEqual(out["skipped"], "has body")
+            fetch_release_body_task.apply(args=[self.release.id],
+                                          kwargs={"force": True, "override_verdict": True}).get()
+        self.assertEqual(f.call_count, 1)   # the admin's retry of one release does
+
+    def test_the_older_years_can_be_taken_alone(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        today = timezone.localtime().date()
+        old = _release(self.company, title="Two years old", day=today - timedelta(days=700))
+        recent = _release(self.company, title="Last month", day=today - timedelta(days=30))
+        ids = set(missing_body_queryset(days=3650, skip_days=365, include_final=True).values_list("id", flat=True))
+        self.assertIn(old.id, ids)
+        self.assertNotIn(recent.id, ids)
+
     def test_sweep_enqueues_the_window(self):
         from core.tasks_news_bodies import fetch_missing_release_bodies_task, fetch_release_body_task
         _release(self.company, title="Another", day=date.today())
