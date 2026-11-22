@@ -860,6 +860,15 @@ in `claude_integration/client_optimized.py` streams it.
   reaches only the pm2 instance that ran it (Next 16 keeps tag invalidations
   in process memory), so a Server Action cannot make a change show at once
   on a two-instance site. Tests: `core/tests_socrates_publishing.py`.
+- **Output ceiling (2026-11-22):** `ANSWER_MAX_TOKENS` (16,000) in
+  `client_optimized.py` is `max_tokens` for both chat paths. Sonnet 5 thinks
+  by default when no `thinking` field is sent and thinking counts toward
+  `max_tokens`; the 2,000 kept from Sonnet 4.6 left four of the first 207
+  answers empty and one cut off mid-table, none marked. An answer that stops
+  at the ceiling, or ends with no text, now says so (`RAN_OUT_TEXT`,
+  `CUT_OFF_NOTE`) and is stored `partial`. How much the model thinks is
+  `output_config.effort` (default high, not set here), the lever if output
+  cost matters. Tests: `core/tests_socrates_answer_ceiling.py`.
 - **Analytics:** GA4 `socrates_*` events via `trackSocrates` in
   `lib/analytics.ts`.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`
