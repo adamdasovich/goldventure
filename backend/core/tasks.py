@@ -4924,6 +4924,8 @@ from . import tasks_indexes  # noqa: E402,F401
 # arrangement. Without these three lines the worker answered the first
 # body fetch with "unregistered task" on 2026-10-14.
 from . import tasks_news_bodies  # noqa: E402,F401
+# News-crawl health check, daily (core/tasks_news_health.py).
+from . import tasks_news_health  # noqa: E402,F401
 from . import tasks_financing_hygiene  # noqa: E402,F401
 from . import tasks_socrates  # noqa: E402,F401
 # Share counts from the exchange, weekly (core/tasks_share_counts.py).

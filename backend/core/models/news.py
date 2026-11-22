@@ -1864,3 +1864,42 @@ class FailedTaskLog(models.Model):
     def __str__(self):
         return f"{self.task_name} ({self.task_id[:8]}...) - {self.status}"
 
+
+class NewsCrawlCheck(models.Model):
+    """The last deep check of a company's news crawl: the daily crawl run
+    over 12 months and compared with the releases on file
+    (core/news_crawl_health.py). One row a company, rewritten at each check."""
+
+    VERDICTS = [
+        ('ok', "The site's releases are on file"),
+        ('quiet', 'Nothing on the site in the window, nothing missing'),
+        ('missing', 'The site shows releases we do not hold'),
+        ('undated', 'Releases read without a date (never stored)'),
+        ('blind', 'The crawl reads nothing from the site'),
+        ('error', 'The check itself failed'),
+    ]
+
+    company = models.OneToOneField(Company, on_delete=models.CASCADE, related_name='news_crawl_check')
+    checked_at = models.DateTimeField(db_index=True)
+    verdict = models.CharField(max_length=10, choices=VERDICTS, db_index=True)
+    items = models.PositiveIntegerField(default=0, help_text='Items the crawler returned over 12 months')
+    dated = models.PositiveIntegerField(default=0)
+    missing = models.PositiveIntegerField(default=0, help_text='Dated items that are not on file')
+    newest_on_site = models.DateField(null=True, blank=True)
+    newest_on_file = models.DateField(null=True, blank=True)
+    read_from = models.CharField(max_length=500, blank=True, default='', help_text='The listing the crawl read')
+    note = models.TextField(blank=True, default='')
+    # The problem verdict ADMIN_EMAIL was last told about ('' when none):
+    # a company is mailed when its verdict changes, not every fortnight.
+    notified_verdict = models.CharField(max_length=10, blank=True, default='')
+    wide_scrape_at = models.DateTimeField(null=True, blank=True,
+                                          help_text='When the check last queued the 48-month scrape')
+
+    class Meta:
+        db_table = 'news_crawl_checks'
+        ordering = ['-checked_at']
+        verbose_name = 'News crawl check'
+        verbose_name_plural = 'News crawl checks'
+
+    def __str__(self):
+        return f'{self.company.name}: {self.verdict} ({self.checked_at:%Y-%m-%d})'

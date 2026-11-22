@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 # A forced fetch of a row checked this recently is the same fetch again.
 TWIN_WINDOW = timedelta(minutes=30)
 
+SWEEP_GAP_S = 12
+
 BROWSER_SLOTS = 2
 # Seconds. A browser fetch is 5-15 s; a release that walks every source
 # (page, its PDFs, the WordPress API, the browser, a download inside the
@@ -108,8 +110,13 @@ def fetch_missing_release_bodies_task(days: int = 30, limit: int = 300, allow_br
     still be read, newest first, spread over a few minutes."""
     ids = list(missing_body_queryset(days=days).values_list('id', flat=True)[:limit])
     for i, release_id in enumerate(ids):
+        # SWEEP_GAP_S apart: at 4 s, 300 fetches were queued in 20 minutes
+        # on two browser slots, and a fetch that waits five minutes for a
+        # slot reads without one. 300 x 12 s is an hour, inside the
+        # broker's two-hour visibility_timeout (a longer countdown is
+        # delivered twice).
         fetch_release_body_task.apply_async(
-            args=[release_id], kwargs={'allow_browser': allow_browser}, countdown=i * 4,
+            args=[release_id], kwargs={'allow_browser': allow_browser}, countdown=i * SWEEP_GAP_S,
         )
     logger.info('[NEWS BODY] sweep: %d releases without text in %d days, %d enqueued',
                 missing_body_queryset(days=days, include_final=True).count(), days, len(ids))

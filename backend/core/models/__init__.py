@@ -50,6 +50,7 @@ from .news import (  # noqa: F401
     FailedCompanyDiscovery,
     CompanyVerificationLog,
     FailedTaskLog,
+    NewsCrawlCheck,
 )
 from .financials import (  # noqa: F401
     FINANCIAL_JOB_TYPES,

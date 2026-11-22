@@ -363,6 +363,22 @@ goldventure-platform/
 - Company news = press releases ONLY. Media coverage (Mining.com, Northern Miner, etc.) belongs in `NewsArticle` table (homepage). Blocked by `is_news_article_url()` in website_crawler.py
 - Homepage news = `scrape_mining_news_task` (separate system)
 
+**News-crawl health (2026-11-22, `core/news_crawl_health.py`, migration 0142).**
+The daily crawl looks back three months, so a company whose news page moved
+logs the same "0 new, 0 updated" as a quiet one: Westhaven went two months
+unread. Daily at 10:30 AM ET (`tasks_news_health`, `scrape` queue) a dozen
+active companies with no release stored in 30 days (each at most every 14
+days, longest unchecked first) get the same crawl over 12 months, which
+stores nothing, compared with the rows on file. The verdict is kept on
+`NewsCrawlCheck` (Django admin, read-only; `manage.py news_crawl_health
+[--due | --company ID [--apply] | --run N --apply]`): `ok`, `quiet`,
+`missing` (dated releases on the site that are not on file), `undated` (read
+without a date, so never stored: a crawler fix), `blind` (nothing read: set
+`Company.news_url`), `error`. `missing` of 1 to 60 releases queues the
+48-month `scrape_company_news_task` itself, once a company per 30 days
+(`NEWS_CRAWL_HEALTH_AUTOSCRAPE=0` in `.env` keeps it to reporting); every
+change to a problem verdict is mailed to ADMIN_EMAIL once.
+
 ---
 
 ## GPU Document Processing
@@ -940,7 +956,9 @@ in `claude_integration/client_optimized.py` streams it.
   - **Retries:** daily up to `MAX_ATTEMPTS` (3), weekly to 6, monthly to 9
     (`retry_due`); `not_found` on the weekly and monthly steps only; a read
     made without its browser slot is not an attempt. The 2:15 AM sweep
-    takes 300 due rows of the last 365 days before the 3 AM embed run.
+    takes 300 due rows, newest first, of every year (the last 365 days
+    only until 2026-11-22: 6,600 older releases had no body and most had
+    never been tried), queued 12 s apart for the two browser slots.
     Until 2026-11-22 the third attempt was the last for good.
   - Fetches for one host are queued 5 s apart (`enqueue_body_fetch`, since
     2026-11-14; the command spaces 20 s); the soft-404 check reads past a
@@ -957,7 +975,9 @@ in `claude_integration/client_optimized.py` streams it.
     `fetch_release_bodies --drip` (under nohup, as the service user) sends
     each fetch when it is due; `--gap 15` suits the two browser slots (at 4 s
     a run of hundreds waits five minutes for a slot and reads without one);
-    `--skip-days` leaves out the newest days. A forced fetch of a row that
+    `--skip-days` leaves out the newest days, `--skip-checked-hours N` the
+    rows a fetch has looked at in the last N hours (start a stopped run
+    again with it; a reboot ends a `--drip`). A forced fetch of a row that
     has a body, or that was checked in the last 30 minutes, is skipped
     (`TWIN_WINDOW`). The all-years backfill of 2026-11-22 (7,513 releases)
     ran this way: `/root/body_backfill.log`.
@@ -1231,6 +1251,8 @@ Googlebot from the sitemap, which then held it for months. Check with
 | `tasks_services.extract_service_mentions_task`          | 2:50 AM ET daily (`default` queue)      |
 | `tasks_services.refresh_service_releases_task`          | Sunday 6:30 AM ET (`scrape` queue)      |
 | `tasks_advertising.refresh_audience_snapshot_task`      | 1st of the month 5:20 AM ET (`default`) |
+| `tasks_news_bodies.fetch_missing_release_bodies_task`   | 2:15 AM ET (`scrape` queue)             |
+| `tasks_news_health.check_news_crawl_health_task`        | 10:30 AM ET daily (`scrape` queue)      |
 
 ### Celery Workers — three queues, one worker each
 

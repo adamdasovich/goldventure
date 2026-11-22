@@ -25,7 +25,10 @@ with a longer countdown runs twice. Run it under nohup as the service user:
         --days 3650 --skip-days 365 --include-final --limit 10000 --gap 15 --drip --apply \
         > /root/body_backfill.log 2>&1 &
 
---skip-days leaves out the newest days of the window.
+--skip-days leaves out the newest days of the window. --skip-checked-hours N
+leaves out rows a fetch has looked at in the last N hours: the way to start
+a stopped backfill again (a reboot ends a --drip run) without redoing the
+rows it had reached.
 
 Enqueued fetches are spaced --gap seconds apart overall (4; use 15 for a
 run of hundreds that mostly needs the browser: two browser slots, 20-60 s
@@ -59,6 +62,8 @@ class Command(BaseCommand):
         parser.add_argument('--status', action='store_true', help='Only print outcomes by status for the window')
         parser.add_argument('--gap', type=int, default=4, help='Seconds between enqueued fetches (default 4)')
         parser.add_argument('--skip-days', type=int, default=0, help='Leave out releases of the newest N days')
+        parser.add_argument('--skip-checked-hours', type=int, default=0,
+                            help='Leave out rows a fetch has checked in the last N hours (to resume a run)')
         parser.add_argument('--drip', action='store_true',
                             help='Send each fetch when it is due and keep running (for runs over ~90 minutes)')
 
@@ -83,6 +88,10 @@ class Command(BaseCommand):
 
         qs = missing_body_queryset(days=opts['days'], company_id=opts['company'], include_final=opts['include_final'],
                                    skip_days=opts['skip_days'])
+        if opts['skip_checked_hours']:
+            from django.db.models import Q
+            since = timezone.now() - timedelta(hours=opts['skip_checked_hours'])
+            qs = qs.filter(Q(body_checked_at__isnull=True) | Q(body_checked_at__lt=since))
         candidates = list(qs[:opts['limit']])
         self.stdout.write(f'{qs.count()} without a body may be fetched; taking {len(candidates)}')
         for r in candidates[:15]:

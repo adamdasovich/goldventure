@@ -392,7 +392,9 @@ class EmbedScheduleTests(SimpleTestCase):
         entry = settings.CELERY_BEAT_SCHEDULE['embed-recent-news-daily']
         self.assertEqual(entry['kwargs'], {'days': 30, 'max_companies': 400, 'limit_per_company': 20})
         bodies = settings.CELERY_BEAT_SCHEDULE['fetch-missing-release-bodies']
-        self.assertEqual(bodies['kwargs'], {'days': 365, 'limit': 300})
+        # Every year since 2026-11-22 (365 days before): the older releases
+        # without a body are worked down at 300 due rows a night.
+        self.assertEqual(bodies['kwargs'], {'days': 3650, 'limit': 300})
         self.assertLess(min(bodies['schedule'].hour), min(entry['schedule'].hour))
 
 

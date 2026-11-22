@@ -614,6 +614,8 @@ CELERY_TASK_ROUTES = {
     # embedding function both live on the scrape worker.
     'core.tasks_news_bodies.fetch_release_body_task':          {'queue': 'scrape'},
     'core.tasks_news_bodies.fetch_missing_release_bodies_task': {'queue': 'scrape'},
+    # Runs the news crawler over 12 months for a dozen companies a day.
+    'core.tasks_news_health.check_news_crawl_health_task':      {'queue': 'scrape'},
     # Service and dealer directory (core/tasks_services.py). The mention
     # extractor is regex over stored text, no network. An onboarding from a
     # website URL is plain HTTP plus one Claude call; the admin view sends a
@@ -1012,7 +1014,19 @@ CELERY_BEAT_SCHEDULE = {
     'fetch-missing-release-bodies': {
         'task': 'core.tasks_news_bodies.fetch_missing_release_bodies_task',
         'schedule': crontab(hour=2, minute=15),  # 2:15 AM ET
-        'kwargs': {'days': 365, 'limit': 300},
+        # Every year since 2026-11-22, not the last one only: the releases
+        # of 2022-2025 without a body (6,600 that day, most never tried)
+        # are worked down at 300 due rows a night whatever becomes of a
+        # backfill run by hand, newest first.
+        'kwargs': {'days': 3650, 'limit': 300},
+    },
+    # Is each company's daily crawl still reading its site? A dozen
+    # companies with no release stored in 30 days get the crawl over 12
+    # months (nothing stored) and a comparison with the rows on file
+    # (core/news_crawl_health.py). After the 7 AM crawl has drained.
+    'check-news-crawl-health': {
+        'task': 'core.tasks_news_health.check_news_crawl_health_task',
+        'schedule': crontab(hour=10, minute=30),  # 10:30 AM ET
     },
     # Service and dealer mentions (core/service_mentions.py) in the last few
     # days' releases and in every body fetched in the last 30 hours, however

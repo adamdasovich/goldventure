@@ -1604,3 +1604,20 @@ class ExportSuspensionAdmin(admin.ModelAdmin):
         if not obj.created_by_id:
             obj.created_by = request.user
         super().save_model(request, obj, form, change)
+
+
+from .models import NewsCrawlCheck
+
+
+@admin.register(NewsCrawlCheck)
+class NewsCrawlCheckAdmin(admin.ModelAdmin):
+    """Read-only: the rows are written by core/news_crawl_health.py."""
+    list_display = ["company", "verdict", "checked_at", "items", "dated", "missing",
+                    "newest_on_site", "newest_on_file", "wide_scrape_at"]
+    list_filter = ["verdict"]
+    search_fields = ["company__name"]
+    list_select_related = ["company"]
+    readonly_fields = [f.name for f in NewsCrawlCheck._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
