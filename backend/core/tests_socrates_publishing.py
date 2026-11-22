@@ -272,6 +272,14 @@ class ScreenWordsTests(SimpleTestCase):
         self.assertFalse(publishing._OPINION_RE.search(
             'Red Canyon closed a flow-through private placement at C$0.20 per share.'))
 
+    def test_an_answer_that_stops_mid_table(self):
+        cut = ("Placements on file:\n\n| Company | Announced |\n|---|---|\n"
+               "| Kenorland Minerals (KLD) | Oct 22, 2026 |\n| NiCan Ltd (NICN) | Oct")
+        self.assertTrue(publishing._ends_mid_table(cut))
+        self.assertFalse(publishing._ends_mid_table(cut + " 20, 2026 |"))
+        self.assertFalse(publishing._ends_mid_table("Hole AG-1 returned 10 m at 2 g/t gold."))
+        self.assertFalse(publishing._ends_mid_table(""))
+
     def test_question_key(self):
         self.assertEqual(publishing.question_key('What is Acme Gold worth?'),
                          publishing.question_key('what is acme gold worth'))

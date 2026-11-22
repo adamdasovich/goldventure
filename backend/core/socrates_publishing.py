@@ -61,6 +61,14 @@ _OPINION_RE = re.compile(
 )
 
 
+def _ends_mid_table(text: str) -> bool:
+    """The last line opens a Markdown table row and never closes it: the
+    stored answer stops part-way, though `partial` was not set (dialogue 99
+    ends '| NiCan Ltd (NICN) | Oct')."""
+    lines = [ln.strip() for ln in (text or '').splitlines() if ln.strip()]
+    return bool(lines) and lines[-1].startswith('|') and not lines[-1].endswith('|')
+
+
 def heading(d) -> str:
     """What the public page and the answers list call the dialogue."""
     return d.public_title or d.title
@@ -169,7 +177,7 @@ def screen(d, turns: List, published_keys=frozenset()) -> List[dict]:
         return flags
     if any(not (t.content or '').strip() for t in answers):
         add('empty_answer', 'An answer is empty', True)
-    if any(t.partial for t in answers):
+    if any(t.partial or _ends_mid_table(t.content) for t in answers):
         add('partial', 'An answer was cut off before it finished')
     if any(t.negative for t in answers):
         add('negative', 'An answer found nothing')
