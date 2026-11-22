@@ -122,6 +122,13 @@ def _resendable(content) -> list:
     permitted"), which failed every answer that read a web page and then
     needed another round (2026-11-22). A block whose type is not its class's
     own is sent as its data without the None keys; the rest go as they came.
+
+    Only a streamed message does it: the stream accumulator rebuilds each
+    block from its dump, which marks the two keys as set, and the SDK then
+    sends them; a block from messages.create leaves them unset and is taken
+    back as it is. Tested against the API that day with a page that was
+    read: the streamed turn sent back untouched got the 400 above, the same
+    turn through this function was accepted.
     """
     blocks = []
     for block in content:

@@ -2539,6 +2539,23 @@ def _extract_news_from_element(element, source_url: str, base_url: str) -> Optio
             elem_text = element.get_text(strip=True)
             date_str, _ = parse_date_comprehensive(elem_text[:100])
 
+        # Still none: a date that is a text node of its own, whatever the
+        # markup around it. Q2 Metals' cards (2026-11-22) carry it as
+        # <div class="tj-post-meta">..<span>Published :</span>..<strong>10
+        # November 2026</strong>: no class says "date", and the element's
+        # text read as one string is "Published :10 November 2026Q2 Metals
+        # Announces...", which no parser takes. Ten releases a day were
+        # logged with no date and none was stored from June on.
+        # parse_date_standalone wants a whole date and nothing else, so a
+        # headline or a figure in a short node is not mistaken for one.
+        if not date_str:
+            for node in element.find_all(string=True):
+                piece = node.strip()
+                if 6 <= len(piece) <= 30 and any(ch.isdigit() for ch in piece):
+                    date_str = parse_date_standalone(piece)
+                    if date_str:
+                        break
+
         # Get link URL if we don't have one - check read-more links (T2 Metals pattern)
         if not link_url:
             read_more_link = element.find('a', class_='read-more')
