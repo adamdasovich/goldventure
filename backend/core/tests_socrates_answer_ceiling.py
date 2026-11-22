@@ -1,0 +1,110 @@
+"""
+The output ceiling of a Socrates answer (claude_integration/client_optimized.py).
+
+Found 2026-11-22: Sonnet 5 thinks by default and thinking counts toward
+max_tokens, which was 2,000. Four answers of the first 207 were stored and
+shown empty (the whole allowance went on reasoning) and one stopped part-way
+through a table; none was marked as cut off. The ceiling is now
+ANSWER_MAX_TOKENS, and an answer that still stops at it says so.
+"""
+
+from types import SimpleNamespace
+from unittest import mock
+
+from django.test import TestCase
+
+from claude_integration import client_optimized as co
+from core.tests_socrates_review import _Stream, _client
+from core.tests_web_access import _resp, _text
+
+
+def _events(c, question='Q'):
+    events = list(c.chat_stream(question, system_prompt='S', turn_context=''))
+    text = ''.join(e['text'] for e in events if e['type'] == 'text')
+    done = [e for e in events if e['type'] == 'done'][0]
+    return text, done
+
+
+class CeilingTests(TestCase):
+    def test_both_paths_leave_room_for_thinking(self):
+        self.assertGreaterEqual(co.ANSWER_MAX_TOKENS, 16000)
+
+        c = _client(web=False)
+        c.client.messages.stream.return_value = _Stream(_resp('end_turn', _text('Fine.')), ['Fine.'])
+        _events(c)
+        self.assertEqual(c.client.messages.stream.call_args.kwargs['max_tokens'], co.ANSWER_MAX_TOKENS)
+
+        c = _client(web=False)
+        c.client.messages.create.return_value = _resp('end_turn', _text('Fine.'))
+        c.chat('Q', system_prompt='S', turn_context='')
+        self.assertEqual(c.client.messages.create.call_args.kwargs['max_tokens'], co.ANSWER_MAX_TOKENS)
+
+    def test_an_ordinary_answer_is_untouched(self):
+        c = _client(web=False)
+        c.client.messages.stream.return_value = _Stream(
+            _resp('end_turn', _text('Hole AG-1 returned 10 m at 2 g/t.')), ['Hole AG-1 returned 10 m at 2 g/t.'])
+        text, done = _events(c)
+        self.assertEqual(text, 'Hole AG-1 returned 10 m at 2 g/t.')
+        self.assertFalse(done['partial'])
+
+
+class StreamCutOffTests(TestCase):
+    def test_all_of_it_spent_before_any_text(self):
+        # Dialogues 43, 146, 147: about 2,000 output tokens, no text at all.
+        c = _client(web=False)
+        c.client.messages.stream.return_value = _Stream(_resp('max_tokens'), [])
+        text, done = _events(c)
+        self.assertEqual(text, co.RAN_OUT_TEXT)
+        self.assertTrue(done['partial'])
+
+    def test_stopped_part_way_through_a_table(self):
+        # Dialogue 99 ended '| NiCan Ltd (NICN) | Oct'.
+        cut = '| Kenorland (KLD) | Oct 22 |\n| NiCan Ltd (NICN) | Oct'
+        c = _client(web=False)
+        c.client.messages.stream.return_value = _Stream(_resp('max_tokens', _text(cut)), [cut])
+        text, done = _events(c)
+        self.assertTrue(text.startswith(cut))
+        self.assertTrue(text.endswith(co.CUT_OFF_NOTE))
+        self.assertTrue(done['partial'])
+
+    def test_text_before_the_tools_then_nothing_after(self):
+        c = _client(web=False)
+        c.client.messages.stream.side_effect = [
+            _Stream(_resp('tool_use', _text('Let me look. '),
+                          SimpleNamespace(type='tool_use', id='t1', name='glossary_search', input={'term': 'PEA'})),
+                    ['Let me look. ']),
+            _Stream(_resp('max_tokens'), []),
+        ]
+        with mock.patch.object(c, '_route_tool_call', return_value={'results': []}):
+            text, done = _events(c)
+        self.assertTrue(text.startswith('Let me look.'))
+        self.assertTrue(text.endswith(co.RAN_OUT_TEXT))
+        self.assertTrue(done['partial'])
+
+    def test_no_text_for_another_reason_is_not_a_blank_bubble(self):
+        c = _client(web=False)
+        c.client.messages.stream.return_value = _Stream(_resp('refusal'), [])
+        text, done = _events(c)
+        self.assertEqual(text, co.NO_ANSWER_TEXT)
+        self.assertTrue(done['partial'])
+
+
+class BlockingCutOffTests(TestCase):
+    def test_empty_and_cut_off_answers(self):
+        c = _client(web=False)
+        c.client.messages.create.return_value = _resp('max_tokens')
+        out = c.chat('Q', system_prompt='S', turn_context='')
+        self.assertEqual(out['message'], co.RAN_OUT_TEXT)
+        self.assertTrue(out['partial'])
+
+        c = _client(web=False)
+        c.client.messages.create.return_value = _resp('max_tokens', _text('The resource grew to'))
+        out = c.chat('Q', system_prompt='S', turn_context='')
+        self.assertEqual(out['message'], f'The resource grew to\n\n{co.CUT_OFF_NOTE}')
+        self.assertTrue(out['partial'])
+
+        c = _client(web=False)
+        c.client.messages.create.return_value = _resp('end_turn', _text('It grew by 12%.'))
+        out = c.chat('Q', system_prompt='S', turn_context='')
+        self.assertEqual(out['message'], 'It grew by 12%.')
+        self.assertFalse(out['partial'])

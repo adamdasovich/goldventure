@@ -46,6 +46,28 @@ from claude_integration.socrates import (
 # dated snapshots retire and 404 (see memory note claude-model-ids).
 ASSISTANT_MODEL = "claude-sonnet-5"
 
+# The output ceiling of one API call, thinking included. Sonnet 5 thinks by
+# default when no `thinking` field is sent (Sonnet 4.6, which this ran on
+# until 2026-09-15, did not), and thinking counts toward max_tokens though
+# none of its text comes back. The 2,000 this was sized at for a model that
+# did not think was spent on reasoning before a word of the answer on four of
+# the first 207 answers, stored and shown empty, and part-way through a table
+# on a fifth (dialogues 35, 43, 146, 147 and 99; found 2026-11-22). A
+# ceiling, not a spend: an answer costs what it uses. How much the model
+# thinks is `output_config.effort` (default high), not this number.
+ANSWER_MAX_TOKENS = 16000
+
+# What the reader gets in place of a blank bubble, and after an answer that
+# stopped at the ceiling. Both mark the turn `partial`.
+RAN_OUT_TEXT = ("I ran out of room before I could write this answer. Ask it again, "
+                "or ask for one part of it at a time.")
+NO_ANSWER_TEXT = "I could not put an answer together for that. Try asking it another way."
+CUT_OFF_NOTE = "_The answer was cut off here: it ran past its length limit._"
+
+
+def _fallback_answer(stop_reason) -> str:
+    return RAN_OUT_TEXT if stop_reason == "max_tokens" else NO_ANSWER_TEXT
+
 # --------------------------------------------------------------------------
 # Web search and web fetch (Anthropic's server-side tools), 2026-11-07.
 #
@@ -627,7 +649,7 @@ class OptimizedClaudeClient:
             logger.warning('[SOCRATES COST] could not record the answer cost: %s', exc)
 
     def chat(self, message: str, conversation_history: List[Dict] = None,
-             system_prompt: str = None, max_tokens: int = 2000,
+             system_prompt: str = None, max_tokens: int = ANSWER_MAX_TOKENS,
              turn_context: Optional[str] = None) -> Dict:
         """
         Send a message to Claude with optimized tool loading.
@@ -747,9 +769,20 @@ class OptimizedClaudeClient:
         # client shows it as a chip, not as text (see claude_integration.socrates).
         final_message, follow_up = split_follow_up(final_message)
 
+        # Stopped at the ceiling (thinking and text together): say so rather
+        # than hand back a blank or an answer that ends mid-row, and mark the
+        # turn so it is stored as cut off.
+        cut_off = response.stop_reason == "max_tokens"
+        if not final_message.strip():
+            final_message = _fallback_answer(response.stop_reason)
+            cut_off = True
+        elif cut_off:
+            final_message = f"{final_message.rstrip()}\n\n{CUT_OFF_NOTE}"
+
         return {
             'message': final_message,
             'follow_up': follow_up,
+            'partial': cut_off,
             'sources': merge_sources(tc.get('sources') or [] for tc in all_tool_calls),
             'tool_calls': all_tool_calls,
             'rounds': rounds,
@@ -942,7 +975,7 @@ class OptimizedClaudeClient:
         )
 
     def chat_stream(self, message: str, conversation_history: List[Dict] = None,
-                    system_prompt: str = None, max_tokens: int = 2000,
+                    system_prompt: str = None, max_tokens: int = ANSWER_MAX_TOKENS,
                     turn_context: Optional[str] = None):
         """
         Streaming variant of chat(). Yields event dicts as the answer forms:
@@ -1071,9 +1104,23 @@ class OptimizedClaudeClient:
         rest, follow_up = splitter.finish()
         if rest:
             yield {"type": "text", "text": rest}
+            emitted_any_text = emitted_this_round = True
+
+        # The last call stopped at the ceiling, or nothing was written at
+        # all: the reader is told, and the turn is stored as cut off (the
+        # view passes `partial` to persist_turns). Before 2026-11-22 this
+        # ended as an ordinary answer with an empty bubble.
+        cut_off = response.stop_reason == "max_tokens"
+        if not emitted_any_text:
+            yield {"type": "text", "text": _fallback_answer(response.stop_reason)}
+            cut_off = True
+        elif cut_off:
+            note = CUT_OFF_NOTE if emitted_this_round else RAN_OUT_TEXT
+            yield {"type": "text", "text": f"\n\n{note}"}
 
         yield {
             "type": "done",
+            "partial": cut_off,
             "usage": {
                 "input_tokens": total_input_tokens,
                 "output_tokens": total_output_tokens,
