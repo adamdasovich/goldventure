@@ -38,9 +38,14 @@ PUBLIC_TITLE_MAX = 120
 
 # An answer that says the library does not hold what was asked, whatever
 # the stored `negative` flag says (it missed "I don't have the deal terms in
-# the database" and "doesn't appear in the platform's database").
+# the database" and "doesn't appear in the platform's database"). The second
+# line of alternatives is from the ten dialogues read later the same day:
+# "No match anywhere on the platform ... it isn't a feature of Junior Mining
+# Intelligence" (of the Core Shack, which is one) and "Barrick Gold isn't a
+# covered company on this platform" both came through unflagged.
 _NOTHING_RE = re.compile(
     r"couldn'?t find|could not find|no (?:record|data|results|information)\b|"
+    r"\bno match\b|(?:isn'?t|is not) a (?:covered company|feature of)|not a company tracked|"
     r"not (?:covered|on (?:the|this) platform|in (?:the|our) (?:library|database))|"
     r"(?:doesn'?t|does not|don'?t|do not) appear in|"
     r"\bi (?:don'?t|do not) have\b|hasn'?t been processed",

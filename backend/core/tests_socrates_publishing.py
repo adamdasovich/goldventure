@@ -251,6 +251,11 @@ class ScreenWordsTests(SimpleTestCase):
             "I don't have the deal terms in the database — the full text of this release hasn't been processed",
             "American West Metals doesn't appear in the platform's database",
             "I couldn't find a release that names it",
+            # The ten read after the first batch: these two were unflagged.
+            'No match anywhere on the platform. "Core shack" isn\'t a term the glossary defines',
+            "there's no guide describing it — it isn't a feature of Junior Mining Intelligence",
+            "Barrick Gold isn't a covered company on this platform (it's a senior producer)",
+            "a senior gold-copper producer, not a company tracked on Junior Mining Intelligence's platform",
         ):
             self.assertTrue(publishing._NOTHING_RE.search(text), text)
         self.assertFalse(publishing._NOTHING_RE.search(
