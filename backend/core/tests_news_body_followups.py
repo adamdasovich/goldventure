@@ -41,6 +41,11 @@ AZTEC_18599 = ("Free cookie consent management tool by\nTermsFeed\nGrowing Silve
                "Corporate\nPresentation\nAbout Us\nERROR: Content does not exist.\n" + _SIDEBAR * 6)
 
 
+# Reads like a release (news_bodies.reads_like_release).
+RELEASE = ("Vancouver, British Columbia, September 1, 2026 - Aztec Minerals Corp. (TSXV: AZT) "
+           '("Aztec" or the "Company") is pleased to announce that it drilled 30 m of oxide gold. ' * 6).strip()
+
+
 class VerdictFollowsTheUrlTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(name="Aztec Minerals Corp.", is_active=True, status="public")
@@ -75,7 +80,7 @@ class VerdictFollowsTheUrlTests(TestCase):
         self.release.refresh_from_db()
         self.assertEqual(self.release.url, "https://www.aztecminerals.com/news/aztec-drills-30-m")
         self.assertEqual(self.release.summary_model, "")
-        status, _ = self._fetch()
+        status, _ = self._fetch(text=RELEASE)
         self.assertEqual(status, "stored")
 
     def test_the_same_url_keeps_the_verdict(self):
@@ -84,7 +89,7 @@ class VerdictFollowsTheUrlTests(TestCase):
         self.assertEqual(self.release.summary_model, NOT_A_RELEASE_MARK)
 
     def test_an_override_with_a_usable_body_clears_the_verdict(self):
-        status, process = self._fetch(override_verdict=True)
+        status, process = self._fetch(text=RELEASE, override_verdict=True)
         self.assertEqual(status, "stored")
         self.assertTrue(process.called)
         self.assertEqual(self.release.summary_model, "")

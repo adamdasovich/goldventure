@@ -15,8 +15,11 @@ taken (news_bodies.retry_due). --sync runs the fetches in this process
 (useful on the server for a small set); the browser sources then need the
 browser dependencies of the scrape worker, so run it as the service user.
 
-Enqueued fetches are spaced 4 s apart overall and HOST_GAP_S apart per
-host: Solitario's host banned the droplet for a burst on 2026-11-14.
+Enqueued fetches are spaced --gap seconds apart overall (4; use 15 for a
+run of hundreds that mostly needs the browser: two browser slots, 20-60 s
+a walk, and a task that waits five minutes for a slot reads without one)
+and HOST_GAP_S apart per host: Solitario's host banned the droplet for a
+burst on 2026-11-14.
 """
 
 from collections import Counter
@@ -42,6 +45,7 @@ class Command(BaseCommand):
         parser.add_argument('--include-final', action='store_true',
                             help='Every release without a body, whatever its last outcome or attempt count')
         parser.add_argument('--status', action='store_true', help='Only print outcomes by status for the window')
+        parser.add_argument('--gap', type=int, default=4, help='Seconds between enqueued fetches (default 4)')
 
     def handle(self, *args, **opts):
         from datetime import timedelta
@@ -83,7 +87,7 @@ class Command(BaseCommand):
         host_next, last = {}, 0
         for i, r in enumerate(candidates):
             host = (urlparse(r.url).hostname or '').lower()
-            countdown = max(i * 4, host_next.get(host, 0))
+            countdown = max(i * opts['gap'], host_next.get(host, 0))
             host_next[host] = countdown + HOST_GAP_S
             last = max(last, countdown)
             fetch_release_body_task.apply_async(

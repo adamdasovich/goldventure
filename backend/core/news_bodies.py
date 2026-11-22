@@ -555,7 +555,8 @@ class _Walk:
         if not any(s in self.sources for s in BROWSER_SOURCES):
             return
         if not self.allow_browser:
-            self.browser_left_out = True
+            # Nothing for a browser to add to a PDF that was read.
+            self.browser_left_out = not (plain['kind'] == 'pdf' and plain['text'])
             return
         if time.monotonic() > self.deadline:
             self.notes.append('browser: out of time')
@@ -925,6 +926,15 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         notes.append(f'redirects to {walk.landed}')
         chosen, status = None, 'not_found'
 
+    if chosen is not None and not chosen[3] and (walk.browser_left_out or quick):
+        # A text that does not read like a release, and the browser has not
+        # been asked: it may be the page's menu with the release behind
+        # JavaScript. Not stored; the row waits for a read with a browser.
+        # (The backfill of 2026-11-22 queued 993 fetches on two browser
+        # slots, and the ones that gave up waiting stored what a plain
+        # request saw.)
+        notes.append(f'{chosen[0]}: {len(chosen[1])} chars, not like a release; browser not asked')
+        chosen, status = None, 'short'
     weak_with_link = chosen is not None and not chosen[3] and bool(walk.links)
     if (chosen is None and status in ('not_found', 'short', 'error') or weak_with_link) \
             and not quick and not walk.unsafe:

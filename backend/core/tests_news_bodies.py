@@ -201,6 +201,16 @@ class FetchAndStoreTests(TestCase):
         self.assertEqual(self.release.url, new)
         self.assertEqual(process.call_args.kwargs["existing_text"], STRONG)
 
+    def test_without_the_browser_a_text_not_like_a_release_waits(self):
+        status, _, process = self._run(page(LONG), allow_browser=False)
+        self.assertEqual(status, "short")
+        self.assertFalse(process.called)
+        self.assertEqual(self.release.full_text, "")
+
+    def test_a_pdf_release_needs_no_browser(self):
+        status, _, process = self._run(page(LONG, kind="pdf"), allow_browser=False)
+        self.assertEqual(status, "stored")
+
     def test_a_quick_read_asks_the_page_and_its_pdf_only(self):
         status, browser, _ = self._run(page(""), browser=f"<html><body><p>{STRONG}</p></body></html>",
                                        allow_browser=True, quick=True, count_attempt=False)
@@ -274,7 +284,7 @@ class VerdictTests(TestCase):
     def test_an_admin_retry_starts_from_the_page(self):
         NewsRelease.objects.filter(id=self.release.id).update(body_source="browser_pdf")
         self.release.refresh_from_db()
-        status, _, _ = self._fetch(page(LONG), override_verdict=True, allow_browser=False)
+        status, _, _ = self._fetch(page(STRONG), override_verdict=True, allow_browser=False)
         self.assertEqual(status, "stored")
 
     def test_the_summariser_queues_the_next_sources(self):
