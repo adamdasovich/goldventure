@@ -159,9 +159,14 @@ export default function AnswersList({
                 <span className="min-w-0 text-[15px] text-slate-100">
                   {r.title}
                 </span>
+                {/* When it was asked, not when it was published: the
+                    figures in an answer are as of the day it was given, and
+                    an answer can be published weeks later. */}
                 <span className="shrink-0 text-xs text-slate-500">
                   {r.company ? `${r.company.name} · ` : ""}
-                  {fmtDate(r.published_at)}
+                  {r.asked_at
+                    ? `Asked ${fmtDate(r.asked_at)}`
+                    : fmtDate(r.published_at)}
                 </span>
               </Link>
             </li>

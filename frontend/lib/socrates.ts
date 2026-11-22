@@ -51,6 +51,20 @@ export function askSocratesHref(question: string, companyId?: number | null) {
   return `${ASK_SOCRATES_PATH}?${params.toString()}`;
 }
 
+/** What the hero's "See what Socrates can do!" button prefills. */
+export const CAPABILITIES_QUESTION = "What are your capabilities?";
+
+/**
+ * The homepage mascot's link. The page opens with an empty box whose grey
+ * hint suggests the capabilities question; nothing is typed for the visitor
+ * (owner, 2026-11-22: until then the mascot typed the question into the
+ * box). The hint's words are fixed here and the link carries only a flag, so
+ * a crafted URL cannot put other text in the box.
+ */
+export const CAPABILITIES_HINT = `Try "${CAPABILITIES_QUESTION}"`;
+export const ASK_SOCRATES_HINT_PARAM = "capabilities";
+export const ASK_SOCRATES_HINT_HREF = `${ASK_SOCRATES_PATH}?hint=${ASK_SOCRATES_HINT_PARAM}`;
+
 /* Empty-state aphorisms. One is picked per mount; they rotate on reload. */
 export const APHORISMS: string[] = [
   "The unexamined drill hole is not worth buying.",

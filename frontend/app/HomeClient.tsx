@@ -23,6 +23,7 @@ import AskSocratesLink, {
 } from "@/components/socrates/AskSocratesLink";
 import {
   ASK_SOCRATES_PATH,
+  CAPABILITIES_QUESTION,
   SOCRATES_ANSWERS_PATH,
   askSocratesHref,
 } from "@/lib/socrates";
@@ -44,9 +45,6 @@ interface HomeClientProps {
   /** Toronto's date (server), for the platform map's "New" labels. */
   today?: string;
 }
-
-/* What the mascot and the "See what Socrates can do!" label prefill. */
-const CAPABILITIES_QUESTION = "What are your capabilities?";
 
 /* The hero's three example questions: answerable from data the library
    always has (insider filings, the month's placements, the JMI Gold
@@ -184,13 +182,11 @@ export default function HomeClient({
             text stack — badge, headline, question chips and the latest
             answer — which shares one left edge. Stacks centred on mobile. */}
           <div className="relative max-w-4xl mx-auto flex flex-col items-center gap-6 text-center sm:flex-row sm:justify-center sm:gap-12 lg:gap-16 sm:text-left">
-            {/* Left click: /ask-socrates. Right click (or a long press on a
-              phone): the easter egg — he vibrates and farts. */}
-            <SocratesMascot
-              priority
-              surface="home"
-              prefill={CAPABILITIES_QUESTION}
-            />
+            {/* Left click: /ask-socrates with an empty box whose grey hint
+              suggests the capabilities question (nothing is typed for the
+              visitor). Right click (or a long press on a phone): the easter
+              egg — he vibrates and farts. */}
+            <SocratesMascot priority surface="home" capabilitiesHint />
 
             <div className="flex flex-col items-center sm:items-start">
               {BETA_FREE_ACCESS && (

@@ -1,0 +1,179 @@
+"""
+Publishing a Socrates dialogue as a public answer page
+(/ask-socrates/q/<slug>, listed on /ask-socrates/answers): who may, what is
+refused, what the public page shows. One module, so the page's own Publish
+button (views/socrates.py) and the editor's queue (views/socrates_answers.py)
+cannot disagree.
+
+Written 2026-11-22, the day the answers page was found empty: 154 dialogues
+had been answered and none published, because publishing was a menu item on
+one page and a reader had no way to offer a dialogue. That day's first batch
+was chosen by title, and reading the texts then took seven of 45 back out
+(two had an empty answer, two said the data was not on file). Hence the
+checks below.
+
+The rules:
+
+- Staff may publish a dialogue that is their own, or one whose owner has
+  switched ``publish_consent`` on (the dialogue menu on /ask-socrates).
+- A dialogue with no answer, or with an empty one, is refused.
+- The public page shows the turns that existed when it was published
+  (``created_at <= published_at``). The owner can go on asking in the same
+  dialogue; what they add is not public until the editor publishes again.
+- An owner who withdraws consent takes down a page someone else published.
+  A page its own owner published (staff) is theirs to unpublish.
+- ``screen()`` is advice to the editor, read off the stored turns with no
+  model call. Only the two refusals above block.
+"""
+
+import re
+from typing import Iterable, List, Optional, Tuple
+
+from django.core.cache import cache
+from django.utils import timezone
+from django.utils.text import slugify
+
+PUBLIC_LIST_CACHE_KEY = 'socrates:public_list'
+PUBLIC_TITLE_MAX = 120
+
+# An answer that says the library does not hold what was asked, whatever
+# the stored `negative` flag says (it missed "I don't have the deal terms in
+# the database" and "doesn't appear in the platform's database").
+_NOTHING_RE = re.compile(
+    r"couldn'?t find|could not find|no (?:record|data|results|information)\b|"
+    r"not (?:covered|on (?:the|this) platform|in (?:the|our) (?:library|database))|"
+    r"(?:doesn'?t|does not|don'?t|do not) appear in|"
+    r"\bi (?:don'?t|do not) have\b|hasn'?t been processed",
+    re.I,
+)
+# A question or an answer that reads as a view on a stock. Socrates cites and
+# does not recommend; a public page under the site's name should not either.
+_OPINION_RE = re.compile(
+    r"should (?:you|i|we) (?:buy|sell)|\bis .{0,40} (?:investable|a buy)\b|"
+    r"price target|undervalued|overvalued|technically insolvent|"
+    r"takeover (?:target|candidate|bid)",
+    re.I,
+)
+
+
+def heading(d) -> str:
+    """What the public page and the answers list call the dialogue."""
+    return d.public_title or d.title
+
+
+def clean_public_title(value) -> str:
+    text = re.sub(r'\s+', ' ', str(value or '')).strip()
+    return text[:PUBLIC_TITLE_MAX]
+
+
+def question_key(text: str) -> str:
+    """A question reduced to its words, to spot the same one asked twice."""
+    return re.sub(r'[^a-z0-9]+', ' ', (text or '').lower()).strip()
+
+
+def clear_public_cache() -> None:
+    cache.delete(PUBLIC_LIST_CACHE_KEY)
+
+
+def may_publish(d, user) -> bool:
+    return d.user_id == user.id or bool(d.publish_consent)
+
+
+def refusal(d, user, turns: Optional[Iterable] = None) -> Optional[Tuple[str, int]]:
+    """Why ``user`` cannot publish ``d`` now, as (message, HTTP status), or
+    None when they can."""
+    if not may_publish(d, user):
+        return ('The owner has not consented to publishing this dialogue.', 403)
+    turns = list(d.turns.all()) if turns is None else list(turns)
+    answers = [t for t in turns if t.role == 'assistant']
+    if not answers:
+        return ('Nothing to publish yet', 400)
+    if any(not (t.content or '').strip() for t in answers):
+        return ('One of the answers in this dialogue is empty, so it cannot be published.', 400)
+    return None
+
+
+def publish(d, user, public_title=None) -> None:
+    """Publish (or publish again, which takes in the turns added since).
+    The caller has checked ``refusal``."""
+    fields = ['public_slug', 'is_public', 'published_at', 'published_by',
+              'recurring_weekly', 'publish_passed_at', 'updated_at']
+    if public_title is not None:
+        d.public_title = clean_public_title(public_title)
+        fields.append('public_title')
+    if not d.public_slug:
+        # From the heading as it stands at the first publish; a later change
+        # of heading keeps the address.
+        base = slugify(heading(d))[:100] or 'dialogue'
+        d.public_slug = f"{base}-{d.pk}"
+    d.is_public = True
+    d.published_at = timezone.now()
+    d.published_by = user
+    # A published dialogue is a reviewed page: the weekly re-ask stops
+    # (views.socrates._recurring_refusal).
+    d.recurring_weekly = False
+    d.publish_passed_at = None
+    d.save(update_fields=fields)
+    clear_public_cache()
+
+
+def unpublish(d) -> None:
+    d.is_public = False
+    d.save(update_fields=['is_public', 'updated_at'])
+    clear_public_cache()
+
+
+def withdraw_on_consent_off(d) -> bool:
+    """The owner switched consent off. A page published by someone else on
+    the strength of it comes down; True when it did."""
+    if d.is_public and d.published_by_id != d.user_id:
+        unpublish(d)
+        return True
+    return False
+
+
+def public_turns(d):
+    """The turns the public page shows: those that existed at publication."""
+    qs = d.turns.all()
+    if d.published_at:
+        qs = qs.filter(created_at__lte=d.published_at)
+    return qs
+
+
+def split_turns(d, turns: List) -> Tuple[List, List]:
+    """``turns`` as (on the public page, added since), for a loaded list."""
+    if not d.is_public or not d.published_at:
+        return (list(turns), [])
+    shown = [t for t in turns if t.created_at <= d.published_at]
+    later = [t for t in turns if t.created_at > d.published_at]
+    return (shown, later)
+
+
+def screen(d, turns: List, published_keys=frozenset()) -> List[dict]:
+    """What the editor should look at before publishing ``d``:
+    ``[{code, label, blocks}]``. ``blocks`` marks the refusals."""
+    flags: List[dict] = []
+
+    def add(code, label, blocks=False):
+        flags.append({'code': code, 'label': label, 'blocks': blocks})
+
+    questions = [t for t in turns if t.role == 'user']
+    answers = [t for t in turns if t.role == 'assistant']
+    if not answers:
+        add('no_answer', 'No answer yet', True)
+        return flags
+    if any(not (t.content or '').strip() for t in answers):
+        add('empty_answer', 'An answer is empty', True)
+    if any(t.partial for t in answers):
+        add('partial', 'An answer was cut off before it finished')
+    if any(t.negative for t in answers):
+        add('negative', 'An answer found nothing')
+    elif any(_NOTHING_RE.search(t.content or '') for t in answers):
+        add('nothing_words', 'An answer says something is not on file')
+    if not any(t.sources for t in answers):
+        add('no_sources', 'No sources listed')
+    if any(_OPINION_RE.search(t.content or '') for t in questions + answers):
+        add('opinion', 'Reads like a view on a stock: read it first')
+    if not d.is_public and question_key(heading(d)) in published_keys:
+        add('repeat', 'The same question is already published')
+    return flags

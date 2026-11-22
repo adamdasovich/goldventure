@@ -867,6 +867,25 @@ export default function DashboardPage() {
                   </Button>
                   <Button
                     variant="secondary"
+                    onClick={() => router.push("/admin/socrates-answers")}
+                  >
+                    <svg
+                      className="w-4 h-4 mr-2 inline"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+                      />
+                    </svg>
+                    Socrates answers
+                  </Button>
+                  <Button
+                    variant="secondary"
                     onClick={() => router.push("/admin/socrates-quality")}
                   >
                     <svg

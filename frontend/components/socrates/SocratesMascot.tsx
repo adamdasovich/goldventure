@@ -4,9 +4,9 @@ import { useCallback, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
+  ASK_SOCRATES_HINT_HREF,
   ASK_SOCRATES_PATH,
   MASCOT_TOOLTIP,
-  askSocratesHref,
 } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 
@@ -18,9 +18,9 @@ interface SocratesMascotProps {
   priority?: boolean;
   /** Where the click came from, for analytics. */
   surface?: string;
-  /** Without `onAsk`: the question his link prefills on /ask-socrates
-   *  (`?q=`, never sent by itself). */
-  prefill?: string;
+  /** Without `onAsk`: his link opens /ask-socrates with the capabilities
+   *  question as the empty box's grey hint (`?hint=`), nothing typed. */
+  capabilitiesHint?: boolean;
 }
 
 /**
@@ -40,7 +40,7 @@ export default function SocratesMascot({
   onAsk,
   priority = false,
   surface = "home",
-  prefill,
+  capabilitiesHint = false,
 }: SocratesMascotProps) {
   const [isVibrating, setIsVibrating] = useState(false);
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -140,7 +140,7 @@ export default function SocratesMascot({
     </button>
   ) : (
     <Link
-      href={prefill ? askSocratesHref(prefill) : ASK_SOCRATES_PATH}
+      href={capabilitiesHint ? ASK_SOCRATES_HINT_HREF : ASK_SOCRATES_PATH}
       draggable={false}
       {...shared}
     >

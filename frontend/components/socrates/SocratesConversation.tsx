@@ -61,6 +61,9 @@ interface SocratesConversationProps {
   initialScope?: { companyId: number; companyName: string } | null;
   /** A ref to the composer so a parent can focus it (the "/" shortcut). */
   composerRef?: React.RefObject<HTMLTextAreaElement | null>;
+  /** The empty box's grey hint before the first question, in place of the
+   *  default one (the homepage mascot's `?hint=`). Never typed or sent. */
+  hint?: string | null;
 }
 
 /** How close to the end (px) counts as "reading the tail": the stream is
@@ -161,6 +164,7 @@ export default function SocratesConversation({
   initialPrompt,
   initialScope,
   composerRef,
+  hint,
 }: SocratesConversationProps) {
   const {
     messages,
@@ -432,7 +436,9 @@ export default function SocratesConversation({
           ? `Ask about ${scope.companyName}…`
           : scopeLocked
             ? "Ask a question…"
-            : "Ask about a company, a financing, a report… (@ to scope to a company)";
+            : hint && messages.length === 0
+              ? hint
+              : "Ask about a company, a financing, a report… (@ to scope to a company)";
 
   // Auto-grow the composer to four lines. The placeholder is a dependency
   // too: an empty box is as tall as its placeholder, and "New dialogue"

@@ -175,6 +175,10 @@ urlpatterns = [
     path('socrates/public/<slug:slug>/', views.socrates_public_detail, name='socrates_public_detail'),
     path('socrates/question-of-the-day/', views.socrates_question_of_the_day, name='socrates_question_of_the_day'),
     path('socrates/glossary-terms/', views.socrates_glossary_terms, name='socrates_glossary_terms'),
+    # The editor's publishing queue (core/views/socrates_answers.py)
+    path('admin/socrates-answers/', views.socrates_answers_queue, name='socrates_answers_queue'),
+    path('admin/socrates-answers/<int:dialogue_id>/', views.socrates_answers_detail, name='socrates_answers_detail'),
+    path('admin/socrates-answers/<int:dialogue_id>/publish/', views.socrates_answers_publish, name='socrates_answers_publish'),
 
     # News Scraping endpoints
     path('companies/<int:company_id>/scrape-news/', views.scrape_company_news, name='scrape_company_news'),

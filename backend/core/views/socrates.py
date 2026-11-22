@@ -16,13 +16,13 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
-from django.utils.text import slugify
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from ..permissions import IsStaffOrSuperUser
 from rest_framework.response import Response
 
+from .. import socrates_publishing as publishing
 from ..models import Company, GlossaryTerm, NewsRelease, SocratesDialogue, SocratesTurn
 
 logger = logging.getLogger(__name__)
@@ -254,6 +254,10 @@ def socrates_dialogue_detail(request, dialogue_id):
     ``recurring_weekly`` ("Ask this every Saturday"): at most
     MAX_RECURRING_PER_USER per owner; switching on one more is a 400 with
     RECURRING_LIMIT_MESSAGE, and a dialogue with no question yet is a 400.
+
+    ``publish_consent`` ("Allow the editor to publish this dialogue"):
+    switching it off also takes down a page the editor published on the
+    strength of it (the returned row then has ``is_public`` false).
     """
     d = (SocratesDialogue.objects.select_related('company')
          .filter(pk=dialogue_id, user=request.user).first())
@@ -302,6 +306,8 @@ def socrates_dialogue_detail(request, dialogue_id):
                 fields.append('recurring_weekly')
             if fields:
                 d.save(update_fields=fields + ['updated_at'])
+        if 'publish_consent' in fields and not d.publish_consent:
+            publishing.withdraw_on_consent_off(d)
         if fields:
             cache.delete('socrates:agora')
 
@@ -318,36 +324,20 @@ def socrates_dialogue_publish(request, dialogue_id):
     Staff only. {publish: true|false}. Publishing gives the dialogue a slug
     from its title and makes /ask-socrates/q/<slug> render it. Another
     user's dialogue needs their ``publish_consent`` (set through PATCH);
-    staff could publish anyone's private dialogue until 2026-10-24.
+    staff could publish anyone's private dialogue until 2026-10-24. The
+    rules are core/socrates_publishing.py's; the editor's queue
+    (views/socrates_answers.py) publishes through the same ones.
     """
     d = SocratesDialogue.objects.select_related('company').filter(pk=dialogue_id).first()
     if d is None:
         return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
-    publish = request.data.get('publish', True)
-    if isinstance(publish, str):
-        publish = publish.lower() not in ('0', 'false', 'no')
-    if publish:
-        if d.user_id != request.user.id and not d.publish_consent:
-            return Response({'error': 'The owner has not consented to publishing this dialogue.'},
-                            status=status.HTTP_403_FORBIDDEN)
-        if not d.turns.filter(role='assistant').exists():
-            return Response({'error': 'Nothing to publish yet'}, status=status.HTTP_400_BAD_REQUEST)
-        if not d.public_slug:
-            base = slugify(d.title)[:100] or 'dialogue'
-            slug = f"{base}-{d.pk}"
-            d.public_slug = slug
-        d.is_public = True
-        d.published_at = timezone.now()
-        d.published_by = request.user
-        # Publishing freezes the dialogue as reviewed: the weekly re-ask
-        # stops (see _recurring_refusal).
-        d.recurring_weekly = False
-        d.save(update_fields=['public_slug', 'is_public', 'published_at', 'published_by',
-                              'recurring_weekly', 'updated_at'])
+    if _as_bool(request.data.get('publish', True)):
+        refused = publishing.refusal(d, request.user)
+        if refused:
+            return Response({'error': refused[0]}, status=refused[1])
+        publishing.publish(d, request.user)
     else:
-        d.is_public = False
-        d.save(update_fields=['is_public', 'updated_at'])
-    cache.delete('socrates:public_list')
+        publishing.unpublish(d)
     return Response(_dialogue_row(d))
 
 
@@ -417,17 +407,21 @@ def _public_qs():
 @permission_classes([AllowAny])
 def socrates_public_list(request):
     """Published dialogues: slug, title, company, dates. Feeds the sitemap,
-    the answers library and, with ?company=<id>, the company dock."""
-    rows = cache.get('socrates:public_list')
+    the answers library and, with ?company=<id>, the company dock.
+
+    ``asked_at`` is when the first question was put: an answer's figures are
+    as of then, and a dialogue can be published weeks later."""
+    rows = cache.get(publishing.PUBLIC_LIST_CACHE_KEY)
     if rows is None:
         rows = [{
             'slug': d.public_slug,
-            'title': d.title,
+            'title': publishing.heading(d),
             'company': _company_brief(d.company),
+            'asked_at': d.created_at.isoformat(),
             'published_at': d.published_at.isoformat() if d.published_at else None,
             'updated_at': d.updated_at.isoformat(),
         } for d in _public_qs()[:PUBLIC_LIST_LIMIT]]
-        cache.set('socrates:public_list', rows, 300)
+        cache.set(publishing.PUBLIC_LIST_CACHE_KEY, rows, 300)
     company = request.query_params.get('company')
     if company and company.isdigit():
         cid = int(company)
@@ -441,11 +435,14 @@ def socrates_public_detail(request, slug):
     d = _public_qs().filter(public_slug=slug).first()
     if d is None:
         return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
-    turns = list(d.turns.all())
+    # Only what was there when it was published: the owner may have gone on
+    # asking in the same dialogue since, and none of that was reviewed.
+    turns = list(publishing.public_turns(d))
     return Response({
         'slug': d.public_slug,
-        'title': d.title,
+        'title': publishing.heading(d),
         'company': _company_brief(d.company),
+        'asked_at': d.created_at.isoformat(),
         'published_at': d.published_at.isoformat() if d.published_at else None,
         'updated_at': d.updated_at.isoformat(),
         'turns': [_turn_row(t) for t in turns],

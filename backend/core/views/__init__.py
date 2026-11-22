@@ -70,6 +70,11 @@ from .socrates import (  # noqa: F401
     socrates_question_of_the_day,
     socrates_glossary_terms,
 )
+from .socrates_answers import (  # noqa: F401
+    socrates_answers_queue,
+    socrates_answers_detail,
+    socrates_answers_publish,
+)
 from .company_news import (  # noqa: F401
     scrape_company_news,
     check_scrape_status,

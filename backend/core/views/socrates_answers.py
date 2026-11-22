@@ -1,0 +1,201 @@
+"""
+The editor's publishing queue for Ask Socrates (/admin/socrates-answers).
+
+Until 2026-11-22 an answer could be published only from the "..." menu of
+the dialogue on /ask-socrates, one at a time, and only the editor's own
+dialogues ever got there: nothing listed what was waiting, and a reader had
+no way to offer theirs. The answers page stayed empty for six weeks.
+
+    GET   admin/socrates-answers/?tab=review|published|passed
+    GET   admin/socrates-answers/<id>/           the transcript, to read first
+    PATCH admin/socrates-answers/<id>/           {public_title?, passed?}
+    POST  admin/socrates-answers/<id>/publish/   {publish, public_title?}
+
+What the editor sees here is what the editor may publish: their own
+dialogues, and readers' dialogues whose owner switched consent on. A reader's
+dialogue without consent is counted and never listed or opened. A row says
+"yours" or "a reader's", never whose. The rules are
+core/socrates_publishing.py's.
+"""
+
+import re
+
+from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.response import Response
+
+from .. import socrates_publishing as publishing
+from ..models import SocratesDialogue, SocratesTurn
+from ..permissions import IsStaffOrSuperUser
+from .socrates import _as_bool, _company_brief, _turn_row
+
+TABS = ('review', 'published', 'passed')
+QUEUE_LIMIT = 300
+PREVIEW_MAX = 280
+
+
+def _answered():
+    return Exists(SocratesTurn.objects.filter(dialogue=OuterRef('pk'), role='assistant'))
+
+
+def _visible(user):
+    """The dialogues this editor may read here: publishable by them, or
+    already public."""
+    return (SocratesDialogue.objects
+            .filter(Q(user=user) | Q(publish_consent=True) | Q(is_public=True))
+            .filter(_answered()))
+
+
+def _tab_qs(user, tab):
+    qs = _visible(user)
+    if tab == 'published':
+        return qs.filter(is_public=True).exclude(public_slug='')
+    if tab == 'passed':
+        return qs.filter(is_public=False, publish_passed_at__isnull=False)
+    return qs.filter(is_public=False, publish_passed_at__isnull=True)
+
+
+def _published_keys():
+    """The questions already on the answers page, to flag a repeat."""
+    return frozenset(
+        publishing.question_key(d.public_title or d.title)
+        for d in SocratesDialogue.objects.filter(is_public=True).exclude(public_slug='')
+        .only('title', 'public_title')
+    )
+
+
+def _one_line(text, limit=PREVIEW_MAX):
+    text = re.sub(r'\s+', ' ', text or '').strip()
+    return text if len(text) <= limit else text[:limit].rsplit(' ', 1)[0] + '…'
+
+
+def _row(d, user, turns, published_keys):
+    shown, later = publishing.split_turns(d, turns)
+    questions = [t for t in turns if t.role == 'user']
+    answers = [t for t in turns if t.role == 'assistant']
+    flags = publishing.screen(d, turns, published_keys)
+    return {
+        'id': d.id,
+        'title': d.title,
+        'public_title': d.public_title,
+        'heading': publishing.heading(d),
+        'company': _company_brief(d.company),
+        'own': d.user_id == user.id,
+        'publish_consent': d.publish_consent,
+        'is_public': d.is_public,
+        'public_slug': d.public_slug or None,
+        'published_at': d.published_at.isoformat() if d.published_at else None,
+        'asked_at': d.created_at.isoformat(),
+        'passed': d.publish_passed_at is not None,
+        'questions': len(questions),
+        'answers': len(answers),
+        'sources': sum(len(t.sources or []) for t in answers),
+        'cross_examined': any(t.mode == 'cross_examine' for t in questions),
+        'first_question': _one_line(questions[0].content if questions else d.title),
+        'first_answer': _one_line(answers[0].content if answers else ''),
+        # Turns added after publication: not on the public page until the
+        # editor publishes again.
+        'turns_since_published': len(later) if d.is_public else 0,
+        'flags': flags,
+        'blocked': any(f['blocks'] for f in flags),
+    }
+
+
+@api_view(['GET'])
+@permission_classes([IsStaffOrSuperUser])
+def socrates_answers_queue(request):
+    """One tab of the queue, with the counts of all three and of what
+    readers have and have not offered."""
+    user = request.user
+    tab = request.query_params.get('tab') or 'review'
+    if tab not in TABS:
+        tab = 'review'
+    order = '-published_at' if tab == 'published' else '-created_at'
+    dialogues = list(_tab_qs(user, tab).select_related('company')
+                     .prefetch_related('turns').order_by(order)[:QUEUE_LIMIT])
+    published_keys = _published_keys()
+    rows = [_row(d, user, list(d.turns.all()), published_keys) for d in dialogues]
+    if tab == 'review':
+        # What readers offered first: it is why the queue exists, and the
+        # editor's own dialogues can also be published from their page.
+        rows.sort(key=lambda r: r['own'])
+
+    readers = SocratesDialogue.objects.exclude(user=user).filter(_answered())
+    return Response({
+        'tab': tab,
+        'counts': {
+            'review': _tab_qs(user, 'review').count(),
+            'published': _tab_qs(user, 'published').count(),
+            'passed': _tab_qs(user, 'passed').count(),
+            # Readers' dialogues with consent on, published or not, and the
+            # ones never offered (a number only: they are not listed here).
+            'offered_by_readers': readers.filter(publish_consent=True).count(),
+            'not_offered': readers.filter(publish_consent=False, is_public=False).count(),
+        },
+        'limit': QUEUE_LIMIT,
+        'results': rows,
+    })
+
+
+def _get(user, dialogue_id):
+    return _visible(user).select_related('company').filter(pk=dialogue_id).first()
+
+
+def _detail(d, user):
+    turns = list(d.turns.all())
+    row = _row(d, user, turns, _published_keys())
+    shown, _ = publishing.split_turns(d, turns)
+    on_page = {t.id for t in shown}
+    row['turns'] = [dict(_turn_row(t), negative=t.negative,
+                         on_public_page=bool(d.is_public and t.id in on_page))
+                    for t in turns]
+    return row
+
+
+@api_view(['GET', 'PATCH'])
+@permission_classes([IsStaffOrSuperUser])
+def socrates_answers_detail(request, dialogue_id):
+    """GET the transcript; PATCH the public heading or the "passed" mark.
+
+    A dialogue this editor may not publish and that is not public answers
+    404, the same as one that does not exist."""
+    d = _get(request.user, dialogue_id)
+    if d is None:
+        return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.method == 'PATCH':
+        fields = []
+        if 'public_title' in request.data:
+            d.public_title = publishing.clean_public_title(request.data.get('public_title'))
+            fields.append('public_title')
+        if 'passed' in request.data:
+            d.publish_passed_at = timezone.now() if _as_bool(request.data.get('passed')) else None
+            fields.append('publish_passed_at')
+        if fields:
+            # Not `updated_at`: the editor's marks are not the owner's
+            # activity, and their dialogue list is ordered by it.
+            d.save(update_fields=fields)
+            if 'public_title' in fields and d.is_public:
+                publishing.clear_public_cache()
+    return Response(_detail(d, request.user))
+
+
+@api_view(['POST'])
+@permission_classes([IsStaffOrSuperUser])
+def socrates_answers_publish(request, dialogue_id):
+    """{publish: true|false, public_title?}. Publishing an already public
+    dialogue again takes in the turns its owner has added since."""
+    d = _get(request.user, dialogue_id)
+    if d is None:
+        return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
+    if _as_bool(request.data.get('publish', True)):
+        refused = publishing.refusal(d, request.user)
+        if refused:
+            return Response({'error': refused[0]}, status=refused[1])
+        title = request.data.get('public_title') if 'public_title' in request.data else None
+        publishing.publish(d, request.user, public_title=title)
+    else:
+        publishing.unpublish(d)
+    return Response(_detail(d, request.user))

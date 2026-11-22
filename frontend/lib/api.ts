@@ -614,6 +614,8 @@ export interface SocratesDialogueBrief {
   id: number;
   title: string;
   listed_in_agora: boolean;
+  /** The owner lets the editor publish it. Absent before 2026-11-22. */
+  publish_consent?: boolean;
   is_public: boolean;
   public_slug: string | null;
   /** "Ask this every Saturday". Absent from servers before 2026-11-03. */
@@ -795,6 +797,7 @@ export interface SocratesDialogueRow {
   title: string;
   company: SocratesCompanyBrief | null;
   listed_in_agora: boolean;
+  publish_consent?: boolean;
   is_public: boolean;
   public_slug: string | null;
   recurring_weekly?: boolean;
@@ -844,6 +847,9 @@ export interface SocratesPublicRow {
   slug: string;
   title: string;
   company: SocratesCompanyBrief | null;
+  /** When the first question was put: the answer's figures are as of then.
+   *  Absent from a list cached before 2026-11-22. */
+  asked_at?: string;
   published_at: string | null;
   updated_at: string;
 }
@@ -858,6 +864,8 @@ export const socratesAPI = {
     patch: {
       title?: string;
       listed_in_agora?: boolean;
+      /** Lets the editor publish the dialogue; off takes its page down. */
+      publish_consent?: boolean;
       /** "Ask this every Saturday" (answered into the Saturday email). */
       recurring_weekly?: boolean;
     },

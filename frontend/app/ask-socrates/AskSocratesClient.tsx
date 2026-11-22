@@ -16,7 +16,12 @@ import {
   type SocratesDialogueRow,
 } from "@/lib/api";
 import { revalidatePublicAnswer } from "./actions";
-import { receiptLine, ASK_SOCRATES_PATH } from "@/lib/socrates";
+import {
+  receiptLine,
+  ASK_SOCRATES_HINT_PARAM,
+  ASK_SOCRATES_PATH,
+  CAPABILITIES_HINT,
+} from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 import SocratesConversation from "@/components/socrates/SocratesConversation";
 import EvidencePanel from "@/components/socrates/EvidencePanel";
@@ -31,6 +36,8 @@ import SocratesMascot from "@/components/socrates/SocratesMascot";
  * Query parameters: ?q= prefills and focuses the composer (the public answer
  * page's "ask your own" and the homepage hero) -- it never sends, so a link
  * from elsewhere cannot spend a visitor's quota or a Claude call on arrival;
+ * ?hint=capabilities (the homepage mascot) leaves the box empty and makes
+ * its grey hint the capabilities question;
  * ?company=<id> scopes the dialogue; ?dialogue=<id> opens a saved one (the
  * modal's "Full page").
  */
@@ -52,6 +59,9 @@ export default function AskSocratesClient() {
   const [rowsLoaded, setRowsLoaded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  /* The empty box's grey hint when the visitor arrived by the homepage
+     mascot (?hint=); null leaves the conversation's default. */
+  const [composerHint, setComposerHint] = useState<string | null>(null);
   /* The server's refusal of "Ask this every Saturday" (the three-question
      limit), shown under the item until the menu is next opened. */
   const [recurringError, setRecurringError] = useState<string | null>(null);
@@ -88,6 +98,7 @@ export default function AskSocratesClient() {
     const q = params.get("q");
     const company = params.get("company");
     const dialogue = params.get("dialogue");
+    const hint = params.get("hint");
     (async () => {
       if (dialogue && isSignedIn) {
         try {
@@ -107,6 +118,12 @@ export default function AskSocratesClient() {
         // Prefill only: the visitor reads the question and presses send.
         setInput(q);
         composerRef.current?.focus();
+      } else if (hint === ASK_SOCRATES_HINT_PARAM) {
+        // The homepage mascot: the box stays empty and its grey hint
+        // suggests the capabilities question. The words are the page's own
+        // (CAPABILITIES_HINT), never the URL's.
+        setComposerHint(CAPABILITIES_HINT);
+        composerRef.current?.focus();
       }
       // A ?dialogue= link (the Saturday email's "Read the full answer") for
       // a visitor who is not signed in: keep it in the address and ask them
@@ -114,7 +131,7 @@ export default function AskSocratesClient() {
       // Stripping it, as for the other parameters, left an empty page.
       const keepDialogue = Boolean(dialogue && !isSignedIn);
       if (keepDialogue) setShowLogin(true);
-      if (q || company || (dialogue && !keepDialogue)) {
+      if (q || company || hint || (dialogue && !keepDialogue)) {
         router.replace(
           keepDialogue
             ? `${ASK_SOCRATES_PATH}?dialogue=${encodeURIComponent(dialogue!)}`
@@ -233,6 +250,43 @@ export default function AskSocratesClient() {
     }
   };
 
+  /* "Allow the editor to publish this dialogue": the reader's say-so, without
+     which the editor's queue (/admin/socrates-answers) never sees it. Off by
+     default. Switching it off takes down a page the editor published from
+     it: the server unpublishes, and the cached page is dropped here. */
+  const consentOn =
+    dialogueMeta?.publish_consent ??
+    rows.find((r) => r.id === dialogueId)?.publish_consent ??
+    false;
+
+  const toggleConsent = async () => {
+    if (!dialogueId || !dialogueMeta) return;
+    const next = !consentOn;
+    setDialogueMeta({ ...dialogueMeta, publish_consent: next });
+    try {
+      const d = await socratesAPI.updateDialogue(dialogueId, {
+        publish_consent: next,
+      });
+      setDialogueMeta({
+        ...dialogueMeta,
+        publish_consent: d.publish_consent ?? next,
+        is_public: d.is_public,
+        public_slug: d.public_slug,
+      });
+      setRows((prev) =>
+        prev.map((r) =>
+          r.id === dialogueId
+            ? { ...r, publish_consent: next, is_public: d.is_public }
+            : r,
+        ),
+      );
+      trackSocrates("publish_consent", { on: next ? 1 : 0 });
+      if (!next && !d.is_public) await revalidatePublicAnswer(d.public_slug);
+    } catch {
+      setDialogueMeta({ ...dialogueMeta, publish_consent: !next });
+    }
+  };
+
   const togglePublish = async () => {
     if (!dialogueId || !dialogueMeta) return;
     setPublishing(true);
@@ -245,6 +299,7 @@ export default function AskSocratesClient() {
         id: d.id,
         title: d.title,
         listed_in_agora: d.listed_in_agora,
+        publish_consent: d.publish_consent,
         is_public: d.is_public,
         public_slug: d.public_slug,
         recurring_weekly: d.recurring_weekly,
@@ -378,6 +433,33 @@ export default function AskSocratesClient() {
                         {recurringError}
                       </p>
                     )}
+                    {/* Staff publish their own without it; the switch is
+                        for everyone else. */}
+                    {!isStaff && (
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={consentOn}
+                        onClick={toggleConsent}
+                        className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800"
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          Allow the editor to publish this dialogue
+                          {consentOn && (
+                            <Check
+                              className="h-4 w-4 shrink-0 text-gold-400"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                        <span className="block text-xs text-slate-500">
+                          If the editor picks it, your questions and
+                          Socrates&apos; answers go on the Published answers
+                          page, never who asked. Switch this off or delete the
+                          dialogue to take the page down.
+                        </span>
+                      </button>
+                    )}
                     {isStaff && (
                       <button
                         type="button"
@@ -441,6 +523,7 @@ export default function AskSocratesClient() {
               glossary={glossary}
               inlineSources="mobile"
               composerRef={composerRef}
+              hint={composerHint}
               onSignIn={() => setShowLogin(true)}
               onRegister={() => setShowRegister(true)}
               className="px-3 sm:px-4"

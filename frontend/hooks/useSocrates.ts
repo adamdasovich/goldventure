@@ -390,6 +390,7 @@ export function useSocrates(options: UseSocratesOptions) {
         id: d.id,
         title: d.title,
         listed_in_agora: d.listed_in_agora,
+        publish_consent: d.publish_consent,
         is_public: d.is_public,
         public_slug: d.public_slug,
         recurring_weekly: d.recurring_weekly,

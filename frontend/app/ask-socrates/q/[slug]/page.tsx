@@ -41,9 +41,20 @@ interface PublicDialogue {
   slug: string;
   title: string;
   company: { id: number; name: string; slug?: string | null } | null;
+  /** When the first question was put. Absent from an API older than
+   *  2026-11-22; the first turn's own date stands in. */
+  asked_at?: string;
   published_at: string | null;
   updated_at: string;
   turns: PublicTurn[];
+}
+
+function longDate(iso: string) {
+  return new Date(iso).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
 }
 
 // null only on an API 404 (an unknown or unpublished slug). Anything else
@@ -106,6 +117,7 @@ export default async function PublicAnswerPage({
 
   const firstQ = d.turns.find((t) => t.role === "user");
   const firstA = d.turns.find((t) => t.role === "assistant");
+  const askedAt = d.asked_at ?? firstQ?.created_at ?? null;
   const qaJsonLd =
     firstQ && firstA
       ? {
@@ -174,15 +186,14 @@ export default async function PublicAnswerPage({
             <h1 className="mt-1 font-display text-2xl font-semibold italic tracking-tight text-gold-400 sm:text-3xl text-balance">
               {d.title}
             </h1>
-            {d.published_at && (
+            {/* The day it was asked comes first: a dialogue can be published
+                weeks after, and "figures are as of the date of the answer"
+                named a date the page never showed. */}
+            {(askedAt || d.published_at) && (
               <p className="mt-1 text-xs text-slate-500">
-                Published{" "}
-                {new Date(d.published_at).toLocaleDateString(undefined, {
-                  year: "numeric",
-                  month: "long",
-                  day: "numeric",
-                })}
-                . Figures are as of the date of the answer.
+                {askedAt && `Asked and answered ${longDate(askedAt)}. `}
+                {d.published_at && `Published ${longDate(d.published_at)}. `}
+                Figures are as of the day of the answer.
               </p>
             )}
           </div>

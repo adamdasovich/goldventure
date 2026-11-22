@@ -811,10 +811,13 @@ in `claude_integration/client_optimized.py` streams it.
   `hooks/useSocrates.ts` + `components/socrates/SocratesConversation.tsx`;
   the send policy is `lib/chatStream.ts`.
 - **Mascot:** `components/socrates/SocratesMascot.tsx`. Left click goes to
-  `/ask-socrates` (the homepage's mascot and the hero's "See what Socrates
-  can do!" button pass `prefill`, so it opens with "What are your
-  capabilities?" in the box, `?q=`, not sent); right click (long press on a phone) vibrates and plays
-  `public/sounds/fart.mp3`.
+  `/ask-socrates`. The homepage's mascot passes `capabilitiesHint`
+  (`?hint=capabilities`): the box opens empty and its grey placeholder reads
+  Try "What are your capabilities?" (`CAPABILITIES_HINT` in
+  `lib/socrates.ts`; the words are the page's, never the URL's). Until
+  2026-11-22 it typed the question into the box, as the hero's "See what
+  Socrates can do!" button still does (`?q=`, not sent). Right click (long
+  press on a phone) vibrates and plays `public/sounds/fart.mp3`.
 - **Wire format additions:** SSE `sources` events (per tool result), and
   `follow_up`, `sources`, `tools_called`, `dialogue_id` on `done` / the
   blocking response. Request body takes `mode` (`cross_examine`),
@@ -829,6 +832,28 @@ in `claude_integration/client_optimized.py` streams it.
   `question-of-the-day/` (templated from a release of the last 4 days,
   deterministic per day), `glossary-terms/` (the underline pass in
   `SocratesMarkdown`).
+- **Published answers (2026-11-22):** an answer is public only once its
+  dialogue is published. 154 dialogues had been answered and none published
+  until that day, when 40 of the owner's own went out in one batch (ids on
+  the server, `/root/socrates_publish_batch_2026_11_22.json`). The rules are
+  `core/socrates_publishing.py`: staff publish their own dialogue, or one
+  whose owner switched `publish_consent` on ("Allow the editor to publish
+  this dialogue" in the dialogue menu, shown to non-staff, off by default);
+  a dialogue with an empty answer is refused; the public page shows the
+  turns that existed at `published_at` (publishing again takes in later
+  ones); switching consent off takes down a page someone else published.
+  The editor's queue is `/admin/socrates-answers`
+  (`core/views/socrates_answers.py`, `admin/socrates-answers/`): To review /
+  Published / Passed; a reader's dialogue never offered is counted and never
+  listed or opened; Publish sits under the transcript, and `screen()` flags
+  what to read for (empty or cut-off answer, nothing found, no sources, a
+  view on a stock, a repeat of a published question). `public_title` is the
+  page's heading when the typed question will not do, `publish_passed_at`
+  the Pass mark (migration 0143). The public list and page carry `asked_at`.
+  `/ask-socrates/answers` reads the API again on arrival: `revalidatePath`
+  reaches only the pm2 instance that ran it (Next 16 keeps tag invalidations
+  in process memory), so a Server Action cannot make a change show at once
+  on a two-instance site. Tests: `core/tests_socrates_publishing.py`.
 - **Analytics:** GA4 `socrates_*` events via `trackSocrates` in
   `lib/analytics.ts`.
 - Markdown in answers is rendered by `components/socrates/SocratesMarkdown.tsx`

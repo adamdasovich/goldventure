@@ -3,7 +3,7 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 
 const CANONICAL = "https://juniorminingintelligence.com/privacy";
-const EFFECTIVE = "November 10, 2026";
+const EFFECTIVE = "November 22, 2026";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -96,9 +96,12 @@ export default function PrivacyPolicyPage() {
             answer, never your identity) may appear in the Agora, the list of
             recent questions on the Ask Socrates page, unless you keep that
             dialogue out of it from its menu. Our editor may also publish a
-            dialogue as a public answer page; a published page shows the
-            questions and Socrates&apos;s answers but never who asked, and
-            deleting the dialogue takes the page down.
+            dialogue as a public answer page, but only one you have offered:
+            each dialogue&apos;s menu has a switch, off unless you turn it on,
+            that allows it. A published page shows the questions and
+            Socrates&apos;s answers as they stood when it was published, never
+            who asked. Switching the permission off, or deleting the dialogue,
+            takes the page down.
           </p>
           <p>
             <strong className="text-slate-100">
@@ -147,8 +150,8 @@ export default function PrivacyPolicyPage() {
             </strong>{" "}
             To check that you work at a firm, we ask for your work email address
             and job title, and send a confirmation link to that address. Our
-            editor sees the request alongside the account you were signed in
-            to. Once the claim is approved, what you add to the profile (its
+            editor sees the request alongside the account you were signed in to.
+            Once the claim is approved, what you add to the profile (its
             description, offices and contact details) is public. The request is
             kept as the record of who manages the profile.
           </p>
@@ -160,9 +163,9 @@ export default function PrivacyPolicyPage() {
             companies&apos; own news releases that name a firm in a role (assay
             lab, driller, report author, lead agent and so on), the firm&apos;s
             own website and its published news. A release quoted on a profile
-            may name people as it was published, for example a qualified
-            person. A firm can claim its profile, correct it, or ask for it to
-            be removed from the profile page or by email; a removed profile
+            may name people as it was published, for example a qualified person.
+            A firm can claim its profile, correct it, or ask for it to be
+            removed from the profile page or by email; a removed profile
             disappears from every page of the site and from Ask Socrates.
           </p>
 

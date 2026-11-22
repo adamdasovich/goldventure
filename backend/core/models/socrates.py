@@ -17,6 +17,9 @@ Two flags leave the owner's control deliberately:
   or when the publisher is the owner): the whole dialogue is published at
   /ask-socrates/q/<public_slug>, a canonical page with the sources. The
   owner's identity is not shown there either.
+
+The rules of publishing (who may, what is refused, which turns the public
+page shows, what withdrawing consent does) are in core/socrates_publishing.py.
 """
 
 from django.conf import settings
@@ -51,6 +54,18 @@ class SocratesDialogue(models.Model):
     published_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='+',
+    )
+    # The public page's heading when the editor wants other words than the
+    # first question as it was typed ("tell me about x", a typo). The owner's
+    # own title, which their dialogue list shows, is left alone.
+    public_title = models.CharField(
+        max_length=200, blank=True, default='',
+        help_text="Heading of the public page; blank uses the title.",
+    )
+    # The editor read it in the publishing queue (/admin/socrates-answers)
+    # and passed on it: it leaves "To review" until put back.
+    publish_passed_at = models.DateTimeField(
+        null=True, blank=True, help_text="The editor passed on publishing it.",
     )
     # "Ask this every Saturday": the dialogue's first question is asked again
     # early Saturday and the answer goes into the Saturday briefing email.

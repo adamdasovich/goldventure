@@ -80,6 +80,8 @@ export type SocratesEvent =
   /* The published-answers library, and one answer opened from it. */
   | "answers_open"
   | "answer_click"
+  /* A reader switched "Allow the editor to publish this dialogue" (`on`). */
+  | "publish_consent"
   | "fart";
 
 export function trackSocrates(
