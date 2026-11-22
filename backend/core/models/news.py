@@ -381,9 +381,16 @@ class NewsRelease(ScrapedNewsMixin, models.Model):
         choices=[('', 'Not tried'), ('stored', 'Stored'), ('short', 'Too short or empty'),
                  ('challenge', 'Bot challenge'), ('not_found', 'Not found'),
                  ('duplicate', 'Template page'), ('unsafe', 'Unsafe URL'),
-                 ('error', 'Fetch error'), ('rejected', 'Rejected by the summariser')],
+                 ('error', 'Fetch error'),
+                 ('reread', 'Judged not the release; next source pending'),
+                 ('rejected', 'Not a release (every source judged)')],
         help_text='Outcome of the last body fetch (core/news_bodies.py)',
     )
+    # Where the stored text (or the text the summariser last refused) came
+    # from: news_bodies.SOURCES, or 'pasted'. '' on rows from before
+    # 2026-11-22. db_default so the code deployed before this migration,
+    # which does not name the column in its INSERTs, keeps working.
+    body_source = models.CharField(max_length=12, blank=True, default='', db_default='')
     body_attempts = models.PositiveSmallIntegerField(default=0)
     body_checked_at = models.DateTimeField(null=True, blank=True)
 

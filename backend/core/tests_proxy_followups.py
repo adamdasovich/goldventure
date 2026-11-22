@@ -111,7 +111,10 @@ class BodyFetchThroughTheProxyTests(TestCase):
 
     def _fetch(self):
         from core.news_bodies import fetch_and_store_body
-        with mock.patch("core.financing_extraction.fetch_release_text", return_value=LONG) as plain, \
+        def answer(url, proxy_url=""):
+            return {"text": LONG, "html": None, "final_url": url, "kind": "pdf", "status": 200, "error": ""}
+
+        with mock.patch("core.news_bodies._plain", side_effect=answer) as plain, \
                 mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
                            return_value=1):
             self.assertEqual(fetch_and_store_body(self.release, allow_browser=False), "stored")
@@ -120,14 +123,14 @@ class BodyFetchThroughTheProxyTests(TestCase):
     @override_settings(SCRAPER_EGRESS_PROXY_URL=PROXY, SCRAPER_EGRESS_PROXY_PORT_SPREAD=0)
     def test_a_flagged_company_fetches_through_its_proxy(self):
         plain = self._fetch()
-        self.assertEqual(plain.call_args.kwargs.get("proxy_url"), PROXY)
+        self.assertEqual(plain.call_args.args, (self.release.url, PROXY))
 
     @override_settings(SCRAPER_EGRESS_PROXY_URL=PROXY)
     def test_an_unflagged_company_goes_direct(self):
         Company.objects.filter(id=self.company.id).update(use_egress_proxy=False)
         self.release.company.use_egress_proxy = False
         plain = self._fetch()
-        self.assertNotIn("proxy_url", plain.call_args.kwargs)
+        self.assertEqual(plain.call_args.args, (self.release.url, ""))
 
     def test_fetch_page_hands_requests_the_proxy(self):
         from core import financing_extraction as fx

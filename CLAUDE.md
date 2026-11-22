@@ -889,28 +889,72 @@ in `claude_integration/client_optimized.py` streams it.
   verified card per company into the system prompt before the model runs.
 - **Release bodies:** the scrapers store title/date/URL; `core/news_bodies.py`
   fetches the body the moment a row is created (`tasks_news_bodies`, scrape
-  queue, browser fallback with two slots), records the outcome on the row
-  (`body_status`, `body_attempts`, `body_checked_at`; final outcomes are not
-  retried), and the 2:15 AM sweep retries the 30-day window before the 3 AM
-  embed run (now every company, 30 days, reading stored text).
-  `manage.py fetch_release_bodies` (dry run by default), `/admin/news-bodies`
-  (coverage by age, outcomes, retry with browser, run the sweep),
-  `NEWS_BODY_FETCH_AUTO=0` switches the per-release enqueue off. Since
-  2026-11-14: fetches for one host are queued 5 s apart
-  (`enqueue_body_fetch`); a summariser verdict (`not_a_release` /
-  `wrong_body`) goes with the URL it judged (`set_release_url` clears it,
-  the admin's single-release retry overrides it); the soft-404 check reads
-  past a cookie banner and counts a long page whose error is a line of its
-  own. A page that is only a headline and a link to the release as a PDF
-  (Red Canyon's Wix pages; every fetch ended `short`) is read through that
-  PDF since 2026-11-22 (`_try_linked_pdf`): own host, outside nav / header /
-  footer, three tried at most, and it must open with the release's headline
-  (`pdf_is_the_release`); the row's URL stays the page.
-  A PDF release is read through its text layer (`fetch_release_text`, 25 MB
-  cap); until 2026-11-14 it was stored as its raw bytes, 140,612 byte chunks
-  and vectors cleared that day. `manage.py repair_binary_bodies [--apply]`
-  re-reads byte bodies and removes byte chunks; its strict test spares the
-  drill tables that `looks_binary`'s letter ratio flags at chunk size.
+  queue, two browser slots) and records the outcome on the row
+  (`body_status`, `body_source`, `body_attempts`, `body_checked_at`).
+  `manage.py fetch_release_bodies` (dry run by default; `--include-final`
+  takes every release without a body), `/admin/news-bodies` (coverage by
+  age, outcomes, retry with browser, run the sweep),
+  `NEWS_BODY_FETCH_AUTO=0` switches the per-release enqueue off.
+  - **Sources (2026-11-22, migration 0141):** a release is read through
+    `SOURCES` in order until one gives a text that reads like a release
+    (`reads_like_release`: 600 characters and three of a release's marks,
+    one of them naming the issuer; measured on 4,000 good bodies and 468
+    refused ones, 95.6% against 5.6%): `page` (plain request), `pdf` (a PDF
+    the page links or embeds, any host, that opens with the headline:
+    `pdf_is_the_release`), `wp` (the site's WordPress API and the PDF
+    attached to the post, when the page is broken or thin: every Globex
+    release page answers 500), `browser` (rendered), `browser_pdf` (a PDF
+    the rendered page links). A text that does not read like a release is
+    kept only when nothing better is found and it is not a cookie banner
+    or another headline's page. Before that day 400 characters of anything
+    was a body: 308 of the 994 releases without one had stored a menu, a
+    ticker bar or a disclaimer.
+  - **A summariser verdict judges the text, not the release:** `apply()`
+    calls `on_verdict`, the row goes to `reread` and the sources after
+    `body_source` are queued; after a verdict only a text that reads like a
+    release is stored; `rejected` means every source was judged (videos,
+    interviews, conference notices end there, correctly). A verdict with no
+    `body_source` (before 2026-11-22; 220 of them judged a listing teaser)
+    starts again from the page. The verdict still goes with the URL
+    (`set_release_url` clears it); the admin's single-release retry
+    overrides it.
+  - **Browser:** a bot wall is asked again in the same session
+    (`_browser_crawl`; Cloudflare shows it on the first load only, and
+    crawl4ai reports it as a failure, which the old retry did not count); a
+    page under 500 characters is read once more at network idle; an ASP.NET
+    page is one `<form>` and `html_to_text` keeps a form that holds most of
+    the page (Q4 sites came out as no text). A PDF behind a wall is fetched
+    by the page itself (`fetch_bytes_browser`, same-origin `fetch` after the
+    home page clears), with the browser's own user agent first: SiteGround
+    answers 502 to a browser claiming another Chrome than it is. The
+    residential proxy does not get past Cloudflare's challenge; the
+    same-session retry does.
+  - **Moved pages:** a URL that answers 404, redirects to a page without
+    its slug (`landed_elsewhere`: discoverysilver.com to the home page of
+    dsvmining.com), or loads empty is looked for at the same path on the
+    new host, at the pages the stored address links under the headline
+    (West Point's day archives), at `alternate_urls` (404 only) and on the
+    company's listing (`listing_urls`); a page found by a link must state
+    the headline (`carries_headline`: looser tests took another Westhaven
+    release with a like headline) and the row is repointed.
+  - **Retries:** daily up to `MAX_ATTEMPTS` (3), weekly to 6, monthly to 9
+    (`retry_due`); `not_found` on the weekly and monthly steps only; a read
+    made without its browser slot is not an attempt. The 2:15 AM sweep
+    takes 300 due rows of the last 365 days before the 3 AM embed run.
+    Until 2026-11-22 the third attempt was the last for good.
+  - Fetches for one host are queued 5 s apart (`enqueue_body_fetch`, since
+    2026-11-14; the command spaces 20 s); the soft-404 check reads past a
+    cookie banner and counts a long page whose error is a line of its own.
+  - A PDF release is read through its text layer (25 MB cap); until
+    2026-11-14 it was stored as its raw bytes, 140,612 byte chunks and
+    vectors cleared that day. `manage.py repair_binary_bodies [--apply]`
+    re-reads byte bodies and removes byte chunks; its strict test spares the
+    drill tables that `looks_binary`'s letter ratio flags at chunk size.
+  - Known limits after the 2026-11-22 trial: Mayfair's PDFs (SiteGround;
+    the in-page fetch fails), Green Bridge's page (renders on some reads
+    only), Golden Cariboo through the proxy (144 s a read), and releases
+    whose page the site no longer has anywhere (Hi-View, Arya, First
+    Canadian Graphite).
 - **Full-text indexes:** GIN on `news_chunks.text`, `news_releases.search_vector`
   (a stored generated tsvector of `full_text`, migration 0125, deferred by
   the default manager; the expression index it replaced re-parsed every

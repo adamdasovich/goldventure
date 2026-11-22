@@ -50,16 +50,23 @@ class VerdictFollowsTheUrlTests(TestCase):
             url="https://www.aztecminerals.com/news/index.php?content_id=287")
 
     def _fetch(self, text=LONG, **kw):
-        with mock.patch("core.financing_extraction.fetch_release_text", return_value=text), \
+        def plain(url, proxy_url=""):
+            return {"text": text, "html": b"<html><body></body></html>", "final_url": url, "kind": "html",
+                    "status": 200, "error": ""}
+
+        with mock.patch("core.news_bodies._plain", side_effect=plain), \
                 mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
                            return_value=1) as process:
             status = fetch_and_store_body(self.release, allow_browser=False, **kw)
         self.release.refresh_from_db()
         return status, process
 
-    def test_a_verdict_refuses_the_fetch(self):
+    def test_a_verdict_keeps_out_a_text_that_does_not_read_like_a_release(self):
+        # Since 2026-11-22 a verdict no longer refuses the fetch: the page is
+        # read, and after a verdict only a text that reads like a release is
+        # stored. This one does not, and the browser has not been asked.
         status, process = self._fetch()
-        self.assertEqual(status, "rejected")
+        self.assertEqual(status, "reread")
         self.assertFalse(process.called)
         self.assertEqual(self.release.summary_model, NOT_A_RELEASE_MARK)
 

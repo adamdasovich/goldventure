@@ -378,6 +378,12 @@ def apply(row) -> dict:
                     news_release_id=release_id,
                     news_release__release_date__lt=purge_before,
                 ).delete()
+                # The verdict is on the text that was stored, which may have
+                # been the page's menu while the release sat in a PDF beside
+                # it or behind JavaScript: the body fetch tries the sources
+                # after the one this text came from (news_bodies.on_verdict).
+                from core.news_bodies import on_verdict
+                on_verdict(release_id)
             counts["not_release"] += 1
             continue
         NewsRelease.objects.filter(id=release_id, summary="").update(

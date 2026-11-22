@@ -12,24 +12,50 @@ them. "What did X just announce" was the most-asked question and the one
 Socrates could not answer.
 
 Now a release gets its body the moment it is stored (the scrape paths
-enqueue `fetch_release_body_task`), with a browser fallback for pages a
-plain get cannot read, and the outcome is recorded on the row:
+enqueue `fetch_release_body_task`), and the outcome is recorded on the row:
 
     body_status      '' not tried | stored | short | challenge | not_found |
-                     duplicate | unsafe | error | rejected
+                     duplicate | unsafe | error | reread | rejected
+    body_source      where the stored (or last judged) text came from, one
+                     of SOURCES, or 'pasted'
     body_attempts    how many fetches were made
     body_checked_at  when the last one ran
 
-`RETRYABLE` statuses are tried again (up to MAX_ATTEMPTS, by the nightly
-`fetch_missing_release_bodies_task`); the others are final until an admin
-asks for a retry. The summariser's own verdicts (BODY_REJECTED_MARKS: the
-page is not the release) map to 'rejected'.
+The sources, in order (2026-11-22; before that a plain get, then a browser,
+and whatever came back at 400 characters was the body):
+
+    page         a plain request for the stored URL (HTML, or the PDF it is)
+    pdf          a PDF the page links that opens with the release's headline
+    wp           the site's WordPress API, when the page is broken or thin
+    browser      the page rendered in a headless browser
+    browser_pdf  a PDF the rendered page links (fetched from inside the
+                 browser session when the host refuses a plain request)
+
+A text that reads like a release (`reads_like_release`) ends the walk. One
+that does not is kept only when no later source gives a better one. That
+day's survey of 994 releases without a body found 308 whose stored text
+had been a menu, a ticker bar or a disclaimer: 400 characters of anything
+passed, the summariser then said "not a release", the text was wiped and
+the row never fetched again.
+
+A summariser verdict (BODY_REJECTED_MARKS) now judges the source it read,
+not the release: the row goes to 'reread', the sources after `body_source`
+are tried, and only a text that reads like a release is stored. 'rejected'
+means every source has been judged.
+
+Retries: RETRYABLE outcomes daily up to MAX_ATTEMPTS, then weekly, then
+monthly (`retry_due`); 'not_found' on the weekly and monthly steps only (a
+site that moved its releases comes back at a new address, found by
+`alternate_urls` and by the headline on the company's listing page).
 """
 
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, Tuple
+import re
+import time
+from datetime import timedelta
+from typing import Iterator, List, Optional, Tuple
 
 from django.utils import timezone
 
@@ -44,16 +70,31 @@ BODY_STATUS_CHOICES = [
     ('duplicate', 'Template page'),
     ('unsafe', 'Unsafe URL'),
     ('error', 'Fetch error'),
-    ('rejected', 'Rejected by the summariser'),
+    ('reread', 'Judged not the release; next source pending'),
+    ('rejected', 'Not a release (every source judged)'),
 ]
 BODY_STATUS_LABELS = dict(BODY_STATUS_CHOICES)
 
+SOURCES = ('page', 'pdf', 'wp', 'browser', 'browser_pdf')
+BROWSER_SOURCES = ('browser', 'browser_pdf')
+
 # Tried again automatically: an empty shell or a challenge page clears with
-# a browser, an error may be transient.
-RETRYABLE = ('', 'short', 'challenge', 'error')
-# Final until an admin retries: the page is the wrong page or forbidden.
+# a browser, an error may be transient, a judged source has others after it.
+RETRYABLE = ('', 'short', 'challenge', 'error', 'reread')
+# Not part of the daily loop: the page is the wrong page or forbidden.
+# 'not_found' is asked again on the slow steps (SLOW_RETRY).
 FINAL = ('not_found', 'duplicate', 'unsafe', 'rejected')
+SLOW_RETRY = ('not_found',)
 MAX_ATTEMPTS = 3
+# After the daily attempts: one a week up to WEEKLY_UNTIL attempts, one a
+# month up to GIVE_UP_AT, then nothing. Until 2026-11-22 the third attempt
+# was the last for good, and 2:15 AM looked 30 days back: Q-Gold's, Green
+# Bridge's and Stallion's pages, given up in the summer, were read by the
+# browser at the first try that day.
+WEEKLY_UNTIL = 6
+GIVE_UP_AT = 9
+WEEKLY_GAP = timedelta(days=7)
+MONTHLY_GAP = timedelta(days=30)
 
 _REASON_TO_STATUS = {
     'short': 'short',
@@ -71,19 +112,26 @@ def body_fetch_auto() -> bool:
     return os.getenv('NEWS_BODY_FETCH_AUTO', '1').strip().lower() not in ('0', 'false', 'no', '')
 
 
-def _record(release, status: str, note: str = '', count_attempt: bool = True) -> None:
+def _record(release, status: str, note: str = '', count_attempt: bool = True,
+            source: Optional[str] = None) -> None:
     """Write the outcome with a queryset update: no save() side effects, no
     race with the scrape that may be re-seeing the row.
 
     ``count_attempt`` False for the quick plain fetch a chat tool makes on
     the spot: on 2026-10-14 three of those inside one answer spent the whole
     MAX_ATTEMPTS budget on Discovery Silver's release and the browser task
-    queued behind them skipped it as exhausted."""
+    queued behind them skipped it as exhausted.
+
+    ``source``: where a stored text came from (SOURCES / 'pasted'); None
+    leaves the row's body_source as it is."""
     from core.models import NewsRelease
     from django.db.models import F
     fields = {'body_status': status, 'body_checked_at': timezone.now()}
     if count_attempt:
         fields['body_attempts'] = F('body_attempts') + 1
+    if source is not None:
+        fields['body_source'] = source
+        release.body_source = source
     NewsRelease.objects.filter(id=release.id).update(**fields)
     release.body_status = status
     if count_attempt:
@@ -91,6 +139,79 @@ def _record(release, status: str, note: str = '', count_attempt: bool = True) ->
     if note:
         logger.info('[NEWS BODY] %s %s: %s (%s)', release.company_id, release.id, status, note[:400])
 
+
+def retry_due(status: str, attempts: int, checked_at, now=None) -> bool:
+    """Whether a row without a body may be fetched now. See the constants."""
+    attempts = attempts or 0
+    if status in SLOW_RETRY:
+        attempts = max(attempts, MAX_ATTEMPTS)
+    elif status not in RETRYABLE:
+        return False
+    if attempts < MAX_ATTEMPTS:
+        return True
+    if attempts >= GIVE_UP_AT or checked_at is None:
+        return False
+    gap = WEEKLY_GAP if attempts < WEEKLY_UNTIL else MONTHLY_GAP
+    return checked_at <= (now or timezone.now()) - gap
+
+
+# ---------------------------------------------------------------------------
+# is this text the release?
+# ---------------------------------------------------------------------------
+
+# What a Canadian issuer's release carries and a menu, a ticker bar, a
+# cookie banner or a site disclaimer does not. Measured 2026-11-22 on 4,000
+# summarised bodies and the 468 texts the summariser had refused: three of
+# these in 600 characters or more held for 95.6% of the first and 5.6% of
+# the second, and most of that 5.6% were site disclaimers ("forward-looking",
+# "announce", "qualified person", none of the three that name the issuer).
+_SIGNALS = {
+    'company': re.compile(r'[\("“]\s*(?:or\s+)?(?:the\s+)?["“]?\s*(?:Company|Corporation|Issuer)\s*["”]', re.I),
+    'ticker': re.compile(
+        r'\(\s*(?:TSX|TSXV|TSX-V|TSX\.V|TSX VENTURE|CSE|NEO|NYSE|NASDAQ|OTC\w*|ASX|AIM|LSE|FSE|FRA|FRANKFURT|WKN)\b'
+        r'[^)]{0,60}\)', re.I),
+    'dateline': re.compile(
+        r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
+        r'\s+\d{1,2},\s+20\d\d\s*(?:[-–—:]|/)', re.I),
+    'announce': re.compile(
+        r'\b(?:is|are) pleased to\b|\bannounce[sd]?\b|\btoday (?:reported|announced)\b|\breports? (?:that|results)\b', re.I),
+    'fls': re.compile(r'forward[- ]looking (?:statements?|information)|cautionary (?:note|statement)', re.I),
+    'qp': re.compile(r'qualified person|NI 43-101|National Instrument', re.I),
+    'regulator': re.compile(
+        r'neither the tsx|regulation services provider|accepts responsibility for the adequacy|'
+        r'not for (?:distribution|dissemination)', re.I),
+    'contact': re.compile(r'for (?:further|more|additional) information|on behalf of the board|investor relations', re.I),
+}
+_ISSUER_SIGNALS = ('company', 'ticker', 'dateline')
+RELEASE_MIN_CHARS = 600
+RELEASE_MIN_SIGNALS = 3
+
+
+def release_signals(text: str) -> set:
+    return {name for name, rx in _SIGNALS.items() if rx.search(text or '')}
+
+
+def reads_like_release(text: str) -> bool:
+    """The text is long enough, carries RELEASE_MIN_SIGNALS of a release's
+    marks, and one of them names the issuer (its "(the “Company”)", its
+    exchange symbol in brackets, or a dateline). A release in French, or a
+    three-line notice, fails this and is still stored when nothing better
+    is found: the test ranks sources, it does not refuse a body."""
+    stripped = (text or '').strip()
+    if len(stripped) < RELEASE_MIN_CHARS:
+        return False
+    found = release_signals(stripped)
+    return len(found) >= RELEASE_MIN_SIGNALS and any(s in found for s in _ISSUER_SIGNALS)
+
+
+def _norm(text: str) -> str:
+    from urllib.parse import unquote
+    return re.sub(r'[^a-z0-9]+', ' ', unquote(text or '').lower()).strip()
+
+
+# ---------------------------------------------------------------------------
+# sources
+# ---------------------------------------------------------------------------
 
 def _through(fn, url: str, proxy_url: str):
     """fn(url), with the company's egress proxy when it has one."""
@@ -101,7 +222,10 @@ def fetch_release_body(url: str, allow_browser: bool, proxy_url: str = '') -> Tu
     """(text, note). A plain get first; when that is unusable and a browser is
     allowed, the browser. The note says what happened for the log.
     `proxy_url`: the company's egress proxy (egress_proxy.proxy_url_for);
-    Solitario's and Tartisan's hosts refuse the droplet itself."""
+    Solitario's and Tartisan's hosts refuse the droplet itself.
+
+    The one-URL reader repair_binary_bodies uses. A release's own fetch is
+    fetch_and_store_body, which walks every source."""
     from core.financing_extraction import (
         ExtractionError, fetch_release_text, fetch_release_text_browser, unusable,
     )
@@ -125,6 +249,409 @@ def fetch_release_body(url: str, allow_browser: bool, proxy_url: str = '') -> Tu
         except Exception as exc:
             note = (note + f'; browser: {type(exc).__name__}: {exc}').strip('; ')
     return text, note or 'plain'
+
+
+def _plain(url: str, proxy_url: str = '') -> dict:
+    """One plain request: {'text', 'html', 'final_url', 'kind', 'status',
+    'error'}. `html` is the page's bytes when it is HTML (for its links),
+    `kind` 'html' / 'pdf' / 'binary' / '' when nothing came back, `status`
+    the HTTP status when the server gave one."""
+    import requests
+    from core.financing_extraction import (
+        PDF_MAX_BYTES, ExtractionError, fetch_page, html_to_text, is_binary_payload, is_pdf_payload,
+    )
+    out = {'text': None, 'html': None, 'final_url': url, 'kind': '', 'status': None, 'error': ''}
+    try:
+        final_url, content_type, body = fetch_page(url, pdf_max_bytes=PDF_MAX_BYTES, proxy_url=proxy_url)
+    except ExtractionError as exc:
+        out['error'] = str(exc)
+        return out
+    except requests.HTTPError as exc:
+        out['status'] = getattr(getattr(exc, 'response', None), 'status_code', None)
+        out['error'] = f'HTTPError: {exc}'
+        return out
+    except Exception as exc:  # DNS, TLS, timeouts
+        out['error'] = f'{type(exc).__name__}: {exc}'
+        return out
+    out['final_url'], out['status'] = final_url, 200
+    if is_pdf_payload(content_type, body):
+        from mcp_servers.news_content_processor import NewsContentProcessor
+        out['kind'], out['text'] = 'pdf', NewsContentProcessor._extract_pdf_text(body, final_url) or ''
+    elif is_binary_payload(content_type, body):
+        out['kind'], out['text'] = 'binary', ''
+    else:
+        out['kind'], out['html'], out['text'] = 'html', body, html_to_text(body)
+    return out
+
+
+def _is_pdf_url(url: str) -> bool:
+    from urllib.parse import urlparse
+    return urlparse(url or '').path.lower().endswith('.pdf')
+
+
+# A release page that is only a headline and a "Download" link to the PDF:
+# Red Canyon's Wix pages hold 760 characters of menu, title and date, and
+# the release is the PDF beside them. Every fetch ended 'short' and Socrates
+# could not say what the drill results were (2026-11-22).
+MAX_LINKED_PDFS = 3
+LINKED_PDF_TITLE_MATCH = 0.7
+_LINKED_PDF_HEAD_CHARS = 6000
+_ANCHOR_MIN_CHARS = 15
+_ANCHOR_PREFIX_SHARE = 0.8
+_HEADLINE_PROBE_CHARS = 90
+
+
+def _same_site(host_a: str, host_b: str) -> bool:
+    strip = lambda h: h.lower()[4:] if h.lower().startswith('www.') else h.lower()  # noqa: E731
+    return bool(host_a) and strip(host_a) == strip(host_b)
+
+
+def _anchor_is_headline(anchor: str, title: str) -> bool:
+    """The link's own words are the release's headline (or the start of
+    it): how a listing page names the PDF of each release."""
+    a, t = _norm(anchor), _norm(title)
+    if len(a) < _ANCHOR_MIN_CHARS or len(t) < _ANCHOR_MIN_CHARS:
+        return False
+    if a == t or (len(t) >= 25 and t in a):
+        # The headline whole; a card that is one link holds it with the
+        # date and the excerpt around it (goldgroupmining.com/news).
+        return True
+    # One may be the other cut short ("... Read more", a listing's 80
+    # characters), but only just: two of Westhaven's releases share their
+    # first 51 characters, and the shorter headline is not the longer one.
+    short, long_ = sorted((a, t), key=len)
+    return long_.startswith(short) and len(short) >= _ANCHOR_PREFIX_SHARE * len(long_)
+
+
+def carries_headline(title: str, text: str) -> bool:
+    """The text states the headline itself near its top: the test for a
+    page found at another address. Looser tests took a different release
+    with a like headline for this one (Westhaven, 2026-11-22). A title made
+    from a URL slug ("100%25 Owned") fails it, and the row stays as it was."""
+    t = _norm(title)[:_HEADLINE_PROBE_CHARS].strip()
+    return len(t) >= _ANCHOR_MIN_CHARS and t in _norm((text or '')[:_LINKED_PDF_HEAD_CHARS * 2])
+
+
+def linked_pdf_urls(html, page_url: str, title: str = '') -> List[str]:
+    """The PDFs a page links, links in its navigation, header and footer
+    left out. A link whose words are the headline comes first (GR Silver's
+    release URLs land on the listing, which names each PDF by its
+    headline), then the page's own host in page order, then other hosts:
+    Arras, Headwater and Pelangio keep the file on a CDN. Whatever host,
+    the caller reads a PDF only as far as its opening and keeps it only
+    when that is this release (`pdf_is_the_release`)."""
+    from urllib.parse import urljoin, urlparse
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, 'html.parser')
+    for tag in soup(['nav', 'header', 'footer']):
+        tag.decompose()
+    host = urlparse(page_url).netloc
+    named, own, other = [], [], []
+    # A PDF the page shows in a viewer is the page's subject.
+    for tag, attr in (('embed', 'src'), ('object', 'data'), ('iframe', 'src')):
+        for el in soup.find_all(tag):
+            url = urljoin(page_url, (el.get(attr) or '').strip())
+            p = urlparse(url)
+            if p.scheme in ('http', 'https') and p.path.lower().endswith('.pdf'):
+                named.append(url)
+    for a in soup.find_all('a', href=True):
+        url = urljoin(page_url, a['href'].strip())
+        p = urlparse(url)
+        if p.scheme not in ('http', 'https') or not p.path.lower().endswith('.pdf'):
+            continue
+        if title and _anchor_is_headline(a.get_text(' '), title):
+            named.append(url)
+        elif _same_site(p.netloc, host):
+            own.append(url)
+        else:
+            other.append(url)
+    out: List[str] = []
+    for url in named + own + other:
+        if url not in out:
+            out.append(url)
+    return out
+
+
+def pdf_is_the_release(title: str, pdf_text: str) -> bool:
+    """The PDF opens with the release's headline: at least
+    LINKED_PDF_TITLE_MATCH of the title's words (4+ characters) are among the
+    first words of the PDF. A title with fewer than four such words proves
+    nothing either way and is refused."""
+    from urllib.parse import unquote
+    words = {w for w in re.findall(r'[a-z0-9]+', unquote(title or '').lower()) if len(w) >= 4}
+    if len(words) < 4:
+        return False
+    head = set(re.findall(r'[a-z0-9]+', (pdf_text or '')[:_LINKED_PDF_HEAD_CHARS].lower()))
+    return len(words & head) / len(words) >= LINKED_PDF_TITLE_MATCH
+
+
+def _pdf_text(url: str, proxy_url: str, allow_browser: bool) -> Tuple[str, str]:
+    """(text, how) of a PDF: a plain request, and when the host answers
+    that with something else (SiteGround's captcha page, a 403) and a
+    browser is allowed, a request from inside a browser session."""
+    from core.financing_extraction import ExtractionError, fetch_bytes_browser, is_pdf_payload
+    plain = _plain(url, proxy_url)
+    if plain['kind'] == 'pdf':
+        return plain['text'] or '', 'plain'
+    if 'Refusing' in plain['error'] or not allow_browser:
+        return '', plain['error'][:80] or f"not a pdf ({plain['kind'] or 'nothing'})"
+    try:
+        final_url, content_type, body = fetch_bytes_browser(url, proxy_url)
+    except ExtractionError as exc:
+        return '', str(exc)[:80]
+    if not is_pdf_payload(content_type, body):
+        return '', 'browser session got no pdf'
+    from mcp_servers.news_content_processor import NewsContentProcessor
+    return NewsContentProcessor._extract_pdf_text(body, final_url) or '', 'browser session'
+
+
+# WordPress keeps a release's text, or the PDF attached to it, behind its
+# REST API even when the theme's page is broken: every release page of
+# globexmining.com answered 500 "There has been a critical error on this
+# website" on 2026-11-22 (53 releases), and /wp-json/wp/v2/press-release
+# ?slug=... plus /media?parent=<id> gave the PDF.
+WP_MAX_TYPES = 3
+
+
+def _wp_json(url: str, proxy_url: str):
+    import json
+    from core.financing_extraction import fetch_page
+    _final, _ctype, body = fetch_page(url, proxy_url=proxy_url)
+    return json.loads(body.decode('utf-8', 'replace'))
+
+
+def _wordpress(url: str, title: str, proxy_url: str, allow_browser: bool) -> Tuple[Optional[str], str]:
+    """(text, note) of the release at `url` from its site's WordPress API,
+    or (None, why not)."""
+    from urllib.parse import quote, urlparse
+    from core.financing_extraction import html_to_text
+    p = urlparse(url)
+    segments = [s for s in p.path.split('/') if s]
+    if not segments:
+        return None, ''
+    slug = segments[-1]
+    api = f'{p.scheme}://{p.netloc}/wp-json/wp/v2'
+    bases = []
+    try:
+        types = _wp_json(f'{api}/types', proxy_url)
+        for name, spec in (types.items() if isinstance(types, dict) else []):
+            base = (spec or {}).get('rest_base') or name
+            if name in segments[:-1] or base in segments[:-1]:
+                bases.append(base)
+    except Exception as exc:  # noqa: BLE001 - not WordPress, or the API is closed
+        return None, f'wp: no api ({type(exc).__name__})'
+    if 'posts' not in bases:
+        bases.append('posts')
+    tried = []
+    for base in bases[:WP_MAX_TYPES]:
+        try:
+            items = _wp_json(f'{api}/{base}?slug={quote(slug)}&_fields=id,title,content', proxy_url)
+        except Exception as exc:  # noqa: BLE001
+            tried.append(f'{base}: {type(exc).__name__}')
+            continue
+        if not isinstance(items, list) or not items:
+            tried.append(f'{base}: no such slug')
+            continue
+        item = items[0]
+        rendered = ((item.get('content') or {}).get('rendered') or '').strip()
+        text = html_to_text(rendered) if rendered else ''
+        if reads_like_release(text):
+            headline = html_to_text((item.get('title') or {}).get('rendered') or '') or title
+            return f'{headline}\n\n{text}', f'wordpress api: {base}'
+        try:
+            media = _wp_json(f"{api}/media?parent={int(item['id'])}&_fields=source_url,mime_type", proxy_url)
+        except Exception as exc:  # noqa: BLE001
+            tried.append(f'{base}: media {type(exc).__name__}')
+            continue
+        pdfs = [m.get('source_url') for m in (media if isinstance(media, list) else [])
+                if isinstance(m, dict) and 'pdf' in (m.get('mime_type') or '') and m.get('source_url')]
+        for pdf_url in pdfs[:MAX_LINKED_PDFS]:
+            pdf_text, how = _pdf_text(pdf_url, proxy_url, allow_browser)
+            if pdf_is_the_release(title, pdf_text):
+                return pdf_text, f'wordpress api: pdf attached to the post: {pdf_url}'
+            tried.append(f'{pdf_url}: {"not this headline" if pdf_text else how}')
+        if not pdfs:
+            tried.append(f'{base}: no text, no pdf')
+    return None, 'wp: ' + '; '.join(tried)
+
+
+def _looks_wordpress(html) -> bool:
+    if not html:
+        return False
+    head = html[:400_000]
+    return (b'wp-json' in head or b'wp-content' in head) if isinstance(head, bytes) else \
+        ('wp-json' in head or 'wp-content' in head)
+
+
+class _Walk:
+    """One walk over a URL's sources. `candidates()` yields (source, text,
+    note) in SOURCES order and stops when the caller does; what failed on
+    the way is in `notes`, and `unsafe` is set when the URL was refused."""
+
+    def __init__(self, release, url: str, proxy_url: str, allow_browser: bool, sources, deadline: float):
+        self.release, self.url, self.proxy_url = release, url, proxy_url
+        self.allow_browser = allow_browser
+        self.sources = tuple(sources)
+        self.deadline = deadline
+        self.notes: List[str] = []
+        self.unsafe = ''
+        self.browser_left_out = False   # a browser source was due and not allowed
+        self.landed = ''                # where the last source that loaded ended up
+        self.links: List[str] = []      # pages this one links under the headline
+        self.read_something = False     # a source gave a text that passed the body checks
+        self._pdfs_tried: set = set()
+
+    def _wants(self, source: str) -> bool:
+        if time.monotonic() > self.deadline:
+            self.notes.append(f'{source}: out of time')
+            return False
+        return source in self.sources
+
+    def _pdfs(self, html, page_url: str, source: str, browser_ok: bool) -> Iterator[tuple]:
+        title = self.release.title
+        fresh = [u for u in linked_pdf_urls(html, page_url, title) if u not in self._pdfs_tried]
+        for pdf_url in fresh[:MAX_LINKED_PDFS]:
+            if time.monotonic() > self.deadline:
+                return
+            self._pdfs_tried.add(pdf_url)
+            text, how = _pdf_text(pdf_url, self.proxy_url, browser_ok)
+            if not text:
+                self.notes.append(f'{source}: {pdf_url}: {how}')
+            elif not pdf_is_the_release(title, text):
+                self.notes.append(f'{source}: {pdf_url}: not this headline')
+            else:
+                yield source, text, f'pdf linked from the page ({how}): {pdf_url}', True
+
+    def candidates(self) -> Iterator[tuple]:
+        """(source, text, note, verified). `verified`: the text is a PDF
+        that opens with the release's headline, or the site's own record of
+        the post; it needs no further proof of being the release."""
+        from core.financing_extraction import ExtractionError, fetch_release_page_browser, html_to_text
+        plain = _plain(self.url, self.proxy_url)
+        if 'Refusing' in plain['error']:
+            self.unsafe = plain['error']
+            return
+        if plain['error']:
+            self.notes.append(plain['error'])
+        else:
+            self.landed = plain['final_url']
+            if plain['html'] is not None:
+                self.links = headline_links(plain['html'], plain['final_url'], self.release.title, self.url)
+            if 'page' in self.sources:
+                yield 'page', plain['text'] or '', 'plain', False
+
+        if plain['html'] is not None and self._wants('pdf'):
+            yield from self._pdfs(plain['html'], plain['final_url'], 'pdf', browser_ok=False)
+
+        server_error = (plain['status'] or 0) >= 500
+        if (server_error or _looks_wordpress(plain['html'])) and self._wants('wp'):
+            text, note = _wordpress(self.url, self.release.title, self.proxy_url, self.allow_browser)
+            if text:
+                yield 'wp', text, note, True
+            elif note:
+                self.notes.append(note)
+
+        if not any(s in self.sources for s in BROWSER_SOURCES):
+            return
+        if not self.allow_browser:
+            self.browser_left_out = True
+            return
+        if time.monotonic() > self.deadline:
+            self.notes.append('browser: out of time')
+            return
+        if _is_pdf_url(self.url):
+            # The release is a PDF the host would not give a plain request.
+            if plain['kind'] != 'pdf' and 'browser' in self.sources:
+                text, how = _pdf_text(self.url, self.proxy_url, True)
+                if text:
+                    yield 'browser', text, f'pdf ({how})', False
+                else:
+                    self.notes.append(f'browser: {how}')
+            return
+        try:
+            final_url, html = fetch_release_page_browser(self.url, self.proxy_url) if self.proxy_url \
+                else fetch_release_page_browser(self.url)
+        except ExtractionError as exc:
+            self.notes.append(f'browser: {exc}')
+            return
+        except Exception as exc:  # noqa: BLE001
+            self.notes.append(f'browser: {type(exc).__name__}: {exc}')
+            return
+        self.landed = final_url
+        self.links = self.links or headline_links(html, final_url, self.release.title, self.url)
+        if 'browser' in self.sources:
+            yield 'browser', html_to_text(html), 'browser', False
+        if self._wants('browser_pdf'):
+            yield from self._pdfs(html, final_url, 'browser_pdf', browser_ok=True)
+
+
+# Wall-clock budget of one release's walk (the Celery task allows more).
+WALK_BUDGET_S = 240
+# A chat tool's on-the-spot read: the page and its PDF, nothing slower.
+QUICK_BUDGET_S = 8
+# One other address of a moved release (its page and its PDF).
+MOVED_WALK_BUDGET_S = 40
+QUICK_SOURCES = ('page', 'pdf')
+
+
+def _weak_refusal(release, text: str) -> str:
+    """Why a text that does not read like a release is not even worth
+    keeping as a fallback, or ''. Westhaven's empty release pages rendered
+    to their cookie banner, 475 characters, and that was the 'body'."""
+    from core.financing_extraction import after_consent_banner
+    from core.news_summaries import headline_mismatch
+    from mcp_servers.news_content_processor import MIN_BODY_CHARS
+    body = after_consent_banner((text or '').strip())
+    if len(body) < MIN_BODY_CHARS:
+        return 'only a cookie banner'
+    if headline_mismatch(release.title, body, release.company.name if release.company_id else ''):
+        return 'weak, and not this headline'
+    return ''
+
+
+def _walk(release, url: str, processor, proxy_url: str, allow_browser: bool, sources, strong_only: bool,
+          budget: float):
+    """(chosen, walk, reasons): the first source whose text is the release
+    (it reads like one, or the source vouches for it), else (unless
+    `strong_only`) the longest text that passed the body checks and
+    `_weak_refusal`. `chosen` is (source, text, note, strong) or None;
+    `reasons` are the body checks' refusals."""
+    walk = _Walk(release, url, proxy_url, allow_browser, sources, time.monotonic() + budget)
+    weak, reasons = None, []
+    for source, text, note, verified in walk.candidates():
+        reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
+        if reason:
+            reasons.append(reason)
+            walk.notes.append(f'{source}: {reason}')
+            continue
+        walk.read_something = True
+        if verified or reads_like_release(text):
+            return (source, text, note, True), walk, reasons
+        refusal = _weak_refusal(release, text)
+        if refusal:
+            reasons.append('short')
+            walk.notes.append(f'{source}: {refusal}')
+        elif weak is None or len(text) > len(weak[1]):
+            weak = (source, text, note, False)
+    return (None if strong_only else weak), walk, reasons
+
+
+def landed_elsewhere(url: str, landed: str) -> bool:
+    """The request for `url` ended on another page: the address it landed
+    on no longer carries the release's own path segment (the longest one;
+    Q4's URLs all end in default.aspx). discoverysilver.com's releases
+    redirect to the home page of dsvmining.com, goldgroupmining.com's to
+    its listing. A redirect that keeps the slug (a new host, a trailing
+    slash, a language prefix) is the same page."""
+    from urllib.parse import unquote, urlparse
+    if not landed or landed == url:
+        return False
+    segments = [seg for seg in urlparse(url).path.split('/') if seg]
+    if not segments:
+        return False
+    slug = unquote(max(segments, key=len)).lower()
+    return slug not in unquote(urlparse(landed).path).lower()
 
 
 # Listing paths a theme serves releases under when the crawl stored the slug
@@ -180,6 +707,53 @@ def alternate_urls(release) -> List[str]:
     return out[:MAX_ALTERNATES]
 
 
+MAX_LISTING_MATCHES = 2
+
+
+def headline_links(html, page_url: str, title: str, stored_url: str, pdfs: bool = False) -> List[str]:
+    """Pages that `html` links under this headline, the stored URL left
+    out; PDFs too with `pdfs` (on the release's own page those are the pdf
+    source's business). West Point Gold's stored URLs are day archives
+    (/2026/11/17/) that show an excerpt and link the post."""
+    from urllib.parse import urljoin, urlparse
+    from bs4 import BeautifulSoup
+    out: List[str] = []
+    stored = (stored_url or '').rstrip('/')
+    for a in BeautifulSoup(html, 'html.parser').find_all('a', href=True):
+        if not _anchor_is_headline(a.get_text(' '), title):
+            continue
+        url = urljoin(page_url, a['href'].strip()).split('#')[0]
+        p = urlparse(url)
+        if p.scheme in ('http', 'https') and (pdfs or not p.path.lower().endswith('.pdf')) \
+                and url.rstrip('/') != stored and url.rstrip('/') != (page_url or '').rstrip('/') and url not in out:
+            out.append(url)
+    return out[:MAX_LISTING_MATCHES]
+
+
+def listing_urls(release, proxy_url: str = '', allow_browser: bool = False) -> List[str]:
+    """Where the company's news listing links this headline today, when
+    that is not the stored URL. A rebuilt site keeps its releases and
+    changes their addresses: 97 of the 205 releases answering 404 on
+    2026-11-22 were on their company's listing under the same headline.
+    The link may be the release's PDF (Gemdale's listing names each file)."""
+    company = release.company
+    listing = (getattr(company, 'last_working_news_url', '') or getattr(company, 'news_url', '') or '').strip()
+    if not listing:
+        return []
+    page = _plain(listing, proxy_url)
+    html, base = page['html'], page['final_url']
+    if html is None and allow_browser:
+        from core.financing_extraction import fetch_release_page_browser
+        try:
+            base, html = fetch_release_page_browser(listing, proxy_url) if proxy_url \
+                else fetch_release_page_browser(listing)
+        except Exception:  # noqa: BLE001 - the listing is a convenience
+            html = None
+    if not html:
+        return []
+    return headline_links(html, base, release.title, release.url, pdfs=True)
+
+
 def set_release_url(release, url: str) -> None:
     """Point a release at a new URL. A summariser verdict on the row
     (BODY_REJECTED_MARKS) judged the old URL's page, so it goes with the old
@@ -207,183 +781,182 @@ def _clear_verdict(release) -> None:
         release.summary_model = ''
 
 
-def _try_alternates(release, processor, proxy_url: str = '') -> Tuple[Optional[str], Optional[str], str]:
-    """(text, url, note) for the first alternate URL that serves the release,
-    or (None, None, note) listing what was tried."""
-    from core.financing_extraction import ExtractionError, fetch_release_text
-    tried = []
-    for alt in alternate_urls(release):
-        try:
-            text = _through(fetch_release_text, alt, proxy_url)
-        except ExtractionError as exc:
-            tried.append(f'{alt}: {str(exc)[:60]}')
-            continue
-        except Exception as exc:
-            tried.append(f'{alt}: {type(exc).__name__}')
-            continue
-        if processor._body_rejection('news_release', release.id, release.company, release.title, text) is None:
-            return text, alt, f'repaired url from {release.url}'
-        tried.append(f'{alt}: unusable')
+def _moved(release, processor, proxy_url: str, allow_browser: bool, budget: float,
+           guesses: bool, landed: str = '', links=()):
+    """(chosen, url, note) from another address of the same release, or
+    (None, None, what was tried).
+
+    In order: the stored path on the host the stored URL now redirects to;
+    `links`, the pages the stored address itself links under the headline;
+    with `guesses`, the alternates of a URL that answers 404 (plain
+    requests only: they are guesses, six of them); the addresses the
+    company's listing gives this headline. A text found by a link must
+    state the headline (`carries_headline`), one found by a guessed or
+    swapped address must not contradict it, and a candidate that itself
+    lands on another page is no candidate."""
+    from urllib.parse import urlparse, urlunparse
+    from core.news_summaries import headline_mismatch
+    tried: List[str] = []
+    seen = {(release.url or '').rstrip('/')}
+    started = time.monotonic()
+    company_name = release.company.name if release.company_id else ''
+
+    def attempt(url: str, how: str, evidence: bool, by_link: bool = False):
+        if url.rstrip('/') in seen:
+            return None
+        seen.add(url.rstrip('/'))
+        if time.monotonic() - started > budget:
+            tried.append('out of time')
+            return None
+        chosen, walk, _reasons = _walk(
+            release, url, processor, proxy_url,
+            allow_browser and evidence, SOURCES if evidence else QUICK_SOURCES,
+            strong_only=False, budget=MOVED_WALK_BUDGET_S)
+        if chosen and landed_elsewhere(url, walk.landed):
+            tried.append(f'{url}: lands on another page')
+        elif chosen and (carries_headline(release.title, chosen[1]) if by_link
+                         else not headline_mismatch(release.title, chosen[1], company_name)):
+            return chosen, url, f'{how} from {release.url}'
+        else:
+            why = 'another headline' if chosen else (walk.notes[-1][:60] if walk.notes else 'unusable')
+            tried.append(f'{url}: {why}')
+        return None
+
+    stored, now = urlparse(release.url or ''), urlparse(landed or '')
+    if now.netloc and stored.netloc and not _same_site(now.netloc, stored.netloc):
+        swapped = urlunparse((now.scheme, now.netloc, stored.path, '', stored.query, ''))
+        found = attempt(swapped, 'same path on the host it redirects to', True)
+        if found:
+            return found
+    for url in links:
+        found = attempt(url, 'linked under the headline', True, by_link=True)
+        if found:
+            return found
+    if guesses:
+        for url in alternate_urls(release):
+            found = attempt(url, 'repaired url', False)
+            if found:
+                return found
+    for url in listing_urls(release, proxy_url, allow_browser):
+        found = attempt(url, 'found on the listing', True, by_link=True)
+        if found:
+            return found
     return None, None, '; '.join(tried)
 
 
-# A release page that is only a headline and a "Download" link to the PDF:
-# Red Canyon's Wix pages hold 760 characters of menu, title and date, and
-# the release is the PDF beside them. Every fetch ended 'short' and Socrates
-# could not say what the drill results were (2026-11-22).
-MAX_LINKED_PDFS = 3
-LINKED_PDF_TITLE_MATCH = 0.7
-_LINKED_PDF_HEAD_CHARS = 6000
+def _judged_sources(release) -> tuple:
+    """The sources a summariser verdict on this row has covered: the one
+    its text came from and those before it. () for a verdict written before
+    body_source existed: nobody knows what that text was (220 of them, in
+    September 2026, judged a listing teaser the old pipeline had stored,
+    never the release's page)."""
+    source = getattr(release, 'body_source', '') or ''
+    return SOURCES[:SOURCES.index(source) + 1] if source in SOURCES else ()
 
 
-def _same_site(host_a: str, host_b: str) -> bool:
-    strip = lambda h: h.lower()[4:] if h.lower().startswith('www.') else h.lower()  # noqa: E731
-    return bool(host_a) and strip(host_a) == strip(host_b)
+def sources_left(release) -> tuple:
+    return tuple(s for s in SOURCES if s not in _judged_sources(release))
 
 
-def linked_pdf_urls(html, page_url: str) -> List[str]:
-    """The PDFs a release page links on its own host, in page order, links
-    in the page's navigation, header and footer left out."""
-    from urllib.parse import urljoin, urlparse
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, 'html.parser')
-    for tag in soup(['nav', 'header', 'footer']):
-        tag.decompose()
-    host = urlparse(page_url).netloc
-    out: List[str] = []
-    for a in soup.find_all('a', href=True):
-        url = urljoin(page_url, a['href'].strip())
-        p = urlparse(url)
-        if p.scheme not in ('http', 'https') or not p.path.lower().endswith('.pdf'):
-            continue
-        if not _same_site(p.netloc, host):
-            continue
-        if url not in out:
-            out.append(url)
-    return out
-
-
-def pdf_is_the_release(title: str, pdf_text: str) -> bool:
-    """The PDF opens with the release's headline: at least
-    LINKED_PDF_TITLE_MATCH of the title's words (4+ characters) are among the
-    first words of the PDF. A title with fewer than four such words proves
-    nothing either way and is refused."""
-    import re
-    from urllib.parse import unquote
-    words = {w for w in re.findall(r'[a-z0-9]+', unquote(title or '').lower()) if len(w) >= 4}
-    if len(words) < 4:
-        return False
-    head = set(re.findall(r'[a-z0-9]+', (pdf_text or '')[:_LINKED_PDF_HEAD_CHARS].lower()))
-    return len(words & head) / len(words) >= LINKED_PDF_TITLE_MATCH
-
-
-def _try_linked_pdf(release, processor, proxy_url: str = '') -> Tuple[Optional[str], str]:
-    """(text, note) from the PDF the release's page links to, when the page
-    itself holds no body; (None, why not) otherwise. The PDF must be on the
-    page's own host, open with the release's headline and pass the same
-    checks as any body."""
-    from core.financing_extraction import (
-        ExtractionError, fetch_page, fetch_release_text, is_binary_payload, is_pdf_payload,
-    )
-    try:
-        final_url, content_type, body = _through(fetch_page, release.url, proxy_url)
-    except ExtractionError as exc:
-        return None, f'linked pdf: {str(exc)[:80]}'
-    except Exception as exc:  # DNS, TLS, timeouts, 4xx
-        return None, f'linked pdf: {type(exc).__name__}'
-    if is_pdf_payload(content_type, body) or is_binary_payload(content_type, body):
-        return None, ''
-    candidates = linked_pdf_urls(body, final_url)
-    if not candidates:
-        return None, ''
-    tried = []
-    for pdf_url in candidates[:MAX_LINKED_PDFS]:
-        try:
-            text = _through(fetch_release_text, pdf_url, proxy_url)
-        except ExtractionError as exc:
-            tried.append(f'{pdf_url}: {str(exc)[:60]}')
-            continue
-        except Exception as exc:
-            tried.append(f'{pdf_url}: {type(exc).__name__}')
-            continue
-        if not pdf_is_the_release(release.title, text):
-            tried.append(f'{pdf_url}: not this headline')
-            continue
-        reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
-        if reason is None:
-            return text, f'pdf linked from the page: {pdf_url}'
-        tried.append(f'{pdf_url}: {reason}')
-    return None, 'linked pdf: ' + '; '.join(tried)
+def _failure_status(reasons: List[str], notes: List[str], unsafe: str) -> str:
+    """The row's outcome when no source gave a body. The most specific
+    wins: a template page, then the site saying the address is gone, then a
+    bot wall, then a transport failure; 'short' when pages loaded and held
+    nothing."""
+    if unsafe:
+        return 'unsafe'
+    if 'same body as a different release' in reasons:
+        return 'duplicate'
+    lowered = ' | '.join(notes).lower()
+    if 'not-found page' in reasons or 'not found' in lowered or '404 client error' in lowered \
+            or 'http 404' in lowered or '410 client error' in lowered:
+        return 'not_found'
+    if 'challenge page' in reasons or 'challenge' in lowered or 'captcha' in lowered or 'anti-bot' in lowered:
+        return 'challenge'
+    # A source that loaded and held too little is 'short' whatever else
+    # failed beside it; nothing loading at all is an error.
+    if 'short' in reasons:
+        return 'short'
+    return 'error' if notes else 'short'
 
 
 def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = True,
-                         count_attempt: bool = True, override_verdict: bool = False) -> str:
+                         count_attempt: bool = True, override_verdict: bool = False,
+                         quick: bool = False) -> str:
     """Fetch one release's body, store it, chunk and embed it. Returns the
     body_status written. Safe to call on a row that already has text: the
     text is replaced only by a usable fetch, and chunks are rebuilt.
 
-    A summariser verdict (the page is not the release) refuses the row
-    without a fetch, unless ``override_verdict``: an admin's retry of that
-    one release on /admin/news-bodies. A usable body stored that way clears
-    the verdict."""
+    A summariser verdict on the row (the text it read is not the release)
+    leaves the sources after `body_source`, and only a text that reads like
+    a release is taken from them; with none left the row is 'rejected'
+    without a fetch. ``override_verdict``: an admin's retry of that one
+    release on /admin/news-bodies starts again from the page. A body stored
+    either way clears the verdict.
+
+    ``quick``: the page and its PDF only, inside QUICK_BUDGET_S, for a chat
+    tool reading a release while the reader waits."""
     from core.news_summaries import BODY_REJECTED_MARKS
     from mcp_servers.news_content_processor import NewsContentProcessor
 
-    if release.summary_model in BODY_REJECTED_MARKS and not override_verdict:
-        _record(release, 'rejected', 'summariser marked the page as not the release', count_attempt)
+    marked = release.summary_model in BODY_REJECTED_MARKS and not override_verdict
+    sources = sources_left(release) if marked else SOURCES
+    if marked and not sources:
+        _record(release, 'rejected', 'every source has been judged not the release', count_attempt)
         return 'rejected'
     if not release.url:
         _record(release, 'error', 'no url', count_attempt)
         return 'error'
+    if quick:
+        sources = tuple(s for s in sources if s in QUICK_SOURCES)
 
     from mcp_servers.egress_proxy import proxy_url_for
     proxy_url = proxy_url_for(release.company, 'release body')
-    text, note = fetch_release_body(release.url, allow_browser, proxy_url)
-    if note.startswith('unsafe:'):
-        _record(release, 'unsafe', note, count_attempt)
-        return 'unsafe'
-
     processor = NewsContentProcessor()
-    reason = processor._body_rejection('news_release', release.id, release.company, release.title, text)
-    if reason == 'short':
-        # The page may be a headline and a link to the release as a PDF.
-        pdf_text, pdf_note = _try_linked_pdf(release, processor, proxy_url)
-        if pdf_text is not None:
-            text, note, reason, pdf_note = pdf_text, pdf_note, None, ''
-    else:
-        pdf_note = ''
-    if reason:
-        status = _REASON_TO_STATUS.get(reason, 'error')
-        if status == 'short' and not (text or '').strip():
-            # Nothing readable came back. The browser's verdict, when it
-            # ran, is the more specific one; a plain transport failure is
-            # retryable.
-            lowered = note.lower()
-            if 'not found' in lowered or '404 client error' in lowered:
-                status = 'not_found'          # the site itself says the page is gone
-            elif 'challenge' in lowered:
-                status = 'challenge'
-            elif note not in ('plain', 'browser'):
-                status = 'error'
-        if status == 'not_found':
-            # The page is gone at this URL. Most such rows are the crawl's
-            # own doing: a path-relative link resolved against the homepage
-            # (/<slug> for /news/<slug>) or a bare host that now redirects
-            # to www. Try the same slug where the site keeps its releases
-            # before calling the release lost.
-            alt_text, alt_url, alt_note = _try_alternates(release, processor, proxy_url)
-            if alt_text is not None:
-                set_release_url(release, alt_url)
-                text, note, reason = alt_text, alt_note, None
-            else:
-                note = f'{note}; alternates: {alt_note}' if alt_note else note
-        if reason:
-            if pdf_note:
-                note = f'{note}; {pdf_note}'
-            _record(release, status, f'{reason}; {note}', count_attempt)
-            return status
+    budget = QUICK_BUDGET_S if quick else WALK_BUDGET_S
+    chosen, walk, reasons = _walk(release, release.url, processor, proxy_url, allow_browser, sources,
+                                  strong_only=marked, budget=budget)
+    notes = list(walk.notes)
+    status = _failure_status(reasons, notes, walk.unsafe)
+    elsewhere = landed_elsewhere(release.url, walk.landed)
+    if elsewhere and not (chosen and chosen[3]):
+        # The address redirects to some other page (the home page, the
+        # listing): whatever that page says, it is not this release.
+        notes.append(f'redirects to {walk.landed}')
+        chosen, status = None, 'not_found'
 
+    weak_with_link = chosen is not None and not chosen[3] and bool(walk.links)
+    if (chosen is None and status in ('not_found', 'short', 'error') or weak_with_link) \
+            and not quick and not walk.unsafe:
+        # Nothing here that is the release. Most 'not found' rows are the
+        # crawl's own doing (a path-relative link resolved against the
+        # homepage: /<slug> for /news/<slug>) or a site rebuilt with new
+        # addresses; an empty page at the stored address (Westhaven's) is
+        # the same case. Look for the release where the site keeps it now.
+        found = _moved(release, processor, proxy_url, allow_browser, budget / 2,
+                       guesses=(chosen is None and status == 'not_found'),
+                       landed=walk.landed if elsewhere else '', links=walk.links)
+        if found[0] is not None:
+            moved_chosen, new_url, moved_note = found
+            set_release_url(release, new_url)
+            marked = False   # the verdict went with the old address
+            chosen = (moved_chosen[0], moved_chosen[1], f'{moved_chosen[2]}; {moved_note}', moved_chosen[3])
+        elif found[2]:
+            notes.append(f'elsewhere: {found[2]}')
+    if chosen is None:
+        waiting = walk.browser_left_out or quick
+        if marked and walk.read_something and status in ('short', 'error'):
+            # The sources were read and none of them is the release. With
+            # a browser still to ask, the row waits for it. (A row whose
+            # sources could not be read at all keeps that outcome: a 403 or
+            # a bot wall says nothing about the release.)
+            status = 'reread' if waiting else 'rejected'
+        elif marked and waiting and status == 'short':
+            status = 'reread'   # the sources left need the browser
+        _record(release, status, '; '.join(notes) or 'nothing readable', count_attempt)
+        return status
+
+    source, text, note, strong = chosen
     stored_by_processor = False
     if embed:
         try:
@@ -401,7 +974,10 @@ def fetch_and_store_body(release, allow_browser: bool = False, embed: bool = Tru
         NewsRelease.objects.filter(id=release.id).update(full_text=processor._sanitize_text(text))
     release.full_text = text
     _clear_verdict(release)
-    _record(release, 'stored', f'{len(text)} chars via {note}' + ('' if stored_by_processor else ', not embedded'), count_attempt)
+    _record(release, 'stored',
+            f'{len(text)} chars via {note}' + ('' if strong else ', weak')
+            + ('' if stored_by_processor else ', not embedded'),
+            count_attempt, source=source)
     return 'stored'
 
 
@@ -438,22 +1014,58 @@ def store_pasted_body(release, text: str, url: str = '') -> str:
     release.full_text = text
     _clear_verdict(release)  # the admin read the release; the summariser should too
     _record(release, 'stored', f'{len(text)} chars pasted by an admin' + ('' if stored else ', not embedded'),
-            count_attempt=False)
+            count_attempt=False, source='pasted')
     return ''
 
 
+def on_verdict(release_id: int) -> str:
+    """The summariser has just refused this release's stored text (and
+    wiped it). Returns the body_status written: 'reread' with the next
+    sources queued when any are left, 'rejected' when every one has been
+    judged. Called by news_summaries.apply; never raises."""
+    from core.models import NewsRelease
+    try:
+        release = NewsRelease.objects.filter(id=release_id).only('id', 'body_source').first()
+        if release is None:
+            return ''
+        status = 'reread' if sources_left(release) else 'rejected'
+        NewsRelease.objects.filter(id=release_id).update(body_status=status)
+        if status == 'reread':
+            from core.tasks_news_bodies import enqueue_body_fetch
+            enqueue_body_fetch(release_id, countdown=60, force=True)
+        return status
+    except Exception as exc:  # noqa: BLE001 - the summaries must still be applied
+        logger.warning('[NEWS BODY] could not queue a re-read of release %s: %s', release_id, exc)
+        return ''
+
+
+def has_body(release) -> bool:
+    """The row holds a body, not the title-and-date stub the old pipeline
+    left on some (Red Canyon's rows held 100-160 characters)."""
+    from mcp_servers.news_content_processor import MIN_BODY_CHARS
+    return len((release.full_text or '').strip()) >= MIN_BODY_CHARS
+
+
 def missing_body_queryset(days: int = 30, company_id: Optional[int] = None, include_final: bool = False):
-    """Releases inside the window with no stored text that may still be
-    fetched: not tried, or a retryable outcome under the attempt cap."""
-    from datetime import timedelta
+    """Releases inside the window with no body (none, or a stub under
+    MIN_BODY_CHARS) that may be fetched now: see `retry_due`.
+    ``include_final`` takes every one of them, whatever its outcome."""
     from core.models import NewsRelease
     from django.db.models import Q
-    qs = NewsRelease.objects.filter(
-        release_date__gte=timezone.localtime().date() - timedelta(days=days),
-        full_text='',
-    ).exclude(url='')
+    from django.db.models.functions import Length
+    from mcp_servers.news_content_processor import MIN_BODY_CHARS
+    qs = (NewsRelease.objects.filter(release_date__gte=timezone.localtime().date() - timedelta(days=days))
+          .annotate(_body_chars=Length('full_text')).filter(_body_chars__lt=MIN_BODY_CHARS)
+          .exclude(url=''))
     if company_id:
         qs = qs.filter(company_id=company_id)
     if not include_final:
-        qs = qs.filter(body_status__in=RETRYABLE, body_attempts__lt=MAX_ATTEMPTS)
+        now = timezone.now()
+        slow = Q(body_status__in=SLOW_RETRY) | Q(body_status__in=RETRYABLE, body_attempts__gte=MAX_ATTEMPTS)
+        qs = qs.filter(
+            Q(body_status__in=RETRYABLE, body_attempts__lt=MAX_ATTEMPTS)
+            | (slow & Q(body_attempts__lt=WEEKLY_UNTIL, body_checked_at__lte=now - WEEKLY_GAP))
+            | (slow & Q(body_attempts__gte=WEEKLY_UNTIL, body_attempts__lt=GIVE_UP_AT,
+                        body_checked_at__lte=now - MONTHLY_GAP))
+        )
     return qs.select_related('company').order_by('-release_date', '-id')

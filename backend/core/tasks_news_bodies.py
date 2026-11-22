@@ -23,14 +23,18 @@ from celery import shared_task
 from django.core.cache import cache
 
 from core.news_bodies import (
-    FINAL, MAX_ATTEMPTS, fetch_and_store_body, missing_body_queryset,
+    fetch_and_store_body, has_body, missing_body_queryset, retry_due,
 )
 
 logger = logging.getLogger(__name__)
 
 BROWSER_SLOTS = 2
-BROWSER_SLOT_TTL = 240   # seconds; a browser fetch is 5-15 s, a hung one is freed by the TTL
-LOCK_TTL = 300
+# Seconds. A browser fetch is 5-15 s; a release that walks every source
+# (page, its PDFs, the WordPress API, the browser, a download inside the
+# browser session) is held to news_bodies.WALK_BUDGET_S. A hung one is
+# freed by the TTL.
+BROWSER_SLOT_TTL = 400
+LOCK_TTL = 420
 
 
 def _acquire_browser_slot():
@@ -41,7 +45,7 @@ def _acquire_browser_slot():
     return None
 
 
-@shared_task(bind=True, queue='scrape', max_retries=5, soft_time_limit=200, time_limit=260)
+@shared_task(bind=True, queue='scrape', max_retries=5, soft_time_limit=340, time_limit=400)
 def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, force: bool = False,
                             override_verdict: bool = False):
     """``override_verdict``: the admin retried this one release, so a
@@ -57,19 +61,23 @@ def fetch_release_body_task(self, release_id: int, allow_browser: bool = True, f
         if release is None:
             return {'release_id': release_id, 'skipped': 'gone'}
         if not force:
-            if release.full_text:
+            if has_body(release):
                 return {'release_id': release_id, 'skipped': 'has body'}
-            if release.body_status in FINAL or release.body_attempts >= MAX_ATTEMPTS:
+            if not retry_due(release.body_status, release.body_attempts, release.body_checked_at):
                 logger.info('[NEWS BODY] release %s skipped: %s after %d attempts',
                             release_id, release.body_status or 'no status', release.body_attempts)
                 return {'release_id': release_id, 'skipped': release.body_status or 'attempts'}
+        count_attempt = True
         if allow_browser:
             slot = _acquire_browser_slot()
             if slot is None:
                 if self.request.retries < self.max_retries:
                     raise self.retry(countdown=45 + random.randint(0, 30))
-                allow_browser = False   # read without a browser rather than never
-        status = fetch_and_store_body(release, allow_browser=allow_browser, override_verdict=override_verdict)
+                # Read without a browser rather than never. Not an attempt:
+                # the sources that need one have not been asked.
+                allow_browser, count_attempt = False, False
+        status = fetch_and_store_body(release, allow_browser=allow_browser, override_verdict=override_verdict,
+                                      count_attempt=count_attempt)
         logger.info('[NEWS BODY] release %s (%s): %s%s', release_id, release.company.name[:30], status,
                     ' (browser allowed)' if allow_browser else '')
         return {'release_id': release_id, 'status': status, 'browser': bool(slot)}
@@ -118,15 +126,18 @@ def _host_slot(release_id: int) -> int:
         return 0
 
 
-def enqueue_body_fetch(release_id: int, countdown: int = 10) -> None:
+def enqueue_body_fetch(release_id: int, countdown: int = 10, force: bool = False) -> None:
     """What the scrape paths call for a created row, spaced per host
     (HOST_GAP_S). Never raises: a broker hiccup must not fail the scrape
-    that stored the release."""
+    that stored the release. ``force``: the summariser refused the row's
+    text and its next sources are due whatever the attempt count says
+    (news_bodies.on_verdict)."""
     from core.news_bodies import body_fetch_auto
     if not body_fetch_auto():
         return
     try:
         countdown += _host_slot(release_id) * HOST_GAP_S
-        fetch_release_body_task.apply_async(args=[release_id], countdown=countdown)
+        fetch_release_body_task.apply_async(args=[release_id], kwargs={'force': True} if force else {},
+                                            countdown=countdown)
     except Exception as exc:
         logger.warning('[NEWS BODY] could not enqueue release %s: %s', release_id, exc)

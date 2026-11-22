@@ -340,13 +340,29 @@ def fetch_page(url: str, pdf_max_bytes: Optional[int] = None, proxy_url: str = '
             resp.close()
 
 
+FORM_IS_THE_PAGE = 0.5
+
+
 def html_to_text(html) -> str:
     """`html` may be bytes (preferred: bs4 reads the declared charset) or str."""
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, 'html.parser')
-    for tag in soup(['script', 'style', 'noscript', 'nav', 'header', 'footer', 'form', 'iframe', 'svg']):
+    for tag in soup(['script', 'style', 'noscript', 'nav', 'header', 'footer', 'iframe', 'svg']):
         tag.decompose()
+    # A form is a search box or a sign-up, and goes. But an ASP.NET page is
+    # one <form> around everything: Q4's sites (Discovery Silver, Harvest
+    # Gold, Western Exploration; 65 releases on 2026-11-22) rendered to
+    # 127 KB of HTML and came out as no text at all. A form that holds most
+    # of the page's text is the page, and stays.
+    page_chars = len(soup.get_text(strip=True))
+    for form in soup.find_all('form'):
+        if getattr(form, 'decomposed', False):
+            continue
+        if page_chars and len(form.get_text(strip=True)) > FORM_IS_THE_PAGE * page_chars:
+            form.unwrap()
+        else:
+            form.decompose()
     # Prefer the <article>/<main> that holds the release: <body> also carries
     # sidebars and "recent news" lists, and those headlines would reach Claude
     # as if they belonged to this release. But the FIRST such container is
@@ -380,6 +396,10 @@ CHALLENGE_MARKERS = (
     # secure"). Not the bare "in order to continue": 60 real releases say
     # it, if further down than the 400 characters read.
     'not a robot', 'not a spambot', 'site connection is secure',
+    # Cloudflare's managed challenge as a browser renders it (fortunamining.com,
+    # 2026-11-22): "Performing security verification ... verifies you are not
+    # a bot. Verification successful. Waiting for <host> to respond"
+    'performing security verification', 'you are not a bot',
 )
 # A rebuilt site answering an old URL with its own "not found" page, HTTP
 # 200 (qgoldresources.com). Short, and says so at the top.
@@ -479,6 +499,13 @@ def fetch_release_text_browser(url: str, proxy_url: str = '') -> str:
     never inside a gunicorn request. Same SSRF check as the plain fetch;
     the browser follows redirects itself, so the final URL is checked too.
     """
+    return html_to_text(fetch_release_page_browser(url, proxy_url)[1])
+
+
+def fetch_release_page_browser(url: str, proxy_url: str = '') -> tuple:
+    """(landing URL, rendered HTML) of `url` in a headless browser, after the
+    checks fetch_release_text_browser documents. The HTML is what the body
+    fetch reads for the release's PDF link when the page itself is thin."""
     import asyncio
     from .security_utils import is_safe_url
 
@@ -515,12 +542,35 @@ def fetch_release_text_browser(url: str, proxy_url: str = '') -> str:
         raise ExtractionError('Bot challenge did not clear')
     if looks_like_not_found(text):
         raise ExtractionError('Page not found (the site answers the old address with its own 404 page)')
-    return text
+    return final_url, crawl['html']
+
+
+# How crawl4ai words a page it took for a bot wall ("Blocked by anti-bot
+# protection: Cloudflare JS challenge"); it reports those as failures.
+_ANTIBOT_ERROR = re.compile(r'anti-?bot|challenge|captcha', re.I)
+CHALLENGE_RETRIES = 2
+
+
+def _crawl_was_challenged(packed: dict) -> bool:
+    """The browser got a bot wall instead of the page: the rendered text
+    says so, or crawl4ai did. A wall clears in the session that met it, so
+    this is the case for asking again, not for giving up."""
+    if looks_like_challenge(html_to_text(packed['html'])) if packed['html'] else False:
+        return True
+    return not packed['success'] and bool(_ANTIBOT_ERROR.search(packed['error'] or ''))
 
 
 async def _browser_crawl(url: str, proxy_url: str = '') -> dict:
     """One crawl4ai session: html, landing url, status, success. Kept apart
-    from the checks so tests can stand in for the browser."""
+    from the checks so tests can stand in for the browser.
+
+    A bot wall is asked again in the same session, twice at most. Until
+    2026-11-22 the second request was made only when crawl4ai called the
+    first a success; its newer versions report a Cloudflare challenge as a
+    failure, so the retry never ran and 86 releases at Fortuna, GR Silver
+    and Cadillac ended 'error'. Measured that day: first request 403 and the
+    challenge page, second request in the same session 200 and the release
+    (Fortuna 65,357 characters, Cadillac 15,845)."""
     import asyncio
     from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
 
@@ -543,16 +593,153 @@ async def _browser_crawl(url: str, proxy_url: str = '') -> dict:
             page_timeout=60000, wait_until='domcontentloaded',
         ))
         packed = _pack(result)
-        if packed['success'] and looks_like_challenge(html_to_text(packed['html'])):
-            # Cloudflare clears the challenge after a few seconds; wait for
-            # the network to settle and read again.
-            await asyncio.sleep(8)
+        for attempt in range(CHALLENGE_RETRIES):
+            if not _crawl_was_challenged(packed):
+                break
+            # The wall clears a few seconds after it is shown, and the
+            # cookie it sets is this session's. The second ask is a plain
+            # one; the last waits for the network to settle.
+            await asyncio.sleep(4 if attempt == 0 else 8)
             result = await crawler.arun(url=url, config=CrawlerRunConfig(
-                cache_mode='bypass', delay_before_return_html=12.0,
-                page_timeout=120000, wait_until='networkidle',
+                cache_mode='bypass', delay_before_return_html=5.0 if attempt == 0 else 12.0,
+                page_timeout=60000 if attempt == 0 else 120000,
+                wait_until='domcontentloaded' if attempt == 0 else 'networkidle',
             ))
             packed = _pack(result)
+        if packed['success'] and not _crawl_was_challenged(packed) \
+                and len(html_to_text(packed['html'])) < MIN_STORED_TEXT:
+            # A page that fills itself in after load, read too early: Green
+            # Bridge's gave 8,271 characters on one read and under 400 on
+            # the next (2026-11-22). Once more, when the network is quiet.
+            result = await crawler.arun(url=url, config=CrawlerRunConfig(
+                cache_mode='bypass', delay_before_return_html=8.0,
+                page_timeout=90000, wait_until='networkidle',
+            ))
+            later = _pack(result)
+            if later['success'] and len(later['html']) > len(packed['html']):
+                packed = later
         return packed
+
+
+# A file behind a bot wall (Mayfair's and SEGO's releases are PDFs on
+# SiteGround, which answers a plain request 202 and a captcha page): a
+# browser cannot render a PDF, but a request made from the browser session
+# that cleared the wall carries its cookie.
+BROWSER_DOWNLOAD_SETTLE_S = 6
+
+
+def fetch_bytes_browser(url: str, proxy_url: str = '') -> tuple:
+    """(final URL, content type, body bytes) of `url`, asked from a headless
+    browser session that first opened the site's home page. Raises
+    ExtractionError when the URL is refused, the wall did not clear or the
+    file is over PDF_MAX_BYTES."""
+    import asyncio
+    from .security_utils import is_safe_url
+
+    ok, reason = is_safe_url(url)
+    if not ok:
+        raise ExtractionError(f'Refusing to fetch {url}: {reason}')
+    try:
+        final_url, content_type, body = asyncio.run(_browser_download(url, proxy_url))
+    except ExtractionError:
+        raise
+    except Exception as exc:
+        raise ExtractionError(f'Browser download failed: {exc}') from exc
+    if final_url != url:
+        ok, reason = is_safe_url(final_url)
+        if not ok:
+            raise ExtractionError(f'Browser download landed on {final_url}: {reason}')
+    return final_url, content_type, body
+
+
+# The file is asked for by the page itself (fetch, same origin), so the
+# request is the browser's own: its cookies, its TLS and HTTP fingerprint.
+# A request from Playwright's API context carried the cookie and was still
+# answered 403 by Cloudflare (grsilvermining.com) and 202 by SiteGround
+# (segoresources.com) on 2026-11-22.
+_DOWNLOAD_JS = """
+async ([url, max]) => {
+  const r = await fetch(url, {credentials: 'include'});
+  const type = r.headers.get('content-type') || '';
+  const declared = +(r.headers.get('content-length') || 0);
+  if (!r.ok || declared > max) return {status: r.status, type, size: declared, b64: '', url: r.url};
+  const buf = new Uint8Array(await r.arrayBuffer());
+  if (buf.length > max) return {status: r.status, type, size: buf.length, b64: '', url: r.url};
+  let s = '';
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return {status: r.status, type, size: buf.length, b64: btoa(s), url: r.url};
+}
+"""
+BROWSER_DOWNLOAD_TRIES = 2
+
+
+def _downloaded(got) -> bool:
+    return bool(got) and got.get('status') == 200 and bool(got.get('b64')) and 'html' not in (got.get('type') or '')
+
+
+async def _browser_download(url: str, proxy_url: str = '') -> tuple:
+    import asyncio
+    import base64
+    from urllib.parse import urlparse
+    from playwright.async_api import async_playwright
+
+    parts = urlparse(url)
+    home = f'{parts.scheme}://{parts.netloc}/'
+    launch = {'headless': True}
+    if proxy_url:
+        p = urlparse(proxy_url)
+        launch['proxy'] = {'server': f'{p.scheme}://{p.hostname}:{p.port}',
+                           'username': p.username or '', 'password': p.password or ''}
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(**launch)
+        try:
+            got = None
+            # The browser's own user agent first: SiteGround passes it and
+            # answers 502 to a browser that claims another Chrome than it is
+            # (segoresources.com, 2026-11-22). The Chrome one second, for a
+            # wall that turns away anything calling itself headless.
+            for user_agent in (None, FETCH_HEADERS['User-Agent']):
+                context = await (browser.new_context(user_agent=user_agent) if user_agent
+                                 else browser.new_context())
+                page = await context.new_page()
+                for _attempt in range(BROWSER_DOWNLOAD_TRIES):
+                    # The home page, twice if need be: the wall is shown on
+                    # the first load and gone on the next (see _browser_crawl).
+                    try:
+                        await page.goto(home, wait_until='domcontentloaded', timeout=45000)
+                    except Exception:  # noqa: BLE001 - the cookie may be set all the same
+                        pass
+                    await asyncio.sleep(BROWSER_DOWNLOAD_SETTLE_S)
+                    try:
+                        if looks_like_challenge(html_to_text(await page.content())):
+                            continue
+                        # Same origin as the page asking: a site that sends
+                        # its home page to the www host (or away from it)
+                        # refuses a fetch for the other spelling.
+                        here = urlparse(page.url)
+                        ask = url
+                        if here.netloc and here.netloc != parts.netloc and \
+                                here.netloc.lower().replace('www.', '', 1) == parts.netloc.lower().replace('www.', '', 1):
+                            ask = parts._replace(scheme=here.scheme, netloc=here.netloc).geturl()
+                        got = await page.evaluate(_DOWNLOAD_JS, [ask, PDF_MAX_BYTES])
+                    except Exception as exc:  # noqa: BLE001 - a navigation under way, a refused fetch
+                        got = {'status': 0, 'type': '', 'size': 0, 'b64': '', 'url': url, 'error': str(exc)[:120]}
+                        continue
+                    if _downloaded(got):
+                        break
+                await context.close()
+                if _downloaded(got):
+                    break
+            if not got:
+                raise ExtractionError('Browser download: the bot wall did not clear')
+            if got.get('size', 0) > PDF_MAX_BYTES:
+                raise ExtractionError(f"Browser download is {got['size']} bytes, over the limit")
+            if got.get('status') != 200 or not got.get('b64'):
+                raise ExtractionError(f"Browser download returned HTTP {got.get('status')} {got.get('error', '')}".strip())
+            content_type = (got.get('type') or '').split(';')[0].strip().lower()
+            return got.get('url') or url, content_type, base64.b64decode(got['b64'])
+        finally:
+            await browser.close()
 
 
 def _store_full_text(release, text: str) -> None:

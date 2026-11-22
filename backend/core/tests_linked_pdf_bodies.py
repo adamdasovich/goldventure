@@ -34,10 +34,22 @@ PDF_HEAD = (
 
 
 class LinkedPdfUrlsTests(SimpleTestCase):
-    def test_own_host_pdfs_in_page_order_without_navigation(self):
+    def test_own_host_first_then_other_hosts_without_navigation(self):
         self.assertEqual(linked_pdf_urls(HTML, PAGE), [
             'https://www.redcanyonresources.com/_files/ugd/4d0be6_714298.pdf',
             'https://redcanyonresources.com/_files/ugd/second.PDF?x=1',
+            'https://elsewhere.example.com/file.pdf',
+        ])
+
+    def test_the_link_named_by_the_headline_comes_first(self):
+        title = 'Red Canyon Drilling Intercepts Copper-Gold Mineralization at its Camp Target'
+        html = ('<html><body><a href="/files/a.pdf">Red Canyon Closes Financing</a>'
+                f'<a href="https://cdn.example.net/b.pdf">{title}</a>'
+                '<iframe src="/viewer/c.pdf"></iframe></body></html>')
+        self.assertEqual(linked_pdf_urls(html, PAGE, title), [
+            'https://www.redcanyonresources.com/viewer/c.pdf',
+            'https://cdn.example.net/b.pdf',
+            'https://www.redcanyonresources.com/files/a.pdf',
         ])
 
     def test_bytes_and_a_page_without_pdfs(self):

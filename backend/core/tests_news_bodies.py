@@ -11,6 +11,10 @@ from core.news_bodies import (
 )
 
 LONG = ("Gold Terra is pleased to announce the closing of its offering. " * 20).strip()
+# Reads like a release (news_bodies.reads_like_release): a dateline, the
+# symbol in brackets, "(the "Company")", "is pleased to announce".
+STRONG = ("Yellowknife, Northwest Territories, October 10, 2026 - Gold Terra Resource Corp. (TSXV: YGT) "
+          '("Gold Terra" or the "Company") is pleased to announce the closing of its offering. ' * 6).strip()
 
 
 def _release(company, title="Gold Terra Announces Closing", day=date(2026, 10, 10), **kw):
@@ -18,60 +22,90 @@ def _release(company, title="Gold Terra Announces Closing", day=date(2026, 10, 1
                                       release_date=day, url=f"https://x.com/{title[:12]}-{day}", **kw)
 
 
+def page(text="", html=None, status=200, error="", kind="html", final_url=None):
+    """What news_bodies._plain returns for one request."""
+    def answer(url, proxy_url=""):
+        if error:
+            return {"text": None, "html": None, "final_url": url, "kind": "", "status": status if status != 200 else None,
+                    "error": error}
+        body = html if html is not None else (b"<html><body></body></html>" if kind == "html" else None)
+        return {"text": text, "html": body if kind == "html" else None, "final_url": final_url or url,
+                "kind": kind, "status": 200, "error": ""}
+    return answer
+
+
+def by_url(pages, default=None):
+    """A _plain stand-in that answers per URL."""
+    def answer(url, proxy_url=""):
+        fn = pages.get(url, default)
+        if fn is None:
+            return {"text": None, "html": None, "final_url": url, "kind": "", "status": 404,
+                    "error": "HTTPError: 404 Client Error: Not Found for url: " + url}
+        return fn(url, proxy_url)
+    return answer
+
+
 class FetchAndStoreTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(name="Gold Terra Resource Corp.", is_active=True, status="public")
         self.release = _release(self.company)
 
-    def _run(self, plain, browser=None, allow_browser=False, process_result=1):
-        with mock.patch("core.financing_extraction.fetch_release_text", side_effect=plain if callable(plain) else lambda u: plain), \
-             mock.patch("core.financing_extraction.fetch_release_text_browser",
-                        side_effect=browser if callable(browser) else lambda u: browser) as b, \
+    def _run(self, plain, browser=None, allow_browser=False, process_result=1, **kw):
+        """`plain`: a _plain stand-in. `browser`: the rendered page's HTML,
+        or an exception to raise."""
+        def render(url, proxy_url=""):
+            if isinstance(browser, Exception):
+                raise browser
+            return url, browser
+
+        with mock.patch("core.news_bodies._plain", side_effect=plain), \
+             mock.patch("core.financing_extraction.fetch_release_page_browser", side_effect=render) as b, \
              mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
                         return_value=process_result) as p:
-            status = fetch_and_store_body(self.release, allow_browser=allow_browser)
+            status = fetch_and_store_body(self.release, allow_browser=allow_browser, **kw)
         self.release.refresh_from_db()
         return status, b, p
 
     def test_a_readable_page_is_stored_and_embedded(self):
-        status, browser, process = self._run(LONG)
+        status, browser, process = self._run(page(STRONG))
         self.assertEqual(status, "stored")
         self.assertEqual(self.release.body_status, "stored")
+        self.assertEqual(self.release.body_source, "page")
         self.assertEqual(self.release.body_attempts, 1)
         self.assertIsNotNone(self.release.body_checked_at)
         self.assertEqual(process.call_count, 1)
-        self.assertEqual(process.call_args.kwargs["existing_text"], LONG)
+        self.assertEqual(process.call_args.kwargs["existing_text"], STRONG)
         self.assertFalse(browser.called)
 
     def test_the_text_is_kept_when_embedding_fails(self):
-        with mock.patch("core.financing_extraction.fetch_release_text", return_value=LONG), \
+        with mock.patch("core.news_bodies._plain", side_effect=page(STRONG)), \
              mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
                         side_effect=RuntimeError("chroma down")):
             status = fetch_and_store_body(self.release, allow_browser=False)
         self.release.refresh_from_db()
         self.assertEqual(status, "stored")
-        self.assertEqual(self.release.full_text, LONG)
+        self.assertEqual(self.release.full_text, STRONG)
 
     def test_an_empty_shell_falls_back_to_the_browser(self):
-        status, browser, process = self._run("", browser=LONG, allow_browser=True)
+        status, browser, process = self._run(page(""), browser=f"<html><body><p>{STRONG}</p></body></html>",
+                                             allow_browser=True)
         self.assertEqual(status, "stored")
         self.assertTrue(browser.called)
-        self.assertEqual(process.call_args.kwargs["existing_text"], LONG)
+        self.assertEqual(self.release.body_source, "browser")
+        self.assertIn("pleased to announce", process.call_args.kwargs["existing_text"])
 
     def test_an_empty_shell_without_a_browser_is_short_and_retryable(self):
-        status, browser, process = self._run("", allow_browser=False)
+        status, browser, process = self._run(page(""), allow_browser=False)
         self.assertEqual(status, "short")
         self.assertIn("short", RETRYABLE)
         self.assertFalse(process.called)
         self.assertEqual(self.release.full_text, "")
 
-    def test_a_not_found_page_is_final(self):
+    def test_a_not_found_page_is_not_in_the_daily_loop(self):
         from core.financing_extraction import ExtractionError
-        with mock.patch("core.financing_extraction.fetch_release_text", return_value=""), \
-             mock.patch("core.financing_extraction.fetch_release_text_browser",
-                        side_effect=ExtractionError("Page not found (the site answers the old address with its own 404 page)")):
-            status = fetch_and_store_body(self.release, allow_browser=True)
-        self.release.refresh_from_db()
+        status, _, _ = self._run(
+            page(""), allow_browser=True,
+            browser=ExtractionError("Page not found (the site answers the old address with its own 404 page)"))
         # The plain get gave an empty shell and the browser said 404: the
         # browser's verdict is the specific one.
         self.assertEqual(status, "not_found")
@@ -80,25 +114,285 @@ class FetchAndStoreTests(TestCase):
     def test_a_template_page_is_final(self):
         # The same body already stored under another headline of the company
         # is the site's template, not this release.
-        _release(self.company, title="A different headline", day=date(2026, 9, 1), full_text=LONG)
-        status, _, process = self._run(LONG)
+        _release(self.company, title="A different headline", day=date(2026, 9, 1), full_text=STRONG)
+        status, _, process = self._run(page(STRONG))
         self.assertEqual(status, "duplicate")
         self.assertIn("duplicate", FINAL)
         self.assertFalse(process.called)
 
     def test_an_unsafe_url_is_final(self):
-        from core.financing_extraction import ExtractionError
-        status, _, _ = self._run(lambda u: (_ for _ in ()).throw(ExtractionError("Refusing to fetch http://10.0.0.1: private")))
+        status, _, _ = self._run(page(error="Refusing to fetch http://10.0.0.1: private"))
         self.assertEqual(status, "unsafe")
 
-    def test_summariser_rejection_is_respected(self):
-        from core.news_summaries import BODY_REJECTED_MARKS
-        self.release.summary_model = BODY_REJECTED_MARKS[0]
-        self.release.save(update_fields=["summary_model"])
-        with mock.patch("core.financing_extraction.fetch_release_text") as fetch:
-            status = fetch_and_store_body(self.release)
+    # -- which text is the release ---------------------------------------
+
+    def test_page_chrome_gives_way_to_the_rendered_release(self):
+        # Nicola-style: 533 characters of ticker bar pass every old check.
+        chrome = "Gold Terra Announces Closing " + "NASDAQ: X $3.79 TSX.V: Y C$0.46 Data by TradingView Learn more " * 9
+        status, browser, process = self._run(page(chrome), browser=f"<html><body><p>{STRONG}</p></body></html>",
+                                             allow_browser=True)
+        self.assertEqual(status, "stored")
+        self.assertTrue(browser.called)
+        self.assertEqual(self.release.body_source, "browser")
+        self.assertIn("pleased to announce", process.call_args.kwargs["existing_text"])
+
+    def test_a_text_that_is_not_like_a_release_is_still_kept_when_nothing_is_better(self):
+        # A short notice, a release in French: the test ranks, it does not refuse.
+        status, browser, process = self._run(page(LONG), browser=f"<html><body><p>{LONG}</p></body></html>",
+                                             allow_browser=True)
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.body_source, "page")
+        self.assertEqual(process.call_args.kwargs["existing_text"], LONG)
+
+    def test_a_cookie_banner_is_not_a_body(self):
+        banner = ("We use cookies This website uses cookies and other tracking technologies to improve your "
+                  "browsing experience, to measure your interest and to personalise marketing. " * 4)
+        self.release.title = "Gold Terra Reports New High Grade Results as Drilling Program Approaches Completion"
+        self.release.save(update_fields=["title"])
+        status, _, process = self._run(page(""), browser=f"<html><body><p>{banner}</p></body></html>",
+                                       allow_browser=True)
+        self.assertEqual(status, "short")
+        self.assertFalse(process.called)
+
+    def test_the_pdf_the_page_links_is_the_body(self):
+        # Red Canyon: the page is a headline and a Download link.
+        self.release.title = "Gold Terra Announces Closing of Private Placement Offering"
+        self.release.save(update_fields=["title"])
+        pdf_url = "https://cdn.example.net/files/closing.pdf"
+        html = f'<html><body><h1>{self.release.title}</h1><a href="{pdf_url}">Download</a></body></html>'.encode()
+        pdf_text = self.release.title + "\n\n" + STRONG
+        plain = by_url({self.release.url: page("Gold Terra Announces Closing Download", html=html),
+                        pdf_url: page(pdf_text, kind="pdf")})
+        status, browser, process = self._run(plain)
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.body_source, "pdf")
+        self.assertEqual(process.call_args.kwargs["existing_text"], pdf_text)
+        self.assertEqual(self.release.url, f"https://x.com/Gold Terra A-{date(2026, 10, 10)}")  # the page stays the URL
+
+    def test_a_pdf_with_another_headline_is_left_alone(self):
+        self.release.title = "Gold Terra Announces Closing of Private Placement Offering"
+        self.release.save(update_fields=["title"])
+        pdf_url = "https://x.com/files/presentation.pdf"
+        html = f'<html><body><a href="{pdf_url}">Corporate Presentation</a></body></html>'.encode()
+        plain = by_url({self.release.url: page("", html=html),
+                        pdf_url: page("Corporate presentation November 2026 " + STRONG, kind="pdf")})
+        status, _, process = self._run(plain)
+        self.assertEqual(status, "short")
+        self.assertFalse(process.called)
+
+    def test_a_redirect_to_another_page_is_not_the_release(self):
+        # discoverysilver.com's releases land on the new site's home page.
+        self.release.url = "https://old.example.com/news/gold-terra-announces-closing-of-offering"
+        self.release.save(update_fields=["url"])
+        home = "Gold Terra Announces Closing " + LONG
+        status, _, process = self._run(page(home, final_url="https://new.example.com/home"))
+        self.assertEqual(status, "not_found")
+        self.assertFalse(process.called)
+
+    def test_the_same_path_on_the_new_host_is_read(self):
+        old = "https://old.example.com/news/gold-terra-announces-closing-of-offering"
+        new = "https://new.example.com/news/gold-terra-announces-closing-of-offering"
+        self.release.url = old
+        self.release.save(update_fields=["url"])
+        plain = by_url({old: page("Welcome " + LONG, final_url="https://new.example.com/home"),
+                        new: page(STRONG)})
+        status, _, process = self._run(plain)
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, new)
+        self.assertEqual(process.call_args.kwargs["existing_text"], STRONG)
+
+    def test_a_quick_read_asks_the_page_and_its_pdf_only(self):
+        status, browser, _ = self._run(page(""), browser=f"<html><body><p>{STRONG}</p></body></html>",
+                                       allow_browser=True, quick=True, count_attempt=False)
+        self.assertEqual(status, "short")
+        self.assertFalse(browser.called)
+
+
+class VerdictTests(TestCase):
+    """The summariser's "not a release" is a verdict on the text it read."""
+
+    def setUp(self):
+        from core.news_summaries import NOT_A_RELEASE_MARK
+        self.mark = NOT_A_RELEASE_MARK
+        self.company = Company.objects.create(name="Gold Terra Resource Corp.", is_active=True, status="public")
+        self.release = _release(self.company, summary_model=NOT_A_RELEASE_MARK)
+
+    def _fetch(self, plain, browser_html=None, allow_browser=True, **kw):
+        with mock.patch("core.news_bodies._plain", side_effect=plain), \
+             mock.patch("core.financing_extraction.fetch_release_page_browser",
+                        side_effect=lambda u, proxy_url="": (u, browser_html or "<html><body></body></html>")) as b, \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item", return_value=1) as p:
+            status = fetch_and_store_body(self.release, allow_browser=allow_browser, **kw)
+        self.release.refresh_from_db()
+        return status, b, p
+
+    def test_a_verdict_from_before_sources_were_recorded_is_read_again(self):
+        # 220 September verdicts judged a listing teaser, never the page.
+        status, _, process = self._fetch(page(STRONG))
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.summary_model, "")       # the summariser reads the new text
+        self.assertEqual(self.release.body_source, "page")
+
+    def test_the_judged_source_is_not_asked_again(self):
+        NewsRelease.objects.filter(id=self.release.id).update(body_source="page")
+        self.release.refresh_from_db()
+        status, browser, process = self._fetch(page(STRONG), browser_html=f"<html><body><p>{STRONG} More.</p></body></html>")
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.body_source, "browser")
+        self.assertTrue(browser.called)
+
+    def test_after_a_verdict_only_a_text_that_reads_like_a_release_is_stored(self):
+        NewsRelease.objects.filter(id=self.release.id).update(body_source="page")
+        self.release.refresh_from_db()
+        status, _, process = self._fetch(page(LONG), browser_html=f"<html><body><p>{LONG}</p></body></html>")
         self.assertEqual(status, "rejected")
-        self.assertFalse(fetch.called)
+        self.assertFalse(process.called)
+        self.assertEqual(self.release.summary_model, self.mark)
+
+    def test_without_a_browser_the_row_waits_for_one(self):
+        NewsRelease.objects.filter(id=self.release.id).update(body_source="page")
+        self.release.refresh_from_db()
+        status, browser, _ = self._fetch(page(LONG), allow_browser=False)
+        self.assertEqual(status, "reread")
+        self.assertIn("reread", RETRYABLE)
+        self.assertFalse(browser.called)
+
+    def test_a_row_that_cannot_be_read_keeps_that_outcome(self):
+        # A 403 says nothing about the release: not 'rejected'.
+        status, _, _ = self._fetch(page(status=403, error="HTTPError: 403 Client Error: Forbidden for url: x"),
+                                   allow_browser=False)
+        self.assertEqual(status, "error")
+
+    def test_every_source_judged_is_final_without_a_fetch(self):
+        NewsRelease.objects.filter(id=self.release.id).update(body_source="browser_pdf")
+        self.release.refresh_from_db()
+        with mock.patch("core.news_bodies._plain") as plain:
+            status = fetch_and_store_body(self.release, allow_browser=True)
+        self.assertEqual(status, "rejected")
+        self.assertFalse(plain.called)
+
+    def test_an_admin_retry_starts_from_the_page(self):
+        NewsRelease.objects.filter(id=self.release.id).update(body_source="browser_pdf")
+        self.release.refresh_from_db()
+        status, _, _ = self._fetch(page(LONG), override_verdict=True, allow_browser=False)
+        self.assertEqual(status, "stored")
+
+    def test_the_summariser_queues_the_next_sources(self):
+        from core.news_bodies import on_verdict
+        NewsRelease.objects.filter(id=self.release.id).update(body_source="page", body_status="stored")
+        with mock.patch("core.tasks_news_bodies.fetch_release_body_task.apply_async") as enqueue:
+            self.assertEqual(on_verdict(self.release.id), "reread")
+        self.assertEqual(enqueue.call_args.kwargs["args"], [self.release.id])
+        self.assertEqual(enqueue.call_args.kwargs["kwargs"], {"force": True})
+        NewsRelease.objects.filter(id=self.release.id).update(body_source="browser_pdf")
+        with mock.patch("core.tasks_news_bodies.fetch_release_body_task.apply_async") as enqueue:
+            self.assertEqual(on_verdict(self.release.id), "rejected")
+        self.assertFalse(enqueue.called)
+
+
+class RetryTests(TestCase):
+    def test_daily_then_weekly_then_monthly_then_never(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from core.news_bodies import GIVE_UP_AT, WEEKLY_UNTIL, retry_due
+        now = timezone.now()
+        self.assertTrue(retry_due("short", 2, now, now))
+        self.assertFalse(retry_due("short", MAX_ATTEMPTS, now - timedelta(days=6), now))
+        self.assertTrue(retry_due("error", MAX_ATTEMPTS, now - timedelta(days=8), now))
+        self.assertFalse(retry_due("error", WEEKLY_UNTIL, now - timedelta(days=8), now))
+        self.assertTrue(retry_due("challenge", WEEKLY_UNTIL, now - timedelta(days=31), now))
+        self.assertFalse(retry_due("short", GIVE_UP_AT, now - timedelta(days=400), now))
+        self.assertFalse(retry_due("short", MAX_ATTEMPTS, None, now))
+
+    def test_a_missing_page_is_asked_again_on_the_slow_steps_only(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from core.news_bodies import retry_due
+        now = timezone.now()
+        self.assertFalse(retry_due("not_found", 1, now - timedelta(days=2), now))
+        self.assertTrue(retry_due("not_found", 1, now - timedelta(days=8), now))
+        for final in ("duplicate", "unsafe", "rejected", "stored"):
+            self.assertFalse(retry_due(final, 0, now - timedelta(days=90), now), final)
+
+    def test_the_queryset_agrees_and_takes_stub_bodies(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        company = Company.objects.create(name="Gold Terra Resource Corp.", is_active=True, status="public")
+        today, now = timezone.localtime().date(), timezone.now()
+        due = _release(company, title="Weekly due", day=today, body_status="error", body_attempts=MAX_ATTEMPTS)
+        not_due = _release(company, title="Tried yesterday", day=today, body_status="error", body_attempts=MAX_ATTEMPTS)
+        gone = _release(company, title="Gone last week", day=today, body_status="not_found", body_attempts=1)
+        stub = _release(company, title="A title stub", day=today, full_text="Gold Terra Announces Closing 2026-10-10")
+        NewsRelease.objects.filter(id__in=[due.id, gone.id]).update(body_checked_at=now - timedelta(days=8))
+        NewsRelease.objects.filter(id=not_due.id).update(body_checked_at=now - timedelta(days=1))
+        ids = set(missing_body_queryset(days=7).values_list("id", flat=True))
+        self.assertEqual(ids, {due.id, gone.id, stub.id})
+
+
+class SourceHelperTests(TestCase):
+    def test_reads_like_release(self):
+        from core.news_bodies import reads_like_release
+        self.assertTrue(reads_like_release(STRONG))
+        self.assertFalse(reads_like_release(LONG))                     # one mark only
+        self.assertFalse(reads_like_release(STRONG[:300]))             # too short
+        disclaimer = ("Certain statements are forward-looking statements. The Company's qualified person has "
+                      "reviewed this website. Silver Tiger announces nothing here. " * 12)
+        self.assertFalse(reads_like_release(disclaimer))               # no mark naming the issuer
+
+    def test_the_headline_anchor_and_the_strict_headline_test(self):
+        from core.news_bodies import _anchor_is_headline, carries_headline
+        title = "Westhaven Reports New High Grade South Zone Results as Resource Drilling Program Approaches Completion"
+        other = "Westhaven Reports New High-Grade South Zone Results Including 23m Grading 6.69 g/t Au"
+        self.assertTrue(_anchor_is_headline(title, title))
+        self.assertTrue(_anchor_is_headline(f"Sep 22, 2026 {title} Read more", title))       # a card
+        self.assertTrue(_anchor_is_headline(title[:95], title))                               # cut short, barely
+        self.assertFalse(_anchor_is_headline("Westhaven Reports New High Grade South Zone Results", title))
+        self.assertFalse(_anchor_is_headline(other, title))
+        self.assertTrue(carries_headline(title, "News\n" + title + "\nVancouver, B.C."))
+        self.assertFalse(carries_headline(title, other + " and more about the South Zone results program"))
+
+    def test_landed_elsewhere(self):
+        from core.news_bodies import landed_elsewhere
+        url = "https://discoverysilver.com/English/news/press-releases-details/2026/Discovery-Reports-Record/default.aspx"
+        self.assertTrue(landed_elsewhere(url, "https://dsvmining.com/English/home/default.aspx"))
+        self.assertFalse(landed_elsewhere(url, url))
+        self.assertFalse(landed_elsewhere("https://a.com/news/some-release", "https://www.a.com/en/news/some-release/"))
+        self.assertFalse(landed_elsewhere(url, ""))
+
+    def test_an_asp_net_page_keeps_its_text_and_a_search_form_goes(self):
+        from core.financing_extraction import html_to_text
+        wrapped = f"<html><body><form id='form1'><div>{STRONG}</div><form><input name='q'>Search</form></form></body></html>"
+        self.assertIn("pleased to announce", html_to_text(wrapped))
+        small = f"<html><body><form>Subscribe to our newsletter</form><div>{STRONG}</div></body></html>"
+        self.assertNotIn("Subscribe", html_to_text(small))
+        self.assertIn("pleased to announce", html_to_text(small))
+
+    def test_a_bot_wall_is_asked_again(self):
+        from core.financing_extraction import _crawl_was_challenged
+        wall = {"html": "<html><body>Performing security verification. This page verifies you are not a bot.</body></html>",
+                "success": False, "error": "Blocked by anti-bot protection: Cloudflare JS challenge"}
+        self.assertTrue(_crawl_was_challenged(wall))
+        self.assertTrue(_crawl_was_challenged({"html": "", "success": False,
+                                               "error": "Blocked by anti-bot protection: Cloudflare JS challenge"}))
+        self.assertFalse(_crawl_was_challenged({"html": f"<html><body>{STRONG}</body></html>", "success": True, "error": ""}))
+        self.assertFalse(_crawl_was_challenged({"html": "", "success": False, "error": "net::ERR_NAME_NOT_RESOLVED"}))
+
+    def test_the_wordpress_api_gives_the_attached_pdf(self):
+        from core import news_bodies
+        title = "High-Grade Gold Near Surface at Duquesne West Including Seven Grams"
+        api = {
+            "https://g.com/wp-json/wp/v2/types": {"press-release": {"rest_base": "press-release"}, "post": {"rest_base": "posts"}},
+            "https://g.com/wp-json/wp/v2/press-release?slug=high-grade-gold&_fields=id,title,content":
+                [{"id": 7, "title": {"rendered": title}, "content": {"rendered": ""}}],
+            "https://g.com/wp-json/wp/v2/media?parent=7&_fields=source_url,mime_type":
+                [{"source_url": "https://g.com/wp-content/uploads/nr.pdf", "mime_type": "application/pdf"}],
+        }
+        pdf_text = "PRESS RELEASE " + title + " " + LONG
+        with mock.patch("core.news_bodies._wp_json", side_effect=lambda url, proxy: api[url]), \
+             mock.patch("core.news_bodies._plain", side_effect=page(pdf_text, kind="pdf")):
+            text, note = news_bodies._wordpress("https://g.com/press-release/high-grade-gold/", title, "", False)
+        self.assertEqual(text, pdf_text)
+        self.assertIn("pdf attached to the post", note)
 
 
 class MissingQuerysetTests(TestCase):
@@ -112,6 +406,8 @@ class MissingQuerysetTests(TestCase):
         self.has_text = _release(self.company, title="Has text", day=today, full_text=LONG, body_status="stored")
 
     def test_only_retryable_rows_under_the_cap(self):
+        # The exhausted row and the missing page have no check date: their
+        # weekly step is not due (RetryTests covers the due case).
         ids = set(missing_body_queryset(days=7).values_list("id", flat=True))
         self.assertEqual(ids, {self.fresh.id, self.tried.id})
 
@@ -181,13 +477,24 @@ class OnDemandAttemptTests(TestCase):
         # Dated from today: the queryset's window is the last 30 days.
         from django.utils import timezone
         release = _release(company, title="Asset Purchase Agreement", day=timezone.localtime().date())
-        with mock.patch("core.financing_extraction.fetch_release_text", return_value=""):
+        with mock.patch("core.news_bodies._plain", side_effect=page("")):
             for _ in range(3):
-                fetch_and_store_body(release, allow_browser=False, embed=False, count_attempt=False)
+                fetch_and_store_body(release, allow_browser=False, embed=False, count_attempt=False, quick=True)
         release.refresh_from_db()
         self.assertEqual(release.body_status, "short")
         self.assertEqual(release.body_attempts, 0)
         self.assertIn(release.id, missing_body_queryset(days=30).values_list("id", flat=True))
+
+    def test_a_read_without_its_browser_slot_is_not_an_attempt(self):
+        from core.tasks_news_bodies import fetch_release_body_task
+        company = Company.objects.create(name="Discovery Silver Corp.", is_active=True, status="public")
+        release = _release(company, title="Asset Purchase Agreement")
+        with mock.patch("core.tasks_news_bodies._acquire_browser_slot", return_value=None), \
+             mock.patch("core.tasks_news_bodies.fetch_release_body_task.max_retries", 0), \
+             mock.patch("core.tasks_news_bodies.fetch_and_store_body", return_value="short") as f:
+            fetch_release_body_task.apply(args=[release.id]).get()
+        self.assertFalse(f.call_args.kwargs["allow_browser"])
+        self.assertFalse(f.call_args.kwargs["count_attempt"])
 
 
 class RegistrationTests(TestCase):
@@ -206,14 +513,20 @@ class RegistrationTests(TestCase):
 
 
 class HttpErrorMappingTests(TestCase):
-    def test_a_404_from_the_plain_fetch_is_final(self):
+    def test_a_404_from_the_plain_fetch_is_not_found(self):
         company = Company.objects.create(name="Silverco Mining", is_active=True, status="public")
         release = _release(company, title="Intercepts")
-        import requests
-        with mock.patch("core.financing_extraction.fetch_release_text",
-                        side_effect=requests.HTTPError("404 Client Error: Not Found for url: x")):
+        with mock.patch("core.news_bodies._plain", side_effect=by_url({})):
             status = fetch_and_store_body(release, allow_browser=False)
         self.assertEqual(status, "not_found")
+
+    def test_a_refused_request_is_an_error(self):
+        company = Company.objects.create(name="Silverco Mining", is_active=True, status="public")
+        release = _release(company, title="Intercepts")
+        with mock.patch("core.news_bodies._plain",
+                        side_effect=page(status=403, error="HTTPError: 403 Client Error: Forbidden for url: x")):
+            status = fetch_and_store_body(release, allow_browser=False)
+        self.assertEqual(status, "error")
 
 
 class UrlRepairTests(TestCase):
@@ -223,6 +536,14 @@ class UrlRepairTests(TestCase):
         self.release = _release(self.company, title="Silverco Intercepts Silver")
         self.release.url = "https://www.silvercomining.com/silverco-intercepts-silver"
         self.release.save(update_fields=["url"])
+
+    def _fetch(self, pages):
+        with mock.patch("core.news_bodies._plain", side_effect=by_url(pages)), \
+             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
+                        return_value=1):
+            status = fetch_and_store_body(self.release, allow_browser=False)
+        self.release.refresh_from_db()
+        return status
 
     def test_alternates_prefer_the_cached_listing_and_stay_on_the_host(self):
         from core.news_bodies import alternate_urls
@@ -236,28 +557,31 @@ class UrlRepairTests(TestCase):
 
     def test_a_not_found_page_is_repaired_from_an_alternate(self):
         good = "https://www.silvercomining.com/news/silverco-intercepts-silver"
-
-        def fetch(url):
-            if url == good:
-                return LONG
-            raise Exception("404 Client Error: Not Found for url: " + url)
-
-        with mock.patch("core.financing_extraction.fetch_release_text", side_effect=fetch), \
-             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
-                        return_value=1):
-            status = fetch_and_store_body(self.release, allow_browser=False)
-        self.release.refresh_from_db()
+        status = self._fetch({good: page(LONG)})
         self.assertEqual(status, "stored")
         self.assertEqual(self.release.url, good)
         self.assertEqual(self.release.body_status, "stored")
 
     def test_no_alternate_answers_stays_not_found(self):
-        with mock.patch("core.financing_extraction.fetch_release_text",
-                        side_effect=Exception("404 Client Error: Not Found")), \
-             mock.patch("mcp_servers.news_content_processor.NewsContentProcessor._process_news_item",
-                        return_value=1):
-            status = fetch_and_store_body(self.release, allow_browser=False)
-        self.release.refresh_from_db()
+        status = self._fetch({})
+        self.assertEqual(status, "not_found")
+        self.assertEqual(self.release.url, "https://www.silvercomining.com/silverco-intercepts-silver")
+
+    def test_a_rebuilt_site_is_followed_from_its_listing(self):
+        moved = "https://www.silvercomining.com/press/2026/silver-intercepts-41"
+        listing = (f'<html><body><a href="/press/2026/another">Silverco Closes Financing</a>'
+                   f'<a href="{moved}">Silverco Intercepts Silver</a></body></html>').encode()
+        text = "Silverco Intercepts Silver\n" + STRONG
+        status = self._fetch({"https://www.silvercomining.com/news": page("listing", html=listing),
+                              moved: page(text)})
+        self.assertEqual(status, "stored")
+        self.assertEqual(self.release.url, moved)
+
+    def test_a_listing_link_to_another_release_is_refused(self):
+        moved = "https://www.silvercomining.com/press/2026/silver-intercepts-41"
+        listing = f'<html><body><a href="{moved}">Silverco Intercepts Silver</a></body></html>'.encode()
+        status = self._fetch({"https://www.silvercomining.com/news": page("listing", html=listing),
+                              moved: page("Silverco Closes Financing\n" + STRONG)})
         self.assertEqual(status, "not_found")
         self.assertEqual(self.release.url, "https://www.silvercomining.com/silverco-intercepts-silver")
 
