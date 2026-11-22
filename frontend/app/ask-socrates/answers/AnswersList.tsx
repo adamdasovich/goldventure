@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import ChipGroup, {
   PHONE_TARGET,
   type ChipClasses,
 } from "@/components/ui/ChipGroup";
-import type { SocratesPublicRow } from "@/lib/api";
+import { socratesAPI, type SocratesPublicRow } from "@/lib/api";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
 
@@ -31,11 +31,36 @@ function fmtDate(iso: string | null) {
  * the URL on the client so the page itself stays on ISR; the company dock
  * links here with ?company=<id>.
  */
-export default function AnswersList({ rows }: { rows: SocratesPublicRow[] }) {
+export default function AnswersList({
+  rows: served,
+}: {
+  rows: SocratesPublicRow[];
+}) {
   const params = useSearchParams();
   const router = useRouter();
   const companyParam = params.get("company");
   const companyId = companyParam ? parseInt(companyParam, 10) : null;
+
+  /* The served rows are the page's ISR copy: up to five minutes old, then
+     stale for one more visit, and each of the two pm2 instances keeps its
+     own (a revalidatePath reaches only the instance that ran it). An answer
+     published a moment ago was still "No answers are published yet" here.
+     The API clears its list the moment an answer is published, unpublished
+     or deleted, so it is read once on arrival; a failure keeps the served
+     rows. */
+  const [rows, setRows] = useState(served);
+  useEffect(() => {
+    let cancelled = false;
+    socratesAPI
+      .publicList()
+      .then((r) => {
+        if (!cancelled && Array.isArray(r.results)) setRows(r.results);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     trackSocrates("answers_open", {
