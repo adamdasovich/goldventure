@@ -254,6 +254,71 @@ class DailyChainTests(TestCase):
         self.assertEqual(ic.apply_split_adjustments(row.index, [row], d2), [])
         self.assertTrue(IndexEvent.objects.filter(index__code='jmi', kind='share_change', date=d2).exists())
 
+    def _restated_before_the_spell(self, ticker, ratio):
+        """Base the indexes, give day two flat closes, and mark `ticker`'s
+        history as restated `ratio`:1 through a day a fortnight before the
+        base: a consolidation that predates the spell, restated only now."""
+        ic.set_base(BASE)
+        d2 = ic.next_trading_day(BASE)
+        for t, p in [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d2, p)
+        through = ic.last_trading_days(BASE, 12)[0]
+        marker = f'split-adj {ratio}:1 to {through.isoformat()}'
+        StockPrice.objects.filter(company=self.companies[ticker], date__lte=through).update(
+            source=f'Stockwatch ({marker})')
+        return d2, marker
+
+    def test_a_restatement_that_predates_an_open_spell_leaves_its_count(self):
+        """Avalon, 2026-11-22: a 180:1 consolidation of July, restated in
+        November, months after the spell opened on the post-consolidation
+        count. The open path divided the count by any marker the spell had
+        not recorded, whatever its `through`: 4,642,336 would have become
+        25,790 at the next run. The count stands, the spell records the
+        marker, nothing moves."""
+        d2, marker = self._restated_before_the_spell('A', 180)
+        v1 = IndexValue.objects.get(index__code='jmi', date=BASE)
+        v2 = ic.run_day(d2)['jmi']
+        for code in ('jmi', 'jmi-gold'):
+            row = IndexConstituent.objects.get(index__code=code, company=self.companies['A'])
+            self.assertEqual(row.shares, 50_000_000)
+            self.assertEqual(row.split_markers, [marker])
+        self.assertFalse(IndexEvent.objects.filter(kind__in=['share_change', 'restatement']).exists())
+        self.assertEqual(v2.divisor, v1.divisor_after)
+        self.assertAlmostEqual(float(v2.level), 1000.0, places=3)
+        self.assertEqual(ic.verify(v2.index), [])
+        self.assertEqual(ic.verify(IndexValue.objects.get(index__code='jmi-gold', date=d2).index), [])
+        # And never later: the marker is on the ledger.
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['A'])
+        self.assertEqual(ic.apply_split_adjustments(row.index, [row], d2), [])
+
+    def test_a_restatement_that_predates_the_spell_still_divides_a_stale_count(self):
+        """The other case with the same dates: the consolidation fell just
+        before the spell opened and the spell took the old count (the
+        exchange's figure had not caught up). The exchange's count today is
+        a tenth of the spell's, so the restatement applies as it always
+        did, absorbed by the divisor."""
+        d2, marker = self._restated_before_the_spell('A', 10)
+        Company.objects.filter(pk=self.companies['A'].pk).update(shares_outstanding=5_000_000)
+        v2 = ic.run_day(d2)['jmi']
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['A'])
+        self.assertEqual(row.shares, 5_000_000)
+        self.assertEqual(row.split_markers, [marker])
+        ev = IndexEvent.objects.get(index__code='jmi', kind='share_change', detail__company_id=self.companies['A'].id)
+        self.assertEqual((ev.detail['shares_before'], ev.detail['shares_after']), (50_000_000, 5_000_000))
+        self.assertAlmostEqual(float(v2.level), 1000.0, places=3)     # the divisor took it
+        self.assertEqual(ic.verify(v2.index), [])
+
+    def test_a_frozen_spell_is_still_released_by_a_restatement_that_predates_it(self):
+        """A freeze carried into a new spell is in old-share terms whatever
+        the count says: the restatement goes through as before."""
+        d2, _marker = self._restated_before_the_spell('A', 10)
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['A'])
+        row.held_price = Decimal('1.00')
+        row.held_since = BASE
+        row.save(update_fields=['held_price', 'held_since'])
+        changed = ic.apply_split_adjustments(row.index, [row], d2)
+        self.assertEqual(changed[0]['shares_after'], 5_000_000)
+
     def test_a_restatement_with_an_earlier_through_than_one_applied_is_applied(self):
         """Two consolidations found out of order: a 10:1 restated through
         d2 and applied, then a 2:1 restated through BASE (an earlier

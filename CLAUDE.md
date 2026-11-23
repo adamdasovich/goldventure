@@ -778,17 +778,19 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   count too (`restate_closed_spells`, every daily run, divisor-neutral);
   `verify` pairs each day's count with the close it was priced on, so a
   day past `through` still carried on a restated close recomputes on the
-  restated count. **Before restating a history, look at the company's open
-  spells:** `apply_split_adjustments` divides an open spell's count by any
-  marker the spell has not recorded, whatever the marker's `through`, so a
-  restatement made today for a consolidation that predates the spell cuts a
-  count that is already post-consolidation at the next run (found
-  2026-11-22, before it ran: Avalon's would have gone 4.6M to 25,790). For
-  such a spell (`effective_from > through`) append the marker to its
-  `split_markers` after the restatement, as a spell opened later records
-  itself; play the next run in a rolled-back transaction and `verify` before
-  writing. Until the run that restates closed spells, `index_verify` reports
-  their days as differences; that is expected. An accept is dated to the day whose divisor it adjusted and a
+  restated count. A restatement made today for a consolidation that
+  predates an open spell (`through` before the spell's first day) leaves
+  that spell's count alone when the count is the exchange's of today rather
+  than that count times the ratio (`_count_already_restated`): the spell
+  records the marker and no event is written. Until 2026-11-22 the open path
+  divided the count by any marker the spell had not recorded (Avalon's July
+  180:1, restated in November, would have taken its count from 4.6M to
+  25,790 at the next run; that day the marker was written by hand onto the
+  eight open spells concerned). A frozen spell, and a count that is nearer
+  the exchange's once restated, still take the restatement. Before a
+  restatement that touches index members, play the next run in a rolled-back
+  transaction and `verify`; until the run that restates closed spells,
+  `index_verify` reports their days as differences, which is expected. An accept is dated to the day whose divisor it adjusted and a
   forced recompute of that day replays it. An accepted share count is
   snapshotted at the pending review's reference date and is the baseline
   there. Moves inside 5x flow. Since C29 (2026-10-31) a no-trade day has no

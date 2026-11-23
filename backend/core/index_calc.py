@@ -49,6 +49,7 @@ Every divisor change is an IndexEvent with before and after values.
 """
 
 import logging
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -889,6 +890,21 @@ def split_markers(company_ids: Iterable[int]) -> Dict[int, List[SplitMarker]]:
     return {cid: sorted(ms.values(), key=lambda t: (t[3], t[0])) for cid, ms in out.items()}
 
 
+def _count_already_restated(r, a: Decimal, b: Decimal) -> bool:
+    """For a restatement whose period ended before the spell opened: is the
+    spell's count already in new-share terms? Judged against the exchange's
+    count on the company today, which is in new terms: the spell's count as
+    it stands, or that count restated A:B, whichever is the nearer. False
+    when there is no count to compare with, which leaves the restatement to
+    be applied as it always was."""
+    current = getattr(r.company, 'shares_outstanding', None)
+    if not current or current <= 0 or not r.shares or r.shares <= 0:
+        return False
+    as_it_stands = abs(math.log(float(r.shares) / float(current)))
+    restated = abs(math.log(float(Decimal(r.shares) * b / a) / float(current)))
+    return as_it_stands < restated
+
+
 def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dict]:
     """When the feed restates a constituent's price history for a split or
     consolidation after its spell opened ('split-adj A:B to DATE', A old
@@ -897,12 +913,32 @@ def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dic
     when it opened, so a restatement made before then (the whole
     reconstructed period) is never applied to a count that already
     reflects it. Whether the index level needs a divisor adjustment is
-    decided by _absorb_restatements from the returned details."""
+    decided by _absorb_restatements from the returned details.
+
+    A restatement made today can also be for a consolidation that predates
+    the spell (`through` before the spell's first day): the history was
+    simply never restated at the time. The spell then opened on prints in
+    new-share terms and, when its count is the exchange's of today rather
+    than that count times the ratio, on a count in new terms too. Nothing
+    is to be restated; the marker goes on the spell's ledger as one it
+    already reflects, which is what a spell opened after the restatement
+    records itself, and no event is written. Until 2026-11-22 the count was
+    divided regardless: restating Avalon's July 180:1 in November would have
+    taken its count of 21 September from 4,642,336 to 25,790 at the next
+    run. A frozen spell is left to the rule above (its held price is in old
+    terms, and the release goes through the restatement), and so is a count
+    that is nearer the exchange's once restated (a consolidation in the
+    days before the spell opened, on a count not yet caught up)."""
     changed = []
     markers = split_markers([r.company_id for r in rows])
     for r in rows:
         for marker, a, b, through in markers.get(r.company_id, []):
             if marker in (r.split_markers or []) or a <= 0 or b <= 0:
+                continue
+            if (r.effective_from > through and r.held_price is None
+                    and _count_already_restated(r, a, b)):
+                r.split_markers = list(r.split_markers or []) + [marker]
+                r.save(update_fields=['split_markers'])
                 continue
             before = r.shares
             r.shares = int(round(float(Decimal(before) * b / a)))
