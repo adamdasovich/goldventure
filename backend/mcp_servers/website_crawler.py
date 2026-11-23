@@ -3403,6 +3403,10 @@ def _url_slug(url: str) -> str:
     return unquote(urlparse(url).path.rstrip('/').rsplit('/', 1)[-1])
 
 
+# Rows with a page link, in the same column layout, before a UIkit row whose
+# only link is its PDF is read as a release (strategy 5b-UIKIT).
+UIKIT_PDF_MIN_PAGE_ROWS = 3
+
 # Undated releases on one page before its script data is looked at.
 SCRIPT_DATA_MIN_ITEMS = 3
 RAW_READS_PER_CRAWL = 2
@@ -7452,7 +7456,16 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # STRATEGY 5b-UIKIT: Scottie Resources UIKit Grid pattern
                 # Uses uk-grid with date in first column, title in second, links in third
                 # Structure: div[uk-grid] > div.uk-width-1-4@s (date) + div.uk-width-expand@s (title) + div (VIEW/PDF links)
+                #
+                # A row whose only link is its PDF is the release too, where
+                # the same list has rows with a page link: Azimut gives a
+                # page to its 33 newest releases and a PDF alone to the 464
+                # before them, and only the 33 were ever read (2026-11-23).
+                # Without such rows beside it a dated PDF row may be a list
+                # of filings, and is left alone.
                 # ============================================================
+                uikit_page_rows: Counter = Counter()   # rows with a page link, by column layout
+                uikit_pdf_rows: List[Tuple[tuple, Dict]] = []
                 for grid in soup.select('[uk-grid], .uk-grid'):
                     try:
                         # Look for the three-column structure
@@ -7500,7 +7513,18 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                                         href = link_href
                                         break
 
+                        layout = tuple(' '.join(col.get('class') or []) for col in columns)
                         if not href:
+                            pdf_link = grid.find('a', href=re.compile(r'\.pdf(?:$|[?#])', re.I))
+                            pdf_url = _safe_urljoin(news_url, pdf_link['href'].strip()) if pdf_link else None
+                            if pdf_url:
+                                uikit_pdf_rows.append((layout, {
+                                    'title': clean_news_title(title, pdf_url),
+                                    'url': pdf_url,
+                                    'date': date_str,
+                                    'document_type': 'news_release',
+                                    'year': date_str[:4],
+                                }))
                             continue
 
                         # Build full URL
@@ -7514,10 +7538,14 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             'document_type': 'news_release',
                             'year': date_str[:4] if date_str else None
                         }
+                        uikit_page_rows[layout] += 1
                         _add_news_item(news_by_url, news, cutoff_date, "UIKIT")
                     except Exception as e:
                         logger.debug(f"Skipping malformed news item: {e}")
                         continue  # Skip malformed item, continue with next
+                for layout, news in uikit_pdf_rows:
+                    if uikit_page_rows[layout] >= UIKIT_PDF_MIN_PAGE_ROWS:
+                        _add_news_item(news_by_url, news, cutoff_date, "UIKIT-PDF")
 
                 # ============================================================
                 # STRATEGY 5b: ATEX Resources - Article with time element
