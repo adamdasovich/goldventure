@@ -844,15 +844,20 @@ in `claude_integration/client_optimized.py` streams it.
   `question-of-the-day/` (templated from a release of the last 4 days,
   deterministic per day), `glossary-terms/` (the underline pass in
   `SocratesMarkdown`).
-- **Published answers (2026-11-22):** an answer is public only once its
-  dialogue is published. 154 dialogues had been answered and none published
-  until that day, when 44 of the owner's own went out (ids on the server,
-  `/root/socrates_publish_batch_2026_11_22.json` and
-  `socrates_publish_ten_2026_11_22.json`). Chosen by title and flags, 55
-  looked fit; read in full, eleven were not (an empty answer, an answer cut
-  off mid-table, "not on the platform", a +7,643% move that looks like an
-  unadjusted consolidation, a solvency verdict, a takeover shortlist): read
-  the text before publishing, the flags only say where to look. The rules are
+- **Published answers (2026-11-22):** an answer is public only once the
+  superuser publishes its dialogue, one at a time, on
+  `/admin/socrates-answers`. **Nothing is published automatically and
+  nothing in bulk: which answers are public is the owner's choice alone.**
+  Two batches (44 of the owner's own dialogues) were published by script
+  that day at his request and taken down the same evening when he called
+  that a misdirection (`/root/socrates_unpublished_2026_11_22.json`; each
+  keeps its slug, so one published again returns at its address). Never
+  propose or run a bulk publish. What the batches taught stays true for
+  whoever publishes: of 55 that looked fit by title and flags, eleven were
+  not when read in full (an empty answer, an answer cut off mid-table, "not
+  on the platform", a +7,643% move from an unadjusted consolidation, a
+  solvency verdict, a takeover shortlist); the flags only say where to
+  look. The rules are
   `core/socrates_publishing.py`: staff publish their own dialogue, or one
   whose owner switched `publish_consent` on ("Allow the editor to publish
   this dialogue" in the dialogue menu, shown to non-staff, off by default);
