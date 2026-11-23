@@ -331,6 +331,23 @@ class ScrapeTaskTests(TestCase):
         cn = CompanyNews.objects.get(source_url__endswith='management-changes')
         self.assertEqual(cn.publication_date, date(2026, 9, 7))
 
+    def test_onboarding_task_passes_the_cached_listing_for_a_thorough_crawl(self):
+        # The page the daily crawl reads, so its older pages are read; only
+        # 20 of the 132 listings that link to older pages had news_url set.
+        from core.tasks import scrape_company_news_task
+        Company.objects.filter(pk=self.company.pk).update(
+            last_working_news_url='https://discoverysilver.com/news')
+        crawl = AsyncMock(return_value=([], None))
+        with patch('core.tasks.crawl_news_releases', new=crawl), \
+                patch('core.chromadb_isolated.process_company_news_isolated',
+                      return_value={'success': True, 'result': {}}):
+            scrape_company_news_task(self.company.id)
+        kwargs = crawl.call_args.kwargs
+        self.assertEqual(kwargs['cached_news_url'], 'https://discoverysilver.com/news')
+        self.assertIsNone(kwargs['custom_news_url'])
+        self.assertTrue(kwargs['thorough'])
+        self.assertEqual(kwargs['months'], 48)
+
     def test_company_named_project_is_not_linked_by_company_name(self):
         # Gunnison Copper's "Gunnison Project": without company_name, every
         # Gunnison release was linked to it (470 releases, 14 companies).

@@ -2202,7 +2202,7 @@ async def crawl_company_website(url: str, max_depth: int = 2) -> List[Dict]:
 
 
 async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, custom_news_url: str = None,
-                              cached_news_url: str = None, proxy_url: str = '') -> tuple:
+                              cached_news_url: str = None, proxy_url: str = '', thorough: bool = False) -> tuple:
     """
     Crawl a company website for NEWS RELEASES.
     OPTIMIZED: Only uses HTML news extraction for speed.
@@ -2217,6 +2217,9 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
         proxy_url: The company's egress proxy (mcp_servers.egress_proxy.proxy_url_for),
                    '' for the direct route. Every page load and API request of
                    this crawl goes through it.
+        thorough: A crawl for a company's history (the 48-month scrape): the
+                  cached URL's older pages are read and the sweep still runs
+                  in full; see crawl_html_news_pages.
 
     Returns:
         Tuple of (List of news releases, successful_url or None)
@@ -2227,7 +2230,8 @@ async def crawl_news_releases(url: str, months: int = 6, max_depth: int = 2, cus
     evidence_token = _DATE_ORDER_EVIDENCE.set(Counter())
     try:
         html_news, successful_url = await crawl_html_news_pages(url, months=months, custom_news_url=custom_news_url,
-                                                                cached_news_url=cached_news_url, proxy_url=proxy_url)
+                                                                cached_news_url=cached_news_url, proxy_url=proxy_url,
+                                                                thorough=thorough)
         evidence = _DATE_ORDER_EVIDENCE.get()
     finally:
         _DATE_ORDER_EVIDENCE.reset(evidence_token)
@@ -3445,6 +3449,7 @@ async def _raw_page_html(http_session, url: str) -> str:
 # ---------------------------------------------------------------------------
 ARCHIVE_MIN_MONTHS = 7
 ARCHIVE_PAGES_MAX = 40
+ARCHIVE_SECONDS_MAX = 300
 ARCHIVE_YEAR_KEYS = frozenset(('year', 'post_year', 'current_year'))
 ARCHIVE_PAGE_TOKENS = frozenset(('page', 'paged', 'pg', 'start', 'offset'))
 _PAGE_SEGMENT_RE = re.compile(r'/page[-/]?(\d{1,3})$', re.IGNORECASE)
@@ -3839,7 +3844,7 @@ def _news_browser_config(proxy_url: str = '') -> BrowserConfig:
 
 
 async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str = None, cached_news_url: str = None,
-                                proxy_url: str = '') -> tuple:
+                                proxy_url: str = '', thorough: bool = False) -> tuple:
     """
     Crawl HTML news pages from a company website.
     Supports: external news wires, multiple date formats, various HTML layouts.
@@ -3851,6 +3856,16 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                         (e.g., /en/puma-news/ instead of /en/news/)
         cached_news_url: Optional previously successful URL to try first (auto-cached)
         proxy_url: The company's egress proxy URL or '' (see crawl_news_releases)
+        thorough: A crawl for a company's history (the 48-month scrape). The
+                  cached URL is the first page that once found news: nobody
+                  chose it, it may be one year of a listing, and the site
+                  may keep releases elsewhere. Its older pages are read, on
+                  their own time, and the sweep then runs in full: neither
+                  the cached page nor a WordPress API answer (the newest
+                  100 posts) ends it. Ending the sweep once the page was
+                  current and its older pages were read was tried on 26
+                  companies on 2026-11-23: Garibaldi lost two dated PDFs
+                  that only the sweep's other pages link.
 
     Returns:
         Tuple of (List of news releases, successful_url or None)
@@ -4881,8 +4896,21 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
         follow_archive = months >= ARCHIVE_MIN_MONTHS
         archive = _ArchiveWalk((custom_news_url, cached_news_url), cutoff_date.year, current_year)
         fast_exit_due = False
+        # Seconds spent on those older pages. A thorough crawl does not count
+        # them against the sweep's limits below: the sweep after them keeps
+        # the minutes it had before they were read.
+        archive_seconds = 0.0
+        archive_started = None
         pattern_queue = deque(news_page_patterns)
         while archive.queue or pattern_queue:
+            if archive_started is not None:
+                archive_seconds += (datetime.now() - archive_started).total_seconds()
+                archive_started = None
+                if archive.queue and archive_seconds > ARCHIVE_SECONDS_MAX:
+                    logger.info(f"[ARCHIVE] {archive_seconds:.0f}s on older pages, "
+                                f"{len(archive.queue)} left unread, the first: {archive.queue[0][0]}")
+                    archive.queue.clear()
+
             # The known listing was current, and its older pages are read:
             # the sweep ends as it does after the listing alone.
             if fast_exit_due and not archive.queue:
@@ -4904,6 +4932,8 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             # PRE-PATTERN TIME CHECK: Skip remaining patterns if we've exceeded time limits
             # This check runs BEFORE each URL fetch, so we don't waste time on slow URLs
             elapsed_so_far = (datetime.now() - scrape_start_time).total_seconds()
+            if thorough:
+                elapsed_so_far -= archive_seconds
             if elapsed_so_far > time_limit_with_news and len(news_by_url) > 0:
                 logger.info(f"[TIME-EXIT] {elapsed_so_far:.1f}s elapsed with {len(news_by_url)} items, skipping remaining patterns")
                 break
@@ -4914,6 +4944,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
             archive_page = archive.pop() if archive.queue else None
             if archive_page is not None:
                 news_url = archive_page[0]
+                archive_started = datetime.now()
             else:
                 news_url = pattern_queue.popleft()
                 if archive.was_read(news_url):
@@ -7979,7 +8010,13 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                             1 for item in news_by_url.values()
                             if (_news_date(item.get('date')) or datetime.min) > cutoff
                         )
-                        if len(news_by_url) >= 15 or (recent >= 1 and len(news_by_url) >= 3):
+                        current = len(news_by_url) >= 15 or (recent >= 1 and len(news_by_url) >= 3)
+                        if thorough and not is_custom:
+                            # A history crawl and a page nobody chose: the
+                            # sweep runs whatever the page holds (see the
+                            # docstring).
+                            current = False
+                        if current:
                             if archive.queue:
                                 # Its older pages first (the top of the loop
                                 # ends the sweep once they are read).
@@ -8000,7 +8037,7 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # the earlier attempt at this skipped the sweep outright on the
                 # strength of the API alone, and cost A2 Gold 80 of its 84
                 # releases.
-                if structured_api_items >= 20 and not found_here and news_by_url:
+                if structured_api_items >= 20 and not found_here and news_by_url and not thorough:
                     url_clean = news_url.rstrip('/').split('?')[0]
                     if cached_news_url and url_clean == cached_news_url.rstrip('/').split('?')[0]:
                         logger.info(
@@ -8031,6 +8068,10 @@ async def crawl_html_news_pages(url: str, months: int = 6, custom_news_url: str 
                 # EARLY EXIT 2: Time-based limits to prevent long-running scrapes
                 # Uses same time limits as PRE-PATTERN check: 5 min for onboarding, 60-90s for daily
                 elapsed_seconds = (datetime.now() - scrape_start_time).total_seconds()
+                if thorough:
+                    elapsed_seconds -= archive_seconds
+                    if archive_started is not None:
+                        elapsed_seconds -= (datetime.now() - archive_started).total_seconds()
                 if elapsed_seconds > time_limit_with_news and len(news_by_url) > 0:
                     logger.info(f"[TIME-EXIT] Scrape running for {elapsed_seconds:.1f}s with {len(news_by_url)} items, stopping early")
                     break

@@ -667,6 +667,13 @@ def scrape_company_news_task(self, company_id):
                     months=NEWS_SCRAPE_MONTHS_ONBOARDING,  # Use constant for consistency
                     max_depth=2,
                     custom_news_url=company.news_url if company.news_url else None,
+                    # The page the daily crawl reads: its older pages are
+                    # the company's history (only 20 of the 132 listings
+                    # that link to older pages had news_url set, 2026-11-23).
+                    # `thorough` keeps it from ending the sweep early unless
+                    # it is current and those pages were read.
+                    cached_news_url=company.last_working_news_url if company.last_working_news_url else None,
+                    thorough=True,
                     proxy_url=proxy_url_for(company, 'news crawl'),
                 )
             )

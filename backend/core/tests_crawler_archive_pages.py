@@ -179,6 +179,9 @@ class LinksTests(SimpleTestCase):
 SITE = 'https://junior.test'
 KNOWN = f'{SITE}/media'
 TODAY = datetime.now()
+# One of the sweep's last guesses; nothing before the sweep asks for it (the
+# home page, its very last, is also read before the sweep starts).
+LATE_PATTERN = f'{SITE}/news-and-updates/news/default.aspx'
 
 
 def release_rows(days_ago):
@@ -200,7 +203,9 @@ def listing_page(days_ago, links=()):
 
 class ArchiveSweepTests(SimpleTestCase):
     def sweep(self, pages, months=48, **kwargs):
-        crawler = FakeCrawler(lambda url, n: pages.get(url.rstrip('/'), failed(404)))
+        """`pages`: address -> answer, or a function (url, n) that answers."""
+        crawler = FakeCrawler(pages if callable(pages) else
+                              lambda url, n: pages.get(url.rstrip('/'), failed(404)))
         with mock.patch.object(wc, 'AsyncWebCrawler', lambda config=None: crawler), \
                 mock.patch.object(wc.aiohttp, 'ClientSession', NoApiSession), \
                 mock.patch.object(wc, 'is_safe_url', return_value=True), \
@@ -303,6 +308,72 @@ class ArchiveSweepTests(SimpleTestCase):
         self.assertEqual(len(items), 9)
         self.assertEqual([c for c in calls if '/archive/' in c], [f'{SITE}/archive/page/2', f'{SITE}/archive/page/3'])
         self.assertNotIn(f'{SITE}/news/all', calls)
+
+    # A thorough crawl (the 48-month scrape) and the cached URL, which nobody
+    # chose: its older pages are read and the sweep still runs in full.
+
+    def test_thorough_a_cached_listing_has_its_older_pages_read_and_the_sweep_runs(self):
+        calls, items = self.sweep(self.NUMBERED, cached_news_url=KNOWN, thorough=True)
+        self.assertEqual(len(items), 9)
+        older = [f'{KNOWN}/page2', f'{KNOWN}/page3', f'{KNOWN}/page4']
+        self.assertEqual([c for c in calls if '/page' in c], older)
+        # The older pages come right after the listing, before any guess.
+        self.assertLess(calls.index(f'{KNOWN}/page4'), calls.index(f'{SITE}/news/all'))
+        self.assertIn(LATE_PATTERN, calls, 'the sweep ran to its last patterns')
+
+    def test_thorough_the_older_pages_are_read_on_their_own_time(self):
+        # 200 s a page: two pages pass ARCHIVE_SECONDS_MAX and the third is
+        # left; the sweep, limited to 300 s, still runs to its last pattern.
+        class Clock(datetime):
+            current = datetime.now()
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.current
+
+        def answer(url, n):
+            if '/page' in url:
+                Clock.current += timedelta(seconds=200)
+            return self.NUMBERED.get(url.rstrip('/'), failed(404))
+
+        with mock.patch.object(wc, 'datetime', Clock):
+            calls, items = self.sweep(answer, cached_news_url=KNOWN, thorough=True)
+        self.assertEqual([c for c in calls if '/page' in c], [f'{KNOWN}/page2', f'{KNOWN}/page3'])
+        self.assertEqual(len(items), 9)
+        self.assertIn(LATE_PATTERN, calls)
+        # Any other crawl: the listing is current, so the sweep is over once
+        # its older pages are read.
+        Clock.current = datetime.now()
+        with mock.patch.object(wc, 'datetime', Clock):
+            calls, _items = self.sweep(answer, cached_news_url=KNOWN)
+        self.assertNotIn(LATE_PATTERN, calls)
+
+    def test_thorough_a_cached_listing_with_no_older_pages_does_not_end_the_sweep(self):
+        pages = {KNOWN: listing_page((5, 20, 41))}
+        calls, items = self.sweep(pages, cached_news_url=KNOWN, thorough=True)
+        self.assertEqual(len(items), 3)
+        self.assertIn(f'{SITE}/press-releases', calls)
+        self.assertIn(LATE_PATTERN, calls, 'the sweep ran to its last patterns')
+        # Any other crawl ends on it, as before.
+        calls, _items = self.sweep(pages, cached_news_url=KNOWN)
+        self.assertNotIn(f'{SITE}/press-releases', calls)
+
+    def test_thorough_a_stale_cached_year_does_not_end_the_sweep(self):
+        # Fifteen releases, none of the last 90 days: one old year of a listing.
+        old = tuple(range(400, 400 + 15 * 7, 7))
+        pages = {KNOWN: listing_page(old, (('/media/page2', '2'),)),
+                 f'{KNOWN}/page2': listing_page((600, 620, 640))}
+        calls, items = self.sweep(pages, cached_news_url=KNOWN, thorough=True)
+        self.assertEqual(len(items), 18)
+        self.assertIn(f'{KNOWN}/page2', calls)
+        self.assertIn(f'{SITE}/press-releases', calls)
+        calls, _items = self.sweep(pages, cached_news_url=KNOWN)
+        self.assertNotIn(f'{SITE}/press-releases', calls)
+
+    def test_thorough_a_chosen_listing_ends_the_sweep_as_ever(self):
+        pages = {KNOWN: listing_page((5, 20, 41))}
+        calls, _items = self.sweep(pages, custom_news_url=KNOWN, thorough=True)
+        self.assertNotIn(f'{SITE}/press-releases', calls)
 
     def test_an_older_page_that_fails_ends_its_run_and_the_sweep_still_ends(self):
         pages = {KNOWN: listing_page((5, 20, 41), (('/media/page2', '2'),)),
