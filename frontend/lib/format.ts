@@ -15,6 +15,29 @@ export function fmtDate(iso?: string | null): string {
   });
 }
 
+/**
+ * "Nov 22, 2026" ("November 22, 2026" with `month: "long"`) for a timestamp,
+ * on Toronto's calendar, the platform's day (see todayToronto): the same on
+ * the UTC server and in every reader's browser. Formatted in the server's
+ * zone, a Server Component printed a question asked at 9:30 PM Eastern as
+ * the next day, while the list beside it, formatted in the browser, said the
+ * day it was asked.
+ */
+export function fmtDayToronto(
+  iso?: string | null,
+  month: "short" | "long" = "short",
+): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-US", {
+    year: "numeric",
+    month,
+    day: "numeric",
+    timeZone: "America/Toronto",
+  });
+}
+
 /** A DRF decimal (string) or number as a number; null when absent or NaN. */
 export function num(v?: string | number | null): number | null {
   const n = typeof v === "string" ? parseFloat(v) : v;

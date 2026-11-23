@@ -10,6 +10,7 @@ import ChipGroup, {
 import { socratesAPI, type SocratesPublicRow } from "@/lib/api";
 import { ASK_SOCRATES_PATH, SOCRATES_ANSWERS_PATH } from "@/lib/socrates";
 import { trackSocrates } from "@/lib/analytics";
+import { fmtDayToronto } from "@/lib/format";
 
 const COMPANY_CHIP: ChipClasses = {
   base: `${PHONE_TARGET} inline-flex items-center justify-center rounded-full border px-3 py-1 text-xs transition-colors md:min-h-9`,
@@ -17,14 +18,9 @@ const COMPANY_CHIP: ChipClasses = {
   off: "border-slate-700 text-slate-400 hover:border-gold-500/40 hover:text-gold-300",
 };
 
-function fmtDate(iso: string | null) {
-  if (!iso) return "";
-  return new Date(iso).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-}
+// Toronto's day, as the answer's own page prints it: in the reader's zone a
+// list rendered on the UTC server and again in the browser could disagree.
+const fmtDate = (iso: string | null) => fmtDayToronto(iso);
 
 /**
  * The published answers, filterable by company. The filter is read from

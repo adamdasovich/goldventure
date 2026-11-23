@@ -20,13 +20,14 @@
  * Server Action here: nginx closes them on every page not in its map.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import StatTile from "@/components/ui/StatTile";
 import SocratesMarkdown from "@/components/socrates/SocratesMarkdown";
 import { authorizedFetch } from "@/lib/api";
+import { fmtDayToronto } from "@/lib/format";
 
 type Tab = "review" | "published" | "passed";
 
@@ -41,6 +42,9 @@ interface Turn {
   content: string;
   mode: string;
   sources: unknown[];
+  // Sources that cite something: not the "checked" trail, tool links or
+  // the Watch button.
+  cited_sources?: number;
   partial: boolean;
   negative: boolean;
   on_public_page: boolean;
@@ -66,6 +70,9 @@ interface Row {
   first_question: string;
   first_answer: string;
   turns_since_published: number;
+  // The newest turn this row was built from; Publish sends it back, and the
+  // API refuses (409) when the owner has added one since.
+  last_turn_id: number | null;
   flags: Flag[];
   blocked: boolean;
   turns?: Turn[];
@@ -96,14 +103,8 @@ const EMPTY: Record<Tab, string> = {
   passed: "Nothing has been passed on.",
 };
 
-const day = (iso: string | null) =>
-  iso
-    ? new Date(iso).toLocaleDateString(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      })
-    : "";
+// Toronto's day, as the public pages print it.
+const day = (iso: string | null) => fmtDayToronto(iso);
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -118,6 +119,14 @@ export default function SocratesAnswersAdminPage() {
   const [detail, setDetail] = useState<Row | null>(null);
   const [headingDraft, setHeadingDraft] = useState("");
   const [busy, setBusy] = useState<number | null>(null);
+  // The tab and the open row as of the last click, for replies that land
+  // later: a reply for another tab or another row, or an older request for
+  // this tab, is dropped. Until 2026-11-23 whichever reply came last was
+  // shown, so a slow refetch after Publish could list To review's rows under
+  // Published, and a slow transcript could replace the one opened after it.
+  const tabRef = useRef<Tab>("review");
+  const openRef = useRef<number | null>(null);
+  const queueSeq = useRef(0);
 
   // Changing tab shows the spinner and closes the open row in the same
   // render; the effect below only starts the request.
@@ -130,52 +139,75 @@ export default function SocratesAnswersAdminPage() {
     setDetail(null);
   }
 
-  const fetchQueue = useCallback(
-    () =>
-      authorizedFetch(`/admin/socrates-answers/?tab=${tab}`)
-        .then(async (res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          setQueue(await res.json());
-        })
-        .catch((err) => {
-          setError(err instanceof Error ? err.message : "Failed to load");
-        })
-        .finally(() => setLoading(false)),
-    [tab],
-  );
+  const selectTab = (next: Tab) => {
+    tabRef.current = next;
+    openRef.current = null;
+    setTab(next);
+  };
+
+  // The tab on screen now, unless given: a refetch after a write reads the
+  // tab the editor has moved to, not the one current when the write began.
+  const fetchQueue = useCallback((forTab: Tab = tabRef.current) => {
+    const seq = ++queueSeq.current;
+    return authorizedFetch(`/admin/socrates-answers/?tab=${forTab}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as Queue;
+        if (seq !== queueSeq.current || data.tab !== tabRef.current) return;
+        setQueue(data);
+      })
+      .catch((err) => {
+        if (seq !== queueSeq.current) return;
+        setError(err instanceof Error ? err.message : "Failed to load");
+      })
+      .finally(() => {
+        if (seq === queueSeq.current) setLoading(false);
+      });
+  }, []);
 
   useEffect(() => {
-    fetchQueue();
-  }, [fetchQueue]);
+    fetchQueue(tab);
+  }, [tab, fetchQueue]);
 
   const close = () => {
+    openRef.current = null;
     setOpenId(null);
     setDetail(null);
   };
 
-  const open = async (id: number) => {
-    if (openId === id) {
-      close();
-      return;
-    }
-    setOpenId(id);
-    setDetail(null);
-    setError(null);
+  // The transcript of `id`, shown only while it is still the open row.
+  const loadDetail = async (id: number) => {
     try {
       const res = await authorizedFetch(`/admin/socrates-answers/${id}/`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const row = (await res.json()) as Row;
+      if (openRef.current !== id) return;
       setDetail(row);
       setHeadingDraft(row.public_title);
     } catch (err) {
+      if (openRef.current !== id) return;
       setError(err instanceof Error ? err.message : "Failed to load");
-      setOpenId(null);
+      close();
     }
+  };
+
+  const open = (id: number) => {
+    if (openRef.current === id) {
+      close();
+      return;
+    }
+    openRef.current = id;
+    setOpenId(id);
+    setDetail(null);
+    setError(null);
+    loadDetail(id);
   };
 
   /* One write, then the tab again: a published row leaves "To review", and
      the counts move with it. `keepOpen` re-reads the open row instead of
-     closing it (saving a heading). */
+     closing it (saving a heading). A 409 is a turn the owner added since the
+     row was read: the transcript and the row are read again, and nothing is
+     published until the editor presses Publish having seen it. */
   const act = async (
     id: number,
     path: string,
@@ -197,13 +229,21 @@ export default function SocratesAnswersAdminPage() {
         },
       );
       const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        setError(data.error || "The dialogue has changed since you opened it.");
+        if (openRef.current === id) loadDetail(id);
+        await fetchQueue();
+        return;
+      }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setNotice(done);
-      if (keepOpen) {
-        setDetail(data as Row);
-        setHeadingDraft((data as Row).public_title);
-      } else {
-        close();
+      if (openRef.current === id) {
+        if (keepOpen) {
+          setDetail(data as Row);
+          setHeadingDraft((data as Row).public_title);
+        } else {
+          close();
+        }
       }
       await fetchQueue();
     } catch (err) {
@@ -291,7 +331,7 @@ export default function SocratesAnswersAdminPage() {
             type="button"
             role="tab"
             aria-selected={tab === t.key}
-            onClick={() => setTab(t.key)}
+            onClick={() => selectTab(t.key)}
             className={`min-h-9 rounded-lg px-3 py-1.5 text-sm transition-colors ${
               tab === t.key
                 ? "bg-gold-500/15 text-gold-200"
@@ -457,10 +497,15 @@ export default function SocratesAnswersAdminPage() {
                           "publish/",
                           "POST",
                           // The heading box belongs to the open row: a row
-                          // published closed keeps the heading it has.
+                          // published closed keeps the heading it has. The
+                          // newest turn the editor was shown goes with it.
                           isOpen && detail?.id === r.id
-                            ? { publish: true, public_title: headingDraft }
-                            : { publish: true },
+                            ? {
+                                publish: true,
+                                public_title: headingDraft,
+                                seen_turn_id: detail.last_turn_id,
+                              }
+                            : { publish: true, seen_turn_id: r.last_turn_id },
                           "Published. It is on the Published answers page now.",
                         )
                       }
@@ -505,7 +550,10 @@ export default function SocratesAnswersAdminPage() {
                               <div className="rounded-lg border border-slate-700 px-3 py-2">
                                 <p className="mb-1 text-[11px] text-slate-500">
                                   Socrates ·{" "}
-                                  {plural(t.sources.length, "source")}
+                                  {plural(
+                                    t.cited_sources ?? t.sources.length,
+                                    "source",
+                                  )}
                                   {t.partial ? " · cut off" : ""}
                                   {t.negative ? " · found nothing" : ""}
                                 </p>
@@ -557,7 +605,11 @@ export default function SocratesAnswersAdminPage() {
                                   r.id,
                                   "publish/",
                                   "POST",
-                                  { publish: true, public_title: headingDraft },
+                                  {
+                                    publish: true,
+                                    public_title: headingDraft,
+                                    seen_turn_id: detail.last_turn_id,
+                                  },
                                   "Published. It is on the Published answers page now.",
                                 )
                               }
@@ -599,6 +651,7 @@ export default function SocratesAnswersAdminPage() {
                                       {
                                         publish: true,
                                         public_title: headingDraft,
+                                        seen_turn_id: detail.last_turn_id,
                                       },
                                       "Published again, with the turns added since.",
                                     )

@@ -787,7 +787,13 @@ from the "Junior Mining Index Proposal" doc: `jmi` (master), `jmi-gold`,
   180:1, restated in November, would have taken its count from 4.6M to
   25,790 at the next run; that day the marker was written by hand onto the
   eight open spells concerned). A frozen spell, and a count that is nearer
-  the exchange's once restated, still take the restatement. Before a
+  the exchange's once restated, still take the restatement; since
+  2026-11-23 so do a spell that entered on a close dated on or before
+  `through` (a carried pre-consolidation close the restatement has just
+  multiplied, `_entered_after`: keeping the count moved the level with
+  nothing to absorb it), a spell whose share-count snapshot is dated on or
+  before `through`, and any spell while the company's count was last read
+  (`shares_outstanding_as_of`) on or before `through`. Before a
   restatement that touches index members, play the next run in a rolled-back
   transaction and `verify`; until the run that restates closed spells,
   `index_verify` reports their days as differences, which is expected. An accept is dated to the day whose divisor it adjusted and a
@@ -868,9 +874,14 @@ in `claude_integration/client_optimized.py` streams it.
   dialogue, or one whose owner switched `publish_consent` on ("Allow the
   editor to publish this dialogue" in the dialogue menu, shown to everyone
   but a superuser, off by default);
-  a dialogue with an empty answer is refused; the public page shows the
+  a dialogue with an empty answer is refused (blank, or the client's
+  `RAN_OUT_TEXT` / `NO_ANSWER_TEXT` stand-in marked partial:
+  `answer_unwritten`, which the Saturday email skips too); Publish sends
+  the newest turn the editor was shown (`seen_turn_id`) and a turn added
+  since is a 409; the public page shows the
   turns that existed at `published_at` (publishing again takes in later
-  ones); switching consent off takes down a page someone else published.
+  ones); switching consent off takes down a page someone else published
+  (the publish and the consent change lock the same row; 2026-11-23).
   The editor's queue is `/admin/socrates-answers`
   (`core/views/socrates_answers.py`, `admin/socrates-answers/`): To review /
   Published / Passed; a reader's dialogue never offered is counted and never

@@ -108,3 +108,15 @@ class BlockingCutOffTests(TestCase):
         out = c.chat('Q', system_prompt='S', turn_context='')
         self.assertEqual(out['message'], 'It grew by 12%.')
         self.assertFalse(out['partial'])
+
+
+class ReaskTimeoutTests(TestCase):
+    def test_the_saturday_reask_waits_for_an_answer_at_the_ceiling(self):
+        """The re-ask is a blocking request, which arrives whole: its timeout
+        has to cover a round written to the ceiling at the ~70 tokens a
+        second measured, or a long answer times out twice and is billed
+        twice. It was 90 s, sized for the 2,000-token ceiling (review of
+        2026-11-23)."""
+        from core.tasks_socrates import RECURRING_CLIENT_OPTIONS
+        self.assertGreaterEqual(RECURRING_CLIENT_OPTIONS['timeout'], co.ANSWER_MAX_TOKENS / 70)
+        self.assertEqual(RECURRING_CLIENT_OPTIONS['max_retries'], 1)

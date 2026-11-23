@@ -41,15 +41,25 @@ RECURRING_DEADLINE = dtime(7, 50)
 # Provider errors in a row (busy, rate limit) before the run stops: the
 # rest would fail the same way, and each was a reserved question given back.
 MAX_CONSECUTIVE_API_ERRORS = 3
-# The Claude client for a re-ask: per request (one tool round, max_tokens
-# 2000, well under a minute) and one retry, instead of the SDK's 10 minutes
-# and two. During a hung API that is ~3 minutes a dialogue before the stop
-# above, rather than ~30, and the 7:50 deadline is still reachable.
+# The Claude client for a re-ask: a timeout per request (one tool round) and
+# one retry, instead of the SDK's 10 minutes and two. A round may run to the
+# answer ceiling, client_optimized.ANSWER_MAX_TOKENS (16,000 since
+# 2026-11-22, thinking and text together), and a blocking request arrives
+# whole: ~230 s at the ~70 tokens a second measured on 2026-10-01
+# (management_extraction.API_TIMEOUT_S is sized the same way). Until
+# 2026-11-23 this was 90 s, sized for the old 2,000-token ceiling, and a long
+# re-ask timed out twice, was billed twice and counted towards the stop
+# above. A hung API now costs at most two timeouts, ten minutes, a dialogue:
+# the stop above comes within the 50-minute budget, and a dialogue begun
+# just before the 7:50 deadline has ended by 8:00. Keep it at or above
+# ANSWER_MAX_TOKENS / 70 (tests_socrates_answer_ceiling checks).
 # web_tools: no web search on an unattended re-ask, even when
 # SOCRATES_WEB_TOOLS is on (client_optimized.WEB_TOOLS): a scheduled run
 # would spend search fees with no reader there to want them.
 # source: labels the cost row (core/socrates_costs.py) as a re-ask.
-RECURRING_CLIENT_OPTIONS = {'timeout': 90.0, 'max_retries': 1, 'web_tools': False, 'source': 'recurring'}
+RECURRING_REQUEST_TIMEOUT_S = 300.0
+RECURRING_CLIENT_OPTIONS = {'timeout': RECURRING_REQUEST_TIMEOUT_S, 'max_retries': 1, 'web_tools': False,
+                            'source': 'recurring'}
 
 
 @shared_task(queue='default', soft_time_limit=300, time_limit=360)
@@ -351,9 +361,12 @@ def recurring_answers(user, since: Optional[datetime] = None) -> List[Dict]:
     mailed again as this week's when this week's re-ask was skipped (a
     rolling seven days did that). The newest re-ask's answer; a turn the
     reader typed in the same dialogue is not mistaken for it: the answer is
-    the assistant turn that follows the 'recurring' user turn.
+    the assistant turn that follows the 'recurring' user turn. An answer the
+    model never wrote (blank, or the client's "I ran out of room" stand-in)
+    is left out, as a blank one always was.
     """
     from core.models import SocratesDialogue
+    from core.socrates_publishing import answer_unwritten
     since = since or last_saturday_start()
     rows = []
     for d in (SocratesDialogue.objects.filter(user=user, recurring_weekly=True)
@@ -363,7 +376,7 @@ def recurring_answers(user, since: Optional[datetime] = None) -> List[Dict]:
         if asked is None:
             continue
         answer = d.turns.filter(role='assistant', id__gt=asked.id).order_by('id').first()
-        if answer is None or not (answer.content or '').strip():
+        if answer is None or answer_unwritten(answer):
             continue
         rows.append({
             'dialogue_id': d.pk,

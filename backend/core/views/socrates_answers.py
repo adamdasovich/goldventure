@@ -9,7 +9,7 @@ no way to offer theirs. The answers page stayed empty for six weeks.
     GET   admin/socrates-answers/?tab=review|published|passed
     GET   admin/socrates-answers/<id>/           the transcript, to read first
     PATCH admin/socrates-answers/<id>/           {public_title?, passed?}
-    POST  admin/socrates-answers/<id>/publish/   {publish, public_title?}
+    POST  admin/socrates-answers/<id>/publish/   {publish, public_title?, seen_turn_id?}
 
 What the editor sees here is what the editor may publish: their own
 dialogues, and readers' dialogues whose owner switched consent on. A reader's
@@ -26,6 +26,7 @@ to anyone but a superuser.
 
 import re
 
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework import status
@@ -97,7 +98,12 @@ def _row(d, user, turns, published_keys):
         'passed': d.publish_passed_at is not None,
         'questions': len(questions),
         'answers': len(answers),
-        'sources': sum(len(t.sources or []) for t in answers),
+        # Cited sources only: every tool call also stores a "checked" row,
+        # which counted a search that found nothing as a source.
+        'sources': sum(len(publishing.cited_sources(t)) for t in answers),
+        # The newest turn this row was built from: the Publish button sends
+        # it back, and a turn added since is refused until read.
+        'last_turn_id': max((t.id for t in turns), default=None),
         'cross_examined': any(t.mode == 'cross_examine' for t in questions),
         'first_question': _one_line(questions[0].content if questions else d.title),
         'first_answer': _one_line(answers[0].content if answers else ''),
@@ -155,7 +161,8 @@ def _detail(d, user):
     shown, _ = publishing.split_turns(d, turns)
     on_page = {t.id for t in shown}
     row['turns'] = [dict(_turn_row(t), negative=t.negative,
-                         on_public_page=bool(d.is_public and t.id in on_page))
+                         on_public_page=bool(d.is_public and t.id in on_page),
+                         cited_sources=len(publishing.cited_sources(t)))
                     for t in turns]
     return row
 
@@ -191,17 +198,34 @@ def socrates_answers_detail(request, dialogue_id):
 @api_view(['POST'])
 @permission_classes([IsSuperUser])
 def socrates_answers_publish(request, dialogue_id):
-    """{publish: true|false, public_title?}. Publishing an already public
-    dialogue again takes in the turns its owner has added since."""
-    d = _get(request.user, dialogue_id)
-    if d is None:
-        return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
-    if _as_bool(request.data.get('publish', True)):
-        refused = publishing.refusal(d, request.user)
-        if refused:
-            return Response({'error': refused[0]}, status=refused[1])
-        title = request.data.get('public_title') if 'public_title' in request.data else None
-        publishing.publish(d, request.user, public_title=title)
-    else:
-        publishing.unpublish(d)
+    """{publish: true|false, public_title?, seen_turn_id?}. Publishing an
+    already public dialogue again takes in the turns its owner has added
+    since. ``seen_turn_id`` is the newest turn the editor was shown (the
+    row's or the transcript's ``last_turn_id``): a turn added after it is a
+    409, so the page never freezes in an exchange the editor did not read.
+
+    The row is read under a lock, inside the transaction that publishes
+    it: the owner switching consent off at the same moment either commits
+    first, and this refuses, or waits for the publish and takes the page
+    down (views.socrates.socrates_dialogue_detail locks the same row)."""
+    seen_turn_id = request.data.get('seen_turn_id')
+    if seen_turn_id is not None:
+        try:
+            seen_turn_id = int(seen_turn_id)
+        except (TypeError, ValueError):
+            return Response({'error': 'seen_turn_id must be a turn id'}, status=status.HTTP_400_BAD_REQUEST)
+    with transaction.atomic():
+        # No select_related: FOR UPDATE cannot lock the nullable side of the
+        # company join.
+        d = _visible(request.user).select_for_update().filter(pk=dialogue_id).first()
+        if d is None:
+            return Response({'error': 'Dialogue not found'}, status=status.HTTP_404_NOT_FOUND)
+        if _as_bool(request.data.get('publish', True)):
+            refused = publishing.refusal(d, request.user, seen_turn_id=seen_turn_id)
+            if refused:
+                return Response({'error': refused[0]}, status=refused[1])
+            title = request.data.get('public_title') if 'public_title' in request.data else None
+            publishing.publish(d, request.user, public_title=title)
+        else:
+            publishing.unpublish(d)
     return Response(_detail(d, request.user))

@@ -20,7 +20,10 @@ The rules:
   owner has switched ``publish_consent`` on (the dialogue menu on
   /ask-socrates). The views carry the superuser gate; this module checks
   ownership and consent.
-- A dialogue with no answer, or with an empty one, is refused.
+- A dialogue with no answer, or with one the model never wrote (blank, or
+  the client's stand-in for a blank, ``answer_unwritten``), is refused.
+- The editor publishes what they were shown: given the newest turn they
+  saw, a dialogue with a later one is refused until they read it.
 - The public page shows the turns that existed when it was published
   (``created_at <= published_at``). The owner can go on asking in the same
   dialogue; what they add is not public until the editor publishes again.
@@ -28,18 +31,25 @@ The rules:
   A page its own owner published (the superuser's own dialogue) is theirs
   to unpublish.
 - ``screen()`` is advice to the editor, read off the stored turns with no
-  model call. Only the two refusals above block.
+  model call. Only the refusals above block.
 """
 
 import re
 from typing import Iterable, List, Optional, Tuple
 
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 from django.utils.text import slugify
 
 PUBLIC_LIST_CACHE_KEY = 'socrates:public_list'
 PUBLIC_TITLE_MAX = 120
+
+# Rows of an answer's sources that are not citations: the "checked" trail
+# every tool call writes (what was consulted, found or not), the investor-tool
+# links and the Watch button. email_service leaves the first two out of its
+# count for the same reason.
+NOT_CITED = frozenset({'checked', 'tool', 'action'})
 
 # An answer that says the library does not hold what was asked, whatever
 # the stored `negative` flag says (it missed "I don't have the deal terms in
@@ -74,6 +84,27 @@ def _ends_mid_table(text: str) -> bool:
     return bool(lines) and lines[-1].startswith('|') and not lines[-1].endswith('|')
 
 
+def answer_unwritten(t) -> bool:
+    """An answer the model never wrote: blank, or the stand-in the client
+    stores in its place since 2026-11-22 (client_optimized.RAN_OUT_TEXT or
+    NO_ANSWER_TEXT, always marked `partial`), alone or after a preamble
+    streamed in an earlier tool round. An answer cut off part-way ends with
+    CUT_OFF_NOTE instead: it was written, and is only flagged."""
+    text = (t.content or '').strip()
+    if not text:
+        return True
+    if not getattr(t, 'partial', False):
+        return False
+    from claude_integration.client_optimized import NO_ANSWER_TEXT, RAN_OUT_TEXT
+    return text.endswith(RAN_OUT_TEXT) or text.endswith(NO_ANSWER_TEXT)
+
+
+def cited_sources(t) -> List[dict]:
+    """The answer's sources that cite something, without the rows that
+    only say what was consulted or offer a button (NOT_CITED)."""
+    return [s for s in (t.sources or []) if isinstance(s, dict) and s.get('kind') not in NOT_CITED]
+
+
 def heading(d) -> str:
     """What the public page and the answers list call the dialogue."""
     return d.public_title or d.title
@@ -90,23 +121,32 @@ def question_key(text: str) -> str:
 
 
 def clear_public_cache() -> None:
+    """Now, and again once the change is committed: a request served while
+    the publish's transaction was still open would otherwise cache the list
+    as it stood before it, for five minutes."""
     cache.delete(PUBLIC_LIST_CACHE_KEY)
+    transaction.on_commit(lambda: cache.delete(PUBLIC_LIST_CACHE_KEY))
 
 
 def may_publish(d, user) -> bool:
     return d.user_id == user.id or bool(d.publish_consent)
 
 
-def refusal(d, user, turns: Optional[Iterable] = None) -> Optional[Tuple[str, int]]:
+def refusal(d, user, turns: Optional[Iterable] = None,
+            seen_turn_id: Optional[int] = None) -> Optional[Tuple[str, int]]:
     """Why ``user`` cannot publish ``d`` now, as (message, HTTP status), or
-    None when they can."""
+    None when they can. ``seen_turn_id`` is the newest turn the editor was
+    shown: a turn added after it (the owner asked again while the editor
+    was reading) has not been read, and the page would freeze it in."""
     if not may_publish(d, user):
         return ('The owner has not consented to publishing this dialogue.', 403)
     turns = list(d.turns.all()) if turns is None else list(turns)
+    if seen_turn_id is not None and any(t.id > seen_turn_id for t in turns):
+        return ('The dialogue has a turn added since you opened it. Read it again before publishing.', 409)
     answers = [t for t in turns if t.role == 'assistant']
     if not answers:
         return ('Nothing to publish yet', 400)
-    if any(not (t.content or '').strip() for t in answers):
+    if any(answer_unwritten(t) for t in answers):
         return ('One of the answers in this dialogue is empty, so it cannot be published.', 400)
     return None
 
@@ -143,7 +183,8 @@ def unpublish(d) -> None:
 
 def withdraw_on_consent_off(d) -> bool:
     """The owner switched consent off. A page published by someone else on
-    the strength of it comes down; True when it did."""
+    the strength of it comes down; True when it did. ``d`` must be the row
+    as it stands, read under the lock the consent change holds."""
     if d.is_public and d.published_by_id != d.user_id:
         unpublish(d)
         return True
@@ -180,7 +221,7 @@ def screen(d, turns: List, published_keys=frozenset()) -> List[dict]:
     if not answers:
         add('no_answer', 'No answer yet', True)
         return flags
-    if any(not (t.content or '').strip() for t in answers):
+    if any(answer_unwritten(t) for t in answers):
         add('empty_answer', 'An answer is empty', True)
     if any(t.partial or _ends_mid_table(t.content) for t in answers):
         add('partial', 'An answer was cut off before it finished')
@@ -188,7 +229,7 @@ def screen(d, turns: List, published_keys=frozenset()) -> List[dict]:
         add('negative', 'An answer found nothing')
     elif any(_NOTHING_RE.search(t.content or '') for t in answers):
         add('nothing_words', 'An answer says something is not on file')
-    if not any(t.sources for t in answers):
+    if not any(cited_sources(t) for t in answers):
         add('no_sources', 'No sources listed')
     if any(_OPINION_RE.search(t.content or '') for t in questions + answers):
         add('opinion', 'Reads like a view on a stock: read it first')

@@ -65,6 +65,8 @@ export default function AskSocratesClient() {
   /* The server's refusal of "Ask this every Saturday" (the three-question
      limit), shown under the item until the menu is next opened. */
   const [recurringError, setRecurringError] = useState<string | null>(null);
+  // The consent switch's request is in flight.
+  const [consentBusy, setConsentBusy] = useState(false);
 
   const {
     setInput,
@@ -257,31 +259,53 @@ export default function AskSocratesClient() {
     rows.find((r) => r.id === dialogueId)?.publish_consent ??
     false;
 
+  /* Only a failed save is undone. Until 2026-11-23 the revalidation below
+     sat inside the same try, so when it threw (a page left open across a
+     deploy calls a Server Action id the new build does not know) the switch
+     flipped back to the opposite of what the server had saved, with the
+     withdrawn page's link restored. Updates apply to the dialogue still
+     open, and a second click waits for the first. */
   const toggleConsent = async () => {
-    if (!dialogueId || !dialogueMeta) return;
+    if (!dialogueId || !dialogueMeta || consentBusy) return;
+    const id = dialogueId;
     const next = !consentOn;
-    setDialogueMeta({ ...dialogueMeta, publish_consent: next });
+    const patch = (fields: {
+      publish_consent?: boolean;
+      is_public?: boolean;
+      public_slug?: string | null;
+    }) => setDialogueMeta((m) => (m && m.id === id ? { ...m, ...fields } : m));
+    setConsentBusy(true);
+    patch({ publish_consent: next });
+    let d: Awaited<ReturnType<typeof socratesAPI.updateDialogue>>;
     try {
-      const d = await socratesAPI.updateDialogue(dialogueId, {
-        publish_consent: next,
-      });
-      setDialogueMeta({
-        ...dialogueMeta,
-        publish_consent: d.publish_consent ?? next,
-        is_public: d.is_public,
-        public_slug: d.public_slug,
-      });
-      setRows((prev) =>
-        prev.map((r) =>
-          r.id === dialogueId
-            ? { ...r, publish_consent: next, is_public: d.is_public }
-            : r,
-        ),
-      );
-      trackSocrates("publish_consent", { on: next ? 1 : 0 });
-      if (!next && !d.is_public) await revalidatePublicAnswer(d.public_slug);
+      d = await socratesAPI.updateDialogue(id, { publish_consent: next });
     } catch {
-      setDialogueMeta({ ...dialogueMeta, publish_consent: !next });
+      patch({ publish_consent: !next });
+      setConsentBusy(false);
+      return;
+    }
+    patch({
+      publish_consent: d.publish_consent ?? next,
+      is_public: d.is_public,
+      public_slug: d.public_slug,
+    });
+    setRows((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? { ...r, publish_consent: next, is_public: d.is_public }
+          : r,
+      ),
+    );
+    trackSocrates("publish_consent", { on: next ? 1 : 0 });
+    setConsentBusy(false);
+    // The page came down on the server; this only drops its cached render
+    // sooner. When it fails, the ISR window takes the render down instead.
+    if (!next && !d.is_public && d.public_slug) {
+      try {
+        await revalidatePublicAnswer(d.public_slug);
+      } catch {
+        /* see above */
+      }
     }
   };
 
@@ -412,8 +436,9 @@ export default function AskSocratesClient() {
                         type="button"
                         role="menuitemcheckbox"
                         aria-checked={consentOn}
+                        disabled={consentBusy}
                         onClick={toggleConsent}
-                        className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800"
+                        className="block w-full border-t border-slate-800 px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
                       >
                         <span className="flex items-center justify-between gap-2">
                           Allow the editor to publish this dialogue

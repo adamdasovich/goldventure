@@ -9,6 +9,7 @@ import EvidencePanel from "@/components/socrates/EvidencePanel";
 import { CITES_NOT_RECOMMENDS, receiptLine } from "@/lib/socrates";
 import type { SocratesSource } from "@/types/api";
 import { jsonLd } from "@/lib/jsonLd";
+import { fmtDayToronto } from "@/lib/format";
 
 const BASE = "https://juniorminingintelligence.com";
 const API_BASE_URL =
@@ -50,12 +51,10 @@ interface PublicDialogue {
   turns: PublicTurn[];
 }
 
+// Toronto's day, not the UTC server's: an evening question read as the next
+// day here while the answers list showed the day it was asked.
 function longDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
+  return fmtDayToronto(iso, "long");
 }
 
 // null only on an API 404 (an unknown or unpublished slug). Anything else

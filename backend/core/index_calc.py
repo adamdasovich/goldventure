@@ -890,15 +890,44 @@ def split_markers(company_ids: Iterable[int]) -> Dict[int, List[SplitMarker]]:
     return {cid: sorted(ms.values(), key=lambda t: (t[3], t[0])) for cid, ms in out.items()}
 
 
-def _count_already_restated(r, a: Decimal, b: Decimal) -> bool:
+def _entered_after(r, through: date) -> bool:
+    """Every close the spell has been priced on is dated after `through`,
+    so a restatement up to `through` changed none of them: the close it
+    entered the divisor at (the base date's for a base spell, the
+    effective date's for a review's) post-dates it, and every later close
+    in use is later still. False for a spell that entered on a carried
+    pre-consolidation close (no print in new-share terms yet, or the feed
+    refused them), which the restatement has just multiplied by A/B."""
+    entry_day = r.effective_from if r.entry_reason == 'base' else prev_trading_day(r.effective_from)
+    close = closes_as_of([r.company_id], entry_day).get(r.company_id)
+    return close is not None and close[1] > through
+
+
+def _count_already_restated(r, a: Decimal, b: Decimal, through: date) -> bool:
     """For a restatement whose period ended before the spell opened: is the
-    spell's count already in new-share terms? Judged against the exchange's
-    count on the company today, which is in new terms: the spell's count as
-    it stands, or that count restated A:B, whichever is the nearer. False
-    when there is no count to compare with, which leaves the restatement to
-    be applied as it always was."""
-    current = getattr(r.company, 'shares_outstanding', None)
+    spell's count already in new-share terms? Only a count read after the
+    consolidation took effect can be, and only a company count read after
+    it can say so. Judged against the company's count: the spell's count
+    as it stands, or that count restated A:B, whichever is the nearer.
+
+    False, which leaves the restatement to be applied as it always was,
+    when there is no count to compare with; when the spell's count was
+    snapshotted on or before `through` (the consolidation fell between the
+    review's reference date and the spell's first day, so the spell took
+    the old count); and when the company's count was last read on or
+    before `through` (the Saturday refresh had not run since the
+    consolidation, and an old count on both sides would look restated).
+    Neither date was checked until 2026-11-23."""
+    company = r.company
+    current = getattr(company, 'shares_outstanding', None)
     if not current or current <= 0 or not r.shares or r.shares <= 0:
+        return False
+    snap = (ShareCountSnapshot.objects.filter(company_id=r.company_id, date__lte=r.effective_from)
+            .order_by('-date').values_list('date', 'shares').first())
+    if snap is not None and int(snap[1]) == int(r.shares) and snap[0] <= through:
+        return False
+    as_of = getattr(company, 'shares_outstanding_as_of', None)
+    if as_of is None or as_of <= through:
         return False
     as_it_stands = abs(math.log(float(r.shares) / float(current)))
     restated = abs(math.log(float(Decimal(r.shares) * b / a) / float(current)))
@@ -928,7 +957,15 @@ def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dic
     run. A frozen spell is left to the rule above (its held price is in old
     terms, and the release goes through the restatement), and so is a count
     that is nearer the exchange's once restated (a consolidation in the
-    days before the spell opened, on a count not yet caught up)."""
+    days before the spell opened, on a count not yet caught up), a count
+    not known to have been read after the consolidation
+    (_count_already_restated), and a spell that entered on a close dated on
+    or before `through` (_entered_after). In that last case the
+    restatement multiplied a close the spell was priced on, so keeping the
+    count would move the level by the ratio with no event to absorb it and
+    leave `verify` differences on the spell's earlier days; dividing it
+    keeps both, the name in the terms it entered on until the next
+    review."""
     changed = []
     markers = split_markers([r.company_id for r in rows])
     for r in rows:
@@ -936,7 +973,8 @@ def apply_split_adjustments(index: IndexDefinition, rows, day: date) -> List[dic
             if marker in (r.split_markers or []) or a <= 0 or b <= 0:
                 continue
             if (r.effective_from > through and r.held_price is None
-                    and _count_already_restated(r, a, b)):
+                    and _entered_after(r, through)
+                    and _count_already_restated(r, a, b, through)):
                 r.split_markers = list(r.split_markers or []) + [marker]
                 r.save(update_fields=['split_markers'])
                 continue

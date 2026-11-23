@@ -282,21 +282,28 @@ def socrates_dialogue_detail(request, dialogue_id):
         if 'publish_consent' in request.data:
             d.publish_consent = _as_bool(request.data.get('publish_consent'))
             fields.append('publish_consent')
+        consent_off = 'publish_consent' in fields and not d.publish_consent
         # One transaction, so the count of the owner's recurring dialogues
         # and the save cannot interleave with a second PATCH switching on
         # another one (_recurring_refusal locks the owner's row).
         with transaction.atomic():
-            if 'recurring_weekly' in request.data:
-                recurring = _as_bool(request.data.get('recurring_weekly'))
-                if recurring:
-                    # The row as it is now, locked: `d` was read before the
-                    # transaction, and a publish landing in between (which
-                    # switches the flag off) must not be overwritten.
-                    fresh = (SocratesDialogue.objects.select_for_update()
-                             .filter(pk=d.pk).values('is_public', 'recurring_weekly').first())
-                    if fresh:
-                        d.is_public = fresh['is_public']
-                        d.recurring_weekly = fresh['recurring_weekly']
+            recurring = (_as_bool(request.data.get('recurring_weekly'))
+                         if 'recurring_weekly' in request.data else None)
+            if recurring or consent_off:
+                # The row as it is now, locked: `d` was read before the
+                # transaction. A publish landing in between switches the
+                # re-ask off, which must not be overwritten, and is what
+                # switching consent off has to take down: tested on the
+                # stale `d`, a page published a moment ago stayed up with
+                # consent off (review of 2026-11-23). The editor's publish
+                # locks the same row (views.socrates_answers).
+                fresh = (SocratesDialogue.objects.select_for_update()
+                         .filter(pk=d.pk).values('is_public', 'published_by_id', 'recurring_weekly').first())
+                if fresh:
+                    d.is_public = fresh['is_public']
+                    d.published_by_id = fresh['published_by_id']
+                    d.recurring_weekly = fresh['recurring_weekly']
+            if recurring is not None:
                 if recurring and not d.recurring_weekly:
                     error = _recurring_refusal(request.user, d)
                     if error:
@@ -305,8 +312,8 @@ def socrates_dialogue_detail(request, dialogue_id):
                 fields.append('recurring_weekly')
             if fields:
                 d.save(update_fields=fields + ['updated_at'])
-        if 'publish_consent' in fields and not d.publish_consent:
-            publishing.withdraw_on_consent_off(d)
+            if consent_off:
+                publishing.withdraw_on_consent_off(d)
         if fields:
             cache.delete('socrates:agora')
 

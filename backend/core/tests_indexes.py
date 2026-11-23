@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from unittest import mock
 
+from django.db.models import F
 from django.test import SimpleTestCase, TestCase
 
 from core import index_calc as ic
@@ -257,7 +258,9 @@ class DailyChainTests(TestCase):
     def _restated_before_the_spell(self, ticker, ratio):
         """Base the indexes, give day two flat closes, and mark `ticker`'s
         history as restated `ratio`:1 through a day a fortnight before the
-        base: a consolidation that predates the spell, restated only now."""
+        base: a consolidation that predates the spell, restated only now.
+        The company's count was read from the exchange on day two, after
+        the consolidation took effect."""
         ic.set_base(BASE)
         d2 = ic.next_trading_day(BASE)
         for t, p in [('A', '1.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
@@ -266,6 +269,7 @@ class DailyChainTests(TestCase):
         marker = f'split-adj {ratio}:1 to {through.isoformat()}'
         StockPrice.objects.filter(company=self.companies[ticker], date__lte=through).update(
             source=f'Stockwatch ({marker})')
+        Company.objects.filter(pk=self.companies[ticker].pk).update(shares_outstanding_as_of=d2)
         return d2, marker
 
     def test_a_restatement_that_predates_an_open_spell_leaves_its_count(self):
@@ -318,6 +322,71 @@ class DailyChainTests(TestCase):
         row.save(update_fields=['held_price', 'held_since'])
         changed = ic.apply_split_adjustments(row.index, [row], d2)
         self.assertEqual(changed[0]['shares_after'], 5_000_000)
+
+    def test_a_company_count_read_before_the_consolidation_says_nothing(self):
+        """The same dates, but the company's count was last read on or
+        before `through` (the Saturday refresh had not run since the
+        consolidation): it matching the spell's count says nothing about
+        either's terms. The restatement applies as it always did, absorbed
+        by the divisor (review of 2026-11-23)."""
+        d2, marker = self._restated_before_the_spell('A', 10)
+        through = date.fromisoformat(marker.rsplit(' ', 1)[-1])
+        Company.objects.filter(pk=self.companies['A'].pk).update(shares_outstanding_as_of=through)
+        v2 = ic.run_day(d2)['jmi']
+        row = IndexConstituent.objects.get(index__code='jmi', company=self.companies['A'])
+        self.assertEqual(row.shares, 5_000_000)
+        self.assertEqual(row.split_markers, [marker])
+        self.assertAlmostEqual(float(v2.level), 1000.0, places=3)
+        self.assertEqual(ic.verify(v2.index), [])
+
+    def test_a_count_snapshotted_on_or_before_through_is_divided(self):
+        """The spell's count was snapshotted on or before `through`: the
+        consolidation fell between the review's reference date and the
+        spell's first day, so the spell took the old count. However recent
+        the company's count, the spell's is divided (review of
+        2026-11-23)."""
+        d2, marker = self._restated_before_the_spell('A', 10)
+        through = date.fromisoformat(marker.rsplit(' ', 1)[-1])
+        a = self.companies['A']
+        ShareCountSnapshot.objects.filter(company=a, date__gt=through).delete()
+        ShareCountSnapshot.objects.create(company=a, date=through, shares=50_000_000, source='reference')
+        v2 = ic.run_day(d2)['jmi']
+        row = IndexConstituent.objects.get(index__code='jmi', company=a)
+        self.assertEqual(row.shares, 5_000_000)
+        self.assertAlmostEqual(float(v2.level), 1000.0, places=3)
+
+    def test_a_spell_that_entered_on_a_close_the_restatement_rewrote_is_divided(self):
+        """The consolidation predates the spell and the count is the
+        exchange's, read after it, but A did not trade on the base date:
+        the spell entered the divisor on the carried close of the day
+        before, which is `through`, and the restatement has just multiplied
+        that close by ten. Keeping the count would take A from C$50M to
+        C$500M with nothing to absorb it and leave `verify` differences on
+        the base date. The restatement applies as it always did: the
+        restated close pairs with the restated count, and the level and
+        `verify` hold (review of 2026-11-23)."""
+        a = self.companies['A']
+        StockPrice.objects.filter(company=a, date=BASE).delete()
+        ic.set_base(BASE)
+        through = ic.prev_trading_day(BASE)
+        marker = f'split-adj 10:1 to {through.isoformat()}'
+        StockPrice.objects.filter(company=a, date__lte=through).update(
+            close_price=F('close_price') * 10, source=f'Stockwatch ({marker})')
+        Company.objects.filter(pk=a.pk).update(shares_outstanding_as_of=BASE)
+        d2 = ic.next_trading_day(BASE)
+        for t, p in [('A', '10.00'), ('B', '0.50'), ('C', '0.12'), ('D', '0.60'), ('E', '0.25'), ('F', '0.80')]:
+            self.close(t, d2, p)
+        values = ic.run_day(d2)
+        v2 = values['jmi']
+        for code in ('jmi', 'jmi-gold'):
+            row = IndexConstituent.objects.get(index__code=code, company=a)
+            self.assertEqual(row.shares, 5_000_000)
+            self.assertEqual(row.split_markers, [marker])
+        self.assertEqual(v2.status, 'published')
+        self.assertAlmostEqual(float(v2.level), 1000.0, places=3)
+        self.assertAlmostEqual(float(values['jmi-gold'].level), 1000.0, places=3)
+        self.assertEqual(ic.verify(v2.index), [])
+        self.assertEqual(ic.verify(values['jmi-gold'].index), [])
 
     def test_a_restatement_with_an_earlier_through_than_one_applied_is_applied(self):
         """Two consolidations found out of order: a 10:1 restated through
